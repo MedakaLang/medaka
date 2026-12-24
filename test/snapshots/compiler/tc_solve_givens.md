@@ -1,5 +1,5 @@
 # META
-source_lines=418
+source_lines=430
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -51,6 +51,7 @@ import frontend.ast.{
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
+import support.ordmap.{omHasKey}
 import support.util.{dedupBy, filterList, listLen, orElseOpt}
 import list.{drop, head, indexed, takeWhile}
 import string.{join}
@@ -270,12 +271,19 @@ contextVectorsAt : ModuleCtx ->
 contextVectorsAt mctx iface args scope =
   vectorsStating (slotStates iface args) (contextSlotsAt mctx scope)
 
--- The vector of each predicate of [iface] in the same contexts, whatever goal it
--- answers.  One whose every variable is missing from the types its declaration writes
--- (`Sz a => Int -> Int`) is left out: no type in the body can be one of them.
+-- The vector of each predicate of [iface] in the same contexts that the open goal [args]
+-- could still become.  One whose every variable is missing from the types its
+-- declaration writes (`Sz a => Int -> Int`) is left out: no type in the body can be one
+-- of them.  So is one that names a variable only a generalized local's scheme has: its
+-- body is inferred, and what it left open is the enclosing scope's, whose types the
+-- scheme's variables are not in.
 export
-ifaceVectorsAt : ModuleCtx -> IfaceRef -> ScopeId -> List (List Mono)
-ifaceVectorsAt mctx iface scope =
+ifaceVectorsAt : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  List (List Mono)
+ifaceVectorsAt mctx iface args scope =
   let vectors =
     vectorsStating
       (s => iface.irName /= "" && sameIfaceDecl s.psIface iface)
@@ -284,10 +292,14 @@ ifaceVectorsAt mctx iface scope =
     []
   else
     let untyped = untypedVarIds (statedContextsAt mctx scope)
+    let quantified = mctx.mcGraph.graphRun.localAbs.lasQuantified.value
+    let goalIds = flatMap monoUnboundIds args
+    let isLocals i = omHasKey (intToString i) quantified && not (elem i goalIds)
     filter
       (vector =>
         let ids = flatMap monoUnboundIds vector
-        isEmpty ids || any (i => not (elem i untyped)) ids)
+        isEmpty ids
+          || any (i => not (elem i untyped)) ids && not (any isLocals ids))
       vectors
 
 -- The variables of each context that its declaration's types do not mention.
@@ -432,6 +444,7 @@ knownPredicateSlot iface args = PredicateSlot {
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true) (mem "SolverEvidence" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false) (mem "filterList" false) (mem "listLen" false) (mem "orElseOpt" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "indexed" false) (mem "takeWhile" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -485,8 +498,8 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "types") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (ERecordCreate "StatedContext" ((fa "scSlots" (EVar "slots")) (fa "scTypes" (EVar "types"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
 (DTypeSig true "contextVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
 (DFunDef false "contextVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "vectorsStating") (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args"))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope"))))
-(DTypeSig true "ifaceVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "ifaceVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "scope")) (EBlock (DoLet false false (PVar "vectors") (EApp (EApp (EVar "vectorsStating") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "s") "psIface")) (EVar "iface"))))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "vectors")) (EListLit) (EBlock (DoLet false false (PVar "untyped") (EApp (EVar "untypedVarIds") (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "vector")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "vector"))) (DoExpr (EBinOp "||" (EApp (EVar "isEmpty") (EVar "ids")) (EApp (EApp (EVar "any") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "i")) (EVar "untyped"))))) (EVar "ids"))))))) (EVar "vectors"))))))))
+(DTypeSig true "ifaceVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "ifaceVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBlock (DoLet false false (PVar "vectors") (EApp (EApp (EVar "vectorsStating") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "s") "psIface")) (EVar "iface"))))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "vectors")) (EListLit) (EBlock (DoLet false false (PVar "untyped") (EApp (EVar "untypedVarIds") (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoLet false false (PVar "quantified") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "localAbs") "lasQuantified") "value")) (DoLet false false (PVar "goalIds") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "args"))) (DoLet false true (PVar "isLocals") (ELam ((PVar "i")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EVar "quantified")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "i")) (EVar "goalIds")))))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "vector")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "vector"))) (DoExpr (EBinOp "||" (EApp (EVar "isEmpty") (EVar "ids")) (EBinOp "&&" (EApp (EApp (EVar "any") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "i")) (EVar "untyped"))))) (EVar "ids")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "isLocals")) (EVar "ids"))))))))) (EVar "vectors"))))))))
 (DTypeSig false "untypedVarIds" (TyFun (TyApp (TyCon "List") (TyCon "StatedContext")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "untypedVarIds" ((PVar "contexts")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EVar "c") "scTypes"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "i")) (EVar "typed"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs"))))) (EFieldAccess (EVar "c") "scSlots"))))))) (EVar "contexts")))
 (DTypeSig false "statedContextsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "StatedContext")))))
@@ -525,6 +538,7 @@ knownPredicateSlot iface args = PredicateSlot {
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true) (mem "SolverEvidence" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false) (mem "filterList" false) (mem "listLen" false) (mem "orElseOpt" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "indexed" false) (mem "takeWhile" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -578,8 +592,8 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "types") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (ERecordCreate "StatedContext" ((fa "scSlots" (EVar "slots")) (fa "scTypes" (EVar "types"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
 (DTypeSig true "contextVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
 (DFunDef false "contextVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "vectorsStating") (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args"))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope"))))
-(DTypeSig true "ifaceVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "ifaceVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "scope")) (EBlock (DoLet false false (PVar "vectors") (EApp (EApp (EVar "vectorsStating") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "s") "psIface")) (EVar "iface"))))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "vectors")) (EListLit) (EBlock (DoLet false false (PVar "untyped") (EApp (EVar "untypedVarIds") (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "vector")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "vector"))) (DoExpr (EBinOp "||" (EApp (EMethodRef "isEmpty") (EVar "ids")) (EApp (EApp (EDictApp "any") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "untyped"))))) (EVar "ids"))))))) (EVar "vectors"))))))))
+(DTypeSig true "ifaceVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "ifaceVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBlock (DoLet false false (PVar "vectors") (EApp (EApp (EVar "vectorsStating") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "s") "psIface")) (EVar "iface"))))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "vectors")) (EListLit) (EBlock (DoLet false false (PVar "untyped") (EApp (EVar "untypedVarIds") (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoLet false false (PVar "quantified") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "localAbs") "lasQuantified") "value")) (DoLet false false (PVar "goalIds") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "args"))) (DoLet false true (PVar "isLocals") (ELam ((PVar "i")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EVar "quantified")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "goalIds")))))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "vector")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "vector"))) (DoExpr (EBinOp "||" (EApp (EMethodRef "isEmpty") (EVar "ids")) (EBinOp "&&" (EApp (EApp (EDictApp "any") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "untyped"))))) (EVar "ids")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "isLocals")) (EVar "ids"))))))))) (EVar "vectors"))))))))
 (DTypeSig false "untypedVarIds" (TyFun (TyApp (TyCon "List") (TyCon "StatedContext")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "untypedVarIds" ((PVar "contexts")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EVar "c") "scTypes"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "typed"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs"))))) (EFieldAccess (EVar "c") "scSlots"))))))) (EVar "contexts")))
 (DTypeSig false "statedContextsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "StatedContext")))))

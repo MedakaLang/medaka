@@ -4378,6 +4378,17 @@ table = [
     codes = [],
   },
   Row {
+    entry = "determine-closed-local-context.mdk",
+    label =
+      "§3: a generalized local's context keeps no instance from a goal its body left to the enclosing binding",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "S A\nJ C A\n",
+    codes = [],
+  },
+  Row {
     entry = "determine-given-keeps-default.mdk",
     label =
       "§6.3 D3 clause 3 #5834: a literal defaults to the type a stated or required predicate has, where no instance unifies",
@@ -4639,6 +4650,18 @@ table = [
     expBuild = "ACCEPT",
     mode = AllExact,
     pinned = "box int, box string\nbox int, box string\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-intermediate-type-whole-goal.mdk",
+    label =
+      "§4.1 G5: a goal on an intermediate type enters the scheme whole, never its first position alone",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned =
+      "int bool, foo bool, d int, d foo\nint bool, foo bool, d int, d foo\n",
     codes = [],
   },
   Row {
@@ -6904,7 +6927,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 614
+tableRows = 616
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -7170,7 +7193,7 @@ data SchemeRow = SchemeRow { entry : String, label : String, want : String }
 {- | How many rows `schemeTable` owes -- see `tableRows`'s header for why
    this is written down rather than discovered. -}
 schemeRows : Int
-schemeRows = 39
+schemeRows = 40
 
 schemeTable : List SchemeRow
 schemeTable = [
@@ -7178,6 +7201,11 @@ schemeTable = [
     entry = "g5-alike-goals-one-dictionary.mdk",
     label = "§4.1 G5: a chain of calls carries its callee's constraint once",
     want = "f2 : K a b => a -> String",
+  },
+  SchemeRow {
+    entry = "g5-intermediate-type-whole-goal.mdk",
+    label = "§4.1 G5: a context lists no projection of a goal it holds",
+    want = "via : (C a b, J b Bool c) => a -> String",
   },
   SchemeRow {
     entry = "unsigned-blanket-goal-scheme.mdk",

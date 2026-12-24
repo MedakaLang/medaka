@@ -11,7 +11,7 @@ givenVectorAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option (List Mon
 givensOfScope : GraphCtx -> Int -> List GivenEntry
 givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
-ifaceVectorsAt : ModuleCtx -> IfaceRef -> ScopeId -> List (List Mono)
+ifaceVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 lookupPredicateSlots : String -> PredicateSlotIndex -> Option (List PredicateSlot)
 methodLevelPredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Constraint -> PredicateSlot

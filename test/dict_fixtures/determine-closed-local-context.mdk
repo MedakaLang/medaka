@@ -1,0 +1,50 @@
+-- §3 determination: the context of a generalized local whose body is inferred is no
+-- predicate in scope for a goal that body left to `main`.  The literal's `n` keeps `p`
+-- and `q` one group, whose context holds `C a ?e`.  The key `c (Box B)` occurs in no
+-- type of the group, so `C (Box B) ?m` is `main`'s, and `impl C (Box B) A` is its one
+-- candidate.  Hand-derived: `c (c C) = c B = A`, ACCEPT on all three verbs.
+data A = A
+
+data B = B
+
+data C = C
+
+data Box a = Box a
+
+interface C a b where
+  c : a -> b
+
+interface S a where
+  s : a -> String
+
+interface J a c b where
+  j : a -> c -> String
+  mkJ : b -> a -> c -> Int
+
+impl S A where
+  s _ = "S A"
+
+impl C A C where
+  c _ = C
+
+impl C B A where
+  c _ = A
+
+impl C C B where
+  c _ = B
+
+impl C (Box B) A where
+  c _ = A
+
+impl J C A A where
+  j _ _ = "J C A"
+  mkJ _ _ _ = 0
+
+second _ y = s y
+
+main =
+  println (p 0 C)
+  println (q 0 C)
+  where
+    p n x = if n == 0 then second (c (c (Box B))) (c (c x)) else q (n - 1) x
+    q n x = if n == 0 then j x (c (Box B)) else p (n - 1) x

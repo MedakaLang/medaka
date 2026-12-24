@@ -47,6 +47,7 @@ import frontend.ast.{
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
+import support.ordmap.{omHasKey}
 import support.util.{dedupBy, filterList, listLen, orElseOpt}
 import list.{drop, head, indexed, takeWhile}
 import string.{join}
@@ -266,12 +267,19 @@ contextVectorsAt : ModuleCtx ->
 contextVectorsAt mctx iface args scope =
   vectorsStating (slotStates iface args) (contextSlotsAt mctx scope)
 
--- The vector of each predicate of [iface] in the same contexts, whatever goal it
--- answers.  One whose every variable is missing from the types its declaration writes
--- (`Sz a => Int -> Int`) is left out: no type in the body can be one of them.
+-- The vector of each predicate of [iface] in the same contexts that the open goal [args]
+-- could still become.  One whose every variable is missing from the types its
+-- declaration writes (`Sz a => Int -> Int`) is left out: no type in the body can be one
+-- of them.  So is one that names a variable only a generalized local's scheme has: its
+-- body is inferred, and what it left open is the enclosing scope's, whose types the
+-- scheme's variables are not in.
 export
-ifaceVectorsAt : ModuleCtx -> IfaceRef -> ScopeId -> List (List Mono)
-ifaceVectorsAt mctx iface scope =
+ifaceVectorsAt : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  List (List Mono)
+ifaceVectorsAt mctx iface args scope =
   let vectors =
     vectorsStating
       (s => iface.irName /= "" && sameIfaceDecl s.psIface iface)
@@ -280,10 +288,14 @@ ifaceVectorsAt mctx iface scope =
     []
   else
     let untyped = untypedVarIds (statedContextsAt mctx scope)
+    let quantified = mctx.mcGraph.graphRun.localAbs.lasQuantified.value
+    let goalIds = flatMap monoUnboundIds args
+    let isLocals i = omHasKey (intToString i) quantified && not (elem i goalIds)
     filter
       (vector =>
         let ids = flatMap monoUnboundIds vector
-        isEmpty ids || any (i => not (elem i untyped)) ids)
+        isEmpty ids
+          || any (i => not (elem i untyped)) ids && not (any isLocals ids))
       vectors
 
 -- The variables of each context that its declaration's types do not mention.
