@@ -1710,6 +1710,30 @@ locatedNonexh : HelperAcc -> Loc -> HelperAcc
 locatedNonexh acc loc =
   if sitePackable loc then { needSite acc | nonexh = True } else needTrap acc
 
+-- The externs whose size or offset argument `argCheckRuntimeLines` checks.
+argCheckedExterns : List String
+argCheckedExterns = [
+  "arrayMake",
+  "arrayMakeWith",
+  "byteBlockMake",
+  "byteBlockCopyUnsafe",
+  "bytesToFloat64",
+]
+
+-- The externs with an `Int` argument `$mdk_int_i32` narrows (`intArgI32`);
+-- `stringSliceBytes` is one too, named by its own arm of `runtimeRoots`.
+i32ArgExterns : List String
+i32ArgExterns = [
+  "stringSlice",
+  "stringCodepointAtByte",
+  "stringFindBytesFrom",
+  "floatToFixed",
+  "floatToSignificant",
+  "byteBlockGetUnsafe",
+  "byteBlockSetUnsafe",
+  "byteBlockBlit",
+]
+
 runtimeRoots : WasmTypeContext ->
   HelperAcc ->
   Loc ->
@@ -1722,7 +1746,11 @@ runtimeRoots ctx acc loc symbol args =
     Some key if contains key ["shiftRight", "intShiftRight"] =>
       needInt acc "right"
     Some "panic" => locatedTrap acc loc
-    Some "stringSliceBytes" => need (needSite acc) "strSliceAtRuntimeLines"
+    Some key if contains key argCheckedExterns =>
+      need (needTrap acc) "argCheckRuntimeLines"
+    Some key if contains key i32ArgExterns => need acc "intI32RuntimeLines"
+    Some "stringSliceBytes" =>
+      needMany (needSite acc) ["strSliceAtRuntimeLines", "intI32RuntimeLines"]
     Some "indexError" => locatedTrap acc loc
     Some key if key == "indexErrorAt" || key == "sliceError" =>
       need (locatedTrap acc loc) "trapIntRuntimeLines"
@@ -1964,6 +1992,8 @@ helperOrder = [
   "intRuntimeLines",
   "siteRuntimeLines",
   "strSliceAtRuntimeLines",
+  "argCheckRuntimeLines",
+  "intI32RuntimeLines",
 ]
 
 -- What a helper block's text holds that another function can name: the
@@ -2142,7 +2172,7 @@ helperManifestWith _ _ _ "strCodecRuntimeLines" =
       ("mdk_str_to_utf8_bytes", 1),
       ("mdk_utf8_bytes_to_str", 1),
     ]
-    ["mdk_u8_to_str_lossy"]
+    ["mdk_unbox_int", "mdk_u8_to_str_lossy"]
 helperManifestWith _ _ _ "byteBlockRuntimeLines" =
   helperFunctions
     [
@@ -2326,7 +2356,7 @@ helperManifestWith _ _ _ "ioArgsLines" =
 helperManifestWith _ _ _ "writeFileBytesLines" =
   helperFunctions
     [("mdk_write_file_bytes_io", 3)]
-    (writtenPathCalls "mdk_write_file_commit")
+    ("mdk_unbox_int" :: writtenPathCalls "mdk_write_file_commit")
 helperManifestWith _ _ _ "osEntropyLines" =
   helperFunctions
     [("mdk_os_entropy_io", 1)]
@@ -2376,6 +2406,12 @@ helperManifestWith _ _ _ "strSliceAtRuntimeLines" =
   helperFunctions
     [("mdk_str_slice_bytes_at", 4)]
     ["mdk_str_slice_bytes", "mdk_write_err_loc", "mdk_write_err_word"]
+helperManifestWith _ _ _ "argCheckRuntimeLines" =
+  helperFunctions
+    [("mdk_array_size", 1), ("mdk_bb_size", 1), ("mdk_float64_offset", 2)]
+    ["mdk_unbox_int", "mdk_write_err_word", "mdk_write_err_int"]
+helperManifestWith _ _ _ "intI32RuntimeLines" =
+  helperFunctions [("mdk_int_i32", 1)] ["mdk_unbox_int"]
 helperManifestWith _ _ _ name =
   panic ("internal error: unknown-wasm-helper-manifest: " ++ name)
 
@@ -2618,6 +2654,8 @@ helperNamedUses _ "intRuntimeLines" = []
 helperNamedUses _ "siteRuntimeLines" = []
 helperNamedUses _ "strSliceAtRuntimeLines" =
   [(WasmType "str", 3), (WasmType "u8arr", 3)]
+helperNamedUses _ "argCheckRuntimeLines" = []
+helperNamedUses _ "intI32RuntimeLines" = []
 helperNamedUses _ name =
   panic ("internal error: unknown-wasm-helper-uses: " ++ name)
 
@@ -2736,12 +2774,16 @@ helperDependencies _ "siteRuntimeLines" =
   ["stderrWordLines", "trapIntRuntimeLines"]
 helperDependencies _ "stderrRuntimeLines" = ["stderrByteImportLines"]
 helperDependencies _ "stderrWordLines" = ["stderrByteImportLines"]
-helperDependencies _ "strCodecRuntimeLines" = ["utf8LossyRuntimeLines"]
+helperDependencies _ "strCodecRuntimeLines" =
+  ["ioRuntimeLines", "utf8LossyRuntimeLines"]
 helperDependencies _ "strSearchRuntimeLines" = ["strLeafRuntimeLines"]
 helperDependencies _ "strSliceAtRuntimeLines" = [
   "siteRuntimeLines", "stderrWordLines", "strLeafRuntimeLines",
   "trapIntRuntimeLines"
 ]
+helperDependencies _ "argCheckRuntimeLines" =
+  ["ioRuntimeLines", "stderrWordLines", "trapIntRuntimeLines"]
+helperDependencies _ "intI32RuntimeLines" = ["ioRuntimeLines"]
 helperDependencies _ "strToIntRuntimeLines" = ["ioRuntimeLines"]
 helperDependencies _ "trapIntRuntimeLines" = ["stderrByteImportLines"]
 helperDependencies _ "valueAddRuntimeLines" =
@@ -2759,7 +2801,7 @@ helperDependencies _ "valueMulRuntimeLines" =
 helperDependencies _ "valueSubRuntimeLines" =
   ["intRuntimeLines", "ioRuntimeLines"]
 helperDependencies _ "writeFileBytesLines" =
-  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines", "ioRuntimeLines"]
 helperDependencies _ _ = []
 
 helperHostKeys : String -> List String

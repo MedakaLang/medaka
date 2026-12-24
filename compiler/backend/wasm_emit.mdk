@@ -5768,7 +5768,7 @@ emitSitedStrExternRef prog env d loc "stringSliceBytes" [lo, hi, s] =
 emitSitedStrExternRef prog env d _ name args =
   emitStrExternRef prog env d name args
 
--- The operands of a string slice call: `lo`/`hi` are i31 Ints unboxed to i32,
+-- The operands of a string slice call: `lo`/`hi` are Ints narrowed to i32,
 -- `s` a `$str`.
 emitStrSliceOperands : Prog ->
   Env ->
@@ -5778,10 +5778,8 @@ emitStrSliceOperands : Prog ->
   CExpr ->
   List String
 emitStrSliceOperands prog env d lo hi s =
-  emitRefExpr prog env d lo
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
-    ++ emitRefExpr prog env d hi
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+  intArgI32 prog env d lo
+    ++ intArgI32 prog env d hi
     ++ emitRefExpr prog env d s
     ++ ["ref.cast (ref $str)"]
 
@@ -5859,23 +5857,18 @@ emitStrExternRef prog env d "stringConcat" [a] =
   emitRefExpr prog env d a ++ [rtCallW prog "mdk_str_concat" 1]
 emitStrExternRef prog _env _d "stringConcat" _ =
   missLP prog "wasm W8: stringConcat takes exactly one argument"
--- stringSlice lo hi s : lo/hi are i31 Int codepoint indices, s a $str.
+-- stringSlice lo hi s : lo/hi are Int codepoint indices, s a $str.
 emitStrExternRef prog env d "stringSlice" [lo, hi, s] =
   emitStrSliceOperands prog env d lo hi s ++ [rtCallW prog "mdk_str_slice" 3]
 emitStrExternRef prog _env _d "stringSlice" _ =
   missLP prog "wasm W8: stringSlice takes exactly three arguments"
--- stringCodepointAtByte s b : s a $str, b an i31 Int byte offset; the packed
+-- stringCodepointAtByte s b : s a $str, b an Int byte offset; the packed
 -- codepoint * 8 + width comes back as an i31 Int.
 emitStrExternRef prog env d "stringCodepointAtByte" [s, b] =
   emitRefExpr prog env d s
     ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d b
-    ++ [
-      "ref.cast (ref i31)",
-      "i31.get_s",
-      rtCallW prog "mdk_str_cp_at_byte" 2,
-      "ref.i31",
-    ]
+    ++ intArgI32 prog env d b
+    ++ [rtCallW prog "mdk_str_cp_at_byte" 2, "ref.i31"]
 emitStrExternRef prog _env _d "stringCodepointAtByte" _ =
   missLP prog "wasm: stringCodepointAtByte takes exactly two arguments"
 emitStrExternRef prog _env _d "stringSliceBytes" _ =
@@ -5906,10 +5899,9 @@ emitStrExternRef prog env d "floatToString" [a] =
     ]
 emitStrExternRef prog _env _d "floatToString" _ =
   missLP prog "wasm W8b: floatToString takes exactly one argument"
--- floatToFixed digits x : an i31 Int and a boxed $float -> $mdk_float_to_fixed.
+-- floatToFixed digits x : an Int and a boxed $float -> $mdk_float_to_fixed.
 emitStrExternRef prog env d "floatToFixed" [n, a] =
-  emitRefExpr prog env d n
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+  intArgI32 prog env d n
     ++ emitRefExpr prog env d a
     ++ [
       "ref.cast (ref $float)",
@@ -5920,8 +5912,7 @@ emitStrExternRef prog _env _d "floatToFixed" _ =
   missLP prog "wasm: floatToFixed takes exactly two arguments"
 -- floatToSignificant digits x : the same shape, -> $mdk_float_to_significant.
 emitStrExternRef prog env d "floatToSignificant" [n, a] =
-  emitRefExpr prog env d n
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
+  intArgI32 prog env d n
     ++ emitRefExpr prog env d a
     ++ [
       "ref.cast (ref $float)",
@@ -5962,20 +5953,15 @@ emitStrExternRef prog env d "stringCountOccurrences" [n, h] =
     ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_count_occ" 2, "ref.i31"]
 emitStrExternRef prog _env _d "stringCountOccurrences" _ =
   missLP prog "wasm W8c: stringCountOccurrences takes exactly two arguments"
--- stringFindBytesFrom needle hay from : two $str and an i31 Int byte offset; the
+-- stringFindBytesFrom needle hay from : two $str and an Int byte offset; the
 -- byte offset of the match, or -1, comes back as an i31 Int.
 emitStrExternRef prog env d "stringFindBytesFrom" [n, h, from] =
   emitRefExpr prog env d n
     ++ ["ref.cast (ref $str)"]
     ++ emitRefExpr prog env d h
     ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d from
-    ++ [
-      "ref.cast (ref i31)",
-      "i31.get_s",
-      rtCallW prog "mdk_str_find_from" 3,
-      "ref.i31",
-    ]
+    ++ intArgI32 prog env d from
+    ++ [rtCallW prog "mdk_str_find_from" 3, "ref.i31"]
 emitStrExternRef prog _env _d "stringFindBytesFrom" _ =
   missLP prog "wasm: stringFindBytesFrom takes exactly three arguments"
 emitStrExternRef prog env d "stringLastIndexOf" [n, h] =
@@ -6900,14 +6886,15 @@ emitArrayExternRef prog env d "arrayGetUnsafe" [i, a] =
     ++ ["array.get $arr", "ref.as_non_null"]
 emitArrayExternRef prog _env _d "arrayGetUnsafe" _ =
   missLP prog "wasm W10: arrayGetUnsafe takes exactly two arguments"
--- size FIRST, init SECOND.  array.new takes (init, size) from the stack.
+-- size FIRST, init SECOND, and the size is checked once both are computed.
+-- array.new takes (init, size) from the stack.
 emitArrayExternRef prog env d "arrayMake" [n, init] =
   let nL = w7Local prog WN.W7Aexn d
   let vL = w7Local prog WN.W7Aexv d
   emitRefExpr prog env d n
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d init
-    ++ ["local.set " ++ vL, "local.set " ++ nL]
+    ++ ["local.set " ++ vL]
+    ++ [rtCallW prog "mdk_array_size" 1, "local.set " ++ nL]
     ++ ["local.get " ++ vL, "local.get " ++ nL, "array.new $arr"]
 emitArrayExternRef prog _env _d "arrayMake" _ =
   missLP prog "wasm W10: arrayMake takes exactly two arguments"
@@ -6965,9 +6952,9 @@ emitArrayExternRef prog env d "arrayMakeWith" [n, f] =
   let nL = w7Local prog WN.W7Aexn d
   let fL = w7Local prog WN.W7Aexf d
   emitRefExpr prog env d n
-    ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d f
-    ++ ["local.set " ++ fL, "local.set " ++ nL]
+    ++ ["local.set " ++ fL]
+    ++ [rtCallW prog "mdk_array_size" 1, "local.set " ++ nL]
     ++ [
       "i32.const 0",
       "ref.i31",
@@ -7158,16 +7145,19 @@ emitArrayExternRef prog env d "floatToBytes64" [f] =
 emitArrayExternRef prog _env _d "floatToBytes64" _ =
   missLP prog "wasm stage-B: floatToBytes64 takes exactly one argument"
 -- stage-B: bytesToFloat64 : Array Int -> Int -> Float — read 8 bytes BIG-ENDIAN from the
--- $arr starting at index `off`, assemble an i64 (byte at off+0 → bits 56..63), then
--- f64.reinterpret_i64 + box into a $float.  Matches runtime/medaka_rt.c:mdk_bytes_to_float64.
+-- $arr starting at index `off`, which $mdk_float64_offset holds to the array, assemble an
+-- i64 (byte at off+0 → bits 56..63), then f64.reinterpret_i64 + box into a $float.  Matches runtime/medaka_rt.c:mdk_bytes_to_float64.
 emitArrayExternRef prog env d "bytesToFloat64" [arr, off] =
   let arrL = w7Local prog WN.W7Aexarr d
   let offL = w7Local prog WN.W7Aexi d
   let bitsL = w7Local prog WN.W7Aexbits d
+  let offW = w7Local prog WN.W7Aexv d
   emitRefExpr prog env d arr
     ++ emitRefExpr prog env d off
-    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ offL]
-    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
+    ++ ["local.set " ++ offW, "ref.cast (ref $arr)", "local.set " ++ arrL]
+    ++ ["local.get " ++ offW, "local.get " ++ arrL]
+    ++ ["ref.as_non_null", "array.len", rtCallW prog "mdk_float64_offset" 2]
+    ++ ["local.set " ++ offL]
     ++ ["i64.const 0", "local.set " ++ bitsL]
     ++ flatMap
       (i => b2fByteRead prog arrL offL bitsL i)
@@ -7202,7 +7192,9 @@ emitByteBlockExternRef : Prog ->
   List CExpr ->
   List String
 emitByteBlockExternRef prog env d "byteBlockMake" [n] =
-  ["i32.const 0"] ++ bbIntArg prog env d n ++ ["array.new $u8arr"]
+  ["i32.const 0"]
+    ++ emitRefExpr prog env d n
+    ++ [rtCallW prog "mdk_bb_size" 1, "array.new $u8arr"]
 emitByteBlockExternRef prog _env _d "byteBlockMake" _ =
   missLP prog "wasm: byteBlockMake takes exactly one argument"
 emitByteBlockExternRef prog env d "byteBlockLength" [b] =
@@ -7212,7 +7204,7 @@ emitByteBlockExternRef prog _env _d "byteBlockLength" _ =
 emitByteBlockExternRef prog env d "byteBlockGetUnsafe" [i, b] =
   let iL = w7Local prog WN.W7Aexi d
   let bL = w7Local prog WN.W7Aexv d
-  bbIntArg prog env d i
+  intArgI32 prog env d i
     ++ emitRefExpr prog env d b
     ++ ["local.set " ++ bL, "local.set " ++ iL]
     ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
@@ -7226,8 +7218,9 @@ emitByteBlockExternRef prog env d "byteBlockSetUnsafe" [i, v, b] =
   let iL = w7Local prog WN.W7Aexi d
   let vL = w7Local prog WN.W7Aexn d
   let bL = w7Local prog WN.W7Aexv d
-  bbIntArg prog env d i
-    ++ bbIntArg prog env d v
+  intArgI32 prog env d i
+    ++ emitRefExpr prog env d v
+    ++ [unboxIntW prog, "i32.wrap_i64"]
     ++ emitRefExpr prog env d b
     ++ ["local.set " ++ bL, "local.set " ++ vL, "local.set " ++ iL]
     ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
@@ -7236,9 +7229,12 @@ emitByteBlockExternRef prog env d "byteBlockSetUnsafe" [i, v, b] =
 emitByteBlockExternRef prog _env _d "byteBlockSetUnsafe" _ =
   missLP prog "wasm: byteBlockSetUnsafe takes exactly three arguments"
 emitByteBlockExternRef prog env d "byteBlockCopyUnsafe" [n, b] =
-  bbIntArg prog env d n
+  let bL = w7Local prog WN.W7Aexv d
+  emitRefExpr prog env d n
     ++ emitRefExpr prog env d b
-    ++ ["ref.cast (ref $u8arr)", rtCallW prog "mdk_bb_copy" 2]
+    ++ ["local.set " ++ bL, rtCallW prog "mdk_bb_size" 1]
+    ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)"]
+    ++ [rtCallW prog "mdk_bb_copy" 2]
 emitByteBlockExternRef prog _env _d "byteBlockCopyUnsafe" _ =
   missLP prog "wasm: byteBlockCopyUnsafe takes exactly two arguments"
 -- array.copy takes (dst, dstOff, src, srcOff, len), so the operands are stashed
@@ -7255,13 +7251,13 @@ emitByteBlockExternRef prog env d "byteBlockBlit" [src, srcOff, dst, dstOff, len
   emitRefExpr prog env d src
     ++ emitRefExpr prog env d srcOff
     ++ emitRefExpr prog env d dst
-    ++ bbIntArg prog env d dstOff
-    ++ bbIntArg prog env d len
+    ++ intArgI32 prog env d dstOff
+    ++ intArgI32 prog env d len
     ++ ["local.set " ++ nL, "local.set " ++ doL]
     ++ ["local.set " ++ dstL, "local.set " ++ soL, "local.set " ++ srcL]
     ++ ["local.get " ++ dstL, "ref.cast (ref $u8arr)", "local.get " ++ doL]
     ++ ["local.get " ++ srcL, "ref.cast (ref $u8arr)"]
-    ++ ["local.get " ++ soL, unboxIntW prog, "i32.wrap_i64"]
+    ++ ["local.get " ++ soL, rtCallW prog "mdk_int_i32" 1]
     ++ ["local.get " ++ nL]
     ++ ["array.copy $u8arr $u8arr", "i32.const 0", "ref.i31"]
 emitByteBlockExternRef prog _env _d "byteBlockBlit" _ =
@@ -7321,13 +7317,11 @@ emitByteBlockExternRef prog _env _d "byteBlockWriteStderr" _ =
 emitByteBlockExternRef prog _ _ name _ =
   gapLP prog ("wasm: unsupported byte-block extern '" ++ name ++ "'")
 
--- An Int argument as a raw i32.  The $arr family takes the i31 fast path, which
--- traps on an Int outside the i31 range; native has no boxed Int at all, so a
--- block index, length, or stored byte built from a large Int would diverge rather
--- than agree.  Route through $mdk_unbox_int (i31 OR $boxint) and narrow.
-bbIntArg : Prog -> Env -> Int -> CExpr -> List String
-bbIntArg prog env d e =
-  emitRefExpr prog env d e ++ [unboxIntW prog, "i32.wrap_i64"]
+-- An Int argument that is an index, a bound or a digit count, as a raw i32: an Int
+-- past either end of i32 is that end, so it stays out of range where it was.
+intArgI32 : Prog -> Env -> Int -> CExpr -> List String
+intArgI32 prog env d e =
+  emitRefExpr prog env d e ++ [rtCallW prog "mdk_int_i32" 1]
 
 -- stage-B helpers: set arr[i] = boxed byte ((bits >> (8*(7-i))) & 0xFF); big-endian.
 f2bByteSet : Prog -> String -> String -> Int -> List String

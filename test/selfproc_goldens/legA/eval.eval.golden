@@ -24,7 +24,7 @@ asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
 awaitsArgs : Value e -> Bool
 begins : Option String -> String -> Bool
 bindNames : List (String, String) -> List (String, Ref (Value e)) -> List (String, Ref (Value e))
-blitGo : Array (Value e) -> Int -> Array (Value e) -> Int -> Int -> <e> Unit
+blockLength : Int -> <e> Int
 blockLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> List DoStmt -> <e> Value e
 blockLetLast : Loc -> EvalEnv (Value e) -> Pat -> Expr -> <e> Value e
 blockRecLet : EvalEnv (Value e) -> String -> Expr -> List DoStmt -> <e> Value e

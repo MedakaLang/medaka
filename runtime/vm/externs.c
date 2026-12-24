@@ -64,16 +64,6 @@ static int mdk_vm_native_pairs(mdk_vm_word value) {
   return 1;
 }
 
-static int mdk_vm_native_slice(const mdk_vm_word *args) {
-  const mdk_vm_word *string = (const mdk_vm_word *)(uintptr_t)args[2];
-  const unsigned char *bytes = (const unsigned char *)(string + 3);
-  long long lo = (args[0] - 1) / 2, hi = (args[1] - 1) / 2;
-  uint64_t length = (uint64_t)string[1];
-  if (lo < 0 || hi < lo || (uint64_t)hi > length) return 0;
-  return ((uint64_t)lo == length || (bytes[lo] & 0xc0) != 0x80) &&
-      ((uint64_t)hi == length || (bytes[hi] & 0xc0) != 0x80);
-}
-
 static int mdk_vm_native_blit(const mdk_vm_word *args) {
   size_t source, destination;
   if (!mdk_vm_array(args[0], &source) || !mdk_vm_array(args[2], &destination)) return 0;

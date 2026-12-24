@@ -1,5 +1,5 @@
 # META
-source_lines=6122
+source_lines=6114
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -4392,21 +4392,11 @@ pArrayFill v (VArray a) =
 pArrayFill _ _ = panic "arrayFill: not an Array"
 
 -- arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
--- Copies len elements from src[srcOff..] into dst[dstOff..] in place.
--- Mirrors OCaml Array.blit semantics (memmove; handles overlapping regions).
-blitGo : Array (Value e) -> Int -> Array (Value e) -> Int -> Int -> <e> Unit
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-blitGo src srcOff dst dstOff len
-  | len <= 0 = ()
-  | otherwise =
-    let v = arrayGetUnsafe srcOff src
-    arraySetUnsafe dstOff v dst
-    blitGo src (srcOff + 1) dst (dstOff + 1) (len - 1)
-
+-- Copies len elements from src[srcOff..] into dst[dstOff..] in place; the two
+-- regions may overlap in one array.
 pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
 pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
-  blitGo src srcOff dst dstOff len
+  arrayBlit src srcOff dst dstOff len
   VUnit
 pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 
@@ -4418,13 +4408,15 @@ pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 lowByte : Int -> Int
 lowByte n = bitAnd n 255
 
+-- [n] where it can be a block's length, else the panic the native allocator raises.
+blockLength : Int -> <e> Int
+blockLength n
+  | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
+  | otherwise = n
+
 -- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
 pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) =
-  if n < 0 then
-    panic "byteBlockMake: invalid buffer length"
-  else
-    VByteBlock (arrayMake n 0)
+pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
 pByteBlockMake _ = panic "byteBlockMake: bad operands"
 
 pByteBlockLength : Value e -> <e> Value e
@@ -4445,7 +4437,7 @@ pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
 -- fresh block, sharing nothing with the source (freeze's engine half).
 pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
 pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
-  VByteBlock (arrayMakeWith n (i => arrayGetUnsafe i b))
+  VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
 pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
 
 -- byteBlockBlit : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Unit — copies
@@ -7635,15 +7627,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pArrayFill" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pArrayFill" ((PVar "v") (PCon "VArray" (PVar "a"))) (EBlock (DoExpr (EApp (EApp (EVar "arrayFill") (EVar "v")) (EVar "a"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayFill" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayFill: not an Array"))))
-(DTypeSig false "blitGo" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit"))))))))
-(DFunDef false "blitGo" ((PVar "src") (PVar "srcOff") (PVar "dst") (PVar "dstOff") (PVar "len")) (EIf (EBinOp "<=" (EVar "len") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "srcOff")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "dstOff")) (EVar "v")) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EBinOp "+" (EVar "srcOff") (ELit (LInt 1)))) (EVar "dst")) (EBinOp "+" (EVar "dstOff") (ELit (LInt 1)))) (EBinOp "-" (EVar "len") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pArrayBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
+(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayBlit" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayBlit: bad operands"))))
 (DTypeSig false "lowByte" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "lowByte" ((PVar "n")) (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 255))))
+(DTypeSig false "blockLength" (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int"))))
+(DFunDef false "blockLength" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "runtimePanic") (EVar "EPanic")) (ELit (LString "byteBlockMake: invalid buffer length"))) (EIf (EVar "otherwise") (EVar "n") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pByteBlockMake" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "byteBlockMake: invalid buffer length"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0))))))
+(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EApp (EVar "blockLength") (EVar "n"))) (ELit (LInt 0)))))
 (DFunDef false "pByteBlockMake" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockMake: bad operands"))))
 (DTypeSig false "pByteBlockLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockLength" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "b"))))
@@ -7655,7 +7647,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pByteBlockSetUnsafe" ((PCon "VInt" (PVar "i")) (PCon "VInt" (PVar "v")) (PCon "VByteBlock" (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "lowByte") (EVar "v"))) (EVar "b"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pByteBlockSetUnsafe" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockSetUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockCopyUnsafe" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
+(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "blockLength") (EVar "n"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
 (DFunDef false "pByteBlockCopyUnsafe" (PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockCopyUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "pByteBlockBlit" ((PCon "VByteBlock" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VByteBlock" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
@@ -9617,15 +9609,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pArrayFill" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pArrayFill" ((PVar "v") (PCon "VArray" (PVar "a"))) (EBlock (DoExpr (EApp (EApp (EVar "arrayFill") (EVar "v")) (EVar "a"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayFill" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayFill: not an Array"))))
-(DTypeSig false "blitGo" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit"))))))))
-(DFunDef false "blitGo" ((PVar "src") (PVar "srcOff") (PVar "dst") (PVar "dstOff") (PVar "len")) (EIf (EBinOp "<=" (EVar "len") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "srcOff")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "dstOff")) (EVar "v")) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EBinOp "+" (EVar "srcOff") (ELit (LInt 1)))) (EVar "dst")) (EBinOp "+" (EVar "dstOff") (ELit (LInt 1)))) (EBinOp "-" (EVar "len") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pArrayBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
+(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayBlit" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayBlit: bad operands"))))
 (DTypeSig false "lowByte" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "lowByte" ((PVar "n")) (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 255))))
+(DTypeSig false "blockLength" (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int"))))
+(DFunDef false "blockLength" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "runtimePanic") (EVar "EPanic")) (ELit (LString "byteBlockMake: invalid buffer length"))) (EIf (EVar "otherwise") (EVar "n") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pByteBlockMake" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "byteBlockMake: invalid buffer length"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0))))))
+(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EApp (EVar "blockLength") (EVar "n"))) (ELit (LInt 0)))))
 (DFunDef false "pByteBlockMake" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockMake: bad operands"))))
 (DTypeSig false "pByteBlockLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockLength" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "b"))))
@@ -9637,7 +9629,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pByteBlockSetUnsafe" ((PCon "VInt" (PVar "i")) (PCon "VInt" (PVar "v")) (PCon "VByteBlock" (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "lowByte") (EVar "v"))) (EVar "b"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pByteBlockSetUnsafe" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockSetUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockCopyUnsafe" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
+(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "blockLength") (EVar "n"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
 (DFunDef false "pByteBlockCopyUnsafe" (PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockCopyUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "pByteBlockBlit" ((PCon "VByteBlock" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VByteBlock" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
