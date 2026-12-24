@@ -239,6 +239,10 @@ cutHubSrc =
   export
   label : String
   label = "n="
+
+  export
+  nought : Num a => a
+  nought = 0
   """
 
 stageCut : String -> <IO> Result String Unit
@@ -310,6 +314,9 @@ test "with the cutoff, an edit no importer observes leaves the importers' files 
         3
         "export\nscale : Int -> Int\nscale n = n * 2"
         "spare : Int -> Int\nspare n = n + 2\n\nexport\nscale : Int -> Int\nscale n = spare (n * 2)"),
+    labelFail
+      "the body of a definition with no parameter whose signature writes no context"
+      (expectAfterEdit 3 "label = \"n=\"" "label = \"m=\""),
   ]
 
 -- `hub` and `mid`, then a second version of each.
@@ -322,8 +329,8 @@ test "with the cutoff, an edit an importer observes has the importers checked ag
       "an unsigned function's body"
       (expectAfterEdit 4 "bump n = n + 1" "bump n = n + 2"),
     labelFail
-      "a parameterless definition's body"
-      (expectAfterEdit 4 "label = \"n=\"" "label = \"m=\""),
+      "the body of a definition with no parameter whose signature writes a context"
+      (expectAfterEdit 4 "nought = 0" "nought = 1"),
   ]
 
 test "without the cutoff, an edit of an import's body has its importers checked again" = withScratchDir

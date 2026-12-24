@@ -3,7 +3,7 @@
 -- again.
 
 import frontend.ast.{
-  Decl(..), LetBind(..), UseMember(..), UsePath(..), bareDecl
+  Decl(..), LetBind(..), Ty(..), UseMember(..), UsePath(..), bareDecl
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
@@ -20,12 +20,15 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- location and no binder id: two sources with equal text give every importer
 -- the same check.  An importer reads a type, interface, effect and extern
 -- declaration whole, and the types of the module's names, which the checker
--- decides from its signatures, from the body of a function that has no
--- signature, and from any definition that takes no parameter, whose being a
--- value or not it reads (`types/tc_groups.clausesDenoteValue`, which also reads
--- a `let rec` group and a signature whose context is under an effect row).  So
--- the one body left out is that of a function with a signature and parameters,
--- of an impl method with parameters, of a `test` and of a `prop`.  Of the names
+-- decides from its signatures and from the body of a function that has no
+-- signature.  Of a definition that takes no parameter it also reads whether it
+-- is a value, when a use of the name takes a dictionary: the signature writes
+-- a context, at its head or under its effect row, or the definition is an impl
+-- method or in a `let rec` group (`types/tc_groups.identIsValue`, which answers
+-- for a name whose signature writes no context without its body).  So the
+-- bodies left out are those of a definition with a signature that either has
+-- parameters or writes no context (`readsNoBody`), of an impl method with
+-- parameters, of a `test` and of a `prop`.  Of the names
 -- the module does not export it reads those a body it reads mentions
 -- (`readByImporters`), unless it is the module's test sibling, which reads
 -- them all (`readWhole`).  Of the functions an import lists it reads those a
@@ -39,9 +42,10 @@ observedDecls among mid decls =
 readDecls : OrdMap Unit -> String -> List Decl -> List Decl
 readDecls among mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
+  let plain = omFromNames (flatMap plainlySigned decls) omEmpty
   let observed =
     filterMap
-      (observedDecl signed)
+      (observedDecl signed plain)
       (zipDecls decls (declHeads (_ => True) decls))
   importsRead (if readWhole among mid then
     observed
@@ -118,8 +122,8 @@ public export data ObservedParts = ObservedParts {
 }
 
 -- `observedDecls` in parts.  A signature stands alone when the module exports
--- its function, `observedDecl` left no definition of it (it has parameters),
--- and no body the text keeps mentions it.  An importer is checked against such
+-- its name, `observedDecl` left no definition of it (`readsNoBody`), and no
+-- body the text keeps mentions it.  An importer is checked against such
 -- a signature only where it writes the name, so a module that gains one, or
 -- changes one, changes what the importers that write the name are checked
 -- against and no other's.  A body the text keeps is one an importer's check
@@ -227,17 +231,39 @@ zipDecls (whole :: wholes) (headed :: headeds) =
 zipDecls _ _ = []
 
 -- What is read of a declaration, given it whole and as `declHeads` leaves it
--- with every function kept.
-observedDecl : OrdMap Unit -> (Decl, Decl) -> Option Decl
-observedDecl signed (whole, headed) = match bareDecl whole
-  DFunDef _ name (_ :: _) _ _ _ if omHasKey name signed => None
+-- with every function kept.  [signed] are the names with a signature and
+-- [plain] those of them `plainlySigned` gives.
+observedDecl : OrdMap Unit -> OrdMap Unit -> (Decl, Decl) -> Option Decl
+observedDecl signed plain (whole, headed) = match bareDecl whole
+  DFunDef _ name params _ _ _ if readsNoBody signed plain name params => None
   DLetGroup _ _ => Some whole
   _ => Some headed
+
+-- Whether an importer's check reads nothing of the definition of [name] with
+-- the parameters [params].
+readsNoBody : OrdMap Unit -> OrdMap Unit -> String -> List a -> Bool
+readsNoBody signed plain name params =
+  if isEmpty params then omHasKey name plain else omHasKey name signed
 
 signedName : Decl -> List String
 signedName decl = match bareDecl decl
   DTypeSig _ name _ _ => [name]
   _ => []
+
+-- The name a signature that writes no context declares.  A use of such a name
+-- takes no dictionary, so it is a value to its importers whatever its
+-- definition is (`types/tc_groups.declaresUnconstrained`, which reads a
+-- signature as `writesContext` does).
+plainlySigned : Decl -> List String
+plainlySigned decl = match bareDecl decl
+  DTypeSig _ name ty _ if not (writesContext ty) => [name]
+  _ => []
+
+-- Whether a signature writes a context, at its head or under its effect row.
+writesContext : Ty -> Bool
+writesContext (TyConstrained _ _) = True
+writesContext (TyEffect _ _ inner) = writesContext inner
+writesContext _ = False
 
 -- [tree] with each location and each binder or evidence id of module [mid]
 -- replaced by one atom.  `frontend.ast_codec` writes a location as a file atom
