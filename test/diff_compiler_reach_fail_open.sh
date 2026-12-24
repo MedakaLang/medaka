@@ -173,7 +173,7 @@ case "$out0r" in
   project_reach=full) note "OK  a runtime diff answers full" ;;
   *) red "runtime arm: expected exactly project_reach=full, got: $out0r (log: $(cat "$rt0r/log.txt"))" ;;
 esac
-rt0v="$(printf 'runtime/vm/loop.c\n' | run_reach "$WORK/reach_body.sh")"
+rt0v="$(printf 'runtime/vm/apply.c\n' | run_reach "$WORK/reach_body.sh")"
 out0v="$(cat "$rt0v/out.txt" 2>/dev/null || true)"
 case "$out0v" in
   project_reach=none) note "OK  a VM-only runtime diff answers none" ;;

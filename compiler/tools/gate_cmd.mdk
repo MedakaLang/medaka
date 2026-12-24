@@ -3220,7 +3220,7 @@ failsOpen path =
    > isLinkedRuntimePath "runtime/medaka_rt.c"
    True
 
-   > isLinkedRuntimePath "runtime/vm/loop.c"
+   > isLinkedRuntimePath "runtime/vm/apply.c"
    False
 -}
 isLinkedRuntimePath : String -> Bool
