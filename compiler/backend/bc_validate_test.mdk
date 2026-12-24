@@ -1,6 +1,7 @@
 import backend.bc_validate.{validateObject, ValidationFault(..)}
 import backend.bc_object.*
 import backend.bc_isa.{Instruction(..), encodeInstructions, isaVersion}
+import backend.bc_isa_test_support_test.{op}
 import backend.runtime_layout.{abiVersion}
 import bytes as B
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
@@ -21,7 +22,7 @@ sample =
     []
     [NumberConstant IntBits 42, BoolConstant True]
     [BytecodeFunction 0]
-    [FunctionCode "main" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])]
+    [FunctionCode "main" 0 0 0 (code [op "CONST" [0], op "RETURN" []])]
     [NoSourceSite]
     (Some 0)
 
@@ -39,8 +40,8 @@ test "bytecode validator accepts a closed nullary initializer" =
 
 test "located dynamic calls check the source index for calls and tail transfers" =
   let call site =
-    withCode [Instruction 0 [0], Instruction 109 [0, site], Instruction 35 []]
-  let tail site = withCode [Instruction 0 [0], Instruction 110 [0, site]]
+    withCode [op "CONST" [0], op "CALL_DYNAMIC_AT" [0, site], op "RETURN" []]
+  let tail site = withCode [op "CONST" [0], op "TAIL_DYNAMIC_AT" [0, site]]
   let bad = Err (ValidationFault 0 5 "operand index out of bounds")
   expectAll [
     expectEqual (Ok ()) (validateObject (call 0)),
@@ -50,20 +51,20 @@ test "located dynamic calls check the source index for calls and tail transfers"
   ]
 
 test "located direct calls check arity and range before execution" =
-  let direct op count site =
-    let args = if count == 0 then [] else [Instruction 0 [0]]
-    let end = if op == 112 then [] else [Instruction 35 []]
-    withCode (args ++ [Instruction op [0, count, site]] ++ end)
+  let direct name count site =
+    let args = if count == 0 then [] else [op "CONST" [0]]
+    let end = if name == "TAIL_EXACT_AT" then [] else [op "RETURN" []]
+    withCode (args ++ [op name [0, count, site]] ++ end)
   expectAll
     (flatMap
-      (op =>
-        let count = if op == 113 then 1 else 0
+      (name =>
+        let count = if name == "CALL_OVER_AT" then 1 else 0
         [
-          expectEqual (Ok ()) (validateObject (direct op count 0)),
-          refuses (direct op count 1),
-          refuses (direct op (1 - count) 0),
+          expectEqual (Ok ()) (validateObject (direct name count 0)),
+          refuses (direct name count 1),
+          refuses (direct name (1 - count) 0),
         ])
-      [111, 112, 113])
+      ["CALL_EXACT_AT", "TAIL_EXACT_AT", "CALL_OVER_AT"])
 
 test "local type definitions require a valid owner and unreserved identity" = expectAll
   [
@@ -181,11 +182,10 @@ test "bytecode validator rejects malformed scalar and symbolic metadata" = expec
 
 test "operand stack validation rejects underflow, falloff and unconsumed returns" = expectAll
   [
-    refuses (withCode [Instruction 35 []]),
-    refuses (withCode [Instruction 0 [0]]),
-    refuses
-      (withCode [Instruction 0 [0], Instruction 0 [0], Instruction 35 []]),
-    refuses (withCode [Instruction 3 [], Instruction 0 [0], Instruction 35 []]),
+    refuses (withCode [op "RETURN" []]),
+    refuses (withCode [op "CONST" [0]]),
+    refuses (withCode [op "CONST" [0], op "CONST" [0], op "RETURN" []]),
+    refuses (withCode [op "DROP" [], op "CONST" [0], op "RETURN" []]),
     refuses (withCode []),
   ]
 
@@ -194,50 +194,50 @@ test "branch joins require equal operand stack heights" = expectAll [
     (Ok ())
     (validateObject
       (withCode [
-        Instruction 0 [1],
-        Instruction 20 [20],
-        Instruction 0 [0],
-        Instruction 19 [25],
-        Instruction 0 [0],
-        Instruction 35 [],
+        op "CONST" [1],
+        op "BRANCH_FALSE" [20],
+        op "CONST" [0],
+        op "JUMP" [25],
+        op "CONST" [0],
+        op "RETURN" [],
       ])),
   refuses
     (withCode [
-      Instruction 0 [1],
-      Instruction 20 [25],
-      Instruction 0 [0],
-      Instruction 0 [0],
-      Instruction 19 [30],
-      Instruction 0 [0],
-      Instruction 35 [],
+      op "CONST" [1],
+      op "BRANCH_FALSE" [25],
+      op "CONST" [0],
+      op "CONST" [0],
+      op "JUMP" [30],
+      op "CONST" [0],
+      op "RETURN" [],
     ]),
-  expectEqual (Ok ()) (validateObject (withCode [Instruction 19 [0]])),
+  expectEqual (Ok ()) (validateObject (withCode [op "JUMP" [0]])),
 ]
 
 test "slot and capture operands occupy independent bounded spaces" =
   let captured =
-    FunctionCode "captured" 0 0 1 (code [Instruction 96 [0], Instruction 35 []])
+    FunctionCode "captured" 0 0 1 (code [op "LOAD_CAPTURE" [0], op "RETURN" []])
   let object = { sample | initializer = None, functions = [captured] }
   expectAll [
     expectEqual (Ok ()) (validateObject object),
     refuses { object | functions = [{ captured | captureCount = 0 }] },
     refuses { object |
       functions =
-        [{ captured | code = code [Instruction 1 [0], Instruction 35 []] }],
+        [{ captured | code = code [op "LOAD_SLOT" [0], op "RETURN" []] }],
     },
     refuses { object | initializer = Some 0 },
   ]
 
 test "function modes and capture counts agree with referenced frames" =
   let target =
-    FunctionCode "target" 1 1 0 (code [Instruction 1 [0], Instruction 35 []])
+    FunctionCode "target" 1 1 0 (code [op "LOAD_SLOT" [0], op "RETURN" []])
   let caller =
     FunctionCode
       "main"
       0
       0
       0
-      (code [Instruction 0 [0], Instruction 29 [1, 1], Instruction 35 []])
+      (code [op "CONST" [0], op "CALL_EXACT" [1, 1], op "RETURN" []])
   let object = { sample |
     functions = [caller, target],
     references = [BytecodeFunction 0, BytecodeFunction 1],
@@ -247,15 +247,14 @@ test "function modes and capture counts agree with referenced frames" =
     refuses { object | functions = [caller, { target | captureCount = 1 }] },
     refuses { object |
       functions = [
-        { caller | code = code [Instruction 29 [1, 0], Instruction 35 []] },
+        { caller | code = code [op "CALL_EXACT" [1, 0], op "RETURN" []] },
         target,
       ],
     },
     refuses { object |
       functions = [
         { caller |
-          code =
-            code [Instruction 0 [0], Instruction 30 [1, 1], Instruction 35 []],
+          code = code [op "CONST" [0], op "CALL_PARTIAL" [1, 1], op "RETURN" []],
         },
         target,
       ],
@@ -263,8 +262,7 @@ test "function modes and capture counts agree with referenced frames" =
     refuses { object |
       functions = [
         { caller |
-          code =
-            code [Instruction 0 [0], Instruction 7 [1, 1], Instruction 35 []],
+          code = code [op "CONST" [0], op "CLOSURE" [1, 1], op "RETURN" []],
         },
         target,
       ],
@@ -273,12 +271,12 @@ test "function modes and capture counts agree with referenced frames" =
 
 test "reference operand kinds prevent global, extern and constant confusion" = expectAll
   [
-    refuses (withCode [Instruction 5 [0], Instruction 35 []]),
-    refuses (withCode [Instruction 36 [0, 0, 0], Instruction 35 []]),
-    refuses (withCode [Instruction 0 [2], Instruction 35 []]),
-    refuses (withCode [Instruction 11 [0, 0], Instruction 35 []]),
+    refuses (withCode [op "GLOBAL_GET" [0], op "RETURN" []]),
+    refuses (withCode [op "EXTERN_CALL" [0, 0, 0], op "RETURN" []]),
+    refuses (withCode [op "CONST" [2], op "RETURN" []]),
+    refuses (withCode [op "CONSTRUCTOR" [0, 0], op "RETURN" []]),
     refuses
-      { withCode [Instruction 0 [0], Instruction 6 [0], Instruction 0 [0], Instruction 35 []] |
+      { withCode [op "CONST" [0], op "GLOBAL_INIT" [0], op "CONST" [0], op "RETURN" []] |
         references = [GlobalImport "other" "x"],
       },
   ]
@@ -292,7 +290,11 @@ test "switch targets are checked against every function using the table" =
       0
       0
       0
-      (code [Instruction 11 [0, 0], Instruction 95 [1], Instruction 27 [0]])
+      (code [
+        op "CONSTRUCTOR" [0, 0],
+        op "SWITCH_HEADER" [1],
+        op "MATCH_FAIL" [0],
+      ])
   let object = { sample |
     constants = constants,
     references = references,
@@ -315,7 +317,7 @@ test "switch targets are checked against every function using the table" =
           0
           0
           0
-          (code [Instruction 95 [1], Instruction 27 [0]]),
+          (code [op "SWITCH_HEADER" [1], op "MATCH_FAIL" [0]]),
       ],
     },
   ]
@@ -341,7 +343,9 @@ test "shared switch tables propagate successors once at a consistent height" =
     TypeReference "m" "T"
       :: map (i => ConstructorReference 0 ("C" ++ intToString i) i 0) [0..count]
   let instructions =
-    flatMap (_ => [Instruction 11 [0, 0], Instruction 95 [count]]) [0..count]
+    flatMap
+      (_ => [op "CONSTRUCTOR" [0, 0], op "SWITCH_HEADER" [count]])
+      [0..count]
   let entry = FunctionCode "main" 0 0 0 (code instructions)
   expectEqual
     (Ok ())
@@ -360,14 +364,14 @@ test "reusing a switch table with a different outgoing height is refused" =
       0
       0
       (code [
-        Instruction 11 [0, 0],
-        Instruction 95 [1],
-        Instruction 11 [0, 0],
-        Instruction 3 [],
-        Instruction 19 [0],
-        Instruction 0 [2],
-        Instruction 11 [0, 0],
-        Instruction 95 [1],
+        op "CONSTRUCTOR" [0, 0],
+        op "SWITCH_HEADER" [1],
+        op "CONSTRUCTOR" [0, 0],
+        op "DROP" [],
+        op "JUMP" [0],
+        op "CONST" [2],
+        op "CONSTRUCTOR" [0, 0],
+        op "SWITCH_HEADER" [1],
       ])
   let object = { sample |
     constants = [ConstructorConstant 1, table, UnitConstant],
@@ -377,28 +381,27 @@ test "reusing a switch table with a different outgoing height is refused" =
   refuses object
 
 test "primitive opcodes require a supported representation" =
-  let binary opcode kind = withCode [
-    Instruction 0 [0],
-    Instruction 0 [0],
-    Instruction opcode [kind],
-    Instruction 35 [],
+  let binary name kind = withCode [
+    op "CONST" [0],
+    op "CONST" [0],
+    op name [kind],
+    op "RETURN" [],
   ]
   expectAll [
-    expectEqual (Ok ()) (validateObject (binary 37 0)),
+    expectEqual (Ok ()) (validateObject (binary "ADD" 0)),
     expectEqual
       (Ok ())
-      (validateObject { binary 56 10 | constants = [TextConstant "a"] }),
-    refuses (binary 37 10),
-    refuses (binary 56 0),
+      (validateObject { binary "APPEND" 10 | constants = [TextConstant "a"] }),
+    refuses (binary "ADD" 10),
+    refuses (binary "APPEND" 0),
+    refuses (withCode [op "CONST" [1], op "NEGATE" [8], op "RETURN" []]),
     refuses
-      (withCode [Instruction 0 [1], Instruction 53 [8], Instruction 35 []]),
-    refuses
-      (withCode [Instruction 0 [0], Instruction 54 [1, 0], Instruction 35 []]),
+      (withCode [op "CONST" [0], op "NEGATE_CHECKED" [1, 0], op "RETURN" []]),
   ]
 
 test "dictionary method references must be closed functions" =
   let method =
-    FunctionCode "method" 0 0 0 (code [Instruction 0 [0], Instruction 35 []])
+    FunctionCode "method" 0 0 0 (code [op "CONST" [0], op "RETURN" []])
   let object = { sample |
     initializer = None,
     functions = [method],
@@ -455,7 +458,7 @@ test "many functions sharing duplicate switch destinations stay compact" =
           0
           0
           0
-          (code [Instruction 11 [0, 0], Instruction 95 [count]]))
+          (code [op "CONSTRUCTOR" [0, 0], op "SWITCH_HEADER" [count]]))
       [0..count]
   expectEqual
     (Ok ())
@@ -476,7 +479,7 @@ test "compressed dense switch graphs fail with a located work limit" =
       :: map (i => ConstructorReference 0 ("C" ++ intToString i) i 0) [0..count]
   let instructions =
     flatMap
-      (i => [Instruction 11 [0, 0], Instruction 95 [count + i]])
+      (i => [op "CONSTRUCTOR" [0, 0], op "SWITCH_HEADER" [count + i]])
       [0..count]
   let functions =
     map
@@ -495,7 +498,7 @@ test "compressed dense switch graphs fail with a located work limit" =
     Ok _ => fail "dense graph exceeded its validation budget"
 
 test "dictionary templates accept ordered witness inputs and closed method references" =
-  let object = { withCode [Instruction 98 [], Instruction 98 [], Instruction 98 [], Instruction 97 [1, 3], Instruction 35 []] |
+  let object = { withCode [op "NULL_DICT" [], op "NULL_DICT" [], op "NULL_DICT" [], op "MAKE_DICT" [1, 3], op "RETURN" []] |
     references = [BytecodeFunction 0, DictionaryTemplate "I" "T" [0] 1 2],
   }
   expectAll [
@@ -508,7 +511,7 @@ test "dictionary templates accept ordered witness inputs and closed method refer
       }),
     expectEqual
       (Ok ())
-      (validateObject { withCode [Instruction 97 [0, 0], Instruction 35 []] |
+      (validateObject { withCode [op "MAKE_DICT" [0, 0], op "RETURN" []] |
         references = [DictionaryTemplate "I" "T" [] 0 0],
       }),
     refuses { object |
@@ -543,20 +546,20 @@ test "dictionary construction refuses wrong reference kinds, counts and stack in
   let program instructions = { withCode instructions | references = references }
   expectAll [
     refuses
-      (program [Instruction 98 [], Instruction 97 [0, 1], Instruction 35 []]),
+      (program [op "NULL_DICT" [], op "MAKE_DICT" [0, 1], op "RETURN" []]),
     refuses
-      (program [Instruction 98 [], Instruction 97 [0, 2], Instruction 35 []]),
+      (program [op "NULL_DICT" [], op "MAKE_DICT" [0, 2], op "RETURN" []]),
     refuses
       (program [
-        Instruction 98 [],
-        Instruction 98 [],
-        Instruction 97 [1, 2],
-        Instruction 35 [],
+        op "NULL_DICT" [],
+        op "NULL_DICT" [],
+        op "MAKE_DICT" [1, 2],
+        op "RETURN" [],
       ]),
-    refuses { program [Instruction 97 [0, 0], Instruction 35 []] |
+    refuses { program [op "MAKE_DICT" [0, 0], op "RETURN" []] |
       references = [DictionaryDefinition "I" "T" [] [] []],
     },
-    refuses { program [Instruction 97 [0, 0], Instruction 35 []] |
+    refuses { program [op "MAKE_DICT" [0, 0], op "RETURN" []] |
       references = [DictionaryReference "I" "T" 1 0 0],
     },
     refuses { sample |

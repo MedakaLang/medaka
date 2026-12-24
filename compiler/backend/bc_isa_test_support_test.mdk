@@ -1,0 +1,19 @@
+-- Shared helpers for the bytecode tests that write or look for instructions
+-- ([P-TEST-SIBLING]): an opcode is spelled by its name in `bc_isa.opcodeRows`.  It
+-- holds no tests of its own.
+
+import backend.bc_isa.{Instruction(..), opcodeNamed}
+
+export
+opcode : String -> Int
+opcode name = match opcodeNamed name
+  Some row => row.ordinal
+  None => panic "no opcode named \{name}"
+
+export
+op : String -> List Int -> Instruction
+op name operands = Instruction (opcode name) operands
+
+export
+isOp : String -> Instruction -> Bool
+isOp name (Instruction ordinal _) = ordinal == opcode name

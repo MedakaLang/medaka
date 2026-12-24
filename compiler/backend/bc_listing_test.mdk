@@ -1,7 +1,8 @@
 -- Tests of `backend.bc_listing`: a listing names every function, puts every
 -- instruction at its byte offset, and shows each operand with what it names.
 
-import backend.bc_isa.{Instruction(..), encodeInstructions, opcodeNamed}
+import backend.bc_isa.{Instruction(..), encodeInstructions}
+import backend.bc_isa_test_support_test.{op}
 import backend.bc_listing.{renderListing}
 import backend.bc_object.{
   BytecodeObject(..), Constant(..), FunctionCode(..), NumberKind(..),
@@ -10,11 +11,6 @@ import backend.bc_object.{
 import bytes as B
 import string.{join}
 import test.{expectEqual, expectTextContainsAll}
-
-op : String -> List Int -> Instruction
-op name operands = match opcodeNamed name
-  Some row => Instruction row.ordinal operands
-  None => panic "no opcode named \{name}"
 
 codeOf : List Instruction -> B.Bytes
 codeOf instructions = match encodeInstructions instructions
