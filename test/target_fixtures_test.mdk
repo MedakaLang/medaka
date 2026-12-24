@@ -9,8 +9,18 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads
    goldens, neither of which the interpreter binds. -}
 
-import test_process.{medakaBin, medakaRoot, underRoot, boundedVerb}
-import test.{Expectation, expectEach, expectGolden, fail}
+import test_process.{
+  boundedVerb, medakaBin, medakaRoot, underRoot, withScratchDir
+}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectGolden,
+  expectTextContainsAll,
+  fail,
+}
 import env
 import string.{replaceAll, startsWith}
 
@@ -303,6 +313,42 @@ test "target_fixtures: a project's target is found from any directory and read o
       ["-o", "/dev/null"]
       "profile_control_char/main.mdk",
   ]
+
+-- `medaka test` builds the program around a test, a property or a doctest for the
+-- host that engine runs on, so an extern that host does not bind is refused at its
+-- declaration there too, and one bound for both hosts runs.
+test "target_fixtures: a test that reaches an extern its host does not bind is refused at the extern" = withScratchDir
+  (dir => expectAll [
+    probeCase dir "js" "  bind js \"labs\"\n" 1 [
+      "js.mdk:3:7: the extern `labs` is reached via",
+      "has no binding for the host `c`",
+      "(it binds `js`)",
+    ],
+    probeCase dir "both" "  bind js \"labs\"\n  bind c \"labs\"\n" 0 [
+      "2/2 passed",
+    ],
+  ])
+
+-- `medaka test --native` of [name].mdk, which tests `labs` bound by [binds].
+probeCase : String ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+probeCase dir name binds code texts =
+  let file = "\{dir}/\{name}.mdk"
+  let row = if code == 0 then "<FFI \"js\", FFI \"c\">" else "<FFI \"js\">"
+  let source =
+    "import test.{expectEqual}\n\nextern labs : Int -> \{row} Int\n\{binds}\ntest \"t\" = expectEqual 5 (labs (-5))\n\nprop \"p\" (x : Int) = labs (-5) == 5\n"
+  match writeFile file source
+    Err e => fail "could not write \{file}: \{e}"
+    Ok _ => match boundedVerb (medakaBin ()) ["test", "--native", file]
+      Err e => fail "could not spawn: \{e}"
+      Ok (got, out, err) => expectAll [
+        expectEqual code got,
+        expectTextContainsAll texts (out ++ err),
+      ]
 
 -- `T-TARGET-NO-BINDING`: an extern the program reaches, with no binding for
 -- the host the profile calls foreign code through, is refused at its
