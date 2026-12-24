@@ -66,7 +66,7 @@
 #
 # A signature is the gate's own one-line reduction of one ordering's behaviour:
 #
-#   check=<exit>;codes=<sorted,comma>;schemes=<scheme dump>;run=<exit>:<stdout>;build=<exit>/<exec-exit>:<stdout>
+#   check=<exit>;codes=<sorted,comma>;schemes=<scheme dump>;run=<exit>:<stdout>;build=<exit>/<exec-exit>:<stdout>;wasm=<exit>/<exec-exit>:<stdout>
 #
 # ⚠️ Do not hand-derive that shape from this line either — the gate is the authority
 # on it and this comment can rot. `grep -n "printf 'check=" test/diff_compiler_import_order.sh`
@@ -86,12 +86,12 @@
 # became the regression guards for the fix, exactly as the header prescribes:
 #
 #   1253-record-form-ctor-head-decided-by-import-order  -> #1253, now
-#       check=1;codes=R-AMBIGUOUS-CTOR;schemes=;run=1:;build=1/-: in EVERY ordering
+#       check=1;codes=R-AMBIGUOUS-CTOR;schemes=;run=1:;build=1/-:;wasm=1/-: in EVERY ordering
 #       (resolve's ctor-ambiguity peer now fires at record heads).
 #   1284-overlay-sibling-ctor-beats-named-import        -> #1284, was
-#       check=0;…;run=0:s\n;build=0/0:s\n in every ordering.
+#       check=0;…;run=0:s\n;build=0/0:s\n;wasm=0/0:s\n in every ordering.
 #   733-wildcard-import-ctor-falls-to-universe          -> #733 item 1c, now
-#       check=0;…;run=0:1\n;build=0/0:1\n in every ordering.
+#       check=0;…;run=0:1\n;build=0/0:1\n;wasm=0/0:1\n in every ordering.
 #
 # ⚠️ #733 IS NOT FULLY DRAINED — the row below is still live, so the issue stays
 # open. Item 1c was one of its symptoms, not the whole of it.
