@@ -1,5 +1,5 @@
 # META
-source_lines=722
+source_lines=758
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -491,6 +491,7 @@ policyRemarks absolute entry policy =
     ++ startedWriteRemarks policy
     ++ startedDirRemarks policy
     ++ hostRemarks policy
+    ++ starRemarks policy
 
 -- What `medaka manifest` says about the manifest it printed as [toml], to
 -- whoever decides whether to grant it: where a grant hands authority to
@@ -513,6 +514,7 @@ manifestRemarks absolute entry toml = match readPolicy "" (asGrants toml)
       ++ startedWriteRemarks needs
       ++ startedDirRemarks needs
       ++ hostRemarks needs
+      ++ starRemarks needs
 
 -- A manifest's text with its tables named as a policy names them, so that the
 -- policy reader gives what a policy of the same lines would grant.
@@ -713,11 +715,45 @@ grantedHosts policy =
     _ => []
 
 -- A `Net` pattern with a `/` before its `*` is a URL whose host is complete.
+-- The `//` after a URL's scheme ends no host, and a pattern that is the whole
+-- of the host is no bound on it to mistake.
 hostRemarks : RunPolicy -> List String
 hostRemarks policy =
-  let open host =
+  let open pattern =
+    let host = afterScheme pattern
     host /= "*" && endsWith "*" host && isNone (stringIndexOf "/" host)
   map hostRemark (unique (filter open (grantedHosts policy)))
+
+-- A URL without its scheme, `a.com/x` of `https://a.com/x`; any other text as
+-- it is.
+afterScheme : String -> String
+afterScheme text = match stringIndexOf "://" text
+  Some at => stringSlice (at + 3) (stringLength text) text
+  None => text
+
+-- An element with a `*` that makes no pattern: one before the element's last
+-- character, at a label whose elements are patterns, and any at all at `Env`,
+-- whose elements are names.
+starRemarks : RunPolicy -> List String
+starRemarks policy =
+  flatMap
+    ((label, grant) => match grant
+      Elements elements =>
+        map (starRemark label) (filter (literalStar label) elements)
+      _ => [])
+    policy.grants
+
+literalStar : String -> String -> Bool
+literalStar "Env" element = isSome (stringIndexOf "*" element)
+literalStar _ "" = False
+literalStar _ element =
+  isSome (stringIndexOf "*" (stringSlice 0 (stringLength element - 1) element))
+
+starRemark : String -> String -> String
+starRemark "Env" element =
+  "`Env` \"\{element}\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable"
+starRemark label element =
+  "`\{label}` \"\{element}\" is the one name it spells: only a `*` that ends an element makes a pattern, and one before the end is an ordinary character"
 
 hostRemark : String -> String
 hostRemark pattern =
@@ -829,9 +865,9 @@ hostRemark pattern =
 (DFunDef false "combinations" ((PList)) (EListLit (EListLit)))
 (DFunDef false "combinations" ((PCons (PTuple (PVar "axis") (PVar "values")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EVar "combinations") (EVar "rest"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "value")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "value")) (EVar "$sec$s")))) (EVar "later")))) (EVar "values")))))
 (DTypeSig true "policyRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "startedWriteRemarks") (EVar "policy"))) (EApp (EVar "startedDirRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
+(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "startedWriteRemarks") (EVar "policy"))) (EApp (EVar "startedDirRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))) (EApp (EVar "starRemarks") (EVar "policy"))))
 (DTypeSig true "manifestRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "manifestRemarks" ((PVar "absolute") (PVar "entry") (PVar "toml")) (EMatch (EApp (EApp (EVar "readPolicy") (ELit (LString ""))) (EApp (EVar "asGrants") (EVar "toml"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "needs")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "handedOnRemarks") (EVar "needs")) (EApp (EVar "wholeWriteRemarks") (EVar "needs"))) (EApp (EVar "linkRemarks") (EVar "needs"))) (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "needs"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "needs"))) (EApp (EVar "startedReadRemarks") (EVar "needs"))) (EApp (EVar "startedWriteRemarks") (EVar "needs"))) (EApp (EVar "startedDirRemarks") (EVar "needs"))) (EApp (EVar "hostRemarks") (EVar "needs"))))))
+(DFunDef false "manifestRemarks" ((PVar "absolute") (PVar "entry") (PVar "toml")) (EMatch (EApp (EApp (EVar "readPolicy") (ELit (LString ""))) (EApp (EVar "asGrants") (EVar "toml"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "needs")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "handedOnRemarks") (EVar "needs")) (EApp (EVar "wholeWriteRemarks") (EVar "needs"))) (EApp (EVar "linkRemarks") (EVar "needs"))) (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "needs"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "needs"))) (EApp (EVar "startedReadRemarks") (EVar "needs"))) (EApp (EVar "startedWriteRemarks") (EVar "needs"))) (EApp (EVar "startedDirRemarks") (EVar "needs"))) (EApp (EVar "hostRemarks") (EVar "needs"))) (EApp (EVar "starRemarks") (EVar "needs"))))))
 (DTypeSig false "asGrants" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "asGrants" ((PVar "toml")) (EBlock (DoLet false false (PVar "needs") (ELit (LString "[package.capabilities"))) (DoLet false true (PVar "renamed") (ELam ((PVar "line")) (EIf (EApp (EApp (EVar "stringStartsWith") (EVar "needs")) (EVar "line")) (EBinOp "++" (ELit (LString "[agent.capabilities")) (EApp (EApp (EVar "afterPrefix") (EApp (EVar "stringLength") (EVar "needs"))) (EVar "line"))) (EVar "line")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EVar "renamed")) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "toml")))))))
 (DTypeSig false "handedOnRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
@@ -874,7 +910,18 @@ hostRemark pattern =
 (DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "grantedHosts" ((PVar "policy")) (EBlock (DoLet false true (PVar "onAxis") (ELam ((PVar "axes")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Host"))) (EVar "axes")) (arm (PCon "Some" (PCon "Some" (PVar "hosts"))) () (EVar "hosts")) (arm PWild () (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Net"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "hosts"))) () (EVar "hosts")) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "onAxis") (EVar "axes"))) (arm (PCon "Some" (PCon "Tables" (PVar "tables"))) () (EApp (EApp (EVar "flatMap") (EVar "onAxis")) (EApp (EVar "M.values") (EVar "tables")))) (arm PWild () (EListLit))))))
 (DTypeSig false "hostRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "hostRemarks" ((PVar "policy")) (EBlock (DoLet false true (PVar "open") (ELam ((PVar "host")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "host") (ELit (LString "*"))) (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "host"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "host")))))) (DoExpr (EApp (EApp (EVar "map") (EVar "hostRemark")) (EApp (EVar "unique") (EApp (EApp (EVar "filter") (EVar "open")) (EApp (EVar "grantedHosts") (EVar "policy"))))))))
+(DFunDef false "hostRemarks" ((PVar "policy")) (EBlock (DoLet false true (PVar "open") (ELam ((PVar "pattern")) (EBlock (DoLet false false (PVar "host") (EApp (EVar "afterScheme") (EVar "pattern"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "host") (ELit (LString "*"))) (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "host"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "host")))))))) (DoExpr (EApp (EApp (EVar "map") (EVar "hostRemark")) (EApp (EVar "unique") (EApp (EApp (EVar "filter") (EVar "open")) (EApp (EVar "grantedHosts") (EVar "policy"))))))))
+(DTypeSig false "afterScheme" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "afterScheme" ((PVar "text")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "://"))) (EVar "text")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "at") (ELit (LInt 3)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))) (arm (PCon "None") () (EVar "text"))))
+(DTypeSig false "starRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "starRemarks" ((PVar "policy")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "label") (PVar "grant"))) (EMatch (EVar "grant") (arm (PCon "Elements" (PVar "elements")) () (EApp (EApp (EVar "map") (EApp (EVar "starRemark") (EVar "label"))) (EApp (EApp (EVar "filter") (EApp (EVar "literalStar") (EVar "label"))) (EVar "elements")))) (arm PWild () (EListLit))))) (EFieldAccess (EVar "policy") "grants")))
+(DTypeSig false "literalStar" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "literalStar" ((PLit (LString "Env")) (PVar "element")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "*"))) (EVar "element"))))
+(DFunDef false "literalStar" (PWild (PLit (LString ""))) (EVar "False"))
+(DFunDef false "literalStar" (PWild (PVar "element")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "*"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "element")) (ELit (LInt 1)))) (EVar "element")))))
+(DTypeSig false "starRemark" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "starRemark" ((PLit (LString "Env")) (PVar "element")) (EBinOp "++" (EBinOp "++" (ELit (LString "`Env` \"")) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString "\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable"))))
+(DFunDef false "starRemark" ((PVar "label") (PVar "element")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` \""))) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString "\" is the one name it spells: only a `*` that ends an element makes a pattern, and one before the end is an ordinary character"))))
 (DTypeSig false "hostRemark" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hostRemark" ((PVar "pattern")) (EBlock (DoLet false false (PVar "stem") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "pattern")) (ELit (LInt 1)))) (EVar "pattern"))) (DoLet false false (PVar "dot") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "stem")) (ELit (LString "")) (ELit (LString ".")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Net` \"")) (EApp (EVar "$core.display") (EVar "pattern"))) (ELit (LString "\" is a text prefix, and also admits a host such as `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "dot"))) (ELit (LString "other.net`; grant the exact host names"))))))
 # MARK
@@ -982,9 +1029,9 @@ hostRemark pattern =
 (DFunDef false "combinations" ((PList)) (EListLit (EListLit)))
 (DFunDef false "combinations" ((PCons (PTuple (PVar "axis") (PVar "values")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EVar "combinations") (EVar "rest"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "value")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "value")) (EVar "$sec$s")))) (EVar "later")))) (EVar "values")))))
 (DTypeSig true "policyRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "startedWriteRemarks") (EVar "policy"))) (EApp (EVar "startedDirRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
+(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "startedWriteRemarks") (EVar "policy"))) (EApp (EVar "startedDirRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))) (EApp (EVar "starRemarks") (EVar "policy"))))
 (DTypeSig true "manifestRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "manifestRemarks" ((PVar "absolute") (PVar "entry") (PVar "toml")) (EMatch (EApp (EApp (EVar "readPolicy") (ELit (LString ""))) (EApp (EVar "asGrants") (EVar "toml"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "needs")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "handedOnRemarks") (EVar "needs")) (EApp (EVar "wholeWriteRemarks") (EVar "needs"))) (EApp (EVar "linkRemarks") (EVar "needs"))) (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "needs"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "needs"))) (EApp (EVar "startedReadRemarks") (EVar "needs"))) (EApp (EVar "startedWriteRemarks") (EVar "needs"))) (EApp (EVar "startedDirRemarks") (EVar "needs"))) (EApp (EVar "hostRemarks") (EVar "needs"))))))
+(DFunDef false "manifestRemarks" ((PVar "absolute") (PVar "entry") (PVar "toml")) (EMatch (EApp (EApp (EVar "readPolicy") (ELit (LString ""))) (EApp (EVar "asGrants") (EVar "toml"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "needs")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "handedOnRemarks") (EVar "needs")) (EApp (EVar "wholeWriteRemarks") (EVar "needs"))) (EApp (EVar "linkRemarks") (EVar "needs"))) (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "needs"))) (EApp (EApp (EApp (EVar "sourceRemarks") (EVar "absolute")) (EVar "entry")) (EVar "needs"))) (EApp (EVar "startedReadRemarks") (EVar "needs"))) (EApp (EVar "startedWriteRemarks") (EVar "needs"))) (EApp (EVar "startedDirRemarks") (EVar "needs"))) (EApp (EVar "hostRemarks") (EVar "needs"))) (EApp (EVar "starRemarks") (EVar "needs"))))))
 (DTypeSig false "asGrants" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "asGrants" ((PVar "toml")) (EBlock (DoLet false false (PVar "needs") (ELit (LString "[package.capabilities"))) (DoLet false true (PVar "renamed") (ELam ((PVar "line")) (EIf (EApp (EApp (EVar "stringStartsWith") (EVar "needs")) (EVar "line")) (EBinOp "++" (ELit (LString "[agent.capabilities")) (EApp (EApp (EVar "afterPrefix") (EApp (EVar "stringLength") (EVar "needs"))) (EVar "line"))) (EVar "line")))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EVar "renamed")) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "toml")))))))
 (DTypeSig false "handedOnRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1027,6 +1074,17 @@ hostRemark pattern =
 (DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "grantedHosts" ((PVar "policy")) (EBlock (DoLet false true (PVar "onAxis") (ELam ((PVar "axes")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Host"))) (EVar "axes")) (arm (PCon "Some" (PCon "Some" (PVar "hosts"))) () (EVar "hosts")) (arm PWild () (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Net"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "hosts"))) () (EVar "hosts")) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "onAxis") (EVar "axes"))) (arm (PCon "Some" (PCon "Tables" (PVar "tables"))) () (EApp (EApp (EDictApp "flatMap") (EVar "onAxis")) (EApp (EVar "M.values") (EVar "tables")))) (arm PWild () (EListLit))))))
 (DTypeSig false "hostRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "hostRemarks" ((PVar "policy")) (EBlock (DoLet false true (PVar "open") (ELam ((PVar "host")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "host") (ELit (LString "*"))) (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "host"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "host")))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "hostRemark")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filter") (EVar "open")) (EApp (EVar "grantedHosts") (EVar "policy"))))))))
+(DFunDef false "hostRemarks" ((PVar "policy")) (EBlock (DoLet false true (PVar "open") (ELam ((PVar "pattern")) (EBlock (DoLet false false (PVar "host") (EApp (EVar "afterScheme") (EVar "pattern"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "host") (ELit (LString "*"))) (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "host"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "host")))))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "hostRemark")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filter") (EVar "open")) (EApp (EVar "grantedHosts") (EVar "policy"))))))))
+(DTypeSig false "afterScheme" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "afterScheme" ((PVar "text")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "://"))) (EVar "text")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "at") (ELit (LInt 3)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))) (arm (PCon "None") () (EVar "text"))))
+(DTypeSig false "starRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "starRemarks" ((PVar "policy")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "label") (PVar "grant"))) (EMatch (EVar "grant") (arm (PCon "Elements" (PVar "elements")) () (EApp (EApp (EMethodRef "map") (EApp (EVar "starRemark") (EVar "label"))) (EApp (EApp (EMethodRef "filter") (EApp (EVar "literalStar") (EVar "label"))) (EVar "elements")))) (arm PWild () (EListLit))))) (EFieldAccess (EVar "policy") "grants")))
+(DTypeSig false "literalStar" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "literalStar" ((PLit (LString "Env")) (PVar "element")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "*"))) (EVar "element"))))
+(DFunDef false "literalStar" (PWild (PLit (LString ""))) (EVar "False"))
+(DFunDef false "literalStar" (PWild (PVar "element")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "*"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "element")) (ELit (LInt 1)))) (EVar "element")))))
+(DTypeSig false "starRemark" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "starRemark" ((PLit (LString "Env")) (PVar "element")) (EBinOp "++" (EBinOp "++" (ELit (LString "`Env` \"")) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString "\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable"))))
+(DFunDef false "starRemark" ((PVar "label") (PVar "element")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` \""))) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString "\" is the one name it spells: only a `*` that ends an element makes a pattern, and one before the end is an ordinary character"))))
 (DTypeSig false "hostRemark" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "hostRemark" ((PVar "pattern")) (EBlock (DoLet false false (PVar "stem") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "pattern")) (ELit (LInt 1)))) (EVar "pattern"))) (DoLet false false (PVar "dot") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "stem")) (ELit (LString "")) (ELit (LString ".")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Net` \"")) (EApp (EVar "$core.display") (EVar "pattern"))) (ELit (LString "\" is a text prefix, and also admits a host such as `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "dot"))) (ELit (LString "other.net`; grant the exact host names"))))))

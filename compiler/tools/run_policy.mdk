@@ -487,6 +487,7 @@ policyRemarks absolute entry policy =
     ++ startedWriteRemarks policy
     ++ startedDirRemarks policy
     ++ hostRemarks policy
+    ++ starRemarks policy
 
 -- What `medaka manifest` says about the manifest it printed as [toml], to
 -- whoever decides whether to grant it: where a grant hands authority to
@@ -509,6 +510,7 @@ manifestRemarks absolute entry toml = match readPolicy "" (asGrants toml)
       ++ startedWriteRemarks needs
       ++ startedDirRemarks needs
       ++ hostRemarks needs
+      ++ starRemarks needs
 
 -- A manifest's text with its tables named as a policy names them, so that the
 -- policy reader gives what a policy of the same lines would grant.
@@ -709,11 +711,45 @@ grantedHosts policy =
     _ => []
 
 -- A `Net` pattern with a `/` before its `*` is a URL whose host is complete.
+-- The `//` after a URL's scheme ends no host, and a pattern that is the whole
+-- of the host is no bound on it to mistake.
 hostRemarks : RunPolicy -> List String
 hostRemarks policy =
-  let open host =
+  let open pattern =
+    let host = afterScheme pattern
     host /= "*" && endsWith "*" host && isNone (stringIndexOf "/" host)
   map hostRemark (unique (filter open (grantedHosts policy)))
+
+-- A URL without its scheme, `a.com/x` of `https://a.com/x`; any other text as
+-- it is.
+afterScheme : String -> String
+afterScheme text = match stringIndexOf "://" text
+  Some at => stringSlice (at + 3) (stringLength text) text
+  None => text
+
+-- An element with a `*` that makes no pattern: one before the element's last
+-- character, at a label whose elements are patterns, and any at all at `Env`,
+-- whose elements are names.
+starRemarks : RunPolicy -> List String
+starRemarks policy =
+  flatMap
+    ((label, grant) => match grant
+      Elements elements =>
+        map (starRemark label) (filter (literalStar label) elements)
+      _ => [])
+    policy.grants
+
+literalStar : String -> String -> Bool
+literalStar "Env" element = isSome (stringIndexOf "*" element)
+literalStar _ "" = False
+literalStar _ element =
+  isSome (stringIndexOf "*" (stringSlice 0 (stringLength element - 1) element))
+
+starRemark : String -> String -> String
+starRemark "Env" element =
+  "`Env` \"\{element}\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable"
+starRemark label element =
+  "`\{label}` \"\{element}\" is the one name it spells: only a `*` that ends an element makes a pattern, and one before the end is an ordinary character"
 
 hostRemark : String -> String
 hostRemark pattern =

@@ -371,7 +371,8 @@ test "a write grant that admits the policy or the source is remarked" = expectAl
       (length (remarksOf [("FileWrite", Elements ["/home/u/proj/pol.toml"])])),
     expectEqual
       1
-      (length
+      (count
+        (contains "admits this policy file")
         (remarksOn "/home/u/proj/pol.toml" None [
           ("FileWrite", Elements ["*.toml", "pol.toml"]),
         ])),
@@ -385,6 +386,31 @@ test "a write grant apart from the policy and the source is not remarked" = expe
     expectEqual [] (remarksOf [("FileWrite", Elements ["*"])]),
     expectEqual [] (remarksOn "pol.toml" None [("FileWrite", Elements [])]),
   ]
+
+test "a `Net` URL pattern is remarked when its `*` ends the host" = expectAll [
+  expectEqual
+    [
+      "`Net` \"https://a.com*\" is a text prefix, and also admits a host such as `https://a.com.other.net`; grant the exact host names",
+    ]
+    (remarksOf [("Net", Elements ["https://a.com*"])]),
+  expectEqual
+    []
+    (remarksOf [("Net", Elements ["https://a.com/api/*", "https://*", "*"])]),
+]
+
+test "a `*` that makes no pattern is remarked" = expectAll [
+  expectEqual
+    [
+      "`Net` \"*.a.com\" is the one name it spells: only a `*` that ends an element makes a pattern, and one before the end is an ordinary character",
+    ]
+    (remarksOf [("Net", Elements ["*.a.com"])]),
+  expectEqual
+    [
+      "`Env` \"HOME*\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable",
+    ]
+    (remarksOf [("Env", Elements ["HOME*", "PATH"])]),
+  expectEqual [] (remarksOf [("FileRead", Elements ["in/*", "", "*"])]),
+]
 
 test "a `Net` host pattern is remarked once, on the key and on the axis" = expectAll
   [
