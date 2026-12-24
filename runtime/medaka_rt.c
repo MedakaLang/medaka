@@ -219,12 +219,17 @@ MDK_HOT void mdk_gc_wb(void *cell) {
   if (__builtin_expect(mdk_gc_generational, 0)) mdk_gc_wb_slow(cell);
 }
 
-/* The barrier of generated code, which calls it after a store of a pointer
- * word: it tests the word's tag itself, before the call, so that a store of an
- * immediate is free of both.  `base` is the start of a heap cell or lies
- * outside the heap (a static cell). */
-MDK_HOT void mdk_gc_wb_base(void *base) {
-  if (__builtin_expect(mdk_gc_generational, 0)) mdk_gc_wb_base_slow(base);
+/* The barrier of generated code, called after a store of `value` into the cell
+ * that starts at `base` (or a static cell, outside the heap).  An immediate
+ * (odd) word is no pointer and needs no barrier; that test comes first because
+ * it reads no memory, and it folds away where the link can see the word.
+ *
+ * Generated code calls this and writes no test of its own: a branch on a
+ * stored word in a function's IR is a branch its source did not write, and
+ * pds/test/constant_time_signing.sh counts those in the signing closure. */
+MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
+  if ((value & 1) == 0 && __builtin_expect(mdk_gc_generational, 0))
+    mdk_gc_wb_base_slow(base);
 }
 #endif /* MDK_HOT_ELSEWHERE */
 
@@ -500,13 +505,20 @@ static GC_warn_proc mdk_gc_prev_warn = 0;
 static long mdk_gc_stress_every = 0;
 static long mdk_gc_stress_count = 0;
 
-/* The two entry points of the vendored libgc's many-under-manual-vdb.patch, null
- * against any other libgc: generational mode needs both and stays off without
- * them.  This file may be linked against the installed libgc (an object written
- * by --emit-rt-obj is), so the reference is a weak one, which an ELF link
- * leaves null when the library has no such symbol.  A Mach-O link has no such
- * reference to a static library, so the mode is not offered there. */
-#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2 && defined(__ELF__)
+/* The two entry points of the vendored libgc's many-under-manual-vdb.patch:
+ * generational mode needs both and stays off without them.
+ *
+ * Compiled against any other libgc's headers (the patch's gc.h defines the
+ * macro tested here) they are null constants, the mode can never be asked for,
+ * and the compiler drops its code from this file, the check of the marks
+ * included: a program linked against an installed libgc does not carry it.
+ *
+ * Compiled against the vendored headers this file may still be linked against
+ * the installed libgc (an object written by --emit-rt-obj is), so the
+ * reference is a weak one, which an ELF link leaves null when the library has
+ * no such symbol.  A Mach-O link has no such reference to a static library, so
+ * the mode is not offered there. */
+#if defined(GC_MDK_MANY_UNDER_MANUAL_VDB) && defined(__ELF__)
 extern void GC_mdk_set_many_under_manual_vdb(int) __attribute__((weak));
 extern void GC_mdk_collect_by_rule(void) __attribute__((weak));
 static void (*const mdk_gen_set_many)(int) = GC_mdk_set_many_under_manual_vdb;
