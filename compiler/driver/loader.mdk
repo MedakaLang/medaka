@@ -544,6 +544,14 @@ export
 stdinReadOverride : String -> String -> Option String
 stdinReadOverride text path = if path == stdinEntry then Some text else None
 
+-- The loader `read` override serving `text` for the file `held` only.  A verb
+-- that has read its target hands the load those bytes, so the load parses the
+-- text the verb renders its diagnostics from and the file is read once.  The
+-- load reads any other spelling of the file from disk.
+export
+heldSourceOverride : String -> String -> String -> Option String
+heldSourceOverride held text path = if path == held then Some text else None
+
 -- The root a typed entry path lies under, the first that holds it.  The entry's
 -- id is derived from its path (`moduleIdOfPath`), so an entry file with an
 -- interior dot (`probe.perm.mdk`) carries the id `probe.perm`, which as an import
