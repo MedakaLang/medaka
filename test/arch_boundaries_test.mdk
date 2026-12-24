@@ -1807,15 +1807,18 @@ test "arch_boundaries: CELL-LIFETIMES rows equal the cell census" =
 -- cell it does not name is `run`.
 partitionHeaders : List (String, String)
 partitionHeaders = [
-  ("ModuleCtx", "moduleCtxFrom detach run tables drain ident = ModuleCtx {"),
+  (
+    "ModuleCtx",
+    "moduleCtxFrom detach run tables drain ident entry = ModuleCtx {",
+  ),
   (
     "ModuleCells",
-    "moduleCellsFrom detach run tables drain ident = { run |",
+    "moduleCellsFrom detach run tables drain ident entry = { run |",
   ),
 ]
 
 partitionClasses : List String
-partitionClasses = ["run", "tables", "drain", "ident"]
+partitionClasses = ["run", "tables", "drain", "ident", "entry"]
 
 -- The rows of the partition function under [header], each named `<record>.<field>`.
 partitionRows : List String -> (String, String) -> List (String, String)
