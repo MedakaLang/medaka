@@ -1362,8 +1362,8 @@ cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
 -- #1110: name equality, exactly as the shared `TCon` arm gave, for the
 -- cross-population pairs ONLY — A-2.10 deliberately left these two alone.  A
 -- `TRigid` carries no origin at all, so routing them through `sameTyConHead`
--- would compute "no conflict" and answer the same thing; the preserved forgery
--- is #1243 / §8 I6.2(b), a different clause.  not separately probed — armed
+-- would compute "no conflict" and answer the same thing; that preserved forgery
+-- is §8 I6.2(b), a different clause.  not separately probed — armed
 -- because the pre-split `TCon` arm answered these pairings with the same
 -- `a == b`, and a rigid and a real head CAN share the name `__tupleN__` (see
 -- `Mono.TRigid`).  Whether a coherence sweep can actually be reached with such a
@@ -1934,7 +1934,6 @@ matchStep (TyAuth _ _) m = match peelQual m
 matchStep (TyRow _ _ _) m = match peelQual m
   TEff _ => MOk
   _ => MFail
-matchStep _ _ = MFail
 
 -- the tyvar in [t] whose id is [id], if any (mirrors the reference's
 -- find_tvar_in_mono): recovers the enclosing constraint var the body unified into
@@ -2405,20 +2404,29 @@ declaredOblArgOk isBound m = match normalize m
 -- already carry.
 export
 oblArgKey : Mono -> String
-oblArgKey m = argKeyWith authorityKey qualifierKey m
+oblArgKey m = oblArgKeyNaming intToString m
+
+-- `oblArgKey` with each type variable written as [nameOf] its id.
+export
+oblArgKeyNaming : (Int -> String) -> Mono -> String
+oblArgKeyNaming nameOf m = argKeyWith nameOf authorityKey qualifierKey m
 
 -- The same key with every authority erased, as `monoSameGiven` compares: goals equal
 -- under it share a key.  It names a selection or a dictionary, which one instance
 -- answers at every authority, never what a goal is judged at.
 export
 selectionArgKey : Mono -> String
-selectionArgKey m = argKeyWith (_ => "") (_ => "") m
+selectionArgKey m = argKeyWith intToString (_ => "") (_ => "") m
 
-argKeyWith : (Authority -> String) -> (Authority -> String) -> Mono -> String
-argKeyWith indexKey qualKey t0 = go t0
+argKeyWith : (Int -> String) ->
+  (Authority -> String) ->
+  (Authority -> String) ->
+  Mono ->
+  String
+argKeyWith nameOf indexKey qualKey t0 = go t0
   where
     go t = match normalize t
-      TVar cell => "v\{intToString (tyvarId cell)}."
+      TVar cell => "v\{nameOf (tyvarId cell)}."
       TCon name _ => "c\{lenKey name}"
       TRigid name => "c\{lenKey name}"
       TApp a b => "a\{go a}\{go b}"

@@ -1,5 +1,5 @@
 # META
-source_lines=2325
+source_lines=2324
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
@@ -1210,8 +1210,7 @@ identColDesc pair =
 -- rather than silently picking one.  Any miss — off-identifier `col`, or a
 -- `symbol` absent from the line — is a CLEAN, ACTIONABLE result
 -- (isError=false, never a crash) naming the identifiers actually on that
--- line, so a wrong guess is self-correcting instead of the bare "no symbol"
--- text this used to return with no further recourse.  A missing file or bad
+-- line, so a wrong guess is self-correcting.  A missing file or bad
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
 typeAt : String -> String -> String -> Json -> <IO> TypeAt

@@ -21,6 +21,7 @@ childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
 containsRowKey : String -> List CeRow -> Bool
 contextIn : Map String (List VecObl) -> String -> List VecObl
+ctorSpelling : GraphCtx -> String -> List String -> String -> String
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declOwnedBy : String -> String -> TyConOrigin -> Bool
 declaredAt : ModuleCtx -> Ident -> Bool
@@ -108,6 +109,7 @@ settleLiveGoals : ModuleCtx -> Unit -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit
 signedTopNames : List Decl -> Map String Unit -> Map String Unit
 sigsOf : List Decl -> List (String, Ty)
+spelledFor : GraphCtx -> String -> List String -> CheckRunSeed -> CheckRunSeed
 tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
 tailRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List Decl -> List RefFault
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))

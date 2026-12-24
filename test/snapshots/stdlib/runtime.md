@@ -1,5 +1,5 @@
 # META
-source_lines=1498
+source_lines=1500
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -635,18 +635,20 @@ extern netSetNonblockListener : ListenSocket a ->
 extern netTryAccept : ListenSocket a ->
   <Net a> Result String (Option (Socket a))
 
-{- | `netTcpConnect` that returns as soon as the handshake is under way. The
-   result is a non-blocking socket that is not connected yet: wait for it
-   to become writable, then ask `netConnectCheck` whether it arrived. Name
-   resolution still blocks. -}
+{- | `netTcpConnect` that returns as soon as the dial is under way: the lookup
+   of a host name, or the handshake with an address. The result is a
+   non-blocking socket that is not connected yet: wait for it to become
+   writable, then ask `netConnectCheck` whether it arrived. -}
 extern netConnectStart : (host : String) ->
   Int ->
   <Net host> Result String (Socket host)
 
 {- | Whether a socket from `netConnectStart` has finished its handshake.
    `None` means not yet, so a woken task asks again rather than trusting the
-   wake. `Err` is the handshake's own failure (a refused or unreachable peer)
-   and leaves the socket for the caller to close. -}
+   wake: a dial by name is woken by the lookup, and then by the handshake with
+   each address this goes on to. `Err` is the dial's own failure (a name with
+   no address, or every address refused or unreachable) and leaves the socket
+   for the caller to close. -}
 extern netConnectCheck : Socket h -> <Net h> Result String (Option Unit)
 
 -- | `netRecv` that returns `None` instead of blocking. `Some []` is end of

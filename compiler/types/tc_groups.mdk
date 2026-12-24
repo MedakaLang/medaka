@@ -14,7 +14,7 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import list.{findMap, partition, sortBy, zip}
+import list.{findMap, indexed, mapWithIndex, reverse, sortBy, zip}
 import types.tc_types.{
   OblProjection(..),
   GoalReach(..),
@@ -56,6 +56,7 @@ import types.tc_mono.{
   monoVarCells,
   monoVectorClosed,
   oblArgKey,
+  oblArgKeyNaming,
   patVarsListTc,
   patVarsTc,
   propParamNamesTc,
@@ -112,6 +113,7 @@ import types.tc_unify.{
   lowerRowLevels,
   lowerToCurrent,
   quantifiesNothing,
+  unify,
   unifyInto,
   wantAuthorityWith,
 }
@@ -670,12 +672,6 @@ genBindingRestricted dyn declared residual isValue force t
     Forall [] [] [] [] force t
 
 -- `genBindingRestricted` for a local binding of its own, [marks] opening its goals.
--- A goal poses the parameters a method's type omits at variables of its own
--- (`omittedParamVars`), so a goal on a variable the type quantifies can hold others
--- the type does not mention.  Those are generalizable too, and every use poses the
--- goal at its own (DICT-SEMANTICS §4.1 G4).  A goal that shares nothing with the type
--- has no use to determine it and keeps its variables, and so does one an annotation
--- inside the binding has yet to judge: no use may take on what the annotation omits.
 export
 genLocalBinding : DynCtx ->
   GoalMarks ->
@@ -684,55 +680,223 @@ genLocalBinding : DynCtx ->
   Mono ->
   Scheme
 genLocalBinding dyn marks residual isValue t =
-  match genBindingRestricted dyn IdMap.empty residual isValue pureRow t
-    Forall (ids@(_ :: _)) rows auths kept force body =>
-      let own = goalVarsJoined dyn.dcModule marks ids
-      Forall (ids ++ own) rows auths kept force body
-    sch => sch
+  let sch = genBindingRestricted dyn IdMap.empty residual isValue pureRow t
+  match quantifyGoalVars dyn.dcModule marks [sch]
+    [quantified] => quantified
+    _ => sch
 
--- The variables of the goals since [marks] that some chain of those goals joins to one
--- of [ids], beside [ids]: only the ones made inside the binding and not quantified by a
--- local under it.
-goalVarsJoined : ModuleCtx -> GoalMarks -> List Int -> List Int
-goalVarsJoined mctx marks ids =
+-- [schemes], those of a closing group's members, each quantifying beside its type's
+-- variables the group's own that its goals since [marks] join to them
+-- (DICT-SEMANTICS §4.1 G5).  A goal poses the parameters a method's type omits at
+-- variables of its own (`omittedParamVars`), and a nested call's result can be in no
+-- member's type either.  Every use poses such a goal at variables of its own, whose
+-- instance the use determines.
+--
+-- A goal joined to no variable that every member quantifies has no use to determine
+-- it and keeps its variables.  So does one joined to a variable some member lacks,
+-- and one an annotation inside the group has yet to judge, since no use may take on
+-- what the annotation omits.
+export
+quantifyGoalVars : ModuleCtx -> GoalMarks -> List Scheme -> List Scheme
+quantifyGoalVars mctx marks schemes = match sharedSchemeIds schemes
+  [] => schemes
+  shared =>
+    match (wWindow mctx.mcCells.implObls marks.gmObls
+      ++ callUOblsWindow mctx marks.gmCalls)
+      [] => schemes
+      goals =>
+        let typed = idSetInsertAll (flatMap schemeIds schemes) IdMap.empty
+        let sharedSet = idSetInsertAll shared IdMap.empty
+        match openGoals mctx typed sharedSet goals
+          [] => schemes
+          found =>
+            let own = mergeAlike mctx (anchoredComponents found)
+            map (quantifyingToo own) schemes
+
+quantifyingToo : List Int -> Scheme -> Scheme
+quantifyingToo own (Forall ids rows auths kept force body) =
+  Forall (ids ++ own) rows auths kept force body
+
+-- The type variables every one of [schemes] quantifies.
+sharedSchemeIds : List Scheme -> List Int
+sharedSchemeIds [] = []
+sharedSchemeIds (first :: rest) =
+  fold
+    (ids sch => match (ids, schemeIds sch)
+      ([], _) => []
+      (_, own) =>
+        let quantified = idSetInsertAll own IdMap.empty
+        filterList (i => IdMap.has i quantified) ids)
+    (schemeIds first)
+    rest
+
+-- A goal with variables of its group that no member's type mentions, [ogOpen];
+-- whether it also mentions one that every member's type does, and whether one that
+-- only some members' types do.
+data OpenGoal = OpenGoal {
+  ogIface : IfaceRef,
+  ogArgs : List Mono,
+  ogOpen : List (Ref Tyvar),
+  ogAnchored : Bool,
+  ogPartial : Bool,
+}
+
+-- Those of [goals]: [typed] are the variables of the members' types and [shared] the
+-- ones all of them mention.  A variable quantified by a local under the group is that
+-- local's.
+openGoals : ModuleCtx ->
+  Map Int Unit ->
+  Map Int Unit ->
+  List UObligation ->
+  List OpenGoal
+openGoals mctx typed shared goals =
   let level = mctx.mcCells.currentLevel.value
   let taken = mctx.mcGraph.graphRun.localAbs.lasQuantified.value
-  let cellsOf = o => flatMap monoVarCells (uOblArgs mctx.mcGraph o)
-  let held =
-    IdMap.fromList
-      (map
-        (c => (tyvarId c, ()))
-        (flatMap
-          (h => cellsOf h.hwGoal)
-          mctx.mcCells.heldWrittenGoalsRef.value))
-  let isOwn c = match !c
+  let isOpen c = match !c
     Unbound id owner =>
       owner > level
-        && not (omHasKey (intToString id) taken || IdMap.has id held)
+        && not (IdMap.has id typed)
+        && not (omHasKey (intToString id) taken)
     Link _ => False
-  let varsOf o = cellsOf o |> filterList isOwn |> map tyvarId
-  let goals =
-    wWindow mctx.mcCells.implObls marks.gmObls
-      ++ callUOblsWindow mctx marks.gmCalls
-  let known = fold (m i => IdMap.insert i () m) IdMap.empty ids
-  joinGoalVars
-    known
-    known
-    (filterList
-      (vars => anyList (i => not (IdMap.has i known)) vars)
-      (map varsOf goals))
+  let openGoal o =
+    let args = uOblArgs mctx.mcGraph o
+    let cells = flatMap monoVarCells args
+    let isPartial c =
+      let id = tyvarId c
+      IdMap.has id typed && not (IdMap.has id shared)
+    match filterList isOpen cells
+      [] => []
+      open => [
+        OpenGoal {
+          ogIface = o.pred.iface,
+          ogArgs = args,
+          ogOpen = open,
+          ogAnchored = anyList (c => IdMap.has (tyvarId c) shared) cells,
+          ogPartial = anyList isPartial cells,
+        },
+      ]
+  match flatMap openGoal goals
+    [] => []
+    found =>
+      let judgedHere =
+        idSetInsertAll
+          (flatMap
+            (h => flatMap monoUnboundIds (uOblArgs mctx.mcGraph h.hwGoal))
+            mctx.mcCells.heldWrittenGoalsRef.value)
+          IdMap.empty
+      flatMap
+        (g =>
+          match (filterList
+            (c => not (IdMap.has (tyvarId c) judgedHere))
+            g.ogOpen)
+            [] => []
+            open => [{ g | ogOpen = open }])
+        found
 
--- [found] grown by every member of [groups] that shares a variable with it, less
--- [start].
-joinGoalVars : Map Int Unit -> Map Int Unit -> List (List Int) -> List Int
-joinGoalVars start found groups =
-  let (joined, apart) = partition (anyList (i => IdMap.has i found)) groups
-  if isEmptyL joined then
-    filterList (i => not (IdMap.has i start)) (IdMap.keys found)
-  else
-    let grown =
-      fold (m i => IdMap.insert i () m) found (flatMap identity joined)
-    joinGoalVars start grown apart
+-- [goals] by their position, and the positions of the goals each open variable is in.
+data OpenGoalGraph = OpenGoalGraph {
+  ggGoals : Map Int OpenGoal,
+  ggAt : Map Int (List Int),
+}
+
+-- [goals] in the groups their shared open variables join them into, each in its order
+-- in [goals], less the groups that have no anchored goal or have a partial one.
+anchoredComponents : List OpenGoal -> List (List OpenGoal)
+anchoredComponents goals =
+  let placed = indexed goals
+  let graph = OpenGoalGraph {
+    ggGoals = IdMap.fromList placed,
+    ggAt =
+      fold
+        (at (i, g) =>
+          fold
+            (m c =>
+              let id = tyvarId c
+              IdMap.insert id (i :: optionOr [] (IdMap.get id m)) m)
+            at
+            g.ogOpen)
+        IdMap.empty
+        placed,
+  }
+  let componentAt (seen, found) (i, _) =
+    if IdMap.has i seen then
+      (seen, found)
+    else
+      let reached = reachedGoals graph IdMap.empty IdMap.empty [i]
+      let component =
+        filterMap (j => IdMap.get j graph.ggGoals) (IdMap.keys reached)
+      (
+        idSetInsertAll (IdMap.keys reached) seen,
+        if anyList (g => g.ogAnchored) component
+          && not (anyList (g => g.ogPartial) component) then
+          component :: found
+        else
+          found,
+      )
+  reverse (snd (fold componentAt (IdMap.empty, []) placed))
+
+-- The positions reached from [queue], beside [goals], through open variables other
+-- than [vars].
+reachedGoals : OpenGoalGraph ->
+  Map Int Unit ->
+  Map Int Unit ->
+  List Int ->
+  Map Int Unit
+reachedGoals _ goals _ [] = goals
+reachedGoals graph goals vars (i :: rest)
+  | IdMap.has i goals = reachedGoals graph goals vars rest
+  | otherwise =
+    let ids =
+      optionOr [] (IdMap.get i graph.ggGoals |> map (g => map tyvarId g.ogOpen))
+    let fresh = filterList (v => not (IdMap.has v vars)) (dedupI ids)
+    let next = flatMap (v => optionOr [] (IdMap.get v graph.ggAt)) fresh
+    reachedGoals
+      graph
+      (IdMap.insert i () goals)
+      (idSetInsertAll fresh vars)
+      (next ++ rest)
+
+-- The open variables of each of [components], those of components that differ only in
+-- which open variables they are written with made one.  Nothing outside a component
+-- mentions its open variables, so an instance answers two alike the same way at every
+-- use, and one dictionary serves both.  Without this a binding would abstract one
+-- dictionary for each use it makes of another such binding.
+mergeAlike : ModuleCtx -> List (List OpenGoal) -> List Int
+mergeAlike mctx components =
+  let keep (seen, kept) component =
+    let cells = openCellsOf component
+    let key = componentKey component cells
+    match omLookup key seen
+      Some same =>
+        each ((a, b) => unify mctx (TVar a) (TVar b)) (zip cells same)
+        (seen, kept)
+      None => (omInsert key cells seen, cells :: kept)
+  let (_, kept) = fold keep (omEmpty, []) components
+  flatMap (flatMap (c => monoUnboundIds (TVar c))) (reverse kept)
+
+-- The open variables of [component], in the order its goals mention them.
+openCellsOf : List OpenGoal -> List (Ref Tyvar)
+openCellsOf component =
+  let add (seen, cells) c =
+    if IdMap.has (tyvarId c) seen then
+      (seen, cells)
+    else
+      (IdMap.insert (tyvarId c) () seen, c :: cells)
+  reverse (snd (fold add (IdMap.empty, []) (flatMap (g => g.ogOpen) component)))
+
+-- [component]'s goals, each open variable written as its place in [cells].
+componentKey : List OpenGoal -> List (Ref Tyvar) -> String
+componentKey component cells =
+  let places = IdMap.fromList (map ((i, c) => (tyvarId c, i)) (indexed cells))
+  let nameOf id = match IdMap.get id places
+    Some i => "o\{intToString i}"
+    None => intToString id
+  joinWith
+    ";"
+    (map
+      (g =>
+        "\{lenKey (ifaceWordOf g.ogIface.irOrigin g.ogIface.irName)}\{joinWith "," (map (oblArgKeyNaming nameOf) g.ogArgs)}")
+      component)
 
 -- Leaves every variable of [t] and [force] to the enclosing scope.  A group does this
 -- for each member that is not a value before it generalizes the others: a variable such
@@ -944,12 +1108,21 @@ generalizeGroup env marks residuals members =
   each
     ((_, mono, isVal) => if not isVal then keepOneType env.teDyn pureRow mono)
     judged
-  match judged
-    [(LetBind name clauses _ _, mono, isVal)] =>
-      let sch =
-        genLocalBinding env.teDyn marks (residualsOf 0 residuals) isVal mono
-      seedClauseAlphas (extendLocalVar env name sch) name clauses
-    _ => generalizeJudged env residuals 0 judged
+  let schemes =
+    mapWithIndex
+      (index (_, mono, isVal) =>
+        genBindingRestricted
+          env.teDyn
+          IdMap.empty
+          (residualsOf index residuals)
+          isVal
+          pureRow
+          mono)
+      judged
+  fold
+    (acc (bind, sch) => bindGeneralized acc bind sch)
+    env
+    (zip (map fst members) (quantifyGoalVars env.teDyn.dcModule marks schemes))
 
 -- A where/let group member with its type and whether it is a value.
 judgeLetBind : TcEnv ->
@@ -964,36 +1137,15 @@ judgeLetBind env marks (bind@(LetBind name clauses _ _), (_, sch)) =
     localIsValue env marks name mono (zeroParamBodies clauses),
   )
 
-generalizeJudged : TcEnv ->
-  List (Int, AuthResidual) ->
-  Int ->
-  List (LetBind, Mono, Bool) ->
-  TcEnv
-generalizeJudged env _ _ [] = env
-generalizeJudged env residuals index ((LetBind name clauses _ _, mono, isVal) :: rest) =
-  -- WS-2: α scope-seed — single-clause zero-param bindings only (mirror α's
-  -- alphaCollectBinds rule); a multi-clause / parameterized binding is not a
-  -- known prefix.
-  let env1 =
-    extendLocalVar
-      env
-      name
-      (genBindingRestricted
-        env.teDyn
-        IdMap.empty
-        (residualsOf index residuals)
-        isVal
-        pureRow
-        mono)
-  generalizeJudged
-    (seedClauseAlphas env1 name clauses)
-    residuals
-    (index + 1)
-    rest
-
-seedClauseAlphas : TcEnv -> String -> List FunClause -> TcEnv
-seedClauseAlphas env name [FunClause [] rhs] = seedAlphaLets env name rhs
-seedClauseAlphas env _ _ = env
+-- WS-2: α scope-seed — single-clause zero-param bindings only (mirror α's
+-- alphaCollectBinds rule); a multi-clause / parameterized binding is not a
+-- known prefix.
+bindGeneralized : TcEnv -> LetBind -> Scheme -> TcEnv
+bindGeneralized env (LetBind name clauses _ _) sch =
+  let bound = extendLocalVar env name sch
+  match clauses
+    [FunClause [] rhs] => seedAlphaLets bound name rhs
+    _ => bound
 
 -- The right-hand sides a binding evaluates where it is bound: those of its clauses
 -- without parameters.

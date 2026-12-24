@@ -306,7 +306,7 @@ test "target_fixtures: a project's target is found from any directory and read o
 
 -- `T-TARGET-NO-BINDING`: an extern the program reaches, with no binding for
 -- the host the profile calls foreign code through, is refused at its
--- declaration, whether it is called, only named as a value, or declared in an
+-- declaration, as is one that returns an `Array Int` (`T-FFI-NONCROSSABLE`), whether it is called, only named as a value, or declared in an
 -- imported module.  Under `run` the binding refusal is the verdict, and the
 -- entry's capability refusal is not reported beside it (`run_refuses_ffi`).
 test "target_fixtures: a reached extern needs a binding for the target's host" = expectEach
@@ -321,6 +321,26 @@ test "target_fixtures: a reached extern needs a binding for the target's host" =
       "check"
       ["--target", "native"]
       "ffi_js_only.mdk",
+    targetCase
+      "native_refuses_ffi_array_return"
+      "check"
+      ["--target", "native"]
+      "ffi_array_return.mdk",
+    targetCase
+      "build_refuses_ffi_array_return_alias"
+      "build"
+      ["-o", "/dev/null"]
+      "ffi_array_return_alias.mdk",
+    targetCase
+      "node_refuses_ffi_array_return"
+      "check"
+      ["--target", "wasmgc/node"]
+      "ffi_array_return.mdk",
+    targetCase
+      "native_accepts_ffi_array_filled"
+      "check"
+      ["--target", "native"]
+      "ffi_array_filled.mdk",
     targetCase "run_refuses_ffi_value_only" "run" [] "ffi_value_only.mdk",
     targetCase "run_accepts_ffi_impl_unused" "run" [] "ffi_impl_unused.mdk",
     targetCase

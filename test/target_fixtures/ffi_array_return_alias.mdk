@@ -1,0 +1,7 @@
+-- The array result written through an alias of the extern's own module.
+type Squares = Array Int
+
+extern firstSquares : Int -> <FFI "c"> Squares
+
+main : <Stdout, FFI "c"> Unit
+main = println (arrayLength (firstSquares 3))

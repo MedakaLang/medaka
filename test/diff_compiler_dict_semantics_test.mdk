@@ -2637,13 +2637,13 @@ table = [
   Row {
     entry = "s-nested-rigid-structured-goal-rejected.mdk",
     label =
-      "§8 I6.1 THE S2-5 REGRESSION ROW (S2, introduced by this sprint`s slice 2, fixed by its fix round). The STRUCTURED sibling of test/typecheck_error_fixtures/rigid_mono_head_key.mdk, whose golden is exactly this reject one level up. `zzz` in `data Bad = Bad zzz` is quantified by NOTHING, and §8 I6.1 calls handing such a variable out as a dispatch key a forgery; `monoHeadIsDecl` catches it at the TOP LEVEL of a goal, but nested one constructor down (`Q (Wrap zzz)`) the head is a real TCon and the conjunct is True either way, so the forgery leaked. A rigid that can never ground has nowhere to defer TO. 🚨 THE DISCRIMINATOR IS THE SECOND DIAGNOSTIC, NOT THE EXIT CODE: at the pre-fix head `aa36d555` this file emitted ONE error (T-TYPE-MISMATCH at the call); at the sprint merge-base `0944ca9d` it emitted TWO, that one AND `No impl of Q for Wrap zzz`. Both arms exit 1, so an exit-only row could not have seen the loss -- which is why BOTH codes are asserted here, and why the bare-rigid control (`qq v`, no `Wrap`, still rejecting on both arms) could not have caught it either. ⚠️ ONE impl block, so Section 4 derives no permutation pair -- correct, the defect was a LOST DIAGNOSTIC, not order",
+      "§8 I6.1 A GOAL OPEN ONLY IN A RIGID NESTED INSIDE A STRUCTURED ARGUMENT IS REFUSED. `use : Bad a -> Int` poses `Q (Wrap a)` with `a` rigid, and the one impl is of `Q (Wrap Bool)`. The goal's head is the constructor `Wrap`, so a test of the head alone would defer a goal that never grounds, and deferring is dropping. The bare sibling, `Q a`, is refused by its head",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-TYPE-MISMATCH", Present "T-NO-IMPL"],
+    codes = [Present "T-MISSING-CONSTRAINT"],
   },
   Row {
     entry = "s-nary-given-declared-vector-selects.mdk",
@@ -4378,6 +4378,17 @@ table = [
     codes = [],
   },
   Row {
+    entry = "determine-closed-local-context.mdk",
+    label =
+      "§3: a generalized local's context keeps no instance from a goal its body left to the enclosing binding",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "S A\nJ C A\n",
+    codes = [],
+  },
+  Row {
     entry = "determine-given-keeps-default.mdk",
     label =
       "§6.3 D3 clause 3 #5834: a literal defaults to the type a stated or required predicate has, where no instance unifies",
@@ -4607,6 +4618,106 @@ table = [
     mode = AllExact,
     pinned = "1\n2\n3\n1\n",
     codes = [],
+  },
+  Row {
+    entry = "g5-omitted-param-top-level.mdk",
+    label =
+      "§4.1 G5: a top-level binding quantifies the parameter its method omits, and each use runs the instance of its own argument",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "box int\nbox string\nfoo!\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-omitted-param-recursive-group.mdk",
+    label =
+      "§4.1 G5: a recursive group, top-level or local, quantifies the omitted parameter, so uses at instances that differ at it stay apart",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "foo\nodd box int\nfoo\nodd box int\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-intermediate-type.mdk",
+    label =
+      "§4.1 G5: the type of an intermediate value, joined to the argument by one goal, joins the omitted parameter of the next",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "box int, box string\nbox int, box string\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-intermediate-type-whole-goal.mdk",
+    label =
+      "§4.1 G5: a goal on an intermediate type enters the scheme whole, never its first position alone",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned =
+      "int bool, foo bool, d int, d foo\nint bool, foo bool, d int, d foo\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-withheld-variable.mdk",
+    label =
+      "§4.1 G5 + §6.3 D3 clause 3: a withheld variable a goal joins to the argument is quantified, by a top-level binding as by a local one",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "N 9\nN 9\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-alike-goals-one-dictionary.mdk",
+    label =
+      "§4.1 G5: goals alike but for their open variables share one dictionary, however many calls pose them",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "foo,foo,foo,foo\nbox int,box int,box int,box int\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-omitted-param-use-ambiguous.mdk",
+    label =
+      "§4.1 G5 + §3 Reject: a use whose argument type leaves two instances is the ambiguous one",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-unjoined-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5: a variable no goal joins to the binding's type is ambiguous in the binding",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-partial-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5 + §6.3 D3 clause 2: a goal on a variable one member's type lacks joins nothing into the group's scheme",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
   },
   Row {
     entry = "d3-group-variable-missing-from-member.mdk",
@@ -6816,7 +6927,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 606
+tableRows = 616
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -7082,10 +7193,20 @@ data SchemeRow = SchemeRow { entry : String, label : String, want : String }
 {- | How many rows `schemeTable` owes -- see `tableRows`'s header for why
    this is written down rather than discovered. -}
 schemeRows : Int
-schemeRows = 38
+schemeRows = 40
 
 schemeTable : List SchemeRow
 schemeTable = [
+  SchemeRow {
+    entry = "g5-alike-goals-one-dictionary.mdk",
+    label = "§4.1 G5: a chain of calls carries its callee's constraint once",
+    want = "f2 : K a b => a -> String",
+  },
+  SchemeRow {
+    entry = "g5-intermediate-type-whole-goal.mdk",
+    label = "§4.1 G5: a context lists no projection of a goal it holds",
+    want = "via : (C a b, J b Bool c) => a -> String",
+  },
   SchemeRow {
     entry = "unsigned-blanket-goal-scheme.mdk",
     label =

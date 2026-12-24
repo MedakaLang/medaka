@@ -980,11 +980,10 @@ its row publishes it as top under the publication rule above, which can make
 the residual unprovable. A component bounded below by top likewise has no
 remaining freedom and is solved to it.
 
-The implementation currently keeps only the single-member case; the
-mention-closed extension is ratified in
-[#3482](https://github.com/MedakaLang/medaka/issues/3482) and remains to be built.
-The current grouping also treats a whole `where` block as one group; refining
-that grouping is separate from this residual-sharing rule.
+`componentKeepers` (`compiler/types/effect_solver.mdk`) finds the set: the members
+that mention any variable of the component, kept only when each of them quantifies
+all of its local variables
+(`test/effect_param_fixtures/recursive_group_shared_relation.mdk`).
 
 A binding the value restriction keeps monomorphic
 has no context: the authorities of its type belong to the enclosing scope,
@@ -1831,6 +1830,9 @@ files and whole directories, so it admits at least what the bounds admit, with
 three exceptions: an exact `FileRead` or `Exec` element is the file present
 when the run starts, no `FileWrite` grant reaches `/proc` or `/sys`, and an
 exact `FileWrite` element that names a directory already there gives no rule.
+The profile also admits a temporary directory made new for the run, which
+`TMPDIR` names from the program's first step and which is removed after the
+run ends; the run's own calls are still judged against the policy's bounds.
 `--no-confine` leaves the kernel out, and a kernel without Landlock, or with
 one older than Linux 6.2, refuses the run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 lists what the profile admits.

@@ -68,6 +68,7 @@ pairRowCells : Mono -> Mono -> List (Int, Int)
 pairRows : EffRow -> EffRow -> List (Int, Int)
 passedRow : ModuleCtx -> Ty -> Option String
 performSiteIn : Option (Ref (List (Ref Effvar, Option Loc))) -> Mono -> Option Loc
+quantifyingMembers : List (BindingRole, Mono) -> Map Int (List Int)
 recordEffectBody : ModuleCtx -> EffRow -> EffRow -> Unit
 recordLocalQuantified : GraphCtx -> Scheme -> Unit
 registerLocalAbsIf : ModuleCtx -> String -> Option ScopeId -> Scheme -> Int -> Int -> Unit

@@ -1541,7 +1541,7 @@ givenRulesOut mctx rigidIds iface args scope row =
           True
           (vectorUnifies mctx rigidIds args vector)
           (headsUnifier mctx.mcGraph rigidIds args (freshRowHeads mctx row)))
-  anyList outside (ifaceVectorsAt mctx iface scope)
+  anyList outside (ifaceVectorsAt mctx iface args scope)
 
 -- Whether the goal can still be instantiated to a predicate in scope.
 export
@@ -1554,7 +1554,7 @@ givenReachable : ModuleCtx ->
 givenReachable mctx rigidIds iface args scope =
   anyList
     (vector => vectorUnifies mctx rigidIds args vector (Ref []))
-    (ifaceVectorsAt mctx iface scope)
+    (ifaceVectorsAt mctx iface args scope)
 
 -- Whether [args] and the vector of a predicate in scope unify under [scratch], the
 -- variables in [rigidIds] and the declared ones of the vector held rigid.
@@ -1620,10 +1620,19 @@ determinationCandidates mctx window args unifying =
         && siblingsStaySatisfiable mctx window (snd cand))
     unifying
 
+-- [obls] as the goals a determination weighs together.  In a program with no `Num`
+-- class a literal still records a `Num` goal, by which it defaults, and which no
+-- instance can answer: it constrains nothing, so it is no sibling that could refute a
+-- candidate.
 export
 goalWindowOf : GraphCtx -> List UObligation -> GoalWindow
 goalWindowOf gctx obls =
-  let goals = indexed (distinctOpenGoals gctx obls)
+  let constraining =
+    if builtinClassPresent gctx BNum then
+      obls
+    else
+      filterList (o => o.pred.iface.irName /= "Num") obls
+  let goals = indexed (distinctOpenGoals gctx constraining)
   GoalWindow {
     gwGoals = goals,
     gwByIndex = fold (m (i, o) => IdMap.insert i o m) Map.empty goals,

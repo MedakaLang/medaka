@@ -46,6 +46,7 @@ declareRigidVars : ModuleCtx -> List String -> Unit
 derefOp : DynCtx -> Mono -> Mono
 doChainIsDeferred : Expr -> Bool
 doUnitAlready : DynCtx -> Bool
+domainHeadName : Mono -> Option String
 endsInLambda : Expr -> Bool
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
 flowFieldAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Option Mono -> Unit
@@ -54,7 +55,6 @@ forgetLocalAbs : GraphCtx -> String -> Unit
 funDomain : ModuleCtx -> Mono -> Mono
 functionScheme : Scheme -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
-headKey : Pat -> Option String
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inBodyOf : List Pat -> TcEnv -> TcEnv
@@ -134,7 +134,6 @@ isDoBindMethod : String -> Bool
 isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
 isInPlaceIndexAssign : Mono -> Expr -> Bool
-isKeyedPat : Pat -> Bool
 isOmittedElse : Expr -> Bool
 isSetIndexMethod : Expr -> Bool
 isTestExpectation : Mono -> Bool
@@ -145,7 +144,6 @@ nonExhaustiveMsg : ModuleCtx -> Oracle -> Mono -> List (List Pat) -> Bool -> (St
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
 noteChainedOp : ModuleCtx -> Option Loc -> Expr -> Unit
 noteDoStatement : DynCtx -> Unit
-noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono
 occurrenceName : Expr -> Option String
 occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
@@ -186,6 +184,7 @@ tupleCallShapeHint : Expr -> Expr -> Mono -> Option (String, Option (Loc, String
 tupleCallSpanLoc : Expr -> Expr -> Option Loc
 unifyFieldAssignIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Unit
 unifyFieldAssignsIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> List FieldAssign -> Unit
+unopSpanLoc : Loc -> Expr -> Option Loc
 valueSpanLoc : Expr -> Option Loc
 warnedAt : Option Loc -> TcDiag -> Bool
 wideFitsI64 : Int -> Int -> Bool -> Bool

@@ -2360,6 +2360,11 @@ rawRows = [
     Some (Loc "m.mdk" 7 1 7 2),
   ),
   guardWarnToDiag (WGuardInexhaustive, "guards may not be exhaustive", None),
+  guardWarnToDiag (
+    WUnreachableClause,
+    "Warning: unreachable clause of `f`",
+    Some (Loc "m.mdk" 8 1 8 2),
+  ),
   preludeShadowWarnToDiag "m" ("", "length", Some (Loc "m.mdk" 9 3 9 9)),
 ]
 
@@ -2410,6 +2415,7 @@ test "a report shows a module's own warnings in full and a library's by code" =
   let every = [
     "W-NONEXHAUSTIVE-CLAUSES",
     "W-GUARD-INEXHAUSTIVE",
+    "W-UNREACHABLE-CLAUSE",
     "W-PRELUDE-METHOD-SHADOW",
   ]
   expectAll [
@@ -2417,7 +2423,7 @@ test "a report shows a module's own warnings in full and a library's by code" =
       ([("lib.mdk", every), ("main.mdk", every)], 0)
       (projectWarningCodes []),
     expectEqual
-      ([("lib.mdk", ["W-PRELUDE-METHOD-SHADOW"]), ("main.mdk", every)], 2)
+      ([("lib.mdk", ["W-PRELUDE-METHOD-SHADOW"]), ("main.mdk", every)], 3)
       (projectWarningCodes ["lib.mdk"]),
   ]
 

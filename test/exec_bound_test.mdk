@@ -12,7 +12,8 @@
    grants, a link, a socket and a program it wrote, and have a program held to
    a policy start it. `probe.c` asks for what only the system call filter
    refuses, and `edges.mdk` holds the cases where the kernel's rules and the
-   policy's elements could part.
+   policy's elements could part. `temp.mdk` and `left.mdk` are about the
+   temporary directory a held run is given.
 
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
@@ -284,10 +285,12 @@ test "a program launched from the runtime's own thread is held too" =
     "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}stop what was submitted:\nsignalled\n"
 
 probed : String -> String -> String
-probed datagram trace = unlines [
+probed datagram others = unlines [
   "datagram socket: \{datagram}",
   "unix socket: done",
-  "trace: \{trace}",
+  "trace: \{others}",
+  "its own limits: done",
+  "another process's limits: \{others}",
 ]
 
 test "the system call filter holds what Landlock does not judge" =
@@ -354,3 +357,112 @@ test "the kernel's rules follow the elements at their edges" = expectEach [
       (edges "done" "refused"),
   ),
 ]
+
+-- The tree of `temp.mdk` and `left.mdk`: the directory `TMPDIR` names, and a
+-- file outside every grant.
+tempTree : String -> <FileWrite> Result String Unit
+tempTree dir = do
+  each (d => makeDir "\{dir}/\{d}") ["tmp", "out"]
+  writeFile "\{dir}/out/secret" "secret\n"
+
+-- `medaka run` of the fixture [name] in [dir], with `TMPDIR` naming `tmp`
+-- there, under the policy the tree holds.
+runWithTemp : String ->
+  String ->
+  List String ->
+  <Exec, Env> Result String (Int, String)
+runWithTemp dir name flags =
+  inTree
+    dir
+    "env"
+    (["TMPDIR=tmp", medakaBin (), "run"]
+      ++ flags
+      ++ ["--policy", "policy.toml", fixture name])
+
+-- Runs [body] in a tree of `tempTree` holding the policy [grants], on Linux.
+withTempTree : List String ->
+  (String -> <Exec, Env, FileRead, FileWrite> Expectation) ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+withTempTree grants body = match boundedVerb "uname" ["-s"]
+  Ok (0, "Linux\n", _) => withScratchDir (dir =>
+    let ready = do
+      tempTree dir
+      writeFile "\{dir}/policy.toml" (policyOf grants)
+    match ready
+      Err e => fail e
+      Ok _ => body dir)
+  _ => pass
+
+temporary : String -> String -> String
+temporary named held = unlines [
+  "TMPDIR: \{named}",
+  "write there: done",
+  "write beside it: \{held}",
+  "start what it put there: \{held}",
+]
+
+test "a held run has a temporary directory of its own" =
+  withTempTree
+    ["Exec = \"sh\""]
+    (dir => expectEach [
+      (
+        "held",
+        expectEqual
+          (Ok (0, temporary "its own" "refused"))
+          (runWithTemp dir "temp" []),
+      ),
+      (
+        "--no-confine",
+        expectEqual
+          (Ok (0, temporary "tmp" "done"))
+          (runWithTemp dir "temp" ["--no-confine"]),
+      ),
+      (
+        "started with SIGCHLD ignored",
+        expectEqual
+          (Ok (0, temporary "its own" "refused"))
+          (inTree dir "sh" [
+            "-c",
+            "trap '' CHLD; TMPDIR=tmp exec \"$@\"",
+            "sh",
+            medakaBin (),
+            "run",
+            "--policy",
+            "policy.toml",
+            fixture "temp",
+          ]),
+      ),
+    ])
+
+-- Waits for `tmp` to be empty, then prints what it holds and the file the
+-- run's links led to.
+afterwards : String
+afterwards =
+  "n=0; while [ -n \"$(ls -A tmp)\" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; ls -A tmp; cat out/secret"
+
+test "the run's temporary directory is removed when the run ends, and nothing a link in it leads to" =
+  withTempTree
+    ["Exec = \"sh\"", "FileLink = true"]
+    (dir =>
+      let ran = runWithTemp dir "left" []
+      let after = inTree dir "sh" ["-c", afterwards]
+      expectEach [
+        ("the run", expectEqual (Ok (0, "left\n")) ran),
+        ("afterwards", expectEqual (Ok (0, "secret\n")) after),
+      ])
+
+test "a run that can be given no temporary directory does not start" =
+  withTempTree
+    ["Exec = \"sh\""]
+    (dir =>
+      expectSpawnFails
+        "env"
+        [
+          "TMPDIR=\{dir}/absent",
+          medakaBin (),
+          "run",
+          "--policy",
+          "\{dir}/policy.toml",
+          fixture "temp",
+        ]
+        "the run got no temporary directory of its own: \{dir}/absent: No such file or directory")

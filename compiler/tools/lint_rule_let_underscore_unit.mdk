@@ -40,7 +40,7 @@ rule =
       summary =
         "`let _ = e` on a call that returns Unit, in a plain block. Write the bare statement `e`",
       doc =
-        "A call whose declared result is Unit has no value to bind, so `let _ =` in front of it says nothing. In a plain block the call is a statement on its own; `do` blocks keep `let _ =`. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name and an unsigned function are not reported.\n\nBefore:\n  let _ = writeLine out \"done\"\n  count xs\nAfter:\n  writeLine out \"done\"\n  count xs",
+        "A call whose declared result is Unit has no value to bind, so `let _ =` in front of it says nothing. In a plain block the call is a statement on its own; `do` blocks keep `let _ =`. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name, a qualified name (`M.f x`), an unsigned function and a function whose result type the project declares itself under a prelude type's name are not reported.\n\nBefore:\n  let _ = writeLine out \"done\"\n  count xs\nAfter:\n  writeLine out \"done\"\n  count xs",
       category = Style,
       scope = Universal,
       ratchet = Gated,

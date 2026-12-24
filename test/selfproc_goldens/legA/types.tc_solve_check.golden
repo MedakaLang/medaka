@@ -54,6 +54,7 @@ hasVectorArgs : GraphCtx -> UObligation -> Bool
 idSetOf : List Int -> Map Int Unit -> Map Int Unit
 inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
 inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
+isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)

@@ -26,12 +26,17 @@ about 4%, a slower rebuild). The builder keeps each module's typecheck result in
 one store for the machine (`$MEDAKA_SCRATCH/medaka-module-store`) and reads it
 back while the module's source and its imports' sources are unchanged, in any
 worktree; `MEDAKA_MODULE_STORE=` (empty) turns that off, and deleting the
-directory only costs the next builds their time. Two opt-in switches change
-what an edit costs, and neither is a default yet: `MEDAKA_BUILD_UNITS=1` lowers
-one LLVM module a source module and lowers again only the modules whose imports
-handed on something new, and `MEDAKA_STORE_CUTOFF=1` has the store serve a
-module whenever what it observes of its imports is unchanged, whatever their
-sources ([design](../design/SEPARATE-COMPILATION-DESIGN.md)). A tree with no builder takes
+directory only costs the next builds their time. Outside CI the build also
+lowers one LLVM module a source module, and lowers again only the modules whose
+imports handed on something new, and its store serves a module whenever what it
+observes of its imports is unchanged, whatever their sources
+([design](../design/SEPARATE-COMPILATION-DESIGN.md)). `MEDAKA_BUILD_UNITS=0`
+gives the whole-program build that CI links and a release ships, and
+`MEDAKA_STORE_CUTOFF=0` the store keyed by sources. After an edit to function
+bodies alone the builder lowers the edited modules from a check of what they
+import, against the record its last emission left in the unit store, and says
+so in a `units:` line; `MEDAKA_UNIT_PART=0` makes it check the whole program
+again. A tree with no builder takes
 one from the build cache when a build of `main`'s sources stored it. A cold tree
 otherwise bootstraps the emitter from `compiler/seed/emitter.ll.gz` first, or
 from a stored builder when the cache holds any. The checked-in seed carries no

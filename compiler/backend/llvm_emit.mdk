@@ -5239,7 +5239,6 @@ anyRefsOutsideRun [] _ = False
 anyRefsOutsideRun ((CBind name clauses _ _) :: rest) laterOutside
   | anyInList (dedupS (clausesFreeVars name clauses)) laterOutside = True
   | otherwise = anyRefsOutsideRun rest laterOutside
-anyRefsOutsideRun (_ :: rest) laterOutside = anyRefsOutsideRun rest laterOutside
 
 -- True when any clause of a local-function binding references a sibling bound
 -- LATER in the same group (a forward or mutually-recursive reference whose
@@ -5351,7 +5350,6 @@ satOnlyUses name arity app0 = go app0
         (contains name (flatMap givenNames (route :: implRoutes ++ methRoutes)))
     go (CDict _ routes) = not (contains name (flatMap givenNames routes))
     go (CStatic x) = go x
-    go _ = False
 
 satOnlyList : String -> Int -> List CExpr -> Bool
 satOnlyList name arity xs0 = go xs0
@@ -5526,7 +5524,6 @@ knotAlloc e env0 cellEnv xs0 = go env0 xs0
         emitClosureAllocPatch e lamName arity (lengthS captured)
       let (cells, env2) = go (omInsert name (cellWord, LTClosure) env) rest
       (KnotCell name cellPtr captured :: cells, env2)
-    go env (_ :: rest) = go env rest
 
 -- pass 2: store each cell's real capture words (from the fully-bound env) into its
 -- capture fields (offset 8*(i+1), field 0 holds the code pointer).

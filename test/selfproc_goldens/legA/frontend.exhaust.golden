@@ -1,5 +1,6 @@
 addAbsent : Map String a -> List (String, a) -> Map String a
 allCovered : List String -> Map String (List (List Pat)) -> Bool
+anyNewHead : List Pat -> List (Map String Unit, Bool) -> Bool
 anyWildHead : List (List Pat) -> Bool
 bindingSite : String -> Decl -> Option Loc
 boolAlwaysTrue : (Unit -> Bool) -> Expr -> Bool
@@ -15,6 +16,7 @@ charsPrefixTuple : Array Char -> Bool
 charsSuffixUnder : Array Char -> Int -> Bool
 checkGroup : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
+checkGroupCoverage : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGroupCovered : Oracle -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 checkGuardExhaustiveness : List Decl -> List String
 checkGuardExhaustivenessWith : (Unit -> Bool) -> (String -> Bool) -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
@@ -28,12 +30,14 @@ collectArmBinds : Arm -> List LetBind
 collectLetBindInner : LetBind -> List LetBind
 collectLetBinds : Expr -> List LetBind
 columnCtors : Oracle -> Option TabKey -> List (List Pat) -> Option (List String)
+coversWhatItMatches : Oracle -> Pat -> Bool
 ctorKey : TyConOrigin -> String -> String
 dataArity : Decl -> List (String, Int)
 dataCtorFields : Decl -> List (String, List String)
 dataSiblings : Decl -> List (String, List String)
 dataTypeCtors : Decl -> List (TabKey, List String)
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
+declRunName : Decl -> List (Option String)
 declSpellings : Decl -> List (String, String)
 declaredCtorName : String -> String
 defRow : List Pat -> Option (List Pat)
@@ -69,17 +73,22 @@ hasConstructors : Decl -> Bool
 headBucketRow : List Pat -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headBuckets : List (List Pat) -> Map String (List (List Pat)) -> Map String (List (List Pat))
 headCtors : List (List Pat) -> List String
+headKey : Pat -> Option String
 holdsRejectedCtor : Oracle -> Pat -> Bool
 ifaceDefaultClauses : List IfaceMethod -> List (String, (List Pat, Expr))
 ifaceMethodWarnings : Oracle -> IfaceMethod -> List (DiagCode, String, Option Loc)
 implClauses : List ImplMethod -> List (String, (List Pat, Expr))
 implMethodBodyWarnings : Oracle -> ImplMethod -> List (DiagCode, String, Option Loc)
+inOneRun : Map String Unit -> String -> List (DiagCode, String, Option Loc) -> List (DiagCode, String, Option Loc)
 interpBinds : InterpPart -> List LetBind
 isDigitC : Char -> Bool
 isEmptyArgs : List Pat -> Bool
 isIrrefutablePat : Pat -> Bool
+isKeyedPat : Pat -> Bool
 isOrHead : List Pat -> Bool
 keyedByName : Decl -> Decl
+knownFields : Oracle -> (TyConOrigin, String) -> Bool
+leftmostLoc : Expr -> Option Loc
 letBindClauses : LetBind -> List (String, (List Pat, Expr))
 letGroupWarnings : Oracle -> Expr -> List (DiagCode, String, Option Loc)
 listConsCtor : String
@@ -89,10 +98,13 @@ locatedAt : (Unit -> Option Loc) -> (DiagCode, String, Option Loc) -> (DiagCode,
 lookupRecField : Oracle -> List RecPatField -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
 nestedSites : (Pat -> Pat) -> Pat -> List OrSite
+newHead : Map String Unit -> Option String -> Bool
 newtypeArity : Decl -> List (String, Int)
 newtypeSiblings : Decl -> List (String, List String)
 newtypeTypeCtors : Decl -> List (TabKey, List String)
 nonExhaustiveClausesMsg : Oracle -> String -> Int -> List (List Pat) -> String
+noteColumn : Pat -> (Map String Unit, Bool) -> (Map String Unit, Bool)
+noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 oGetArity : Oracle -> String -> Int
 oGetCtorFields : Oracle -> String -> Option (List String)
 oGetCtorSiblings : Oracle -> String -> Option (List String)
@@ -108,9 +120,11 @@ parseDigits : Array Char -> Int -> Int -> Option Int
 parseDigitsGo : Array Char -> Int -> Int -> Int -> Bool -> Option Int
 patCtorKey : Oracle -> TyConOrigin -> String -> String
 patHasRange : Pat -> Bool
+patRecCtors : Pat -> List (TyConOrigin, String)
 patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
 plainCatchAll : (List Pat, Expr) -> Bool
 plainParameter : Pat -> Bool
+recFieldCtors : RecPatField -> List (TyConOrigin, String)
 recFieldHasRange : RecPatField -> Bool
 recFieldHoldsRejected : Oracle -> RecPatField -> Bool
 recFieldIrrefutable : RecPatField -> Bool
@@ -126,14 +140,18 @@ specConRow : String -> Int -> List Pat -> Option (List Pat)
 specLitRow : Lit -> List Pat -> Option (List Pat)
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
 specializeLit : Lit -> List (List Pat) -> List (List Pat)
+splitNames : List (Option String) -> Map String Unit
 topBindingSite : String -> List Decl -> Option Loc
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
 tupleArityCheck : Array Char -> Int -> Option Int
 tupleArityOfName : String -> Option Int
 tupleCtorName : Int -> String
+underWhere : Expr -> Expr
 unitCtor : String
 unreachableAlts : Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> List DeadAlt
+unreachableClauseMsg : String -> String
+unreachableClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 useful : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulBranch : Oracle -> List (List Pat) -> List Pat -> String -> Bool
 usefulBranchIn : Oracle -> Map String (List (List Pat)) -> List Pat -> String -> Bool

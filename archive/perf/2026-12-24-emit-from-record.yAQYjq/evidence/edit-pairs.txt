@@ -1,0 +1,44 @@
+== round r1
+base: build 14.2 s;   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.; 1 record line(s)
+leaf-default: build 28.5 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 4s.; 1 record line(s)
+base2: build 14.9 s;   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.; 1 record line(s)
+leaf-whole: build 45.2 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 0 record line(s)
+base3: build 2.4 s; ; 0 record line(s)
+hub-default: build 16.0 s;   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.; 1 record line(s)
+base4: build 2.3 s; ; 0 record line(s)
+hub-whole: build 25.6 s;   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.; 0 record line(s)
+base5: build 2.5 s; ; 0 record line(s)
+== round r2
+base: build 2.1 s; ; 0 record line(s)
+leaf-default: build 18.5 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 1 record line(s)
+base2: build 2.1 s; ; 0 record line(s)
+leaf-whole: build 28.8 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 3s.; 0 record line(s)
+base3: build 2.1 s; ; 0 record line(s)
+hub-default: build 16.1 s;   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.; 1 record line(s)
+base4: build 2.3 s; ; 0 record line(s)
+hub-whole: build 23.7 s;   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.; 0 record line(s)
+base5: build 2.1 s; ; 0 record line(s)
+== round r3
+base: build 1.8 s; ; 0 record line(s)
+leaf-default: build 15.9 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 1 record line(s)
+base2: build 2.0 s; ; 0 record line(s)
+leaf-whole: build 26.7 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 0 record line(s)
+base3: build 2.1 s; ; 0 record line(s)
+hub-default: build 13.2 s;   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.; 1 record line(s)
+base4: build 2.1 s; ; 0 record line(s)
+hub-whole: build 23.4 s;   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.; 0 record line(s)
+base5: build 2.5 s; ; 0 record line(s)
+
+== where the time went (seconds; setup = to the emitter's start, package = the new binary's emit of the stdlib package, rest = interface files and the build cache)
+r1 leaf-default: setup 1.6, emitter 13.9, link 4.2, package 6.6, rest 2.2, total 28.5
+r1 leaf-whole: setup 1.5, emitter 30.7, link 4.0, package 6.8, rest 2.2, total 45.2
+r1 hub-default: setup 1.6, emitter 3.7, link 1.9, package 6.4, rest 2.5, total 16.1
+r1 hub-whole: setup 1.6, emitter 13.0, link 2.0, package 6.8, rest 2.3, total 25.7
+r2 leaf-default: setup 1.5, emitter 3.8, link 3.8, package 7.0, rest 2.4, total 18.5
+r2 leaf-whole: setup 1.5, emitter 14.3, link 3.9, package 6.4, rest 2.8, total 28.9
+r2 hub-default: setup 1.4, emitter 3.9, link 1.8, package 6.3, rest 2.8, total 16.2
+r2 hub-whole: setup 1.6, emitter 12.3, link 1.9, package 5.3, rest 2.6, total 23.7
+r3 leaf-default: setup 1.2, emitter 4.1, link 3.6, package 5.7, rest 1.3, total 15.9
+r3 leaf-whole: setup 1.3, emitter 13.1, link 4.0, package 5.7, rest 2.7, total 26.8
+r3 hub-default: setup 1.3, emitter 2.6, link 1.6, package 5.5, rest 2.3, total 13.3
+r3 hub-whole: setup 1.4, emitter 11.8, link 1.8, package 5.6, rest 2.9, total 23.5

@@ -1,0 +1,6 @@
+exit=0
+--- stdout
+fillSquares : Array Int -> Int -> <FFI "c"> Unit
+main : <FFI "c", Stdout> Unit
+-- <fixtures>/ffi_array_filled.mdk: ok (2 declaration(s) checked, 0 errors)
+--- stderr

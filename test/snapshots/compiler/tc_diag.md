@@ -1,5 +1,5 @@
 # META
-source_lines=728
+source_lines=729
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -30,6 +30,7 @@ import types.tc_env.{
   ieRowTys,
   importerMethodRows,
   malformedHeadReaches,
+  wrongCountReaches,
 }
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
@@ -690,16 +691,16 @@ ifaceLabelHere mctx iface =
   let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
   ifaceLabelAmong (map ceRowIface rows) iface
 
--- An impl whose head misapplies an alias is rejected where it is written, and a goal
--- it may have been meant for is not reported a second time.
+-- An impl whose head misapplies an alias, or gives its interface the wrong number of
+-- types, is rejected where it is written, and so is such a constraint.  A goal either
+-- may have been meant for is not reported a second time.
 export
 malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
 malformedImplAnswers mctx iface args =
-  malformedHeadReaches
-    mctx.mcGraph.declEnvsRef.value.deData.deAliases
-    mctx.mcCells.bodyImplEnvRef.value
-    iface
-    args
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let impls = mctx.mcCells.bodyImplEnvRef.value
+  malformedHeadReaches envs.deData.deAliases impls iface args
+    || wrongCountReaches envs.deIfaces impls iface args
 
 -- Leaves the goal at [loc] unreported, for `malformedImplAnswers`.  Its span is kept,
 -- so the evidence hole it leaves is dropped beside the impl's own diagnostic too.
@@ -735,7 +736,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "wPush" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false))))
@@ -838,7 +839,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig true "ifaceLabelHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelHere" ((PVar "mctx") (PVar "iface")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deIfaces") "ceRows")) (DoExpr (EApp (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EVar "map") (EVar "ceRowIface")) (EVar "rows"))) (EVar "iface")))))
 (DTypeSig true "malformedImplAnswers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
-(DFunDef false "malformedImplAnswers" ((PVar "mctx") (PVar "iface") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "malformedHeadReaches") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (EVar "iface")) (EVar "args")))
+(DFunDef false "malformedImplAnswers" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "impls") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoExpr (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "malformedHeadReaches") (EFieldAccess (EFieldAccess (EVar "envs") "deData") "deAliases")) (EVar "impls")) (EVar "iface")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "wrongCountReaches") (EFieldAccess (EVar "envs") "deIfaces")) (EVar "impls")) (EVar "iface")) (EVar "args"))))))
 (DTypeSig true "noteMalformedImplAnswer" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))
 (DFunDef false "noteMalformedImplAnswer" ((PVar "mctx") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "loc")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans")) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value"))) (ELit LUnit)))))
 (DTypeSig false "pushNoImplErrorAs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
@@ -848,7 +849,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "wPush" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false))))
@@ -951,7 +952,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig true "ifaceLabelHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelHere" ((PVar "mctx") (PVar "iface")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deIfaces") "ceRows")) (DoExpr (EApp (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EMethodRef "map") (EVar "ceRowIface")) (EVar "rows"))) (EVar "iface")))))
 (DTypeSig true "malformedImplAnswers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
-(DFunDef false "malformedImplAnswers" ((PVar "mctx") (PVar "iface") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "malformedHeadReaches") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (EVar "iface")) (EVar "args")))
+(DFunDef false "malformedImplAnswers" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "impls") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (DoExpr (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "malformedHeadReaches") (EFieldAccess (EFieldAccess (EVar "envs") "deData") "deAliases")) (EVar "impls")) (EVar "iface")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "wrongCountReaches") (EFieldAccess (EVar "envs") "deIfaces")) (EVar "impls")) (EVar "iface")) (EVar "args"))))))
 (DTypeSig true "noteMalformedImplAnswer" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))
 (DFunDef false "noteMalformedImplAnswer" ((PVar "mctx") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "loc")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans")) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value"))) (ELit LUnit)))))
 (DTypeSig false "pushNoImplErrorAs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))

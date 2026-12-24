@@ -149,7 +149,7 @@ INLANG_SYNC := $(if $(INLANG_SERIAL),,--output-sync=target)
 ## peaks near 1.5 GB RSS, so 6 concurrent on a 16 GB runner is fine; 2 GiB buys little
 ## more.  The byte count, not a `1G` suffix, because older libgc ignores the suffix.
 test: medaka
-	MEDAKA_CORE_LINT=1 GC_INITIAL_HEAP_SIZE=$(if $(GC_INITIAL_HEAP_SIZE),$(GC_INITIAL_HEAP_SIZE),1073741824) MEDAKA_TEST_JOBS=$(if $(MEDAKA_TEST_JOBS),$(MEDAKA_TEST_JOBS),$(INLANG_NESTED)) $(MAKE) -f $(INLANG_MAKEFILE) --no-print-directory -j$(INLANG_JOBS) $(INLANG_SYNC) inlang-steps
+	MEDAKA_CORE_LINT=1 GC_INITIAL_HEAP_SIZE=$(if $(GC_INITIAL_HEAP_SIZE),$(GC_INITIAL_HEAP_SIZE),1073741824) MEDAKA_TEST_JOBS=$(if $(MEDAKA_TEST_JOBS),$(MEDAKA_TEST_JOBS),$(INLANG_NESTED)) $(MAKE) -k -f $(INLANG_MAKEFILE) --no-print-directory -j$(INLANG_JOBS) $(INLANG_SYNC) inlang-steps
 
 .PHONY: inlang-steps $(INLANG_STEPS)
 inlang-steps: $(INLANG_SELECTED)
@@ -158,6 +158,9 @@ inlang-steps: $(INLANG_SELECTED)
 ## `medaka test` line: a run given several files compiles the test-only files of
 ## one directory as one probe (MEDAKA_TEST_GROUP_SIZE), where a line per file
 ## compiles each file's closure on its own.
+## A step is ONE command: make stops a recipe at its first failing line, and `-k`
+## then runs every other step, so one run shows every red.
+## test/diff_compiler_preflight_base.sh reds on a step of two lines.
 
 # inlang-steps: begin (test/preflight.sh derives its file set from the lines between these markers)
 inlang-report-names:
@@ -233,6 +236,8 @@ inlang-support-util-test:
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
+
+inlang-tools-mcp-lsp-tests:
 	./medaka test compiler/tools/mcp_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk
 
 inlang-support-symbol-origin-test:
@@ -353,6 +358,8 @@ inlang-backend-emit-binder-refusal-test:
 ## that neither emitter recomputes it. Native: the check reads the emitter sources.
 inlang-backend-emit-plan-test:
 	./medaka test --native compiler/backend/emit_plan_test.mdk compiler/backend/extern_requirements_test.mdk compiler/backend/wasm_demand_test.mdk compiler/backend/wasm_fn_values_test.mdk
+
+inlang-backend-global-plan-test:
 	./medaka test compiler/backend/global_plan_test.mdk compiler/backend/package_identity_test.mdk compiler/backend/package_identity_sexp_test.mdk compiler/backend/package_plan_test.mdk compiler/backend/package_interface_test.mdk
 
 ## Coded-trap helpers of wasm_emit.mdk: one `$trapmsg_K` per distinct fixed text,
@@ -435,12 +442,20 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 
 inlang-driver-build-cmd-test:
 	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/emitter_stamp_test.mdk
+
+inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk
+
+inlang-tools-run-args-test:
 	./medaka test compiler/tools/run_args_test.mdk compiler/tools/run_policy_test.mdk compiler/tools/package_build_test.mdk compiler/tools/stdlib_fingerprint_test.mdk compiler/tools/vm_run_test.mdk compiler/tools/run_finish_test.mdk compiler/tools/vm_report_test.mdk
+
+inlang-backend-llvm-emit-sitefiles-test:
 	./medaka test compiler/backend/llvm_emit_sitefiles_test.mdk
 
 inlang-tools-test-cmd-test:
 	./medaka test compiler/tools/test_cmd_test.mdk
+
+inlang-tools-test-options-test:
 	./medaka test compiler/tools/test_options_test.mdk compiler/tools/test_seed_test.mdk compiler/tools/test_report_test.mdk compiler/tools/test_json_test.mdk compiler/tools/test_trees_test.mdk compiler/tools/test_walk_test.mdk compiler/tools/test_decls_test.mdk compiler/tools/test_worker_test.mdk compiler/tools/test_record_test.mdk
 
 ## S-two-way-draws-are-random (#2344): compiler/tools/prop_runner_test.mdk

@@ -1,5 +1,5 @@
 # META
-source_lines=2711
+source_lines=2723
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -1715,10 +1715,9 @@ export impl Slice String where
    [20, 30] -}
 export impl Slice (List a) where
   slice xs lo hi =
-    if lo < 0 || hi < lo then
-      sliceError lo (sliceLastIndex hi)
-    else
-      sliceListGo xs 0 lo hi
+    let refused = Ref False
+    let kept = sliceListWithin refused xs lo hi
+    if !refused then sliceError lo (sliceLastIndex hi) else kept
 
 -- The elements over `[lo, hi)`, which lies inside `arr`.  Apart from the bounds
 -- test so that `slice` is small enough to inline: a refusal then names the
@@ -1751,18 +1750,31 @@ export
 sliceInclusiveEnd : Int -> Int
 sliceInclusiveEnd hi = if hi == intMaxBound then hi else hi + 1
 
--- Cons-chain walk for `Slice (List a)`: keep heads whose running index is in
--- `[lo, hi)`, stop at `hi`.  Reaching the end of the chain while the running
--- index is still below `hi` is the `hi > length` half of `Slice (Array a)`'s
--- guard, decided here so the walk doubles as the length check.
-sliceListGo : List a -> Int -> Int -> Int -> List a
-sliceListGo [] i lo hi
+-- The elements of `xs` over `[lo, hi)`, or `refused` set when those are no
+-- bounds of a slice of `xs`.  `slice` raises the error itself, since a call
+-- inlines `slice` and the error then names the slice the program wrote, which
+-- one raised inside the recursive walk cannot.
+sliceListWithin : Ref Bool -> List a -> Int -> Int -> List a
+sliceListWithin refused xs lo hi
+  | lo < 0 || hi < lo =
+    refused := True
+    []
+  | otherwise = sliceListGo refused xs 0 lo hi
+
+-- Cons-chain walk: keep heads whose running index is in `[lo, hi)`, stop at
+-- `hi`.  Reaching the end of the chain while the running index is still below
+-- `hi` is the `hi > length` half of `Slice (Array a)`'s guard, decided here so
+-- the walk doubles as the length check.
+sliceListGo : Ref Bool -> List a -> Int -> Int -> Int -> List a
+sliceListGo refused [] i _ hi
   | i >= hi = []
-  | otherwise = sliceError lo (sliceLastIndex hi)
-sliceListGo (x :: xs) i lo hi
+  | otherwise =
+    refused := True
+    []
+sliceListGo refused (x :: xs) i lo hi
   | i >= hi = []
-  | i >= lo = x :: sliceListGo xs (i + 1) lo hi
-  | otherwise = sliceListGo xs (i + 1) lo hi
+  | i >= lo = x :: sliceListGo refused xs (i + 1) lo hi
+  | otherwise = sliceListGo refused xs (i + 1) lo hi
 
 listRevMap : (a -> <e> b) -> List a -> List b -> <e> List b
 listRevMap _ [] acc = acc
@@ -2983,16 +2995,18 @@ export extern data VmValue
 (DInterface true false "Slice" ("c") () ((imethod "slice" (TyFun (TyVar "c") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "c")))) None)))
 (DImpl true "Slice" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "slice" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "arrayLength") (EVar "arr")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "sliceArrayCopy") (EVar "arr")) (EVar "lo")) (EVar "hi"))))))
 (DImpl true "Slice" ((TyCon "String")) () ((im "slice" ((PVar "s") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "stringLength") (EVar "s")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "s"))))))
-(DImpl true "Slice" ((TyApp (TyCon "List") (TyVar "a"))) () ((im "slice" ((PVar "xs") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (ELit (LInt 0))) (EVar "lo")) (EVar "hi"))))))
+(DImpl true "Slice" ((TyApp (TyCon "List") (TyVar "a"))) () ((im "slice" ((PVar "xs") (PVar "lo") (PVar "hi")) (EBlock (DoLet false false (PVar "refused") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EApp (EVar "sliceListWithin") (EVar "refused")) (EVar "xs")) (EVar "lo")) (EVar "hi"))) (DoExpr (EIf (EUnOp "!" (EVar "refused")) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EVar "kept")))))))
 (DTypeSig false "sliceArrayCopy" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyVar "a"))))))
 (DFunDef false "sliceArrayCopy" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EVar "out")))))
 (DTypeSig false "sliceLastIndex" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sliceLastIndex" ((PVar "hi")) (EIf (EBinOp "||" (EBinOp "==" (EVar "hi") (EVar "intMinBound")) (EBinOp "==" (EVar "hi") (EVar "intMaxBound"))) (EVar "hi") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))))
 (DTypeSig true "sliceInclusiveEnd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sliceInclusiveEnd" ((PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "intMaxBound")) (EVar "hi") (EBinOp "+" (EVar "hi") (ELit (LInt 1)))))
-(DTypeSig false "sliceListGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "sliceListGo" ((PList) (PVar "i") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "sliceListGo" ((PCons (PVar "x") (PVar "xs")) (PVar "i") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EBinOp ">=" (EVar "i") (EVar "lo")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "sliceListWithin" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "sliceListWithin" ((PVar "refused") (PVar "xs") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "refused")) (EVar "True"))) (DoExpr (EListLit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "refused")) (EVar "xs")) (ELit (LInt 0))) (EVar "lo")) (EVar "hi")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "sliceListGo" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a"))))))))
+(DFunDef false "sliceListGo" ((PVar "refused") (PList) (PVar "i") PWild (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "refused")) (EVar "True"))) (DoExpr (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "sliceListGo" ((PVar "refused") (PCons (PVar "x") (PVar "xs")) (PVar "i") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EBinOp ">=" (EVar "i") (EVar "lo")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "refused")) (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "refused")) (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "listRevMap" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "b")))))))
 (DFunDef false "listRevMap" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "listRevMap" ((PVar "f") (PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EApp (EVar "listRevMap") (EVar "f")) (EVar "xs")) (EBinOp "::" (EApp (EVar "f") (EVar "x")) (EVar "acc"))))
@@ -3461,16 +3475,18 @@ export extern data VmValue
 (DInterface true false "Slice" ("c") () ((imethod "slice" (TyFun (TyVar "c") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "c")))) None)))
 (DImpl true "Slice" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "slice" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "arrayLength") (EVar "arr")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "sliceArrayCopy") (EVar "arr")) (EVar "lo")) (EVar "hi"))))))
 (DImpl true "Slice" ((TyCon "String")) () ((im "slice" ((PVar "s") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "stringLength") (EVar "s")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "s"))))))
-(DImpl true "Slice" ((TyApp (TyCon "List") (TyVar "a"))) () ((im "slice" ((PVar "xs") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (ELit (LInt 0))) (EVar "lo")) (EVar "hi"))))))
+(DImpl true "Slice" ((TyApp (TyCon "List") (TyVar "a"))) () ((im "slice" ((PVar "xs") (PVar "lo") (PVar "hi")) (EBlock (DoLet false false (PVar "refused") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EApp (EVar "sliceListWithin") (EVar "refused")) (EVar "xs")) (EVar "lo")) (EVar "hi"))) (DoExpr (EIf (EUnOp "!" (EVar "refused")) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EVar "kept")))))))
 (DTypeSig false "sliceArrayCopy" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyVar "a"))))))
 (DFunDef false "sliceArrayCopy" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EVar "out")))))
 (DTypeSig false "sliceLastIndex" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sliceLastIndex" ((PVar "hi")) (EIf (EBinOp "||" (EBinOp "==" (EVar "hi") (EVar "intMinBound")) (EBinOp "==" (EVar "hi") (EVar "intMaxBound"))) (EVar "hi") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))))
 (DTypeSig true "sliceInclusiveEnd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sliceInclusiveEnd" ((PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "intMaxBound")) (EVar "hi") (EBinOp "+" (EVar "hi") (ELit (LInt 1)))))
-(DTypeSig false "sliceListGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))))
-(DFunDef false "sliceListGo" ((PList) (PVar "i") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "sliceListGo" ((PCons (PVar "x") (PVar "xs")) (PVar "i") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EBinOp ">=" (EVar "i") (EVar "lo")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "sliceListWithin" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))))
+(DFunDef false "sliceListWithin" ((PVar "refused") (PVar "xs") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "refused")) (EVar "True"))) (DoExpr (EListLit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "refused")) (EVar "xs")) (ELit (LInt 0))) (EVar "lo")) (EVar "hi")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "sliceListGo" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a"))))))))
+(DFunDef false "sliceListGo" ((PVar "refused") (PList) (PVar "i") PWild (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "refused")) (EVar "True"))) (DoExpr (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "sliceListGo" ((PVar "refused") (PCons (PVar "x") (PVar "xs")) (PVar "i") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (EListLit) (EIf (EBinOp ">=" (EVar "i") (EVar "lo")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "refused")) (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "refused")) (EVar "xs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EVar "hi")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "listRevMap" (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "b")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyVar "b")))))))
 (DFunDef false "listRevMap" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "listRevMap" ((PVar "f") (PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EApp (EVar "listRevMap") (EVar "f")) (EVar "xs")) (EBinOp "::" (EApp (EVar "f") (EVar "x")) (EVar "acc"))))

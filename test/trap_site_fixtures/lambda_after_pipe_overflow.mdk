@@ -1,0 +1,3 @@
+big = 4611686018427387903
+
+main = println ([3] |> map (x => x + big))

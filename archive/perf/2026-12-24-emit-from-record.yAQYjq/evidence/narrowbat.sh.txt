@@ -1,0 +1,100 @@
+#!/bin/sh
+# narrowbat.sh [case ...]: for each edit of the compiler's source, emit the CLI graph with the builder twice, once
+# allowed to emit from a part of the program (the default) and once made to emit the whole of it
+# (MEDAKA_UNIT_PART=0) with the units the first run stored moved out of the store, and compare what the two leave:
+# the manifest (unit keys), every stored file of each unit the edit gave a new key, the entry's IR, the exit status
+# and, for a refused program, the diagnostics. Then the edit is reverted and one more run restores the record.
+# The box's unit and module stores are used: every file in them is keyed by content and by this builder.
+R=<tree>
+S=<scratch>
+B=${B:-$R/.medaka/builder/medaka_emitter}
+SC=<box-scratch>
+US=${US:-$SC/medaka-unit-store}
+MS=${MS:-$SC/medaka-module-store}
+W=$S/narrowbat; mkdir -p $W
+FILES="compiler/types/tc_unify.mdk compiler/support/util.mdk compiler/tools/fmt.mdk compiler/driver/build_cmd.mdk compiler/tools/lint.mdk"
+revert() { ( cd "$R" && git checkout -q -- $FILES ); }
+trap revert EXIT INT TERM
+( cd "$R" && git diff --quiet -- $FILES ) || { echo "the files the battery edits are already edited"; exit 1; }
+
+# one LABEL [VAR=value ...]: one emitter run; leaves $W/LABEL.{ll,err,time,rc} and $W/LABEL.u/manifest
+one() {
+  label=$1; shift
+  rm -rf $W/$label.u; mkdir -p $W/$label.u
+  /usr/bin/time -f "%e s %M KB" -o $W/$label.time systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    env GC_INITIAL_HEAP_SIZE=1073741824 "$@" MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$W/$label.u MEDAKA_UNIT_STORE=$US MEDAKA_MODULE_STORE=$MS \
+    MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=2 MEDAKA_STORE_CUTOFF=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    $B $R/stdlib/runtime.mdk $R/stdlib/core.mdk $R/compiler/driver/medaka_cli.mdk $R/compiler $R/stdlib > $W/$label.ll 2> $W/$label.err
+  echo $? > $W/$label.rc
+  how=whole; grep -q '^units: ' $W/$label.err && how=PART
+  echo "  $label rc=$(cat $W/$label.rc) $how $(tail -1 $W/$label.time) ll=$(sha256sum < $W/$label.ll | cut -c1-10) manifest=$(sha256sum < $W/$label.u/manifest 2>/dev/null | cut -c1-10)"
+}
+
+# The edits. Each leaves the tree with one or two files changed.
+ed_body()    { sed -i '0,/; \\{note}"/s|; \\{note}"|; zz \\{note}"|' $R/compiler/types/tc_unify.mdk; }
+ed_hubcomment() { printf '\n-- zz battery\n' >> $R/compiler/support/util.mdk; }
+ed_private() { printf '\nzzPartProbe : Int -> Int\nzzPartProbe n = n + 41\n' >> $R/compiler/tools/fmt.mdk; }
+ed_exported() { printf '\nexport\nzzPartExported : Int -> Int\nzzPartExported n = n + 41\n' >> $R/compiler/support/util.mdk; }
+ed_datatype() { printf '\ndata ZzPartProbe = ZzPartA | ZzPartB Int\n' >> $R/compiler/types/tc_unify.mdk; }
+ed_import()  { sed -i '0,/^import /s|^import |import hex.{encode as zzHexEncode}\nimport |' $R/compiler/tools/lint.mdk; }
+ed_typeerror() { printf '\nzzPartWrong : Int\nzzPartWrong = 1 + "a"\n' >> $R/compiler/tools/fmt.mdk; }
+ed_two()     { ed_body; ed_private; }
+ed_lineshift() { sed -i '1s|^|-- zz battery: one more line\n|' $R/compiler/types/tc_unify.mdk; }
+ed_bigclosure() { printf '\nzzPartProbe : Int -> Int\nzzPartProbe n = n + 41\n' >> $R/compiler/driver/build_cmd.mdk; }
+ed_trap()    { printf '\nzzPartTrap : List Int -> Int\nzzPartTrap (x :: _) = x\nzzPartTrap [] = panic "zz battery"\n' >> $R/compiler/tools/fmt.mdk; }
+ed_none()    { :; }
+
+keys() { sed 's|.*/||; s|\.ll$||' "$1" | sort; }
+
+battery() {
+  c=$1
+  echo "case $c"
+  ed_$c
+  ( cd "$R" && git diff --stat -- $FILES | tail -1 )
+  one $c.part
+  # the units the edit gave a new key, moved out of the store so that the whole run lowers them itself
+  mkdir -p $W/$c.kept; rm -f $W/$c.kept/*
+  if [ -s $W/$c.part.u/manifest ]; then
+    keys $W/$c.part.u/manifest > $W/$c.part.keys
+    comm -13 $W/base.keys $W/$c.part.keys > $W/$c.new.keys
+    for k in $(cat $W/$c.new.keys); do mv $US/$k.ll $US/$k.rows $US/$k.facts $US/$k.iface $W/$c.kept/ 2>/dev/null; done
+  else
+    : > $W/$c.new.keys
+  fi
+  one $c.whole MEDAKA_UNIT_PART=0
+  verdict=SAME
+  cmp -s $W/$c.part.ll $W/$c.whole.ll || verdict="DIFFERENT entry IR"
+  [ "$(cat $W/$c.part.rc)" = "$(cat $W/$c.whole.rc)" ] || verdict="DIFFERENT exit status"
+  if [ -s $W/$c.part.u/manifest ] || [ -s $W/$c.whole.u/manifest ]; then
+    cmp -s $W/$c.part.u/manifest $W/$c.whole.u/manifest || verdict="DIFFERENT manifest"
+  fi
+  for k in $(cat $W/$c.new.keys); do
+    for x in ll rows facts iface; do
+      if [ "$x" = ll ] && [ -n "${NODECL:-}" ]; then
+        # NODECL=1: the IR is compared without its `declare` lines
+        grep -v '^declare ' $W/$c.kept/$k.$x > $W/$c.a.txt; grep -v '^declare ' $US/$k.$x > $W/$c.b.txt
+        cmp -s $W/$c.a.txt $W/$c.b.txt || verdict="DIFFERENT unit file $k.$x"
+      else
+        cmp -s $W/$c.kept/$k.$x $US/$k.$x || verdict="DIFFERENT unit file $k.$x"
+      fi
+    done
+  done
+  if [ "$(cat $W/$c.part.rc)" != 0 ]; then
+    grep -v '^stage\|^module store' $W/$c.part.err > $W/$c.part.diag; grep -v '^stage\|^module store' $W/$c.whole.err > $W/$c.whole.diag
+    cmp -s $W/$c.part.diag $W/$c.whole.diag || verdict="DIFFERENT diagnostics"
+  fi
+  echo "  => $verdict ($(wc -l < $W/$c.new.keys) units with a new key)"
+  revert
+  one $c.restore
+  cmp -s $W/$c.restore.ll $W/base.ll || echo "  => restore: DIFFERENT entry IR"
+  cmp -s $W/$c.restore.u/manifest $W/base.u/manifest || echo "  => restore: DIFFERENT manifest"
+}
+
+uptime | sed 's/.*load/load/'
+one base
+one base2
+keys $W/base.u/manifest > $W/base.keys
+cmp -s $W/base.ll $W/base2.ll && cmp -s $W/base.u/manifest $W/base2.u/manifest || echo "base runs differ"
+for c in ${@:-none body hubcomment private exported datatype import typeerror two lineshift bigclosure trap}; do battery $c; done
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

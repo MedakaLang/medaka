@@ -263,6 +263,30 @@ test "a generated name's declaration is admitted at the catalog's own type up to
         "different"
         (sameUpToRenaming catalog "Ref a -> a -> <FFI \"c\"> Unit"),
     ),
+    (
+      "a class constraint the catalog's type does not write",
+      expectEqual
+        "different"
+        (sameUpToRenaming catalog "Eq a => Ref a -> a -> Unit"),
+    ),
+    (
+      "the same constraint, renamed",
+      expectEqual
+        "same"
+        (sameUpToRenaming "Eq a => a -> Unit" "Eq b => b -> Unit"),
+    ),
+    (
+      "another class",
+      expectEqual
+        "different"
+        (sameUpToRenaming "Eq a => a -> Unit" "Ord a => a -> Unit"),
+    ),
+    (
+      "the constraint on another variable",
+      expectEqual
+        "different"
+        (sameUpToRenaming "Eq a => a -> b -> Unit" "Eq b => a -> b -> Unit"),
+    ),
   ]
 
 -- ── an alias-headed extern ────────────────────────────────────────────────

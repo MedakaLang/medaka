@@ -183,6 +183,7 @@ import types.tc_decls_types.{
   fromAstTypeE,
   kindsEq,
   recoveredScope,
+  reportIfaceArity,
   reportWrittenKinds,
   rowArgNamesIn,
   sigConstraintsOf,
@@ -342,7 +343,8 @@ import map as IdMap
 --
 -- Every impl head is also judged as a written type (EFFECTS-SEMANTICS §6.2): each
 -- head type at its interface slot's kind, and each `requires` argument at its
--- interface's, a graded slot excepted (`reportWrittenKinds`), [sc] the module's.
+-- interface's, a graded slot excepted (`reportWrittenKinds`), [sc] the module's.  An
+-- interface given the wrong number of arguments is that error alone.
 export
 checkGradedImplHeads : ModuleCtx ->
   KindScope ->
@@ -366,15 +368,24 @@ checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
     go (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
-      checkGradedImplTys mctx ce cur o iface 0 tys
-      reportWrittenKinds
-        mctx
-        sc
-        []
-        (implIfaceLoc implSource)
-        (implSlotKinds ce cur o iface 0 tys
-          ++ flatMap (requireSlotKinds sc) reqs)
+      let site = implIfaceLoc implSource
+      let wellFormed = filterList (r => not (requireArityWrong mctx sc r)) reqs
+      if reportIfaceArity mctx sc o iface site (listLen tys) then
+        ()
+      else
+        checkGradedImplTys mctx ce cur o iface 0 tys
+        reportWrittenKinds
+          mctx
+          sc
+          []
+          site
+          (implSlotKinds ce cur o iface 0 tys
+            ++ flatMap (requireSlotKinds sc) wellFormed)
     go _ = ()
+
+requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
+requireArityWrong mctx sc (Require { requireHead = n, requireArgs = args, requireOrigin = o, requireLoc = loc }) =
+  reportIfaceArity mctx sc o n loc (listLen args)
 
 -- Each impl head type with its interface slot's kind, `None` for a slot not known.
 implSlotKinds : ClassEnv ->
@@ -725,7 +736,7 @@ cohStep g0 s0 =
     -- The cross-population ones are not separately probed — armed
     -- because the pre-split arm answered them, and because a rigid and a real
     -- head CAN both spell `__tupleN__` (see `Mono.TRigid`).  Measured instances
-    -- of that forgery: `unifyN`, `matchStep` (§8 I6.2(b), OWED-#1243).
+    -- of that forgery: `unifyN`, `matchStep` (§8 I6.2(b)).
     TCon a oa => match s
       TCon b ob => if sameTyConHead a oa b ob then MOk else MFail
       TRigid b => if a == b then MOk else MFail

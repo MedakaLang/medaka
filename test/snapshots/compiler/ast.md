@@ -664,8 +664,8 @@ tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
 -- ⚠️ `TRigid` is deliberately NOT routed here and needs no arm: it carries no
 -- origin by construction (§8 I6.1 ∧ I6.3's corollary), so the cross-population
 -- `TCon`/`TRigid` arms would compute "no conflict" and answer exactly what
--- their present name-only test answers.  Their preserved forgery is #1243, a
--- different clause, and this unit leaves it exactly where it was.
+-- their present name-only test answers.  That a rigid can spell a built-in head is
+-- §8 I6.2(b), a different clause; no accepted program writes such a rigid.
 --
 -- 🚨 THIS RULE IS ONLY AS CORRECT AS THE IDENTITY SUPPLY AT EACH PRODUCER, AND
 -- A WRONG SUPPLY BECOMES A FALSE REJECT.  Measured, not predicted: #1256's
@@ -1638,8 +1638,8 @@ isUnminted : EvId -> Bool
 isUnminted (EvId _ n) = n < 0
 
 -- The trailing field of an operator node: the operator's own token, and its evidence
--- site.  The token names the operator to a tool; a check reports at the operands, so no
--- diagnostic reads it.  A node desugaring makes for some other notation (the `++` of an
+-- site.  The token names the operator to a tool and starts the span a check of a unary
+-- operator reports; a binary operator's span is its operands'.  A node desugaring makes for some other notation (the `++` of an
 -- interpolated string) carries `noDeclLoc`, the operator of a section its own token.
 public export data OpPlace = OpPlace Loc EvId
 

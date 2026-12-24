@@ -1,0 +1,25 @@
+-- §4.1 G5 and §6.3 D3 clause 2: `wide`'s goal `J a (List e) ?b` mentions `e`, which
+-- only `wide`'s type mentions, so the group's shared prefix cannot hold it, nor the
+-- `?b` it joins.  Hand-derived: REJECT on all three verbs, T-AMBIGUOUS-INSTANCE at
+-- the `j` occurrence.
+interface J a c b where
+  j : a -> c -> String
+  mkJ : b -> a
+
+impl J Int (List Char) Bool where
+  j _ _ = "int chars"
+  mkJ _ = 1
+
+impl J Int (List String) Int where
+  j _ _ = "int strings"
+  mkJ _ = 2
+
+impl J Char (List Char) Int where
+  j _ _ = "char chars"
+  mkJ _ = 'c'
+
+wide n x ys = if n == 0 then j x ys else nar (n - 1) x
+
+nar n x = if n == 0 then "nar" else wide (n - 1) x []
+
+main = println (wide 0 (1 : Int) ['c'])

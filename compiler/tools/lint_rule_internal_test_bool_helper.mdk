@@ -4,26 +4,31 @@ import frontend.ast.{Expr(..), Decl(..), Ty(..)}
 import frontend.ast_walk.{DeclBody(..), declBodies}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{anyList, endsWith}
+import map as M
+import set.{Set, empty, has, insert}
+import support.util.{endsWith}
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
   Finding(..),
   Fixability(..),
+  Need(..),
   Ratchet(..),
   Rule,
   RuleMeta(..),
   Scope(..),
   StdlibIndex,
+  factScopes,
   mkRule,
   noFix,
 }
+import tools.lint_recursion.{spineOf}
+import tools.lint_scope.{Binder(..), BinderKind(..), FileScopes, binderOf}
 import tools.lint_shared.{
-  appSpineOf,
   childExprs,
-  mentionsVar,
   ruleNameTestBoolHelper,
   unwrapLoc,
+  varSite,
 }
 
 export
@@ -35,13 +40,13 @@ rule =
       summary =
         "a `-> Bool` helper in a `*_test.mdk` whose call is graded with `expectTrue`/`expectFalse`. Return an `Expect` (`expectErrContains`, `expectEqual`, ...) so a failure says what was expected",
       doc =
-        "A `Bool` helper graded with `expectTrue`/`expectFalse` fails with \"expected True, got False\" and names nothing. Make the helper return an `Expect` built from the verb that fits (`expectErrContains`, `expectEqual`, `expectOk`, ...; see the `write-tests` table) and drop the `expectTrue`/`expectFalse` wrapper at its call sites. A helper that a `prop` in the same file references keeps `Bool`, because a prop's oracle is `Bool`. Covered call shapes: `expectTrue (h a b)`, `expectFalse (h a b)`, `h a b |> expectTrue`, `x |> h |> expectTrue`. Not covered: a call nested deeper in the argument (`expectTrue (a && h b)`, `expectTrue (not (h b))`).\n\nBefore:\n  rejects : String -> Bool\n  test \"t\" = expectTrue (rejects \"x\")\nAfter:\n  rejects : String -> Expect\n  test \"t\" = rejects \"x\"",
+        "A `Bool` helper graded with `expectTrue`/`expectFalse` fails with \"expected True, got False\" and names nothing. Make the helper return an `Expect` built from the verb that fits (`expectErrContains`, `expectEqual`, `expectOk`, ...; see the `write-tests` table) and drop the `expectTrue`/`expectFalse` wrapper at its call sites. A helper that a `prop` in the same file uses, directly or through other functions of the file, keeps `Bool`, because a prop's oracle is `Bool`. Covered call shapes: `expectTrue (h a b)`, `expectFalse (h a b)`, `h a b |> expectTrue`, `x |> h |> expectTrue`. Not covered: a call nested deeper in the argument (`expectTrue (a && h b)`, `expectTrue (not (h b))`).\n\nBefore:\n  rejects : String -> Bool\n  test \"t\" = expectTrue (rejects \"x\")\nAfter:\n  rejects : String -> Expect\n  test \"t\" = rejects \"x\"",
       category = Style,
       scope = Internal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = NotFixable,
-      needs = [],
+      needs = [NeedsScopes],
     }
     ruleTestBoolHelper
     None
@@ -52,27 +57,49 @@ rule =
 -- a zero-argument `Bool` value included) and some call of it, with the helper
 -- as the head of the graded expression, is the argument of `expectTrue` or
 -- `expectFalse`.  The finding sits on the signature.  A `prop` is the one
--- consumer that needs `Bool`, so a helper any `prop` body mentions is exempt.
+-- consumer that needs `Bool`, so a helper is exempt when a `prop` body reaches it,
+-- itself or through the file's other top-level functions.
 ruleTestBoolHelper : StdlibIndex ->
   String ->
   FileFacts ->
   Positions ->
   List Decl ->
   List Finding
-ruleTestBoolHelper _ path _ _ decls
+ruleTestBoolHelper _ path facts _ decls
   | endsWith "_test.mdk" path =
-    let graded = flatMap gradedHeads (allBodies decls)
-    let propBodies = flatMap propBodyOf decls
-    flatMap (helperFinding graded propBodies) decls
+    let graded = flatMap (gradedHeads (factScopes facts)) (allBodies decls)
+    if isEmpty graded then
+      []
+    else
+      let used = propReach (topBodies decls) (flatMap propBodyOf decls)
+      flatMap (helperFinding graded used) decls
   | otherwise = []
 
-helperFinding : List String -> List Expr -> Decl -> List Finding
-helperFinding graded propBodies x0 = go x0
+-- The names the prop bodies mention, and those the top-level functions they
+-- reach mention.
+propReach : M.Map String (List Expr) -> List Expr -> Set String
+propReach tops bodies = go empty bodies
+  where
+    go seen [] = seen
+    go seen (e :: rest) = match unwrapLoc e
+      EVar n if has n seen => go seen rest
+      EVar n => go (insert n seen) (M.getOr [] n tops ++ rest)
+      e2 => go seen (childExprs e2 ++ rest)
+
+topBodies : List Decl -> M.Map String (List Expr)
+topBodies decls =
+  fold (m (n, e) => M.insertWith (++) n [e] m) M.empty (flatMap topBody decls)
+
+topBody : Decl -> List (String, Expr)
+topBody (DFunDef _ n _ body _ _) = [(n, body)]
+topBody (DAttrib _ d) = topBody d
+topBody _ = []
+
+helperFinding : List String -> Set String -> Decl -> List Finding
+helperFinding graded used x0 = go x0
   where
     go (DTypeSig _ name ty loc)
-      | endsInBool ty
-        && elem name graded
-        && not (anyList (mentionsVar name) propBodies) = [
+      | endsInBool ty && elem name graded && not (has name used) = [
         Finding {
           rule = ruleNameTestBoolHelper,
           message =
@@ -105,15 +132,16 @@ bodyExpr (DeclBody _ e) = e
 
 -- The callee names of every expression graded by `expectTrue`/`expectFalse`
 -- somewhere inside `e`.
-gradedHeads : Expr -> List String
-gradedHeads e = here (unwrapLoc e) ++ flatMap gradedHeads (childExprs e)
+gradedHeads : FileScopes -> Expr -> List String
+gradedHeads scopes e =
+  here scopes (unwrapLoc e) ++ flatMap (gradedHeads scopes) (childExprs e)
 
-here : Expr -> List String
-here (EApp f a)
-  | isVerb f = headNames a
-here (EBinOp "|>" a f _)
-  | isVerb f = headNames a
-here _ = []
+here : FileScopes -> Expr -> List String
+here scopes (EApp f a)
+  | isVerb f = headNames scopes a
+here scopes (EBinOp "|>" a f _)
+  | isVerb f = headNames scopes a
+here _ _ = []
 
 isVerb : Expr -> Bool
 isVerb f = match unwrapLoc f
@@ -122,10 +150,13 @@ isVerb f = match unwrapLoc f
   _ => False
 
 -- The callee of a graded expression: the head of an application, or, for a
--- pipeline, the head of its last stage.
-headNames : Expr -> List String
-headNames e = match unwrapLoc e
-  EBinOp "|>" _ rhs _ => headNames rhs
-  other => match appSpineOf other
-    (EVar n, _) => [n]
-    _ => []
+-- pipeline, the head of its last stage.  A head that a parameter or a local
+-- binding shadows is not the file's helper.
+headNames : FileScopes -> Expr -> List String
+headNames scopes e = match unwrapLoc e
+  EBinOp "|>" _ rhs _ => headNames scopes rhs
+  _ =>
+    let (hd, _) = spineOf e []
+    match flatMap (binderOf scopes) (varSite hd)
+      Some b if b.binderKind == BTopLevel => [b.binderName]
+      _ => []

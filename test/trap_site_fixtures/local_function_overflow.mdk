@@ -1,0 +1,5 @@
+f x =
+  let g y = y + x
+  g 4611686018427387903
+
+main = println (f 5)

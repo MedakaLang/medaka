@@ -82,8 +82,8 @@ import backend.llvm_emit.{
   withUnit,
 }
 import hash_map.{HashMap, new, get, insertInPlace}
-import list.{range, reverse, sort, sortOn}
-import string.{join, startsWith}
+import list.{range, reverse, sort, sortOn, zip}
+import string.{contains, join, lines, split, startsWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
@@ -92,6 +92,7 @@ import support.stage_count.{stageExit}
 import support.util.{joinNl, listLen}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.dispatch_keys.{buildCtorToType}
+import types.extern_source.{ExternSource}
 import types.interface_frame.{sha256Hex}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
@@ -535,25 +536,34 @@ data UnitRun = UnitRun {
   runKeyConfig : String,
   runFiles : OrdMap String,
   runBodyLimit : Option Int,
+  -- What `runIdentity` was planned over: the program's type names, and each
+  -- module's file.
+  runTypeNames : List String,
+  runFileList : List (String, String),
+  -- Each module as the loader parsed it, for the record's surface digests.
+  runParsed : List (String, List Decl),
 }
 
 -- Where a run stands: what each unit lowered or read back hands on, the key of
--- each unit the store served, the interface digest of each unit the store
--- holds, the program's facts with the binder rows of the units read back, and
--- the IR file of each unit but the entry's, last first.
+-- each unit the store holds, served or lowered here, the interface digest of
+-- each of them, the program's facts with the binder rows of the units read
+-- back, and the IR file of each unit but the entry's, last first.
 data UnitState = UnitState {
   stOuts : OrdMap UnitOut,
   stStored : OrdMap String,
   stIfaces : OrdMap String,
   stFacts : ProgramFacts,
   stFiles : List String,
+  -- the entry's IR, once lowered
+  stEntry : String,
 }
 
 -- Emit the program [units] a unit at a time: the entry's unit, the last, on
 -- stdout, and every other as a file that `<dir>/manifest` lists, a path a
 -- line, in the order given.  Without a [store] the files are `<dir>/u<n>.ll`.
--- [requirement] is the entry's manifest requirement, [srcName] its source path
--- and [files] the path the trap sites of each module carry.
+-- [requirement] is the entry's manifest requirement, [srcName] its source path,
+-- [files] the path the trap sites of each module carry and [parsed] each
+-- module as the loader parsed it.
 export
 emitUnits : String ->
   Option UnitStore ->
@@ -564,8 +574,9 @@ emitUnits : String ->
   String ->
   List (String, String) ->
   List (String, List Decl) ->
+  List (String, List Decl) ->
   <IO, FFI "c"> Unit
-emitUnits dir store requirement config domain facts srcName files units =
+emitUnits dir store requirement config domain facts srcName files parsed units =
   let entry = match reverse units
     (mid, _) :: _ => mid
     [] => ""
@@ -598,6 +609,9 @@ emitUnits dir store requirement config domain facts srcName files units =
         runFiles =
           fold (acc (mid, file) => omInsert mid file acc) omEmpty files,
         runBodyLimit = bodyLimit,
+        runTypeNames = typeNames,
+        runFileList = files,
+        runParsed = parsed,
       }
       let start = UnitState {
         stOuts = omEmpty,
@@ -605,6 +619,7 @@ emitUnits dir store requirement config domain facts srcName files units =
         stIfaces = omEmpty,
         stFacts = facts,
         stFiles = [],
+        stEntry = "",
       }
       let jobs = unitJobs ()
       let filled =
@@ -624,6 +639,10 @@ extern medakaUnitFork : Unit -> <FFI "c"> Int
 extern medakaUnitFailed : Unit -> <FFI "c"> Int
 extern medakaUnitJoin : Unit -> <FFI "c"> Int
 extern medakaUnitExit : Int -> <FFI "c"> Unit
+-- A fork for an attempt the maker can go on without, whose output goes
+-- nowhere, and the wait for it: 0 when it ended with status 0.
+extern medakaUnitTry : Unit -> <FFI "c"> Int
+extern medakaUnitTried : Int -> <FFI "c"> Int
 
 -- How many processes lower units at once: `MEDAKA_UNIT_JOBS`, one unless set.
 unitJobs : Unit -> <IO> Int
@@ -786,7 +805,7 @@ emitFrom run _ [] state =
   let listed = joinNl (reverse state.stFiles) ++ "\n"
   match writeFile "\{run.runDir}/manifest" listed
     Err reason => refuse "units: no manifest written: \{debug reason}"
-    Ok _ => ()
+    Ok _ => saveRecord run state
 emitFrom run n ((mid, decls) :: rest) state =
   let key = unitKey run state mid decls
   match (storedUnit run key, key)
@@ -847,6 +866,24 @@ withOut mid out state =
     },
   }
 
+-- [facts] with the extern declarations of the modules of [visible] and of no
+-- other unit of the run.  A unit names no extern of a module it does not see,
+-- and its IR declares every foreign function its facts hold: with the facts of
+-- the whole program, a unit's IR would be a function of modules its key does
+-- not hold.
+seenFacts : UnitRun -> List (String, List Decl) -> ProgramFacts -> ProgramFacts
+seenFacts run visible facts =
+  let seen = omFromNames (map fst visible) omEmpty
+  let units = omFromNames (map fst run.runUnits) omEmpty
+  { facts |
+    pfExternSources =
+      map
+        (filter ((source : ExternSource) =>
+          omHasKey source.sourceModule seen
+            || not (omHasKey source.sourceModule units)))
+        facts.pfExternSources,
+  }
+
 -- Lower and emit the unit [mid], which sees [visible], and go on with [next]
 -- from the state that holds what it hands on.
 -- lint-disable-next-line rule-threaded-invariant
@@ -875,7 +912,7 @@ lowerOne run n (mid, decls) visible key next state =
     lowerUnit
       (unitRows mid (rowsOver imported))
       run.runConfig
-      state.stFacts
+      (seenFacts run visible state.stFacts)
       declarations
   let (CProgram binds ctorArities ctorTypes impls contexts declFacts) = lowered
   let program =
@@ -965,11 +1002,15 @@ lowerOne run n (mid, decls) visible key next state =
                   let after = withOut mid out state
                   next { after |
                     stFiles = file ++ after.stFiles,
+                    stStored = match key
+                      Some k => omInsert mid k after.stStored
+                      None => after.stStored,
                     stIfaces =
                       if isSome key then
                         omInsert mid digest after.stIfaces
                       else
                         after.stIfaces,
+                    stEntry = if isEntry then text else after.stEntry,
                   }
 
 -- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
@@ -1042,3 +1083,599 @@ strangers run plan = match plan.identity
     else
       filter (name => not (omHasKey name known.types)) (omKeys found.types)
         ++ filter (name => not (omHasKey name known.files)) (omKeys found.files)
+
+-- ── the program record, and the emission of a part ───────────────────────────
+--
+-- A finished emission leaves a record in the store: every unit's source
+-- digest, key and interface digest, the digest of each thing besides those
+-- that its key and its closure are computed from (its imports, the ids of its
+-- types and its file), the names the program-wide identity was planned over,
+-- and the entry's IR.
+--
+-- A later run of the same modules, of which a few have another source, need
+-- not see the program to know what it would emit.  When each of those few
+-- still declares what it did (its surface, below), the run lowers them
+-- against the record (`emitPart`), each from a front end run over that
+-- module's import closure alone.  When each of them imports what it did,
+-- declares the types it did and hands on what it did, every other unit's key
+-- is the one recorded, because nothing a key holds has moved; and the entry's
+-- IR is the one recorded, because the entry is lowered from its own source
+-- and from what the units hand on.  When one of them does not, the attempt
+-- ends and the run emits the program as a run with no record does, finding
+-- the units the attempt lowered in the store.
+
+-- One unit of a program record.
+data UnitRecord = UnitRecord {
+  recMid : String,
+  recSource : String,
+  recKey : String,
+  recIface : String,
+  recImports : String,
+  recIdentity : String,
+  -- The digest of the module's surface (`surfaceDigest`); empty for the
+  -- prelude's unit, which the loader does not hand over.
+  recSurface : String,
+}
+
+-- A program record: the type names and the files the identity was planned
+-- over, every unit but the entry in the program's order, and the entry's
+-- module, source digest and the digest of its IR.
+data ProgramRecord = ProgramRecord {
+  prTypes : List String,
+  prFiles : List (String, String),
+  prUnits : List UnitRecord,
+  prEntry : String,
+  prEntrySource : String,
+  prEntryIr : String,
+}
+
+recordMagic : String
+recordMagic = "mdk-prog-1"
+
+-- The record file and the entry's IR file of the program whose units are
+-- [mids], in order, under the configuration [keyConfig], whose entry the
+-- emitter was handed as [srcName] and whose modules' trap sites carry [files].
+-- One program has one record: the latest emission's.
+recordFiles : UnitStore ->
+  String ->
+  String ->
+  List (String, String) ->
+  List String ->
+  (String, String)
+recordFiles store keyConfig srcName files mids =
+  let id =
+    sha256Hex
+      (joinNl
+        ([recordMagic, store.storeCompiler, keyConfig, srcName]
+          ++ map ((mid, file) => "\{mid}=\{file}") files
+          ++ mids))
+  ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
+
+-- The digest of what another module reads of the declarations [decls] of
+-- [mid] as the loader parsed them (`frontend.observed_decls`): every
+-- declaration but the body of a function that has a signature.  A module
+-- whose surface changed hands on something else, so a run that finds one
+-- emits the whole program without first trying a part.
+surfaceDigest : String -> List Decl -> String
+surfaceDigest mid decls = sha256Hex (observedDecls mid decls)
+
+-- The digest of the modules [decls] imports.
+importsDigest : List Decl -> String
+importsDigest decls = sha256Hex (joinNl (useModuleIds decls))
+
+-- The digest of the ids [identity] gives the types and the file of [mid], and
+-- of the type names [mid] adds to the names the identity is planned over.
+identityDigest : PackageIdentity ->
+  OrdMap String ->
+  String ->
+  List Decl ->
+  String
+identityDigest identity files mid decls =
+  sha256Hex
+    (joinNl
+      (identityRows identity files mid decls
+        ++ [""]
+        ++ map snd (buildCtorToType decls)))
+
+-- A record as text, a row a line and a tab between fields; none when a field
+-- holds a tab or a line break.
+encodeRecord : ProgramRecord -> Option String
+encodeRecord record =
+  let rows =
+    [[recordMagic]]
+      ++ [["E", record.prEntry, record.prEntrySource, record.prEntryIr]]
+      ++ map (name => ["T", name]) record.prTypes
+      ++ map ((mid, file) => ["F", mid, file]) record.prFiles
+      ++ map
+        (u => [
+          "U",
+          u.recMid,
+          u.recSource,
+          u.recKey,
+          u.recIface,
+          u.recImports,
+          u.recIdentity,
+          u.recSurface,
+        ])
+        record.prUnits
+  if all (all plainField) rows then
+    Some (joinNl (map (join "\t") rows) ++ "\n")
+  else
+    None
+
+plainField : String -> Bool
+plainField field = not (contains "\t" field) && not (contains "\n" field)
+
+decodeRecord : String -> Option ProgramRecord
+decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
+  [magic] :: ["E", entry, source, ir] :: rest if magic == recordMagic =>
+    let types =
+      flatMap
+        (row => match row
+          ["T", name] => [name]
+          _ => [])
+        rest
+    let files =
+      flatMap
+        (row => match row
+          ["F", mid, file] => [(mid, file)]
+          _ => [])
+        rest
+    let units =
+      flatMap
+        (row => match row
+          ["U", mid, src, key, iface, imports, identity, surface] => [
+            UnitRecord {
+              recMid = mid,
+              recSource = src,
+              recKey = key,
+              recIface = iface,
+              recImports = imports,
+              recIdentity = identity,
+              recSurface = surface,
+            },
+          ]
+          _ => [])
+        rest
+    if length types + length files + length units == length rest then
+      Some ProgramRecord {
+        prTypes = types,
+        prFiles = files,
+        prUnits = units,
+        prEntry = entry,
+        prEntrySource = source,
+        prEntryIr = ir,
+      }
+    else
+      None
+  _ => None
+
+-- Leave the record of the emission [state] ends, when the store holds every
+-- unit but the entry's.  The record is a shortcut for a later run and its
+-- absence costs that run its time, so nothing here fails the emission.
+saveRecord : UnitRun -> UnitState -> <IO> Unit
+saveRecord run state = match run.runStore
+  None => ()
+  Some store =>
+    let others = filter ((mid, _) => mid /= run.runEntry) run.runUnits
+    let (recPath, _) =
+      recordFiles
+        store
+        run.runKeyConfig
+        run.runSource
+        run.runFileList
+        (map fst run.runUnits)
+    -- The surface of a module whose source is the one last recorded is the
+    -- one recorded with it.
+    let known = match map decodeRecord (readFile recPath)
+      Ok (Some earlier) =>
+        fold
+          (acc (u : UnitRecord) =>
+            omInsert "\{u.recMid}=\{u.recSource}" u.recSurface acc)
+          omEmpty
+          earlier.prUnits
+      _ => omEmpty
+    let parsed =
+      fold (acc (mid, decls) => omInsert mid decls acc) omEmpty run.runParsed
+    let rows = filterMap (unitRecordOf run store state known parsed) others
+    match omLookup run.runEntry store.storeSources
+      Some source if state.stEntry /= "" && length rows == length others =>
+        writeRecord
+          store
+          run.runKeyConfig
+          run.runSource
+          ProgramRecord {
+            prTypes = run.runTypeNames,
+            prFiles = run.runFileList,
+            prUnits = rows,
+            prEntry = run.runEntry,
+            prEntrySource = source,
+            prEntryIr = sha256Hex state.stEntry,
+          }
+          (Some state.stEntry)
+      _ => ()
+
+unitRecordOf : UnitRun ->
+  UnitStore ->
+  UnitState ->
+  OrdMap String ->
+  OrdMap (List Decl) ->
+  (String, List Decl) ->
+  Option UnitRecord
+unitRecordOf run store state known parsed (mid, decls) = match (
+  omLookup mid store.storeSources,
+  omLookup mid state.stStored,
+  omLookup mid state.stIfaces,
+)
+  (Some source, Some key, Some iface) => Some UnitRecord {
+    recMid = mid,
+    recSource = source,
+    recKey = key,
+    recIface = iface,
+    recImports = importsDigest decls,
+    recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
+    recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
+      (Some surface, _) => surface
+      (None, Some written) => surfaceDigest mid written
+      (None, None) => "",
+  }
+  _ => None
+
+-- Write [record], with the entry's IR when it is [entryIr] and not the file
+-- already there.
+writeRecord : UnitStore ->
+  String ->
+  String ->
+  ProgramRecord ->
+  Option String ->
+  <IO> Unit
+writeRecord store keyConfig srcName record entryIr =
+  let (recPath, llPath) =
+    recordFiles
+      store
+      keyConfig
+      srcName
+      record.prFiles
+      (map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry])
+  match encodeRecord record
+    None => ()
+    Some body =>
+      attempted
+        (writeAllAtomically
+          ((match entryIr
+              Some text => [(llPath, text)]
+              None => [])
+            ++ [(recPath, body)]))
+
+-- What a run can emit from the record of an earlier emission of its modules:
+-- the store, the record, the entry's recorded IR, the configuration the record
+-- is filed under and the units whose source is not the recorded one.
+export data PartPlan = PartPlan {
+  ppStore : UnitStore,
+  ppRecord : ProgramRecord,
+  ppEntryText : String,
+  ppKeyConfig : String,
+  ppSource : String,
+  ppChanged : List String,
+}
+
+-- Whether no unit of the program of [plan] changed since its record.
+export
+nothingChanged : PartPlan -> Bool
+nothingChanged plan = isEmpty plan.ppChanged
+
+-- The most units a part may hold.  Each one's front end runs over its import
+-- closure, and past a few the closures together are most of the program.
+partLimit : Int
+partLimit = 6
+
+-- The plan for the modules [mods] the loader handed over, entry last, under
+-- [config] and the prelude texts [prelude], for the entry path [srcName] and
+-- the trap-site [files] an emission of them is given: none unless the store
+-- holds a record of these modules whose entry and prelude are the ones loaded,
+-- the entry's IR beside it and every recorded unit whose source did not
+-- change.  `MEDAKA_UNIT_PART=0` turns the shortcut off.
+export
+partPlanOf : PassConfig ->
+  Option (String, String) ->
+  String ->
+  List (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> Option PartPlan
+partPlanOf config prelude srcName files mods =
+  if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
+    || getEnv "MEDAKA_UNIT_PART" == Some "0"
+    || isRoundTrip () then
+    None
+  else do
+    store <- unitStoreOfEnv prelude mods
+    planIn store (configText config) srcName files mods
+
+-- `partPlanOf` over the store [store], for the configuration text [keyConfig].
+planIn : UnitStore ->
+  String ->
+  String ->
+  List (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> Option PartPlan
+planIn store keyConfig srcName files mods =
+  let mids = "core" :: map ((mid, _, _) => mid) mods
+  let (recPath, llPath) = recordFiles store keyConfig srcName files mids
+  match (map decodeRecord (readFile recPath), readFile llPath)
+    (Ok (Some record), Ok entryText) if record.prFiles == files =>
+      planAgainst store keyConfig srcName mods mids record entryText
+    _ => None
+
+planAgainst : UnitStore ->
+  String ->
+  String ->
+  List (String, String, List Decl) ->
+  List String ->
+  ProgramRecord ->
+  String ->
+  <IO> Option PartPlan
+planAgainst store keyConfig srcName mods mids record entryText =
+  let recorded = map (u => (u : UnitRecord).recMid) record.prUnits
+  let changed =
+    filterMap
+      ((u : UnitRecord) =>
+        if omLookup u.recMid store.storeSources == Some u.recSource then
+          None
+        else
+          Some u.recMid)
+      record.prUnits
+  let kept =
+    filter ((u : UnitRecord) => not (any (== u.recMid) changed)) record.prUnits
+  let sameSurface =
+    (u : UnitRecord) =>
+      not (any (== u.recMid) changed)
+        || any
+          ((mid, _, decls) =>
+            mid == u.recMid && surfaceDigest mid decls == u.recSurface)
+          mods
+  if recorded ++ [record.prEntry] == mids
+    && all sameSurface record.prUnits
+    && omLookup record.prEntry store.storeSources == Some record.prEntrySource
+    && sha256Hex entryText == record.prEntryIr
+    && not (any (== "core") changed)
+    && length changed <= partLimit
+    && all
+      ((u : UnitRecord) =>
+        let (ll, _, _, _) = storedFiles store u.recKey
+        fileExists ll)
+      kept then
+    Some PartPlan {
+      ppStore = store,
+      ppRecord = record,
+      ppEntryText = entryText,
+      ppKeyConfig = keyConfig,
+      ppSource = srcName,
+      ppChanged = changed,
+    }
+  else
+    None
+
+-- The text of an entry whose import closure is that of the units of [plan]
+-- that changed, and which does nothing: the program `emitPart` is handed is
+-- loaded from it.
+export
+partEntryText : PartPlan -> String
+partEntryText plan =
+  joinNl
+      (map
+        ((n, mid) => "import \{mid} as Part\{debug n}")
+        (zip (range 0 (length plan.ppChanged)) plan.ppChanged))
+    ++ "\n\nmain = ()\n"
+
+-- Emit the program of [plan], none of whose units changed, into [dir]: the
+-- recorded units' files in the manifest, and the recorded IR of the entry on
+-- stdout.
+export
+emitRecorded : String -> PartPlan -> <IO> Unit
+emitRecorded dir plan = match writePartManifest dir plan omEmpty
+  Err why => refuse "units: no manifest written: \{why}"
+  Ok _ =>
+    ePutStrLn "units: no module changed since the last emission"
+    putStr plan.ppEntryText
+
+-- The manifest of [plan] with the units of [keys] under their new keys.
+writePartManifest : String ->
+  PartPlan ->
+  OrdMap String ->
+  <IO> Result String Unit
+writePartManifest dir plan keys =
+  let listed =
+    map
+      ((u : UnitRecord) =>
+        let (ll, _, _, _) =
+          storedFiles plan.ppStore (optionOr u.recKey (omLookup u.recMid keys))
+        ll)
+      plan.ppRecord.prUnits
+  match writeFile "\{dir}/manifest" (joinNl listed ++ "\n")
+    Err reason => Err (debug reason)
+    Ok _ => Ok ()
+
+-- Lower the changed units of [plan] from [units], the elaborated program
+-- loaded from `partEntryText`, its made-up entry last, and leave the manifest
+-- and the new record in place when each of them imports what it did, declares
+-- the types it did and hands on what it did.  [sources] is the source digest
+-- of each module as this load read it and [files] the trap-site file of each:
+-- a changed unit that is not what the plan was made from, or not where the
+-- record has it, ends the attempt.  The process ends here: with 0 when the
+-- manifest is written, and otherwise with another status and nothing written
+-- but units in the store, each under the key of what it was lowered from.
+export
+emitPart : String ->
+  PartPlan ->
+  PassConfig ->
+  RuntimeExternDomain ->
+  ProgramFacts ->
+  OrdMap String ->
+  List (String, String) ->
+  List (String, List Decl) ->
+  <IO> Unit
+emitPart dir plan config domain facts sources files units =
+  let record = plan.ppRecord
+  let srcName = plan.ppSource
+  let part = match reverse units
+    _ :: others => reverse others
+    [] => []
+  let asPlanned =
+    all
+      (mid =>
+        isSome (omLookup mid sources)
+          && omLookup mid sources == omLookup mid plan.ppStore.storeSources
+          && find ((m, _) => m == mid) files
+            == find ((m, _) => m == mid) record.prFiles)
+      plan.ppChanged
+  match planNamedIdentity record.prTypes (map snd record.prFiles)
+    Some identity if asPlanned =>
+      let closures = importClosures "" part
+      let run = UnitRun {
+        runDir = dir,
+        runRequirement = RawUnchecked,
+        runConfig = { config | wholeProgram = False, lint = LintNever },
+        runDomain = domain,
+        runSource = srcName,
+        runUnits = part,
+        runEntry = "",
+        runIdentity = identity,
+        runClosures = closures,
+        runSorted =
+          sortOn
+            ((mid, _) =>
+              (omSize (optionOr omEmpty (omLookup mid closures)), mid))
+            part,
+        runStore = Some plan.ppStore,
+        runKeyConfig = plan.ppKeyConfig,
+        runFiles =
+          fold
+            (acc (mid, file) => omInsert mid file acc)
+            omEmpty
+            record.prFiles,
+        runBodyLimit = bodyLimitOfEnv (),
+        runTypeNames = record.prTypes,
+        runFileList = record.prFiles,
+        runParsed = [],
+      }
+      let kept =
+        filter
+          ((u : UnitRecord) => not (any (== u.recMid) plan.ppChanged))
+          record.prUnits
+      let start = UnitState {
+        stOuts = omEmpty,
+        stStored =
+          fold
+            (acc (u : UnitRecord) => omInsert u.recMid u.recKey acc)
+            omEmpty
+            kept,
+        stIfaces =
+          fold
+            (acc (u : UnitRecord) => omInsert u.recMid u.recIface acc)
+            omEmpty
+            kept,
+        stFacts = facts,
+        stFiles = [],
+        stEntry = "",
+      }
+      partFrom
+        run
+        plan
+        (filter ((mid, _) => any (== mid) plan.ppChanged) run.runSorted)
+        start
+    _ => stageExit 1
+
+-- The source digest of each of [mods] and of the prelude, as this process
+-- loaded them; empty with no store.
+export
+loadedDigests : Option (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> OrdMap String
+loadedDigests prelude mods = match unitStoreOfEnv prelude mods
+  Some store => store.storeSources
+  None => omEmpty
+
+-- Run [attempt], which ends its process with 0 when it emitted the changed
+-- units of [plan], in a process of its own whose output nobody reads, and
+-- print the entry's recorded IR when it did.  Whether it did: when not,
+-- nothing was printed and the caller emits the program.
+export
+attemptPart : PartPlan -> (Unit -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Bool
+attemptPart plan attempt =
+  let pid = medakaUnitTry ()
+  if pid == 0 then
+    attempt ()
+    medakaUnitExit 1
+    False
+  else if pid > 0 && medakaUnitTried pid == 0 then
+    ePutStrLn
+      "units: \{join ", " plan.ppChanged} changed since the last emission, and no other unit is lowered again"
+    putStr plan.ppEntryText
+    True
+  else
+    False
+
+-- Lower the changed units left, each after the changed units it sees, and
+-- finish the part when none is left.
+partFrom : UnitRun ->
+  PartPlan ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO> Unit
+partFrom run plan pending start = go pending start
+  where
+    go [] state =
+      if all (mid => omHasKey mid state.stStored) plan.ppChanged then
+        finishPart run plan state
+      else
+        stageExit 1
+    go ((mid, decls) :: rest) state =
+      match find ((u : UnitRecord) => u.recMid == mid) plan.ppRecord.prUnits
+        Some recorded if importsDigest decls == recorded.recImports
+          && identityDigest run.runIdentity run.runFiles mid decls
+            == recorded.recIdentity =>
+          let key = unitKey run state mid decls
+          let next =
+            after => match omLookup mid after.stIfaces
+              Some digest if digest == recorded.recIface => go rest after
+              _ => stageExit 1
+          match (storedUnit run key, key)
+            (Some (_, digest), Some k) => next { state |
+              stStored = omInsert mid k state.stStored,
+              stIfaces = omInsert mid digest state.stIfaces,
+            }
+            (None, Some _) =>
+              let visible = visibleTo run mid
+              match readBack run (filter (/= mid) (map fst visible)) state
+                Err _ => stageExit 1
+                Ok ready => lowerOne run 0 (mid, decls) visible key next ready
+            _ => stageExit 1
+        _ => stageExit 1
+
+-- Write the manifest and the record of the program of [plan] with its changed
+-- units as [state] holds them.
+finishPart : UnitRun -> PartPlan -> UnitState -> <IO> Unit
+finishPart run plan state =
+  let record = plan.ppRecord
+  let units =
+    map
+      ((u : UnitRecord) => match (
+        omLookup u.recMid plan.ppStore.storeSources,
+        omLookup u.recMid state.stStored,
+      )
+        (Some source, Some key) if any (== u.recMid) plan.ppChanged => { u |
+          recSource = source,
+          recKey = key,
+        }
+        _ => u)
+      record.prUnits
+  match writePartManifest run.runDir plan state.stStored
+    Err _ => stageExit 1
+    Ok _ =>
+      writeRecord
+        plan.ppStore
+        plan.ppKeyConfig
+        plan.ppSource
+        { record | prUnits = units }
+        None
+      stageExit 0

@@ -1,5 +1,5 @@
 # META
-source_lines=3465
+source_lines=3477
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_check: the solver boundary judgments and the write side of a binder's dictionary
@@ -147,6 +147,7 @@ import types.tc_env.{
   methodSlotKey,
   oblIfaceKey,
   sameIfaceDecl,
+  superLookup,
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
@@ -321,11 +322,22 @@ predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 oblAsTuple : GraphCtx -> UObligation -> (IfaceRef, List Mono, Option Loc)
 oblAsTuple gctx o = (o.pred.iface, uOblArgs gctx o, o.loc)
 
--- the call channel's window, in the `oblAsTuple` shape.
+-- the call channel's window, in the `oblAsTuple` shape, less its projections: the
+-- receiver position of a method occurrence's goal, or a slot recorded without its
+-- vector.  The whole goal is recorded beside each one, and a context that listed the
+-- projection too would ask every use for a dictionary no goal needs, one that several
+-- instances can answer.
 export
 callOblsWindow : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
 callOblsWindow mctx mark =
-  map (oblAsTuple mctx.mcGraph) (wWindow mctx.mcCells.obls mark)
+  wWindow mctx.mcCells.obls mark
+    |> map (oblAsTuple mctx.mcGraph)
+    |> filterList ((iface, args, _) => isWholeVector mctx.mcGraph iface args)
+
+isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
+isWholeVector gctx iface args = match superLookup gctx iface
+  Some (typarams, _) => listLen args >= listLen typarams
+  None => True
 
 -- Whether this drive traces numeric predicates; reads the sink in place.
 numericPredicateTraceOn : GraphCtx -> Unit -> Bool
@@ -1588,9 +1600,9 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
   --   * `monoHeadIsDecl` — §8 I6.1's rigid-variable forgery.  `headTyconMono` hands a
   --     bare `TRigid n` out as `HkRigid n`, so `allConcreteHeads` reads `Q zzz` (an
   --     UNDECLARED data-field variable, quantified by nothing) as concrete.  Without
-  --     this conjunct that program becomes a SILENT ACCEPT — MEASURED: `check` exit 0,
-  --     0 errors, on `test/typecheck_error_fixtures/rigid_mono_head_key.mdk`, whose
-  --     golden is exactly this reject.  [W-QUIETER]: that is a severity INCREASE, not
+  --     this conjunct such a goal becomes a SILENT ACCEPT; resolve refuses the
+  --     declaration (`R-UNBOUND-TYPE-VAR`), so a drive over a refused program alone
+  --     poses it.  [W-QUIETER]: that is a severity INCREASE, not
   --     a fix, and it is the reason this arm is not the one-line `not
   --     (monoVectorClosed args)`.
   --   * `deferrableVarIds` — the scheme exemption's own test, one arm up in
@@ -1975,8 +1987,8 @@ prerequisiteOnWalk mctx walk g =
     None => []
 
 -- The verdict on the goals on a variable D3 clause 3 withheld, once the second
--- determination has run.  The boundary owns that variable and nothing after it
--- can choose it, so a goal on it that two or more candidates still unify with is
+-- determination has run.  The boundary owns that variable and, unless a scheme
+-- quantifies it, nothing after it can choose it, so a goal on it that two or more candidates still unify with is
 -- `T-AMBIGUOUS-INSTANCE`, even when it also mentions a rigid variable: the
 -- candidates are counted with [rigidIds] held rigid, and an instantiation of a
 -- rigid variable can only add candidates, never remove one.  Zero candidates is
@@ -3474,7 +3486,7 @@ inferredPredicatePair (iface, id, args)
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headsUnifier" false) (mem "isUnboundTvar" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyListM" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "concreteHeadVarIds" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "dedupI" false) (mem "findTvarInMono" false) (mem "headTyconMono" false) (mem "isBareTyvarMono" false) (mem "locEq" false) (mem "matchTyMono" false) (mem "groupArgUnboundIds" false) (mem "monoArgUnboundIds" false) (mem "groupArrowUnboundIds" false) (mem "idsInEveryMember" false) (mem "monoClosed" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigRigidBindings" false) (mem "spineHeadMono" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tyvarId" false) (mem "abstractSlotIds" false) (mem "declaredOblArgOk" false) (mem "oblArgKey" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "elselessIfHelp" false) (mem "ordinalWord" false) (mem "requiresUnroutedMsg" false) (mem "sigVarGoalMsg" false) (mem "uncoveredGoalMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "dynAtIfSome" false) (mem "renderEvidenceBinder" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceMethodTyAt" false) (mem "dispatchTyparams" false) (mem "ieHeadCandidateExists" false) (mem "ieRowOfIface" false) (mem "ieRowTys" false) (mem "methodSlotKey" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceMethodTyAt" false) (mem "dispatchTyparams" false) (mem "ieHeadCandidateExists" false) (mem "ieRowOfIface" false) (mem "ieRowTys" false) (mem "methodSlotKey" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ifaceLabelHere" false) (mem "malformedImplAnswers" false) (mem "noteMalformedImplAnswer" false) (mem "pushAmbiguityAt" false) (mem "pushBoundaryAmbiguity" false) (mem "pushNamingIface" false) (mem "pushNoImplError" false) (mem "pushTypeErrorHelpOnceAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "pushUndeterminedNoImpl" false) (mem "writtenIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "argDispatchOf" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshVar" false) (mem "lowerOwnedRoot" false) (mem "monoUnboundVarLevels" false) (mem "recordOblAt" false) (mem "unifyIn" false))))
@@ -3503,7 +3515,9 @@ inferredPredicatePair (iface, id, args)
 (DTypeSig false "oblAsTuple" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UObligation") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "oblAsTuple" ((PVar "gctx") (PVar "o")) (ETuple (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface") (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o")) (EFieldAccess (EVar "o") "loc")))
 (DTypeSig true "callOblsWindow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "callOblsWindow" ((PVar "mctx") (PVar "mark")) (EApp (EApp (EVar "map") (EApp (EVar "oblAsTuple") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls")) (EVar "mark"))))
+(DFunDef false "callOblsWindow" ((PVar "mctx") (PVar "mark")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls")) (EVar "mark")) (EApp (EVar "map") (EApp (EVar "oblAsTuple") (EFieldAccess (EVar "mctx") "mcGraph")))) (EApp (EVar "filterList") (ELam ((PTuple (PVar "iface") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "isWholeVector") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EVar "args"))))))
+(DTypeSig false "isWholeVector" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
+(DFunDef false "isWholeVector" ((PVar "gctx") (PVar "iface") (PVar "args")) (EMatch (EApp (EApp (EVar "superLookup") (EVar "gctx")) (EVar "iface")) (arm (PCon "Some" (PTuple (PVar "typarams") PWild)) () (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "typarams")))) (arm (PCon "None") () (EVar "True"))))
 (DTypeSig false "numericPredicateTraceOn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "numericPredicateTraceOn" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EVar "gctx") "trace") (arm (PCon "Some" (PVar "sink")) () (EFieldAccess (EVar "sink") "tsNumericPredicateEnabled")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "reqWalkReported" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ReqStep") (TyApp (TyCon "Option") (TyCon "ReqWalk"))))))
@@ -3839,7 +3853,7 @@ inferredPredicatePair (iface, id, args)
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headsUnifier" false) (mem "isUnboundTvar" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyListM" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "concreteHeadVarIds" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "dedupI" false) (mem "findTvarInMono" false) (mem "headTyconMono" false) (mem "isBareTyvarMono" false) (mem "locEq" false) (mem "matchTyMono" false) (mem "groupArgUnboundIds" false) (mem "monoArgUnboundIds" false) (mem "groupArrowUnboundIds" false) (mem "idsInEveryMember" false) (mem "monoClosed" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigRigidBindings" false) (mem "spineHeadMono" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tyvarId" false) (mem "abstractSlotIds" false) (mem "declaredOblArgOk" false) (mem "oblArgKey" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "elselessIfHelp" false) (mem "ordinalWord" false) (mem "requiresUnroutedMsg" false) (mem "sigVarGoalMsg" false) (mem "uncoveredGoalMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "dynAtIfSome" false) (mem "renderEvidenceBinder" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceMethodTyAt" false) (mem "dispatchTyparams" false) (mem "ieHeadCandidateExists" false) (mem "ieRowOfIface" false) (mem "ieRowTys" false) (mem "methodSlotKey" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceMethodTyAt" false) (mem "dispatchTyparams" false) (mem "ieHeadCandidateExists" false) (mem "ieRowOfIface" false) (mem "ieRowTys" false) (mem "methodSlotKey" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ifaceLabelHere" false) (mem "malformedImplAnswers" false) (mem "noteMalformedImplAnswer" false) (mem "pushAmbiguityAt" false) (mem "pushBoundaryAmbiguity" false) (mem "pushNamingIface" false) (mem "pushNoImplError" false) (mem "pushTypeErrorHelpOnceAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "pushUndeterminedNoImpl" false) (mem "writtenIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "argDispatchOf" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshVar" false) (mem "lowerOwnedRoot" false) (mem "monoUnboundVarLevels" false) (mem "recordOblAt" false) (mem "unifyIn" false))))
@@ -3868,7 +3882,9 @@ inferredPredicatePair (iface, id, args)
 (DTypeSig false "oblAsTuple" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UObligation") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "oblAsTuple" ((PVar "gctx") (PVar "o")) (ETuple (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface") (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o")) (EFieldAccess (EVar "o") "loc")))
 (DTypeSig true "callOblsWindow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "callOblsWindow" ((PVar "mctx") (PVar "mark")) (EApp (EApp (EMethodRef "map") (EApp (EVar "oblAsTuple") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls")) (EVar "mark"))))
+(DFunDef false "callOblsWindow" ((PVar "mctx") (PVar "mark")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls")) (EVar "mark")) (EApp (EMethodRef "map") (EApp (EVar "oblAsTuple") (EFieldAccess (EVar "mctx") "mcGraph")))) (EApp (EVar "filterList") (ELam ((PTuple (PVar "iface") (PVar "args") PWild)) (EApp (EApp (EApp (EVar "isWholeVector") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EVar "args"))))))
+(DTypeSig false "isWholeVector" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
+(DFunDef false "isWholeVector" ((PVar "gctx") (PVar "iface") (PVar "args")) (EMatch (EApp (EApp (EVar "superLookup") (EVar "gctx")) (EVar "iface")) (arm (PCon "Some" (PTuple (PVar "typarams") PWild)) () (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "typarams")))) (arm (PCon "None") () (EVar "True"))))
 (DTypeSig false "numericPredicateTraceOn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "numericPredicateTraceOn" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EVar "gctx") "trace") (arm (PCon "Some" (PVar "sink")) () (EFieldAccess (EVar "sink") "tsNumericPredicateEnabled")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "reqWalkReported" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ReqStep") (TyApp (TyCon "Option") (TyCon "ReqWalk"))))))

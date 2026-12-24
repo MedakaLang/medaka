@@ -93,5 +93,35 @@ test "net: every fixture builds, runs, and matches its .expected" =
       expectEach (map (n => (n, fixtureCheck scratch n)) stems),
     ])
 
+-- `resolver/main.mdk` run with the resolver of `resolver/resolver.c` loaded
+-- ahead of libc's, which only a system with `LD_PRELOAD` can do.
+resolverCheck : String -> <Exec, IO> Expectation
+resolverCheck scratch =
+  let bin = "\{scratch}/resolver.bin"
+  let shim = "\{scratch}/resolver.so"
+  let source = "\{corpus ()}/resolver"
+  let steps = [
+    ["cc", "-shared", "-fPIC", "-o", shim, "\{source}/resolver.c", "-ldl"],
+    [medakaBin (), "build", "\{source}/main.mdk", "-o", bin],
+  ]
+  match boundedVerb "uname" []
+    Ok (0, "Linux\n", _) => match runSteps steps
+      Some why => fail why
+      None => match boundedVerb "env" ["LD_PRELOAD=\{shim}", bin]
+        Ok (0, out, _) => expectGolden "\{source}/expected" out
+        other => fail "resolver: \{debug other}"
+    Ok (0, _, _) => pass
+    other => fail "uname: \{debug other}"
+
+-- Runs each command, and answers the first that failed.
+runSteps : List (List String) -> <Exec, IO> Option String
+runSteps ((program :: argv) :: rest) = match boundedInTree 120 program argv
+  Ok (0, _, _) => runSteps rest
+  other => Some "\{program}: \{debug other}"
+runSteps _ = None
+
+test "net: addresses keep the resolver's order, and a limit covers the lookup" =
+  withScratchDir resolverCheck
+
 test "net: --target wasm rejects a net-importing program (not a miscompile)" =
   withScratchDir wasmReject

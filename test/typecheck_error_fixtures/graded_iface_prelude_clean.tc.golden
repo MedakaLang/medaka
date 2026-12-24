@@ -1,1 +1,9 @@
+mapped : Mappable c => (a -> b) -> c a -> c b
+paired : Applicative a => a b -> a c -> a (b, c)
+bound : Thenable a => a b -> (b -> a c) -> a c
+total : Foldable a => a Int -> Int
+mapInferred : Mappable c => (a -> <e> b) -> c a -> <e> c b
+pureInferred : Applicative b => a -> b a
+thenInferred : Thenable a => a b -> (b -> <e> a c) -> <e> a c
+foldInferred : Foldable c => (a -> b -> <e> a) -> a -> c b -> <e> a
 h : a e -> <e> Int

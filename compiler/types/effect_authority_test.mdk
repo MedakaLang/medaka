@@ -1991,19 +1991,21 @@ test "two members may each owe a residual to one monomorphic cell" =
     rejects (residual (group ++ "use _ = q1 etc\n")),
   ]
 
--- A relation another member of a recursive group would quantify with no
--- context is decided in the group: here the first solve links `q1`'s
--- authority to `q2`'s, and a residual on one member would leave the other a
--- launder (review round 3).  The control is the same body recursing on
--- itself, which keeps its residual.
-test "a recursive group decides a relation two members' schemes share" = expectAll
-  [
-    rejects
-      (residual
-        """
-          q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)
-          q2 n (Dir p) = q1 n (Dir p)
-          """),
+-- A relation two members of a recursive group share is kept by each: one that
+-- quantified the authority without it would admit a use the other refuses.
+test "a recursive group keeps a relation two members' schemes share in both" =
+  let group =
+    """
+      q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)
+      q2 n (Dir p) = q1 n (Dir p)
+      """
+  let scheme = "(d <= \"cfg/*\") => Bool -> Dir d -> Dir \"cfg/*\""
+  expectAll [
+    expectEqual scheme (schemeOf (residual group) "q1"),
+    expectEqual scheme (schemeOf (residual group) "q2"),
+    accepts (residual (group ++ "use _ = (q1 True app, q2 True app)\n")),
+    rejects (residual (group ++ "use _ = q1 True etc\n")),
+    rejects (residual (group ++ "use _ = q2 True etc\n")),
     expectEqual
       "(d <= \"cfg/*\") => Bool -> Dir d -> Dir \"cfg/*\""
       (schemeOf

@@ -4543,7 +4543,8 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * Beside the grants every run may read the system's own directories and use
  * the common device files, and a run granted `Exec` may execute programs in
  * the system directories, which is what a started program needs before its
- * first line. */
+ * first line.  Every run may also read and write a temporary directory made
+ * for it (medakaConfineTemp, below). */
 #ifdef __linux__
 static int mdk_confined; /* a profile holds this process */
 #include <linux/seccomp.h>
@@ -4640,18 +4641,24 @@ static const char *mdk_confine_failed(const char *what) {
 /* A rule giving `rights` at `path`: the file there, or everything under the
  * directory there.  0 when the kernel refused the rule; a path that leads
  * nowhere gets no rule. */
+static int mdk_confine_rule_held(int fd, uint64_t rights);
 static int mdk_confine_rule(const char *path, uint64_t rights) {
   int fd = open(path, O_PATH | O_CLOEXEC);
   if (fd < 0) return 1;
-  struct stat st;
-  if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
-  rights &= mdk_confine_handled;
-  struct mdk_ll_path_beneath rule = {.allowed_access = rights, .parent_fd = fd};
-  int added = !rights || syscall(MDK_LL_SYS_ADD_RULE, mdk_confine_ruleset, 1, &rule, 0) == 0;
+  int added = mdk_confine_rule_held(fd, rights);
   int failure = errno;
   close(fd);
   errno = failure;
   return added;
+}
+
+/* The same rule for the file or directory open as `fd`. */
+static int mdk_confine_rule_held(int fd, uint64_t rights) {
+  struct stat st;
+  if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
+  rights &= mdk_confine_handled;
+  struct mdk_ll_path_beneath rule = {.allowed_access = rights, .parent_fd = fd};
+  return !rights || syscall(MDK_LL_SYS_ADD_RULE, mdk_confine_ruleset, 1, &rule, 0) == 0;
 }
 
 /* `path` without its last component: the directory that holds the entry. */
@@ -4788,6 +4795,9 @@ static int mdk_confine_baseline(int exec) {
  *   collector's, the one that waits for the program) are in no Landlock domain
  *   and share this process's memory, and Landlock lets a started program reach
  *   the thread that started it;
+ *   a call that reads or sets another process's resource limits, which the
+ *   kernel allows any process of the same user, and which can stop a process
+ *   outside the run;
  *   the two terminal calls that put input in front of whoever reads the
  *   terminal next;
  *   io_uring, which makes its calls where the filter does not see them;
@@ -4823,6 +4833,12 @@ static int mdk_confine_filter(int net) {
     MDK_SECCOMP_IS(__NR_process_vm_writev, 1, 0),
     MDK_SECCOMP_IS(__NR_pidfd_getfd, 0, 1),
     MDK_SECCOMP_REFUSE(EPERM),
+    /* Limits are a process's own: 0 names the caller. */
+    MDK_SECCOMP_IS(__NR_prlimit64, 0, 4),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+    MDK_SECCOMP_IS(0, 0, 1),
+    MDK_SECCOMP_ALLOW,
+    MDK_SECCOMP_REFUSE(EPERM),
     MDK_SECCOMP_IS(__NR_ioctl, 0, 5),
     /* The kernel reads the request as 32 bits, which are the low word. */
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
@@ -4846,6 +4862,219 @@ static int mdk_confine_filter(int net) {
   if (set > 0) errno = EBUSY;
   return set == 0;
 #endif
+}
+
+/* ── The run's temporary directory ────────────────────────────────────────────
+ *
+ * A profile grants no place for temporary files unless the policy names one,
+ * and a compiler, `mktemp` or a large `sort` needs one.  So a run a profile
+ * holds gets a directory of its own, made new under `TMPDIR` (or `/tmp`) with
+ * mode 0700, which the profile lets it read and write and `TMPDIR` names from
+ * the program's first step.  The rule carries no right to execute; a grant of
+ * the policy that covers the directory still does.
+ *
+ * Once held, the run cannot remove the directory: that takes the right to
+ * write the directory above it.  A process forked before the profile, the
+ * keeper, waits for the run to end and removes it then.  The keeper is held by
+ * nothing and the tree it removes was written by programs the profile held,
+ * so it works by descriptor and never through a link, and shares no memory
+ * with the run.  It is made by medakaConfineTemp, which the driver calls
+ * before it loads the program: a process forked later would keep a copy of
+ * every page the compiler filled for as long as the run lasts.
+ *
+ * The directory stays open here from the moment it is made until the profile
+ * has its rule, and the rule is given that descriptor: between the two the
+ * program is loaded, and whoever can write the directory above could put a
+ * link under the name. */
+static char mdk_confine_temp[PATH_MAX]; /* "" until the directory is made */
+static int mdk_confine_temp_held = -1;  /* the directory, until its rule is in */
+
+static void mdk_cmd_sigchld_default(struct sigaction *old);
+static void mdk_cmd_sigchld_restore(const struct sigaction *old);
+
+struct mdk_confine_dirent {
+  uint64_t ino;
+  int64_t off;
+  unsigned short reclen;
+  unsigned char type;
+  char name[];
+};
+
+enum { MDK_CONFINE_TEMP_DEPTH = 128, MDK_CONFINE_TEMP_SECONDS = 30 };
+
+/* How many directories were moved to the top of the tree, and how many names
+ * were tried for them. */
+static long mdk_confine_temp_raised, mdk_confine_temp_named;
+
+/* Moves the directory `name` of `dir`, which lies too deep to enter from
+ * here, to the top of the tree, where a later pass starts on it afresh. */
+static void mdk_confine_temp_raise(int dir, const char *name, int top) {
+  char fresh[40] = ".medaka-raised-";
+  size_t at = strlen(fresh);
+  for (long n = ++mdk_confine_temp_named; n > 0 && at + 1 < sizeof fresh; n /= 10)
+    fresh[at++] = (char)('0' + n % 10);
+  fresh[at] = '\0';
+  if (renameat(dir, name, top, fresh) == 0) mdk_confine_temp_raised++;
+}
+
+/* Removes what the directory open as `dir` holds, `depth` levels under the
+ * one open as `top`.  A program the run left behind can go on writing there,
+ * so the work ends at `until`. */
+static void mdk_confine_temp_empty(int dir, int depth, int top, time_t until) {
+  _Alignas(8) char entries[2048];
+  for (;;) {
+    int removed = 0;
+    long raised = mdk_confine_temp_raised;
+    /* A directory left without the right to write it. */
+    fchmod(dir, 0700);
+    if (lseek(dir, 0, SEEK_SET) < 0) return;
+    long n;
+    while ((n = syscall(SYS_getdents64, dir, entries, sizeof entries)) > 0) {
+      for (long at = 0; at < n;) {
+        struct mdk_confine_dirent *entry = (struct mdk_confine_dirent *)(entries + at);
+        const char *name = entry->name;
+        at += entry->reclen;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec >= until) return;
+        if (unlinkat(dir, name, 0) == 0) {
+          removed = 1;
+          continue;
+        }
+        if (errno != EISDIR && errno != EPERM) continue;
+        if (depth >= MDK_CONFINE_TEMP_DEPTH) {
+          mdk_confine_temp_raise(dir, name, top);
+          continue;
+        }
+        /* One left without the right to list it. */
+        fchmodat(dir, name, 0700, AT_SYMLINK_NOFOLLOW);
+        int inner = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (inner >= 0) {
+          mdk_confine_temp_empty(inner, depth + 1, top, until);
+          close(inner);
+        }
+        if (unlinkat(dir, name, AT_REMOVEDIR) == 0) removed = 1;
+      }
+    }
+    if (!removed && raised == mdk_confine_temp_raised) return;
+  }
+}
+
+/* The keeper: waits for the process `run` names to end, then removes the
+ * directory open as `dir`, which is `name` in the directory open as `base`. */
+static noreturn void mdk_confine_temp_keep(int run, int dir, int base, const char *name) {
+  /* Out of the run's session, so a signal for the run's group is not one for
+   * the keeper; and none of the handlers or blocked signals the run had. */
+  setsid();
+  for (int sig = 1; sig < NSIG; sig++) signal(sig, SIG_DFL);
+  sigset_t none;
+  sigemptyset(&none);
+  sigprocmask(SIG_SETMASK, &none, NULL);
+  /* Under its own name, in the process list and in its command line: whoever
+   * stops the run by the command it was started with means the run. */
+  static const char called[] = "medaka-run-temp";
+  prctl(PR_SET_NAME, called, 0, 0, 0);
+  if (mdk_argc > 0) {
+    char *line = mdk_argv[0], *end = mdk_argv[mdk_argc - 1];
+    end += strlen(end);
+    if (end > line) {
+      /* The byte that ends the last argument stays a NUL. */
+      size_t room = (size_t)(end - line), n = sizeof called - 1;
+      memset(line, 0, room);
+      memcpy(line, called, n < room ? n : room);
+    }
+  }
+  /* The run's other descriptors are let go, or a reader of its output would
+   * wait for the keeper. */
+  int kept[3] = {run, dir, base};
+  for (int i = 0; i < 3; i++)
+    for (int j = i + 1; j < 3; j++)
+      if (kept[j] < kept[i]) {
+        int low = kept[j];
+        kept[j] = kept[i];
+        kept[i] = low;
+      }
+  unsigned from = 0;
+  for (int i = 0; i < 3; i++) {
+    if ((unsigned)kept[i] > from) syscall(SYS_close_range, from, (unsigned)kept[i] - 1, 0U);
+    from = (unsigned)kept[i] + 1;
+  }
+  syscall(SYS_close_range, from, ~0U, 0U);
+  struct pollfd ended = {.fd = run, .events = POLLIN};
+  while (poll(&ended, 1, -1) < 0 && errno == EINTR) {}
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+    mdk_confine_temp_empty(dir, 0, dir, now.tv_sec + MDK_CONFINE_TEMP_SECONDS);
+    unlinkat(base, name, AT_REMOVEDIR);
+  }
+  _exit(0);
+}
+
+/* Makes the directory and its keeper; "" when both are there, else what
+ * failed. */
+static const char *mdk_confine_temp_make(void) {
+  if (mdk_confine_temp[0]) return "";
+  const char *named = getenv("TMPDIR");
+  if (!named || !*named) named = "/tmp";
+  char holder[PATH_MAX], temp[PATH_MAX];
+  if (!realpath(named, holder)) return mdk_confine_failed(named);
+  int fits = snprintf(temp, sizeof temp, "%s/medaka-run-XXXXXX", holder[1] ? holder : "");
+  if (fits < 0 || (size_t)fits >= sizeof temp) {
+    errno = ENAMETOOLONG;
+    return mdk_confine_failed(named);
+  }
+  if (!mkdtemp(temp)) return mdk_confine_failed(temp);
+  const char *name = strrchr(temp, '/') + 1;
+  /* The directory is opened as the entry of that name, and has to be the one
+   * just made: this user's, and open to no one else. */
+  int failure = 0;
+  int run = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+  int base = open(holder, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  int dir = base < 0 ? -1 : openat(base, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  struct stat made;
+  if (run < 0 || dir < 0 || fstat(dir, &made)) failure = errno;
+  else if (made.st_uid != geteuid() || (made.st_mode & 07777) != 0700) failure = EPERM;
+  int kept = 0;
+  if (!failure) {
+    /* Under an inherited SIG_IGN the kernel reaps the child itself. */
+    struct sigaction chld;
+    mdk_cmd_sigchld_default(&chld);
+    pid_t first = fork();
+    if (first == 0) {
+      /* The keeper is a child of this one, which ends at once, so that the
+       * run has no child it did not start. */
+      pid_t keeper = fork();
+      if (keeper == 0) mdk_confine_temp_keep(run, dir, base, name);
+      _exit(keeper < 0);
+    }
+    failure = errno;
+    if (first > 0) {
+      int status = 0;
+      pid_t ended;
+      while ((ended = waitpid(first, &status, 0)) < 0 && errno == EINTR) {}
+      kept = ended == first && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+      if (!kept) failure = ended < 0 ? errno : EAGAIN;
+    }
+    mdk_cmd_sigchld_restore(&chld);
+  }
+  if (run >= 0) close(run);
+  if (base >= 0) close(base);
+  if (!kept) {
+    if (dir >= 0) close(dir);
+    rmdir(temp);
+    errno = failure;
+    return mdk_confine_failed(temp);
+  }
+  mdk_confine_temp_held = dir;
+  memcpy(mdk_confine_temp, temp, strlen(temp) + 1);
+  return "";
+}
+
+const char *medakaConfineTemp(void) {
+  /* A kernel that cannot hold the run gives it no directory: the profile
+   * says why when the driver asks for it. */
+  if (syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION) < 3) return "";
+  return mdk_confine_temp_make();
 }
 
 /* Landlock holds the thread that asks, and the threads and processes that
@@ -4910,6 +5139,12 @@ static const char *mdk_confine_install(const char *profile) {
     line = end ? end + 1 : 0;
   }
   if (!added) return mdk_confine_failed("landlock_add_rule");
+  if (*mdk_confine_temp_make()) return mdk_confine_failure;
+  if (!mdk_confine_rule_held(mdk_confine_temp_held, MDK_LL_READ | write))
+    return mdk_confine_failed("landlock_add_rule");
+  close(mdk_confine_temp_held);
+  mdk_confine_temp_held = -1;
+  if (setenv("TMPDIR", mdk_confine_temp, 1)) return mdk_confine_failed("TMPDIR");
   /* The runtime's own log is opened by its path on first use. */
   (void)mdk_performed_on();
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return mdk_confine_failed("no_new_privs");
@@ -4937,6 +5172,7 @@ static int mdk_scratch_file(const char *name) {
   return (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
 }
 #else
+const char *medakaConfineTemp(void) { return ""; }
 const char *medakaConfineRun(const char *profile) {
   (void)profile;
   return "elsewhere";
@@ -7512,13 +7748,21 @@ _Static_assert(INT_MAX < MDK_SOCKET_FIRST_TOKEN, "a descriptor number could be a
 typedef struct {
   mdk_handle handle; /* first, so that an entry is its socket */
   int fd;
+  /* The lookup of the name this socket dials, until it is connected; NULL for
+   * any other socket. While `looking_up`, `fd` is the read end of the pipe the
+   * lookup writes to when it ends. Both change with the table's lock held. */
+  struct mdk_lookup *lookup;
+  int looking_up;
 } mdk_socket;
+
+static void mdk_lookup_release(struct mdk_lookup *lookup);
 
 static mdk_handle_table mdk_sockets = MDK_HANDLE_TABLE(mdk_sockets, MDK_SOCKET_FIRST_TOKEN);
 
-/* The tagged handle of a new socket, which owns `fd` from here on. On failure
- * `fd` is closed, errno says why, and the answer is 0. */
-static long long mdk_socket_open(int fd) {
+/* The tagged handle of a new socket, which owns `fd` from here on, and a
+ * reference to `lookup` when it is not NULL. On failure `fd` is closed, errno
+ * says why, the answer is 0, and the reference stays the caller's. */
+static long long mdk_socket_open_dialing(int fd, struct mdk_lookup *lookup) {
   mdk_socket *s = (mdk_socket *)malloc(sizeof *s);
   long long token = s ? mdk_handle_new_token(&mdk_sockets) : 0;
   if (!token) {
@@ -7529,10 +7773,14 @@ static long long mdk_socket_open(int fd) {
     return 0;
   }
   s->fd = fd;
+  s->lookup = lookup;
+  s->looking_up = lookup != NULL;
   s->handle.token = token;
   mdk_handle_insert(&mdk_sockets, &s->handle);
   return MDK_NET_TAG(token);
 }
+
+static long long mdk_socket_open(int fd) { return mdk_socket_open_dialing(fd, NULL); }
 
 static mdk_socket *mdk_socket_acquire(long long tagged_token) {
   return (mdk_socket *)mdk_handle_acquire(&mdk_sockets, tagged_token);
@@ -7544,6 +7792,7 @@ static mdk_socket *mdk_socket_acquire(long long tagged_token) {
 static int mdk_socket_drop(mdk_socket *s, int *closed) {
   if (!mdk_handle_release(&mdk_sockets, &s->handle, closed)) return 0;
   int err = close(s->fd) != 0 ? errno : 0;
+  if (s->lookup) mdk_lookup_release(s->lookup);
   free(s);
   return err;
 }
@@ -7630,9 +7879,18 @@ long long mdk_net_resolve_granted(long long host_cell, long long grant) {
   hints.ai_socktype = SOCK_STREAM;
   int gai = getaddrinfo(host, NULL, &hints, &res);
   if (gai != 0) return mdk_err_gai(gai);
+  /* The list keeps the resolver's order (RFC 6724), the order a dial of the
+   * same name tries, so its cells are made from the last address back. */
+  size_t n = 0;
+  for (ai = res; ai; ai = ai->ai_next) n++;
+  const struct addrinfo **found = (const struct addrinfo **)malloc(n * sizeof *found);
+  if (!found) { freeaddrinfo(res); return mdk_err_errno(ENOMEM); }
+  n = 0;
+  for (ai = res; ai; ai = ai->ai_next) found[n++] = ai;
   long long acc = mdk_nil();
   char buf[INET6_ADDRSTRLEN];
-  for (ai = res; ai; ai = ai->ai_next) {
+  while (n > 0) {
+    ai = (struct addrinfo *)found[--n];
     const char *s = NULL;
     if (ai->ai_family == AF_INET)
       s = inet_ntop(AF_INET, &((struct sockaddr_in *)ai->ai_addr)->sin_addr, buf, sizeof buf);
@@ -7640,6 +7898,7 @@ long long mdk_net_resolve_granted(long long host_cell, long long grant) {
       s = inet_ntop(AF_INET6, &((struct sockaddr_in6 *)ai->ai_addr)->sin6_addr, buf, sizeof buf);
     if (s) acc = mdk_cons(mdk_str_cstr(s), acc);
   }
+  free(found);
   freeaddrinfo(res);
   return mdk_ok(acc);
 }
@@ -8203,7 +8462,8 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
     if (gone) timeout = 0;
     cell[i + 1] = gone ? 3 : 0;
     pfds[i].fd = held[i] ? held[i]->fd : fd < 0 || gone ? -1 : (int)fd;
-    pfds[i].events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
+    pfds[i].events = held[i] && held[i]->looking_up ? POLLIN
+      : (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
     pfds[i].revents = 0;
   }
   pthread_mutex_unlock(&mdk_sockets.lock);
@@ -8241,14 +8501,142 @@ static int mdk_net_would_block(int e) {
   return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS || e == EINTR;
 }
 
-/* netConnectStart : host -> port -> Result String Int (a handshake under way)
- * O_NONBLOCK goes on BEFORE connect(2), so EINPROGRESS is the ordinary answer
- * and an immediate success (common on loopback) is the other; both hand back the
- * descriptor, and netConnectCheck below is what tells them apart.  Resolution is
- * still getaddrinfo and still blocks: only the handshake is deferred.
- * Unlike mdk_net_tcp_connect this does NOT walk the whole address list to
- * completion — a caller cannot park on a descriptor it was never handed, so the
- * first address whose connect either succeeds or starts is the one returned. */
+/* The lookup of a host name on a thread of its own, so that the wait for a slow
+ * resolver is a wait on a descriptor like any other: the program's other tasks
+ * run, and a dial's time limit covers it. The thread is not one of the
+ * collector's: everything it touches is malloc'd, and no signal reaches it. It
+ * cannot be stopped, so an abandoned dial leaves it to the resolver's own
+ * timeout; it holds one of the two references, and the last one frees. */
+struct mdk_lookup {
+  atomic_int refs;
+  atomic_int done; /* the fields below it are the thread's until this is set */
+  int gai, failure;
+  struct addrinfo *found;
+  const struct addrinfo *next; /* the socket's: the first address not dialed yet */
+  int wake;
+  char port[16];
+  char host[];
+};
+
+static void mdk_lookup_release(struct mdk_lookup *lookup) {
+  if (atomic_fetch_sub(&lookup->refs, 1) != 1) return;
+  if (lookup->found) freeaddrinfo(lookup->found);
+  free(lookup);
+}
+
+static int mdk_lookup_addresses(const char *host, const char *port, int flags,
+                                struct addrinfo **found) {
+  struct addrinfo hints = {0};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = flags;
+  return getaddrinfo(host, port, &hints, found);
+}
+
+static void *mdk_lookup_thread(void *arg) {
+  struct mdk_lookup *lookup = (struct mdk_lookup *)arg;
+  lookup->gai = mdk_lookup_addresses(lookup->host, lookup->port, 0, &lookup->found);
+  lookup->failure = errno;
+  if (lookup->gai != 0) lookup->found = NULL;
+  lookup->next = lookup->found;
+  int wake = lookup->wake;
+  atomic_store(&lookup->done, 1);
+  /* The byte wakes the reader even where a child still holds this end. */
+  ssize_t written = write(wake, "", 1);
+  (void)written;
+  close(wake);
+  mdk_lookup_release(lookup);
+  return NULL;
+}
+
+/* A pipe no started program inherits. Answers an errno or 0. */
+static int mdk_lookup_pipe(int ends[2]) {
+#ifdef __linux__
+  return pipe2(ends, O_CLOEXEC) != 0 ? errno : 0;
+#else
+  if (pipe(ends) != 0) return errno;
+  mdk_keep_from_children(ends[0]);
+  mdk_keep_from_children(ends[1]);
+  return 0;
+#endif
+}
+
+/* `pthread_create` itself: <gc.h> renames it to the call that would make the
+ * collector stop the thread and scan its stack. */
+#pragma push_macro("pthread_create")
+#undef pthread_create
+static int mdk_lookup_spawn(struct mdk_lookup *lookup) {
+  pthread_attr_t attr;
+  pthread_t thread;
+  sigset_t every, before;
+  int err = pthread_attr_init(&attr);
+  if (err) return err;
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  sigfillset(&every);
+  pthread_sigmask(SIG_SETMASK, &every, &before);
+  err = pthread_create(&thread, &attr, mdk_lookup_thread, lookup);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  pthread_attr_destroy(&attr);
+  return err;
+}
+#pragma pop_macro("pthread_create")
+
+/* A socket that will dial the port at the addresses of `host`, once found. */
+static long long mdk_dial_by_name(const char *host, const char *port) {
+  int ends[2];
+  size_t length = strlen(host) + 1;
+  struct mdk_lookup *lookup = (struct mdk_lookup *)malloc(sizeof *lookup + length);
+  if (!lookup) return mdk_err_errno(ENOMEM);
+  int err = mdk_lookup_pipe(ends);
+  if (err) { free(lookup); return mdk_err_errno(err); }
+  atomic_init(&lookup->refs, 2);
+  atomic_init(&lookup->done, 0);
+  lookup->gai = lookup->failure = 0;
+  lookup->found = NULL;
+  lookup->next = NULL;
+  lookup->wake = ends[1];
+  memcpy(lookup->host, host, length);
+  snprintf(lookup->port, sizeof lookup->port, "%s", port);
+  err = mdk_lookup_spawn(lookup);
+  if (err) {
+    close(ends[0]); close(ends[1]); free(lookup);
+    return mdk_err_errno(err);
+  }
+  long long opened = mdk_socket_open_dialing(ends[0], lookup);
+  if (opened) return mdk_ok(opened);
+  err = errno;
+  mdk_lookup_release(lookup);
+  return mdk_err_errno(err);
+}
+
+/* A non-blocking socket whose connect to one of the addresses from `*next` on
+ * has succeeded or started, or -1 with errno set; `*next` moves past the ones
+ * tried. O_NONBLOCK goes on BEFORE connect(2), so EINPROGRESS is the ordinary
+ * answer and an immediate success is the other; netConnectCheck tells them
+ * apart, and comes back here when the handshake fails. */
+static int mdk_dial_addresses(const struct addrinfo **next) {
+  int fd = -1, last = 0;
+  while (fd < 0 && *next) {
+    const struct addrinfo *ai = *next;
+    *next = ai->ai_next;
+    fd = mdk_open_socket(ai);
+    if (fd < 0) { last = errno; continue; }
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0 &&
+        (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0 || mdk_net_would_block(errno)))
+      break;
+    last = errno; close(fd); fd = -1;
+  }
+  if (fd < 0) { errno = last; return -1; }
+#ifdef SO_NOSIGPIPE
+  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
+#endif
+  return fd;
+}
+
+/* netConnectStart : host -> port -> Result String Int (a dial under way)
+ * A host written as an address is dialed here; a name is looked up first, on a
+ * thread, and netConnectCheck dials what that finds. */
 long long mdk_net_connect_start_granted(long long host_cell, long long port_tagged,
                                         long long grant) {
   mdk_performed_extern("netConnectStart", 1, host_cell);
@@ -8260,33 +8648,73 @@ long long mdk_net_connect_start_granted(long long host_cell, long long port_tagg
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16];
   if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
-  struct addrinfo hints = {0}, *res, *ai;
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-  int gai = getaddrinfo(host, port, &hints, &res);
-  if (gai != 0) return mdk_err_gai(gai);
-  int fd = -1, last = 0;
-  for (ai = res; ai; ai = ai->ai_next) {
-    fd = mdk_open_socket(ai);
-    if (fd < 0) { last = errno; continue; }
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-      last = errno; close(fd); fd = -1; continue;
-    }
-    if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
-    if (mdk_net_would_block(errno)) break;
-    last = errno; close(fd); fd = -1;
-  }
-  freeaddrinfo(res);
-  if (fd < 0) return mdk_err_errno(last);
-#ifdef SO_NOSIGPIPE
-  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
-#endif
+  struct addrinfo *found;
+  if (mdk_lookup_addresses(host, port, AI_NUMERICHOST, &found) != 0)
+    return mdk_dial_by_name(host, port);
+  const struct addrinfo *next = found;
+  int fd = mdk_dial_addresses(&next);
+  int err = errno;
+  freeaddrinfo(found);
+  if (fd < 0) return mdk_err_errno(err);
   long long opened = mdk_socket_open(fd);
   return opened ? mdk_ok(opened) : mdk_err_errno(errno);
 }
 long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   return mdk_net_connect_start_granted(host_cell, port_tagged, mdk_nil());
+}
+
+/* Dials the next address of the borrowed socket's lookup under the descriptor
+ * number the socket has, which other calls may be polling. Called with the
+ * table's lock held; answers an errno or 0. */
+static int mdk_dial_next_locked(mdk_socket *s) {
+  int fd = mdk_dial_addresses(&s->lookup->next);
+  if (fd < 0) return errno;
+#ifdef __linux__
+  int err = dup3(fd, s->fd, O_CLOEXEC) < 0 ? errno : 0;
+#else
+  int err = dup2(fd, s->fd) < 0 ? errno : 0;
+  if (!err) mdk_keep_from_children(s->fd);
+#endif
+  close(fd);
+  if (!err) s->looking_up = 0;
+  return err;
+}
+
+/* Answers whether the borrowed socket's lookup still runs. Once it has ended
+ * the first address is dialed, and a failure of either is the `Result` cell put
+ * in `*failed`. */
+static int mdk_dial_looking_up(mdk_socket *s, long long *failed) {
+  pthread_mutex_lock(&mdk_sockets.lock);
+  int looking_up = s->looking_up, err = 0;
+  int running = looking_up && !atomic_load(&s->lookup->done);
+  int gai = looking_up && !running ? s->lookup->gai : 0;
+  int failure = gai ? s->lookup->failure : 0;
+  if (looking_up && !running && !gai) err = mdk_dial_next_locked(s);
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  if (gai) {
+    errno = failure;
+    *failed = mdk_err_gai(gai);
+  } else if (err) {
+    *failed = mdk_err_errno(err);
+  }
+  return running;
+}
+
+/* What a handshake of the borrowed socket that ended with `err`, or 0, leaves:
+ * EINPROGRESS when it failed and another address of the name is now dialed. */
+static int mdk_dial_answered(mdk_socket *s, int err) {
+  struct mdk_lookup *connected = NULL;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  if (s->lookup && err && s->lookup->next) {
+    err = mdk_dial_next_locked(s);
+    if (!err) err = EINPROGRESS;
+  } else if (!err) {
+    connected = s->lookup;
+    s->lookup = NULL;
+  }
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  if (connected) mdk_lookup_release(connected);
+  return err;
 }
 
 /* netConnectCheck : fd -> Result String (Option Unit) — None = still in flight.
@@ -8300,6 +8728,11 @@ long long mdk_net_connect_check(long long fd_tagged) {
   mdk_performed_extern("netConnectCheck", 0);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
+  long long failed = 0;
+  if (mdk_dial_looking_up(s, &failed) || failed) {
+    int closed = mdk_socket_release(s, 0);
+    return closed ? mdk_err_errno(closed) : failed ? failed : mdk_ok(mdk_none());
+  }
   struct pollfd pfd = {.fd = s->fd, .events = POLLOUT};
   int rc = poll(&pfd, 1, 0), err = 0, answered = 0;
   if (rc < 0) {
@@ -8308,8 +8741,9 @@ long long mdk_net_connect_check(long long fd_tagged) {
     err = EINPROGRESS;
   } else {
     socklen_t len = sizeof err;
-    answered = 1;
     if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) err = errno;
+    err = mdk_dial_answered(s, err);
+    answered = err != EINPROGRESS;
   }
   err = mdk_socket_release(s, err);
   if (!answered && mdk_net_would_block(err)) return mdk_ok(mdk_none());
@@ -8718,7 +9152,15 @@ static void mdk_record_stack_bounds(void) {
  * medakaUnitJoin: waits until every process this one made has ended, or one
  * has failed; answers as medakaUnitFailed does.
  * medakaUnitExit: ends the calling process at once, running no exit handler,
- * so a child flushes and removes nothing the parent owns. */
+ * so a child flushes and removes nothing the parent owns.
+ *
+ * medakaUnitTry and medakaUnitTried are for an attempt the maker can go on
+ * without (the driver's emit of a part of the program): the child is not
+ * counted among the lowering processes, and its standard output and error go
+ * to /dev/null, so whatever it would have said, the maker says, or does not,
+ * from its own run.  medakaUnitTry answers as medakaUnitFork does;
+ * medakaUnitTried waits for the child [pid] and answers 0 when it ended by
+ * exit 0, 1 otherwise. */
 static int mdk_unit_live = 0;
 static int mdk_unit_failed = 0;
 static pid_t mdk_unit_maker = 0;
@@ -8739,6 +9181,35 @@ int64_t medakaUnitFork(void) {
     else mdk_unit_failed = 1;
   }
   return (int64_t)pid;
+}
+
+int64_t medakaUnitTry(void) {
+  fflush(NULL);
+  GC_atfork_prepare();
+  pid_t pid = fork();
+  if (pid == 0) {
+    GC_atfork_child();
+    mdk_unit_live = 0;
+    mdk_unit_failed = 0;
+    int sink = open("/dev/null", O_WRONLY);
+    if (sink < 0) _exit(1);
+    if (dup2(sink, 1) < 0 || dup2(sink, 2) < 0) _exit(1);
+    if (sink > 2) close(sink);
+  } else {
+    GC_atfork_parent();
+  }
+  return (int64_t)pid;
+}
+
+int64_t medakaUnitTried(int64_t pid) {
+  int status = 0;
+  for (;;) {
+    pid_t got = waitpid((pid_t)pid, &status, 0);
+    if (got < 0 && errno == EINTR) continue;
+    if (got < 0) return 1;
+    break;
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 }
 
 static void mdk_unit_reap(int flags) {

@@ -1,5 +1,5 @@
 # META
-source_lines=213
+source_lines=219
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint.mdk — the `medaka lint` facade.  The framework lives in
@@ -15,7 +15,7 @@ import tools.lint_walk.{
   lintParseSource,
   lintProgramFacts,
   mkFileFacts,
-  withLocalMods,
+  withFixPlace,
 }
 import tools.lint_registry.{selectRules}
 import tools.lint_core.{memoGet}
@@ -29,12 +29,14 @@ export import tools.lint_core.{
   Finding(..),
   Fix(..),
   FixEdit(..),
+  FixPlace(..),
   Fixability(..),
   Need(..),
   Ratchet(..),
   Rule(..),
   RuleMeta(..),
   Scope(..),
+  SiblingReads(..),
   StdlibIndex(..),
   StdlibIndexError(..),
   Summary(..),
@@ -42,6 +44,7 @@ export import tools.lint_core.{
   emptyStdlibIndex,
   maxApplicability,
   mkStdlibIndex,
+  noPlace,
   projectIndexOf,
   ruleMetaName,
 }
@@ -68,6 +71,7 @@ export import tools.lint_walk.{
   factDirectives,
   fileSummaries,
   findingToDiag,
+  fixPlaceOf,
   indexForRoster,
   indexForRun,
   indexKeyFor,
@@ -79,6 +83,8 @@ export import tools.lint_walk.{
   lintProgramFacts,
   lintProgramRanked,
   lintToLines,
+  siblingReadsOf,
+  testSiblingSource,
   mergeProjectIntoTriples,
   mkFileFacts,
   mkFileFactsAt,
@@ -102,25 +108,25 @@ export import tools.lint_walk.{
 -- A source fixed to its fixed point: the span edits of the active rules first,
 -- then the whole-declaration fixers over the result.  Returns the fixed source
 -- and the number of fixes made, or why it was left alone.  The CLI's `--fix` and
--- the fixture drivers share this one path.  `localMods` names the source's
--- `import m.*` modules that are files of the project (`projectWildMods`).
+-- the fixture drivers share this one path.  `place` holds what the
+-- rules read of the files around the source (`fixPlaceOf`).
 export
 fixSource : StdlibIndex ->
   Applicability ->
   List String ->
   List String ->
-  List String ->
+  FixPlace ->
   String ->
   String ->
   Result String LF.FixRun
-fixSource idx limit only disable localMods path src = match lintParseSource src
+fixSource idx limit only disable place path src = match lintParseSource src
   Err e => Err (parseFailure src path e)
   Ok parsed =>
     let editRules = filter emitsEdits (selectRules only disable)
     if isEmpty editRules then
       wholeDeclFix only disable (LF.Settled src 0) parsed
     else match (LF.applyFixes
-      (editLinter idx editRules localMods src parsed)
+      (editLinter idx editRules place src parsed)
       limit
       path
       src)
@@ -165,15 +171,15 @@ export
 fixLeftovers : StdlibIndex ->
   List String ->
   List String ->
-  List String ->
+  FixPlace ->
   String ->
   String ->
   List (Option Applicability)
-fixLeftovers idx only disable localMods path src = match lintParseSource src
+fixLeftovers idx only disable place path src = match lintParseSource src
   Err _ => []
   Ok parsed =>
     let found =
-      editFindings idx (selectRules only disable) localMods path src parsed
+      editFindings idx (selectRules only disable) place path src parsed
     map
       (f => map (fx => fx.fixApplicability) (memoGet f.fix))
       (LF.demoteOverComments path src found)
@@ -192,28 +198,28 @@ emitsEdits r = match r.meta.fixability
 -- reads again.
 editLinter : StdlibIndex ->
   List Rule ->
-  List String ->
+  FixPlace ->
   String ->
   (List Decl, Positions) ->
   String ->
   String ->
   Result String (List Finding)
-editLinter idx rules localMods first parsed path src =
+editLinter idx rules place first parsed path src =
   if src == first then
-    Ok (editFindings idx rules localMods path src parsed)
+    Ok (editFindings idx rules place path src parsed)
   else match lintParseSource src
     Err e => Err (parseFailure src path e)
-    Ok reparsed => Ok (editFindings idx rules localMods path src reparsed)
+    Ok reparsed => Ok (editFindings idx rules place path src reparsed)
 
 editFindings : StdlibIndex ->
   List Rule ->
-  List String ->
+  FixPlace ->
   String ->
   String ->
   (List Decl, Positions) ->
   List Finding
-editFindings idx rules localMods path src (decls, pos) =
-  let facts = withLocalMods localMods (mkFileFacts src decls pos)
+editFindings idx rules place path src (decls, pos) =
+  let facts = withFixPlace place (mkFileFacts src decls pos)
   applySuppressions facts (lintProgramFacts idx rules path facts pos decls)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -221,57 +227,57 @@ editFindings idx rules localMods path src (decls, pos) =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false) (mem "parseErrDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
-(DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withLocalMods" false))))
+(DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withFixPlace" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "selectRules" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "memoGet" false))))
-(DUse true (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "DirScope" true) (mem "Directive" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "StdlibIndexError" true) (mem "Summary" true) (mem "applicabilityText" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "mkStdlibIndex" false) (mem "projectIndexOf" false) (mem "ruleMetaName" false))))
+(DUse true (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "DirScope" true) (mem "Directive" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "FixPlace" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "SiblingReads" true) (mem "StdlibIndex" true) (mem "StdlibIndexError" true) (mem "Summary" true) (mem "applicabilityText" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "mkStdlibIndex" false) (mem "noPlace" false) (mem "projectIndexOf" false) (mem "ruleMetaName" false))))
 (DUse true (UseGroup ("tools" "lint_shared") ((mem "collectDirectives" false))))
 (DUse true (UseGroup ("tools" "lint_fix") ((mem "FixRun" true) (mem "fixPassLimit" false) (mem "runParts" false))))
 (DUse true (UseGroup ("tools" "lint_registry") ((mem "allProjectRules" false) (mem "allRuleNames" false) (mem "allRules" false) (mem "projectRuleMetaProblems" false) (mem "projectRuleSelected" false) (mem "selectRules" false))))
-(DUse true (UseGroup ("tools" "lint_walk") ((mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applyFixes" false) (mem "applySuppressions" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "buildProjectIndexResult" false) (mem "buildStdlibIndexResult" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "indexForRoster" false) (mem "indexForRun" false) (mem "indexKeyFor" false) (mem "isFindingError" false) (mem "lintFileDiagTriple" false) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "lintProgram" false) (mem "lintProgramFacts" false) (mem "lintProgramRanked" false) (mem "lintToLines" false) (mem "mergeProjectIntoTriples" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "mkFileFactsIn" false) (mem "localModStates" false) (mem "projectIndexNeeded" false) (mem "projectWildMods" false) (mem "ranked" false) (mem "rankedIndexRules" false) (mem "rosterNeeds" false) (mem "runProjectRules" false) (mem "runProjectRulesOver" false) (mem "splitByIndex" false) (mem "splitLintNames" false) (mem "stdlibIndexNeeded" false) (mem "stdlibIndexNeededFor" false) (mem "wildIndexNeeded" false))))
-(DTypeSig true "fixSource" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Applicability") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun"))))))))))
-(DFunDef false "fixSource" ((PVar "idx") (PVar "limit") (PVar "only") (PVar "disable") (PVar "localMods") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "editRules") (EApp (EApp (EVar "filter") (EVar "emitsEdits")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "editRules")) (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EApp (EApp (EVar "LF.Settled") (EVar "src")) (ELit (LInt 0)))) (EVar "parsed")) (EMatch (EApp (EApp (EApp (EApp (EVar "LF.applyFixes") (EApp (EApp (EApp (EApp (EApp (EVar "editLinter") (EVar "idx")) (EVar "editRules")) (EVar "localMods")) (EVar "src")) (EVar "parsed"))) (EVar "limit")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "run")) () (EMatch (EApp (EVar "LF.runParts") (EVar "run")) (arm (PTuple PWild (PLit (LInt 0))) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "parsed"))) (arm (PTuple (PVar "edited") PWild) () (EMatch (EApp (EVar "lintParseSource") (EVar "edited")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "edited")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "reparsed"))))))))))))))
+(DUse true (UseGroup ("tools" "lint_walk") ((mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applyFixes" false) (mem "applySuppressions" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "buildProjectIndexResult" false) (mem "buildStdlibIndexResult" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "fixPlaceOf" false) (mem "indexForRoster" false) (mem "indexForRun" false) (mem "indexKeyFor" false) (mem "isFindingError" false) (mem "lintFileDiagTriple" false) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "lintProgram" false) (mem "lintProgramFacts" false) (mem "lintProgramRanked" false) (mem "lintToLines" false) (mem "siblingReadsOf" false) (mem "testSiblingSource" false) (mem "mergeProjectIntoTriples" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "mkFileFactsIn" false) (mem "localModStates" false) (mem "projectIndexNeeded" false) (mem "projectWildMods" false) (mem "ranked" false) (mem "rankedIndexRules" false) (mem "rosterNeeds" false) (mem "runProjectRules" false) (mem "runProjectRulesOver" false) (mem "splitByIndex" false) (mem "splitLintNames" false) (mem "stdlibIndexNeeded" false) (mem "stdlibIndexNeededFor" false) (mem "wildIndexNeeded" false))))
+(DTypeSig true "fixSource" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Applicability") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun"))))))))))
+(DFunDef false "fixSource" ((PVar "idx") (PVar "limit") (PVar "only") (PVar "disable") (PVar "place") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "editRules") (EApp (EApp (EVar "filter") (EVar "emitsEdits")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "editRules")) (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EApp (EApp (EVar "LF.Settled") (EVar "src")) (ELit (LInt 0)))) (EVar "parsed")) (EMatch (EApp (EApp (EApp (EApp (EVar "LF.applyFixes") (EApp (EApp (EApp (EApp (EApp (EVar "editLinter") (EVar "idx")) (EVar "editRules")) (EVar "place")) (EVar "src")) (EVar "parsed"))) (EVar "limit")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "run")) () (EMatch (EApp (EVar "LF.runParts") (EVar "run")) (arm (PTuple PWild (PLit (LInt 0))) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "parsed"))) (arm (PTuple (PVar "edited") PWild) () (EMatch (EApp (EVar "lintParseSource") (EVar "edited")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "edited")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "reparsed"))))))))))))))
 (DTypeSig false "wholeDeclFix" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LF.FixRun") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun")))))))
 (DFunDef false "wholeDeclFix" ((PVar "only") (PVar "disable") (PVar "run") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PTuple (PVar "edited") (PVar "n")) (EApp (EVar "LF.runParts") (EVar "run"))) (DoLet false false (PTuple (PVar "out") (PVar "adapted")) (EApp (EApp (EApp (EApp (EApp (EVar "applyFixes") (EVar "only")) (EVar "disable")) (EVar "edited")) (EVar "decls")) (EVar "pos"))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "LF.sameCap") (EVar "run")) (EVar "out")) (EBinOp "+" (EVar "n") (EVar "adapted")))))))
 (DTypeSig false "parseFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
 (DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))
 (DTypeSig true "indexForRules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "StdlibIndex")))))
 (DFunDef false "indexForRules" ((PVar "only")) (EIf (EBinOp "||" (EApp (EApp (EVar "stdlibIndexNeeded") (EVar "only")) (EListLit)) (EApp (EApp (EVar "wildIndexNeeded") (EVar "only")) (EListLit))) (EMatch (EApp (EVar "buildStdlibIndexResult") (ELit LUnit)) (arm (PCon "Ok" (PVar "idx")) () (EApp (EVar "Ok") (EVar "idx"))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "cannot build the stdlib index"))))) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))
-(DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
-(DFunDef false "fixLeftovers" ((PVar "idx") (PVar "only") (PVar "disable") (PVar "localMods") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EApp (EVar "map") (ELam ((PVar "fx")) (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix"))))) (EApp (EApp (EApp (EVar "LF.demoteOverComments") (EVar "path")) (EVar "src")) (EVar "found"))))))))
+(DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
+(DFunDef false "fixLeftovers" ((PVar "idx") (PVar "only") (PVar "disable") (PVar "place") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "place")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EApp (EApp (EVar "map") (ELam ((PVar "fx")) (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix"))))) (EApp (EApp (EApp (EVar "LF.demoteOverComments") (EVar "path")) (EVar "src")) (EVar "found"))))))))
 (DTypeSig false "emitsEdits" (TyFun (TyCon "Rule") (TyCon "Bool")))
 (DFunDef false "emitsEdits" ((PVar "r")) (EMatch (EFieldAccess (EFieldAccess (EVar "r") "meta") "fixability") (arm (PCon "Fixable") () (EApp (EVar "isNone") (EFieldAccess (EVar "r") "fix"))) (arm (PCon "NotFixable") () (EVar "False")) (arm PWild () (EVar "True"))))
-(DTypeSig false "editLinter" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "editLinter" ((PVar "idx") (PVar "rules") (PVar "localMods") (PVar "first") (PVar "parsed") (PVar "path") (PVar "src")) (EIf (EBinOp "==" (EVar "src") (EVar "first")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "reparsed")))))))
-(DTypeSig false "editFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyCon "List") (TyCon "Finding")))))))))
-(DFunDef false "editFindings" ((PVar "idx") (PVar "rules") (PVar "localMods") (PVar "path") (PVar "src") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "withLocalMods") (EVar "localMods")) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "src")) (EVar "decls")) (EVar "pos")))) (DoExpr (EApp (EApp (EVar "applySuppressions") (EVar "facts")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EVar "rules")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls"))))))
+(DTypeSig false "editLinter" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
+(DFunDef false "editLinter" ((PVar "idx") (PVar "rules") (PVar "place") (PVar "first") (PVar "parsed") (PVar "path") (PVar "src")) (EIf (EBinOp "==" (EVar "src") (EVar "first")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "place")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "place")) (EVar "path")) (EVar "src")) (EVar "reparsed")))))))
+(DTypeSig false "editFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyCon "List") (TyCon "Finding")))))))))
+(DFunDef false "editFindings" ((PVar "idx") (PVar "rules") (PVar "place") (PVar "path") (PVar "src") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "withFixPlace") (EVar "place")) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "src")) (EVar "decls")) (EVar "pos")))) (DoExpr (EApp (EApp (EVar "applySuppressions") (EVar "facts")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EVar "rules")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("tools" "lint_fix") "LF"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false) (mem "parseErrDiag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
-(DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withLocalMods" false))))
+(DUse false (UseGroup ("tools" "lint_walk") ((mem "lintParseSource" false) (mem "lintProgramFacts" false) (mem "mkFileFacts" false) (mem "withFixPlace" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "selectRules" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "memoGet" false))))
-(DUse true (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "DirScope" true) (mem "Directive" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "StdlibIndexError" true) (mem "Summary" true) (mem "applicabilityText" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "mkStdlibIndex" false) (mem "projectIndexOf" false) (mem "ruleMetaName" false))))
+(DUse true (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "ProjectRule" true) (mem "DirScope" true) (mem "Directive" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "FixPlace" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" true) (mem "RuleMeta" true) (mem "Scope" true) (mem "SiblingReads" true) (mem "StdlibIndex" true) (mem "StdlibIndexError" true) (mem "Summary" true) (mem "applicabilityText" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "mkStdlibIndex" false) (mem "noPlace" false) (mem "projectIndexOf" false) (mem "ruleMetaName" false))))
 (DUse true (UseGroup ("tools" "lint_shared") ((mem "collectDirectives" false))))
 (DUse true (UseGroup ("tools" "lint_fix") ((mem "FixRun" true) (mem "fixPassLimit" false) (mem "runParts" false))))
 (DUse true (UseGroup ("tools" "lint_registry") ((mem "allProjectRules" false) (mem "allRuleNames" false) (mem "allRules" false) (mem "projectRuleMetaProblems" false) (mem "projectRuleSelected" false) (mem "selectRules" false))))
-(DUse true (UseGroup ("tools" "lint_walk") ((mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applyFixes" false) (mem "applySuppressions" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "buildProjectIndexResult" false) (mem "buildStdlibIndexResult" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "indexForRoster" false) (mem "indexForRun" false) (mem "indexKeyFor" false) (mem "isFindingError" false) (mem "lintFileDiagTriple" false) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "lintProgram" false) (mem "lintProgramFacts" false) (mem "lintProgramRanked" false) (mem "lintToLines" false) (mem "mergeProjectIntoTriples" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "mkFileFactsIn" false) (mem "localModStates" false) (mem "projectIndexNeeded" false) (mem "projectWildMods" false) (mem "ranked" false) (mem "rankedIndexRules" false) (mem "rosterNeeds" false) (mem "runProjectRules" false) (mem "runProjectRulesOver" false) (mem "splitByIndex" false) (mem "splitLintNames" false) (mem "stdlibIndexNeeded" false) (mem "stdlibIndexNeededFor" false) (mem "wildIndexNeeded" false))))
-(DTypeSig true "fixSource" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Applicability") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun"))))))))))
-(DFunDef false "fixSource" ((PVar "idx") (PVar "limit") (PVar "only") (PVar "disable") (PVar "localMods") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "editRules") (EApp (EApp (EMethodRef "filter") (EVar "emitsEdits")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "editRules")) (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EApp (EApp (EVar "LF.Settled") (EVar "src")) (ELit (LInt 0)))) (EVar "parsed")) (EMatch (EApp (EApp (EApp (EApp (EVar "LF.applyFixes") (EApp (EApp (EApp (EApp (EApp (EVar "editLinter") (EVar "idx")) (EVar "editRules")) (EVar "localMods")) (EVar "src")) (EVar "parsed"))) (EVar "limit")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "run")) () (EMatch (EApp (EVar "LF.runParts") (EVar "run")) (arm (PTuple PWild (PLit (LInt 0))) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "parsed"))) (arm (PTuple (PVar "edited") PWild) () (EMatch (EApp (EVar "lintParseSource") (EVar "edited")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "edited")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "reparsed"))))))))))))))
+(DUse true (UseGroup ("tools" "lint_walk") ((mem "applyFindingDeny" false) (mem "applyFindingFilters" false) (mem "applyFixes" false) (mem "applySuppressions" false) (mem "applySuppressionsDirs" false) (mem "applySuppressionsMulti" false) (mem "applySuppressionsMultiDirs" false) (mem "buildProjectIndexResult" false) (mem "buildStdlibIndexResult" false) (mem "factDirectives" false) (mem "fileSummaries" false) (mem "findingToDiag" false) (mem "fixPlaceOf" false) (mem "indexForRoster" false) (mem "indexForRun" false) (mem "indexKeyFor" false) (mem "isFindingError" false) (mem "lintFileDiagTriple" false) (mem "lintFileDiagTripleParsed" false) (mem "lintParseSource" false) (mem "lintProgram" false) (mem "lintProgramFacts" false) (mem "lintProgramRanked" false) (mem "lintToLines" false) (mem "siblingReadsOf" false) (mem "testSiblingSource" false) (mem "mergeProjectIntoTriples" false) (mem "mkFileFacts" false) (mem "mkFileFactsAt" false) (mem "mkFileFactsIn" false) (mem "localModStates" false) (mem "projectIndexNeeded" false) (mem "projectWildMods" false) (mem "ranked" false) (mem "rankedIndexRules" false) (mem "rosterNeeds" false) (mem "runProjectRules" false) (mem "runProjectRulesOver" false) (mem "splitByIndex" false) (mem "splitLintNames" false) (mem "stdlibIndexNeeded" false) (mem "stdlibIndexNeededFor" false) (mem "wildIndexNeeded" false))))
+(DTypeSig true "fixSource" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Applicability") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun"))))))))))
+(DFunDef false "fixSource" ((PVar "idx") (PVar "limit") (PVar "only") (PVar "disable") (PVar "place") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "editRules") (EApp (EApp (EMethodRef "filter") (EVar "emitsEdits")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "editRules")) (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EApp (EApp (EVar "LF.Settled") (EVar "src")) (ELit (LInt 0)))) (EVar "parsed")) (EMatch (EApp (EApp (EApp (EApp (EVar "LF.applyFixes") (EApp (EApp (EApp (EApp (EApp (EVar "editLinter") (EVar "idx")) (EVar "editRules")) (EVar "place")) (EVar "src")) (EVar "parsed"))) (EVar "limit")) (EVar "path")) (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "LF.fixErrorText") (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "run")) () (EMatch (EApp (EVar "LF.runParts") (EVar "run")) (arm (PTuple PWild (PLit (LInt 0))) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "parsed"))) (arm (PTuple (PVar "edited") PWild) () (EMatch (EApp (EVar "lintParseSource") (EVar "edited")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "edited")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EApp (EApp (EApp (EVar "wholeDeclFix") (EVar "only")) (EVar "disable")) (EVar "run")) (EVar "reparsed"))))))))))))))
 (DTypeSig false "wholeDeclFix" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LF.FixRun") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LF.FixRun")))))))
 (DFunDef false "wholeDeclFix" ((PVar "only") (PVar "disable") (PVar "run") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PTuple (PVar "edited") (PVar "n")) (EApp (EVar "LF.runParts") (EVar "run"))) (DoLet false false (PTuple (PVar "out") (PVar "adapted")) (EApp (EApp (EApp (EApp (EApp (EVar "applyFixes") (EVar "only")) (EVar "disable")) (EVar "edited")) (EVar "decls")) (EVar "pos"))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "LF.sameCap") (EVar "run")) (EVar "out")) (EBinOp "+" (EVar "n") (EVar "adapted")))))))
 (DTypeSig false "parseFailure" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
 (DFunDef false "parseFailure" ((PVar "src") (PVar "path") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))
 (DTypeSig true "indexForRules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "StdlibIndex")))))
 (DFunDef false "indexForRules" ((PVar "only")) (EIf (EBinOp "||" (EApp (EApp (EVar "stdlibIndexNeeded") (EVar "only")) (EListLit)) (EApp (EApp (EVar "wildIndexNeeded") (EVar "only")) (EListLit))) (EMatch (EApp (EVar "buildStdlibIndexResult") (ELit LUnit)) (arm (PCon "Ok" (PVar "idx")) () (EApp (EVar "Ok") (EVar "idx"))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (ELit (LString "cannot build the stdlib index"))))) (EApp (EVar "Ok") (EVar "emptyStdlibIndex"))))
-(DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
-(DFunDef false "fixLeftovers" ((PVar "idx") (PVar "only") (PVar "disable") (PVar "localMods") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fx")) (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix"))))) (EApp (EApp (EApp (EVar "LF.demoteOverComments") (EVar "path")) (EVar "src")) (EVar "found"))))))))
+(DTypeSig true "fixLeftovers" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))))))))))
+(DFunDef false "fixLeftovers" ((PVar "idx") (PVar "only") (PVar "disable") (PVar "place") (PVar "path") (PVar "src")) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "parsed")) () (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EApp (EApp (EVar "selectRules") (EVar "only")) (EVar "disable"))) (EVar "place")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fx")) (EFieldAccess (EVar "fx") "fixApplicability"))) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix"))))) (EApp (EApp (EApp (EVar "LF.demoteOverComments") (EVar "path")) (EVar "src")) (EVar "found"))))))))
 (DTypeSig false "emitsEdits" (TyFun (TyCon "Rule") (TyCon "Bool")))
 (DFunDef false "emitsEdits" ((PVar "r")) (EMatch (EFieldAccess (EFieldAccess (EVar "r") "meta") "fixability") (arm (PCon "Fixable") () (EApp (EVar "isNone") (EFieldAccess (EVar "r") "fix"))) (arm (PCon "NotFixable") () (EVar "False")) (arm PWild () (EVar "True"))))
-(DTypeSig false "editLinter" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
-(DFunDef false "editLinter" ((PVar "idx") (PVar "rules") (PVar "localMods") (PVar "first") (PVar "parsed") (PVar "path") (PVar "src")) (EIf (EBinOp "==" (EVar "src") (EVar "first")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "localMods")) (EVar "path")) (EVar "src")) (EVar "reparsed")))))))
-(DTypeSig false "editFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyCon "List") (TyCon "Finding")))))))))
-(DFunDef false "editFindings" ((PVar "idx") (PVar "rules") (PVar "localMods") (PVar "path") (PVar "src") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "withLocalMods") (EVar "localMods")) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "src")) (EVar "decls")) (EVar "pos")))) (DoExpr (EApp (EApp (EVar "applySuppressions") (EVar "facts")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EVar "rules")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls"))))))
+(DTypeSig false "editLinter" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))))))
+(DFunDef false "editLinter" ((PVar "idx") (PVar "rules") (PVar "place") (PVar "first") (PVar "parsed") (PVar "path") (PVar "src")) (EIf (EBinOp "==" (EVar "src") (EVar "first")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "place")) (EVar "path")) (EVar "src")) (EVar "parsed"))) (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "parseFailure") (EVar "src")) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "reparsed")) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "editFindings") (EVar "idx")) (EVar "rules")) (EVar "place")) (EVar "path")) (EVar "src")) (EVar "reparsed")))))))
+(DTypeSig false "editFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Rule")) (TyFun (TyCon "FixPlace") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")) (TyApp (TyCon "List") (TyCon "Finding")))))))))
+(DFunDef false "editFindings" ((PVar "idx") (PVar "rules") (PVar "place") (PVar "path") (PVar "src") (PTuple (PVar "decls") (PVar "pos"))) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "withFixPlace") (EVar "place")) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "src")) (EVar "decls")) (EVar "pos")))) (DoExpr (EApp (EApp (EVar "applySuppressions") (EVar "facts")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lintProgramFacts") (EVar "idx")) (EVar "rules")) (EVar "path")) (EVar "facts")) (EVar "pos")) (EVar "decls"))))))

@@ -2783,6 +2783,7 @@ isRawPassCode RCannotDerive = True
 isRawPassCode WGuardInexhaustive = True
 isRawPassCode WNonexhaustiveClauses = True
 isRawPassCode WPreludeMethodShadow = True
+isRawPassCode WUnreachableClause = True
 isRawPassCode _ = False
 
 -- The rows of [diags] that `rawTreeDiags` gave, in the form a file carries.
@@ -3435,9 +3436,9 @@ renderTripleWarnings (path, src, diags) =
 -- returns every diagnostic the elaboration left standing, each with its own `Loc` —
 -- so this renders it located, through the same face `check` uses.
 --
--- The `analyzeProject` re-run this used to prefer over the residual is gone with the
--- second typecheck it belonged to: the per-module errors the caller already rendered
--- ARE that pass's output, and they were empty on every path that reaches here.
+-- No second typecheck is consulted: the per-module errors the caller already
+-- rendered are that pass's output, and they are empty on every path that
+-- reaches here.
 export
 residualOrGeneric : List (String, String) ->
   String ->
