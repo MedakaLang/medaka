@@ -157,7 +157,7 @@ import types.tc_unify.{
   unifyParamsExpected,
   unifySourceDomains,
   valueJoinOps,
-  wantAuthority,
+  wantSlotAuthority,
   zipBindFrom,
   closeScope,
   lowerToCurrent,
@@ -2285,8 +2285,9 @@ argumentIntoOrd valueFirst env arg dom xt =
   match normalize dom
     TQual d q =>
       unifyIntoOrd env.teDyn valueFirst True d xt
-      wantAuthority
+      wantSlotAuthority
         env.teDyn.dcModule
+        xt
         (argumentAuthority (fieldTypeOf env.teDyn) env (authDomainTop q) arg xt)
         q
     _ => unifyIntoOrd env.teDyn valueFirst True dom xt

@@ -288,10 +288,10 @@ allCtors = [
   "Ty.TyConstrained", "Ty.TyNamed", "Ty.TyQual", "Ty.TyRow", "Ty.TyAuth",
   "EffAtomTy.EffAtomTy", "EffParamTy.EPTop", "EffParamTy.EPLit",
   "EffParamTy.EPName", "EffParamTy.EPSet", "EffParamTy.EPProduct",
-  "Constraint.Constraint", "KindAnn.KindType", "KindAnn.KindEffect",
-  "KindAnn.KindAuthority", "KindAnn.KindArrow", "Route.RNone", "Route.RKey",
-  "Route.RDict", "Route.RDictFwd", "Route.RScalar", "Route.RProj",
-  "EvVal.EvOne", "EvVal.EvMany", "EvVal.EvMethod", "EvVal.EvLit",
+  "EffParamTy.EPIn", "Constraint.Constraint", "KindAnn.KindType",
+  "KindAnn.KindEffect", "KindAnn.KindAuthority", "KindAnn.KindArrow",
+  "Route.RNone", "Route.RKey", "Route.RDict", "Route.RDictFwd", "Route.RScalar",
+  "Route.RProj", "EvVal.EvOne", "EvVal.EvMany", "EvVal.EvMethod", "EvVal.EvLit",
   "EvVal.EvHead", "EvEntry.EvEntry", "Addr.ALocal", "Addr.AGlobal", "Pat.PVar",
   "Pat.PWild", "Pat.PLit", "Pat.PCon", "Pat.PCons", "Pat.PTuple", "Pat.PList",
   "Pat.PAs", "Pat.PRng", "Pat.PRec", "Pat.PAnn", "RecPatField.RecPatField",
@@ -339,6 +339,8 @@ cornerSource = stringJoin "\n" [
   "m = Map { 1 => 2 }",
   "s = Set { 1, 2 }",
   "data Mark = Mark deriving (Eq)",
+  "held : List (String @FileRead \"a/*\")",
+  "held = []",
 ]
 
 cornerSamples : List Sample
@@ -722,6 +724,12 @@ dumpEffParamTy (EPSet a0) =
 dumpEffParamTy (EPProduct a0) = SList [
   SAtom "ctor:EffParamTy.EPProduct",
   dumpList (dumpPair dumpString dumpEffParamTy) a0,
+]
+dumpEffParamTy (EPIn a0 a1 a2) = SList [
+  SAtom "ctor:EffParamTy.EPIn",
+  dumpString a0,
+  dumpTyConOrigin a1,
+  dumpString a2,
 ]
 
 dumpConstraint : Constraint -> SExp

@@ -96,14 +96,14 @@ import types.tc_diag.{
   pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
-  authorityCoverMsg, authorityIndexMsg, authorityPathRefusal,
-  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
-  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
-  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
-  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
-  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
-  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
-  shapeMismatchHint, typeMismatchMsg, starSpelling
+  authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
+  orderRefusal, orderRefusalMsg, authorityTermTextIn, closedJoinMismatchMsg,
+  closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
+  deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp, appendsNumber,
+  interpolateHelp, indexRowMismatchMsg, joinMismatchMsg,
+  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
+  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
+  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -117,6 +117,7 @@ import types.effect_authority.{
   authIsTop,
   authJoinAll,
   authNorm,
+  authOrder,
   authRetag,
   authSplit,
   authSub,
@@ -340,13 +341,48 @@ deferEffectRelation mctx exact lower upper =
 -- loop that unifies indices sees progress rather than a pair of pending
 -- obligations; two determined terms (constants, rigids, joins) record the
 -- equality as the pair of obligations the scope checks.
+-- Two terms of different orders are never one authority, since one pattern
+-- admits different strings in each (EFFECTS-SEMANTICS §4.1): the equation is
+-- refused before a variable can take a solution its domain cannot read.
 unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
-unifyIndex mctx qa qb = match (authNorm qa, authNorm qb)
+unifyIndex mctx qa qb =
+  let a = authNorm qa
+  let b = authNorm qb
+  match indexOrders a b
+    Some orders =>
+      pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
+    None => unifyIndexInOrder mctx a b
+
+unifyIndexInOrder : ModuleCtx -> Authority -> Authority -> Unit
+unifyIndexInOrder mctx qa qb = match (qa, qb)
   (AVar a, b) if flexibleIndex mctx a b => substituteIndex mctx a b
   (a, AVar b) if flexibleIndex mctx b a => substituteIndex mctx b a
   (a, b) =>
     wantAuthorityWith mctx True a b
     wantAuthorityWith mctx True b a
+
+-- Two qualifiers in an invariant slot are one authority: each lies within the
+-- other.  Two written bounds of different orders never are (`unifyIndex`),
+-- and that refusal names both, where the half that failed would name one as
+-- the bound of the other.  A variable is left to the solver, which gives each
+-- side of such an equation its own domain's top (`linkAuthvar`).
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
+unifyQualifiers mctx qa qb =
+  let a = authNorm qa
+  let b = authNorm qb
+  let written t = not (authHasVars t) && not (authIsTop t)
+  match indexOrders a b
+    Some orders if written a && written b =>
+      pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
+    _ =>
+      wantAuthority mctx qa qb
+      wantAuthority mctx qb qa
+
+-- The two orders of [a] and [b] when they differ.
+indexOrders : Authority -> Authority -> Option (String, String)
+indexOrders a b = match (authOrder a, authOrder b)
+  (Some oa, Some ob) if oa /= ob => Some (oa, ob)
+  _ => None
 
 -- A pattern-ranging cell takes only a pattern-ranging term (EFFECTS-SEMANTICS
 -- §4.1): the term's flexible variables are narrowed to patterns with it,
@@ -1241,8 +1277,7 @@ unifyN dyn (TEff r1) (TEff r2) = unifyIndexRow dyn r1 r2
 -- authorities must cover each other, in both directions, whatever the flow.
 unifyN dyn (TAuth qa) (TAuth qb) = unifyIndex dyn.dcModule qa qb
 unifyN dyn (TQual a qa) (TQual b qb) =
-  wantAuthority dyn.dcModule qa qb
-  wantAuthority dyn.dcModule qb qa
+  unifyQualifiers dyn.dcModule qa qb
   unifyIn dyn a b
 unifyN dyn (TQual a qa) b =
   wantAuthority dyn.dcModule (authTop (authDomainTop qa)) qa
@@ -1360,6 +1395,32 @@ wantAuthorityOne mctx origin exact covering lower upper
       else
         reportAuthorityFailure mctx mctx.mcLoc origin lower upper
 
+-- A value of type [xt] into a slot qualified by [q]: [lower] is the authority
+-- it carries there (`typeAuthority`).  A value qualified in another order
+-- carries the slot's whole domain, which a written bound never admits; that
+-- refusal names the value's own authority, where "the whole domain" would not
+-- say why.
+export
+wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit
+wantSlotAuthority mctx xt lower q = match slotOrderRefusal xt lower q
+  Some (p, bound) =>
+    pushTypeErrorAt
+      mctx
+      TAuthority
+      mctx.mcLoc
+      (orderRefusalMsg
+        mctx.mcCells.currentFn.value
+        (ppAuthority (Ref noTypeNames) (Ref 0) q)
+        bound
+        p)
+  None => wantAuthority mctx lower q
+
+slotOrderRefusal : Mono -> Authority -> Authority -> Option (Param, Param)
+slotOrderRefusal xt lower q = match (normalize xt, authConsts (authNorm q))
+  (TQual _ own, Some (bound :: _)) if authIsTop lower && not (authIsTop q) =>
+    map (p => (p, bound)) (orderRefusal own q)
+  _ => None
+
 -- Outside a scope, a flexible upper variable takes the lower bound as its
 -- solution, widened as the scoped solver widens a solution
 -- (`widenOpenedFor`).  Once solved it is no longer a variable, so a later
@@ -1450,7 +1511,11 @@ reportIndexFailure mctx covering loc a b = pushTypeErrorAt
   mctx
   TAuthorityIndexMismatch
   loc
-  (if covering then authorityCoverMsg a b else authorityIndexMsg a b)
+  (if covering then
+    authorityCoverMsg a b
+  else match indexOrders a b
+    Some orders => authorityOrderMsg a b orders
+    None => authorityIndexMsg a b)
 
 -- Against a named authority the remedy is to derive the value from the
 -- argument; against a written bound it is to stay within, or widen, the
@@ -1509,11 +1574,13 @@ boundFailureMsg mctx name label lower lo hi upper written =
       "`\{name}` reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
     None =>
       "`\{name}` reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
-  else
-    let why = match authorityPathRefusal lower upper
-      Some refusal => "; \{pathRefusalText refusal}"
-      None => ""
-    "`\{name}` reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+  else match (orderRefusal lower upper, authConsts upper)
+    (Some p, Some (bound :: _)) => orderRefusalMsg name hi bound p
+    _ =>
+      let why = match authorityPathRefusal lower upper
+        Some refusal => "; \{pathRefusalText refusal}"
+        None => ""
+      "`\{name}` reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
 
 -- An ordinary binder: an extension of it is the whole domain.  The `*` is
 -- offered, spelled with the program's own label, only when the body
@@ -3250,7 +3317,7 @@ argumentIntoTyped : DynCtx -> Mono -> Mono -> Unit
 argumentIntoTyped dyn dom xt = match normalize dom
   TQual d q =>
     unifyInto dyn True d xt
-    wantAuthority dyn.dcModule (typeAuthority (authDomainTop q) xt) q
+    wantSlotAuthority dyn.dcModule xt (typeAuthority (authDomainTop q) xt) q
   _ => unifyInto dyn True dom xt
 
 -- The type of the slot an operator's operands flow into, the type its

@@ -70,6 +70,7 @@ import types.tc_diag_text.{
   ordinaryInPatternSlotMsg,
   patternDomainMsg,
   phantomExportMsg,
+  qualifierLabelOrderMsg,
   qualifierShapeMsg,
   qualifierBinderTypeMsg,
   renderKindArrow,
@@ -177,6 +178,7 @@ import frontend.ast.{
   orElseLoc,
   patternMark,
   qualifierSource,
+  unlabelledTerm,
   tabKeyEq,
   variantName,
 }
@@ -505,7 +507,7 @@ checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKi
     ((terms, loc) =>
       each
         (pushTypeErrorOncePerSite mctx TEffectParam loc)
-        (qualifierLiteralProblems domainOf terms))
+        (qualifierLiteralProblems mctx.mcGraph domainOf terms))
     (writtenQualifiers rhs)
 checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
   mctx
@@ -1783,17 +1785,21 @@ qualifyByTerms mctx etbl ps loc t =
       if listLen cells /= listLen names then
         t
       else
-        let problems = qualifierLiteralProblems (authBinderDomain etbl) ps
+        let problems =
+          qualifierLiteralProblems mctx.mcGraph (authBinderDomain etbl) ps
         each (pushTypeErrorOncePerSite mctx TEffectParam loc) problems
         let top =
-          qualifierDomainTop (map (cell => authvarDomain cell) cells) lits
+          qualifierDomainTop
+            (map (cell => authvarDomain cell) cells
+              ++ labelledTops mctx.mcGraph lits)
+            lits
         -- a refused term is left out where a name stands beside it, so a body
         -- held to the name is not refused over the term too
         let held =
           if isNonEmptyL problems && isNonEmptyL cells then
             []
           else
-            map (p => AConst (writtenParam top p)) lits
+            map (p => AConst (writtenParam top (unlabelledTerm p))) lits
         TQual t (authJoinAll (map AVar cells ++ held))
 
 -- A qualifier's literals as elements of its names' domain.  The qualifier writes
@@ -1814,33 +1820,83 @@ shapeOf (PProduct _) = "axes; write them by name, as in `Host=\"example.com\"`"
 shapeOf (PSet _) = "sets of names; write one such as `{\"GET\"}`"
 shapeOf _ = "patterns; write one such as `\"example.com/*\"`"
 
--- The domain a qualifier's literals are read in: its names' (the first of [tops]), or
--- without a name the one the literals' shape gives.
+-- The domain a qualifier's literals are read in: its names' or its labels'
+-- (the first of [tops]), or without either the one the literals' shape gives.
 qualifierDomainTop : List Param -> List EffParamTy -> Param
 qualifierDomainTop (top :: _) _ = top
 qualifierDomainTop [] lits = literalDomainTop lits
 
 -- Each literal term of a written qualifier is an element of the qualifier's domain.
 -- A name [domainOf] knows no domain for is reported where names are.
-qualifierLiteralProblems : (String -> Option Param) ->
+qualifierLiteralProblems : GraphCtx ->
+  (String -> Option Param) ->
   List EffParamTy ->
   List String
-qualifierLiteralProblems domainOf ps =
+qualifierLiteralProblems gctx domainOf ps =
   let names = authTermNames ps
-  let tops = filterMap domainOf names
+  let named = filterMap domainOf names
   let lits = filterList (p => not (isEPName p)) ps
-  if isEmptyL lits || listLen tops /= listLen names then
+  if isEmptyL lits || listLen named /= listLen names then
     []
   else
+    let tops = named ++ labelledTops gctx lits
     let problems =
       if isEmptyL tops && anyList isEPProduct lits then
         [
           "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`",
         ]
       else
-        qualifierTermProblems names (qualifierDomainTop tops lits) lits
+        let top = qualifierDomainTop tops lits
+        match (unlabelledBeside named top lits
+          ++ flatMap (labelledProblems gctx top) lits)
+          [] => qualifierTermProblems names top (map unlabelledTerm lits)
+          labelled => labelled
     let src = qualifierSource escStr ps
     map (why => "invalid authority in the qualifier `\{src}`: \{why}") problems
+
+-- An unlabelled literal is text (EFFECTS-SEMANTICS §4.1), so it is no term
+-- of a qualifier whose labels compare paths or program names.  Beside a
+-- binder's name it is read in the binder's domain, and is not refused here.
+unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
+unlabelledBeside (_ :: _) _ _ = []
+unlabelledBeside [] top lits = match (
+  filterMap labelOf lits,
+  filterMap literalOf lits,
+)
+  (l :: _, s :: _) if orderKey top /= "" => [
+    "the literal \{escStr s} has no label, so it compares text, and `\{l}` compares another way; write `\{l} \{escStr s}`",
+  ]
+  _ => []
+  where
+    labelOf p = match p
+      EPIn l _ _ => Some l
+      _ => None
+    literalOf p = match p
+      EPLit s => Some s
+      _ => None
+
+-- The domain of each labelled literal, `@FileRead "a/*"`, whose label takes a
+-- parameter.
+labelledTops : GraphCtx -> List EffParamTy -> List Param
+labelledTops gctx lits =
+  filterMap
+    (p => match p
+      EPIn l o _ => match dtopFor gctx (EffLabel l o)
+        PUnit => None
+        own => Some own
+      _ => None)
+    lits
+
+-- A labelled literal is read as its label's atom parameter is, and a
+-- qualifier's terms are of one domain, [top].
+labelledProblems : GraphCtx -> Param -> EffParamTy -> List String
+labelledProblems gctx top (EPIn l o s) = match dtopFor gctx (EffLabel l o)
+  PUnit => [atomicLabelParamText l]
+  own => match effectParamProblems l own (EPLit s)
+    [] =>
+      if sameDomainTop own top then [] else [qualifierLabelOrderMsg l own top]
+    problems => problems
+labelledProblems _ _ _ = []
 
 -- The domain a qualifier that names no binder is written in, read from its
 -- literals' shape: a set is a Set domain's element, and anything else a

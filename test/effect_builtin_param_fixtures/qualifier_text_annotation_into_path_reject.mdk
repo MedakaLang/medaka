@@ -1,0 +1,17 @@
+-- The annotation is held to the value: one that states a bound the value is
+-- not within is refused where it is written.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+mkDb : (x : String @Store) -> Db x
+mkDb x = Db x
+
+wr : (p : String) -> <FileWrite p, Stdout> Unit
+wr p = println p
+
+main : <FileWrite "b/*", Stdout> Unit
+main = match mkDb "a/x"
+  Db p =>
+    let go u = wr (p : String @"b/x")
+    go ()

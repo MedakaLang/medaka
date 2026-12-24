@@ -1,0 +1,5 @@
+-- A qualifier's terms are of one label's domain.
+pick : Bool -> String @(FileRead "a/*" | Exec "git")
+pick _ = "a/x"
+
+main = println (pick True)

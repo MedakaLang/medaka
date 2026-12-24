@@ -1,0 +1,6 @@
+-- Two written bounds of different orders in an invariant slot: the refusal
+-- names both, not one as the bound of the other.
+q : Array (String @FileRead "a/*") -> Array (String @Exec "a/*")
+q r = r
+
+main = println 1

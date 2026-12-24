@@ -375,7 +375,10 @@ several binders in parentheses, `String @(src | dst)`, a value within either
 authority; it is the spelling a joined authority renders as.  A qualifier or
 an index may also write literals: `String @"cfg/*"`,
 `String @("a.com/*" | p)`, `Socket ("a.com/x" | "b.com/y")`, a set of
-elements as it renders.  A `Prefix` element without a trailing `*` is exact
+elements as it renders.  A qualifier's literal with no label is text.  A label
+before it reads it in that label's domain, a path under `FileRead` or
+`FileWrite` and a program name under `Exec`: `String @FileRead "cfg/*"`,
+`String @(FileRead "a/*" | FileRead "b/*")`.  A `Prefix` element without a trailing `*` is exact
 and needs no `/`: `<FileRead "notes.txt">` is a legal bound.  A qualifier's
 binders must be `String` authorities of one domain shape (two Prefix labels
 are one shape).  A named argument may write its domain after its type,

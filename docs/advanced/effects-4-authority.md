@@ -610,6 +610,47 @@ error: authority.mdk:7:13: `configFile` reaches "secrets/key" where its declared
   |              ^
 ```
 
+A literal with no label is text. One pattern admits different strings as a
+path and as text (`.//cfg/x` is inside `"cfg/*"` as a path, and its text does
+not begin with `cfg/`), so a value known to be a path inside `cfg/` is not
+within `String @"cfg/*"`. A bound that holds paths, or program names, says so
+with the label whose domain the literal is read in:
+
+```medaka
+data Dir (p : Authority FileRead) = Dir (String @p)
+
+inside : Dir p -> String @p
+inside (Dir s) = s
+
+cfg : Dir "cfg/*"
+cfg = Dir "cfg/app.toml"
+
+files : List (String @FileRead "cfg/*")
+files = [inside cfg]
+
+git : String @Exec "git"
+git = "git"
+
+main = println (length files)
+```
+
+```medaka-expect
+1
+```
+
+`@FileWrite "cfg/*"` names the same authority as `@FileRead "cfg/*"`, since
+every path label compares the same way, and `check` prints a path under
+`FileRead` and a program name under `Exec`. Written as
+`List (String @"cfg/*")` the list is refused, and the error names the label
+to write:
+
+```
+error: authority.mdk:10:8: `files` reaches "cfg/*", which compares paths, where its declared bound "cfg/*" compares text; one pattern admits different strings in each, so name the label in the bound, as in `@FileRead "cfg/*"`
+   |
+10 | files = [inside cfg]
+   |         ^
+```
+
 ### Pattern-ranging binders
 
 The extension rule exists because a caller may choose an exact element. A

@@ -1,0 +1,33 @@
+-- One cell read at a text index and at a path index would let a string the
+-- text bound admits be read back as a path: the two indices are different
+-- authorities, so no cell is both.
+effect Store Prefix
+
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H "a/x"
+
+data W (s : Authority Store) = W (Ref (String @s))
+
+data B (p : Authority FileRead) = B (Ref (String @p))
+
+put : W s -> String @s -> Unit
+put (W a) v = a := v
+
+wOf (B r) = W r
+
+mkB : H p -> B p
+mkB (H s) = B (Ref s)
+
+rdB : B p -> <FileRead p> String
+rdB (B r) = debug (readFile !r)
+
+main : <FileRead "a/*", Stdout> Unit
+main =
+  let b = mkB h
+  put (wOf b) "/etc/hostname"
+  println (rdB b)

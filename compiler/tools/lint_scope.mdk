@@ -41,6 +41,7 @@ import frontend.ast.{
   UsePath(..),
   bareDecl,
   noDeclLoc,
+  qualTermLabels,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import array.{make as arrayMake, get as arrayGet, setInPlace as arraySet}
@@ -258,7 +259,7 @@ tyNames (TyTuple ts) = flatMap tyNames ts
 tyNames (TyEffect es _ t) = map effLabel es ++ tyNames t
 tyNames (TyConstrained cs t) = flatMap constraintNames cs ++ tyNames t
 tyNames (TyNamed _ t eff) = map effLabel (toList eff) ++ tyNames t
-tyNames (TyQual t _ _) = tyNames t
+tyNames (TyQual t terms _) = qualTermLabels terms ++ tyNames t
 tyNames (TyRow es _ _) = map effLabel es
 tyNames (TyAuth _ _) = []
 

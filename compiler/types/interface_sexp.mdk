@@ -69,6 +69,7 @@
 --   (seat <name> <origin> <sparam> <bool>)    label, origin, parameter, pattern
 --   stop | (slit <str>) | (sname <name>)      `EffParamTy`
 --   (sset (<str> ...)) | (sproduct ((<name> <sparam>) ...))
+--   (sin <name> <origin> <str>)               a literal in a label's domain
 --   (constraint <name> (<ty> ...) <origin>)   a surface predicate
 --   (variant <name> <payload>)                `Variant`
 --   (pos (<ty> ...)) | (named ((field <name> <ty>) ...) <bool>)
@@ -382,6 +383,8 @@ effParamNode (EPName s) = tagged "sname" [SAtom s]
 effParamNode (EPSet members) = tagged "sset" [listSExp SAtom members]
 effParamNode (EPProduct axes) =
   tagged "sproduct" [listSExp (pairSExp SAtom effParamNode) axes]
+effParamNode (EPIn label origin s) =
+  tagged "sin" [SAtom label, originNode origin, SAtom s]
 
 constraintNode : Constraint -> SExp
 constraintNode c = tagged "constraint" [
@@ -1173,8 +1176,14 @@ decEffAtom path (SList [SAtom "seat", l, o, p, pat]) = do
 decEffAtom path node = misfit path [("seat", 4)] node
 
 effParamHeads : List (String, Int)
-effParamHeads =
-  [("stop", 0), ("slit", 1), ("sname", 1), ("sset", 1), ("sproduct", 1)]
+effParamHeads = [
+  ("stop", 0),
+  ("slit", 1),
+  ("sname", 1),
+  ("sset", 1),
+  ("sproduct", 1),
+  ("sin", 3),
+]
 
 decEffParam : Reader EffParamTy
 decEffParam _ (SAtom "stop") = Ok EPTop
@@ -1188,6 +1197,11 @@ decEffParam path (SList [SAtom "sproduct", axes]) =
   map
     EPProduct
     (decList (pairOfSExp expectAtom decEffParam) (at path "sproduct" 1) axes)
+decEffParam path (SList [SAtom "sin", l, o, s]) = do
+  label <- expectAtom (at path "sin" 1) l
+  origin <- decOrigin (at path "sin" 2) o
+  lit <- expectAtom (at path "sin" 3) s
+  Ok (EPIn label origin lit)
 decEffParam path node = misfit path effParamHeads node
 
 decConstraint : Reader Constraint

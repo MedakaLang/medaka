@@ -750,6 +750,7 @@ paramView (EPLit s) = "lit \{s}"
 paramView (EPName s) = "name \{s}"
 paramView (EPSet members) = "set \{members}"
 paramView (EPProduct axes) = "product \{map axisView axes}"
+paramView (EPIn label origin s) = "in \{label}@\{originView origin} \{s}"
 
 axisView : (String, EffParamTy) -> String
 axisView (name, param) = "\{name}=\{paramView param}"
@@ -1074,7 +1075,10 @@ richTyAt loc =
     (TyFun
       (TyNamed
         "p"
-        (TyQual (conAt loc "String") [EPName "Store"] loc)
+        (TyQual
+          (conAt loc "String")
+          [EPName "Store", EPIn "Store" inM "cfg/*"]
+          loc)
         (Some domain))
       (TyEffect [storeAtom loc product] ["e"] parts))
 
@@ -1297,6 +1301,7 @@ componentHeads = [
   "(sname ",
   "(sset ",
   "(sproduct ",
+  "(sin ",
   "(constraint ",
   "(variant ",
   "(pos ",
@@ -1422,7 +1427,7 @@ test "a malformed component is refused at its path" =
       expectEqual
         (Some (
           "ty/sauth.1/0",
-          "top: unknown head; expected one of stop, slit, sname, sset, sproduct",
+          "top: unknown head; expected one of stop, slit, sname, sset, sproduct, sin",
         ))
         (refusal (surfaceTyOfSExp (SList [atom "sauth", SList [atom "top"]]))),
     ),

@@ -1,0 +1,27 @@
+-- A path authority that reaches a text index through functions with no
+-- signature is charged at the text label's whole domain.
+effect Store Prefix
+
+st : (p : String) -> <Store p> String
+st p = p
+
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H ".//a/x"
+
+data T (s : Authority Store) = T (Option (String @s))
+
+go : T s -> <Store s> String
+go (T (Some s)) = st s
+go (T None) = ""
+
+mk x = T (Some (un x))
+
+run1 x = go (mk x)
+
+main : <Store "a/*", Stdout> Unit
+main = println (run1 h)

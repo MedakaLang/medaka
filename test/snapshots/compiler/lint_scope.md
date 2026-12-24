@@ -1,5 +1,5 @@
 # META
-source_lines=673
+source_lines=674
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_scope.mdk — the per-file scope model of the lint rules: every
@@ -45,6 +45,7 @@ import frontend.ast.{
   UsePath(..),
   bareDecl,
   noDeclLoc,
+  qualTermLabels,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
 import array.{make as arrayMake, get as arrayGet, setInPlace as arraySet}
@@ -262,7 +263,7 @@ tyNames (TyTuple ts) = flatMap tyNames ts
 tyNames (TyEffect es _ t) = map effLabel es ++ tyNames t
 tyNames (TyConstrained cs t) = flatMap constraintNames cs ++ tyNames t
 tyNames (TyNamed _ t eff) = map effLabel (toList eff) ++ tyNames t
-tyNames (TyQual t _ _) = tyNames t
+tyNames (TyQual t terms _) = qualTermLabels terms ++ tyNames t
 tyNames (TyRow es _ _) = map effLabel es
 tyNames (TyAuth _ _) = []
 
@@ -676,7 +677,7 @@ walkAssign w scope loc x e =
   noteUse w scope loc x
   walkExpr w scope loc e
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false) (mem "qualTermLabels" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false) (mem "values" false))))
@@ -760,7 +761,7 @@ walkAssign w scope loc x e =
 (DFunDef false "tyNames" ((PCon "TyEffect" (PVar "es") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "effLabel")) (EVar "es")) (EApp (EVar "tyNames") (EVar "t"))))
 (DFunDef false "tyNames" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "constraintNames")) (EVar "cs")) (EApp (EVar "tyNames") (EVar "t"))))
 (DFunDef false "tyNames" ((PCon "TyNamed" PWild (PVar "t") (PVar "eff"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "effLabel")) (EApp (EVar "toList") (EVar "eff"))) (EApp (EVar "tyNames") (EVar "t"))))
-(DFunDef false "tyNames" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyNames") (EVar "t")))
+(DFunDef false "tyNames" ((PCon "TyQual" (PVar "t") (PVar "terms") PWild)) (EBinOp "++" (EApp (EVar "qualTermLabels") (EVar "terms")) (EApp (EVar "tyNames") (EVar "t"))))
 (DFunDef false "tyNames" ((PCon "TyRow" (PVar "es") PWild PWild)) (EApp (EApp (EVar "map") (EVar "effLabel")) (EVar "es")))
 (DFunDef false "tyNames" ((PCon "TyAuth" PWild PWild)) (EListLit))
 (DTypeSig false "effLabel" (TyFun (TyCon "EffAtomTy") (TyCon "String")))
@@ -938,7 +939,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "walkAssign" (TyFun (TyCon "W") (TyFun (TyCon "Scope") (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))))
 (DFunDef false "walkAssign" ((PVar "w") (PVar "scope") (PVar "loc") (PVar "x") (PVar "e")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "noteUse") (EVar "w")) (EVar "scope")) (EVar "loc")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "loc")) (EVar "e")))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false) (mem "qualTermLabels" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false) (mem "values" false))))
@@ -1022,7 +1023,7 @@ walkAssign w scope loc x e =
 (DFunDef false "tyNames" ((PCon "TyEffect" (PVar "es") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "effLabel")) (EVar "es")) (EApp (EVar "tyNames") (EVar "t"))))
 (DFunDef false "tyNames" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "constraintNames")) (EVar "cs")) (EApp (EVar "tyNames") (EVar "t"))))
 (DFunDef false "tyNames" ((PCon "TyNamed" PWild (PVar "t") (PVar "eff"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "effLabel")) (EApp (EMethodRef "toList") (EVar "eff"))) (EApp (EVar "tyNames") (EVar "t"))))
-(DFunDef false "tyNames" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyNames") (EVar "t")))
+(DFunDef false "tyNames" ((PCon "TyQual" (PVar "t") (PVar "terms") PWild)) (EBinOp "++" (EApp (EVar "qualTermLabels") (EVar "terms")) (EApp (EVar "tyNames") (EVar "t"))))
 (DFunDef false "tyNames" ((PCon "TyRow" (PVar "es") PWild PWild)) (EApp (EApp (EMethodRef "map") (EVar "effLabel")) (EVar "es")))
 (DFunDef false "tyNames" ((PCon "TyAuth" PWild PWild)) (EListLit))
 (DTypeSig false "effLabel" (TyFun (TyCon "EffAtomTy") (TyCon "String")))

@@ -1,0 +1,35 @@
+-- One `Ref` seen at a text index and, through a local function, at a path
+-- index.  The path variable is solved where the local function closes, while
+-- the text variable is still open, so it takes its own domain's top and the
+-- cell's label is charged whole.
+effect Store Prefix
+
+st : (p : String) -> <Store p> String
+st p = p
+
+data Cell (s : Authority Store) = Cell (Ref (String @s))
+
+goR : Cell s -> <Store s> String
+goR (Cell r) = st !r
+
+ay : String @"a/*"
+ay = "a/y"
+
+view : (x : String @FileRead) -> Ref (String @x) -> Ref (String @x)
+view _ r = r
+
+newCell : (x : String @Store) -> Cell x
+newCell x = Cell (Ref x)
+
+both _ =
+  let c = newCell ay
+  match c
+    Cell r =>
+      let mk u = view !r r
+      (c, mk ())
+
+main : <Store "a/*", Stdout> Unit
+main = match both ()
+  (c, r2) =>
+    r2 := ".//a/x"
+    println (goR c)
