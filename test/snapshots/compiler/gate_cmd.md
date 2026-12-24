@@ -1,5 +1,5 @@
 # META
-source_lines=4020
+source_lines=4019
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -92,12 +92,11 @@ import tools.gate_pack.{
   budgetOutput,
   timeoutFor,
 }
-import support.char.{isIdentChar}
+import support.char.{isIdentChar, containsWord}
 import support.util.{
   envOr,
   anyList,
   contains,
-  containsWord,
   endsWith,
   escStr,
   filterList,
@@ -4037,8 +4036,8 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "Shard" false) (mem "Selector" false) (mem "parseRegistry" false) (mem "parseShards" false) (mem "globMatch" false) (mem "parseSelector" false) (mem "tierPartOf" false) (mem "selectGates" false) (mem "renderJson" false) (mem "renderShardsJson" false) (mem "renderShards" false) (mem "renderNames" false) (mem "joinSpace" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("tools" "gate_pack") ((mem "balNewText" false) (mem "balOtherJob" false) (mem "budgetOutput" false) (mem "timeoutFor" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "containsWord" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsWord" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "stripPrefix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
 (DTypeSig true "gateHelpText" (TyCon "String"))
@@ -4820,8 +4819,8 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "Shard" false) (mem "Selector" false) (mem "parseRegistry" false) (mem "parseShards" false) (mem "globMatch" false) (mem "parseSelector" false) (mem "tierPartOf" false) (mem "selectGates" false) (mem "renderJson" false) (mem "renderShardsJson" false) (mem "renderShards" false) (mem "renderNames" false) (mem "joinSpace" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("tools" "gate_pack") ((mem "balNewText" false) (mem "balOtherJob" false) (mem "budgetOutput" false) (mem "timeoutFor" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "containsWord" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsWord" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "stripPrefix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
 (DTypeSig true "gateHelpText" (TyCon "String"))

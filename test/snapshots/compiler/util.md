@@ -1,5 +1,5 @@
 # META
-source_lines=712
+source_lines=674
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -16,7 +16,6 @@ import list.{reverse, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
-import support.char.{isIdentChar}
 
 -- `opBump` counts one scan step for the perf gate's OP-COUNT arm (#884); it is a
 -- pure write-only side channel (see support/opcount.mdk) and is a NO-OP unless a
@@ -666,43 +665,6 @@ hexDigits k n acc =
   let d = n % 16
   hexDigits (k - 1) (n / 16) (stringSlice d (d + 1) "0123456789abcdef" ++ acc)
 
--- Whether `haystack` spells `w` as a word of its own, not inside a longer
--- identifier; `string.contains` has this signature and no boundary condition.
--- A left-to-right split skips only the occurrences that begin inside one it
--- kept; when `w` is made of identifier characters, none of those is a word of
--- its own, so the split misses none.
-export
-containsWord : String -> String -> Bool
--- lint-disable-next-line rule-stdlib-reimpl
-containsWord w haystack = match split w haystack
-  [] => False
-  first :: rest => wordBefore w (endsIdent first) rest
-
--- Whether a copy of `w` in front of one of `pieces` is a word of its own, where
--- `leftIdent` says whether an identifier character precedes the first copy.  An
--- empty piece between two copies puts them side by side, so each one's
--- neighbour is the other's edge; an empty last piece is the end of the text.
-wordBefore : String -> Bool -> List String -> Bool
-wordBefore _ _ [] = False
-wordBefore w leftIdent (piece :: rest) =
-  let rightIdent =
-    if piece /= "" then
-      startsIdent piece
-    else
-      not (isEmpty rest) && startsIdent w
-  let nextLeft = if piece /= "" then endsIdent piece else endsIdent w
-  not leftIdent && not rightIdent || wordBefore w nextLeft rest
-
-endsIdent : String -> Bool
-endsIdent s =
-  let n = stringLength s
-  startsIdent (stringSlice (n - 1) n s)
-
-startsIdent : String -> Bool
-startsIdent s =
-  let cs = stringToChars (stringSlice 0 1 s)
-  arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
-
 -- The prelude's module id: the key of its row in a module order and the prefix its
 -- definitions are mangled under.
 export
@@ -722,7 +684,6 @@ envOr name dflt = match getEnv name
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
-(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DTypeSig true "contains" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "contains" (PWild (PList)) (EVar "False"))
 (DFunDef false "contains" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "ys"))))))
@@ -905,15 +866,6 @@ envOr name dflt = match getEnv name
 (DTypeSig false "hexDigits" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "hexDigits" ((PLit (LInt 0)) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "hexDigits" ((PVar "k") (PVar "n") (PVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "%" (EVar "n") (ELit (LInt 16)))) (DoExpr (EApp (EApp (EApp (EVar "hexDigits") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EBinOp "/" (EVar "n") (ELit (LInt 16)))) (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (EVar "d")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (ELit (LString "0123456789abcdef"))) (EVar "acc"))))))
-(DTypeSig true "containsWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "containsWord" ((PVar "w") (PVar "haystack")) (EMatch (EApp (EApp (EVar "split") (EVar "w")) (EVar "haystack")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "first") (PVar "rest")) () (EApp (EApp (EApp (EVar "wordBefore") (EVar "w")) (EApp (EVar "endsIdent") (EVar "first"))) (EVar "rest")))))
-(DTypeSig false "wordBefore" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
-(DFunDef false "wordBefore" (PWild PWild (PList)) (EVar "False"))
-(DFunDef false "wordBefore" ((PVar "w") (PVar "leftIdent") (PCons (PVar "piece") (PVar "rest"))) (EBlock (DoLet false false (PVar "rightIdent") (EIf (EBinOp "/=" (EVar "piece") (ELit (LString ""))) (EApp (EVar "startsIdent") (EVar "piece")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "rest"))) (EApp (EVar "startsIdent") (EVar "w"))))) (DoLet false false (PVar "nextLeft") (EIf (EBinOp "/=" (EVar "piece") (ELit (LString ""))) (EApp (EVar "endsIdent") (EVar "piece")) (EApp (EVar "endsIdent") (EVar "w")))) (DoExpr (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EVar "leftIdent")) (EApp (EVar "not") (EVar "rightIdent"))) (EApp (EApp (EApp (EVar "wordBefore") (EVar "w")) (EVar "nextLeft")) (EVar "rest"))))))
-(DTypeSig false "endsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "endsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EApp (EVar "startsIdent") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s"))))))
-(DTypeSig false "startsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "startsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
 (DTypeSig true "preludeModuleId" (TyCon "String"))
 (DFunDef false "preludeModuleId" () (ELit (LString "core")))
 (DTypeSig true "envOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
@@ -926,7 +878,6 @@ envOr name dflt = match getEnv name
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
-(DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DTypeSig true "contains" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "contains" (PWild (PList)) (EVar "False"))
 (DFunDef false "contains" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "ys"))))))
@@ -1109,15 +1060,6 @@ envOr name dflt = match getEnv name
 (DTypeSig false "hexDigits" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "hexDigits" ((PLit (LInt 0)) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "hexDigits" ((PVar "k") (PVar "n") (PVar "acc")) (EBlock (DoLet false false (PVar "d") (EBinOp "%" (EVar "n") (ELit (LInt 16)))) (DoExpr (EApp (EApp (EApp (EVar "hexDigits") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EBinOp "/" (EVar "n") (ELit (LInt 16)))) (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (EVar "d")) (EBinOp "+" (EVar "d") (ELit (LInt 1)))) (ELit (LString "0123456789abcdef"))) (EVar "acc"))))))
-(DTypeSig true "containsWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "containsWord" ((PVar "w") (PVar "haystack")) (EMatch (EApp (EApp (EVar "split") (EVar "w")) (EVar "haystack")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "first") (PVar "rest")) () (EApp (EApp (EApp (EVar "wordBefore") (EVar "w")) (EApp (EVar "endsIdent") (EVar "first"))) (EVar "rest")))))
-(DTypeSig false "wordBefore" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
-(DFunDef false "wordBefore" (PWild PWild (PList)) (EVar "False"))
-(DFunDef false "wordBefore" ((PVar "w") (PVar "leftIdent") (PCons (PVar "piece") (PVar "rest"))) (EBlock (DoLet false false (PVar "rightIdent") (EIf (EBinOp "/=" (EVar "piece") (ELit (LString ""))) (EApp (EVar "startsIdent") (EVar "piece")) (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "rest"))) (EApp (EVar "startsIdent") (EVar "w"))))) (DoLet false false (PVar "nextLeft") (EIf (EBinOp "/=" (EVar "piece") (ELit (LString ""))) (EApp (EVar "endsIdent") (EVar "piece")) (EApp (EVar "endsIdent") (EVar "w")))) (DoExpr (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EVar "leftIdent")) (EApp (EVar "not") (EVar "rightIdent"))) (EApp (EApp (EApp (EVar "wordBefore") (EVar "w")) (EVar "nextLeft")) (EVar "rest"))))))
-(DTypeSig false "endsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "endsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EApp (EVar "startsIdent") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s"))))))
-(DTypeSig false "startsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "startsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
 (DTypeSig true "preludeModuleId" (TyCon "String"))
 (DFunDef false "preludeModuleId" () (ELit (LString "core")))
 (DTypeSig true "envOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))

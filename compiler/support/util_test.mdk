@@ -9,8 +9,8 @@ import support.util.{
   compareDecMag,
   generatedExternSpelling,
   sentinelExternName,
-  containsWord,
 }
+import support.char.{containsWord}
 import list.{take}
 import array
 import test.{expectAll, expectEqual, expectNotEqual}

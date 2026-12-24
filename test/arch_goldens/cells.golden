@@ -1,7 +1,7 @@
 backend.core_validate	1
 driver.build_cmd	1
 driver.cc_version	1
-driver.diagnostics	5
+driver.diagnostics	6
 driver.emitter_stamp	1
 driver.interface_files	5
 driver.loader	1

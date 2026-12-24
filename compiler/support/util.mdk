@@ -12,7 +12,6 @@ import list.{reverse, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
-import support.char.{isIdentChar}
 
 -- `opBump` counts one scan step for the perf gate's OP-COUNT arm (#884); it is a
 -- pure write-only side channel (see support/opcount.mdk) and is a NO-OP unless a
@@ -661,43 +660,6 @@ hexDigits 0 _ acc = acc
 hexDigits k n acc =
   let d = n % 16
   hexDigits (k - 1) (n / 16) (stringSlice d (d + 1) "0123456789abcdef" ++ acc)
-
--- Whether `haystack` spells `w` as a word of its own, not inside a longer
--- identifier; `string.contains` has this signature and no boundary condition.
--- A left-to-right split skips only the occurrences that begin inside one it
--- kept; when `w` is made of identifier characters, none of those is a word of
--- its own, so the split misses none.
-export
-containsWord : String -> String -> Bool
--- lint-disable-next-line rule-stdlib-reimpl
-containsWord w haystack = match split w haystack
-  [] => False
-  first :: rest => wordBefore w (endsIdent first) rest
-
--- Whether a copy of `w` in front of one of `pieces` is a word of its own, where
--- `leftIdent` says whether an identifier character precedes the first copy.  An
--- empty piece between two copies puts them side by side, so each one's
--- neighbour is the other's edge; an empty last piece is the end of the text.
-wordBefore : String -> Bool -> List String -> Bool
-wordBefore _ _ [] = False
-wordBefore w leftIdent (piece :: rest) =
-  let rightIdent =
-    if piece /= "" then
-      startsIdent piece
-    else
-      not (isEmpty rest) && startsIdent w
-  let nextLeft = if piece /= "" then endsIdent piece else endsIdent w
-  not leftIdent && not rightIdent || wordBefore w nextLeft rest
-
-endsIdent : String -> Bool
-endsIdent s =
-  let n = stringLength s
-  startsIdent (stringSlice (n - 1) n s)
-
-startsIdent : String -> Bool
-startsIdent s =
-  let cs = stringToChars (stringSlice 0 1 s)
-  arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
 
 -- The prelude's module id: the key of its row in a module order and the prefix its
 -- definitions are mangled under.

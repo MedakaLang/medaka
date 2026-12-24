@@ -88,12 +88,11 @@ import tools.gate_pack.{
   budgetOutput,
   timeoutFor,
 }
-import support.char.{isIdentChar}
+import support.char.{isIdentChar, containsWord}
 import support.util.{
   envOr,
   anyList,
   contains,
-  containsWord,
   endsWith,
   escStr,
   filterList,

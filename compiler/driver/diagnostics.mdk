@@ -95,7 +95,7 @@ import frontend.visibility.{
   useModuleIds,
 }
 import list.{last, partition}
-import support.char.{isIdentChar}
+import support.char.{isIdentChar, containsWord}
 import string.{split}
 import support.ordmap.{
   omFromNames,
@@ -187,7 +187,6 @@ import support.util.{
   allList,
   filterList,
   contains,
-  containsWord,
   joinDot,
   lenKey,
   reverseL,
