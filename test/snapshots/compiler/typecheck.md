@@ -1,5 +1,5 @@
 # META
-source_lines=3181
+source_lines=3179
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -1180,9 +1180,7 @@ identKeysByName : OrdMap (List String) ->
   OrdMap (List String)
 identKeysByName acc [] = acc
 identKeysByName acc ((n, ident) :: rest) =
-  let seen = match omLookup n acc
-    Some keys => keys
-    None => []
+  let seen = optionOr [] (omLookup n acc)
   identKeysByName (omInsert n (identKey ident :: seen) acc) rest
 
 isAliasPath : UsePath -> Bool
@@ -3343,7 +3341,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "importSupplierKey" ((PVar "depId") (PVar "decls") (PVar "methods") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "defMid") (PVar "origin"))) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "identKey")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "defMid"))) (EVar "origin"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "methods")) (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "sortUniqS") (EVar "keys")))) (arm (PCon "None") () (EApp (EVar "lenKey") (EVar "depId")))))))
 (DTypeSig false "identKeysByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "identKeysByName" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "identKeysByName" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "ident")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "keys")) () (EVar "keys")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "identKeysByName") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EApp (EVar "identKey") (EVar "ident")) (EVar "seen"))) (EVar "acc"))) (EVar "rest")))))
+(DFunDef false "identKeysByName" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "ident")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")))) (DoExpr (EApp (EApp (EVar "identKeysByName") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EApp (EVar "identKey") (EVar "ident")) (EVar "seen"))) (EVar "acc"))) (EVar "rest")))))
 (DTypeSig false "isAliasPath" (TyFun (TyCon "UsePath") (TyCon "Bool")))
 (DFunDef false "isAliasPath" ((PCon "UseAlias" PWild PWild)) (EVar "True"))
 (DFunDef false "isAliasPath" (PWild) (EVar "False"))
@@ -3721,7 +3719,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "importSupplierKey" ((PVar "depId") (PVar "decls") (PVar "methods") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "decls")) (arm (PCon "Some" (PTuple (PVar "defMid") (PVar "origin"))) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "identKey")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (EVar "defMid"))) (EVar "origin"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "methods")) (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "sortUniqS") (EVar "keys")))) (arm (PCon "None") () (EApp (EVar "lenKey") (EVar "depId")))))))
 (DTypeSig false "identKeysByName" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "identKeysByName" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "identKeysByName" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "ident")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "keys")) () (EVar "keys")) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EVar "identKeysByName") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EApp (EVar "identKey") (EVar "ident")) (EVar "seen"))) (EVar "acc"))) (EVar "rest")))))
+(DFunDef false "identKeysByName" ((PVar "acc") (PCons (PTuple (PVar "n") (PVar "ident")) (PVar "rest"))) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "acc")))) (DoExpr (EApp (EApp (EVar "identKeysByName") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "::" (EApp (EVar "identKey") (EVar "ident")) (EVar "seen"))) (EVar "acc"))) (EVar "rest")))))
 (DTypeSig false "isAliasPath" (TyFun (TyCon "UsePath") (TyCon "Bool")))
 (DFunDef false "isAliasPath" ((PCon "UseAlias" PWild PWild)) (EVar "True"))
 (DFunDef false "isAliasPath" (PWild) (EVar "False"))
