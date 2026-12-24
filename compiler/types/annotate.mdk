@@ -205,11 +205,17 @@ annotateGuardArm fr (GuardArm gs body) =
   let (gs2, scope2) = annotateGuards fr gs
   GuardArm gs2 (annotateExpr scope2 body)
 
--- a bare block / do-block: each binding statement pushes a frame for the rest
+-- a bare block / do-block: each binding statement pushes a frame for the rest; a
+-- `let rec f = …` pushes its frame `[f]` over the right-hand side too, as `annotateLet`'s
+-- does (eval's blockRecLet)
 annotateStmts : List (List String) -> List DoStmt -> List DoStmt
 annotateStmts _ [] = []
 annotateStmts fr ((DoExpr e) :: rest) =
   DoExpr (annotateExpr fr e) :: annotateStmts fr rest
+annotateStmts fr ((DoLet m True (PVar f fl bid) e site) :: rest) =
+  let inner = [f] :: fr
+  DoLet m True (PVar f fl bid) (annotateExpr inner e) site
+    :: annotateStmts inner rest
 annotateStmts fr ((DoLet m r p e site) :: rest) =
   DoLet m r p (annotateExpr fr e) site
     :: annotateStmts (patBindings p :: fr) rest

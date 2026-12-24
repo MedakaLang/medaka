@@ -1,0 +1,53 @@
+-- Tests of `types.annotate`: the (frame, slot) address each variable reference gets,
+-- derived by hand from the frames `eval.mdk` pushes.
+
+import test.{expectAll, expectEqual}
+import frontend.ast.{Addr(..), Decl(..), Expr(..)}
+import frontend.ast_walk.{childExprs}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse}
+import types.annotate.{annotateProgram}
+
+-- The local references in the bodies of [src], in source order, as `name@frame.slot`.
+addressesOf : String -> List String
+addressesOf src =
+  flatMap
+    (d => match d
+      DFunDef _ _ _ body _ _ => localRefs body
+      _ => [])
+    (annotateProgram (desugar (parse src)))
+
+localRefs : Expr -> List String
+localRefs (EVarAt n (ALocal frame slot)) =
+  ["\{n}@\{intToString frame}.\{intToString slot}"]
+localRefs e = flatMap localRefs (childExprs e)
+
+-- Inside `go`'s right-hand side the frames are [n], [go], [k]; after it, [go], [k].
+test "a recursive block let is in scope of its own right-hand side" =
+  expectEqual
+    ["n@0.0", "k@2.0", "go@1.0", "n@0.0", "go@0.0", "k@1.0"]
+    (addressesOf """
+    f k =
+      let go n = if n then k else go n
+      go k
+    """)
+
+-- A second let sees the first's frame, inside its own right-hand side and after it.
+test "a recursive block let addresses the lets above it past its own frame" =
+  expectEqual
+    ["k@0.0", "w@2.0", "go@1.0", "k@3.0", "go@0.0", "w@1.0"]
+    (addressesOf """
+    f k =
+      let w = k
+      let go n = w (go k)
+      go w
+    """)
+
+-- A right-hand side that is not recursive does not see its own frame.
+test "a plain block let is not in scope of its right-hand side" = expectAll [
+  expectEqual ["k@0.0", "k@0.0"] (addressesOf """
+    f k =
+      let k = k
+      k
+    """),
+]
