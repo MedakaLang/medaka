@@ -169,6 +169,7 @@ readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
+registerLocalContext : ModuleCtx -> String -> Scheme -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List VecObl
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List VecObl
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit

@@ -254,7 +254,6 @@ import types.tc_groups.{
   localIsValue,
   deferQuantified,
   recordSchemeContext,
-  registerSchemeObligations,
   residualsOf,
   schemeContext,
   sccProtectedSignatureIds,
@@ -268,6 +267,7 @@ import types.tc_pat.{
   openExistentialScope,
   patOpensExistentials,
   recordLetBindType,
+  recordHoverBinder,
   recordLocalBind,
   settlePatLits,
   takeOpenedExistentials,
@@ -332,6 +332,7 @@ import types.effect_rows.{
 }
 import types.repr.{
   AuthResidual(..),
+  IfaceRef,
   Mono(..),
   Scheme(..),
   Tyvar(..),
@@ -2532,6 +2533,17 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
   -- beside pushDictApp), reaching schemeContext via forwardedVecObls; re-deriving it
   -- would be a redundant second source.
+  registerLocalContext mctx x sch callOblsDelta addedObls
+
+-- Defer a local binding's quantified variables, and keep and return the context
+-- its scheme generalized under.
+registerLocalContext : ModuleCtx ->
+  String ->
+  Scheme ->
+  List (IfaceRef, List Mono, Option Loc) ->
+  List UObligation ->
+  List VecObl
+registerLocalContext mctx x sch callOblsDelta addedObls =
   deferQuantified mctx sch
   let context = schemeContext mctx [] [] callOblsDelta addedObls x sch
   recordSchemeContext mctx omEmpty x context
@@ -3261,14 +3273,24 @@ processLetGroup env binds =
   -- reject, closing the orphaned-local-constraint S0 (#827).  See registerLocalScheme.
   -- Dict-slot forwarding rides callOblsDelta's PCallSlot obligations (see
   -- registerLocalScheme).
-  registerSchemeObligations
-    env.teDyn.dcModule
-    omEmpty
-    []
-    []
-    callOblsDelta
-    addedObls
-    schemes
+  each
+    ((LetBind name _ loc _, (_, member)) => match lookupVar genv name
+      Some sch =>
+        let context =
+          registerLocalContext
+            env.teDyn.dcModule
+            name
+            sch
+            callOblsDelta
+            addedObls
+        recordHoverBinder
+          env.teDyn.dcModule
+          name
+          (Some loc)
+          (schemeMono member)
+          context
+      None => ())
+    (zipL binds placeholders)
   registerLocalGroupAbs genv oblN0 callN0 (zipL binds lscopes)
   genv
 
