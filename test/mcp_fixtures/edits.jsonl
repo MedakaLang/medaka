@@ -6,6 +6,5 @@
 {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"paths": ["test/mcp_fixtures/unformatted.mdk", "test/mcp_fixtures/doctest_sample.mdk"]}}}
 {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"paths": []}}}
 {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"paths": ["test/mcp_fixtures/unformatted.mdk"], "source": "x = 1\n"}}}
-{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "medaka_preview_edit", "arguments": {"file": "test/mcp_fixtures/unformatted.mdk"}}}
-{"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "medaka_rename", "arguments": {"file": "test/mcp_fixtures/unformatted.mdk", "line": 1, "symbol": "one"}}}
-{"jsonrpc": "2.0", "id": 11, "method": "shutdown", "params": {}}
+{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "medaka_rename", "arguments": {"file": "test/mcp_fixtures/unformatted.mdk", "line": 1, "symbol": "one"}}}
+{"jsonrpc": "2.0", "id": 10, "method": "shutdown", "params": {}}

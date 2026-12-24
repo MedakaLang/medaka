@@ -1,19 +1,23 @@
 -- Sibling test module for `compiler/tools/change_check.mdk` ([P-TEST-SIBLING]): which
--- entries one load checks together, and what such a load stands for.
+-- entries one load checks together, what such a load stands for, and which files a
+-- change is judged by.
 
 import driver.diagnostic_value.{Diag(..)}
 import fs.{withTempDir}
 import list.{last, sort, unique}
 import string.{split}
 import support.path.{canonicalOrSelf}
-import test.{Expectation, expectEach, expectEqual, fail}
-import tools.agent_symbols.{newSession, openSnapshot}
-import tools.change_check.{
-  Entry(..), Joint(..), ScopeCheck(..), Toolchain(..), checkScope, entriesIn,
-  graphOf, jointOf, spellingOf
+import test.{Expectation, expectAll, expectEach, expectEqual, fail}
+import tools.agent_symbols.{
+  newSession, openSnapshot, pathInSnapshot, sourceText
 }
-import tools.diagnostic_delta.{Finding(..)}
+import tools.change_check.{
+  ChangeCheck(..), Entry(..), Joint(..), ScopeCheck(..), Toolchain(..),
+  checkChange, checkScope, entriesIn, graphOf, jointOf, spellingOf
+}
+import tools.diagnostic_delta.{Delta(..), Finding(..)}
 import tools.mcp_edits_test.{writeIn}
+import tools.text_edits.{editFile}
 
 toolchain : Unit -> <IO> Toolchain
 toolchain _ =
@@ -204,3 +208,160 @@ test "a path spells a module when each part of it is a name" =
       "/p/a-b/c.mdk",
       "/q/main.mdk",
     ])
+
+-- The check of [file] holding [text] in place of what it holds, in the project at [dir].
+-- Every place stays where it was.
+changed : String -> String -> String -> Int -> <IO> Option ChangeCheck
+changed dir file text limit =
+  let tc = toolchain ()
+  let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/\{file}"
+  do
+    path <- pathInSnapshot snap "\{dir}/\{file}"
+    source <- sourceText snap path
+    edit <- toOption (editFile path source [(0, stringLength source, text)])
+    Some (checkChange tc snap limit (_ loc => [loc]) [edit])
+
+-- The files of [found], by their names.
+filesOf : List Finding -> List String
+filesOf found = unique (sort (map (f => nameOf f.fdFile) found))
+
+onCheck : Option ChangeCheck ->
+  (ChangeCheck -> List (String, Expectation)) ->
+  List (String, Expectation)
+onCheck None _ = [("setup", fail "the file is not in the project")]
+onCheck (Some check) cases = cases check
+
+-- `base` is imported by `mid`, `other` and its own test; `app` imports `mid`.
+dependents : List (String, String)
+dependents = [
+  ("medaka.toml", "[project]\nname = \"dependents\"\n"),
+  (
+    "base.mdk",
+    "export twice : Int -> Int\ntwice n = n * 2\n\nexport label : String\nlabel = \"\"\n\npick : Option Int -> Int\npick (Some n) = n\n",
+  ),
+  ("mid.mdk", "import base.{twice}\n\nexport four : Int\nfour = twice 2\n"),
+  ("app.mdk", "import mid.{four}\n\nmain = println four\n"),
+  ("other.mdk", "import base.{label}\n\nmain = println label\n"),
+  (
+    "base_test.mdk",
+    "import base.{twice}\nimport test.{expectEqual}\n\ntest \"four\" = expectEqual 4 (twice 2)\n",
+  ),
+]
+
+-- `base.mdk` with `twice` on strings.
+onStrings : String
+onStrings =
+  "export twice : String -> String\ntwice s = s\n\nexport label : String\nlabel = \"\"\n\npick : Option Int -> Int\npick (Some n) = n\n"
+
+test "another type breaks every file that uses the name, not the ones that do not" = inFiles
+  dependents
+  (dir => onCheck (changed dir "base.mdk" onStrings 100000) (check => [
+    (
+      "new",
+      expectEqual ["base_test.mdk", "mid.mdk"] (filesOf check.ccDelta.dlNew),
+    ),
+    ("every dependent is reached", expectEqual [] check.ccUnchecked),
+  ]))
+
+test "a bound leaves dependents out and names each" = inFiles
+  dependents
+  (dir => onCheck (changed dir "base.mdk" onStrings 1) (check => [
+    (
+      "the changed file is checked through its own test",
+      expectEqual ["base_test.mdk"] (map nameOf check.ccEntries),
+    ),
+    (
+      "the rest is listed",
+      expectEqual
+        ["app.mdk", "mid.mdk", "other.mdk"]
+        (sort (map nameOf check.ccUnchecked)),
+    ),
+  ]))
+
+test "a syntax error is new, and nothing is called gone for want of a check" = inFiles
+  dependents
+  (dir =>
+    let broken = "export twice : Int -> Int\ntwice n = (n * 2\n"
+    onCheck (changed dir "base.mdk" broken 100000) (check => [
+      (
+        "the error",
+        expectEqual ["base.mdk"] (filesOf check.ccDelta.dlNew),
+      ),
+      ("nothing is gone", expectEqual [] (filesOf check.ccDelta.dlGone)),
+      (
+        "the warning of before is not known",
+        expectEqual ["base.mdk"] (filesOf check.ccUnknown),
+      ),
+    ]))
+
+-- Nothing beside the project's manifest is called `util`, so a load finds the one in its
+-- entry's directory: `a/util` below `a/main`, `b/util` below `b/main`.
+twoHomes : List (String, String)
+twoHomes = [
+  ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("a/util.mdk", "export u : Int\nu = 1\n"),
+  ("b/util.mdk", "export u : Int\nu = 2\n"),
+  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u + 1\n"),
+  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+]
+
+-- An entry's directory is searched first for its own imports and last for those of the
+-- files below it: `c/lone` reads `c/util`, and below `main` it reads `util`.
+nearAndFar : List (String, String)
+nearAndFar = [
+  ("medaka.toml", "[project]\nname = \"near\"\n"),
+  ("util.mdk", "export u : Int\nu = 4\n"),
+  ("c/util.mdk", "export u : Int\nu = 3\n"),
+  ("c/lone.mdk", "import util.{u}\n\nexport w : Int\nw = u + 1\n"),
+  ("main.mdk", "import c.lone.{w}\n\nmain = println w\n"),
+]
+
+uString : String
+uString = "export u : String\nu = \"\"\n"
+
+-- Of each: the changed file, its new text, the entries, the files with a new error.
+test "a change is checked from every entry that reads the file" = expectAll [
+  inFiles twoHomes (dir => flatMap (homeCase dir) [
+    ("b/util.mdk", uString, ["b/main.mdk"], ["shared.mdk"]),
+    ("a/util.mdk", uString, ["a/main.mdk"], ["shared.mdk"]),
+  ]),
+  inFiles nearAndFar (dir => flatMap (homeCase dir) [
+    ("c/util.mdk", uString, ["c/lone.mdk"], ["lone.mdk"]),
+    ("util.mdk", uString, ["main.mdk"], ["lone.mdk"]),
+    (
+      "c/lone.mdk",
+      "import util.{u}\n\nexport w : String\nw = \"\"\n",
+      ["c/lone.mdk", "main.mdk"],
+      [],
+    ),
+  ]),
+]
+
+homeCase : String ->
+  (String, String, List String, List String) ->
+  <IO> List (String, Expectation)
+homeCase dir (file, text, entries, errors) = onCheck (changed
+  dir
+  file
+  text
+  100000) (check => [
+  (
+    file,
+    expectAll [
+      expectEqual (map (e => "\{dir}/\{e}") entries) (sort check.ccEntries),
+      expectEqual errors (filesOf check.ccDelta.dlNew),
+      expectEqual [] check.ccUnchecked,
+    ],
+  ),
+])
+
+test "one entry's reading of an import is not taken for another's" = inFiles
+  twoHomes
+  (dir =>
+    let text = "import util.{u}\n\nexport v : Int\nv = u + 2\n"
+    onCheck (changed dir "shared.mdk" text 100000) (check => [
+      ("nothing new", expectEqual [] (filesOf check.ccDelta.dlNew)),
+      ("nothing before", expectEqual 0 (length check.ccDelta.dlKept)),
+      ("nothing left out", expectEqual [] check.ccUnchecked),
+    ]))

@@ -292,7 +292,7 @@ def _run_contained(command, environment, transcript, limits, requests, started, 
             observer_failure = True
     if limits.get('trace', True) and status == 0:
         known = {'medaka_check', 'medaka_find', 'medaka_explain', 'medaka_rename',
-                 'medaka_preview_edit', 'medaka_test'}
+                 'medaka_test'}
         expected = []
         for index, request in enumerate(requests):
             if isinstance(request, list):

@@ -34,7 +34,6 @@ public export data FileEdit = FileEdit {
 }
 
 -- The precondition of an edit: the SHA-256 of the file's bytes, in hexadecimal.
-export
 textDigest : String -> String
 textDigest = sha256Hex
 
@@ -80,25 +79,6 @@ textEdit index text (from, to, replacement) =
     teNew = replacement,
   }
 
--- Where a span of the text before [edit] is after it.  A span the edits cut into has no
--- such place; one that holds whole edits keeps its ends.
-export
-movedLoc : FileEdit -> Loc -> Option Loc
-movedLoc edit =
-  let before = indexSource edit.feBefore
-  let after = indexSource edit.feAfter
-  let place offset = offsetToSourcePosition after offset
-  (Loc file sl sc el ec) => do
-    from <- sourcePositionToOffset before sl sc
-    to <- sourcePositionToOffset before el ec
-    if any (cuts from to) edit.feEdits then
-      None
-    else do
-      (l1, c1) <- place (from + shiftOf (e => e.teTo <= from) edit.feEdits)
-      (l2, c2) <- place
-        (to + shiftOf (e => e.teTo <= from || e.teFrom < to) edit.feEdits)
-      Some (Loc file l1 c1 l2 c2)
-
 -- Where a span of the text before [edit] may be after it when each edit writes another
 -- name over a whole name: a span that ends at such a name still does.  An edit that is
 -- the span itself may write the name with a label beside it (`x = px`), and then the span
@@ -124,14 +104,6 @@ renamedLocs edit =
     from <- sourcePositionToOffset before sl sc
     to <- sourcePositionToOffset before el ec
     Some (filterMap placed (spans from to)))
-
--- Whether an edit changes text at the span's own ends, or is where an empty span is.
-cuts : Int -> Int -> TextEdit -> Bool
-cuts from to e =
-  let apart =
-    e.teTo <= from && not (from == to && e.teTo == from) || e.teFrom >= to
-  let within = from < e.teFrom && e.teTo < to
-  not apart && not within
 
 shiftOf : (TextEdit -> Bool) -> List TextEdit -> Int
 shiftOf counts edits =

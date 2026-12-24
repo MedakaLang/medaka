@@ -62,10 +62,7 @@ import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
 import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
 import tools.change_check.{Toolchain(..)}
-import tools.mcp_edits.{
-  previewDescription, previewReply, previewSchema, renameDescription,
-  renameReply, renameSchema
-}
+import tools.mcp_edits.{renameDescription, renameReply, renameSchema}
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{Changed(..), changedFiles, checkWithDependents}
@@ -450,11 +447,6 @@ mcpTools = [
     renameDescription
     renameSchema
     (proposing renameReply),
-  McpTool
-    "medaka_preview_edit"
-    previewDescription
-    previewSchema
-    (proposing previewReply),
   McpTool "medaka_test" mcpTestDescription medakaTestSchema runTestTool,
 ]
 
@@ -520,8 +512,6 @@ callTool state runtimeSrc coreSrc stdlibDir name given =
   match lookupTool name mcpTools
     Some (McpTool _ _ _ handler) => Some (if name == "medaka_find" then
       findReply state stdlibDir args
-    else if name == "medaka_preview_edit" then
-      previewReply session toolchain args
     else if name == "medaka_rename" then
       renameReply session toolchain args
     else if name == "medaka_check" then

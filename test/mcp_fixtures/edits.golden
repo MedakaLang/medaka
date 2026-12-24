@@ -6,6 +6,5 @@
 {"jsonrpc":"2.0","id":6,"result":{"content":[{"type":"text","text":"No diagnostics in 2 files."}],"isError":false}}
 {"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"medaka_check: 'paths' is a non-empty array of strings"}],"isError":true}}
 {"jsonrpc":"2.0","id":8,"result":{"content":[{"type":"text","text":"medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"}],"isError":true}}
-{"jsonrpc":"2.0","id":9,"result":{"content":[{"type":"text","text":"medaka_preview_edit: missing argument — give 'file' with 'edits', or an 'action' with a 'handle' or a position"}],"isError":true}}
-{"jsonrpc":"2.0","id":10,"result":{"content":[{"type":"text","text":"medaka_rename: missing argument — give 'newName'"}],"isError":true}}
-{"jsonrpc":"2.0","id":11,"result":{}}
+{"jsonrpc":"2.0","id":9,"result":{"content":[{"type":"text","text":"medaka_rename: missing argument — give 'newName'"}],"isError":true}}
+{"jsonrpc":"2.0","id":10,"result":{}}

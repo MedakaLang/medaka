@@ -2780,7 +2780,6 @@ listedTools dir =
             Some "medaka_find",
             Some "medaka_explain",
             Some "medaka_rename",
-            Some "medaka_preview_edit",
             Some "medaka_test",
           ])
           (toolNames out)
@@ -2794,7 +2793,7 @@ toolNames out = do
     JArray items => Some (map (symbolField "name") (toList items))
     _ => None
 
-test "mcp tools/list has six tools, in order" = withScratchDir listedTools
+test "mcp tools/list has five tools, in order" = withScratchDir listedTools
 
 -- An operator has a dispatch and is no name: the answer is the dispatch alone.
 operatorRun : String -> <Exec, IO, FileRead> Expectation

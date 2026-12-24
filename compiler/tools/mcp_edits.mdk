@@ -1,31 +1,28 @@
--- compiler/tools/mcp_edits.mdk — the MCP tools that change sources: medaka_preview_edit
--- and medaka_rename.  Their schemas, the decoding of their arguments, and their answers.
+-- compiler/tools/mcp_edits.mdk — the MCP tool that changes sources, medaka_rename: its
+-- schema, the decoding of its arguments, and its answer.
 --
--- A preview writes nothing.  A rename writes its edits once they are checked, unless it
--- is asked for a dry run.  An answer says what the edits do to the diagnostics of the
--- files that depend on them, and the edits themselves where they were not written, each
--- file's with the digest of the text it was computed from.  A project that changed while
--- the call ran gets a refusal, not an answer about sources that are gone.
+-- A rename writes its edits once they are checked, unless it is asked for a dry run.
+-- The answer says what the edits do to the diagnostics of the files that depend on them,
+-- and holds the edits, each file's with the digest of the text it was computed from.  A
+-- project that changed while the call ran gets a refusal, not an answer about sources
+-- that are gone.
 
 import driver.diagnostics.{cjFileEntry, diagIsError}
 import frontend.ast.{Loc(..)}
 import json.{Json(..), asArray, asString, get, jArray, jObject}
 import list.{groupBy, lookup, take}
-import string.{join, startsWith, stripCR, toLower}
-import support.path.{baseName, canonicalOrSelf, dirOf, hostTextAt}
+import string.{join}
+import support.path.{hostTextAt}
 import support.source_index.{SourceIndex, indexSource}
 import tools.agent_rename.{Refusal(..), Rename(..), planRename}
 import tools.agent_symbols.{
-  Coverage(..), Session, Site(..), Snapshot, Symbol(..), Target(..), allSymbols,
-  coverageOf, isCurrent, openSnapshot, pathInSnapshot, snapshotRoot, sourceText
+  Coverage(..), Session, Snapshot, coverageOf, isCurrent, snapshotRoot,
+  sourceText
 }
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkChange}
-import tools.declaration_edits.{Action(..), declarationEdit}
-import tools.diagnostic_delta.{
-  Delta(..), Finding(..), Matching(..), Unclear(..)
-}
+import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
 import tools.field_uses.{FieldCheck(..)}
-import tools.lsp_positions.{jRangeOfLoc, lspPositionToOffset}
+import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_navigation.{
   boolField, documentUri, intField, location, placeProperties, targetOfCall,
   textField
@@ -35,10 +32,7 @@ import tools.mcp_schema.{objectSchema, property}
 import tools.mcp_summary.{
   counted, editText, fileLines, items, locationText, severityCounts
 }
-import tools.source_edits.{EditError(..)}
-import tools.text_edits.{
-  FileEdit(..), TextEdit(..), editFile, movedLoc, renamedLocs, textDigest
-}
+import tools.text_edits.{FileEdit(..), TextEdit(..), renamedLocs}
 
 -- ── schemas ──────────────────────────────────────────────────────────────────
 
@@ -51,61 +45,6 @@ limitProperty =
     "limit"
     "integer"
     "Most files the checks of dependents may load, before and after each (default \{intToString defaultLimit}). What is left out is listed."
-
-export
-previewDescription : String
-previewDescription =
-  "What a change of one file would do to the diagnostics of that file and of the files that import it: new, gone, unchanged. Give `edits` of `file`, or an `action` on the declaration at a position or `handle`. Writes nothing: apply the returned edits yourself if the file still has their `digest`. `incomplete` lists what was not checked."
-
-export
-previewSchema : Json
-previewSchema =
-  objectSchema
-    (placeProperties
-      ++ [
-        (
-          "edits",
-          jObject [
-            ("type", JString "array"),
-            (
-              "items",
-              objectSchema
-                [
-                  (
-                    "range",
-                    jObject [
-                      ("type", JString "object"),
-                      (
-                        "description",
-                        JString
-                          "{start: {line, character}, end: {line, character}}, both from 0, UTF-16.",
-                      ),
-                    ],
-                  ),
-                  property "replacement" "string" "The new text.",
-                  property "expected" "string" "The text now in the range.",
-                ]
-                ["range", "replacement"],
-            ),
-            (
-              "description",
-              JString
-                "Changes of `file`, all against its present text. Each needs `expected`, unless `digest` is given.",
-            ),
-          ],
-        ),
-        property
-          "digest"
-          "string"
-          "With `edits`: the SHA-256 of the file they were made for.",
-        property
-          "action"
-          "string"
-          "Instead of `edits`: \"replace\", \"insertAfter\" or \"remove\" a whole top-level declaration.",
-        property "text" "string" "With 'action': the new source.",
-        limitProperty,
-      ])
-    []
 
 export
 renameDescription : String
@@ -219,18 +158,16 @@ notSearched snap =
   "An exported name changes. Only the project at \{snapshotRoot snap} was searched: not projects outside it that depend on it, and not directories whose name starts with `.`"
 
 -- [isExported] says that a name other projects can import changes.  The diagnostics the
--- change leaves as they were are counted, and listed too when [listsKept].  [reachesAll]
--- says the edits are right in every file of the project whatever the checks read, as
--- those of a rename are: a dependent no check loaded is then named, and is no gap in
--- the answer.
+-- change leaves as they were are counted, and listed too when [listsKept].  A rename is
+-- right in every file of the project whatever the checks read, so a dependent no check
+-- loaded is named, and is no gap in the answer.
 deltaReport : Snapshot ->
   List FileEdit ->
   ChangeCheck ->
   Bool ->
   Bool ->
-  Bool ->
   <IO> DeltaReport
-deltaReport snap edits check isExported listsKept reachesAll =
+deltaReport snap edits check isExported listsKept =
   let textBefore path = optionOr "" (sourceText snap path)
   let textAfter path = match find (e => e.fePath == path) edits
     Some e => e.feAfter
@@ -247,12 +184,9 @@ deltaReport snap edits check isExported listsKept reachesAll =
         findingFiles textAfter u.ucAfter,
       ))
       delta.dlUnclear
-  let notLoaded = if reachesAll then check.ccUnchecked else []
+  let notLoaded = check.ccUnchecked
   let missing =
-    incompleteOf
-      snap
-      (if reachesAll then { check | ccUnchecked = [] } else check)
-      (findingFiles textBefore check.ccUnknown)
+    incompleteOf snap check (findingFiles textBefore check.ccUnknown)
   let checked = length check.ccChecked
   let profile = match check.ccProfile
     Some name => JString name
@@ -403,14 +337,6 @@ incompleteOf snap check unknown =
   let unknownFiles = toList (optionOr [||] (asArray unknown))
   let parts = [
     listed
-      "uncheckedDependents"
-      (match check.ccLeft
-        0 =>
-          "these files depend on the change and were NOT checked (the checks made did not read them)"
-        left =>
-          "these files depend on the change and were NOT checked (that takes \{counted left "more check"} of a program, before and after; a larger `limit` makes more)")
-      check.ccUnchecked,
-    listed
       "programsCheckedAsModules"
       "these programs were checked as modules only, so whether what their `main` gives can be shown was not judged (`medaka_check` with them as `paths` judges it)"
       check.ccAsModules,
@@ -471,212 +397,16 @@ listed key why paths =
     ),
   ]
 
--- ── medaka_preview_edit ──────────────────────────────────────────────────────
-
-export
-previewReply : Session -> Toolchain -> Json -> <IO> ToolReply
-previewReply session toolchain args =
-  match requestedEdit session toolchain.tcStdlibDir args
-    Err reply => reply
-    Ok (snap, edit) => match preludeFile toolchain edit.fePath
-      Some why => refused "prelude" why [] []
-      None =>
-        let matching = Matching {
-          maMove = movesOf (e => toList << movedLoc e) [edit],
-          maByMessage = True,
-        }
-        let check = checkChange toolchain snap (limitOf args) matching [edit]
-        let report =
-          deltaReport snap [edit] check (changesExport snap edit) True False
-        if not (isCurrent toolchain.tcStdlibDir snap) then
-          filesChanged
-        else
-          let file = fileEditJson edit
-          let doc = jObject (("files", jArray [file]) :: report.drFields)
-          let lines =
-            report.drLines
-              ++ ["Nothing was written. To make the change:"]
-              ++ fileEditLines file
-          ToolReply {
-            body = Worded (join "\n" lines) doc,
-            isError = False,
-            notices = [],
-          }
-
 limitOf : Json -> Int
 limitOf args = max 1 (optionOr defaultLimit (intField "limit" args))
 
-movesOf : (FileEdit -> Loc -> List Loc) ->
-  List FileEdit ->
-  String ->
-  Loc ->
-  List Loc
-movesOf moved edits =
-  let moves = map (e => (e.fePath, moved e)) edits
+-- Where a place of a file may be once [edits] rename in it.
+movesOf : List FileEdit -> String -> Loc -> List Loc
+movesOf edits =
+  let moves = map (e => (e.fePath, renamedLocs e)) edits
   path loc => match lookup path moves
     Some move => move loc
     None => [loc]
-
--- Whether [edit] writes in the lines of a declaration other projects can import.  Text
--- put after a declaration is not in its lines.
-changesExport : Snapshot -> FileEdit -> Bool
-changesExport snap edit =
-  let touches (first, last) e =
-    let (Loc _ sl _ el ec) = e.teAt
-    let isAfter = e.teFrom == e.teTo && startsWith "\n" (stripCR e.teNew)
-    let end = if ec == 0 && el > sl then el - 1 else el
-    not isAfter && sl <= last && first <= end
-  let isTouched s =
-    let (Site path _) = s.sySite
-    s.syPublic
-      && path == edit.fePath
-      && any (row => any (touches row) edit.feEdits) s.syRows
-  any isTouched (allSymbols snap)
-
-requestedEdit : Session ->
-  String ->
-  Json ->
-  <IO> Result ToolReply (Snapshot, FileEdit)
-requestedEdit session stdlibDir args = match (
-  andThen (get "edits" args) asArray,
-  textField "action" args,
-)
-  (Some _, Some _) =>
-    Err
-      (argumentError "medaka_preview_edit: give 'edits' or 'action', not both")
-  (Some edits, None) => rangeEdit session stdlibDir args (toList edits)
-  (None, Some name) => do
-    action <- mapErr argumentError (actionOf name args)
-    (snap, target) <- mapErr
-      argumentError
-      (targetOfCall "medaka_preview_edit" session stdlibDir args)
-    match target
-      OfLocal _ name =>
-        Err
-          (argumentError
-            "medaka_preview_edit: `\{name}` is a local; edit it by range")
-      OfSymbol s =>
-        let text = optionOr "" (textField "text" args)
-        map
-          (edit => (snap, edit))
-          (mapErr
-            (why => argumentError "medaka_preview_edit: \{why}")
-            (declarationEdit snap s action text))
-  (None, None) =>
-    Err
-      (argumentError
-        "medaka_preview_edit: missing argument — give 'file' with 'edits', or an 'action' with a 'handle' or a position")
-
-actionOf : String -> Json -> Result String Action
-actionOf name args = match (name, textField "text" args)
-  ("remove", _) => Ok Remove
-  ("replace", Some _) => Ok Replace
-  ("insertAfter", Some _) => Ok InsertAfter
-  ("replace" | "insertAfter", None) =>
-    Err "medaka_preview_edit: '\{name}' needs 'text'"
-  _ =>
-    Err
-      "medaka_preview_edit: 'action' is \"replace\", \"insertAfter\" or \"remove\", not '\{name}'"
-
-rangeEdit : Session ->
-  String ->
-  Json ->
-  List Json ->
-  <IO> Result ToolReply (Snapshot, FileEdit)
-rangeEdit session stdlibDir args edits = match textField "file" args
-  None => Err (argumentError "medaka_preview_edit: 'edits' needs 'file'")
-  Some file => match readFile file
-    Err e =>
-      Err
-        (argumentError
-          "medaka_preview_edit: cannot read file '\{file}': \{hostTextAt file e}")
-    Ok _ =>
-      let snap = openSnapshot session stdlibDir file
-      match pathInSnapshot snap file
-        None =>
-          Err
-            (argumentError
-              "medaka_preview_edit: '\{file}' is not a .mdk file of the project it is in")
-        Some path =>
-          let source = optionOr "" (sourceText snap path)
-          let index = indexSource source
-          let known = map toLower (textField "digest" args)
-          if isEmpty edits then
-            Err (argumentError "medaka_preview_edit: 'edits' is empty")
-          else if known /= None && known /= Some (textDigest source) then
-            Err
-              (refused
-                "staleDigest"
-                "'\{file}' is not the text with this digest any more; read it again"
-                []
-                [("digest", JString (textDigest source))])
-          else do
-            parts <- resultsOf (editPart file index source (isSome known)) edits
-            edit <- mapErr (editFault file) (editFile path source parts)
-            Ok (snap, edit)
-
-resultsOf : (a -> Result e b) -> List a -> Result e (List b)
-resultsOf _ [] = Ok []
-resultsOf f (x :: xs) = do
-  y <- f x
-  ys <- resultsOf f xs
-  Ok (y :: ys)
-
--- One `{range, replacement, expected}` as offsets.
-editPart : String ->
-  SourceIndex ->
-  String ->
-  Bool ->
-  Json ->
-  Result ToolReply (Int, Int, String)
-editPart file index source hasDigest edit =
-  let at end = do
-    range <- get "range" edit
-    position <- get end range
-    lspPositionToOffset index position
-  match (
-    at "start",
-    at "end",
-    andThen (get "replacement" edit) asString,
-    andThen (get "expected" edit) asString,
-  )
-    (Some from, Some to, Some new, expected) if from <= to =>
-      let present = stringSlice from to source
-      match expected
-        Some text if text /= present =>
-          Err
-            (refused
-              "unexpectedText"
-              "'\{file}' does not hold the `expected` text in this range; it holds `\{present}`"
-              []
-              [])
-        None if not hasDigest =>
-          Err
-            (argumentError
-              "medaka_preview_edit: an edit needs `expected`, the text now in its range, or the call the file's `digest`")
-        _ => Ok (from, to, new)
-    _ =>
-      Err
-        (argumentError
-          "medaka_preview_edit: an edit is {range: {start, end}, replacement, expected}, with a range inside '\{file}'")
-
-editFault : String -> EditError -> ToolReply
-editFault file OverlappingEdits =
-  argumentError "medaka_preview_edit: two edits of '\{file}' overlap"
-editFault file _ =
-  argumentError "medaka_preview_edit: an edit is outside '\{file}'"
-
--- Every check reads the prelude as this compiler's own, so a change of it has no before
--- and after here.
-preludeFile : Toolchain -> String -> <IO> Option String
-preludeFile toolchain path =
-  let here =
-    canonicalOrSelf (dirOf path) == canonicalOrSelf toolchain.tcStdlibDir
-  if here && any (== baseName path) ["core.mdk", "runtime.mdk"] then
-    Some
-      "'\{path}' is the prelude every file reads, and a change of it cannot be previewed"
-  else
-    None
 
 -- ── medaka_rename ────────────────────────────────────────────────────────────
 
@@ -721,13 +451,7 @@ renameCheck toolchain snap limit last edits =
   match !last
     Some (held, check) if held == texts => check
     _ =>
-      let check =
-        checkChange
-          toolchain
-          snap
-          limit
-          Matching { maMove = movesOf renamedLocs edits, maByMessage = False }
-          edits
+      let check = checkChange toolchain snap limit (movesOf edits) edits
       last := Some (texts, check)
       check
 
@@ -793,7 +517,7 @@ renamed stdlibDir snap dryRun plan check =
   else
     -- A rename with a use that only a check can place, in a file no check read, is
     -- refused (`tools.agent_rename`), so the index decides every edit in such a file.
-    let report = deltaReport snap edits check plan.rnExported dryRun True
+    let report = deltaReport snap edits check plan.rnExported dryRun
     let files = map fileEditJson edits
     let mentions = map (location snap documentUri) plan.rnMentions
     let failures = if dryRun then [] else written edits
