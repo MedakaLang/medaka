@@ -2814,6 +2814,14 @@ externNames ((DExtern (ExternDecl { edName = n, ... })) :: rest) =
   n :: externNames rest
 externNames (_ :: rest) = externNames rest
 
+-- Each extern a module declares, attributed or not, with its declaration's place.
+externSites : List Decl -> List (String, Option Loc)
+externSites decls = flatMap site decls
+  where
+    site (DExtern d) = [(d.edName, Some d.edLoc)]
+    site (DAttrib _ d) = site d
+    site _ = []
+
 -- user value names (DFunDef/DTypeSig/DExtern + DInterface methods; NOT DImpl)
 userValueNames : List Decl -> List String
 userValueNames [] = []
@@ -3319,6 +3327,7 @@ duplicateErrors preludeDecls prog =
     else
       [])
     ++ ownDups "interface" ifaces omEmpty
+    ++ ownDups "extern" (externSites prog) omEmpty
     ++ ifaceMethodCollisions prog
 
 -- Whether [prog] declares every interface of the prelude and a `main`, which the

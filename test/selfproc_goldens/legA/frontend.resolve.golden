@@ -130,6 +130,7 @@ expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMembe
 exportedTypeNames : List Decl -> List String
 exportedValueNames : List Decl -> List String
 externNames : List Decl -> List String
+externSites : List Decl -> List (String, Option Loc)
 externWithBodyErrors : List String -> List Decl -> List ResError
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldOwnerIndexOver : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
