@@ -40,7 +40,7 @@ placeProperties = [
   property
     "name"
     "string"
-    "A declared name. To narrow it, write its module, its owner or a kind before it: `map.get`, `Gate.name`, `field Gate.name`.",
+    "A declared name. To narrow it, write its module, its owner or a kind before it: `map.get`, `Map.get`, `Gate.name`, `field Gate.name`.",
   property
     "file"
     "string"
@@ -154,10 +154,32 @@ subjectOf tool session stdlibDir args = match textField "handle" args
       match declaredIn snap (textField "file" args) (named snap name)
         [] =>
           Err
-            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
+            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. \{nearNames snap name}"
         [symbol] => Ok (BySymbol snap symbol)
         several => Ok (Undecided snap (trim name) several)
     _ => map ByPlace (placeOf tool session stdlibDir args)
+
+-- What to say beside a name that nothing declares: the declared names that hold it, as
+-- a search by part finds them, each written as the `name` that means it.
+nearNames : Snapshot -> String -> String
+nearNames snap name =
+  let part = optionOr name (last (split "." (trim name)))
+  let found =
+    search snap Filter { fiText = part, fiKind = None, fiScope = Everywhere }
+  match take nearMost found
+    [] =>
+      "medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
+    near =>
+      let more =
+        if length found > nearMost then
+          ", and \{intToString (length found - nearMost)} more (medaka_find {\"query\": \"\{part}\"} lists them)"
+        else
+          ""
+      "Declared names that hold `\{part}`: \{join ", " (map (addressOf found) near)}\{more}. Call again with one of them; a local is addressed by `file`, `line` and `symbol`"
+
+-- How many near names a miss lists.
+nearMost : Int
+nearMost = 8
 
 -- Of several declarations of one name, those that [file] declares, when it declares
 -- any: the file a caller names beside a name says which of them is meant.
@@ -822,11 +844,23 @@ referencesOf snap limit target found elsewhere =
   let decided = match elsewhere
     0 => []
     n => [("otherRecordsUses", JInt n)]
-  if isEmpty missing && isEmpty decided then
+  -- Said only of a search that left nothing undecided.  The library's own files are
+  -- not listed, so a name of it may have no place here.
+  let unused = match (total, target)
+    (0, OfSymbol s) if isEmpty missing => [
+      (
+        "unused",
+        JString
+          "the \{kindName s.syKind} `\{s.syName}` of \{if s.syLibrary then "the library's " else ""}`\{s.syModule}`",
+      ),
+    ]
+    _ => []
+  if isEmpty missing && isEmpty decided && isEmpty unused then
     rows
   else
     jObject
       ([("locations", rows)]
+        ++ unused
         ++ decided
         ++ (if isEmpty missing then [] else [("incomplete", jObject missing)]))
 

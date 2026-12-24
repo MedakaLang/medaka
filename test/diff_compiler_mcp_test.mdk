@@ -2535,6 +2535,51 @@ byNameRun dir =
 
 test "mcp medaka_find takes a declared name" = withScratchDir byNameRun
 
+-- A part of a name is answered with the names that hold it, a module may be written as
+-- code qualifies by it, and a library name no file uses is said to be that.
+nearNamesRun : String -> <Exec, IO, FileRead> Expectation
+nearNamesRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" byNameLib
+    _ <- writeOk "\{dir}/main.mdk" byNameMain
+    sessionAnswers dir [named "gree", named "Lib.greet", named "intersperse"]
+  match staged
+    Err e => fail e
+    Ok [part, qualified, unused] => expectEach [
+      (
+        "a part of a name",
+        expectAll [
+          expectEqual (Some (JBool True)) (answerIsError part),
+          expectTextContainsAll
+            [
+              "nothing is declared with the name `gree`",
+              "Declared names that hold `gree`: lib.greet, ",
+              "Call again with one of them",
+            ]
+            (resultText part),
+        ],
+      ),
+      (
+        "the qualifier of a module",
+        expectTextContainsAll
+          ["4 references in 2 files", "greet who = \"hi \" ++ who"]
+          (resultText qualified),
+      ),
+      (
+        "a library name the project does not use",
+        expectTextContainsAll
+          [
+            "No file of the project uses the value `intersperse` of the library's `list`.",
+          ]
+          (resultText unused),
+      ),
+    ]
+    Ok _ => fail "expected three answers"
+
+test "mcp medaka_find answers a part of a name, a module's qualifier and an unused library name" =
+  withScratchDir nearNamesRun
+
 -- One session over five calls. The files under test end the interpreter or read
 -- standard input, so each later answer shows the server and its request stream
 -- outlived them.

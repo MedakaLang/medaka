@@ -31,6 +31,7 @@ import driver.loader.{
 }
 import driver.diagnostic_value.{Diag}
 import frontend.ast.{Decl(..), Loc(..), locLine}
+import frontend.import_qualifier.{moduleQualifier}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parser.{parseWithPositionsOptPairs}
 import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
@@ -1680,7 +1681,8 @@ splitQuery text = match reverse (split "." (trim text))
 
    [text] is a name, and before it, to narrow, the dotted path of its module, of
    its owner (a field's record, a method's interface) or of both, and a kind
-   word: `get`, `map.get`, `Gate.name`, `field tools.gate.Gate.name`. -}
+   word: `get`, `map.get`, `Gate.name`, `field tools.gate.Gate.name`.  A module
+   may be written as code qualifies by it: `HashMap.get` for `hash_map.get`. -}
 export
 named : Snapshot -> String -> List Symbol
 named snap text =
@@ -1689,11 +1691,15 @@ named snap text =
     _ => (None, trim text)
   let (within, name) = splitQuery dotted
   let isUnder path = within == path || endsWith ".\{within}" path
+  -- A derived qualifier is one word, and starts with a capital as no module id does.
+  let qualifies s =
+    not (contains "." within) && moduleQualifier s.syModule == within
   let keep s =
     s.syName == name
       && (kind == None || kind == Some s.syKind)
       && (within == ""
         || isUnder s.syModule
+        || qualifies s
         || option False (o => isUnder "\{s.syModule}.\{o}") s.syOwner)
   let found = filter keep (toList snap.snSymbols)
   match filter (s => not s.syLibrary) found

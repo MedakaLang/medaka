@@ -197,9 +197,9 @@ rather than guessing. With both, the name decides and `col` chooses among its pl
 on the line, the nearest, so a column counted from 1 still finds the name.
 
 **Names.** A `name` may be written with its module, its owner or a kind before it
-(`map.get`, `Gate.name`, `field Gate.name`). With `file`, it may also be written as
-that file writes it: under `import map as M`, `M.get` is `map.get`, and so is the
-qualifier any import binds, `HashMap.get` for `hash_map`. A miss (an off-identifier `col`, a `symbol` absent from the
+(`map.get`, `Gate.name`, `field Gate.name`), and a module as code qualifies by it,
+`HashMap.get` for `hash_map`. With `file`, it may also be written as that file
+writes it: under `import map as M`, `M.get` is `map.get`. A miss (an off-identifier `col`, a `symbol` absent from the
 line, or a `line` past EOF) is an actionable result naming the identifiers on that
 line, never an empty or `null` result.
 
@@ -210,8 +210,12 @@ To narrow a name several declarations have, write before it the dotted path of i
 module, of its owner (a field's record, a method's interface) or both, and a kind
 word: `map.get`, `Gate.name`, `field tools.gate.Gate.name`. A name that still means
 several is answered with each candidate and the `name` that means it alone (`address`
-in the document); `medaka_rename` refuses it with the same list. A local has no
-declared name: give `file`, `line` and `symbol`.
+in the document); `medaka_rename` refuses it with the same list. A name nothing
+declares is answered with the declared names that hold it, at most 8, each written
+as the `name` that means it. A local has no declared name: give `file`, `line` and
+`symbol`. A name whose uses are asked for and that no file of the project uses is
+said to be that (`unused` in the document), where the list would be empty: the
+library's own files are not listed.
 
 **Navigation (#850, #4772).** A `medaka_find` lookup or search answers from one
 snapshot of the project: the text of its files and of the library it reads, as they
@@ -424,7 +428,7 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
-| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has neither other member; the misses and ambiguities of a definition |
+| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "unused"?, "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has no other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
 | `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?}` |
