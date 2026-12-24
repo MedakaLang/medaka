@@ -1,0 +1,36 @@
+-- A local function reads a name of the enclosing function in one clause and binds
+-- the same name itself in another.  Lifted to the top level it takes that name as a
+-- parameter, which must not reach the clause that binds its own.
+--
+-- By hand:
+--   pick 7 5 0: the first clause answers with its own x, 5
+--   pick 7 5 3: 7 * 1000 + 5 + 3 = 7008
+--   pick 7 205 2: the second clause twice (205, 2), (105, 1), then (5, 0) answers 5
+--   digits 7 [1, 2, 3]: 123 + 7 = 130; the second clause's x is an element
+--   halves 0.5 2 0.25: 2 -> 1 -> 0 adding 0.5 each time to 0.25, then
+--     the last clause negates its own s: -1.25
+
+pick : Int -> Int -> Int -> Int
+pick x a b = g a b
+  where
+    g x 0 = x
+    g n k = if n > 100 then g (n - 100) (k - 1) else x * 1000 + n + k
+
+digits : Int -> List Int -> Int
+digits x ys = go ys 0
+  where
+    go [] acc = acc + x
+    go (x :: rest) acc = go rest (acc * 10 + x)
+
+halves : Float -> Int -> Float -> Float
+halves s n t = go n t
+  where
+    go 0 s = 0.0 - s
+    go k t = go (k - 1) (t + s)
+
+main =
+  println (pick 7 5 0)
+  println (pick 7 5 3)
+  println (pick 7 205 2)
+  println (digits 7 [1, 2, 3])
+  println (halves 0.5 2 0.25)

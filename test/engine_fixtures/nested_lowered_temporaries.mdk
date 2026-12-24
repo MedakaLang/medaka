@@ -1,0 +1,45 @@
+-- A lowering binds temporaries of its own: `$rf$<label>` for record fields written
+-- out of declared order, `$cl` and `$cr` for the operands of `>>` and `<<`.  Here
+-- one such binding is made while another of the same name is still to be read.
+--
+-- By hand:
+--   10 + 1 = 11, then * 2 = 22, then + 3 = 25
+--   10 + 3 = 13, then * 2 = 26, then + 1 = 27
+--   the outer record keeps its own p and r: 1 and 7; q is 3 * 9 + 40 = 67
+--   the outer update keeps its own r: 5; q is the inner update's q, 8
+
+data R = R { p : Int, q : Int, r : Int }
+
+add : Int -> Int -> Int
+add a b = a + b
+
+mul : Int -> Int -> Int
+mul a b = a * b
+
+score : R -> Int
+score (R { p, q, r }) = p * r + q
+
+show3 : R -> String
+show3 (R { p, q, r }) = "\{debug p} \{debug q} \{debug r}"
+
+built : Int -> R
+built n =
+  R {
+    p = n,
+    r = n + 6,
+    q = (match (R { r = 9 * n, q = 40 * n, p = 3 * n })
+      R { q = 0, ... } => 0
+      s => score s),
+  }
+
+updated : R -> R
+updated s =
+  { s | r = 5, q = (match { s | r = 9, q = 8 }
+    R { q = 0, ... } => 0
+    R { q, ... } => q) }
+
+main =
+  println ((add 1 >> (mul 2 >> add 3)) 10)
+  println ((add 1 << (mul 2 << add 3)) 10)
+  println (show3 (built 1))
+  println (show3 (updated (R { p = 1, q = 2, r = 3 })))

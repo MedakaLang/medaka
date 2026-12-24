@@ -127,6 +127,21 @@ f d = (let d = 99 + 1 in go 1)
 main = f 1
 """)
 
+-- The first clause binds its own `x`, so the capture takes a name it cannot read.
+test "a clause that binds a captured name keeps its own" =
+  expectEqual
+    "(CBind \"g$passcase$pick$0$lb\" (CClause ((PVar \"x\") (PLit (LInt 0)) (PVar \"$unread$x\")) (CVar \"x\" AGlobal)) (CClause ((PVar \"n\") (PVar \"k\") (PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\")))"
+    (liftedBind
+      "g$passcase$pick$0$lb"
+      """
+pick : Int -> Int -> Int -> Int
+pick x a b = g a b
+  where
+    g x 0 = x
+    g n k = x + n
+main = pick 7 5 0
+""")
+
 test "an escaping local is left alone" =
   expectKept
     "(CLetGroup ((CBind \"go$passcase$f$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CApp (CVar \"applyTo\" AGlobal) ((CVar \"go$passcase$f$0$lb\" AGlobal) (CLit (LInt 1))) CallExact true))"

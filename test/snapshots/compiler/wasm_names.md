@@ -1,5 +1,5 @@
 # META
-source_lines=168
+source_lines=171
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..)}
@@ -51,8 +51,11 @@ ubImpl (CImplEntry m a b (CImplDefault t k i sym pos pats body)) =
       (map (ubPat omEmpty) pats)
       (ubExpr (ubExtend omEmpty pats) body))
 
+-- Whether a nested binding of [x] is renamed.  A dictionary parameter is not: a
+-- route names it, and `ubExpr` rewrites no route.  A temporary a lowering makes
+-- (`$rf$<label>`, `$cl`) nests in itself as a user's name does, so it is.
 ubShadowable : String -> Bool
-ubShadowable x = not (startsWith "$" x)
+ubShadowable x = not (startsWith "$dict" x)
 
 -- the name a binder introduced now gets
 ubNew : OrdMap Int -> String -> String
@@ -184,7 +187,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubImpl" ((PCon "CImplEntry" (PVar "m") (PVar "a") (PVar "b") (PCon "CImplTagged" (PVar "t") (PVar "k") (PVar "i") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "t")) (EVar "k")) (EVar "i")) (EVar "sym")) (EVar "pos")) (EApp (EApp (EVar "map") (EApp (EVar "ubPat") (EVar "omEmpty"))) (EVar "pats"))) (EApp (EApp (EVar "ubExpr") (EApp (EApp (EVar "ubExtend") (EVar "omEmpty")) (EVar "pats"))) (EVar "body")))))
 (DFunDef false "ubImpl" ((PCon "CImplEntry" (PVar "m") (PVar "a") (PVar "b") (PCon "CImplDefault" (PVar "t") (PVar "k") (PVar "i") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "t")) (EVar "k")) (EVar "i")) (EVar "sym")) (EVar "pos")) (EApp (EApp (EVar "map") (EApp (EVar "ubPat") (EVar "omEmpty"))) (EVar "pats"))) (EApp (EApp (EVar "ubExpr") (EApp (EApp (EVar "ubExtend") (EVar "omEmpty")) (EVar "pats"))) (EVar "body")))))
 (DTypeSig false "ubShadowable" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "ubShadowable" ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "$"))) (EVar "x"))))
+(DFunDef false "ubShadowable" ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "$dict"))) (EVar "x"))))
 (DTypeSig false "ubNew" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ubNew" ((PVar "sc") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "sc")) (arm (PCon "Some" (PVar "n")) () (EIf (EApp (EVar "ubShadowable") (EVar "x")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))) (EVar "x"))) (arm (PCon "None") () (EVar "x"))))
 (DTypeSig false "ubRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "String"))))
@@ -263,7 +266,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubImpl" ((PCon "CImplEntry" (PVar "m") (PVar "a") (PVar "b") (PCon "CImplTagged" (PVar "t") (PVar "k") (PVar "i") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "t")) (EVar "k")) (EVar "i")) (EVar "sym")) (EVar "pos")) (EApp (EApp (EMethodRef "map") (EApp (EVar "ubPat") (EVar "omEmpty"))) (EVar "pats"))) (EApp (EApp (EVar "ubExpr") (EApp (EApp (EVar "ubExtend") (EVar "omEmpty")) (EVar "pats"))) (EVar "body")))))
 (DFunDef false "ubImpl" ((PCon "CImplEntry" (PVar "m") (PVar "a") (PVar "b") (PCon "CImplDefault" (PVar "t") (PVar "k") (PVar "i") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body")))) (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "t")) (EVar "k")) (EVar "i")) (EVar "sym")) (EVar "pos")) (EApp (EApp (EMethodRef "map") (EApp (EVar "ubPat") (EVar "omEmpty"))) (EVar "pats"))) (EApp (EApp (EVar "ubExpr") (EApp (EApp (EVar "ubExtend") (EVar "omEmpty")) (EVar "pats"))) (EVar "body")))))
 (DTypeSig false "ubShadowable" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "ubShadowable" ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "$"))) (EVar "x"))))
+(DFunDef false "ubShadowable" ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "$dict"))) (EVar "x"))))
 (DTypeSig false "ubNew" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ubNew" ((PVar "sc") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "sc")) (arm (PCon "Some" (PVar "n")) () (EIf (EApp (EVar "ubShadowable") (EVar "x")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))) (EVar "x"))) (arm (PCon "None") () (EVar "x"))))
 (DTypeSig false "ubRef" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "String"))))
