@@ -1933,12 +1933,14 @@ of `"cfg/*"` through `..` or a symlink
 that is in place when the path is checked, and a link the program makes
 cannot move a bound it runs under (§2.3). Five edges bound that claim:
 
-- **Check, then use.** The runtime resolves the path string once to check it
-  and the operating system resolves it again to perform the operation. A
-  symlink swapped inside the granted tree between the two can escape it.
-  Closing that needs the operation itself to resolve beneath the granted
-  directory (`openat` with `O_NOFOLLOW`, or `openat2` with `RESOLVE_BENEATH`),
-  which the runtime does not do.
+- **Check, then use.** On Linux, a built binary and `medaka run` judge the
+  file a call holds: the call opens the file or the directory that holds the
+  entry, asks the kernel which file that is, judges that, and acts on what it
+  opened, so a symlink swapped inside the granted tree after the check changes
+  nothing. On macOS, and under the tree evaluator on any system, the path
+  string is resolved once to check it and the operating system resolves it
+  again to perform the operation; a symlink swapped between the two can
+  escape the tree there.
 - **The wasm target.** Its host makes the same check, for a pattern grant
   (`"cfg/*"`) as for an exact path, against the call's grant and each enclosing
   declared bound (WASM-SEMANTICS §3). The browser's in-memory file system has no
