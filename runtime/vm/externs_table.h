@@ -1636,7 +1636,6 @@ static int call_stringSliceBytes(const mdk_vm_word *args, mdk_vm_word *result, c
   if (!mdk_vm_native_word(args[0], "Int")) return 0;
   if (!mdk_vm_native_word(args[1], "Int")) return 0;
   if (!mdk_vm_native_word(args[2], "String")) return 0;
-  if (!mdk_vm_native_slice(args)) return 0;
   *result = mdk_string_slice_bytes(args[0], args[1], args[2]);
   return 1;
 }

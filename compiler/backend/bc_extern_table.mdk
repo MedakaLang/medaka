@@ -60,7 +60,8 @@ renderCall call =
       "mdk_oob_at_source(\{values}, source)"
     else
       "\{call.symbol}(\{values})"
-  -- Native span errors must return adapter failure before the runtime can panic.
+  -- A span the runtime does not check itself must return adapter failure before
+  -- the call reads outside its cell.
   let bounds =
     if call.key == "args" then
       "  if (!mdk_args_scope_active()) return 0;\n"
@@ -74,8 +75,6 @@ renderCall call =
       "  if (!mdk_vm_native_byteblock_span(args[1], 1, args[0])) return 0;\n"
     else if call.key == "byteBlockBlit" then
       "  if (!mdk_vm_native_byteblock_span(args[0], args[1], args[4]) || !mdk_vm_native_byteblock_span(args[2], args[3], args[4])) return 0;\n"
-    else if call.key == "stringSliceBytes" then
-      "  if (!mdk_vm_native_slice(args)) return 0;\n"
     else if call.key == "processSubmitRaw" || call.key == "processStartRaw" then
       "  if (!mdk_vm_native_pairs(args[3])) return 0;\n"
     else

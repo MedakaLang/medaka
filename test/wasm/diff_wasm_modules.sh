@@ -252,6 +252,13 @@ NODE_ABS="$(command -v "$NODE" 2>/dev/null || echo "$NODE")"
     [ -f "$f" ] || continue
     printf '%s\t%s\t%s\n' "sibling_view_$(basename "$f")" "$f" "$(dirname "$f")"
   done
+  # The shadow-semantics fixtures whose names reach a prelude standalone through
+  # imports and aliases (x25 on): test/diff_compiler_shadow_semantics_test.mdk pins
+  # what native prints for each, and wasm must print the same.
+  for f in "$ROOT"/test/shadow_fixtures/x2[5-9]_*/main.mdk "$ROOT"/test/shadow_fixtures/x[3-9][0-9]_*/main.mdk; do
+    [ -f "$f" ] || continue
+    printf '%s\t%s\t%s\n' "shadow_$(basename "$(dirname "$f")")" "$f" "$(dirname "$f")"
+  done
   # An entry file whose name is not a WAT identifier: its module id is part of
   # every type word it declares (`café(1).Mod5`, #1397), and the emitted type
   # and impl names must still be legal.  Generated here, not committed, so the

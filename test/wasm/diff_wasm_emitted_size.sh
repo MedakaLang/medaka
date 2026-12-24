@@ -218,7 +218,11 @@ MODULES_BYTES_CEIL=660000   # measured 644108 B; relative trap paths, the same i
 # only it reached, and a trap text is written by words through `$mdk_write_err_word`:
 # with `dict_only_instance.mdk` added the corpus is 3791 funcs and 644108 B, and keeps
 # 835 of 29405 units.  The F1-floor ratio is 2497 (3791 * 1000 / 1518 = 2497.3).
-MODULES_FUNCS_CEIL=3791   # measured, exact
+# A program that calls an extern with a size, an offset or an index carries the function
+# that narrows an `Int` to i32 (`$mdk_int_i32`), or the three that check one
+# (`argCheckRuntimeLines`): 3791 -> 3803 funcs (+12) and 647651 B.  The F1-floor ratio
+# goes 2497 -> 2505 (3803 * 1000 / 1518 = 2505.3).
+MODULES_FUNCS_CEIL=3803   # measured, exact
 MODULES_RATIO_CEIL_X1000=30   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -234,8 +238,9 @@ MODULES_RATIO_CEIL_X1000=30   # ratio * 1000, integer-only arithmetic (no bc/awk
 # 8981 B together; the corpus without them is 3713 funcs and 523139 B.
 # `$mdk_write_err_word` is one function in each module that writes a trap text: 105 of
 # the plain fixtures and 12 of the typed ones.
-PLAIN_BYTES_CEIL=520000   # measured 509384 B
-PLAIN_FUNCS_CEIL=3903   # measured, exact
+# The same functions add 20 to the plain fixtures: 3903 -> 3923.
+PLAIN_BYTES_CEIL=520000   # measured 516263 B
+PLAIN_FUNCS_CEIL=3923   # measured, exact
 
 # The three sentinel_param_* fixtures (a user binder spelled like a generated
 # sentinel) measure 2763 + 2353 + 2739 = 7855 B and 19 + 18 + 19 = 56 funcs;
@@ -268,7 +273,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=2497  # 3791 * 1000 / 1518 = 2497.3, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=2505  # 3803 * 1000 / 1518 = 2505.3, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

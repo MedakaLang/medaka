@@ -4388,21 +4388,11 @@ pArrayFill v (VArray a) =
 pArrayFill _ _ = panic "arrayFill: not an Array"
 
 -- arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
--- Copies len elements from src[srcOff..] into dst[dstOff..] in place.
--- Mirrors OCaml Array.blit semantics (memmove; handles overlapping regions).
-blitGo : Array (Value e) -> Int -> Array (Value e) -> Int -> Int -> <e> Unit
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-blitGo src srcOff dst dstOff len
-  | len <= 0 = ()
-  | otherwise =
-    let v = arrayGetUnsafe srcOff src
-    arraySetUnsafe dstOff v dst
-    blitGo src (srcOff + 1) dst (dstOff + 1) (len - 1)
-
+-- Copies len elements from src[srcOff..] into dst[dstOff..] in place; the two
+-- regions may overlap in one array.
 pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
 pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
-  blitGo src srcOff dst dstOff len
+  arrayBlit src srcOff dst dstOff len
   VUnit
 pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 
@@ -4414,13 +4404,15 @@ pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 lowByte : Int -> Int
 lowByte n = bitAnd n 255
 
+-- [n] where it can be a block's length, else the panic the native allocator raises.
+blockLength : Int -> <e> Int
+blockLength n
+  | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
+  | otherwise = n
+
 -- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
 pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) =
-  if n < 0 then
-    panic "byteBlockMake: invalid buffer length"
-  else
-    VByteBlock (arrayMake n 0)
+pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
 pByteBlockMake _ = panic "byteBlockMake: bad operands"
 
 pByteBlockLength : Value e -> <e> Value e
@@ -4441,7 +4433,7 @@ pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
 -- fresh block, sharing nothing with the source (freeze's engine half).
 pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
 pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
-  VByteBlock (arrayMakeWith n (i => arrayGetUnsafe i b))
+  VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
 pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
 
 -- byteBlockBlit : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Unit — copies

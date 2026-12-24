@@ -453,8 +453,7 @@ FAIL $(basename "$lf")"
       echo "" >&2
       printf '%s\n' "$lexout" | grep -E '^(FAIL|no golden)' | sed 's/^/    /' >&2
       echo "" >&2
-      echo "  Recapture (per module — the bare form only reaches the fixed 13-module gate" >&2
-      echo "  corpus, which may not include the module(s) above):" >&2
+      echo "  Recapture:" >&2
       for lfn in $lexfail_names; do
         echo "      sh test/capture_goldens.sh --frozen lextok --only $lfn" >&2
       done

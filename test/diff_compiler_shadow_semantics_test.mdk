@@ -37,6 +37,8 @@
    Every row also grades the vm engine: `medaka run --engine vm` must print
    the exit code and stdout `run` printed, shown as the `vm=` column. A vm
    spawn that cannot run fails its row; no row is known-red.
+   The wasm engine is not graded here: test/wasm/diff_wasm_modules.sh runs
+   the rows from x25 on and holds wasm to the native output.
 
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
