@@ -139,6 +139,30 @@ test "build_cmd: multimodule and standalone-vs-method builds match their goldens
     ("standalone_vs_method", row work "standalone_vs_method" "svm/entry"),
   ])
 
+-- A C compiler reads an argument `@a` as the file `a` of more arguments. The
+-- file `a` here holds an option no compiler takes, so the build fails if the
+-- output path reaches the compiler in that form.
+test "build_cmd: an output path that begins with `@` reaches the C compiler as a path" = withScratchDir
+  (work =>
+    let laidOut = do
+      writeFile "\{work}/@a.mdk" "main = println \"at\"\n"
+      writeFile "\{work}/a" "--no-compiler-takes-this-option\n"
+    match laidOut
+      Err e => fail e
+      Ok _ => match boundedInTree 600 "sh" [
+        "-c",
+        "cd \"$1\" && \"$2\" build @a.mdk >/dev/null && ./@a",
+        "sh",
+        work,
+        medakaBin (),
+      ]
+        Err e => fail e
+        Ok (code, out, err) =>
+          if code /= 0 then
+            fail "exit \{intToString code}: \{err}"
+          else
+            expectAll [expectEqual "" err, expectEqual "at\n" out])
+
 test "build_cmd: a real build sweeps stale /tmp build dirs and keeps recent ones" = withScratchDir
   (work => sweep work (sweepOld "/tmp" work) (sweepNew "/tmp" work))
 

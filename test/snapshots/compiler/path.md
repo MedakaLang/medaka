@@ -1,5 +1,5 @@
 # META
-source_lines=156
+source_lines=176
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -42,6 +42,26 @@ chopExt path = match stringLastIndexOf "." path
 export
 joinPath : String -> String -> String
 joinPath a b = "\{a}/\{b}"
+
+{- | [path] as an argument another program reads as a path: `./` goes before
+   one whose first character would make it an option (`-`) or, to a compiler
+   driver, a file of more arguments (`@`).
+
+   > asArgument "@out"
+   "./@out"
+
+   > asArgument "-o"
+   "./-o"
+
+   > asArgument "out/@x"
+   "out/@x" -}
+export
+asArgument : String -> String
+asArgument path =
+  if stringStartsWith "@" path || stringStartsWith "-" path then
+    "./\{path}"
+  else
+    path
 
 -- The real path of `path`, or `path` itself when it has none.
 export
@@ -171,6 +191,8 @@ keepSegment s = [s]
 (DFunDef false "chopExt" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "path")) (arm (PCon "Some" (PVar "d")) () (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "s")) () (EIf (EBinOp ">" (EVar "s") (EVar "d")) (EVar "path") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path"))))) (arm (PCon "None") () (EVar "path"))))
 (DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))))
+(DTypeSig true "asArgument" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "asArgument" ((PVar "path")) (EIf (EBinOp "||" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "path")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "-"))) (EVar "path"))) (EBinOp "++" (EBinOp "++" (ELit (LString "./")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EVar "path")))
 (DTypeSig true "canonicalOrSelf" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
 (DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
 (DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
@@ -217,6 +239,8 @@ keepSegment s = [s]
 (DFunDef false "chopExt" ((PVar "path")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "path")) (arm (PCon "Some" (PVar "d")) () (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "path")) (arm (PCon "Some" (PVar "s")) () (EIf (EBinOp ">" (EVar "s") (EVar "d")) (EVar "path") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "path"))))) (arm (PCon "None") () (EVar "path"))))
 (DTypeSig true "joinPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "joinPath" ((PVar "a") (PVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))))
+(DTypeSig true "asArgument" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "asArgument" ((PVar "path")) (EIf (EBinOp "||" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "path")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "-"))) (EVar "path"))) (EBinOp "++" (EBinOp "++" (ELit (LString "./")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EVar "path")))
 (DTypeSig true "canonicalOrSelf" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyCon "String"))))
 (DFunDef false "canonicalOrSelf" ((PVar "path")) (EApp (EApp (EVar "resultOr") (EVar "path")) (EApp (EVar "canonicalizePath") (EVar "path"))))
 (DTypeSig true "hostText" (TyFun (TyCon "String") (TyCon "String")))
