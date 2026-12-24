@@ -373,7 +373,8 @@ test "reached externs: a reference reaches the declaration it resolves to" =
       False
       (UseGroup ["lib"] [UseMember "aliased" False testLoc (Some "plus")])
       testLoc,
-    DUse False (UseAlias ["lib"] "L") testLoc,
+    -- A member import of `lib` at the alias's own place is the checker's, not the source's.
+    DUse False (UseAlias ["lib"] "L") (Loc "" 2 0 2 0),
     DUse
       False
       (UseGroup ["other"] [UseMember "useStat" False testLoc None])

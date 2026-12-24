@@ -412,8 +412,8 @@ test "a method name two interfaces declare keeps the interface its import binds 
     ["T-NO-IMPL"]
     ["use: mark: Left Bool <- no impl"]
 
--- `right` with its interface private: no name `m` can write is ambiguous, and an import of
--- the whole module still admits the declaration for `mark`, so the receiver decides.
+-- `right` with its interface private: an import of the whole module carries no `mark`
+-- from it, so `mark` is `Left`'s at every receiver.
 privateNameProviders : List (String, String)
 privateNameProviders = [
   (
@@ -440,7 +440,7 @@ privateNameProviders = [
   ),
 ]
 
-test "a method name two admitted interfaces declare is recorded under the one with an impl at the receiver" = expectDispatchesAfter
+test "a private interface's method takes no part in an importer's dispatch" = expectDispatchesAfter
   privateNameProviders
   """
     import left.*
@@ -450,13 +450,13 @@ test "a method name two admitted interfaces declare is recorded under the one wi
     useRight : Bool -> Unit
     useRight b = mark b
     """
-  []
+  ["T-NO-IMPL"]
   [
     "useLeft: mark: Left Int <- impl Left Int",
-    "useRight: mark: Right Bool <- impl Right Bool",
+    "useRight: mark: Left Bool <- no impl",
   ]
 
-test "a method name whose interface nothing decides is recorded with no goal" =
+test "a private interface with an impl at the receiver makes the name no more ambiguous" =
   expectDispatchesAfter
     privateNameProviders
     """
@@ -465,8 +465,8 @@ test "a method name whose interface nothing decides is recorded with no goal" =
     use : String -> Unit
     use s = mark s
     """
-    ["T-AMBIGUOUS-METHOD"]
-    ["use: mark: ? <- undecided interface"]
+    []
+    ["use: mark: Left String <- impl Left String"]
 
 pairDecls : String
 pairDecls =
