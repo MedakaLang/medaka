@@ -254,6 +254,12 @@ What to know when something looks off:
 - The first build after a two-stage build lowers every unit, since a unit's key holds the
   compiler that lowered it. The build lowers in two processes, which peak near 6 GB
   together; `MEDAKA_UNIT_JOBS=4` is 16 s faster there and peaks near 10 GB.
+- After an edit to bodies alone the builder does not run its front end over the program: it
+  lowers the edited modules against the record of its last emission
+  (`docs/design/SEPARATE-COMPILATION-DESIGN.md` §7) and prints a `units:` line, 3 to 4 s
+  where the whole emission takes 12 to 14. `MEDAKA_UNIT_PART=0 make medaka` is the build
+  without that; a binary that differs between the two is a defect in the record path
+  (`archive/perf/2026-12-24-emit-from-record.yAQYjq/REPORT.md` has the comparison script).
 - The unit store is one directory for the box (`$MEDAKA_SCRATCH/medaka-unit-store`), swept
   of what no build read for two days. Deleting it costs the next build its time only.
 - A build that names another entry (`MEDAKA_LINK_ENTRY`, the oracles) is one module as

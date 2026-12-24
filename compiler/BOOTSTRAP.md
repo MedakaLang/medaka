@@ -828,7 +828,11 @@ and compiles the edited module's unit and the units that read what the edit chan
 CI keeps no store between runs and links what a release ships, so it builds the whole
 program, as `MEDAKA_BUILD_UNITS=0` does anywhere. The two binaries run the same passes,
 and the unit-built one prints the compiler's own IR byte for byte as the whole-program
-emitter does. Design and switches: `docs/design/SEPARATE-COMPILATION-DESIGN.md`.
+emitter does. An emission also leaves a record of the program in the unit store, and
+the next one, when the bodies of a few modules are all that changed, lowers those modules
+from a front end run over what they import and takes everything else from the record
+(`MEDAKA_UNIT_PART=0` turns that off). Design and switches:
+`docs/design/SEPARATE-COMPILATION-DESIGN.md`.
 
 ## Prelude interface (`stdlib/core.mdki`) is written by every build
 

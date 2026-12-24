@@ -5,7 +5,8 @@ decision-triage, see §6). Direction chosen by Val on 2026-12-23 (option C of th
 build-speed discussion: GHC-style separate native compilation, with function bodies in
 interfaces). CI and a release link the whole program; `MEDAKA_BUILD_UNITS=0` and
 `MEDAKA_STORE_CUTOFF=0` give that build anywhere. Measurements are in `archive/perf/`
-under `separate-compilation`, `unit-built-compiler-speed` and `units-by-default`.
+under `separate-compilation`, `unit-built-compiler-speed`, `units-by-default` and
+`emit-from-record`.
 
 ## 1. The problem
 
@@ -116,8 +117,10 @@ differs and the importer is checked again.
 - Adding or removing a local function renames the later ones of its own top-level
   declaration only: a lifted local is numbered within its declaration
   (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
-- The entry unit is lowered on every build, and the front end still parses, resolves
-  and loads every module: a build with nothing to do costs about 11 s of CPU.
+- An emission that cannot use the program record (§7) lowers the entry unit and runs the
+  front end over every module: about 11 s with nothing else to do.
+- A new top-level name, private or not, changes what its module hands on, so its
+  importers are lowered again and the emission is of the whole program.
 - The first stage of a two-stage build does not use units.
 
 ## 5. Switches
@@ -129,6 +132,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_JOBS=<n>` | How many processes lower units. `make medaka` defaults to 2: four are 16 s faster when every unit is lowered and peak at 10 GB together. |
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
+| `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
 
 ## 6. The default
 
@@ -154,3 +158,67 @@ under decision-triage and can be undone by one default in `test/build_native_med
   unit-built CLI printed the compiler's own IR byte for byte as the whole-program emitter
   does when this was adopted; the check that repeats the comparison nightly is filed apart
   from the change of default.
+
+## 7. The program record
+
+A unit's key says when a unit need not be lowered again. It does not spare the front
+end: to compute the keys the emitter parsed, resolved and checked every module, about
+10 s of an 11 s run in which one unit changed. The record removes that for the commonest
+edit, a change to bodies in a module or two.
+
+A finished emission leaves a record in the unit store (`tools.emit_units`, "the program
+record"): for every unit its source digest, its key, its interface digest, a digest of
+its imports, a digest of the ids the program gives its types and file, and a digest of
+its surface, which is `observedDecls` over the module as parsed; beside them the names
+the program's ids were planned over, and the entry's IR. A record is filed under the
+compiler, the configuration, the entry's path, and the program's modules and files in
+order.
+
+The compiler build's emitter, once it has loaded the program, looks for the record of
+the same modules (`partPlanOf`):
+
+- **No module changed.** The manifest is written from the recorded keys and the
+  recorded entry is printed. No front end runs.
+- **A few changed (at most six), and each has the surface it had.** The emitter makes a
+  process of its own for the attempt (`attemptPart`). That process loads an entry that
+  imports the changed modules and nothing else, runs the ordinary front end over it,
+  which is over their import closures, and lowers each changed unit against the
+  recorded identity and the recorded interface digests of what it sees (`emitPart`). If
+  each changed unit imports what it did, declares the types it did and has the
+  interface digest it had, no other unit's key has moved and the entry reads nothing
+  that changed: the process writes the manifest with the new keys and the new record,
+  and the emitter prints the recorded entry.
+- **Anything else** (a changed surface, a changed interface, an error, more than six
+  modules, a new or missing module, a changed entry or prelude): the emitter goes on
+  as it did before the record existed. The attempt wrote nothing but units, each under
+  the key of what it was lowered from, and its output went nowhere, so the whole
+  emission reports whatever there is to report and finds those units in the store.
+
+Why the result is the whole emission's result:
+
+1. The key of a unit holds everything the unit's IR and what it hands on are a function
+   of (§2.1). That was the store's assumption already; one gap in it closed here: a
+   unit's IR declared the foreign functions of every module of the program, and now
+   declares those of the modules it sees (`seenFacts`).
+2. A module is checked and elaborated from itself and what it imports, so the front end
+   gives it the same tree over its import closure as over the program. The key already
+   held nothing of a module outside the closure; the part makes the front end's input
+   match the key's.
+3. The order a unit sees its imports in is a function of its closure (§2.2), and the ids
+   of its types and file are the recorded ones while it declares the types it did.
+4. Every other unit's key, and the entry's IR, are functions of their own source and of
+   interface digests. With the changed units' digests as recorded, none has moved.
+
+What holds it to that: `test/build_cmd_test.mdk` ("unit emit: an emission from the
+record leaves what an emission of the whole leaves") emits a small program after each of
+eight edits twice, over a store with the record and over one whose emitter emits the
+whole, and compares the manifests, every unit file, the entry's IR, the exit status and
+the diagnostics; it also pins which edits take which path. The same comparison over the
+compiler's own source, twelve edits, is in
+`archive/perf/2026-12-24-emit-from-record.yAQYjq/REPORT.md`, with the times: the emitter
+took 2.6 s against 10.3 s after an edit to a body, and `make medaka` 13 to 18 s against
+23 to 29 s.
+
+Only an emitter with no front-end gate before it asks for a record (the compiler's
+build); `medaka build` with units does not.
+

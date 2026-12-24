@@ -32,7 +32,11 @@ imports handed on something new, and its store serves a module whenever what it
 observes of its imports is unchanged, whatever their sources
 ([design](../design/SEPARATE-COMPILATION-DESIGN.md)). `MEDAKA_BUILD_UNITS=0`
 gives the whole-program build that CI links and a release ships, and
-`MEDAKA_STORE_CUTOFF=0` the store keyed by sources. A tree with no builder takes
+`MEDAKA_STORE_CUTOFF=0` the store keyed by sources. After an edit to function
+bodies alone the builder lowers the edited modules from a check of what they
+import, against the record its last emission left in the unit store, and says
+so in a `units:` line; `MEDAKA_UNIT_PART=0` makes it check the whole program
+again. A tree with no builder takes
 one from the build cache when a build of `main`'s sources stored it. A cold tree
 otherwise bootstraps the emitter from `compiler/seed/emitter.ll.gz` first, or
 from a stored builder when the cache holds any. The checked-in seed carries no
