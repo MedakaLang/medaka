@@ -35,6 +35,7 @@ where the system is known not to express something yet.
 | `String @p` | a string known to lie within `p` | [IV](effects-4-authority.md) |
 | `String @(a \| b)` | a string within either authority | [IV](effects-4-authority.md) |
 | `v : String @"cfg/*"` | a value within a written bound; a use carries the bound | [IV](effects-4-authority.md) |
+| `v : String @FileRead "cfg/*"` | the same, the literal read as a path (`@Exec "git"`: as a program name) | [IV](effects-4-authority.md) |
 | `(a <= d) => …` | a relation `check` prints on an unsigned binding | [IV](effects-4-authority.md) |
 | `data H (p : Authority Store) = H (String @p)` | a type indexed by an authority | [V](effects-5-data.md) |
 | `data DataDir (d : Authority Store*) = DataDir (String @d)` | an index that ranges over patterns; a bare `d` in a signature takes that range | [V](effects-5-data.md) |
