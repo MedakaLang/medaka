@@ -2,7 +2,8 @@
 
 **Status:** direction chosen by Val on 2026-12-23: name the limits and remark
 on them at policy time now, then a Linux prototype of Rule 2, then Rule 1.
-Rule 2 is in `medaka run --policy` on Linux, on by default (§6, decision 2);
+Rule 2 is in `medaka run --policy` on Linux, on by default (§6, decision 2),
+and in every binary `medaka build` makes, held to its own manifest (§12);
 Rule 1 holds on Linux for the primitives that open a file, act on an entry
 or ask what a file is; the program a run starts is not held (§11). Epic #5690 (EPIC: checkable
 agents), after milestone C1.
@@ -187,7 +188,9 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
    may read by default (the baseline of §8; **decided 2026-12-23: `/proc`
    stays readable**, never writable); a temporary
    directory of the run's own (**decided 2026-12-23: every held run gets
-   one**, §9); whether a built binary confines itself.
+   one**, §9); whether a built binary confines itself (**decided
+  2026-12-23: every built binary does, by default**, §12, with the macOS gaps
+  to be closed later).
 3. Independently: warn or refuse for the policy-time remarks.
 
 ## 7. Not proposed
@@ -456,3 +459,159 @@ and holding the descriptor is what makes the grant mean anything.
 
 Left for Rule 1: macOS, which has no open without the right to read and no
 `/proc`; its holds would be `O_SEARCH` directories and `F_GETPATH`.
+
+## 12. A built binary holds itself
+
+Decided by Val on 2026-12-23: every binary `medaka build` makes confines
+itself with the kernel by default, held to its own manifest; macOS is left
+for later and is meant to be done.
+
+**How.** The emitter child of `medaka build` already has the checked manifest
+of `main` (the one `medaka manifest` prints). When the build asks
+(`MEDAKA_EMIT_CONFINE=1`, which the `build` verb sets unless `--no-confine`),
+`compiler/driver/confine_profile.mdk` writes it as the profile text of §9 and
+the emitter defines `@mdk_program_profile`, the text, beside
+`@mdk_program_main`, and with it `@mdk_program_confine_hook`, the address of
+the runtime's `mdk_program_confine`. The runtime names both weakly and calls
+through the hook, so a binary from any other verb, from the seed or from an
+older compiler carries no profile and links none of the code that installs
+one. `main()` in
+`runtime/medaka_rt.c` hands the profile to the kernel before it makes the
+launch thread or the program's thread, so every thread but the collector's is
+in the Landlock domain. That is a stronger place than `run --policy` has: a
+run takes its profile on the program's thread, after the driver has loaded
+the program.
+
+The profile is part of the entry unit's text. A unit build reuses that text
+only while the entry's source and every other module's surface are unchanged,
+which is what the manifest of `main` depends on, and the request is part of
+the unit store's key.
+
+**What was decided inside it, by the implementer.** Each can be overturned.
+
+- *A kernel that cannot hold the program runs it anyway.* Not Linux, no
+  Landlock, or Landlock older than Linux 6.2 (Debian 12, Ubuntu 22.04's
+  first kernel): the binary runs with the runtime's checks alone and prints
+  nothing. `MEDAKA_CONFINE=require` makes it refuse to run there. A run under
+  a policy refuses, because its user asked for a policy to hold; a built
+  binary's user asked for nothing, and the decision already lets it run
+  unheld on macOS. Any other failure to install the profile refuses the run.
+- *`FFI` does not turn it off.* The kernel holds foreign code to the file and
+  network labels of `main`'s row. A program whose C library opens files has
+  to name them in that row.
+- *What the decision itself refuses.* A program that worked before and now
+  does not: one whose started program reads or writes a file `main`'s row
+  does not name (`runCommand "cat" ["data.txt"]` under `Exec "cat"` alone),
+  one that starts `sudo` or a debugger, one whose started program opens a
+  socket without `Net` in the row, and one whose C library opens files the
+  row does not name. Each is the hold doing what it is for; the fix is the
+  row, and `MEDAKA_CONFINE=off` or `build --no-confine` are the way round.
+- *A manifest that is whole in every label the kernel holds installs
+  nothing* (`FileRead`, `FileWrite`, `Exec`, `Net`, `FileLink`). The compiler
+  itself is such a program.
+- *The temporary directory* is made only for a program that can start
+  another or call foreign code, and whose `FileWrite` is not whole. A program
+  with neither writes no temporary file its own bounds do not judge, and a
+  directory costs a second process for the life of the run.
+- *Off switches:* `medaka build --no-confine`, and `MEDAKA_CONFINE=off` in
+  the environment of one run. The second is read before the program's first
+  step, so the program cannot set it for itself, and a program it starts
+  inherits the kernel's hold whatever that program's own environment says.
+- *`medaka test` binaries carry no profile.* A policy for tests is a
+  separate decision.
+- *An exact `FileRead` or `Exec` element that a `FileWrite` element also
+  admits* is held by its directory, the nearest one that is there. The
+  kernel's rule names the file present at start and not a name, so without
+  this a program that makes a file and reads it back, writes it again, or
+  renames another onto it is refused by the kernel after its own check
+  passed. The cost is that a started program reads that directory. A
+  `FileWrite` that is whole does not count: under it every exact element
+  would open its directory, an absent `~/.toolrc` all of the home directory.
+  Such a program is refused the read of a file it replaced, and reads by a
+  pattern instead. This also changes `run --policy`, which before held only
+  an element spelled the same in both labels by its directory. A directory the
+  run may itself remove and make again is passed over for the one above it.
+  `run --policy` remarks on an exact write element beside `Exec`; it does
+  not yet remark on a write pattern beside an exact read element, which now
+  opens a directory to started programs as well.
+- *The seventeenth profile.* The kernel stacks sixteen. A built program
+  started inside sixteen runs inside them with no profile of its own
+  (`MEDAKA_CONFINE=require` refuses); a run under a policy refuses. The
+  profile is now taken before the system call filter, so that a refusal
+  leaves nothing of it in place.
+- *A processor the system call filter is not written for* (anything but
+  x86-64 and 64-bit Arm) is a system that cannot hold the program.
+
+**What the suites found** once every built fixture held itself. Two of the
+three were already wrong under `run --policy` and had no test.
+
+- `fsync` opens what it flushes for reading, and a profile with `FileWrite`
+  alone refused the open, so a write-only program could not flush a file or
+  the directory it renamed a file into. A file is now flushed through a
+  descriptor to write it when reading is refused, and a write rule carries
+  the right to list its directories, which is what opening one takes. A
+  started program can therefore list a directory it may write.
+- A grant of `/dev/stdin` to a program started with a pipe there led the
+  profile to a pipe, which the kernel takes no rule for, and the run did not
+  start. Such a path now gets no rule; the kernel judges no open of a pipe.
+- A fixture whose `main` starts `ln -s` without `FileLink` or `FileWrite` in
+  its row: the kernel refused the link. That is the rule working, and the
+  fixture's row now says what its child does.
+
+- A program whose `FileWrite` is whole lists `/` to make its write rule,
+  leaving out `/proc` and `/sys`. Started by a program that is itself held,
+  it may not list `/`, and it did not start. Its rule is then `/` whole, and
+  the hold around it decides what it writes. A held Medaka program never
+  admits a write to `/proc` or `/sys`, so the two stay out there too.
+
+A built program that cannot be given a temporary directory runs without one,
+where a run under a policy does not start: a container with a read-only root
+would otherwise refuse every program with `Exec` in its row.
+
+**Measured** (this box, Linux 6.12): a program that prints one line starts in
+the same time with and without the profile, within noise (about 3 ms either
+way); one that gets a temporary directory pays about 1 ms for the process
+that removes it. A binary that holds itself is larger by the runtime's
+profile code: about 5 KB on this box, and about 16 KB in CI, where a
+30 KB `fib` became 47 KB. `test/diff_compiler_emitted_code_floor.sh`
+measures what the backend emits and builds its programs `--no-confine`.
+
+**What CI found.** Two tests use a built binary in a way the profile
+refuses, and now say so: a preloaded tracer that writes a log from inside
+the program (`test/process_runtime_fixtures/submission_linkage.py`, run with
+`MEDAKA_CONFINE=off`), and a program's kept IR linked into another binary as
+a library (`compiler/backend/bc_vm_test.mdk`, built `--no-confine`). The
+profile's text first took a generated name, which renumbered a program's
+other generated names; it has a fixed one.
+
+**Limits.** A linked C library's load-time code (ELF constructors) runs
+before `main()`, so before the profile. The kernel holds foreign code from
+the program's first call on. The ABI number did not move, because moving it
+takes a new seed. A program that holds itself names `mdk_program_confine`,
+which a runtime object made before this change (one named by
+`MEDAKA_RT_OBJ`) does not define; that every link mode reports the missing
+name, and none drops the reference first, is not tested.
+
+**What an independent review found** (2026-12-23, before merging). No
+escape and no build that loses its profile. It found correct programs the
+kernel refused: a file read in a directory the program makes, a file
+removed and written again, a file renamed onto, each by an exact element;
+the seventeenth nested program; an element holding a NUL, which ended the
+profile text early. All are fixed above and tested in
+`test/exec_bound_test.mdk`. It also found that an absent exact element under
+`FileWrite` whole opened its whole directory to started programs, which is
+why whole no longer counts. A second pass over the fix found no escape and
+no half-held state, and three more refusals: a directory removed and made
+again (fixed: the rule is on a directory the run cannot replace), a rename
+into a directory with more rights (`EXDEV`, the kernel's own rule, now
+documented), and a program found by name on `PATH` and then replaced
+(documented).
+
+The exact rule the kernel cannot express is "this one name". A process
+outside the profile that opens files for the run and hands back descriptors
+would express it, and so would a narrower profile taken at each program
+start. Neither is built.
+
+**Left.** macOS (Seatbelt for the profile; no `Net` by host name, no
+system-call filter); a profile for `medaka test`; a note at build time when a
+row grants `Exec` without `Net`, since a started `curl` then has no network.

@@ -1,0 +1,22 @@
+import fs.{errCode}
+
+-- A file the run makes after it starts, under a write pattern, then reads and
+-- starts by exact elements: the kernel's rule for an exact element is the
+-- file that is there when the run starts, and this one is not.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+put : String -> <FileWrite "d/*"> Result String Unit
+put name = writeFileMode ("d/" ++ name) 493 "#!/bin/sh\necho ran\n"
+
+started : Unit -> <Exec "./d/tool"> String
+started () = match runCommand "./d/tool" []
+  Ok (0, out, _) => out
+  Ok _ => "refused\n"
+  Err e => "\{e}\n"
+
+main =
+  println "write under a pattern: \{shown (put "tool")}"
+  println "read it by an exact element: \{shown (readFile "d/tool")}"
+  putStr "start it by an exact element: \{started ()}"

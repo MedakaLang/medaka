@@ -1,0 +1,7 @@
+-- Reads by an exact element a file that is not there, and writes anywhere.
+-- A FileWrite that is whole names no place, so what this program starts is
+-- given nothing for the element, and not the directory the file would be in.
+main : <Exec "cat", FileRead "sub/later", FileWrite, Stdout> Unit
+main = match runCommand "cat" ["sub/other"]
+  Ok (0, out, _) => putStr "read beside it: \{out}"
+  _ => println "read beside it: refused"

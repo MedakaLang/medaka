@@ -36,6 +36,7 @@ import backend.llvm_emit.{
   makeEmitInput,
   preludeImplSymbols,
   withNoInlineFns,
+  withProgramProfile,
   withSelfChecks,
 }
 import ir.dce.{dceFilter}
@@ -69,6 +70,7 @@ import tools.emit_units.{
 }
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts}
+import driver.confine_profile.{confineEmitEnv, programProfile}
 
 -- The emitter is the process `medaka build` typechecks in, so it counts its own
 -- stages; its stderr reaches the user through the parent's
@@ -192,12 +194,14 @@ emitTail : List (String, String, List Decl) ->
   List (String, List Decl) ->
   <IO, FFI "c"> Unit
 emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
+  let profile = profileAsked requirement outputs
   match getEnv "MEDAKA_EMIT_UNITS"
     Some "1" =>
       emitUnits
         (optionOr "." (getEnv "MEDAKA_UNIT_DIR"))
         (unitStoreOfEnv (emitPreludeSources ()) mods)
         requirement
+        profile
         (passConfigOfEnv ())
         (runtimeDomain (externDecls runtimeDecls))
         facts
@@ -205,17 +209,31 @@ emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
         (siteFilesOf mods)
         (map ((mid, _, decls) => (mid, decls)) mods)
         (("core", coreD) :: stampSiteFiles mods modules1)
-    _ => emitWhole mods requirement outputs facts runtimeDecls coreD modules1
+    _ => emitWhole mods requirement profile facts runtimeDecls coreD modules1
+
+-- The profile the program is baked with: its own, when `medaka build` asked
+-- for a binary that holds itself, and none for every other emission.  A build
+-- that asked and has no checked manifest of `main` to hold the program to is
+-- refused, since it would make a binary that holds itself to nothing.
+profileAsked : ManifestRequirement -> DriveOutputs -> <IO> Option String
+profileAsked requirement outputs = match getEnv confineEmitEnv
+  Some "1" if emitHalfOfEnv () /= 1 => match programProfile requirement outputs
+    Some profile => Some profile
+    None =>
+      failWith
+        "internal error: \{confineEmitEnv} is set and the program has no checked manifest of `main`"
+      None
+  _ => None
 
 emitWhole : List (String, String, List Decl) ->
   ManifestRequirement ->
-  DriveOutputs ->
+  Option String ->
   ProgramFacts ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   <IO> Unit
-emitWhole mods requirement _outputs facts runtimeDecls coreD modules1 =
+emitWhole mods requirement profile facts runtimeDecls coreD modules1 =
   let half = emitHalfOfEnv ()
   let modules2 = stampSiteFiles mods modules1
   let allDecls0 = coreD ++ flatMap snd modules2
@@ -252,7 +270,9 @@ emitWhole mods requirement _outputs facts runtimeDecls coreD modules1 =
   let input =
     withSelfChecks
       (emitAuditOfEnv ())
-      (withNoInlineFns (noInlineFnNames allDecls) base)
+      (withNoInlineFns
+        (noInlineFnNames allDecls)
+        (withProgramProfile profile base))
   let statsOn = statsEnabled ()
   let cp = lowerForEmit config facts preludeImpls allDecls
   let domain = runtimeDomain (externDecls runtimeDecls)

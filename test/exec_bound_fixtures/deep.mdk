@@ -1,0 +1,18 @@
+import env.{args}
+import int.{parse}
+
+-- Starts itself twenty deep, each copy inside the profile of the one before
+-- it.  The kernel stacks sixteen profiles: a copy below that runs inside the
+-- sixteen and adds none.
+left : Unit -> Int
+left () = match args ()
+  [n] => optionOr 0 (parse n)
+  _ => 20
+
+main =
+  if left () == 0 then
+    println "bottom"
+  else match runCommand "./program" [intToString (left () - 1)]
+    Ok (0, out, _) => putStr out
+    Ok (_, _, err) => putStr "refused at \{intToString (left ())}: \{err}"
+    Err e => println "\{e}"

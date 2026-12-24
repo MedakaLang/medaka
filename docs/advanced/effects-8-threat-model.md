@@ -22,10 +22,11 @@ There are four statements, and they are not equally strong.
    [Known holes](#known-holes).
 3. **Which programs start.** An `Exec` parameter is checked by the compiler, and
    again by the runtime against the real file that would run, with `PATH`
-   searched and links resolved. What a started program does is limited in
-   one case: under `medaka run --policy` on Linux, where the kernel holds it to
-   the policy (see [What the kernel holds](#what-the-kernel-holds)). Anywhere
-   else it is not limited at all.
+   searched and links resolved. What a started program does is limited on
+   Linux, where the kernel holds it: to the policy under `medaka run --policy`,
+   and to the row of `main` in a built binary (see
+   [What the kernel holds](#what-the-kernel-holds)). Anywhere else it is not
+   limited at all.
 4. **Which hosts a program names.** A `Net` parameter is checked by the
    compiler, and again by the runtime before a name is looked up or a socket is
    opened. It bounds the name. Which address the name leads to is the system's
@@ -83,7 +84,9 @@ A built binary takes no policy. Check its source before you build it:
 [`medaka check-policy`](effects-3-labels.md#checking-a-policy) compares a
 program's row with the effects you allow, and `medaka build --target` compares
 it with what a target profile grants. That comparison reads the row's text and
-nothing on disk: see "A link you made inside a granted directory" below.
+nothing on disk: see "A link you made inside a granted directory" below. On
+Linux the binary gives the kernel the row of its own `main` when it starts, so
+what it starts is held to the row you checked.
 
 ## What is checked while the program runs
 
@@ -168,6 +171,42 @@ starts from then on (Landlock, with a system-call filter). A kernel without
 Landlock, or with one older than Linux 6.2, refuses the run. `--no-confine`
 turns the kernel's part off.
 
+A binary made by `medaka build` does the same with no policy. The build puts
+into the binary what `main` is checked to perform, which is what
+`medaka manifest` prints, and the binary gives that to the kernel when it
+starts, before `main` runs. So the kernel holds a built program, the programs
+it starts and the foreign code it calls to the row of its `main`. The rest of
+this section reads the same for that row and a built program as for a policy
+and a run, with these differences:
+
+- A program whose `main` performs `FileRead`, `FileWrite`, `Exec` and
+  `FileLink` whole and names `Net` at all, as a row that writes `IO` does,
+  gives the kernel nothing. There is nothing the kernel could hold it to.
+- A program a built binary starts is held to the row of that binary's `main`,
+  and so to the files the row names. A `main` that runs `cat data.txt` and
+  whose row has `Exec "cat"` and no `FileRead` gets `Permission denied` from
+  `cat`: the row has to name `data.txt`, though the program itself never
+  reads it. A row may name more than the body performs.
+- On a kernel without Landlock, or with one older than Linux 6.2, or on a
+  processor other than x86-64 and 64-bit Arm, the binary runs with the
+  runtime's checks alone and says nothing. Start it with
+  `MEDAKA_CONFINE=require` in its environment and it refuses to run there.
+- The kernel stacks sixteen profiles. A held program that starts a held
+  program that starts another, seventeen deep, runs the seventeenth inside
+  the sixteen around it and with no profile of its own. A run under a policy
+  refuses to start there.
+- `MEDAKA_CONFINE=off` runs the binary once without the kernel's part, and
+  `medaka build --no-confine` makes a binary that never asks for it. Whoever
+  starts the program chooses. The program cannot, because the profile is in
+  place before its first step.
+- A C function the program calls is held with it. Foreign code that opens a
+  file `main`'s row does not name is refused by the kernel, so write the files
+  it needs into that row, which may name more than the body performs.
+- The binary gets the temporary directory described below only when it can
+  start a program or call foreign code and its `FileWrite` is not whole. Where
+  the directory cannot be made, as in a container whose `TMPDIR` cannot be
+  written, the binary runs without one.
+
 A program the run starts, and whatever that program starts:
 
 - reads, writes and executes only files the profile below admits;
@@ -198,12 +237,39 @@ to the elements, by the runtime.
   a started program rewrite that source; `run --policy` warns about an exact
   write element beside `Exec`. Give what the run writes a directory of its own.
 - An exact `FileRead` or `Exec` element is the file that is there when the
-  run starts. A file made later under that name is refused to started
-  programs, and to the run. The exception is a `FileRead` element that is also
-  a `FileWrite` element: it is the directory, so the run can read what it
-  wrote.
+  run starts. A file made later under that name, or put in that file's place,
+  is refused to started programs, and to the run.
+- The exception is a `FileRead` element, or an `Exec` element that is a
+  path, that a `FileWrite` element also admits, by the same name or by a
+  pattern. The run may make that file or put another in its place, so the
+  element is the directory that holds the file, and everything under it: a
+  started program reads any file there, and for `Exec` reads and starts any
+  file there. Where the run may also make or remove that directory, the
+  element is the nearest directory above it that the run cannot replace. The directory
+  `/` is never taken this way, and a `FileWrite` pattern on `/` counts as
+  `FileWrite` whole does below.
+- An `Exec` element that is a name is the program `PATH` finds when the run
+  starts. A run that writes a new file over that program is refused the
+  start of it.
+- A file is renamed from one directory into another only when the second
+  grants no more than the first. A run that writes `tmp/x` and renames it to
+  `dst/x`, with `FileRead` on `dst` and not on `tmp`, gets `EXDEV` from the
+  kernel, the error for a rename across file systems. Write the file in the
+  directory it ends in, or grant both directories the same labels.
+- A directory a `FileWrite` pattern names, as `build` in `"build/*"`, is held
+  as the directory that is there. A run that removes it and makes it again
+  is refused by the kernel, at the removal or at what it then writes there.
+  Empty the directory and keep it, or grant the directory above it.
+- A `FileWrite` granted whole is no such element. A program that writes
+  anywhere and reads `out/report.txt` by an exact element is refused that
+  read by the kernel once it has made or replaced the file. Read it by a
+  pattern, `FileRead "out/*"`, which is the directory.
 - An exact `FileRead` element that names a directory lets a started program
   list it, and no more.
+- A `FileWrite` grant lets a started program list the directories it covers,
+  though not read the files in them. Flushing a directory to disk opens it,
+  which the kernel counts as reading it, and a program that writes a file and
+  renames it into place flushes the directory afterwards.
 - `Exec` granted whole lets a started program read any file: the kernel has no
   right to execute a file apart from the right to read it. List the programs
   to keep their reads inside `FileRead`.
@@ -237,15 +303,24 @@ to the elements, by the runtime.
 It is narrower than the policy in these:
 
 - No `FileWrite` grant, whole or by element, lets a write into `/proc` or
-  `/sys`.
+  `/sys`. The one exception is a program whose write rule is all of `/` and
+  that cannot list `/`, as one started inside another profile cannot: it
+  cannot name the directories of `/` to leave those two out, so its rule is
+  `/` and what it may write there is what the profile around it admits.
 - An exact `FileWrite` element that names a directory already there gives the
   kernel no rule, so removing or renaming that directory is refused.
 
 What the kernel does not hold:
 
-- **Anything but `medaka run --policy` on Linux.** A built binary, `medaka
-  test`, and every run on macOS or another system have the runtime's checks
-  alone.
+- **Anything but `medaka run --policy` and a built binary, on Linux.**
+  `medaka run` without a policy, `medaka test`, a binary built with
+  `--no-confine` or started with `MEDAKA_CONFINE=off`, a built binary on a
+  kernel older than Linux 6.2, and everything on macOS or another system have
+  the runtime's checks alone.
+- **What a library does while a built binary loads.** A C library linked into
+  a binary can run code of its own when the binary is loaded, before `main`
+  and before the profile is in place. The kernel holds the foreign code the
+  program calls, and not that.
 - **A run as root.** Root can load code into the kernel and change what any
   process may do. The profile assumes an ordinary user.
 - **What a file is, as against what it holds.** A started program can change
@@ -271,7 +346,8 @@ outside Landlock, because Landlock holds a thread and what that thread makes.
 They run none of the program's code. The system-call filter covers every
 thread, and it is what keeps a started program from writing this process's
 memory to steer one of them; `/proc`, the other way to that memory, is never
-writable under a profile.
+writable under a profile. A built binary takes its profile before it makes
+any thread of its own, so there only the collector's threads are outside.
 
 The process that removes the temporary directory is outside the profile as
 well: once held, the run cannot remove a directory it was given. It is started
@@ -320,7 +396,8 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 
 - **`FFI`.** A foreign call needs the `FFI` label, which `IO` does not stand for, so
   a policy has to grant it by name. Past that point nothing is known: C code can
-  do anything the process can. See
+  do anything the process can. In a built binary on Linux the process is held
+  by the kernel to the row of `main`, and the C code with it. See
   [Calling C](foreign-functions.md#the-label-and-what-it-does-not-promise).
 - **`Exec`.** The label says which program is started. It says nothing about
   what that program does. Outside [what the kernel holds](#what-the-kernel-holds),
@@ -506,8 +583,8 @@ These are open, and each is the thing to search the tracker for.
     path, which the system walks again. An `Exec` grant names a path, so
     whoever can change a name on that path can already put a program of
     their own there; a swap between the check and the start adds only a
-    file they could not have copied there. Under `run --policy` the kernel
-    holds a start to the manifest either way.
+    file they could not have copied there. Under `run --policy` and in a
+    built binary the kernel holds a start to the manifest either way.
 
   On macOS the entry calls hold nothing, and a link swapped in between the
   check and the call can take one outside the bound; the calls that open a
@@ -550,7 +627,7 @@ The two compose, and for anything you do not trust they should. A row tells you
 what to put in the sandbox's allow-list; the sandbox holds the line for
 everything on this page that the row does not cover. On Linux, `medaka run
 --policy` composes them itself: the policy is the allow-list it gives the
-kernel.
+kernel. A built binary does too, with the row of its `main`.
 
 ## Reporting a hole
 
