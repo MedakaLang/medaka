@@ -6916,6 +6916,82 @@ table = [
     pinned = "7\n",
     codes = [],
   },
+  Row {
+    entry = "recursive-group-member-only-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5, §3 OD3: a goal on a variable only one member of a recursive group mentions, posed at a use of another member, has two impls that unify and nothing that chooses; it is ambiguous, not unimplemented",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE", Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "recursive-group-member-only-variable-fixed.mdk",
+    label =
+      "...while a use of the member that mentions the variable fixes it: `wide 2 1 [\"a\"]` reaches the `List String` impl through `nar`",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "strings\n",
+    codes = [],
+  },
+  Row {
+    entry = "recursive-group-member-only-variable-no-impl.mdk",
+    label = "...and at a type no impl unifies with, the same goal is T-NO-IMPL",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL", Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "4516-xmod-same-spelled-iface-own-supers/main.mdk",
+    label =
+      "§8 I4 (#4516): two same-spelled `Rank`s with different supers at one head type; each module's `Rank a` context gives its own interface's super, so 10 + 1 and 20 + 2",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "(11, 22)\n",
+    codes = [],
+  },
+  Row {
+    entry = "4516-xmod-same-spelled-iface-other-super-rejected/main.mdk",
+    label =
+      "§8 I4 (#4516): a `Rank a` context does not give the super of another module's `Rank`",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "ambiguity-one-per-variable-return-goals.mdk",
+    label =
+      "ERROR-QUALITY rubric X (#3926): three return-position goals on one undetermined pair of variables; the verb table grades the count",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "ambiguity-one-per-variable-rerooted.mdk",
+    label =
+      "ERROR-QUALITY rubric X (#3926): goals on two variables a later unification makes one; the verb table grades the count",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6927,7 +7003,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 616
+tableRows = 623
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -7473,7 +7549,7 @@ data VerbRow = VerbRow {
 {- | How many rows `verbTable` owes -- see `tableRows`'s header for why this
    is written down rather than discovered. -}
 verbRows : Int
-verbRows = 114
+verbRows = 116
 
 verbTable : List VerbRow
 verbTable = [
@@ -7603,6 +7679,18 @@ verbTable = [
     ventry = "ambiguity-one-per-variable.mdk",
     vlabel =
       "two goals on one undetermined variable are ONE diagnostic, though they sit at two spans",
+    verb = "check",
+    assertion = AOnce "ambiguous instance for",
+  },
+  VerbRow {
+    ventry = "ambiguity-one-per-variable-return-goals.mdk",
+    vlabel = "three return-position goals on one pair of variables are one",
+    verb = "check",
+    assertion = AOnce "ambiguous instance for",
+  },
+  VerbRow {
+    ventry = "ambiguity-one-per-variable-rerooted.mdk",
+    vlabel = "goals on two variables unified after they were posed are one",
     verb = "check",
     assertion = AOnce "ambiguous instance for",
   },
