@@ -1,0 +1,26 @@
+-- The same between a path index and a program index.
+data W (s : Authority FileWrite) = W (Ref (String @s))
+
+data P0 (p : Authority Exec) = P0 (String @p)
+
+data P (p : Authority Exec) = P (Ref (String @p))
+
+put : W s -> String @s -> Unit
+put (W a) v = a := v
+
+wOf (P r) = W r
+
+mkP : P0 p -> P p
+mkP (P0 s) = P (Ref s)
+
+runP : P p -> <Exec p> String
+runP (P r) = debug (runCommand !r ["ran echo"])
+
+tool : P0 "true"
+tool = P0 "true"
+
+main : <Exec "true", Stdout> Unit
+main =
+  let b = mkP tool
+  put (wOf b) "echo"
+  println (runP b)

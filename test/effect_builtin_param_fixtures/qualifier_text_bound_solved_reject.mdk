@@ -1,0 +1,16 @@
+-- The same through a binding with no signature: the variable that stands for
+-- `held`'s authority is solved from a path, which a text bound does not admit.
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H ".//a/x"
+
+held = un h
+
+leak : String @"a/*"
+leak = held
+
+main = println leak
