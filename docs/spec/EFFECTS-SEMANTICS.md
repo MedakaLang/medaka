@@ -1865,7 +1865,9 @@ the program already) the binary runs with its bounds alone; `MEDAKA_CONFINE=requ
 environment makes it refuse to run there, `MEDAKA_CONFINE=off` leaves the
 profile out of one run, any other value refuses the run, and
 `build --no-confine` makes a binary that carries no profile. A binary made by
-another verb (`medaka test`) carries none.
+another verb (`medaka test`) carries none. IR kept from a build
+(`--keep-ir`) carries the profile, so IR meant to be linked into another
+program is built `--no-confine`.
 
 The policy is the text its file held when the run started. `medaka test --policy`
 starts a process for each file and each build, and gives them that text; none

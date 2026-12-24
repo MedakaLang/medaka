@@ -4556,10 +4556,22 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * (compiler/driver/confine_profile.mdk), and mdk_program_confine hands it
  * to the kernel before any thread but the collector's is made and before
  * `main` runs.  So the kernel holds a built program, the programs it starts
- * and its foreign code to what `medaka manifest` prints for it.  A binary
- * built with `--no-confine`, by another verb or from the seed defines no
- * profile and keeps the weak null below. */
-__attribute__((weak)) const char *const mdk_program_profile = 0;
+ * and its foreign code to what `medaka manifest` prints for it.
+ *
+ * Such a program defines the two symbols below
+ * (compiler/backend/llvm_emit.mdk, emitProgramProfile): the profile's text,
+ * and the address of mdk_program_confine, through which main() calls it.  A
+ * binary built with `--no-confine`, by another verb or from the seed defines
+ * neither.  Nothing else names mdk_program_confine, so that binary links
+ * none of the profile's code, and a program that holds itself does not link
+ * with a runtime object that has no mdk_program_confine. */
+#ifdef __APPLE__
+extern const char mdk_program_profile[] __attribute__((weak_import));
+extern void (*const mdk_program_confine_hook)(void) __attribute__((weak_import));
+#else
+extern const char mdk_program_profile[] __attribute__((weak));
+extern void (*const mdk_program_confine_hook)(void) __attribute__((weak));
+#endif
 
 /* Whether `profile` has a line that begins with `kind`. */
 static int mdk_profile_has(const char *profile, char kind) {
@@ -4738,10 +4750,11 @@ static int mdk_confine_directory(const char *path, uint64_t rights, int write) {
 }
 
 /* Whether some FileWrite element of the profile admits writing the entry
- * `canon`, a canonical path: a file there, or with `made` a directory made
- * there, which a pattern admits for its own directory.  A FileWrite that is
- * whole, and the element that is every path, name no place: they answer no,
- * or every element read under them would stand for its directory. */
+ * `canon`, a canonical path: a file or directory the element admits, or with
+ * `made` the directory of a pattern that has no stem, which such a pattern
+ * admits making.  A FileWrite that is whole, the element that is every path,
+ * and a pattern on `/` name no place: they answer no, or every element read
+ * under them would stand for its directory. */
 static int mdk_confine_writes(const char *canon, int made) {
   for (const char *line = mdk_confine_profile; line && *line;) {
     const char *end = strchr(line, '\n');
@@ -4749,41 +4762,47 @@ static int mdk_confine_writes(const char *canon, int made) {
     struct mdk_element_form form;
     if (line[0] == 'w' && len > 1) {
       mdk_element_resolve(line + 1, (long long)len - 1, 0, &form);
-      if (form.kind != 0 && form.has_followed) {
-        if (mdk_form_admits(form.kind, form.followed, 0, canon, 0)) return 1;
-        if (made && form.kind == 1) {
-          mdk_confine_holder(form.followed);
-          if (!strcmp(form.followed, canon)) return 1;
-        }
+      int placed = form.has_followed && form.kind != 0;
+      if (placed && form.kind == 1) {
+        char held[PATH_MAX];
+        memcpy(held, form.followed, strlen(form.followed) + 1);
+        mdk_confine_holder(held);
+        placed = strcmp(held, "/") != 0;
+        if (placed && made && form.has_named && !strcmp(held, canon)) return 1;
       }
+      if (placed && mdk_form_admits(form.kind, form.followed, 0, canon, 0)) return 1;
     }
     line = end ? end + 1 : 0;
   }
   return 0;
 }
 
-/* The directory a read or start rule is put on for what is in `dir`: `dir`
- * when it is there, and else, when the run may make it, the nearest one above
- * it that is there.  0 when there is none, and when it is `/`, which is every
+/* The directory a read or start rule is put on for what the run may write in
+ * `dir`: the nearest directory, `dir` or one above it, that the run may not
+ * itself put another in the place of.  A directory that is there and that the run may
+ * remove and make again is no more lasting than one that is not there yet.
+ * 0 when that directory is not there, and when it is `/`, which is every
  * file. */
 static int mdk_confine_standing(char *dir) {
   struct stat st;
-  while (stat(dir, &st) != 0) {
-    if (!mdk_confine_writes(dir, 1)) return 0;
+  for (;;) {
+    int there = stat(dir, &st) == 0;
+    if (!strcmp(dir, "/")) return 0;
+    if (!mdk_confine_writes(dir, !there)) return there;
     mdk_confine_holder(dir);
   }
-  return strcmp(dir, "/") != 0;
 }
 
 /* The rule for one file element of the label `label` ('r', 'w' or 'x'),
  * whose rights are `rights`.
  *
  * The kernel's rule names a file or a directory that is there when the
- * profile is made, and not a name.  So an exact element the run may also
- * write, by a FileWrite element, is held by the directory it is in: the run
- * may make the file later or put another in its place, and reads back or
- * starts what it wrote.  A directory that is not there yet, and that the run
- * may make, is held by the nearest one above it. */
+ * profile is made, and not a name.  So an element the run may also write, by
+ * a FileWrite element, is held by a directory the run cannot put another in
+ * the place of (`mdk_confine_standing`): the run may make the file later or
+ * put another in its place, and reads back or starts what it wrote.  An Exec
+ * element that is a name is the program PATH finds when the profile is made
+ * (`mdk_confine_program`), whatever the run may write. */
 static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
   struct mdk_element_form form;
   struct stat st;
@@ -4793,12 +4812,15 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
   if (!form.has_followed) return 1;
   if (form.kind == 1) {
     mdk_confine_holder(form.followed);
-    if (lstat(form.followed, &st) != 0) {
+    char dir[PATH_MAX];
+    memcpy(dir, form.followed, strlen(form.followed) + 1);
+    if (write) {
       /* The pattern admits making its own directory. */
-      if (write) mdk_confine_holder(form.followed);
-      else if (!mdk_confine_standing(form.followed)) return 1;
+      if (lstat(dir, &st) != 0) mdk_confine_holder(dir);
+    } else if (!mdk_confine_standing(dir)) {
+      memcpy(dir, form.followed, strlen(form.followed) + 1);
     }
-    return mdk_confine_directory(form.followed, rights, write);
+    return mdk_confine_directory(dir, rights, write);
   }
   int there = stat(form.followed, &st) == 0;
   int directory = there && S_ISDIR(st.st_mode);
@@ -9729,8 +9751,8 @@ void medakaUnitExit(int64_t code) {
  * made (no `TMPDIR` that can be written, as in a container with a read-only
  * root) the program runs without one: what it starts would have found no
  * place for a temporary file there either. */
-static void mdk_program_confine(void) {
-  const char *profile = mdk_program_profile;
+void mdk_program_confine(void) {
+  const char *profile = &mdk_program_profile[0];
   if (!profile) return;
   const char *asked = getenv("MEDAKA_CONFINE");
   if (asked && !*asked) asked = 0;
@@ -9795,7 +9817,7 @@ int main(int argc, char **argv) {
   /* Before the launch thread and the program's own are made: a profile holds
    * the thread that takes it and the threads that thread makes. */
   mdk_set_args(argc, argv);
-  mdk_program_confine();
+  if (&mdk_program_confine_hook && mdk_program_confine_hook) mdk_program_confine_hook();
   if (mdk_process_submission_init) mdk_process_submission_init();
   mdk_program_named(argc, argv);
   struct mdk_main_args a;

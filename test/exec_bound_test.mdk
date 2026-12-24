@@ -617,9 +617,14 @@ remade = unlines [
   "write beside it: done",
   "rename that onto it: done",
   "read what was renamed: done",
+  "remove the file: done",
+  "remove its directory: done",
+  "make the directory again: done",
+  "write in the new one: done",
+  "read there: done",
 ]
 
-test "a run reads by an exact element a file it makes in a new directory, writes again, or renames another onto" = expectEach
+test "a run reads by an exact element a file it makes in a new directory, writes again, renames another onto, or makes in a directory it made again" = expectEach
   [
     ("built", expectBuilt remadeTree "remade" [] [] remade),
     (
@@ -629,7 +634,7 @@ test "a run reads by an exact element a file it makes in a new directory, writes
         "remade"
         (policyOf [
           "FileRead = [\"gen/*\", \"st/state\"]",
-          "FileWrite = [\"gen\", \"gen/*\", \"st/*\"]",
+          "FileWrite = [\"gen\", \"gen/*\", \"st\", \"st/*\"]",
         ])
         []
         remade,

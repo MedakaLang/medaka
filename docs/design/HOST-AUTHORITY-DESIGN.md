@@ -470,9 +470,12 @@ for later and is meant to be done.
 of `main` (the one `medaka manifest` prints). When the build asks
 (`MEDAKA_EMIT_CONFINE=1`, which the `build` verb sets unless `--no-confine`),
 `compiler/driver/confine_profile.mdk` writes it as the profile text of §9 and
-the emitter defines `@mdk_program_profile` beside `@mdk_program_main`. The
-runtime defines that symbol weakly as null, so a binary from any other verb,
-from the seed or from an older compiler carries no profile. `main()` in
+the emitter defines `@mdk_program_profile`, the text, beside
+`@mdk_program_main`, and with it `@mdk_program_confine_hook`, the address of
+the runtime's `mdk_program_confine`. The runtime names both weakly and calls
+through the hook, so a binary from any other verb, from the seed or from an
+older compiler carries no profile and links none of the code that installs
+one. `main()` in
 `runtime/medaka_rt.c` hands the profile to the kernel before it makes the
 launch thread or the program's thread, so every thread but the collector's is
 in the Landlock domain. That is a stronger place than `run --policy` has: a
@@ -526,7 +529,11 @@ the unit store's key.
   would open its directory, an absent `~/.toolrc` all of the home directory.
   Such a program is refused the read of a file it replaced, and reads by a
   pattern instead. This also changes `run --policy`, which before held only
-  an element spelled the same in both labels by its directory.
+  an element spelled the same in both labels by its directory. A directory the
+  run may itself remove and make again is passed over for the one above it.
+  `run --policy` remarks on an exact write element beside `Exec`; it does
+  not yet remark on a write pattern beside an exact read element, which now
+  opens a directory to started programs as well.
 - *The seventeenth profile.* The kernel stacks sixteen. A built program
   started inside sixteen runs inside them with no profile of its own
   (`MEDAKA_CONFINE=require` refuses); a run under a policy refuses. The
@@ -564,14 +571,26 @@ would otherwise refuse every program with `Exec` in its row.
 **Measured** (this box, Linux 6.12): a program that prints one line starts in
 the same time with and without the profile, within noise (about 3 ms either
 way); one that gets a temporary directory pays about 1 ms for the process
-that removes it.
+that removes it. A binary that holds itself is larger by the runtime's
+profile code: about 5 KB on this box, and about 16 KB in CI, where a
+30 KB `fib` became 47 KB. `test/diff_compiler_emitted_code_floor.sh`
+measures what the backend emits and builds its programs `--no-confine`.
+
+**What CI found.** Two tests use a built binary in a way the profile
+refuses, and now say so: a preloaded tracer that writes a log from inside
+the program (`test/process_runtime_fixtures/submission_linkage.py`, run with
+`MEDAKA_CONFINE=off`), and a program's kept IR linked into another binary as
+a library (`compiler/backend/bc_vm_test.mdk`, built `--no-confine`). The
+profile's text first took a generated name, which renumbered a program's
+other generated names; it has a fixed one.
 
 **Limits.** A linked C library's load-time code (ELF constructors) runs
 before `main()`, so before the profile. The kernel holds foreign code from
-the program's first call on. A runtime object made before this change and
-named by `MEDAKA_RT_OBJ` links with a new program and never reads its
-profile, with no message: the ABI number did not move, because moving it
-takes a new seed. The next ABI change closes that.
+the program's first call on. The ABI number did not move, because moving it
+takes a new seed. A program that holds itself names `mdk_program_confine`,
+which a runtime object made before this change (one named by
+`MEDAKA_RT_OBJ`) does not define; that every link mode reports the missing
+name, and none drops the reference first, is not tested.
 
 **What an independent review found** (2026-12-23, before merging). No
 escape and no build that loses its profile. It found correct programs the
@@ -581,7 +600,12 @@ the seventeenth nested program; an element holding a NUL, which ended the
 profile text early. All are fixed above and tested in
 `test/exec_bound_test.mdk`. It also found that an absent exact element under
 `FileWrite` whole opened its whole directory to started programs, which is
-why whole no longer counts.
+why whole no longer counts. A second pass over the fix found no escape and
+no half-held state, and three more refusals: a directory removed and made
+again (fixed: the rule is on a directory the run cannot replace), a rename
+into a directory with more rights (`EXDEV`, the kernel's own rule, now
+documented), and a program found by name on `PATH` and then replaced
+(documented).
 
 The exact rule the kernel cannot express is "this one name". A process
 outside the profile that opens files for the run and hands back descriptors

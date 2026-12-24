@@ -1,10 +1,11 @@
-import fs.{errCode, makeDir, removeFile, rename}
+import fs.{makeDir, removeDir, removeFile, rename}
 
 -- A run reads, by exact elements, files it makes or puts others in the place
 -- of: one in a directory it makes, one it removes and writes again, one it
--- renames another onto.  The kernel's rule names the file that is there when
--- the run starts, so an element the run may also write is held by its
--- directory.
+-- renames another onto, one in a directory it removes and makes again.  The
+-- kernel's rule names the file that is there when the run starts, so an
+-- element the run may also write is held by a directory the run cannot
+-- replace.
 shown : Result e a -> String
 shown (Ok _) = "done"
 shown (Err _) = "refused"
@@ -20,3 +21,8 @@ main =
   println "write beside it: \{shown (writeFile "st/next" "c")}"
   println "rename that onto it: \{shown (rename "st/next" "./st/state")}"
   println "read what was renamed: \{shown (readFile "st/state")}"
+  println "remove the file: \{shown (removeFile "st/state")}"
+  println "remove its directory: \{shown (removeDir "st")}"
+  println "make the directory again: \{shown (makeDir "st")}"
+  println "write in the new one: \{shown (writeFile "st/state" "d")}"
+  println "read there: \{shown (readFile "st/state")}"

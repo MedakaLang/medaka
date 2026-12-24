@@ -239,13 +239,27 @@ to the elements, by the runtime.
 - An exact `FileRead` or `Exec` element is the file that is there when the
   run starts. A file made later under that name, or put in that file's place,
   is refused to started programs, and to the run.
-- The exception is an exact `FileRead` or `Exec` element that a `FileWrite`
-  element also admits, by the same name or by a pattern. The run may make
-  that file or put another in its place, so the element is the directory
-  that holds the file, and everything under it: a started program reads, or
-  for `Exec` starts, any file there. Where that directory is not there yet
-  and the run may make it, the element is the nearest directory above it
-  that is there. The directory `/` is never taken this way.
+- The exception is a `FileRead` element, or an `Exec` element that is a
+  path, that a `FileWrite` element also admits, by the same name or by a
+  pattern. The run may make that file or put another in its place, so the
+  element is the directory that holds the file, and everything under it: a
+  started program reads any file there, and for `Exec` reads and starts any
+  file there. Where the run may also make or remove that directory, the
+  element is the nearest directory above it that the run cannot replace. The directory
+  `/` is never taken this way, and a `FileWrite` pattern on `/` counts as
+  `FileWrite` whole does below.
+- An `Exec` element that is a name is the program `PATH` finds when the run
+  starts. A run that writes a new file over that program is refused the
+  start of it.
+- A file is renamed from one directory into another only when the second
+  grants no more than the first. A run that writes `tmp/x` and renames it to
+  `dst/x`, with `FileRead` on `dst` and not on `tmp`, gets `EXDEV` from the
+  kernel, the error for a rename across file systems. Write the file in the
+  directory it ends in, or grant both directories the same labels.
+- A directory a `FileWrite` pattern names, as `build` in `"build/*"`, is held
+  as the directory that is there. A run that removes it and makes it again
+  is refused by the kernel, at the removal or at what it then writes there.
+  Empty the directory and keep it, or grant the directory above it.
 - A `FileWrite` granted whole is no such element. A program that writes
   anywhere and reads `out/report.txt` by an exact element is refused that
   read by the kernel once it has made or replaced the file. Read it by a

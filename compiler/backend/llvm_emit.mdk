@@ -15208,17 +15208,29 @@ emitProgramMain e plan groups mainRhs =
   emit e "  ret i32 0"
   closeDefine e
 
--- `@mdk_program_profile`, which the runtime reads before it calls
--- `@mdk_program_main` and defines weakly as no profile (runtime/medaka_rt.c).
--- It stands beside `main`, so one unit of a program defines it.
+-- `@mdk_program_profile`, the profile's text, and
+-- `@mdk_program_confine_hook`, the address of the runtime's
+-- `mdk_program_confine`, which the runtime calls through before
+-- `@mdk_program_main` (runtime/medaka_rt.c).  A program that defines neither
+-- links none of the runtime's profile code.  They stand beside `main`, so one
+-- unit of a program defines them, and they take no generated name: a
+-- program's other names are the same with a profile as without.
 emitProgramProfile : Emit -> Unit
 emitProgramProfile e = match e.input.programProfile
   None => ()
   Some profile =>
-    let text = emitCString e profile
+    let bytes = strBytes profile
+    let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
     let sym = LN.llvmName LN.LProgramProfile
-    registerGlobal e False sym "ptr"
-    emitGlobal e "@\{sym} = constant ptr \{text}"
+    let confine = LN.llvmName LN.LProgramConfine
+    let hook = LN.llvmName LN.LProgramConfineHook
+    let proto = FuncProto CCall "void" [] ""
+    registerGlobal e False sym ty
+    emitGlobal e "@\{sym} = constant \{ty} c\"\{escBytes bytes}\\00\""
+    registerL e (declareSymbol (Foreign confine) proto moduleOrigin)
+    emitGlobal e ("declare " ++ prototypeText confine proto)
+    registerGlobal e False hook "ptr"
+    emitGlobal e "@\{hook} = constant ptr @\{confine}"
 
 emitPreamble : Emit -> Unit
 emitPreamble e =
