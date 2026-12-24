@@ -1,0 +1,6 @@
+[Pair [1] "b", Pair [3] "a"]
+[Pair "b" 0, Pair "b" 1]
+[None, Some 1, Some 2]
+[None, Some "y", Some "z"]
+9
+15
