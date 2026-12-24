@@ -1799,11 +1799,33 @@ qualifierLiteralProblems gctx domainOf ps =
         ]
       else
         let top = qualifierDomainTop tops lits
-        match flatMap (labelledProblems gctx top) lits
+        match (unlabelledBeside named top lits
+          ++ flatMap (labelledProblems gctx top) lits)
           [] => qualifierTermProblems names top (map unlabelledTerm lits)
           labelled => labelled
     let src = qualifierSource escStr ps
     map (why => "invalid authority in the qualifier `\{src}`: \{why}") problems
+
+-- An unlabelled literal is text (EFFECTS-SEMANTICS §4.1), so it is no term
+-- of a qualifier whose labels compare paths or program names.  Beside a
+-- binder's name it is read in the binder's domain, and is not refused here.
+unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
+unlabelledBeside (_ :: _) _ _ = []
+unlabelledBeside [] top lits = match (
+  filterMap labelOf lits,
+  filterMap literalOf lits,
+)
+  (l :: _, s :: _) if orderKey top /= "" => [
+    "the literal \{escStr s} has no label, so it compares text, and `\{l}` compares another way; write `\{l} \{escStr s}`",
+  ]
+  _ => []
+  where
+    labelOf p = match p
+      EPIn l _ _ => Some l
+      _ => None
+    literalOf p = match p
+      EPLit s => Some s
+      _ => None
 
 -- The domain of each labelled literal, `@FileRead "a/*"`, whose label takes a
 -- parameter.
