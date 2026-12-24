@@ -492,7 +492,9 @@ checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKi
     None if authorityBinderBound named slots n => lookupAssoc n uses
     None => None
   let written =
-    flatMap (q => map (n => (n, snd q)) (fst q)) (writtenQualifiers rhs)
+    flatMap
+      (q => map (n => (n, snd q)) (authTermNames (fst q)))
+      (writtenQualifiers rhs)
   reportUnboundAuthorityNamesAs binderNoDomainMsg mctx rhs domainOf written
   each
     ((terms, loc) =>
