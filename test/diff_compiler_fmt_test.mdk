@@ -125,13 +125,15 @@ import string.{
   split,
   startsWith,
   stripPrefix,
+  stripSuffix,
   toLowerAscii,
   trim,
   unlines,
 }
 import int
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
+  Expectation, expectAll, expectEach, expectEqual, expectOkThen,
+  expectTextContainsAll, fail
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,
@@ -1515,7 +1517,7 @@ testBatteryFailures () =
       "\{fix}/shrink_not_called.mdk"
       [fix]
       False
-      ["counterexample: w = Wrap 0"]
+      ["FAILED (w = Wrap 0)"]
       [],
     seedDirectoryReplayFailure (),
     testContentFailure
@@ -1554,7 +1556,7 @@ evalPropertyWorkerFailures () = somes [
     [testFixturesDir]
     False
     [
-      "Testing \"int_shrink: deliberately false over Int (#1307)\" [eval] ... FAILED (line 20: failed after 1 test; counterexample: a = 0)",
+      "Testing \"int_shrink: deliberately false over Int (#1307)\" [eval] ... FAILED (a = 0)",
     ]
     ["interpreter property worker batch aborted"],
 ]
@@ -1606,6 +1608,28 @@ captureCorpusFailures () = match readFile (underRoot "test/capture_goldens.sh")
         (filter
           (w => not (elem w ["for", "name", "in", "do"]))
           (shStatementWords ls "for name in binder_loc"))
+
+-- Every `.lextok.golden` beside a corpus module, as the source file it is of.
+-- One outside `lexCorpus` is compared by nothing, so it would go stale unseen.
+lexGoldenSources : Unit ->
+  <Env {"MEDAKA_ROOT"}, FileRead> Result String (List String)
+lexGoldenSources () =
+  map
+    flat
+    (traverse
+      (dir =>
+        map
+          (names =>
+            map
+              (stem => "\{dir}/\{stem}.mdk")
+              (filterMap (stripSuffix ".lextok.golden") names))
+          (listDir (underRoot dir)))
+      ["compiler/frontend", "stdlib"])
+
+test "every token golden belongs to the lexer corpus" =
+  expectOkThen
+    (srcs => expectEqual (sort lexCorpus) (sort srcs))
+    (lexGoldenSources ())
 
 test "capture_goldens.sh iterates the same corpora this module grades" =
   report "capture-corpus" (captureCorpusFailures ())
