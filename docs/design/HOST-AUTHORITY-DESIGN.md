@@ -183,8 +183,9 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
    default under `--policy` (**decided 2026-12-23: on by default**, with
    `--no-confine` to turn it off); what a run does on a kernel that lacks it
    (it refuses the run, as §3 says, and `--no-confine` runs it); what a started program
-   may read by default (the baseline of §8, `/proc` in or out, a temporary
-   directory of the run's own); whether a built binary confines itself.
+   may read by default (the baseline of §8, `/proc` in or out); a temporary
+   directory of the run's own (**decided 2026-12-23: every held run gets
+   one**, §9); whether a built binary confines itself.
 3. Independently: warn or refuse for the policy-time remarks.
 
 ## 7. Not proposed
@@ -337,6 +338,28 @@ The prototype's result is in `medaka run --policy` on Linux, on unless
 - **A started Medaka program can capture output.** `runCommand` and `copyFile`
   fall back to an unnamed file when no temporary file can be made, so a built
   binary started under a profile still runs commands of its own.
+- **A temporary directory of the run's own.** Each held run gets a new
+  directory under `TMPDIR` (or `/tmp`), mode 0700, with a rule to read and
+  write it and none to execute, and `TMPDIR` names it for the program and
+  what it starts. Once held, the run cannot remove it: that takes the right
+  to write the directory above. A keeper process removes it when the run
+  ends, and is forked before the program is loaded, while the driver is a few
+  megabytes; forked at the profile it would keep a copy of every page the
+  compiler filled (about 130 MB for a one-line program) for as long as the
+  run lasts. The keeper is held by nothing and the tree it removes was
+  written by held programs, so it works through descriptors, opens nothing
+  through a link, and stops after 30 seconds. It is not a child of the run,
+  which therefore has no child it did not start; the exception is a run that
+  is the first process of a container, which adopts it and ends it.
+  The directory stays open in the driver from the moment it is made until the
+  profile has its rule, and the rule is given that descriptor. The first
+  version added the rule by path after the program was loaded, and a review
+  found that whoever could write the directory above (a program left by
+  another run whose policy grants it, with `FileLink`) could put a link under
+  the name in between and have the rule fall on the link's target.
+- **The filter refuses another process's resource limits.** The kernel lets
+  any process of the same user read and set them, Landlock does not judge the
+  call, and a limit can stop a process outside the run, the keeper included.
 
-Still open from §6: the baseline (`/proc`, a temporary directory of the run's
-own), built binaries, `medaka test --policy`, macOS, and Unix sockets by path.
+Still open from §6: the baseline (`/proc`), built binaries, `medaka test
+--policy`, macOS, and Unix sockets by path.

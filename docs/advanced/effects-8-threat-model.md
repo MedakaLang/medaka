@@ -177,6 +177,7 @@ A program the run starts, and whatever that program starts:
 - reads neither the memory nor the environment of a process outside the run;
 - traces no process and reads or writes the memory of none, the run's own
   included, so a debugger or `strace` does not work under a policy;
+- reads and sets the resource limits of no process but itself;
 - puts no input in front of the terminal's next reader;
 - on a kernel from 6.12 on, signals no process outside the run and connects to
   none of their abstract Unix sockets.
@@ -213,6 +214,25 @@ to the elements, by the runtime.
   to) and use `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
   `/dev/urandom` and `/dev/tty`. A run granted `Exec` may execute what is in
   the first four.
+- Every run has a temporary directory of its own, made new for it under
+  `TMPDIR` (or `/tmp`) and open to its user alone. `TMPDIR` names it from the
+  program's first step, so a compiler, `mktemp` or a large `sort` the run
+  starts has a place to work. A started program may read and write there, and
+  makes a symbolic link there only with `FileLink`. Nothing bounds how much it
+  writes, and `/tmp` is memory on many systems. The directory adds no right to
+  execute, so a program granted `Exec` by name cannot start a file it put
+  there. A policy whose `Exec` covers the directory, as `Exec = true` does,
+  lets it, and the system's program loader will run any file a started
+  program can read: neither gives the file more than the profile admits. The
+  run's own calls are judged against the policy as before, so the program
+  itself writes there only what `FileWrite` admits. A run that cannot be given
+  the directory does not start.
+- The directory is removed shortly after the run ends, however it ends, with
+  what is left in it. It stays behind when removing it takes more than 30
+  seconds, when a program the run left running keeps writing there or has
+  moved it, when the process that removes it is stopped first, and when the
+  run is the first process of a container, which ends every other process
+  with it.
 
 It is narrower than the policy in these:
 
@@ -241,9 +261,6 @@ What the kernel does not hold:
   this; the profile does not yet ask them to.
 - **Device calls before Linux 6.10.** On an older kernel a started program can
   make a device-control call on a device file it can open.
-- **A place for temporary files.** `/tmp` is in no profile unless the policy
-  grants it, so a compiler, `mktemp` or a large `sort` fails until the policy
-  grants a directory to write and `TMPDIR` names it.
 - **A program for another machine.** A 32-bit program on a 64-bit kernel does
   not run under a policy: the system-call filter reads one calling convention
   and refuses the others. `io_uring` is refused as well.
@@ -255,6 +272,15 @@ They run none of the program's code. The system-call filter covers every
 thread, and it is what keeps a started program from writing this process's
 memory to steer one of them; `/proc`, the other way to that memory, is never
 writable under a profile.
+
+The process that removes the temporary directory is outside the profile as
+well: once held, the run cannot remove a directory it was given. It is started
+before the program is loaded, shares no memory with the run, and takes nothing
+from it but the directory's contents, which it removes by descriptor without
+following a link. The profile's rule for the directory is given by descriptor
+too, the one opened when the directory was made, so a link put under its name
+while the program loads gains nothing. A program the run left running loses
+its temporary files when the run ends.
 
 ## What the guarantee rests on
 
