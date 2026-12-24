@@ -1,5 +1,5 @@
 # META
-source_lines=1825
+source_lines=1827
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1163,9 +1163,11 @@ ordArms variants =
     map ((i, v) => ordCell i v (i, v)) withFields
       ++ [Arm PWild [] (ordByPlace indexed)]
 
--- The most constructors a type has whose derived `Ord` compares them pair by pair.
+-- The most constructors a type has whose derived `Ord` compares them pair by
+-- pair.  That form runs faster at every size, and up to this one its arms cost
+-- little to check.
 ordPairLimit : Int
-ordPairLimit = 8
+ordPairLimit = 20
 
 ordByPlace : List (Int, Variant) -> Expr
 ordByPlace indexed =
@@ -2222,7 +2224,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "ordArms" (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "ordArms" ((PVar "variants")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EVar "indexFrom") (ELit (LInt 0))) (EVar "variants"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "listLen") (EVar "variants")) (EVar "ordPairLimit")) (EApp (EApp (EVar "flatMap") (EApp (EVar "ordRow") (EVar "indexed"))) (EVar "indexed")) (EBlock (DoLet false false (PVar "withFields") (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "v"))) (EBinOp ">" (EApp (EVar "conArity") (EVar "v")) (ELit (LInt 0))))) (EVar "indexed"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "i") (PVar "v"))) (EApp (EApp (EApp (EVar "ordCell") (EVar "i")) (EVar "v")) (ETuple (EVar "i") (EVar "v"))))) (EVar "withFields")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ordByPlace") (EVar "indexed")))))))))))
 (DTypeSig false "ordPairLimit" (TyCon "Int"))
-(DFunDef false "ordPairLimit" () (ELit (LInt 8)))
+(DFunDef false "ordPairLimit" () (ELit (LInt 20)))
 (DTypeSig false "ordByPlace" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Variant"))) (TyCon "Expr")))
 (DFunDef false "ordByPlace" ((PVar "indexed")) (EBlock (DoLet false false (PVar "place") (ELam ((PVar "subject")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "subject"))) (EApp (EApp (EVar "map") (EVar "placeArm")) (EVar "indexed"))))) (DoExpr (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "compare"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "place") (EVar "derX"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None")))) (EApp (EVar "place") (EVar "derY"))))))
 (DTypeSig false "placeArm" (TyFun (TyTuple (TyCon "Int") (TyCon "Variant")) (TyCon "Arm")))
@@ -2869,7 +2871,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "ordArms" (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "ordArms" ((PVar "variants")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EVar "indexFrom") (ELit (LInt 0))) (EVar "variants"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "listLen") (EVar "variants")) (EVar "ordPairLimit")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ordRow") (EVar "indexed"))) (EVar "indexed")) (EBlock (DoLet false false (PVar "withFields") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "v"))) (EBinOp ">" (EApp (EVar "conArity") (EVar "v")) (ELit (LInt 0))))) (EVar "indexed"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "i") (PVar "v"))) (EApp (EApp (EApp (EVar "ordCell") (EVar "i")) (EVar "v")) (ETuple (EVar "i") (EVar "v"))))) (EVar "withFields")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ordByPlace") (EVar "indexed")))))))))))
 (DTypeSig false "ordPairLimit" (TyCon "Int"))
-(DFunDef false "ordPairLimit" () (ELit (LInt 8)))
+(DFunDef false "ordPairLimit" () (ELit (LInt 20)))
 (DTypeSig false "ordByPlace" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Variant"))) (TyCon "Expr")))
 (DFunDef false "ordByPlace" ((PVar "indexed")) (EBlock (DoLet false false (PVar "place") (ELam ((PVar "subject")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "subject"))) (EApp (EApp (EMethodRef "map") (EVar "placeArm")) (EVar "indexed"))))) (DoExpr (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "compare"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "place") (EVar "derX"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None")))) (EApp (EVar "place") (EVar "derY"))))))
 (DTypeSig false "placeArm" (TyFun (TyTuple (TyCon "Int") (TyCon "Variant")) (TyCon "Arm")))

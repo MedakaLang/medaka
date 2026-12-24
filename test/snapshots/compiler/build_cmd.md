@@ -1,5 +1,5 @@
 # META
-source_lines=2863
+source_lines=2892
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -32,6 +32,7 @@ import support.path.{hostTextAt}
 import fs.{findProgram, makeDirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
+import list.{findMap, zip}
 import string.{
   words, contains, startsWith, endsWith, split, trimAscii, lines, replaceFirst
 }
@@ -70,7 +71,7 @@ import frontend.parse_cache.{notePreludeParse}
 import types.target_profile.{
   TargetProfile, selectedProfile, profileName, targetProfileEnv
 }
-import backend.wasm_loader.{edgeLoader, edgeBytesLoader}
+import backend.wasm_loader.{edgeLoader, edgeBytesLoader, isEdgeLoader}
 import backend.runtime_layout.{abiVersion}
 import driver.emitter_stamp.{hearingEmitter}
 import driver.confine_profile.{confineEmitEnv}
@@ -1775,11 +1776,43 @@ wasmAssembled watPath outPath inputAbs =
 -- An edge build's `-o` is judged before anything is emitted: the loader files are
 -- named from it, so a name that is not `.wasm`, or whose loaders would overwrite
 -- the host module copy (`medaka_host.mjs`) or the other loader form (`<x>.bytes.mjs`),
--- must leave nothing behind.  `None` is also what every other profile gets.
+-- must leave nothing behind.  So must one where a file no build wrote has a loader's
+-- name.  `None` is also what every other profile gets.
 edgeOutPathError : String -> <IO> Option String
 edgeOutPathError outPath = do
   p <- !selectedProfile
-  if isNone (edgeLoader p "") then None else edgeOutNameError p outPath
+  if isNone (edgeLoader p "") then
+    None
+  else
+    orElseWith (edgeOutNameError p outPath) (_ =>
+      findMap (edgeTaken p) (edgeFiles outPath))
+
+-- The files an edge build writes beside [outPath], each with what tells a file
+-- of that name an earlier build wrote.
+edgeFiles : String -> List (String, String -> Bool)
+edgeFiles outPath =
+  let base = chopExt outPath
+  [
+    (base ++ ".mjs", isEdgeLoader),
+    (base ++ ".bytes.mjs", isEdgeLoader),
+    (
+      joinPath (dirOf outPath) "medaka_host.mjs",
+      startsWith "// medaka_host.mjs ",
+    ),
+  ]
+
+-- The refusal of a build whose loader would take the place of the file [path]
+-- that no build wrote.  A link of that name is `ownName`'s to judge.
+edgeTaken : TargetProfile -> (String, String -> Bool) -> <IO> Option String
+edgeTaken p (path, written) =
+  let own = match readFile path
+    Ok text => written text
+    Err _ => not (fileExists path)
+  if own || isSymlink path == Ok True then
+    None
+  else
+    Some
+      "error: --target \{profileName p} writes a loader to `\{path}`, which is a file no build wrote; move it, or choose another `-o` name"
 
 edgeOutNameError : TargetProfile -> String -> Option String
 edgeOutNameError p outPath =
@@ -1819,12 +1852,8 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
       Some
         "error: cannot read the wasm host module at `\{hostSrc}`: \{hostTextAt hostSrc e}; set MEDAKA_ROOT to your medaka checkout"
     Ok host =>
-      let base = chopExt outPath
-      firstWriteError [
-        (base ++ ".mjs", sourceForm),
-        (base ++ ".bytes.mjs", bytesForm),
-        (joinPath (dirOf outPath) "medaka_host.mjs", host),
-      ]
+      firstWriteError
+        (zip (map fst (edgeFiles outPath)) [sourceForm, bytesForm, host])
 
 -- Removes a symbolic link that has the name [path], which a build is about to
 -- write.  An output file is the build's own, as a native binary is, which
@@ -2871,6 +2900,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("fs") ((mem "findProgram" false) (mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -2886,7 +2916,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false) (mem "targetProfileEnv" false))))
-(DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false))))
+(DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false) (mem "isEdgeLoader" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "hearingEmitter" false))))
 (DUse false (UseGroup ("driver" "confine_profile") ((mem "confineEmitEnv" false))))
@@ -3143,7 +3173,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "wasmAssembled" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "wasmAssembled" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "parse")) (EVar "watPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: assembling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "validate")) (ELit (LString "--features=all")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: validating ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "strip")) (ELit (LString "--all")) (EVar "outPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: stripping ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "buildOk") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "built ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "")))))))))))
 (DTypeSig false "edgeOutPathError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "edgeOutPathError" ((PVar "outPath")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam ((PVar "p")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (ELit (LString "")))) (EVar "None") (EApp (EApp (EVar "edgeOutNameError") (EVar "p")) (EVar "outPath"))))))
+(DFunDef false "edgeOutPathError" ((PVar "outPath")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam ((PVar "p")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (ELit (LString "")))) (EVar "None") (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "edgeOutNameError") (EVar "p")) (EVar "outPath"))) (ELam (PWild) (EApp (EApp (EVar "findMap") (EApp (EVar "edgeTaken") (EVar "p"))) (EApp (EVar "edgeFiles") (EVar "outPath")))))))))
+(DTypeSig false "edgeFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "edgeFiles" ((PVar "outPath")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "isEdgeLoader")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "isEdgeLoader")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EApp (EVar "startsWith") (ELit (LString "// medaka_host.mjs "))))))))
+(DTypeSig false "edgeTaken" (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "edgeTaken" ((PVar "p") (PTuple (PVar "path") (PVar "written"))) (EBlock (DoLet false false (PVar "own") (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "written") (EVar "text"))) (arm (PCon "Err" PWild) () (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "path")))))) (DoExpr (EIf (EBinOp "||" (EVar "own") (EBinOp "==" (EApp (EVar "isSymlink") (EVar "path")) (EApp (EVar "Ok") (EVar "True")))) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: --target ")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString " writes a loader to `"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`, which is a file no build wrote; move it, or choose another `-o` name"))))))))
 (DTypeSig false "edgeOutNameError" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeOutNameError" ((PVar "p") (PVar "outPath")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "chopExt") (EApp (EVar "baseOf") (EVar "outPath")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString ".wasm"))) (EVar "outPath"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: --target ")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString " writes a loader beside the wasm and needs `-o` to end in `.wasm`, got `"))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "`")))) (EIf (EBinOp "||" (EBinOp "==" (EVar "stem") (ELit (LString "medaka_host"))) (EApp (EApp (EVar "endsWith") (ELit (LString ".bytes"))) (EVar "stem"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: --target ")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString " writes `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ".mjs` and `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ".bytes.mjs` beside the wasm, which would collide with the host module copy or the other loader form; choose a `-o` name other than `medaka_host` or one ending in `.bytes`, got `"))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "`")))) (EVar "None"))))))
 (DTypeSig false "writeEdgeLoader" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -3151,7 +3185,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "edgeTexts" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "edgeTexts" ((PVar "p") (PVar "wasmFile")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (EVar "wasmFile"))) (ELam ((PVar "sourceForm")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EVar "sourceForm") (EVar "b")))) (EApp (EApp (EVar "edgeBytesLoader") (EVar "p")) (EVar "wasmFile"))))))
 (DTypeSig false "writeEdgeFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EApp (EVar "firstWriteError") (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "sourceForm")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "bytesForm")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EVar "host")))))))))))
+(DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EApp (EVar "firstWriteError") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "edgeFiles") (EVar "outPath")))) (EListLit (EVar "sourceForm") (EVar "bytesForm") (EVar "host")))))))))
 (DTypeSig false "ownName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EIf (EApp (EVar "keptBySystem") (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "path")))) (EApp (EVar "Err") (ELit (LString "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"))) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "False") PWild)) () (EApp (EVar "Err") (ELit (LString "it is a symbolic link to something other than a file, and a build writes through no link")))) (arm PWild () (EApp (EVar "removeFile") (EVar "path")))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "keptBySystem" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3253,6 +3287,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("fs") ((mem "findProgram" false) (mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -3268,7 +3303,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false))))
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "notePreludeParse" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false) (mem "targetProfileEnv" false))))
-(DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false))))
+(DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false) (mem "isEdgeLoader" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "hearingEmitter" false))))
 (DUse false (UseGroup ("driver" "confine_profile") ((mem "confineEmitEnv" false))))
@@ -3525,7 +3560,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "wasmAssembled" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
 (DFunDef false "wasmAssembled" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "parse")) (EVar "watPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: assembling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "validate")) (ELit (LString "--features=all")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: validating ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "strip")) (ELit (LString "--all")) (EVar "outPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: stripping ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "buildOk") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "built ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "")))))))))))
 (DTypeSig false "edgeOutPathError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "edgeOutPathError" ((PVar "outPath")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam ((PVar "p")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (ELit (LString "")))) (EVar "None") (EApp (EApp (EVar "edgeOutNameError") (EVar "p")) (EVar "outPath"))))))
+(DFunDef false "edgeOutPathError" ((PVar "outPath")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam ((PVar "p")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (ELit (LString "")))) (EVar "None") (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EVar "edgeOutNameError") (EVar "p")) (EVar "outPath"))) (ELam (PWild) (EApp (EApp (EVar "findMap") (EApp (EVar "edgeTaken") (EVar "p"))) (EApp (EVar "edgeFiles") (EVar "outPath")))))))))
+(DTypeSig false "edgeFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "edgeFiles" ((PVar "outPath")) (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "isEdgeLoader")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "isEdgeLoader")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EApp (EVar "startsWith") (ELit (LString "// medaka_host.mjs "))))))))
+(DTypeSig false "edgeTaken" (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "edgeTaken" ((PVar "p") (PTuple (PVar "path") (PVar "written"))) (EBlock (DoLet false false (PVar "own") (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "written") (EVar "text"))) (arm (PCon "Err" PWild) () (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "path")))))) (DoExpr (EIf (EBinOp "||" (EVar "own") (EBinOp "==" (EApp (EVar "isSymlink") (EVar "path")) (EApp (EVar "Ok") (EVar "True")))) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: --target ")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString " writes a loader to `"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`, which is a file no build wrote; move it, or choose another `-o` name"))))))))
 (DTypeSig false "edgeOutNameError" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeOutNameError" ((PVar "p") (PVar "outPath")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "chopExt") (EApp (EVar "baseOf") (EVar "outPath")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString ".wasm"))) (EVar "outPath"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: --target ")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString " writes a loader beside the wasm and needs `-o` to end in `.wasm`, got `"))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "`")))) (EIf (EBinOp "||" (EBinOp "==" (EVar "stem") (ELit (LString "medaka_host"))) (EApp (EApp (EVar "endsWith") (ELit (LString ".bytes"))) (EVar "stem"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: --target ")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString " writes `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ".mjs` and `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ".bytes.mjs` beside the wasm, which would collide with the host module copy or the other loader form; choose a `-o` name other than `medaka_host` or one ending in `.bytes`, got `"))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "`")))) (EVar "None"))))))
 (DTypeSig false "writeEdgeLoader" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -3533,7 +3572,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "edgeTexts" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "edgeTexts" ((PVar "p") (PVar "wasmFile")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (EVar "wasmFile"))) (ELam ((PVar "sourceForm")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EVar "sourceForm") (EVar "b")))) (EApp (EApp (EVar "edgeBytesLoader") (EVar "p")) (EVar "wasmFile"))))))
 (DTypeSig false "writeEdgeFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EApp (EVar "firstWriteError") (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "sourceForm")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "bytesForm")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EVar "host")))))))))))
+(DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EApp (EVar "firstWriteError") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "edgeFiles") (EVar "outPath")))) (EListLit (EVar "sourceForm") (EVar "bytesForm") (EVar "host")))))))))
 (DTypeSig false "ownName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EIf (EApp (EVar "keptBySystem") (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "path")))) (EApp (EVar "Err") (ELit (LString "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"))) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "False") PWild)) () (EApp (EVar "Err") (ELit (LString "it is a symbolic link to something other than a file, and a build writes through no link")))) (arm PWild () (EApp (EVar "removeFile") (EVar "path")))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "keptBySystem" (TyFun (TyCon "String") (TyCon "Bool")))

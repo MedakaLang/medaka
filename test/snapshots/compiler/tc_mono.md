@@ -1,5 +1,5 @@
 # META
-source_lines=2523
+source_lines=2531
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -79,9 +79,9 @@ import types.effect_rows.{
   isJoinCell,
 }
 import types.tc_types.{
-  AbsorptionEvent(..), GoalPayload(..), GraphCtx(..), HeadVarRoot(..),
-  MethodInstantiationSubst(..), MethodReturnRequest(..), MStep(..),
-  Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
+  LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
+  HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
+  MStep(..), Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
   SiteKind(..), Windowed(..)
 }
 import map as IdMap
@@ -1087,10 +1087,8 @@ recordResultMono (RecordInfo _ _ result _ _) = result
 -- The union-find ROOT id of [v]; -1 if it does not normalize to a type variable.
 -- NON-ALLOCATING (it reads the root's id rather than rebuilding a `TVar` for it) and
 -- PATH-COMPRESSING (it goes through `normalizeLink`, so a walked chain is flattened).
--- PERF: `sameRootId` is applied to EVERY recorded literal on EVERY arithmetic /
--- comparison operand (markNumlitOpTaint and tagLitLocsWithRoot each scan the whole,
--- never-trimmed `numlitVarLocs` list), so an uncompressed chain made this the single
--- hottest symbol in the compiler — 57% of a large-declaration typecheck (issue #115).
+-- It runs on every arithmetic and comparison operand, so an uncompressed chain
+-- would be walked again at each (issue #115).
 -- Tyvar ids come from a counter that starts at 0 (`newTyvarId`), so -1 can never
 -- collide with a real id.
 export
@@ -1113,6 +1111,16 @@ rootVarId _ = 0 - 1
 export
 sameRootId : Int -> Mono -> Bool
 sameRootId id v = rootIdOf v == id
+
+-- The places of a class of literals.  The class is as deep as it has joins, and
+-- the walk keeps what is left to visit in a list.
+export
+litLocList : LitLocs -> List Loc
+litLocList lits = go [lits] []
+  where
+    go [] acc = acc
+    go ((LitAt l) :: rest) acc = go rest (l :: acc)
+    go ((LitJoin a b) :: rest) acc = go (a :: b :: rest) acc
 
 -- `Bool` as a HEAD, ignoring origin: the prelude's Bool is builtin-origin, but a
 -- normalized operand can carry a module origin, and the question here is only which
@@ -2531,7 +2539,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -2819,6 +2827,8 @@ implDeclWithReqs _ = []
 (DFunDef false "rootVarId" (PWild) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))))
 (DTypeSig true "sameRootId" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "sameRootId" ((PVar "id") (PVar "v")) (EBinOp "==" (EApp (EVar "rootIdOf") (EVar "v")) (EVar "id")))
+(DTypeSig true "litLocList" (TyFun (TyCon "LitLocs") (TyApp (TyCon "List") (TyCon "Loc"))))
+(DFunDef false "litLocList" ((PVar "lits")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PCon "LitAt" (PVar "l")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (EVar "l") (EVar "acc")))) (clause ((PCons (PCon "LitJoin" (PVar "a") (PVar "b")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EBinOp "::" (EVar "a") (EBinOp "::" (EVar "b") (EVar "rest")))) (EVar "acc"))))) (EApp (EApp (EVar "go") (EListLit (EVar "lits"))) (EListLit))))
 (DTypeSig true "monoIsBool" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoIsBool" ((PCon "TCon" (PLit (LString "Bool")) PWild)) (EVar "True"))
 (DFunDef false "monoIsBool" (PWild) (EVar "False"))
@@ -3190,7 +3200,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "LitLocs" true) (mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -3478,6 +3488,8 @@ implDeclWithReqs _ = []
 (DFunDef false "rootVarId" (PWild) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))))
 (DTypeSig true "sameRootId" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "sameRootId" ((PVar "id") (PVar "v")) (EBinOp "==" (EApp (EVar "rootIdOf") (EVar "v")) (EVar "id")))
+(DTypeSig true "litLocList" (TyFun (TyCon "LitLocs") (TyApp (TyCon "List") (TyCon "Loc"))))
+(DFunDef false "litLocList" ((PVar "lits")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PCon "LitAt" (PVar "l")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (EVar "l") (EVar "acc")))) (clause ((PCons (PCon "LitJoin" (PVar "a") (PVar "b")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "go") (EBinOp "::" (EVar "a") (EBinOp "::" (EVar "b") (EVar "rest")))) (EVar "acc"))))) (EApp (EApp (EVar "go") (EListLit (EVar "lits"))) (EListLit))))
 (DTypeSig true "monoIsBool" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoIsBool" ((PCon "TCon" (PLit (LString "Bool")) PWild)) (EVar "True"))
 (DFunDef false "monoIsBool" (PWild) (EVar "False"))
