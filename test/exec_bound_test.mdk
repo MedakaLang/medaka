@@ -546,13 +546,71 @@ test "a built program's own manifest admits what the program does" =
 handedTree : String -> <FileWrite> Result String Unit
 handedTree dir = writeFile "\{dir}/kept.txt" "kept\n"
 
-test "a program runCommand starts is handed no descriptor its caller was started with" =
-  expectBuilt
-    handedTree
-    "handed"
-    []
-    ["sh", "-c", "exec 7<kept.txt; exec \"$0\""]
-    "the child read: 2 []\n"
+-- With the kernel's profile off, a started program opens any file by name,
+-- and the descriptor is inherited as any program's is.
+test "under a profile a program runCommand starts is handed no descriptor its caller was started with" =
+  let started = ["sh", "-c", withSeven "kept.txt"]
+  expectEach [
+    (
+      "held",
+      expectBuilt
+        handedTree
+        "handed"
+        []
+        started
+        "one program: [none]\none of a batch: [none]\n",
+    ),
+    (
+      "with the profile off",
+      expectBuilt
+        handedTree
+        "handed"
+        []
+        ("MEDAKA_CONFINE=off" :: started)
+        "one program: [handed]\none of a batch: [handed]\n",
+    ),
+  ]
+
+-- `sh` opening descriptor 7 on a file of the tree, then running its arguments.
+withSeven : String -> String
+withSeven file = "exec 7<\{file}; exec \"$0\" \"$@\""
+
+test "a run under a policy hands what it starts no descriptor it was started with" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => withScratchDir (dir =>
+      let ready = do
+        handedTree dir
+        writeFile "\{dir}/policy.toml" (policyOf ["Exec = [\"/bin/sh\"]"])
+      match ready
+        Err e => fail e
+        Ok _ =>
+          expectEqual
+            (Ok (0, "one program: [none]\none of a batch: [none]\n"))
+            (inTree dir "sh" [
+              "-c",
+              withSeven "kept.txt",
+              medakaBin (),
+              "run",
+              "--policy",
+              "policy.toml",
+              fixture "handed",
+            ]))
+    _ => pass
+
+-- The compiler is held by no profile, and the program that emits its code is
+-- one it starts with `runCommand`: a source named by a descriptor has to
+-- reach it.
+test "medaka build reads a source file named by a descriptor it was started with" = withScratchDir
+  (dir => match writeFile "\{dir}/hello.mdk" "main = println \"hello\"\n"
+    Err e => fail e
+    Ok _ =>
+      expectEqual
+        (Ok (0, "hello\n"))
+        (inTree dir "sh" [
+          "-c",
+          "\"$0\" build /dev/fd/7 -o built 7<hello.mdk >/dev/null 2>&1 && ./built",
+          medakaBin (),
+        ]))
 
 test "the system call filter holds what a built program starts" =
   expectBuilt probeTree "probed" [] [] (probed "EACCES" "EPERM")

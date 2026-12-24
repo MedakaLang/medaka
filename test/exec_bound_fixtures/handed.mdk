@@ -1,8 +1,18 @@
 import string.{trim}
 
--- Starts a shell that reads descriptor 7, which the test opened on a file
--- before it started this program.  The row names no file, and the file is
--- not the child's to read.
-main = match runCommand "/bin/sh" ["-c", "cat <&7"]
-  Ok (code, out, _) => println "the child read: \{code} [\{trim out}]"
-  Err e => println e
+-- Starts a shell that says whether descriptor 7 is open, which the test
+-- opened on a file before it started this program.  The row names no file,
+-- and the file is not the child's to read.  The shell copies the descriptor
+-- and reads nothing, so each start finds the file where the last left it.
+probe : List String
+probe = ["-c", "(: <&7) 2>/dev/null && echo handed || echo none"]
+
+shown : Result String (Int, String, String) -> String
+shown (Ok (_, out, _)) = "[\{trim out}]"
+shown (Err e) = e
+
+main =
+  println "one program: \{shown (runCommand "/bin/sh" probe)}"
+  match runCommandBatch "/bin/sh" 1 [probe]
+    [each] => println "one of a batch: \{shown each}"
+    _ => println "one of a batch: no result"

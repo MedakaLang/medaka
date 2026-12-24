@@ -7349,20 +7349,35 @@ static void mdk_cmd_sigchld_restore(const struct sigaction *old) {
 
 extern char **environ;
 
-/* A program `runCommand` starts gets the three standard streams and no other
- * descriptor.  One this process was started with, a log or a lock its host
- * left open, is a file no label of the run names, and neither the runtime nor
- * the kernel's profile judges a descriptor that is already open.  Every
- * descriptor from 3 up is marked to close when a program is executed; the two
- * the child's output goes to lose the mark where they are copied onto its
- * standard streams. */
+/* Under a profile, a program `runCommand` starts gets the three standard
+ * streams and no other descriptor.  One this process was started with, a log
+ * or a lock its host left open, is a file no label of the run names, and
+ * neither the runtime nor the kernel's profile judges a descriptor that is
+ * already open: the started program would read through it a file the profile
+ * refuses it by name.  Every descriptor from 3 up is marked to close when a
+ * program is executed; the two the child's output goes to lose the mark where
+ * they are copied onto its standard streams.
+ *
+ * With no profile the started program opens any file by name, and a
+ * descriptor adds nothing to that: it is inherited as any program's is, so a
+ * path such as `/dev/fd/7` handed on in the arguments still names a file. */
 static void mdk_cmd_keep_standard(void) {
 #ifdef __linux__
+  if (!mdk_confined) return;
 #ifdef SYS_close_range
   if (syscall(SYS_close_range, 3U, ~0U, 4U /* CLOSE_RANGE_CLOEXEC */) == 0) return;
 #endif
   DIR *open_now = opendir("/proc/self/fd");
-  if (!open_now) return;
+  if (!open_now) {
+    /* Neither the call nor the list: every number a descriptor may have. */
+    long most = sysconf(_SC_OPEN_MAX);
+    if (most < 0 || most > 65536) most = 65536;
+    for (int fd = STDERR_FILENO + 1; fd < most; fd++) {
+      int flags = fcntl(fd, F_GETFD);
+      if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+    return;
+  }
   struct dirent *entry;
   while ((entry = readdir(open_now))) {
     int fd = atoi(entry->d_name);
