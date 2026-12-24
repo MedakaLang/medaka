@@ -1,4 +1,4 @@
--- One of two modules that `pqual` and its test sibling import.  The subject
+-- One of two modules that `xqual` and its test sibling import.  The subject
 -- aliases this one, so neither its `step` nor its method `ring` is a name the
 -- sibling reads through the subject.
 export

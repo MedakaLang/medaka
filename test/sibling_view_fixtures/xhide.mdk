@@ -1,6 +1,6 @@
 -- A subject whose private `step` prints, beside a wildcard re-export that carries
 -- a pure one.  Its own declaration hides the carried name in its whole view.
-export import phide_wild.*
+export import xhide_wild.*
 
 step : Int -> <Stdout> Int
 step n =

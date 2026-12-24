@@ -1553,13 +1553,13 @@ test "a glob re-export of the subject carries the exported view and raises no er
       "an alias the subject also binds is typed from the sibling's own import",
       expectEqual
         (rejectedWith ["T-EFFECT-LEAK", "T-EFFECT-LEAK"])
-        (siblingFixture "pqual_test.mdk"),
+        (siblingFixture "xqual_test.mdk"),
     ),
     (
       "a private declaration of the subject hides the one its re-export carries",
       expectEqual
         (rejectedWith ["T-EFFECT-LEAK", "T-EFFECT-LEAK"])
-        (siblingFixture "phide_test.mdk"),
+        (siblingFixture "xhide_test.mdk"),
     ),
   ]
 

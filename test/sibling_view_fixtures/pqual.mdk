@@ -1,6 +1,0 @@
--- A subject whose alias `B` is `pqual_pure`.
-import pqual_pure as B
-
-export
-bump : Int -> Int
-bump n = B.step (B.ring n)

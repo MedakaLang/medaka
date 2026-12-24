@@ -111,8 +111,7 @@ test "error-quality baseline: every fixture matches its committed .out record" =
       expectEach (map (p => (p, row p)) paths),
     ]
 
-{- | `check` of [spelling] from inside the fixture directory [stage]: everything it
-   printed. -}
+{- | The refusal `check` gives [spelling] from inside the fixture directory [stage]. -}
 checkedAs : String -> String -> <Exec, IO> Result String String
 checkedAs stage spelling = match boundedVerbSeconds 60 "sh" [
   "-c",
@@ -124,7 +123,9 @@ checkedAs stage spelling = match boundedVerbSeconds 60 "sh" [
   spelling,
 ]
   Err e => Err "\{spelling}: could not spawn: \{e}"
-  Ok (_, out, err) => Ok (err ++ out)
+  Ok (1, out, err) => Ok (err ++ out)
+  Ok (code, out, err) =>
+    Err "\{spelling}: exited \{intToString code}, want 1: \{err}\{out}"
 
 {- A file named `./f.mdk` and `f.mdk` is one file, so the diagnostics name it alike. -}
 sameUnderDot : String -> String -> <Exec, IO> Expectation

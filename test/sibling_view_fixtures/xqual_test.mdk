@@ -1,8 +1,8 @@
--- The sibling's own `B` and `ring` are `pqual_loud`'s, whatever the subject's
+-- The sibling's own `B` and `ring` are `xqual_loud`'s, whatever the subject's
 -- alias supplies.  Both `quiet` functions are rejected; `loud` is accepted.
-import pqual.*
-import pqual_loud as B
-import pqual_loud.*
+import xqual.*
+import xqual_loud as B
+import xqual_loud.*
 
 loud : Int -> <Stdout> Int
 loud n = B.step (ring n)

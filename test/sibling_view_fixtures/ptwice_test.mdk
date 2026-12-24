@@ -6,3 +6,5 @@ import test.{expectEqual}
 
 test "the named import is what runs" =
   expectEqual ("bell", 2) (chime 0, Ptwice.count 1)
+
+main = println (debug (chime 0, Ptwice.count 1))

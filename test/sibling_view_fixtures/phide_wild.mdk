@@ -1,4 +1,0 @@
--- The module `phide` re-exports whole: a pure `step`.
-export
-step : Int -> Int
-step n = n
