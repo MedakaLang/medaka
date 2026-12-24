@@ -312,7 +312,7 @@ stampCtxOf mctx mid implDecls init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
   StampCtx {
     scModule = mid,
-    scModuleCtx = moduleCtxFrom False mctx dropped dropped dropped,
+    scModuleCtx = moduleCtxFrom False mctx dropped dropped dropped dropped,
     scRpNames = returnPosMethodNames implDecls,
     scGoals = goals,
     scNumlits = numlits,

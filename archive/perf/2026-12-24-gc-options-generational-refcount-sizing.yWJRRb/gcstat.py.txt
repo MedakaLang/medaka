@@ -1,0 +1,15 @@
+import re, sys
+for f in sys.argv[1:]:
+    print('==', f.split('/')[-1])
+    tot=0; rows=[]; alloc=0; cum=0
+    for l in open(f):
+        m=re.match(r'--> Marking for collection #(\d+) after (\d+) allocated bytes', l)
+        if m: n=int(m.group(1)); alloc=int(m.group(2)); cum+=alloc
+        m=re.match(r'GC #\d+ freed \d+ bytes, heap (\d+) KiB', l)
+        if m: heap=int(m.group(1))
+        m=re.match(r'In-use heap: \d+% \((\d+) KiB pointers \+ (\d+) KiB other\)', l)
+        if m:
+            p=int(m.group(1)); o=int(m.group(2)); rows.append((n,cum,heap,p,o)); tot+=p
+    for n,cum,heap,p,o in rows:
+        print('  #%-3d cum alloc %6.0f MB  heap %5.0f MB  live %4.0f + %3.0f MB' % (n, cum/1048576, heap/1024, p/1024, o/1024))
+    print('  sum of pointer-bearing live over collections: %.0f MB; collections %d' % (tot/1024, len(rows)))

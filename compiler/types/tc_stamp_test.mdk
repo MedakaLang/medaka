@@ -94,6 +94,28 @@ test "enqueueing a module's stamping context queues exactly one, which the drain
     (0, 1, 0)
     (before, queued, length ctx.mcGraph.graphRun.stampCtxs.value)
 
+-- The queue holds every module's context until the graph's drain, so what only the last
+-- module's record is read for must not be reachable from it.  The fixture's seed is
+-- empty, so its cell is told from the module's by a write.
+test "a queued stamping context holds neither its module's hover locals nor its import seed" =
+  let (m, decls) =
+    prepared [("m", "f : Int -> Int\nf x =\n  let twice = x + x\n  twice\n")]
+  let ctx = bodyChecked m decls
+  enqueueStampCtx ctx "m" [] None
+  match map (c => c.scModuleCtx.mcCells) ctx.mcGraph.graphRun.stampCtxs.value
+    [queued] =>
+      queued.seedOut :=
+        { queued.seedOut.value | msImportedDictNames = ["queued"] }
+      expectEqual
+        (True, [], 0, 0)
+        (
+          length ctx.mcCells.localSchemesOut.value >= 2,
+          ctx.mcCells.seedOut.value.msImportedDictNames,
+          length queued.localBindRefs.value,
+          length queued.localSchemesOut.value,
+        )
+    contexts => expectEqual 1 (length contexts)
+
 test "a drain empties the stamp queue the module check filled" =
   let (m, decls) = prepared [("m", callingSz "1")]
   let _ = checkEach m.mcGraph [] decls
