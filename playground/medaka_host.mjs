@@ -177,6 +177,20 @@ export const KEY_EXTERN = {
   mdk_result_len: 'readFile/getEnv result', mdk_result_byte: 'readFile/getEnv result',
 };
 
+// The IPv4 address a URL's host is read as when the URL does not spell that address:
+// `http://127.1/`, `http://010.0.0.1/` (octal: 8.0.0.1), `http://2130706433/`, a host
+// with percent escapes or full-width digits.  `Net` is charged at the URL's text, so
+// such a host is refused and not reached under another name, as the native socket
+// calls refuse it.  `null` for a host that is a name, an IPv6 address, or an IPv4
+// address spelled as itself.
+export function disguisedAddress(url) {
+  let host;
+  try { host = new URL(url).hostname; } catch (_) { return null; }
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+  const written = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#:]*)/.exec(url);
+  return written !== null && written[1] === host ? null : host;
+}
+
 // ── errors ───────────────────────────────────────────────────────────────────
 // A call into a withheld slice.  `capability` is the slice name.
 export class CapabilityError extends Error {
@@ -1422,6 +1436,11 @@ export function createHost(profile, opts = {}) {
         host.resultBuf = enc(scheme === null
           ? `EINVAL: fetchText: unsupported URL ${JSON.stringify(url)} (only absolute http and https URLs)`
           : `EINVAL: fetchText: unsupported URL scheme "${scheme}" (only http and https)`);
+        return 0;
+      }
+      const address = disguisedAddress(url);
+      if (address !== null) {
+        host.resultBuf = enc(`EINVAL: fetchText: the host of ${JSON.stringify(url)} is the address ${address} under another spelling: write four decimal numbers from 0 to 255 with no leading zeros`);
         return 0;
       }
       try {

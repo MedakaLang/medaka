@@ -419,7 +419,10 @@ most of a URL depends on case. A pattern must begin the URL as written and also
 as `fetch` resolves it, so `"https://a.com/public/../x"` is refused under
 `"https://a.com/public/*"`, which the checker's order admits. Under a grant or a
 bound that leaves some URL out it follows no redirect, because nothing has
-judged the target; the call is an `Err` that begins `ENOTCAPABLE`.
+judged the target; the call is an `Err` that begins `ENOTCAPABLE`. A URL whose
+host `fetch` reads as an IPv4 address that the URL does not spell, such as
+`http://127.1/` or `http://010.0.0.1/`, is an `Err` that begins `EINVAL`, under
+any grant: the label is charged at the text, and the address is another name.
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty

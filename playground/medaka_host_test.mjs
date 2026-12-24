@@ -238,6 +238,13 @@ main =
   let _ = try "/relative/path"
   let _ = try "http://stub.test/ok"
   let _ = try "https://stub.test/ok"
+  let _ = try "http://127.1/x"
+  let _ = try "http://010.0.0.1/"
+  let _ = try "http://2130706433/"
+  let _ = try "http://0x7f.0.0.1:8080/x"
+  let _ = try "http://%31%32%37.0.0.1/"
+  let _ = try "http://127.0.0.1./"
+  let _ = try "http://u@127.0.0.1:8080/x"
   try "https://stub.test/bare500"
 `,
   fetchbounds: String.raw`show r = match r
@@ -1105,6 +1112,7 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
   let got;
   try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
   const refused = (u, why) => `${u} -> err: EINVAL: fetchText: unsupported URL ${why}\n`;
+  const disguised = (u, address) => `${u} -> err: EINVAL: fetchText: the host of ${JSON.stringify(u)} is the address ${address} under another spelling: write four decimal numbers from 0 to 255 with no leading zeros\n`;
   const want = refused('file:///etc/hostname', 'scheme "file:" (only http and https)')
     + refused('data:text/plain,hi', 'scheme "data:" (only http and https)')
     + refused('ftp://stub.test/x', 'scheme "ftp:" (only http and https)')
@@ -1113,10 +1121,17 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
     + refused('not a url', '"not a url" (only absolute http and https URLs)')
     + refused('/relative/path', '"/relative/path" (only absolute http and https URLs)')
     + 'http://stub.test/ok -> ok: hello\nhttps://stub.test/ok -> ok: hello\n'
+    + disguised('http://127.1/x', '127.0.0.1')
+    + disguised('http://010.0.0.1/', '8.0.0.1')
+    + disguised('http://2130706433/', '127.0.0.1')
+    + disguised('http://0x7f.0.0.1:8080/x', '127.0.0.1')
+    + disguised('http://%31%32%37.0.0.1/', '127.0.0.1')
+    + disguised('http://127.0.0.1./', '127.0.0.1')
+    + 'http://u@127.0.0.1:8080/x -> ok: hello\n'
     + 'https://stub.test/bare500 -> err: 500\n';
-  check('(v1) fetchText: only http(s) URLs reach fetch; others are Err naming the scheme; empty statusText gives the bare status',
+  check('(v1) fetchText: only http(s) URLs reach fetch; others are Err naming the scheme; an address under another spelling is Err naming the address; empty statusText gives the bare status',
     got.kind === 'done' && got.out === want
-      && JSON.stringify(got.calls) === JSON.stringify(['http://stub.test/ok', 'https://stub.test/ok', 'https://stub.test/bare500']),
+      && JSON.stringify(got.calls) === JSON.stringify(['http://stub.test/ok', 'https://stub.test/ok', 'http://u@127.0.0.1:8080/x', 'https://stub.test/bare500']),
     JSON.stringify(got));
 }
 
