@@ -6,6 +6,7 @@ import frontend.ast.{Decl(..), LetBind(..), bareDecl}
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
+import frontend.visibility.{directIn, nsValues}
 import support.ordmap.{
   OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omLookup
 }
@@ -57,7 +58,7 @@ readWhole among mid = omHasKey "\{mid}_test" among
 -- a function the module keeps to itself.
 readByImporters : List Decl -> List Decl
 readByImporters observed =
-  let exported = omFromNames (flatMap exportedNames observed) omEmpty
+  let exported = omFromNames (directIn nsValues observed) omEmpty
   let isPrivate =
     decl => match valueNames decl
       [] => False
@@ -102,15 +103,6 @@ valueNames decl = match bareDecl decl
   DTypeSig _ name _ _ => [name]
   DFunDef _ name _ _ _ _ => [name]
   DLetGroup _ binds => map ((LetBind name _ _ _) => name) binds
-  _ => []
-
--- The names [decl] declares if it is an exported signature or definition.
--- `export` over a signature marks the signature alone.
-exportedNames : Decl -> List String
-exportedNames decl = match bareDecl decl
-  DTypeSig True _ _ _ => valueNames decl
-  DFunDef True _ _ _ _ _ => valueNames decl
-  DLetGroup True _ => valueNames decl
   _ => []
 
 zipDecls : List Decl -> List Decl -> List (Decl, Decl)

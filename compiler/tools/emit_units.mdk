@@ -34,12 +34,12 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{
-  BinderId(..), Decl(..), ExternDecl, LetBind(..), Loc(..), bareDecl, noDeclLoc
+  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noDeclLoc
 }
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{observedDecls, readWhole}
 import frontend.desugar.{freshBinderId}
-import frontend.visibility.{useModuleIds}
+import frontend.visibility.{directIn, nsValues, useModuleIds}
 import ir.core_ir.{
   CBind(..),
   CClause(..),
@@ -920,7 +920,7 @@ hiddenOf run mid decls names binds entries unfoldings =
         omEmpty
         unfoldings
     let read =
-      flatMap exportedValues decls
+      directIn nsValues decls
         ++ flatMap declRefs (filter isInterface decls)
         ++ flatMap
           (entry =>
@@ -953,19 +953,6 @@ toldNames bodies forwards names = go names omEmpty
             ++ optionOr [] (omLookup name forwards)
             ++ rest)
           (omInsert name () seen)
-
--- The values a declaration exports, by the name its unit binds them under.
--- `export` over a signature marks the signature alone.
-exportedValues : Decl -> List String
-exportedValues decl = match bareDecl decl
-  DTypeSig True name _ _ => [name]
-  DFunDef True name _ _ _ _ => [name]
-  DLetGroup True binds => map ((LetBind name _ _ _) => name) binds
-  DExtern declared => exportedExtern declared
-  _ => []
-
-exportedExtern : ExternDecl -> List String
-exportedExtern declared = if declared.edPub then [declared.edName] else []
 
 isInterface : Decl -> Bool
 isInterface decl = match bareDecl decl
