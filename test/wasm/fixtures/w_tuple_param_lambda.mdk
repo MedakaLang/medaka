@@ -8,3 +8,4 @@ applyAll f xs = match xs
 addPairs ps = applyAll ((a, b) => a + b) ps
 
 main = intToString (addPairs [(1, 2), (3, 4), (10, 20)])
+-- prelude: core

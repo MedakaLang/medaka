@@ -24,16 +24,15 @@
 #     the real-world corpus: lexer/layout/parser/typecheck families + prelude impls)
 #
 # Each fixture is emitted through TWO arms:
-#   • the PROBE arm (llvm_emit_main / wasm_emit_main): parse→desugar→lower→emit,
-#     NO typecheck, NO prelude — a cheap detection-drift signal, but blind to the
-#     dict-param population (no typecheck ⇒ no dictPass ⇒ no `$dict` params);
+#   • the PROBE arm (llvm_emit_typed_main / wasm_emit_typed_main, with runtime.mdk and
+#     core.mdk): the typed front end, and no pruning on either side, so the two sets
+#     must be equal;
 #   • the SHIPPING arm (medaka_emitter / wasm_emit_modules_main with
 #     stdlib/runtime.mdk + stdlib/core.mdk — the exact pair `medaka build` shells
 #     out to): the path users take.  Written as <name>.ship.{llvm,wasm}.tmc.
-#     An unannotated polymorphic builder carries a `$dict` param ONLY here, which
-#     is how TMC once silently declined on every such builder while this census
-#     stayed green (archive/design/WASM-TMC-GAP-DESIGN.md).
-#     The LLVM side runs with MEDAKA_CORE_JITTED=1, the lowering every WasmGC
+#     An unannotated polymorphic builder carries a `$dict` param, and TMC must not
+#     decline on it (archive/design/WASM-TMC-GAP-DESIGN.md).
+#     On both arms the LLVM side runs with MEDAKA_CORE_JITTED=1, the lowering every WasmGC
 #     emitter uses (`PassConfig.jitted`: no static-argument copies), so both
 #     backends decide TMC over the same Core.
 #
@@ -58,8 +57,8 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EMITTER="$ROOT/medaka_emitter"
-LLVM_ONE="$ROOT/test/bin/llvm_emit_main"
-WASM_ONE="$ROOT/test/bin/wasm_emit_main"
+LLVM_ONE="$ROOT/test/bin/llvm_emit_typed_main"
+WASM_ONE="$ROOT/test/bin/wasm_emit_typed_main"
 WASM_MODS="$ROOT/test/bin/wasm_emit_modules_main"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
 CORE="$ROOT/stdlib/core.mdk"
@@ -132,10 +131,10 @@ run_arm() {
       emit_to wasm "$name" "$WASM_MODS" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
     fi
   elif [ "$be" = llvm ]; then
-    emit_to llvm "$name" "$LLVM_ONE" "$fx"
+    emit_to llvm "$name" env MEDAKA_CORE_JITTED=1 "$LLVM_ONE" "$RUNTIME" "$CORE" "$fx"
     emit_to llvm "$name.ship" env MEDAKA_CORE_JITTED=1 "$EMITTER" "$RUNTIME" "$CORE" "$fx"
   else
-    emit_to wasm "$name" "$WASM_ONE" "$fx"
+    emit_to wasm "$name" "$WASM_ONE" "$RUNTIME" "$CORE" "$fx"
     emit_to wasm "$name.ship" "$WASM_MODS" "$RUNTIME" "$CORE" "$fx"
   fi
 }
@@ -245,7 +244,7 @@ is_shipping_item() {
 #
 # Comparison semantics differ BY ARM, and that asymmetry is by design:
 #
-#   • PROBE arm (llvm_emit_main / wasm_emit_main): EXACT parity, as always.
+#   • PROBE arm (llvm_emit_typed_main / wasm_emit_typed_main): EXACT parity, as always.
 #     Neither probe calls wasmReachPass, so any set difference at all is a
 #     real detection/eligibility drift — exactly what this census exists for.
 #

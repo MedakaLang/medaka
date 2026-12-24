@@ -1714,7 +1714,7 @@ anyListM p (x :: rest) =
 -- last field is the self-call: `Some (f x)` returned by `f` would need
 -- `Option T = T`, and the list and tuple cells lower to `::` and tuple nodes, not
 -- applications.  So, for a typechecked program, the one table gives both backends
--- the verdict they computed.  Untyped input (the `wasm_emit_main` probe) can head
+-- the verdict they computed.  Untyped input (the `llvm_emit_main` probe) can head
 -- such a leaf, and there the plan's verdict is the narrower one.
 public export data TrmcVerdicts = TrmcVerdicts {
   eligibleFns : OrdMap Unit,
