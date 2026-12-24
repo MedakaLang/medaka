@@ -1,0 +1,2 @@
+-- Hands on a built-in, a second way to it for extern_two_imports_plugin.mdk.
+export import runtime.{putStrLn}

@@ -2737,15 +2737,15 @@ modulePubDefiners : OrdMap (List (String, (String, String))) ->
 modulePubDefiners before mid decls =
   moduleDefinersUnder ExportedView before mid decls
 
--- A module's definer rows under [view]: its own functions, then the rows its
--- carried paths add.
+-- A module's definer rows under [view]: its own functions and externs, then the rows
+-- its carried paths add.
 moduleDefinersUnder : ExportView ->
   OrdMap (List (String, (String, String))) ->
   String ->
   List Decl ->
   List (String, (String, String))
 moduleDefinersUnder view before mid decls =
-  map (n => (n, (mid, n))) (topFnNamesUnder view decls)
+  map (n => (n, (mid, n))) (topValueNamesUnder view decls)
     ++ reexportDefiners before (carriedPaths view decls)
 
 -- the rows a module's carried paths (`carriedPaths`: its `export import`s, or every
@@ -2805,9 +2805,20 @@ pubTopFnNames : List Decl -> List String
 pubTopFnNames decls = topFnNamesUnder ExportedView decls
 
 topFnNamesUnder : ExportView -> List Decl -> List String
-topFnNamesUnder view decls =
-  let fns = namesToSet (declTopFnNames decls) omEmpty
-  dedup (filterList (n => omHasKey n fns) (directUnder view nsValues decls))
+topFnNamesUnder view decls = valuesAmong (declTopFnNames decls) view decls
+
+-- `topFnNamesUnder` with the externs: every standalone value a module declares.  An
+-- extern left out here has no declaration to compare by, so one reached through two
+-- imports reads as two (`importSupplierKey`, `types/typecheck.mdk`).
+topValueNamesUnder : ExportView -> List Decl -> List String
+topValueNamesUnder view decls =
+  let externs = map (ed => ed.edName) (externDecls decls)
+  valuesAmong (declTopFnNames decls ++ externs) view decls
+
+valuesAmong : List String -> ExportView -> List Decl -> List String
+valuesAmong names view decls =
+  let wanted = namesToSet names omEmpty
+  dedup (filterList (n => omHasKey n wanted) (directUnder view nsValues decls))
 
 -- The ordinary winner and standalone alternative travel together through
 -- import selection, aliases, re-exports, and graph memoization.

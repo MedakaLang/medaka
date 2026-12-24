@@ -750,10 +750,10 @@ guardedPrimitive : Env -> String -> Option String
 guardedPrimitive env n
   | omSize env.internalGuard == 0 = None
   | otherwise = match occurrenceBinding env.bareScope n
-    Some (Bound rung i) =>
+    Some (Bound _ i) =>
       let (Ident _ _ name) = i
-      let primitive = rung == RungPrelude && identModule i == "runtime"
-      let guarded = primitive && omHasKey name env.internalGuard
+      let guarded =
+        identModule i == "runtime" && omHasKey name env.internalGuard
       if guarded then Some name else None
     _ => None
 

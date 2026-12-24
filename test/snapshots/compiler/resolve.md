@@ -754,10 +754,10 @@ guardedPrimitive : Env -> String -> Option String
 guardedPrimitive env n
   | omSize env.internalGuard == 0 = None
   | otherwise = match occurrenceBinding env.bareScope n
-    Some (Bound rung i) =>
+    Some (Bound _ i) =>
       let (Ident _ _ name) = i
-      let primitive = rung == RungPrelude && identModule i == "runtime"
-      let guarded = primitive && omHasKey name env.internalGuard
+      let guarded =
+        identModule i == "runtime" && omHasKey name env.internalGuard
       if guarded then Some name else None
     _ => None
 
@@ -6726,7 +6726,7 @@ stampOneModule mid answer prog =
 (DTypeSig true "openGuard" (TyCon "InternalGuard"))
 (DFunDef false "openGuard" () (EApp (EApp (EVar "InternalGuard") (EVar "TrustNoProject")) (EListLit)))
 (DTypeSig false "guardedPrimitive" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" (PVar "rung") (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "primitive") (EBinOp "&&" (EBinOp "==" (EVar "rung") (EVar "RungPrelude")) (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))))) (DoLet false false (PVar "guarded") (EBinOp "&&" (EVar "primitive") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" PWild (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "guarded") (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EApp (EApp (EVar "fieldOwnerIndexOver") (EVar "omEmpty")) (EVar "pairs")))
 (DTypeSig false "fieldOwnerIndexOver" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
@@ -8373,7 +8373,7 @@ stampOneModule mid answer prog =
 (DTypeSig true "openGuard" (TyCon "InternalGuard"))
 (DFunDef false "openGuard" () (EApp (EApp (EVar "InternalGuard") (EVar "TrustNoProject")) (EListLit)))
 (DTypeSig false "guardedPrimitive" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" (PVar "rung") (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "primitive") (EBinOp "&&" (EBinOp "==" (EVar "rung") (EVar "RungPrelude")) (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))))) (DoLet false false (PVar "guarded") (EBinOp "&&" (EVar "primitive") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "guardedPrimitive" ((PVar "env") (PVar "n")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "env") "internalGuard")) (ELit (LInt 0))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "occurrenceBinding") (EFieldAccess (EVar "env") "bareScope")) (EVar "n")) (arm (PCon "Some" (PCon "Bound" PWild (PVar "i"))) () (EBlock (DoLet false false (PCon "Ident" PWild PWild (PVar "name")) (EVar "i")) (DoLet false false (PVar "guarded") (EBinOp "&&" (EBinOp "==" (EApp (EVar "identModule") (EVar "i")) (ELit (LString "runtime"))) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "env") "internalGuard")))) (DoExpr (EIf (EVar "guarded") (EApp (EVar "Some") (EVar "name")) (EVar "None"))))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EApp (EApp (EVar "fieldOwnerIndexOver") (EVar "omEmpty")) (EVar "pairs")))
 (DTypeSig false "fieldOwnerIndexOver" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))

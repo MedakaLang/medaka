@@ -16,7 +16,7 @@
 # `checkRoute`/`locatedProjectDiags` in compiler/driver/medaka_cli.mdk), with
 # nothing to build beyond `./medaka` itself.
 #
-# A non-exhaustive match or function in the closure also fails, though `check` only
+# A non-exhaustive match, function, guard or binding in the closure also fails, though `check` only
 # warns of one: a constructor added to a compiler ADT without an arm somewhere
 # is a panic waiting in the compiler (#1239). The closure has none, so there is no
 # allow-list; an arm that cannot be reached says so with a `panic`. An `_ =>` arm
@@ -43,7 +43,7 @@
 # for the medaka_cli.mdk closure alone.
 #
 # Usage: sh test/check_self.sh
-# Exit:  0 clean (no error and no non-exhaustive match in the medaka_cli.mdk closure);
+# Exit:  0 clean (no error and no missing case in the medaka_cli.mdk closure);
 #        1 one was found (the located diagnostic is printed);
 #        2 ./medaka is missing/not executable — build it first: make medaka.
 set -u
@@ -72,10 +72,10 @@ fi
 
 # The located non-exhaustive warnings of a `check` output on stdin.
 nonexhaustive_of() {
-  grep -E '^warning: [^ ]+: non-exhaustive ' || true
+  grep -E '^warning: .*:[0-9]+:[0-9]+: (non-exhaustive |guards may not be exhaustive|refutable binding pattern)' || true
 }
 
-# The control keeps the pattern in step with the wording of the two warnings.
+# The control keeps the pattern in step with the wording of the four warnings.
 control="$(mktemp -d)"
 trap 'rm -rf "$control"' EXIT
 cat > "$control/probe.mdk" <<'EOF'
@@ -90,17 +90,26 @@ g c = match c
   A => 1
   B => 2
 
-main = println (f A + g B)
+h : C -> Int
+h c
+  | f c == 1 = 1
+
+k : C -> Int
+k c =
+  let A = c
+  1
+
+main = println (f A + g B + h A + k A)
 EOF
 found="$("$MEDAKA" check "$control/probe.mdk" 2>&1 | nonexhaustive_of | wc -l | tr -d ' ')"
-if [ "$found" != 2 ]; then
-  echo "FAIL: the control program's two non-exhaustive warnings were read as $found; fix nonexhaustive_of in $0"
+if [ "$found" != 4 ]; then
+  echo "FAIL: the control program's four missing-case warnings were read as $found; fix nonexhaustive_of in $0"
   exit 1
 fi
 
 partial="$(printf '%s\n' "$out" | nonexhaustive_of)"
 if [ -n "$partial" ]; then
-  echo "FAIL: compiler source has a non-exhaustive match (medaka_cli.mdk closure); add the missing arm:"
+  echo "FAIL: compiler source leaves a case out (medaka_cli.mdk closure); add it:"
   printf '%s\n' "$partial"
   exit 1
 fi
