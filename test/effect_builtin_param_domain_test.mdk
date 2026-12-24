@@ -17,7 +17,7 @@ import compiler_cli_test_support.{
   fixtureIn,
 }
 import string.{stripSuffix}
-import test.{Expectation, expectAll, fail, pass}
+import test.{Expectation, expectAll, expectEach, fail, pass}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_builtin_param_fixtures" name
@@ -910,6 +910,46 @@ test "a declaration's authority parameter is used at its own domain" = expectAll
       "axis `Host` is written twice",
     ],
     expectCheckAccept (fixture "decl_authority_domain_accept.mdk"),
+  ]
+
+test "an authority has the order of its label, and is none at a label of another" = expectEach
+  [
+    (
+      "a path index at a text label",
+      expectCheckRejectLine (fixture "authority_order_index_reject.mdk") [
+        "authority_order_index_reject.mdk:10:",
+        "authority `p` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a text binder at a path label",
+      expectCheckRejectLine (fixture "authority_order_binder_reject.mdk") [
+        "authority_order_binder_reject.mdk:5:",
+        "authority `p` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a text parameter in a field's path row",
+      expectCheckRejectLine (fixture "authority_order_field_reject.mdk") [
+        "authority_order_field_reject.mdk:4:",
+        "authority `p` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a text axis and a path label",
+      expectCheckRejectLine (fixture "authority_order_axis_reject.mdk") [
+        "authority_order_axis_reject.mdk:7:",
+        "authority `host` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a path-qualified value at a text label",
+      expectCheckRejectLine (fixture "authority_order_value_reject.mdk") [
+        "authority_order_value_reject.mdk:17:",
+        "performs <Store> where only <Stdout, Store \"a/*\"> is allowed",
+      ],
+    ),
+    ("one order", expectCheckAccept (fixture "authority_order_accept.mdk")),
   ]
 
 test "a catalog redeclaration at an index join covers every term" = expectAll [

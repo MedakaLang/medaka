@@ -1,5 +1,5 @@
 # META
-source_lines=3230
+source_lines=3242
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -56,6 +56,7 @@ import types.tc_diag_text.{
   authorityParamAsTypeMsg,
   authorityTermAsTypeMsg,
   binderDomainMsg,
+  binderOrderMsg,
   binderDomainTypeMsg,
   binderNoDomainMsg,
   binderTypeMsg,
@@ -190,6 +191,7 @@ import types.effect_domain.{
   Param(..),
   canonParam,
   domainKey,
+  orderKey,
   extendParam,
   lookupAxis,
   subTopOf,
@@ -1241,9 +1243,10 @@ isStringTy : Ty -> Bool
 isStringTy (TyCon { tyConName = n }) = n == "String"
 isStringTy _ = False
 
--- Two Products are one domain only when their schemas agree.
+-- Two Products are one domain only when their schemas agree, and two Prefix
+-- labels only when they compare elements in one order.
 sameDomainTop : Param -> Param -> Bool
-sameDomainTop p q = domainKey p == domainKey q
+sameDomainTop p q = domainKey p == domainKey q && orderKey p == orderKey q
 
 sigVarsWithRows : List (String, Ref Effvar) -> SigVars -> SigVars
 sigVarsWithRows rows sv = SigVars { sv | svRows = rows ++ sv.svRows }
@@ -1265,18 +1268,27 @@ sigVarsUnion inner outer = SigVars {
 export
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
 reportBinderDomains mctx ty uses =
-  fold
-    (_ u =>
-      if anyList
-        (v => fst v == fst u && not (sameDomainTop (snd u) (snd v)))
-        uses then
-        pushTypeErrorAt
-          mctx
-          TAuthorityDomain
-          (firstTyLoc ty)
-          (binderDomainMsg (fst u)))
-    ()
+  each
+    (u =>
+      let clashes =
+        filter (v => fst v == fst u && not (sameDomainTop (snd u) (snd v))) uses
+      match clashes
+        v :: _ =>
+          pushTypeErrorAt
+            mctx
+            TAuthorityDomain
+            (firstTyLoc ty)
+            (domainClashMsg (fst u) (snd u) (snd v))
+        [] => ())
     uses
+
+-- Two labels of one shape that compare in different orders are named by their
+-- orders; the message is the same whichever of the two uses is met first.
+domainClashMsg : String -> Param -> Param -> String
+domainClashMsg n p q
+  | domainKey p /= domainKey q = binderDomainMsg n
+  | orderKey p < orderKey q = binderOrderMsg n (orderKey p, orderKey q)
+  | otherwise = binderOrderMsg n (orderKey q, orderKey p)
 
 -- A name is an authority binder of the signature only where something binds
 -- it: a named argument (of type `String`, else `checkAuthorityBinder` reports
@@ -3238,7 +3250,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("types" "tc_types") ((mem "ImplEnv" false) (mem "ImplRow" false) (mem "Kind" true) (mem "SigVars" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "stripEff" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityAtomicLabelMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "binderDomainTypeMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityAtomicLabelMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "ieRowLoc" false) (mem "ieRowTriple" false) (mem "ieRowsOwnedBy" false) (mem "openedHead" false) (mem "tabNameLookup" false) (mem "KindReads" true) (mem "ceParamKindsAt" false) (mem "kindEq" false) (mem "kindOfParams" false) (mem "kindParams" false) (mem "kindTypeOnly" false) (mem "headKindsIn" false) (mem "varKindsOf" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
@@ -3251,7 +3263,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppConName" false) (mem "ppTy" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "orderKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -3449,7 +3461,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "isStringTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EBinOp "==" (EVar "n") (ELit (LString "String"))))
 (DFunDef false "isStringTy" (PWild) (EVar "False"))
 (DTypeSig false "sameDomainTop" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
-(DFunDef false "sameDomainTop" ((PVar "p") (PVar "q")) (EBinOp "==" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))))
+(DFunDef false "sameDomainTop" ((PVar "p") (PVar "q")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))) (EBinOp "==" (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "q")))))
 (DTypeSig false "sigVarsWithRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyCon "SigVars") (TyCon "SigVars"))))
 (DFunDef false "sigVarsWithRows" ((PVar "rows") (PVar "sv")) (EVariantUpdate "SigVars" (EVar "sv") ((fa "svRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "sv") "svRows"))))))
 (DTypeSig true "sigVarsWithAuths" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar")))) (TyFun (TyCon "SigVars") (TyCon "SigVars"))))
@@ -3457,7 +3469,9 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "sigVarsUnion" (TyFun (TyCon "SigVars") (TyFun (TyCon "SigVars") (TyCon "SigVars"))))
 (DFunDef false "sigVarsUnion" ((PVar "inner") (PVar "outer")) (ERecordCreate "SigVars" ((fa "svRows" (EBinOp "++" (EFieldAccess (EVar "inner") "svRows") (EFieldAccess (EVar "outer") "svRows"))) (fa "svAuths" (EBinOp "++" (EFieldAccess (EVar "inner") "svAuths") (EFieldAccess (EVar "outer") "svAuths"))))))
 (DTypeSig true "reportBinderDomains" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Unit")))))
-(DFunDef false "reportBinderDomains" ((PVar "mctx") (PVar "ty") (PVar "uses")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "u")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "v")) (EApp (EVar "fst") (EVar "u"))) (EApp (EVar "not") (EApp (EApp (EVar "sameDomainTop") (EApp (EVar "snd") (EVar "u"))) (EApp (EVar "snd") (EVar "v"))))))) (EVar "uses")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "binderDomainMsg") (EApp (EVar "fst") (EVar "u")))) (ELit LUnit)))) (ELit LUnit)) (EVar "uses")))
+(DFunDef false "reportBinderDomains" ((PVar "mctx") (PVar "ty") (PVar "uses")) (EApp (EApp (EVar "each") (ELam ((PVar "u")) (EBlock (DoLet false false (PVar "clashes") (EApp (EApp (EVar "filter") (ELam ((PVar "v")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "v")) (EApp (EVar "fst") (EVar "u"))) (EApp (EVar "not") (EApp (EApp (EVar "sameDomainTop") (EApp (EVar "snd") (EVar "u"))) (EApp (EVar "snd") (EVar "v"))))))) (EVar "uses"))) (DoExpr (EMatch (EVar "clashes") (arm (PCons (PVar "v") PWild) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "domainClashMsg") (EApp (EVar "fst") (EVar "u"))) (EApp (EVar "snd") (EVar "u"))) (EApp (EVar "snd") (EVar "v"))))) (arm (PList) () (ELit LUnit))))))) (EVar "uses")))
+(DTypeSig false "domainClashMsg" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))
+(DFunDef false "domainClashMsg" ((PVar "n") (PVar "p") (PVar "q")) (EIf (EBinOp "/=" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))) (EApp (EVar "binderDomainMsg") (EVar "n")) (EIf (EBinOp "<" (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "q"))) (EApp (EApp (EVar "binderOrderMsg") (EVar "n")) (ETuple (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "q")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "binderOrderMsg") (EVar "n")) (ETuple (EApp (EVar "orderKey") (EVar "q")) (EApp (EVar "orderKey") (EVar "p")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "authorityBinderBound" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "authorityBinderBound" ((PVar "named") (PVar "authNames") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "isStringTy") (EVar "a"))) (arm (PCon "None") () (EApp (EApp (EVar "contains") (EVar "n")) (EVar "authNames")))))
 (DTypeSig true "reportUnboundAuthorityNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyCon "Unit")))))
@@ -3865,7 +3879,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("types" "tc_types") ((mem "ImplEnv" false) (mem "ImplRow" false) (mem "Kind" true) (mem "SigVars" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "stripEff" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityAtomicLabelMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "binderDomainTypeMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityAtomicLabelMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "ieRowLoc" false) (mem "ieRowTriple" false) (mem "ieRowsOwnedBy" false) (mem "openedHead" false) (mem "tabNameLookup" false) (mem "KindReads" true) (mem "ceParamKindsAt" false) (mem "kindEq" false) (mem "kindOfParams" false) (mem "kindParams" false) (mem "kindTypeOnly" false) (mem "headKindsIn" false) (mem "varKindsOf" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
@@ -3878,7 +3892,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppConName" false) (mem "ppTy" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "orderKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -4076,7 +4090,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "isStringTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EBinOp "==" (EVar "n") (ELit (LString "String"))))
 (DFunDef false "isStringTy" (PWild) (EVar "False"))
 (DTypeSig false "sameDomainTop" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
-(DFunDef false "sameDomainTop" ((PVar "p") (PVar "q")) (EBinOp "==" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))))
+(DFunDef false "sameDomainTop" ((PVar "p") (PVar "q")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))) (EBinOp "==" (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "q")))))
 (DTypeSig false "sigVarsWithRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyCon "SigVars") (TyCon "SigVars"))))
 (DFunDef false "sigVarsWithRows" ((PVar "rows") (PVar "sv")) (EVariantUpdate "SigVars" (EVar "sv") ((fa "svRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "sv") "svRows"))))))
 (DTypeSig true "sigVarsWithAuths" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar")))) (TyFun (TyCon "SigVars") (TyCon "SigVars"))))
@@ -4084,7 +4098,9 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "sigVarsUnion" (TyFun (TyCon "SigVars") (TyFun (TyCon "SigVars") (TyCon "SigVars"))))
 (DFunDef false "sigVarsUnion" ((PVar "inner") (PVar "outer")) (ERecordCreate "SigVars" ((fa "svRows" (EBinOp "++" (EFieldAccess (EVar "inner") "svRows") (EFieldAccess (EVar "outer") "svRows"))) (fa "svAuths" (EBinOp "++" (EFieldAccess (EVar "inner") "svAuths") (EFieldAccess (EVar "outer") "svAuths"))))))
 (DTypeSig true "reportBinderDomains" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Unit")))))
-(DFunDef false "reportBinderDomains" ((PVar "mctx") (PVar "ty") (PVar "uses")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "u")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "v")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "v")) (EApp (EVar "fst") (EVar "u"))) (EApp (EVar "not") (EApp (EApp (EVar "sameDomainTop") (EApp (EVar "snd") (EVar "u"))) (EApp (EVar "snd") (EVar "v"))))))) (EVar "uses")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "binderDomainMsg") (EApp (EVar "fst") (EVar "u")))) (ELit LUnit)))) (ELit LUnit)) (EVar "uses")))
+(DFunDef false "reportBinderDomains" ((PVar "mctx") (PVar "ty") (PVar "uses")) (EApp (EApp (EDictApp "each") (ELam ((PVar "u")) (EBlock (DoLet false false (PVar "clashes") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "v")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "v")) (EApp (EVar "fst") (EVar "u"))) (EApp (EVar "not") (EApp (EApp (EVar "sameDomainTop") (EApp (EVar "snd") (EVar "u"))) (EApp (EVar "snd") (EVar "v"))))))) (EVar "uses"))) (DoExpr (EMatch (EVar "clashes") (arm (PCons (PVar "v") PWild) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "domainClashMsg") (EApp (EVar "fst") (EVar "u"))) (EApp (EVar "snd") (EVar "u"))) (EApp (EVar "snd") (EVar "v"))))) (arm (PList) () (ELit LUnit))))))) (EVar "uses")))
+(DTypeSig false "domainClashMsg" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "String")))))
+(DFunDef false "domainClashMsg" ((PVar "n") (PVar "p") (PVar "q")) (EIf (EBinOp "/=" (EApp (EVar "domainKey") (EVar "p")) (EApp (EVar "domainKey") (EVar "q"))) (EApp (EVar "binderDomainMsg") (EVar "n")) (EIf (EBinOp "<" (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "q"))) (EApp (EApp (EVar "binderOrderMsg") (EVar "n")) (ETuple (EApp (EVar "orderKey") (EVar "p")) (EApp (EVar "orderKey") (EVar "q")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "binderOrderMsg") (EVar "n")) (ETuple (EApp (EVar "orderKey") (EVar "q")) (EApp (EVar "orderKey") (EVar "p")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "authorityBinderBound" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "authorityBinderBound" ((PVar "named") (PVar "authNames") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "isStringTy") (EVar "a"))) (arm (PCon "None") () (EApp (EApp (EVar "contains") (EVar "n")) (EVar "authNames")))))
 (DTypeSig true "reportUnboundAuthorityNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyCon "Unit")))))

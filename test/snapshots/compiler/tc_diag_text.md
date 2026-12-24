@@ -1,5 +1,5 @@
 # META
-source_lines=2079
+source_lines=2090
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -409,6 +409,17 @@ export
 binderDomainMsg : String -> String
 binderDomainMsg n =
   "authority `\{n}` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"
+
+-- [orders] are the two order keys (`orderKey`), the lesser first.
+export
+binderOrderMsg : String -> (String, String) -> String
+binderOrderMsg n (a, b) =
+  "authority `\{n}` is used at a label that compares \{orderWord a} and at one that compares \{orderWord b}, and one pattern admits different strings in each; name a second binder for the other label"
+
+orderWord : String -> String
+orderWord "path" = "paths"
+orderWord "program" = "program names"
+orderWord _ = "text"
 
 -- [diags] (newest first, as the sticky list holds them) in push order, deduplicated
 -- per goal.
@@ -2202,6 +2213,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "binderTypeMsg" ((PVar "n") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "named argument `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has type `"))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`, but an effect atom names it as an authority, and only a `String` argument can be one; give `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` the type `String` or write the label bare"))))
 (DTypeSig true "binderDomainMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "binderDomainMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "authority `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"))))
+(DTypeSig true "binderOrderMsg" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "binderOrderMsg" ((PVar "n") (PTuple (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used at a label that compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "a")))) (ELit (LString " and at one that compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "b")))) (ELit (LString ", and one pattern admits different strings in each; name a second binder for the other label"))))
+(DTypeSig false "orderWord" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "orderWord" ((PLit (LString "path"))) (ELit (LString "paths")))
+(DFunDef false "orderWord" ((PLit (LString "program"))) (ELit (LString "program names")))
+(DFunDef false "orderWord" (PWild) (ELit (LString "text")))
 (DTypeSig true "stickyDiagsInPushOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "stickyDiagsInPushOrder" ((PVar "diags")) (EApp (EApp (EVar "dedupBy") (EVar "tcDiagGoalKey")) (EApp (EVar "reverseL") (EVar "diags"))))
 (DTypeSig true "tcDiagGoalKey" (TyFun (TyTuple (TyCon "String") (TyCon "TcDiag")) (TyCon "String")))
@@ -2835,6 +2852,12 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "binderTypeMsg" ((PVar "n") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "named argument `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has type `"))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`, but an effect atom names it as an authority, and only a `String` argument can be one; give `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` the type `String` or write the label bare"))))
 (DTypeSig true "binderDomainMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "binderDomainMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "authority `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"))))
+(DTypeSig true "binderOrderMsg" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "binderOrderMsg" ((PVar "n") (PTuple (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "authority `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used at a label that compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "a")))) (ELit (LString " and at one that compares "))) (EApp (EVar "$core.display") (EApp (EVar "orderWord") (EVar "b")))) (ELit (LString ", and one pattern admits different strings in each; name a second binder for the other label"))))
+(DTypeSig false "orderWord" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "orderWord" ((PLit (LString "path"))) (ELit (LString "paths")))
+(DFunDef false "orderWord" ((PLit (LString "program"))) (ELit (LString "program names")))
+(DFunDef false "orderWord" (PWild) (ELit (LString "text")))
 (DTypeSig true "stickyDiagsInPushOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))
 (DFunDef false "stickyDiagsInPushOrder" ((PVar "diags")) (EApp (EApp (EVar "dedupBy") (EVar "tcDiagGoalKey")) (EApp (EVar "reverseL") (EVar "diags"))))
 (DTypeSig true "tcDiagGoalKey" (TyFun (TyTuple (TyCon "String") (TyCon "TcDiag")) (TyCon "String")))

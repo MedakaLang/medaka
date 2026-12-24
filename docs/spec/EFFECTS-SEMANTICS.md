@@ -851,9 +851,16 @@ to the binder, not to the argument's type: the argument is still checked as
 `String @κ`, never as a value qualified by the label. So
 `(dir : String @Store) -> String @dir` is a pure helper whose result carries
 its argument's authority, and a binder with a written domain may still be named
-by atoms and indices of that domain. A binder used by two compatible Prefix
-labels shares a variable; sources of incompatible domains are ill-formed
-(`T-AUTHORITY-DOMAIN`), and so is a qualifier naming a named argument that none
+by atoms and indices of that domain. A binder used by two Prefix labels of
+one order (§2.3: paths, program names, or text) shares a variable; sources of
+incompatible domains are ill-formed (`T-AUTHORITY-DOMAIN`), and two Prefix
+labels of different orders are incompatible: `"a/*"` admits `.//a/x` as a path
+and `a/../x` as text, so an authority admitted in one order says nothing in the
+other. `(p : Authority FileRead)` cannot index `<Store p>`, nor
+`(p : String @Store)` a `<FileRead p>`. A value whose qualifier is a path or a
+program authority, passed where a text label reads it, is charged at that
+label's whole domain; a text qualifier passed to a path label is read in the
+path order, and the runtime compares the real path. So is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
 A type alias's right-hand side is held to the same rules for the qualifiers it writes,
