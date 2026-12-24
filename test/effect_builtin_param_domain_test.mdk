@@ -1060,6 +1060,26 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
       ],
     ),
     (
+      "a text qualifier at an Exec label: exact, under a directory, labelled",
+      expectCheckAccept (fixture "qualifier_text_pattern_at_exec.mdk"),
+    ),
+    (
+      "a text pattern with no slash is the whole Exec label",
+      expectCheckRejectLine (fixture
+        "qualifier_text_pattern_at_exec_reject.mdk") [
+        "qualifier_text_pattern_at_exec_reject.mdk:10:",
+        "performs <Exec> where only <Exec \"usr*\", Stdout> is allowed",
+      ],
+    ),
+    (
+      "a program-name pattern holds no path",
+      expectCheckRejectLine (fixture
+        "qualifier_program_pattern_holds_no_path_reject.mdk") [
+        "qualifier_program_pattern_holds_no_path_reject.mdk:3:",
+        "reaches \"usr/x\" where its declared bound admits only \"usr*\"",
+      ],
+    ),
+    (
       "two written bounds of different orders in an invariant slot",
       expectCheckRejectLine (fixture
         "qualifier_order_written_invariant_reject.mdk") [

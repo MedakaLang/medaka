@@ -886,7 +886,12 @@ other. `(p : Authority FileRead)` cannot index `<Store p>`, nor
 `(p : String @Store)` a `<FileRead p>`. A value whose qualifier is a path or a
 program authority, passed where a text label reads it, is charged at that
 label's whole domain; a text qualifier passed to a path label is read in the
-path order, and the runtime compares the real path. The same holds wherever
+path order, and the runtime compares the real path. At a program label a text
+element is read as written when it is exact or has a `/` before its `*`; a
+pattern with no `/` holds paths as well as names (`"usr*"` holds `usr/x`,
+which the program-name pattern `usr*` does not admit), so it is that label's
+whole domain, and `String @Exec "usr*"` is the bound that names programs. The
+same holds wherever
 the two meet. An element of one order lies within no element of another, at
 the top of a type and under a type constructor alike, so a path authority is
 not within the text bound `String @"a/*"` and the bound that holds it names
@@ -900,9 +905,10 @@ that moves a value from a text-indexed type into a path-indexed one keeps a
 bound only where its signature writes the bound out
 (`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
 value of a text-indexed type passed to a path label where its index is not yet
-solved (inside a local function) is likewise that label's whole domain, and an
-annotation on the value states its bound again: `wr (p : String @"a/x")`
-is held to the value as text and read at the label as written. Two
+solved (inside a local function) is likewise that label's whole domain. An
+annotation that is the argument itself, or the right-hand side of the `let`
+that names it, states the bound again: `wr (p : String @"a/x")` is held to the
+value as text and read at the label as written. Two
 indices of different orders are never equal (`T-AUTHORITY-DOMAIN`), and
 neither are two written qualifiers in an invariant slot, since a `Ref` would
 otherwise be written at one and read at the other.
