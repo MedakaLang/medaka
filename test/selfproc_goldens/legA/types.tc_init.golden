@@ -27,7 +27,6 @@ dispatchKey : InitWalk -> InitMention -> String -> List InitMention -> List Init
 dispatchTo : InitWalk -> InitMention -> List String -> List InitMention -> List InitMention
 evalCtx : WalkCtx -> WalkCtx
 expandFrontier : (String -> Bool) -> Map String (List String) -> List String -> Map String (Option String) -> (List String, Map String (Option String))
-firstOrder : List InitNode -> Int
 graphBy : (InitWalk -> Map String (List LocalDefault) -> Map String Unit -> List RawNode -> List InitNode) -> InitInputs -> InitGraph
 initGraphOf : InitInputs -> InitGraph
 initInputsAt : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (String -> Option String) -> (String -> Option String) -> InitInputs
@@ -38,6 +37,7 @@ initialisedValues : InitGraph -> List InitNode
 isCtorName : String -> Bool
 isDeferSpelling : String -> Bool
 isGuarded : WalkCtx -> Bool
+isInitialised : InitGraph -> InitNode -> Bool
 isNullaryClause : FunClause -> Bool
 isPreludeDefer : InitWalk -> Map String Unit -> String -> Bool
 kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int -> Map Int Int -> List String -> List String
@@ -82,6 +82,7 @@ spine : Expr -> List Expr -> (Expr, List Expr)
 sugarMethodRef : InitWalk -> WalkCtx -> String -> List InitMention -> List InitMention
 toEvery : InitWalk -> InitMention -> List InitMention -> List InitMention
 toImpls : InitMention -> List String -> List InitMention -> List InitMention
+turnOf : InitGraph -> List InitNode -> Int
 tyConstraintKeys : Ty -> List String -> List String
 unwindPath : Map String (Option String) -> String -> List String -> List String
 valueNamesOf : InitGraph -> Map String Unit
