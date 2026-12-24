@@ -440,7 +440,11 @@ function mdkHexFloat(ip, fp, pexp) {
 }
 
 const enc = (s) => new TextEncoder().encode(s);
-const dec = (a) => new TextDecoder('utf-8').decode(a instanceof Uint8Array ? a : new Uint8Array(a));
+// `ignoreBOM` keeps a leading U+FEFF: without it the decoder drops one, and a name, a
+// grant element or a URL that begins with it would be another name here than the one
+// the program's row and the native runtime read.
+const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
+const dec = (a) => utf8.decode(a instanceof Uint8Array ? a : new Uint8Array(a));
 // A byte string holds one char per byte (Node's `latin1`), so `===`, `startsWith` and
 // `length` on two of them compare and count bytes, as strcmp, strncmp and strlen do.
 const byteString = (bytes) => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return s; };
@@ -1315,8 +1319,11 @@ export function createHost(profile, opts = {}) {
       if (refused !== null) return refuseErr(refused);
       try { host.vfs.fsync(p); return 1; } catch (e) { return fail(e); }
     },
+    // No variable's name holds a NUL, and the embedder's lookup would stop at one and
+    // answer for the name before it; the native runtime answers `None`.
     mdk_get_env: () => {
-      const v = host.getEnv(takePath());
+      const name = takePath();
+      const v = name.includes('\0') ? undefined : host.getEnv(name);
       if (v === undefined) { host.resultBuf = new Uint8Array(0); return 0; }
       host.resultBuf = enc(v); return 1;
     },
@@ -1533,7 +1540,7 @@ function decodeJsArgs(params, wire, bytes) {
     if (p === 'Unit') continue;
     const w = wire[wi++];
     if (p === 'String') {
-      args.push(new TextDecoder().decode(bytes.subarray(at, at + w)));
+      args.push(utf8.decode(bytes.subarray(at, at + w)));
       at += w;
     } else if (p === 'Array') {
       const a = new BigInt64Array(w);

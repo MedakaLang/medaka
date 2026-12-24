@@ -108,7 +108,9 @@ const vfs = {
     fs.chmodSync(p, mode);
   },
   // mkdtemp(3) under `base`; the path is made absolute
-  mkdtemp: (base, prefix) => nodePath.resolve(fs.mkdtempSync(nodePath.join(base, prefix))),
+  // The prefix is the start of the new name, joined as text: `path.join` would read a
+  // prefix of `..` or `.` as a step and make the directory outside `base`.
+  mkdtemp: (base, prefix) => nodePath.resolve(fs.mkdtempSync(`${base}/${prefix}`)),
   mkdir: (p) => fs.mkdirSync(p, 0o755),
   unlink: (p) => fs.unlinkSync(p),   // a link is removed itself, not its target
   rmdir: (p) => fs.rmdirSync(p),
@@ -162,7 +164,9 @@ import(hostUrl).then(async ({ createHost, runProgram, OldEntryShape, PROFILES, p
     return;
   }
   const granted = profileSlices(profile);
-  const wired = { vfs, args, getEnv: (n) => process.env[n], stdin };
+  // An own entry only: `process.env.toString` is a function of every object.
+  const getEnv = (n) => (Object.hasOwn(process.env, n) ? process.env[n] : undefined);
+  const wired = { vfs, args, getEnv, stdin };
   const wire = { vfs: 'fs', args: 'args', getEnv: 'env', stdin: 'stdin' };
   const node = Object.fromEntries(Object.keys(wired).filter((k) => granted.includes(wire[k])).map((k) => [k, wired[k]]));
   const bindings = bindingsPath ? await import(pathToFileURL(nodePath.resolve(bindingsPath)).href) : {};

@@ -809,6 +809,35 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     checks.every(Boolean), JSON.stringify(checks));
 }
 
+// A name is the bytes the program wrote.  A decoder that drops a leading U+FEFF makes the
+// element `\u{feff}*` the whole label and the name `\u{feff}secret.txt` another file; an
+// embedder's lookup that stops at a NUL answers for the variable named before it.
+{
+  const v = new MemoryVfs([['secret.txt', new Uint8Array([83])]]);
+  const getEnv = (name) => (name.split('\0')[0] === 'HOME' ? '/h' : undefined);
+  const host = createHost('wasmgc/node', { vfs: v, getEnv });
+  const env = host.imports.env;
+  const bytes = (s) => new TextEncoder().encode(s);
+  const named = (path) => { env.mdk_path_reset(); for (const b of bytes(path)) env.mdk_path_push(b); };
+  const read = (path, element) => {
+    env.mdk_grant_reset();
+    for (const b of bytes(element)) env.mdk_grant_push(b);
+    env.mdk_grant_push(-1);
+    named(path);
+    return env.mdk_read_file();
+  };
+  const variable = (name) => { named(name); return env.mdk_get_env(); };
+  const checks = [
+    read('secret.txt', 'secret.txt') === 1,
+    read('\u{feff}secret.txt', '\u{feff}secret.txt') === 0,
+    read('secret.txt', '\u{feff}*') === 0,
+    variable('HOME') === 1,
+    variable('HOME\0x') === 0,
+  ];
+  check('host: a leading U+FEFF is part of a name and of a grant element, and no variable is named with a NUL',
+    checks.every(Boolean), JSON.stringify(checks));
+}
+
 // Exercise the public temporary-entry API through the browser worker.
 {
   const messages = await runInWorker(build('temporary', 'wasmgc/browser-worker'));
