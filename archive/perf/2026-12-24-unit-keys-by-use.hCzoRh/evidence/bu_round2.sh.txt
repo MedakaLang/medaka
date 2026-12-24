@@ -1,0 +1,36 @@
+#!/bin/sh
+# bu_round2.sh: the harder cases, each against an emission from nothing.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk; L=$T/stdlib/list.mdk
+base() { cp $S/util.mdk.orig $U; cp $S/list.mdk.orig $L; }
+base
+sh $S/bu_run.sh warm warm
+echo "== e2 body of a function only its module calls (editRow)"; sed -i '372s/(left + 1)/(1 + left)/' $U; NOFULL=1 sh $S/bu_case.sh e2; base
+echo "== e9 two small functions change places (maxI, minI)"; python3 -I - "$U" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+i=s.index('export\nmaxI : Int -> Int -> Int'); j=s.index('export\nminI : Int -> Int -> Int'); k=s.index('-- Levenshtein edit distance')
+assert i<j<k
+open(p,'w').write(s[:i]+s[j:k]+s[i:j]+s[k:])
+PY
+cmp -s $U $S/util.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh e9; base
+echo "== e10 body of a small stdlib function (list.reverse)"; sed -i '281s/reverseOnto xs \[\]/reverseOnto (xs) []/' $L; sed -i '281s/reverse xs = reverseOnto (xs) \[\]/reverse ys = reverseOnto ys []/' $L; cmp -s $L $S/list.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh e10; base
+echo "== e11 body of a small stdlib function, a different body (list.singleton)"; sed -i '32s/singleton a = \[a\]/singleton a = a :: []/' $L; cmp -s $L $S/list.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh e11; base
+echo "== e12 a large function becomes small (editDistance)"; python3 -I - "$U" <<'PY'
+import sys,re
+p=sys.argv[1]; s=open(p).read()
+i=s.index('\neditDistance a b')
+j=s.index('\n\n', i+1)
+# the body up to the next blank line, replaced by a one-line body of the same type
+open(p,'w').write(s[:i]+'\neditDistance a b = stringLength a + stringLength b'+s[j:])
+PY
+cmp -s $U $S/util.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh e12; base
+echo "== full emission, one process, from nothing (instructions)"
+D=$S/prof.bu.fullone; rm -rf $D $S/bu.one.m $S/bu.one.u; mkdir -p $D/units $S/bu.one.m $S/bu.one.u
+cd $T && env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$S/bu.one.u MEDAKA_UNIT_COMPILER=ab-compare \
+  MEDAKA_MODULE_STORE=$S/bu.one.m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+  perf stat -e instructions:u,task-clock -x, -o $D/stat ${BIN:-/root/medaka/.claude/worktrees/silly-noodling-ullman/medaka} $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err
+echo "  rc=$? $(grep instructions $D/stat | cut -d, -f1 | awk '{printf "%.2f G", $1/1e9}') $(grep task-clock $D/stat | cut -d, -f1 | awk '{printf "%.1f s", $1/1000}')"
+rm -rf $S/bu.one.m $S/bu.one.u
+uptime

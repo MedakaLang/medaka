@@ -1,0 +1,20 @@
+#!/bin/sh
+# ab_bodies.sh: the compiler built with bodies handed between units against the one
+# built with none, on two workloads over the scratch copy of the sources.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+cd $T || exit 1
+for b in bodies nobodies bodies nobodies; do
+  D=$S/prof.ab.$b; rm -rf $D; mkdir -p $D
+  env MEDAKA_MODULE_STORE= MEDAKA_ROOT=$T nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    perf stat -e instructions:u,task-clock -x, -o $D/stat $S/cli.$b check $T/compiler/driver/medaka_cli.mdk > $D/out 2> $D/err
+  echo "check $b rc=$? $(grep instructions $D/stat | cut -d, -f1 | awk '{printf "%.2f G", $1/1e9}') $(grep task-clock $D/stat | cut -d, -f1 | awk '{printf "%.1f s", $1/1000}') $(tail -1 $D/out | cut -c1-80)"
+done
+for b in bodies nobodies; do
+  D=$S/prof.abemit.$b; rm -rf $D $S/ab.ustore.$b; mkdir -p $D/units $S/ab.ustore.$b
+  env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$S/ab.ustore.$b MEDAKA_UNIT_COMPILER=ab-compare MEDAKA_MODULE_STORE= \
+    MEDAKA_UNIT_JOBS=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    perf stat -e instructions:u,task-clock -x, -o $D/stat $S/cli.$b $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err
+  echo "emit $b rc=$? $(grep instructions $D/stat | cut -d, -f1 | awk '{printf "%.2f G", $1/1e9}') $(grep task-clock $D/stat | cut -d, -f1 | awk '{printf "%.1f s", $1/1000}')"
+done
+diff -rq $S/ab.ustore.bodies $S/ab.ustore.nobodies > /dev/null && echo "stores identical" || echo "stores differ"

@@ -94,7 +94,7 @@ import tools.gate_source.{
   charAtOr, importedModules, nativeRootMarkers, rootedPaths, shellRootMarkers,
   stripComments
 }
-import support.char.{isIdentChar}
+import support.char.{isIdentChar, containsWord}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys}
 import support.util.{
   envOr,
@@ -2324,31 +2324,6 @@ precededByLet cs i =
     && arrayGetUnsafe (k - 2) cs == 'e'
     && arrayGetUnsafe (k - 1) cs == 't'
     && (k == 3 || not (isIdentChar (arrayGetUnsafe (k - 4) cs)))
-
--- `haystack` names `w` as a whole word, rather than as a fragment of some
--- longer identifier. `rule-stdlib-reimpl` matches on the declared signature
--- alone, which `string.contains` shares; taking its suggestion would drop the
--- boundary condition that is the entire point here, so a call name would match
--- inside any longer identifier that happens to embed it.
-containsWord : String -> String -> Bool
--- lint-disable-next-line rule-stdlib-reimpl
-containsWord w haystack = wordBoundary (strSplit w haystack)
-
-wordBoundary : List String -> Bool
-wordBoundary (a :: b :: rest) =
-  not (endsIdent a) && not (startsIdent b) || wordBoundary (b :: rest)
-wordBoundary _ = False
-
-endsIdent : String -> Bool
-endsIdent s =
-  let cs = stringToChars s
-  let n = arrayLength cs
-  n > 0 && isIdentChar (arrayGetUnsafe (n - 1) cs)
-
-startsIdent : String -> Bool
-startsIdent s =
-  let cs = stringToChars s
-  arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
 
 {- | The spawn sites in `src` that no grading evidence answers for.
 

@@ -116,6 +116,7 @@ public export data DiagCode =
   | RInternalExtern
   | RMethodNotInInterface
   | RMisplacedAuthorityBinder
+  | RMisplacedContext
   | RModuleLoad
   | RNewtypeCtorPrivate
   | RNoExportedCtors
@@ -123,6 +124,7 @@ public export data DiagCode =
   | ROrPatternBinders
   | ROrPatternMisplaced
   | ROrphanSignature
+  | RDefaultWithoutSignature
   | RPackageManifest
   | RPrivateName
   | RPrivilegedReexport
@@ -334,6 +336,7 @@ codeText RImportOwnName = "R-IMPORT-OWN-NAME"
 codeText RInternalExtern = "R-INTERNAL-EXTERN"
 codeText RMethodNotInInterface = "R-METHOD-NOT-IN-INTERFACE"
 codeText RMisplacedAuthorityBinder = "R-MISPLACED-AUTHORITY-BINDER"
+codeText RMisplacedContext = "R-MISPLACED-CONTEXT"
 codeText RModuleLoad = "R-MODULE-LOAD"
 codeText RNewtypeCtorPrivate = "R-NEWTYPE-CTOR-PRIVATE"
 codeText RNoExportedCtors = "R-NO-EXPORTED-CTORS"
@@ -341,6 +344,7 @@ codeText RNonrecValueLet = "R-NONREC-VALUE-LET"
 codeText ROrPatternBinders = "R-OR-PATTERN-BINDERS"
 codeText ROrPatternMisplaced = "R-OR-PATTERN-MISPLACED"
 codeText ROrphanSignature = "R-ORPHAN-SIGNATURE"
+codeText RDefaultWithoutSignature = "R-DEFAULT-WITHOUT-SIGNATURE"
 codeText RPackageManifest = "R-PACKAGE-MANIFEST"
 codeText RPrivateName = "R-PRIVATE-NAME"
 codeText RPrivilegedReexport = "R-PRIVILEGED-REEXPORT"
@@ -508,8 +512,9 @@ allDiagCodes = [
   RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
   RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
   RImportOwnName, RInternalExtern, RMethodNotInInterface,
-  RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
-  RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
+  RMisplacedAuthorityBinder, RMisplacedContext, RModuleLoad,
+  RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
+  ROrPatternMisplaced, ROrphanSignature, RDefaultWithoutSignature,
   RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
   RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor, RUnknownEffect,
   RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,

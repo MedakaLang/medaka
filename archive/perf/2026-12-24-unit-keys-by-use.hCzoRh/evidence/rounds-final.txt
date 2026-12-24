@@ -1,0 +1,76 @@
+warm/warm rc=0 | 
+stored: 455 IR files, 454 weak keys
+nochange/stat rc=0 3.77 G 1.0 s | units: no module changed since the last emission
+== e1 comment in a hub (support/util)
+e1/stat rc=0 5.10 G 1.4 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e1.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e2 body of a function only its module calls (editRow)
+e2/stat rc=0 5.16 G 1.7 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e2.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e3 body of a small function many units call (maxI)
+e3/stat rc=0 44.75 G 12.5 s | 
+  units lowered: 5
+e3.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e4 body of an impl method (DeferredMappable ParserE)
+e4/stat rc=0 45.92 G 11.5 s | 
+  units lowered: 2
+e4.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e5 a new exported function in a hub
+e5/stat rc=0 225.35 G 66.9 s | 
+  units lowered: 363
+e5.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e6 body in a leaf (tools/fmt)
+e6/stat rc=0 8.12 G 2.5 s | units: tools.fmt changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e6.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e7 a small function grows past the limit (maxI)
+e7/stat rc=0 45.15 G 11.6 s | 
+  units lowered: 5
+e7.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e8 a small exported function comes to call a private one
+e8/stat rc=0 239.85 G 68.8 s | 
+  units lowered: 363
+e8.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== s1 back and forth: e3, then the base again, over the same stores
+s1a/stat rc=0 44.74 G 11.8 s | 
+s1b/cont rc=0 40.99 G 10.8 s | 
+  lowered going back: 0
+  back at the base keys
+ 05:00:39 up 68 days,  4:49,  7 users,  load average: 7.54, 8.10, 9.78
+warm/warm rc=0 | 
+== e2 body of a function only its module calls (editRow)
+e2/stat rc=0 5.16 G 1.4 s | units: support.util changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== e9 two small functions change places (maxI, minI)
+e9/stat rc=0 225.43 G 62.3 s | 
+  units lowered: 363
+e9.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e10 body of a small stdlib function (list.reverse)
+e10/stat rc=0 118.95 G 32.2 s | 
+  units lowered: 170
+e10.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e11 body of a small stdlib function, a different body (list.singleton)
+e11/stat rc=0 4.71 G 1.3 s | units: list changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+e11.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== e12 a large function becomes small (editDistance)
+e12/stat rc=0 241.36 G 74.9 s | 
+  units lowered: 363
+e12.full/full rc=0 | 
+  same as from nothing: 454 units and the entry
+== full emission, one process, from nothing (instructions)
+  rc=0 265.58 G 84.6 s
+ 05:07:58 up 68 days,  4:56,  7 users,  load average: 8.90, 8.52, 9.23
