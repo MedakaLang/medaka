@@ -1,0 +1,22 @@
+-- Cells whose fields are stored after a later allocation while the stack holds
+-- them: a group of local functions that capture each other, an array filled
+-- slot by slot by a function that allocates, and the array operations of the
+-- runtime that copy and fill.
+import array
+
+parity : Int -> Int -> List Int
+parity seed n = even n []
+  where
+    even k acc = if k <= 0 then seed :: acc else odd (k - 1) (k :: acc)
+    odd k acc = if k <= 0 then seed + 1 :: acc else even (k - 1) (k :: acc)
+
+rows : Int -> Array (List Int)
+rows n = Array.makeWith n (i => parity i (i % 7))
+
+main =
+  let table = rows 4000
+  let both = Array.concat [|table, Array.reverse table|]
+  Array.mapInPlace (xs => length xs :: xs) both
+  Array.fillInPlace [1, 2, 3] (Array.take 10 both)
+  println (length both)
+  println (Array.foldWithIndex (acc _ xs => acc + sum xs) 0 both)

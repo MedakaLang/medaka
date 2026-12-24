@@ -1,0 +1,34 @@
+-- An array and a Ref that only a heap cell holds, stored into after later
+-- allocations: each store puts a new list into a cell an earlier collection
+-- marked. The collector's own rule records a cell the stack holds, so `poke`
+-- takes the pair apart only after the list is built and allocates nothing.
+import array
+
+data Box = Box (Array (List Int)) (Ref (List Int))
+
+build : Int -> List Int -> List Int
+build 0 acc = acc
+build n acc = build (n - 1) (n :: acc)
+
+poke : Box -> Int -> List Int -> Unit
+poke (Box slots last) i v =
+  Array.setInPlace (i % 64) v slots
+  last := v
+
+loop : Int -> List Box -> Unit
+loop i boxes =
+  if i >= 20000 then
+    ()
+  else match boxes
+    [] => ()
+    box :: _ =>
+      poke box i (build 5 [i])
+      loop (i + 1) boxes
+
+total : Box -> Int
+total (Box slots last) = sum !last + sum (optionOr [] (Array.get 63 slots))
+
+main =
+  let boxes = [Box (Array.make 64 []) (Ref [])]
+  loop 0 boxes
+  println (map total boxes)
