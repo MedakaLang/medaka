@@ -164,8 +164,9 @@ static int loads_code(const char *name) {
   return !strncmp(name, "LD_", 3) || !strncmp(name, "DYLD_", 5) || !strcmp(name, "GCONV_PATH");
 }
 /* Whether this program was itself started with the variable at this value.  No
-   extern changes the program's own environment, so whoever started it chose
-   the value, and passing it on adds nothing. */
+   extern changes the program's own environment, and the runtime changes only
+   `TMPDIR` (runtime/medaka_rt.c, a run's temporary directory), so whoever
+   started it chose the value, and passing it on adds nothing. */
 static int is_own_variable(const char *name, const char *value) {
   const char *own = getenv(name);
   return own && !strcmp(own, value);

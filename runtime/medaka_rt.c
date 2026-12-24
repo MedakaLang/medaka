@@ -4543,7 +4543,8 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * Beside the grants every run may read the system's own directories and use
  * the common device files, and a run granted `Exec` may execute programs in
  * the system directories, which is what a started program needs before its
- * first line. */
+ * first line.  Every run may also read and write a temporary directory made
+ * for it (medakaConfineTemp, below). */
 #ifdef __linux__
 static int mdk_confined; /* a profile holds this process */
 #include <linux/seccomp.h>
@@ -4848,6 +4849,168 @@ static int mdk_confine_filter(int net) {
 #endif
 }
 
+/* ── The run's temporary directory ────────────────────────────────────────────
+ *
+ * A profile grants no place for temporary files unless the policy names one,
+ * and a compiler, `mktemp` or a large `sort` needs one.  So a run a profile
+ * holds gets a directory of its own, made new under `TMPDIR` (or `/tmp`) with
+ * mode 0700, which the profile lets it read and write and `TMPDIR` names from
+ * the program's first step.  Nothing in it can be executed.
+ *
+ * Once held, the run cannot remove the directory: that takes the right to
+ * write the directory above it.  A process forked before the profile, the
+ * keeper, waits for the run to end and removes it then.  The keeper is held by
+ * nothing and the tree it removes was written by programs the profile held,
+ * so it works by descriptor and never through a link, and shares no memory
+ * with the run.  It is made by medakaConfineTemp, which the driver calls
+ * before it loads the program: a process forked later would keep a copy of
+ * every page the compiler filled for as long as the run lasts. */
+static char mdk_confine_temp[PATH_MAX]; /* "" until the directory is made */
+
+struct mdk_confine_dirent {
+  uint64_t ino;
+  int64_t off;
+  unsigned short reclen;
+  unsigned char type;
+  char name[];
+};
+
+enum { MDK_CONFINE_TEMP_DEPTH = 256, MDK_CONFINE_TEMP_SECONDS = 30 };
+
+/* Removes what the directory open as `dir` holds.  A program the run left
+ * behind can go on writing there, so the work ends at `until`. */
+static void mdk_confine_temp_empty(int dir, int depth, time_t until) {
+  _Alignas(8) char entries[2048];
+  for (int removed = 1; removed;) {
+    removed = 0;
+    if (lseek(dir, 0, SEEK_SET) < 0) return;
+    long n;
+    while ((n = syscall(SYS_getdents64, dir, entries, sizeof entries)) > 0) {
+      for (long at = 0; at < n;) {
+        struct mdk_confine_dirent *entry = (struct mdk_confine_dirent *)(entries + at);
+        const char *name = entry->name;
+        at += entry->reclen;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec >= until) return;
+        if (unlinkat(dir, name, 0) == 0) {
+          removed = 1;
+          continue;
+        }
+        if (errno != EISDIR && errno != EPERM) continue;
+        /* A directory left without the right to list or write it. */
+        fchmodat(dir, name, 0700, AT_SYMLINK_NOFOLLOW);
+        int inner = depth < MDK_CONFINE_TEMP_DEPTH
+                      ? openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                      : -1;
+        if (inner >= 0) {
+          mdk_confine_temp_empty(inner, depth + 1, until);
+          close(inner);
+        }
+        if (unlinkat(dir, name, AT_REMOVEDIR) == 0) removed = 1;
+      }
+    }
+  }
+}
+
+/* The keeper: waits for the process `run` names to end, then removes the
+ * directory open as `dir`, which is `name` in the directory open as `base`. */
+static noreturn void mdk_confine_temp_keep(int run, int dir, int base, const char *name) {
+  /* Out of the run's session, so a signal for the run's group is not one for
+   * the keeper; and none of the handlers the run had. */
+  setsid();
+  for (int sig = 1; sig < NSIG; sig++) signal(sig, SIG_DFL);
+  /* Under its own name, in the process list and in its command line: whoever
+   * stops the run by the command it was started with means the run. */
+  static const char called[] = "medaka-run-temp";
+  prctl(PR_SET_NAME, called, 0, 0, 0);
+  if (mdk_argc > 0) {
+    char *line = mdk_argv[0], *end = mdk_argv[mdk_argc - 1];
+    end += strlen(end);
+    if (end > line) {
+      /* The byte that ends the last argument stays a NUL. */
+      size_t room = (size_t)(end - line), n = sizeof called - 1;
+      memset(line, 0, room);
+      memcpy(line, called, n < room ? n : room);
+    }
+  }
+  /* The run's other descriptors are let go, or a reader of its output would
+   * wait for the keeper. */
+  int kept[3] = {run, dir, base};
+  for (int i = 0; i < 3; i++)
+    for (int j = i + 1; j < 3; j++)
+      if (kept[j] < kept[i]) {
+        int low = kept[j];
+        kept[j] = kept[i];
+        kept[i] = low;
+      }
+  unsigned from = 0;
+  for (int i = 0; i < 3; i++) {
+    if ((unsigned)kept[i] > from) syscall(SYS_close_range, from, (unsigned)kept[i] - 1, 0U);
+    from = (unsigned)kept[i] + 1;
+  }
+  syscall(SYS_close_range, from, ~0U, 0U);
+  struct pollfd ended = {.fd = run, .events = POLLIN};
+  while (poll(&ended, 1, -1) < 0 && errno == EINTR) {}
+  struct timespec now;
+  if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+    mdk_confine_temp_empty(dir, 0, now.tv_sec + MDK_CONFINE_TEMP_SECONDS);
+    unlinkat(base, name, AT_REMOVEDIR);
+  }
+  _exit(0);
+}
+
+/* Makes the directory and its keeper; "" when both are there, else what
+ * failed. */
+static const char *mdk_confine_temp_make(void) {
+  if (mdk_confine_temp[0]) return "";
+  const char *named = getenv("TMPDIR");
+  if (!named || !*named) named = "/tmp";
+  char holder[PATH_MAX], temp[PATH_MAX];
+  if (!realpath(named, holder)) return mdk_confine_failed(named);
+  int fits = snprintf(temp, sizeof temp, "%s/medaka-run-XXXXXX", holder[1] ? holder : "");
+  if (fits < 0 || (size_t)fits >= sizeof temp) {
+    errno = ENAMETOOLONG;
+    return mdk_confine_failed(named);
+  }
+  if (!mkdtemp(temp)) return mdk_confine_failed(temp);
+  int run = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+  int dir = open(temp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  int base = open(holder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  pid_t first = run < 0 || dir < 0 || base < 0 ? -1 : fork();
+  if (first == 0) {
+    /* The keeper is a child of this one, which ends at once: the run has no
+     * child it did not start. */
+    pid_t keeper = fork();
+    if (keeper == 0) mdk_confine_temp_keep(run, dir, base, strrchr(temp, '/') + 1);
+    _exit(keeper < 0);
+  }
+  int failure = errno, status = 0;
+  pid_t ended = -1;
+  if (first > 0) {
+    while ((ended = waitpid(first, &status, 0)) < 0 && errno == EINTR) {}
+    if (ended != first || !WIFEXITED(status) || WEXITSTATUS(status) != 0) failure = EAGAIN;
+  }
+  int kept = ended == first && failure != EAGAIN && first > 0;
+  if (run >= 0) close(run);
+  if (dir >= 0) close(dir);
+  if (base >= 0) close(base);
+  if (!kept) {
+    rmdir(temp);
+    errno = failure;
+    return mdk_confine_failed("the keeper of the run's temporary directory");
+  }
+  memcpy(mdk_confine_temp, temp, strlen(temp) + 1);
+  return "";
+}
+
+const char *medakaConfineTemp(void) {
+  /* A kernel that cannot hold the run gives it no directory: the profile
+   * says why when the driver asks for it. */
+  if (syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION) < 3) return "";
+  return mdk_confine_temp_make();
+}
+
 /* Landlock holds the thread that asks, and the threads and processes that
  * thread makes afterwards.  The process runtime's launch thread is made at
  * start-up, so it is retired before the profile and made again after it
@@ -4910,6 +5073,10 @@ static const char *mdk_confine_install(const char *profile) {
     line = end ? end + 1 : 0;
   }
   if (!added) return mdk_confine_failed("landlock_add_rule");
+  if (*mdk_confine_temp_make()) return mdk_confine_failure;
+  if (!mdk_confine_rule(mdk_confine_temp, MDK_LL_READ | write))
+    return mdk_confine_failed("landlock_add_rule");
+  if (setenv("TMPDIR", mdk_confine_temp, 1)) return mdk_confine_failed("TMPDIR");
   /* The runtime's own log is opened by its path on first use. */
   (void)mdk_performed_on();
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return mdk_confine_failed("no_new_privs");
@@ -4937,6 +5104,7 @@ static int mdk_scratch_file(const char *name) {
   return (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC);
 }
 #else
+const char *medakaConfineTemp(void) { return ""; }
 const char *medakaConfineRun(const char *profile) {
   (void)profile;
   return "elsewhere";
