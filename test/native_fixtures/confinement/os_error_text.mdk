@@ -1,0 +1,14 @@
+-- The whole text of an operating-system error, whose words after the leading token
+-- are the C library's.  The Wasm host words them itself, so its engine does not run
+-- this.
+show : Result String a -> String
+show (Ok _) = "Ok"
+show (Err e) = e
+
+main =
+  println "read missing: \{show (readFile "cfg/absent.txt")}"
+  println "read directory: \{show (readFile "cfg/sub")}"
+  println "write missing directory: \{show (writeFile "cfg/absent/a.txt" "x")}"
+  println "list missing: \{show (listDir "cfg/absent")}"
+  println "make existing: \{show (makeDir "cfg/sub")}"
+  println "remove missing: \{show (removeFile "cfg/absent.txt")}"
