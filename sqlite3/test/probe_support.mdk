@@ -202,12 +202,16 @@ ensureDir dir =
     (okStdout "mkdir -p \{dir}" (boundedVerbSeconds 30 "mkdir" ["-p", dir]))
 
 {- | Runs the probe on its case in its directory under `strace -f` for opens,
-   unlinks and renames, the trace written to `traceFile`; Ok the trace text. -}
+   unlinks and renames, the trace written to `traceFile`; Ok the trace text.
+
+   The probe runs with `MEDAKA_CONFINE=off`: a built program that gives its
+   manifest to the kernel opens each place it names a rule for, and the trace
+   is of what the program's own calls open. -}
 export
 runStraceIn : Probe -> String -> <Exec> Result String String
 runStraceIn p traceFile = do
   let argv =
-    probeEnv p.which []
+    probeEnv p.which ["MEDAKA_CONFINE=off"]
       ++ [
         "strace",
         "-f",
