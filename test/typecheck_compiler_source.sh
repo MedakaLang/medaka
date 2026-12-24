@@ -29,7 +29,7 @@
 # per-entry fan-out it replaced re-checked the shared closure 73 times.
 #
 # WARNING-severity diagnostics (e.g. the internal-only `arrayGetUnsafe` notes) do
-# NOT fail this gate, except a non-exhaustive match or function, which is a missing
+# NOT fail this gate, except a non-exhaustive match, function, guard or binding, which is a missing
 # arm in the compiler (#1239). The severities are the `<severity>:` convention
 # documented in compiler/entries/diagnostics_project_main.mdk's own output format.
 #
@@ -141,7 +141,7 @@ fi
 # by file, then report only files carrying at least one failing line.
 errors="$(printf '%s\n' "$out" | awk '
   /^## FILE / { file = $0; next }
-  /^error(@|:)/ || /^warning[^ ]*: non-exhaustive / { print file; print; next }
+  /^error(@|:)/ || /^warning[^ ]*: (non-exhaustive |guards may not be exhaustive|refutable binding pattern)/ { print file; print; next }
 ')"
 
 if [ -n "$errors" ]; then
