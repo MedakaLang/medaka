@@ -62,7 +62,8 @@ public export data Toolchain = Toolchain {
 -- check judged.
 -- [ccUntypedBefore] and [ccUntypedAfter] are files whose types were not checked on that
 -- side.  A diagnostic that is missing after the change from such a file is in
--- [ccUnknown], not among the ones that are gone.
+-- [ccUnknown], not among the ones that are gone.  [ccCompared] is False where only the
+-- changed sources were checked (`checkAfterFirst`).
 public export data ChangeCheck = ChangeCheck {
   ccDelta : Delta,
   ccUnknown : List Finding,
@@ -74,6 +75,7 @@ public export data ChangeCheck = ChangeCheck {
   ccUntypedBefore : List String,
   ccUntypedAfter : List String,
   ccProfile : Option String,
+  ccCompared : Bool,
 }
 
 -- ── dependents ───────────────────────────────────────────────────────────────
@@ -581,7 +583,29 @@ checkChange : Toolchain ->
   (String -> Loc -> List Loc) ->
   List FileEdit ->
   <IO> ChangeCheck
-checkChange toolchain snap limit move edits =
+checkChange = checkChangeWith False
+
+{- | `checkChange` for a change that is right when the project checks after it, as a
+   rename is: the project as it is gets checked only when the changed one has an error,
+   to tell which errors are new.  With none, [ccCompared] is False, the diagnostics
+   after the change are all in `dlKept`, and nothing is said to be new or gone. -}
+export
+checkAfterFirst : Toolchain ->
+  Snapshot ->
+  Int ->
+  (String -> Loc -> List Loc) ->
+  List FileEdit ->
+  <IO> ChangeCheck
+checkAfterFirst = checkChangeWith True
+
+checkChangeWith : Bool ->
+  Toolchain ->
+  Snapshot ->
+  Int ->
+  (String -> Loc -> List Loc) ->
+  List FileEdit ->
+  <IO> ChangeCheck
+checkChangeWith afterFirst toolchain snap limit move edits =
   let changed = map (e => e.fePath) edits
   let graph = graphOf toolchain.tcStdlibDir snap
   let profile = projectProfile toolchain (snapshotRoot snap)
@@ -594,23 +618,107 @@ checkChange toolchain snap limit move edits =
   let check = checkEntry toolchain snap parses None
   let keyOf what = "\{optionOr "" profile}\t\{what}"
   let entries = entriesIn graph changed
-  let jointBefore =
-    jointChecked
-      snap
-      graph
-      limit
-      profile
-      (joint => checkedOnce snap (keyOf (jointKey joint)) (() =>
-        checkJoint toolchain snap parses (sourceText snap) joint))
-      entries
-  let together = andThen jointBefore ((joint, found) =>
-    let foundAfter = checkJoint toolchain snap parses textAfter joint
-    if foundAfter.ckLoaded then Some (joint, found, foundAfter) else None)
-  let (members, programs) = match together
-    Some (joint, found, foundAfter) => (
-      joint.jnMembers,
-      ownChecks joint [found, foundAfter],
-    )
+  -- Each load of the changed sources is made once, whichever side asks first.
+  let loadsAfter = hmNew ()
+  let once key load = match hmGet key loadsAfter
+    Some found => found
+    None =>
+      let found = load ()
+      hmSet key found loadsAfter
+      found
+  let jointAfter joint = once (jointKey joint) (() =>
+    checkJoint toolchain snap parses textAfter joint)
+  let entryAfter entry = once "entry\t\{entry}" (() => check textAfter entry)
+  let alone =
+    if afterFirst then
+      afterAlone
+        snap
+        graph
+        limit
+        profile
+        changed
+        entries
+        (jointChecked snap graph limit profile jointAfter entries)
+        entryAfter
+    else
+      None
+  match alone
+    Some clean => clean
+    None =>
+      let jointBefore =
+        jointChecked
+          snap
+          graph
+          limit
+          profile
+          (joint => checkedOnce snap (keyOf (jointKey joint)) (() =>
+            checkJoint toolchain snap parses (sourceText snap) joint))
+          entries
+      let together = andThen jointBefore ((joint, found) =>
+        let foundAfter = jointAfter joint
+        if foundAfter.ckLoaded then Some (joint, found, foundAfter) else None)
+      let (members, programs) = match together
+        Some (joint, found, foundAfter) => (
+          joint.jnMembers,
+          ownChecks joint [found, foundAfter],
+        )
+        None => ([], [])
+      let scope =
+        scopeAmong
+          (limit - loadedTogether graph members)
+          changed
+          entries
+          members
+          programs
+      let loads =
+        toList (map ((j, _, _) => j.jnPath) together) ++ scope.scEntries
+      let before = sideOf graph loads (entry => match together
+        Some (j, found, _) if j.jnPath == entry => Some found
+        _ =>
+          Some
+            (checkedOnce snap (keyOf entry) (() =>
+              check (sourceText snap) entry)))
+      let after = sideOf graph loads (entry => match together
+        Some (j, _, found) if j.jnPath == entry => Some found
+        _ => Some (entryAfter entry))
+      let found = deltaOf move before.sdFindings after.sdFindings
+      let isUnknown f = isSome (hmGet f.fdFile after.sdUntyped)
+      let read = filter (isProjectFile snap) (H.keys before.sdRead)
+      let isMissing p =
+        not
+          (any
+            (table => isSome (hmGet p table))
+            [before.sdRead, before.sdUntyped, after.sdRead, after.sdUntyped])
+      ChangeCheck {
+        ccDelta = { found | dlGone = filter (not << isUnknown) found.dlGone },
+        ccUnknown = filter isUnknown found.dlGone,
+        ccEntries = map (e => e.enPath) members ++ scope.scEntries,
+        ccJoint = length members,
+        ccAsModules = scope.scLater,
+        ccChecked = sort read,
+        ccUnchecked =
+          unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
+        ccUntypedBefore = sort (H.keys before.sdUntyped),
+        ccUntypedAfter = sort (H.keys after.sdUntyped),
+        ccProfile = profile,
+        ccCompared = True,
+      }
+
+-- The check of the changed sources alone, where it finds no error and leaves no file
+-- untyped: [joint] is the one load of them that `jointChecked` chose, and [entryAfter]
+-- checks one entry of them.
+afterAlone : Snapshot ->
+  Graph ->
+  Int ->
+  Option String ->
+  List String ->
+  List Entry ->
+  Option (Joint, Checked) ->
+  (String -> <IO> Checked) ->
+  <IO> Option ChangeCheck
+afterAlone snap graph limit profile changed entries joint entryAfter =
+  let (members, programs) = match joint
+    Some (j, found) => (j.jnMembers, ownChecks j [found])
     None => ([], [])
   let scope =
     scopeAmong
@@ -619,36 +727,34 @@ checkChange toolchain snap limit move edits =
       entries
       members
       programs
-  let loads = toList (map ((j, _, _) => j.jnPath) together) ++ scope.scEntries
-  let before = sideOf graph loads (entry => match together
-    Some (j, found, _) if j.jnPath == entry => Some found
-    _ =>
-      Some
-        (checkedOnce snap (keyOf entry) (() => check (sourceText snap) entry)))
-  let after = sideOf graph loads (entry => match together
-    Some (j, _, found) if j.jnPath == entry => Some found
-    _ => Some (check textAfter entry))
-  let found = deltaOf move before.sdFindings after.sdFindings
-  let isUnknown f = isSome (hmGet f.fdFile after.sdUntyped)
-  let read = filter (isProjectFile snap) (H.keys before.sdRead)
-  let isMissing p =
-    not
-      (any
-        (table => isSome (hmGet p table))
-        [before.sdRead, before.sdUntyped, after.sdRead, after.sdUntyped])
-  ChangeCheck {
-    ccDelta = { found | dlGone = filter (not << isUnknown) found.dlGone },
-    ccUnknown = filter isUnknown found.dlGone,
-    ccEntries = map (e => e.enPath) members ++ scope.scEntries,
-    ccJoint = length members,
-    ccAsModules = scope.scLater,
-    ccChecked = sort read,
-    ccUnchecked =
-      unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
-    ccUntypedBefore = sort (H.keys before.sdUntyped),
-    ccUntypedAfter = sort (H.keys after.sdUntyped),
-    ccProfile = profile,
-  }
+  let loads = toList (map ((j, _) => j.jnPath) joint) ++ scope.scEntries
+  let after = sideOf graph loads (entry => match joint
+    Some (j, found) if j.jnPath == entry => Some found
+    _ => Some (entryAfter entry))
+  if any (f => diagIsError f.fdDiag) after.sdFindings
+    || H.size after.sdUntyped > 0 then
+    None
+  else
+    let isMissing p = isNone (hmGet p after.sdRead)
+    Some ChangeCheck {
+      ccDelta = Delta {
+        dlNew = [],
+        dlGone = [],
+        dlKept = map (f => (f, f)) after.sdFindings,
+        dlUnclear = [],
+      },
+      ccUnknown = [],
+      ccEntries = map (e => e.enPath) members ++ scope.scEntries,
+      ccJoint = length members,
+      ccAsModules = scope.scLater,
+      ccChecked = sort (filter (isProjectFile snap) (H.keys after.sdRead)),
+      ccUnchecked =
+        unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
+      ccUntypedBefore = [],
+      ccUntypedAfter = [],
+      ccProfile = profile,
+      ccCompared = False,
+    }
 
 -- What a check of some files and of their dependents found, as the snapshot has them.
 -- [skDependents] are the files that may depend on the files asked for, [skUnchecked]

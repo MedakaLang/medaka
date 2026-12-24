@@ -75,7 +75,7 @@ removing it:
   fix, the selected `RecordInfo` **was** `lookupRecordByName r` — key and stamp agreed by
   construction. After it, they can name different records: `check` 0, `medaka run` correct,
   **built binary silently wrong** (plus a segfault variant and a destructive-write variant).
-  `diff_compiler_engines` would have redded instantly — eval and native resolve fields by name at
+  `diff_compiler_engines_part*` would have redded instantly — eval and native resolve fields by name at
   *run time*, so they're structurally immune to the layout bug and would have disagreed. It
   didn't catch this because the new fixtures gave the colliding records single fields, so both
   layouts picked index 0 and the wrong pick was unobservable: **the gate existed, the input
@@ -212,7 +212,7 @@ The `List` scans you are replacing are not incidental: reverse-declaration-order
 first-match lookup, and prepend-wins are **oracle-matching behavior**. They decide which coherence
 conflict is reported first, which impl a collision site keys, and which cross-module arity wins.
 An `OrdMap` rewrite that changes any of that will show up as golden drift in
-`diff_compiler_typecheck_errors` / `diff_compiler_check*` — treat that drift as "I changed
+`diff_compiler_check*` — treat that drift as "I changed
 semantics," never as "goldens need a refresh." Buckets must preserve the order the scan had.
 
 ### 3. The compiler's own source is in the snapshot corpus
@@ -338,7 +338,7 @@ differential looks catastrophic. An agent lost a cycle to this reading 15/15 cel
 (a binary resolves its emitter and stdlib from `exeDir`, which is what makes the comparison sound in
 the first place; [D-TWO-ARM] in the `debug-pipeline` skill).
 
-### 15. 🚨 A local `diff_compiler_engines` run is a TWO-engine population unless you set `MEDAKA_REQUIRE_WASM=1`
+### 15. 🚨 A local `diff_compiler_engines_part*` run is a TWO-engine population unless you set `MEDAKA_REQUIRE_WASM=1`
 The wasm arm **silently degrades off** when its toolchain is unavailable — the gate still prints a
 total and still exits 0. So a local *"exit 0, 541 clean, 0 regressions"* is a **T1-only** number that
 reads exactly like three-engine coverage. CI grades three and reported 540 + **1 regression on the same

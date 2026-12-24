@@ -129,7 +129,7 @@ count = 1
 [[entry]]
 file = "compiler/driver/build_cmd.mdk"
 rule = "rule-comment-emoji"
-count = 6
+count = 5
 
 [[entry]]
 file = "compiler/driver/build_cmd.mdk"
@@ -149,7 +149,7 @@ count = 6
 [[entry]]
 file = "compiler/driver/diagnostics.mdk"
 rule = "rule-comment-shout"
-count = 5
+count = 3
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
@@ -184,7 +184,7 @@ count = 1
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
 rule = "rule-comment-ruling"
-count = 2
+count = 1
 
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
@@ -239,7 +239,7 @@ count = 2
 [[entry]]
 file = "compiler/entries/playground_main.mdk"
 rule = "rule-comment-shout"
-count = 3
+count = 2
 
 [[entry]]
 file = "compiler/entries/playground_main.mdk"
@@ -289,17 +289,17 @@ count = 1
 [[entry]]
 file = "compiler/frontend/ast.mdk"
 rule = "rule-comment-emoji"
-count = 44
+count = 43
 
 [[entry]]
 file = "compiler/frontend/ast.mdk"
 rule = "rule-comment-shout"
-count = 33
+count = 32
 
 [[entry]]
 file = "compiler/frontend/exhaust.mdk"
 rule = "rule-comment-emoji"
-count = 3
+count = 2
 
 [[entry]]
 file = "compiler/frontend/exhaust.mdk"
@@ -349,7 +349,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-emoji"
-count = 34
+count = 31
 
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
@@ -359,7 +359,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-shout"
-count = 28
+count = 25
 
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
@@ -524,7 +524,7 @@ count = 1
 [[entry]]
 file = "compiler/tools/native_doctest.mdk"
 rule = "rule-comment-emoji"
-count = 4
+count = 3
 
 [[entry]]
 file = "compiler/tools/native_doctest.mdk"
@@ -639,7 +639,7 @@ count = 1
 [[entry]]
 file = "compiler/types/private_mangle.mdk"
 rule = "rule-comment-emoji"
-count = 2
+count = 1
 
 [[entry]]
 file = "compiler/types/private_mangle.mdk"
@@ -710,11 +710,6 @@ count = 2
 file = "compiler/types/tc_env.mdk"
 rule = "rule-comment-history"
 count = 6
-
-[[entry]]
-file = "compiler/types/tc_env.mdk"
-rule = "rule-comment-ruling"
-count = 1
 
 [[entry]]
 file = "compiler/types/tc_global.mdk"

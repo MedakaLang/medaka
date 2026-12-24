@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// squiggle_test.mjs — Stage-S2 round-trip: feed a known-broken buffer through the
-// EXISTING analyze path (compile.mjs over playground.wasm — the same
-// __MEDAKA_DIAGNOSTICS__ output the language worker uses) and assert that
+// squiggle_test.mjs — feed a known-broken buffer through `analyze`
+// (compile.mjs over playground.wasm, as language-worker.js does) and assert that
 // diagnostics_map.js maps the check --json line/character ranges onto correct
 // CodeMirror-6 absolute {from,to} offsets (the substring under a squiggle).
 //
 // Usage: node squiggle_test.mjs   (node v24; needs dist/ assets present)
+// test/wasm/diff_playground_input.sh runs it.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { loadCompiler, compile } from './compile.mjs';
+import { loadCompiler, analyze } from './compile.mjs';
 import { diagnosticsFromFiles, lineStarts, lcToOffset } from './diagnostics_map.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -54,8 +54,8 @@ console.log('\n=== Stage-S2 squiggle round-trip ===\n');
 // ── real analyze round-trip: type error on line 1 ─────────────────────────────
 {
   const source = 'main = println (1 + "hello")\n';
-  const r = await compile(source, { wasm, stdlib });
-  if (r.ok) { no('type-error program compiled ok (expected diagnostics)'); }
+  const r = await analyze(source, { wasm, stdlib });
+  if (r.ok) { no('type-error program analyzed ok (expected diagnostics)'); }
   else {
     const files = r.diagnostics && r.diagnostics.files;
     const raw = files && files[0] && files[0].diagnostics && files[0].diagnostics[0];
@@ -81,7 +81,7 @@ console.log('\n=== Stage-S2 squiggle round-trip ===\n');
 
 // ── clean program → zero diagnostics ──────────────────────────────────────────
 {
-  const r = await compile('main = println (1 + 2)\n', { wasm, stdlib });
+  const r = await analyze('main = println (1 + 2)\n', { wasm, stdlib });
   if (r.ok) ok('clean program → ok:true (no squiggles)');
   else no('clean program produced diagnostics', JSON.stringify(r.diagnostics).slice(0, 150));
 }

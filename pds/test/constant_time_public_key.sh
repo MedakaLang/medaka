@@ -202,11 +202,11 @@ branches_public() {
 }
 
 check_ir_closure() {
-  sed -n 's/.*call i64 @\(mdk_\(force_\)\?lib_\(sign\|secp256k1\|scalar\|field\)__[^ (]*\).*/\1/p' "$IR" | sort -u > "$WORK/callees"
+  sed -n 's/.*call [a-z0-9]* @\(mdk_\(force_\)\?lib_\(sign\|secp256k1\|scalar\|field\)__[^ (]*\).*/\1/p' "$IR" | sort -u > "$WORK/callees"
   [ -s "$WORK/callees" ] || fail "emitted local callee graph is nonempty"
   while IFS= read -r symbol; do
     [ -n "$symbol" ] || continue
-    grep -F -q "define i64 @$symbol(" "$IR" || fail "emitted local callee graph is closed at $symbol"
+    grep -E -q "^define [a-z0-9 ]*@$symbol\(" "$IR" || fail "emitted local callee graph is closed at $symbol"
   done < "$WORK/callees"
   pass 'emitted secret-path local callee graph is closed'
 }

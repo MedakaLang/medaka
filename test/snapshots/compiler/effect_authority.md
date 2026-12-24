@@ -1,5 +1,5 @@
 # META
-source_lines=574
+source_lines=617
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, retagParam
+  lookupAxis, domainKey, retagParam, joinsInAnyGrouping
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -41,9 +41,11 @@ public export data Authority =
 -- Identity belongs to the cell and survives linking, as an effect variable's
 -- does, and so does the domain: a linked variable still has its label's
 -- declared schema, never the axes of the constant it was linked to.
+-- A link's last field is its target in canonical form when the target holds no
+-- variable, so no later solution can change that form (`closedNorm`).
 public export data Authvar =
   | AUnbound Int Int Param Bool (Option AuthBinder)
-  | ALink Int Param Authority
+  | ALink Int Param Authority (Option Authority)
 
 -- A binder as its declaration writes it: its name, and the domain written after
 -- its type (` @Store*`), empty where none is.  Both are for printing; the
@@ -62,13 +64,13 @@ export
 authvarId : Ref Authvar -> Int
 authvarId cell = match !cell
   AUnbound id _ _ _ _ => id
-  ALink id _ _ => id
+  ALink id _ _ _ => id
 
 export
 authvarLevel : Ref Authvar -> Int
 authvarLevel cell = match !cell
   AUnbound _ level _ _ _ => level
-  ALink _ _ a => authLevelOf a
+  ALink _ _ a _ => authLevelOf a
 
 authLevelOf : Authority -> Int
 authLevelOf (AVar cell) = authvarLevel cell
@@ -81,13 +83,13 @@ export
 authvarDomain : Ref Authvar -> Param
 authvarDomain cell = match !cell
   AUnbound _ _ top _ _ => top
-  ALink _ top _ => top
+  ALink _ top _ _ => top
 
 export
 authvarBinder : Ref Authvar -> Option AuthBinder
 authvarBinder cell = match !cell
   AUnbound _ _ _ _ binder => binder
-  ALink _ _ _ => None
+  ALink _ _ _ _ => None
 
 export
 authvarName : Ref Authvar -> Option String
@@ -99,7 +101,7 @@ export
 authvarIsPattern : Ref Authvar -> Bool
 authvarIsPattern cell = match !cell
   AUnbound _ _ _ pat _ => pat
-  ALink _ _ target => authIsPattern target
+  ALink _ _ target _ => authIsPattern target
 
 -- Narrow a flexible variable to its domain's patterns: it now stands for
 -- what a pattern-ranging variable it was equated with stands for. Only a
@@ -108,7 +110,7 @@ export
 markAuthvarPattern : Ref Authvar -> Unit
 markAuthvarPattern cell = match !cell
   AUnbound id level top _ name => cell := AUnbound id level top True name
-  ALink _ _ _ => ()
+  ALink _ _ _ _ => ()
 
 -- Every solution goes through here, so a pattern-ranging variable never
 -- links outside its range: the term is closed to the least pattern above it
@@ -119,7 +121,7 @@ export
 linkAuthvar : Ref Authvar -> Authority -> Unit
 linkAuthvar cell a =
   let target = if authvarIsPattern cell then authPatternClose a else a
-  cell := ALink (authvarId cell) (authvarDomain cell) target
+  cell := ALink (authvarId cell) (authvarDomain cell) target (closedNorm target)
 
 -- The least term of the pattern range above [a] (the closure π of
 -- EFFECTS-SEMANTICS §4.1): each constant extended to the pattern it begins,
@@ -205,11 +207,37 @@ filterVars (_ :: ms) = filterVars ms
 -- a one-operand join collapsed.
 export
 authNorm : Authority -> Authority
+authNorm (AVar cell) = match !cell
+  ALink _ _ _ (Some normed) => normed
+  ALink _ _ target None => authNorm target
+  AUnbound _ _ _ _ _ => AVar cell
 authNorm a =
   let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
-  match dantichain consts
-    [c] => if isSubTop c then AConst c else assemble [c] tuples vars
-    cs => assemble cs tuples vars
+  normParts consts tuples vars
+
+-- The canonical form of a term that holds no variable; none of any other term.
+closedNorm : Authority -> Option Authority
+closedNorm (AVar cell) = match !cell
+  ALink _ _ _ (normed@(Some _)) => normed
+  ALink _ _ target None => closedNorm target
+  AUnbound _ _ _ _ _ => None
+closedNorm a = match collect [a] (Parts [] [] M.empty)
+  (consts, [], vars) if M.isEmpty vars => Some (normParts consts [] vars)
+  _ => None
+
+-- A term's canonical form with the variables that form mentions.
+export
+authNormVars : Authority -> (Authority, List (Ref Authvar))
+authNormVars a = match closedNorm a
+  Some normed => (normed, [])
+  None =>
+    let normed = authNorm a
+    (normed, authVars normed)
+
+normParts : List Param -> List Authority -> Map Int (Ref Authvar) -> Authority
+normParts consts tuples vars = match dantichain consts
+  [c] => if isSubTop c then AConst c else assemble [c] tuples vars
+  cs => assemble cs tuples vars
 
 -- A term's operands, gathered: constants, Product tuples that still hold a
 -- variable, and variables by identity.
@@ -222,7 +250,7 @@ collect [] (Parts consts tuples vars) = (consts, reverseL tuples, vars)
 collect ((AConst p) :: rest) (Parts consts tuples vars) =
   collect rest (Parts (p :: consts) tuples vars)
 collect ((AVar cell) :: rest) (Parts consts tuples vars) = match !cell
-  ALink _ _ target => collect (target :: rest) (Parts consts tuples vars)
+  ALink _ _ target _ => collect (target :: rest) (Parts consts tuples vars)
   AUnbound id _ _ _ _ =>
     collect rest (Parts consts tuples (M.insert id cell vars))
 collect ((AJoin ms) :: rest) parts = collect (ms ++ rest) parts
@@ -312,6 +340,19 @@ export
 authJoinAll : List Authority -> Authority
 authJoinAll ms = authNorm (AJoin ms)
 
+-- The join of [ms] taken from the last to the first, each `authJoin`ed onto
+-- those after it. It is normalised once where grouping cannot change the
+-- result: normalising per operand re-reads every constant for each new one.
+export
+authJoinOnto : List Authority -> Authority
+authJoinOnto ms =
+  let (consts, tuples, vars) = collect ms (Parts [] [] M.empty)
+  if joinsInAnyGrouping consts then
+    normParts consts tuples vars
+  else match reverseL ms
+    [] => AJoin []
+    m :: earlier => fold (acc x => authJoin x acc) m earlier
+
 -- The concrete element a term denotes, when it is one constant.
 export
 authConst : Authority -> Option Param
@@ -368,6 +409,8 @@ export
 authSub : Authority -> Authority -> Bool
 authSub lo hi = authSubN (authNorm lo) (authNorm hi)
 
+-- `authSub` of two terms already in canonical form.
+export
 authSubN : Authority -> Authority -> Bool
 authSubN (AJoin []) _ = True
 authSubN (AConst c) (AConst d) = dsub c d
@@ -578,37 +621,37 @@ paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DData Public "Authority" () ((variant "AConst" (ConPos (TyCon "Param"))) (variant "AVar" (ConPos (TyApp (TyCon "Ref") (TyCon "Authvar")))) (variant "AJoin" (ConPos (TyApp (TyCon "List") (TyCon "Authority")))) (variant "AProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority")))))) ())
-(DData Public "Authvar" () ((variant "AUnbound" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Param") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "AuthBinder")))) (variant "ALink" (ConPos (TyCon "Int") (TyCon "Param") (TyCon "Authority")))) ())
+(DData Public "Authvar" () ((variant "AUnbound" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Param") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "AuthBinder")))) (variant "ALink" (ConPos (TyCon "Int") (TyCon "Param") (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Authority"))))) ())
 (DData Public "AuthBinder" () ((variant "AuthBinder" (ConNamed (field "abName" (TyCon "String")) (field "abDomain" (TyCon "String"))))) ())
 (DTypeSig true "plainBinder" (TyFun (TyCon "String") (TyCon "AuthBinder")))
 (DFunDef false "plainBinder" ((PVar "n")) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (ELit (LString ""))))))
 (DTypeSig true "authvarId" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
-(DFunDef false "authvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EVar "id")) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EVar "id"))))
+(DFunDef false "authvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EVar "id")) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EVar "id"))))
 (DTypeSig true "authvarLevel" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
-(DFunDef false "authvarLevel" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild (PVar "level") PWild PWild PWild) () (EVar "level")) (arm (PCon "ALink" PWild PWild (PVar "a")) () (EApp (EVar "authLevelOf") (EVar "a")))))
+(DFunDef false "authvarLevel" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild (PVar "level") PWild PWild PWild) () (EVar "level")) (arm (PCon "ALink" PWild PWild (PVar "a") PWild) () (EApp (EVar "authLevelOf") (EVar "a")))))
 (DTypeSig false "authLevelOf" (TyFun (TyCon "Authority") (TyCon "Int")))
 (DFunDef false "authLevelOf" ((PCon "AVar" (PVar "cell"))) (EApp (EVar "authvarLevel") (EVar "cell")))
 (DFunDef false "authLevelOf" ((PCon "AJoin" (PVar "ms"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (EApp (EApp (EVar "max") (EVar "acc")) (EApp (EVar "authLevelOf") (EVar "m"))))) (ELit (LInt 0))) (EVar "ms")))
 (DFunDef false "authLevelOf" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EVar "max") (EVar "acc")) (EApp (EVar "authLevelOf") (EApp (EVar "snd") (EVar "a")))))) (ELit (LInt 0))) (EVar "axes")))
 (DFunDef false "authLevelOf" ((PCon "AConst" PWild)) (ELit (LInt 0)))
 (DTypeSig true "authvarDomain" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Param")))
-(DFunDef false "authvarDomain" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild (PVar "top") PWild PWild) () (EVar "top")) (arm (PCon "ALink" PWild (PVar "top") PWild) () (EVar "top"))))
+(DFunDef false "authvarDomain" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild (PVar "top") PWild PWild) () (EVar "top")) (arm (PCon "ALink" PWild (PVar "top") PWild PWild) () (EVar "top"))))
 (DTypeSig true "authvarBinder" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "Option") (TyCon "AuthBinder"))))
-(DFunDef false "authvarBinder" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild PWild (PVar "binder")) () (EVar "binder")) (arm (PCon "ALink" PWild PWild PWild) () (EVar "None"))))
+(DFunDef false "authvarBinder" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild PWild (PVar "binder")) () (EVar "binder")) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "None"))))
 (DTypeSig true "authvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "authvarName" ((PVar "cell")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "abName"))) (EApp (EVar "authvarBinder") (EVar "cell"))))
 (DTypeSig true "authvarIsPattern" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))
-(DFunDef false "authvarIsPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild (PVar "pat") PWild) () (EVar "pat")) (arm (PCon "ALink" PWild PWild (PVar "target")) () (EApp (EVar "authIsPattern") (EVar "target")))))
+(DFunDef false "authvarIsPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild (PVar "pat") PWild) () (EVar "pat")) (arm (PCon "ALink" PWild PWild (PVar "target") PWild) () (EApp (EVar "authIsPattern") (EVar "target")))))
 (DTypeSig true "markAuthvarPattern" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Unit")))
-(DFunDef false "markAuthvarPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") (PVar "top") PWild (PVar "name")) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "level")) (EVar "top")) (EVar "True")) (EVar "name")))) (arm (PCon "ALink" PWild PWild PWild) () (ELit LUnit))))
+(DFunDef false "markAuthvarPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") (PVar "top") PWild (PVar "name")) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "level")) (EVar "top")) (EVar "True")) (EVar "name")))) (arm (PCon "ALink" PWild PWild PWild PWild) () (ELit LUnit))))
 (DTypeSig true "linkAuthvar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit"))))
-(DFunDef false "linkAuthvar" ((PVar "cell") (PVar "a")) (EBlock (DoLet false false (PVar "target") (EIf (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "authPatternClose") (EVar "a")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "target"))))))
+(DFunDef false "linkAuthvar" ((PVar "cell") (PVar "a")) (EBlock (DoLet false false (PVar "target") (EIf (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "authPatternClose") (EVar "a")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "target")) (EApp (EVar "closedNorm") (EVar "target")))))))
 (DTypeSig true "authPatternClose" (TyFun (TyCon "Authority") (TyCon "Authority")))
 (DFunDef false "authPatternClose" ((PVar "a")) (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (EVar "a")))
 (DTypeSig true "authIsPattern" (TyFun (TyCon "Authority") (TyCon "Bool")))
@@ -633,12 +676,20 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "filterVars" ((PCons (PCon "AVar" (PVar "c")) (PVar "ms"))) (EBinOp "::" (EApp (EVar "AVar") (EVar "c")) (EApp (EVar "filterVars") (EVar "ms"))))
 (DFunDef false "filterVars" ((PCons PWild (PVar "ms"))) (EApp (EVar "filterVars") (EVar "ms")))
 (DTypeSig true "authNorm" (TyFun (TyCon "Authority") (TyCon "Authority")))
-(DFunDef false "authNorm" ((PVar "a")) (EBlock (DoLet false false (PTuple (PVar "consts") (PVar "tuples") (PVar "vars")) (EApp (EApp (EVar "collect") (EListLit (EVar "a"))) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty")))) (DoExpr (EMatch (EApp (EVar "dantichain") (EVar "consts")) (arm (PList (PVar "c")) () (EIf (EApp (EVar "isSubTop") (EVar "c")) (EApp (EVar "AConst") (EVar "c")) (EApp (EApp (EApp (EVar "assemble") (EListLit (EVar "c"))) (EVar "tuples")) (EVar "vars")))) (arm (PVar "cs") () (EApp (EApp (EApp (EVar "assemble") (EVar "cs")) (EVar "tuples")) (EVar "vars")))))))
+(DFunDef false "authNorm" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild PWild (PCon "Some" (PVar "normed"))) () (EVar "normed")) (arm (PCon "ALink" PWild PWild (PVar "target") (PCon "None")) () (EApp (EVar "authNorm") (EVar "target"))) (arm (PCon "AUnbound" PWild PWild PWild PWild PWild) () (EApp (EVar "AVar") (EVar "cell")))))
+(DFunDef false "authNorm" ((PVar "a")) (EBlock (DoLet false false (PTuple (PVar "consts") (PVar "tuples") (PVar "vars")) (EApp (EApp (EVar "collect") (EListLit (EVar "a"))) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty")))) (DoExpr (EApp (EApp (EApp (EVar "normParts") (EVar "consts")) (EVar "tuples")) (EVar "vars")))))
+(DTypeSig false "closedNorm" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Authority"))))
+(DFunDef false "closedNorm" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild PWild (PAs "normed" (PCon "Some" PWild))) () (EVar "normed")) (arm (PCon "ALink" PWild PWild (PVar "target") (PCon "None")) () (EApp (EVar "closedNorm") (EVar "target"))) (arm (PCon "AUnbound" PWild PWild PWild PWild PWild) () (EVar "None"))))
+(DFunDef false "closedNorm" ((PVar "a")) (EMatch (EApp (EApp (EVar "collect") (EListLit (EVar "a"))) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty"))) (arm (PTuple (PVar "consts") (PList) (PVar "vars")) ((GBool (EApp (EVar "M.isEmpty") (EVar "vars")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "normParts") (EVar "consts")) (EListLit)) (EVar "vars")))) (arm PWild () (EVar "None"))))
+(DTypeSig true "authNormVars" (TyFun (TyCon "Authority") (TyTuple (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "authNormVars" ((PVar "a")) (EMatch (EApp (EVar "closedNorm") (EVar "a")) (arm (PCon "Some" (PVar "normed")) () (ETuple (EVar "normed") (EListLit))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "normed") (EApp (EVar "authNorm") (EVar "a"))) (DoExpr (ETuple (EVar "normed") (EApp (EVar "authVars") (EVar "normed"))))))))
+(DTypeSig false "normParts" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Authority")))))
+(DFunDef false "normParts" ((PVar "consts") (PVar "tuples") (PVar "vars")) (EMatch (EApp (EVar "dantichain") (EVar "consts")) (arm (PList (PVar "c")) () (EIf (EApp (EVar "isSubTop") (EVar "c")) (EApp (EVar "AConst") (EVar "c")) (EApp (EApp (EApp (EVar "assemble") (EListLit (EVar "c"))) (EVar "tuples")) (EVar "vars")))) (arm (PVar "cs") () (EApp (EApp (EApp (EVar "assemble") (EVar "cs")) (EVar "tuples")) (EVar "vars")))))
 (DData Private "Parts" () ((variant "Parts" (ConPos (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar")))))) ())
 (DTypeSig false "collect" (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyFun (TyCon "Parts") (TyTuple (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "collect" ((PList) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (ETuple (EVar "consts") (EApp (EVar "reverseL") (EVar "tuples")) (EVar "vars")))
 (DFunDef false "collect" ((PCons (PCon "AConst" (PVar "p")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EBinOp "::" (EVar "p") (EVar "consts"))) (EVar "tuples")) (EVar "vars"))))
-(DFunDef false "collect" ((PCons (PCon "AVar" (PVar "cell")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild (PVar "target")) () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "target") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars")))) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (EVar "cell")) (EVar "vars")))))))
+(DFunDef false "collect" ((PCons (PCon "AVar" (PVar "cell")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild (PVar "target") PWild) () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "target") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars")))) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (EVar "cell")) (EVar "vars")))))))
 (DFunDef false "collect" ((PCons (PCon "AJoin" (PVar "ms")) (PVar "rest")) (PVar "parts")) (EApp (EApp (EVar "collect") (EBinOp "++" (EVar "ms") (EVar "rest"))) (EVar "parts")))
 (DFunDef false "collect" ((PCons (PCon "AProduct" (PVar "axes")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EApp (EVar "productTerm") (EVar "axes")) (arm (PCon "AProduct" (PVar "normed")) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EBinOp "::" (EApp (EVar "AProduct") (EVar "normed")) (EVar "tuples"))) (EVar "vars")))) (arm (PVar "other") () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "other") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars"))))))
 (DTypeSig false "productTerm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyCon "Authority")))
@@ -665,6 +716,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authJoin" ((PVar "a") (PVar "b")) (EApp (EVar "authNorm") (EApp (EVar "AJoin") (EListLit (EVar "a") (EVar "b")))))
 (DTypeSig true "authJoinAll" (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyCon "Authority")))
 (DFunDef false "authJoinAll" ((PVar "ms")) (EApp (EVar "authNorm") (EApp (EVar "AJoin") (EVar "ms"))))
+(DTypeSig true "authJoinOnto" (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyCon "Authority")))
+(DFunDef false "authJoinOnto" ((PVar "ms")) (EBlock (DoLet false false (PTuple (PVar "consts") (PVar "tuples") (PVar "vars")) (EApp (EApp (EVar "collect") (EVar "ms")) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty")))) (DoExpr (EIf (EApp (EVar "joinsInAnyGrouping") (EVar "consts")) (EApp (EApp (EApp (EVar "normParts") (EVar "consts")) (EVar "tuples")) (EVar "vars")) (EMatch (EApp (EVar "reverseL") (EVar "ms")) (arm (PList) () (EApp (EVar "AJoin") (EListLit))) (arm (PCons (PVar "m") (PVar "earlier")) () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "authJoin") (EVar "x")) (EVar "acc")))) (EVar "m")) (EVar "earlier"))))))))
 (DTypeSig true "authConst" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Param"))))
 (DFunDef false "authConst" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "Some") (EVar "p"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "authConsts" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Param")))))
@@ -683,7 +736,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authHasVars" ((PVar "a")) (EMatch (EApp (EVar "authVars") (EVar "a")) (arm (PList) () (EVar "False")) (arm PWild () (EVar "True"))))
 (DTypeSig true "authSub" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "authSub" ((PVar "lo") (PVar "hi")) (EApp (EApp (EVar "authSubN") (EApp (EVar "authNorm") (EVar "lo"))) (EApp (EVar "authNorm") (EVar "hi"))))
-(DTypeSig false "authSubN" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DTypeSig true "authSubN" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "authSubN" ((PCon "AJoin" (PList)) PWild) (EVar "True"))
 (DFunDef false "authSubN" ((PCon "AConst" (PVar "c")) (PCon "AConst" (PVar "d"))) (EApp (EApp (EVar "dsub") (EVar "c")) (EVar "d")))
 (DFunDef false "authSubN" (PWild (PCon "AConst" (PVar "d"))) (EIf (EApp (EVar "isSubTop") (EVar "d")) (EVar "True") (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -750,37 +803,37 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false) (mem "joinsInAnyGrouping" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DData Public "Authority" () ((variant "AConst" (ConPos (TyCon "Param"))) (variant "AVar" (ConPos (TyApp (TyCon "Ref") (TyCon "Authvar")))) (variant "AJoin" (ConPos (TyApp (TyCon "List") (TyCon "Authority")))) (variant "AProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority")))))) ())
-(DData Public "Authvar" () ((variant "AUnbound" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Param") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "AuthBinder")))) (variant "ALink" (ConPos (TyCon "Int") (TyCon "Param") (TyCon "Authority")))) ())
+(DData Public "Authvar" () ((variant "AUnbound" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Param") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "AuthBinder")))) (variant "ALink" (ConPos (TyCon "Int") (TyCon "Param") (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Authority"))))) ())
 (DData Public "AuthBinder" () ((variant "AuthBinder" (ConNamed (field "abName" (TyCon "String")) (field "abDomain" (TyCon "String"))))) ())
 (DTypeSig true "plainBinder" (TyFun (TyCon "String") (TyCon "AuthBinder")))
 (DFunDef false "plainBinder" ((PVar "n")) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (ELit (LString ""))))))
 (DTypeSig true "authvarId" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
-(DFunDef false "authvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EVar "id")) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EVar "id"))))
+(DFunDef false "authvarId" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EVar "id")) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EVar "id"))))
 (DTypeSig true "authvarLevel" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Int")))
-(DFunDef false "authvarLevel" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild (PVar "level") PWild PWild PWild) () (EVar "level")) (arm (PCon "ALink" PWild PWild (PVar "a")) () (EApp (EVar "authLevelOf") (EVar "a")))))
+(DFunDef false "authvarLevel" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild (PVar "level") PWild PWild PWild) () (EVar "level")) (arm (PCon "ALink" PWild PWild (PVar "a") PWild) () (EApp (EVar "authLevelOf") (EVar "a")))))
 (DTypeSig false "authLevelOf" (TyFun (TyCon "Authority") (TyCon "Int")))
 (DFunDef false "authLevelOf" ((PCon "AVar" (PVar "cell"))) (EApp (EVar "authvarLevel") (EVar "cell")))
 (DFunDef false "authLevelOf" ((PCon "AJoin" (PVar "ms"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (EApp (EApp (EMethodRef "max") (EVar "acc")) (EApp (EVar "authLevelOf") (EVar "m"))))) (ELit (LInt 0))) (EVar "ms")))
 (DFunDef false "authLevelOf" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "a")) (EApp (EApp (EMethodRef "max") (EVar "acc")) (EApp (EVar "authLevelOf") (EApp (EVar "snd") (EVar "a")))))) (ELit (LInt 0))) (EVar "axes")))
 (DFunDef false "authLevelOf" ((PCon "AConst" PWild)) (ELit (LInt 0)))
 (DTypeSig true "authvarDomain" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Param")))
-(DFunDef false "authvarDomain" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild (PVar "top") PWild PWild) () (EVar "top")) (arm (PCon "ALink" PWild (PVar "top") PWild) () (EVar "top"))))
+(DFunDef false "authvarDomain" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild (PVar "top") PWild PWild) () (EVar "top")) (arm (PCon "ALink" PWild (PVar "top") PWild PWild) () (EVar "top"))))
 (DTypeSig true "authvarBinder" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "Option") (TyCon "AuthBinder"))))
-(DFunDef false "authvarBinder" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild PWild (PVar "binder")) () (EVar "binder")) (arm (PCon "ALink" PWild PWild PWild) () (EVar "None"))))
+(DFunDef false "authvarBinder" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild PWild (PVar "binder")) () (EVar "binder")) (arm (PCon "ALink" PWild PWild PWild PWild) () (EVar "None"))))
 (DTypeSig true "authvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "authvarName" ((PVar "cell")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "abName"))) (EApp (EVar "authvarBinder") (EVar "cell"))))
 (DTypeSig true "authvarIsPattern" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))
-(DFunDef false "authvarIsPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild (PVar "pat") PWild) () (EVar "pat")) (arm (PCon "ALink" PWild PWild (PVar "target")) () (EApp (EVar "authIsPattern") (EVar "target")))))
+(DFunDef false "authvarIsPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild (PVar "pat") PWild) () (EVar "pat")) (arm (PCon "ALink" PWild PWild (PVar "target") PWild) () (EApp (EVar "authIsPattern") (EVar "target")))))
 (DTypeSig true "markAuthvarPattern" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Unit")))
-(DFunDef false "markAuthvarPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") (PVar "top") PWild (PVar "name")) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "level")) (EVar "top")) (EVar "True")) (EVar "name")))) (arm (PCon "ALink" PWild PWild PWild) () (ELit LUnit))))
+(DFunDef false "markAuthvarPattern" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") (PVar "top") PWild (PVar "name")) () (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "level")) (EVar "top")) (EVar "True")) (EVar "name")))) (arm (PCon "ALink" PWild PWild PWild PWild) () (ELit LUnit))))
 (DTypeSig true "linkAuthvar" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit"))))
-(DFunDef false "linkAuthvar" ((PVar "cell") (PVar "a")) (EBlock (DoLet false false (PVar "target") (EIf (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "authPatternClose") (EVar "a")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "target"))))))
+(DFunDef false "linkAuthvar" ((PVar "cell") (PVar "a")) (EBlock (DoLet false false (PVar "target") (EIf (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "authPatternClose") (EVar "a")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "target")) (EApp (EVar "closedNorm") (EVar "target")))))))
 (DTypeSig true "authPatternClose" (TyFun (TyCon "Authority") (TyCon "Authority")))
 (DFunDef false "authPatternClose" ((PVar "a")) (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (EVar "a")))
 (DTypeSig true "authIsPattern" (TyFun (TyCon "Authority") (TyCon "Bool")))
@@ -805,12 +858,20 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "filterVars" ((PCons (PCon "AVar" (PVar "c")) (PVar "ms"))) (EBinOp "::" (EApp (EVar "AVar") (EVar "c")) (EApp (EVar "filterVars") (EVar "ms"))))
 (DFunDef false "filterVars" ((PCons PWild (PVar "ms"))) (EApp (EVar "filterVars") (EVar "ms")))
 (DTypeSig true "authNorm" (TyFun (TyCon "Authority") (TyCon "Authority")))
-(DFunDef false "authNorm" ((PVar "a")) (EBlock (DoLet false false (PTuple (PVar "consts") (PVar "tuples") (PVar "vars")) (EApp (EApp (EVar "collect") (EListLit (EVar "a"))) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty")))) (DoExpr (EMatch (EApp (EVar "dantichain") (EVar "consts")) (arm (PList (PVar "c")) () (EIf (EApp (EVar "isSubTop") (EVar "c")) (EApp (EVar "AConst") (EVar "c")) (EApp (EApp (EApp (EVar "assemble") (EListLit (EVar "c"))) (EVar "tuples")) (EVar "vars")))) (arm (PVar "cs") () (EApp (EApp (EApp (EVar "assemble") (EVar "cs")) (EVar "tuples")) (EVar "vars")))))))
+(DFunDef false "authNorm" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild PWild (PCon "Some" (PVar "normed"))) () (EVar "normed")) (arm (PCon "ALink" PWild PWild (PVar "target") (PCon "None")) () (EApp (EVar "authNorm") (EVar "target"))) (arm (PCon "AUnbound" PWild PWild PWild PWild PWild) () (EApp (EVar "AVar") (EVar "cell")))))
+(DFunDef false "authNorm" ((PVar "a")) (EBlock (DoLet false false (PTuple (PVar "consts") (PVar "tuples") (PVar "vars")) (EApp (EApp (EVar "collect") (EListLit (EVar "a"))) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty")))) (DoExpr (EApp (EApp (EApp (EVar "normParts") (EVar "consts")) (EVar "tuples")) (EVar "vars")))))
+(DTypeSig false "closedNorm" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Authority"))))
+(DFunDef false "closedNorm" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild PWild (PAs "normed" (PCon "Some" PWild))) () (EVar "normed")) (arm (PCon "ALink" PWild PWild (PVar "target") (PCon "None")) () (EApp (EVar "closedNorm") (EVar "target"))) (arm (PCon "AUnbound" PWild PWild PWild PWild PWild) () (EVar "None"))))
+(DFunDef false "closedNorm" ((PVar "a")) (EMatch (EApp (EApp (EVar "collect") (EListLit (EVar "a"))) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty"))) (arm (PTuple (PVar "consts") (PList) (PVar "vars")) ((GBool (EApp (EVar "M.isEmpty") (EVar "vars")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "normParts") (EVar "consts")) (EListLit)) (EVar "vars")))) (arm PWild () (EVar "None"))))
+(DTypeSig true "authNormVars" (TyFun (TyCon "Authority") (TyTuple (TyCon "Authority") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))))
+(DFunDef false "authNormVars" ((PVar "a")) (EMatch (EApp (EVar "closedNorm") (EVar "a")) (arm (PCon "Some" (PVar "normed")) () (ETuple (EVar "normed") (EListLit))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "normed") (EApp (EVar "authNorm") (EVar "a"))) (DoExpr (ETuple (EVar "normed") (EApp (EVar "authVars") (EVar "normed"))))))))
+(DTypeSig false "normParts" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Authority")))))
+(DFunDef false "normParts" ((PVar "consts") (PVar "tuples") (PVar "vars")) (EMatch (EApp (EVar "dantichain") (EVar "consts")) (arm (PList (PVar "c")) () (EIf (EApp (EVar "isSubTop") (EVar "c")) (EApp (EVar "AConst") (EVar "c")) (EApp (EApp (EApp (EVar "assemble") (EListLit (EVar "c"))) (EVar "tuples")) (EVar "vars")))) (arm (PVar "cs") () (EApp (EApp (EApp (EVar "assemble") (EVar "cs")) (EVar "tuples")) (EVar "vars")))))
 (DData Private "Parts" () ((variant "Parts" (ConPos (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar")))))) ())
 (DTypeSig false "collect" (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyFun (TyCon "Parts") (TyTuple (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "collect" ((PList) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (ETuple (EVar "consts") (EApp (EVar "reverseL") (EVar "tuples")) (EVar "vars")))
 (DFunDef false "collect" ((PCons (PCon "AConst" (PVar "p")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EBinOp "::" (EVar "p") (EVar "consts"))) (EVar "tuples")) (EVar "vars"))))
-(DFunDef false "collect" ((PCons (PCon "AVar" (PVar "cell")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild (PVar "target")) () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "target") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars")))) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (EVar "cell")) (EVar "vars")))))))
+(DFunDef false "collect" ((PCons (PCon "AVar" (PVar "cell")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "ALink" PWild PWild (PVar "target") PWild) () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "target") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars")))) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (EVar "cell")) (EVar "vars")))))))
 (DFunDef false "collect" ((PCons (PCon "AJoin" (PVar "ms")) (PVar "rest")) (PVar "parts")) (EApp (EApp (EVar "collect") (EBinOp "++" (EVar "ms") (EVar "rest"))) (EVar "parts")))
 (DFunDef false "collect" ((PCons (PCon "AProduct" (PVar "axes")) (PVar "rest")) (PCon "Parts" (PVar "consts") (PVar "tuples") (PVar "vars"))) (EMatch (EApp (EVar "productTerm") (EVar "axes")) (arm (PCon "AProduct" (PVar "normed")) () (EApp (EApp (EVar "collect") (EVar "rest")) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EBinOp "::" (EApp (EVar "AProduct") (EVar "normed")) (EVar "tuples"))) (EVar "vars")))) (arm (PVar "other") () (EApp (EApp (EVar "collect") (EBinOp "::" (EVar "other") (EVar "rest"))) (EApp (EApp (EApp (EVar "Parts") (EVar "consts")) (EVar "tuples")) (EVar "vars"))))))
 (DTypeSig false "productTerm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyCon "Authority")))
@@ -837,6 +898,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authJoin" ((PVar "a") (PVar "b")) (EApp (EVar "authNorm") (EApp (EVar "AJoin") (EListLit (EVar "a") (EVar "b")))))
 (DTypeSig true "authJoinAll" (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyCon "Authority")))
 (DFunDef false "authJoinAll" ((PVar "ms")) (EApp (EVar "authNorm") (EApp (EVar "AJoin") (EVar "ms"))))
+(DTypeSig true "authJoinOnto" (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyCon "Authority")))
+(DFunDef false "authJoinOnto" ((PVar "ms")) (EBlock (DoLet false false (PTuple (PVar "consts") (PVar "tuples") (PVar "vars")) (EApp (EApp (EVar "collect") (EVar "ms")) (EApp (EApp (EApp (EVar "Parts") (EListLit)) (EListLit)) (EVar "M.empty")))) (DoExpr (EIf (EApp (EVar "joinsInAnyGrouping") (EVar "consts")) (EApp (EApp (EApp (EVar "normParts") (EVar "consts")) (EVar "tuples")) (EVar "vars")) (EMatch (EApp (EVar "reverseL") (EVar "ms")) (arm (PList) () (EApp (EVar "AJoin") (EListLit))) (arm (PCons (PVar "m") (PVar "earlier")) () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EVar "authJoin") (EVar "x")) (EVar "acc")))) (EVar "m")) (EVar "earlier"))))))))
 (DTypeSig true "authConst" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Param"))))
 (DFunDef false "authConst" ((PVar "a")) (EMatch (EApp (EVar "authNorm") (EVar "a")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "Some") (EVar "p"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "authConsts" (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Param")))))
@@ -855,7 +918,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authHasVars" ((PVar "a")) (EMatch (EApp (EVar "authVars") (EVar "a")) (arm (PList) () (EVar "False")) (arm PWild () (EVar "True"))))
 (DTypeSig true "authSub" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "authSub" ((PVar "lo") (PVar "hi")) (EApp (EApp (EVar "authSubN") (EApp (EVar "authNorm") (EVar "lo"))) (EApp (EVar "authNorm") (EVar "hi"))))
-(DTypeSig false "authSubN" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
+(DTypeSig true "authSubN" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "authSubN" ((PCon "AJoin" (PList)) PWild) (EVar "True"))
 (DFunDef false "authSubN" ((PCon "AConst" (PVar "c")) (PCon "AConst" (PVar "d"))) (EApp (EApp (EVar "dsub") (EVar "c")) (EVar "d")))
 (DFunDef false "authSubN" (PWild (PCon "AConst" (PVar "d"))) (EIf (EApp (EVar "isSubTop") (EVar "d")) (EVar "True") (EApp (EVar "$fallthrough") (ELit LUnit))))

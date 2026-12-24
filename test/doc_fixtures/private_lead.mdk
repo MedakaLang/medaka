@@ -1,0 +1,7 @@
+-- | A doc comment of a private helper is no lead of the page.
+privHelper n = n + 1
+
+-- | Public.
+export
+foo : Int -> Int
+foo x = privHelper x

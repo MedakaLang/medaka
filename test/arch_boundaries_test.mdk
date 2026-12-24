@@ -10,7 +10,8 @@
 
    The goldens in `test/arch_goldens/` may only fall: `test/arch_ratchet.sh`
    fails a rise unless a commit trailer names it. Run with `ARCH_PINS_WRITE=1`
-   to rewrite them from the tree instead of comparing. -}
+   to rewrite them from the tree instead of comparing; each one that rose then
+   fails its test once more, listing the trailers its commit needs. -}
 import fs.{walkDir}
 import list.{
   drop, head, take, dropWhile, dropWhileEnd, filterMap, last, lookup, unique,
@@ -33,18 +34,19 @@ import string.{
   stripSuffix,
   trim,
   trimLeft,
-  unlines,
   words,
   indexOf,
 }
-import char.{isAlphaNumAscii, isLowerAscii, isSpace, isDigit}
+import char.{isAlphaNumAscii, isLowerAscii, isSpace}
 import int
 import test.{
-  Expectation(..), expectAll, expectAtLeast, expectEqual, expectGolden,
-  expectationMessage, fail, pass, expectEach, expectEqualText, expectLessThan,
-  expectTextContainsAll
+  Expectation(..), expectAll, expectAtLeast, expectEqual, expectationMessage,
+  fail, pass, expectEach, expectEqualText, expectLessThan, expectTextContainsAll
 }
 import test_process.{underRoot}
+import arch_pins_test_support.{
+  fileRows, pin, risenRows, trailerLines, withTrailerHint
+}
 
 -- The only `types/` modules allowed to reach `support.hooks` through their
 -- import closure. Empty until a hooks consumer inside inference is reviewed
@@ -130,10 +132,7 @@ dropExport l = match stripPrefix "export" l
 
 dottedPath : String -> String
 dottedPath s =
-  let raw =
-    takeWhile
-      (c => isAlphaNumAscii c || c == '_' || c == '.')
-      (toList (toChars s))
+  let raw = takeWhile (c => wordChar c || c == '.') (toList (toChars s))
   fromChars (dropWhileEnd (== '.') raw)
 
 importsOf : List String -> List String
@@ -210,7 +209,7 @@ refHead kw s = match stripPrefix kw s
   None => False
   Some rest => match toList (toChars rest)
     [] => True
-    c :: _ => not (isAlphaNumAscii c || c == '_')
+    c :: _ => not (wordChar c)
 
 cellCount : List String -> Int
 cellCount ls = length (filterMap cellName ls)
@@ -249,7 +248,7 @@ refWordAt prevWord (c :: cs) =
   if not prevWord && refHead "Ref" (fromChars (c :: cs)) then
     True
   else
-    refWordAt (isAlphaNumAscii c || c == '_') cs
+    refWordAt (wordChar c) cs
 
 -- Fields of the `data Hooks` extent of support/hooks.mdk: ` : ` annotations of
 -- a record, else the constructor arguments of a positional declaration. Zero
@@ -318,186 +317,94 @@ reach g (m :: rest) seen =
   else
     reach g (neighbors g m ++ rest) (S.insert m seen)
 
--- A `name<TAB>count` row, as `iscount` in `test/arch_ratchet.sh` Check B reads it.
-countRow : String -> Option (String, Int)
-countRow l = match split "\t" l
-  [k, n] =>
-    if k /= "" && n /= "" && all isDigit (toList (toChars n)) then
-      map (c => (k, c)) (Int.parse n)
-    else
-      None
-  _ => None
-
--- How many rows of `new` rise against `old`: a count row whose count grew
--- (absent reads as 0), or a non-count row absent from `old`. This is the rule of
--- `test/arch_ratchet.sh` Check B, which holds the other copy; keep them equal.
--- Of several count rows with one key the last decides, on either side, as the
--- awk's array assignment does; non-count rows (an empty row included) are a set.
-risenRows : List String -> List String -> Int
-risenRows old new =
-  let oldCounts = M.fromList (filterMap countRow old)
-  let newCounts = M.entries (M.fromList (filterMap countRow new))
-  let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
-  let countRose = (k, n) => n > M.getOr 0 k oldCounts
-  let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
-  count countRose newCounts + count itemRose (unique new)
-
--- The rows of a golden's text as Check B's `sed`/`awk` read them: split at each
--- newline, with no row after a final newline (`lines` would yield a trailing
--- empty row, and drops a `\r` the awk keeps).
-fileRows : String -> List String
-fileRows "" = []
-fileRows text = split "\n" (optionOr text (stripSuffix "\n" text))
-
--- The prefix of every re-pin hint line.
-hint : String
-hint = "needs a commit trailer: "
-
--- The trailer lines a re-pin of golden `name` needs when `new` rises against
--- `old`, as `arch_ratchet.sh` words its FAIL; empty when nothing rose. A
--- `closure.*.golden` needs one trailer per added row, so it gets one line that
--- states the count when more than one row rose.
-trailerHints : String -> List String -> List String -> List String
-trailerHints name old new = match risenRows old new
-  0 => []
-  n =>
-    if startsWith "closure." name && n > 1 then
-      ["needs \{n} commit trailers: \{trailerFor name} (one per added line)"]
-    else
-      ["\{hint}\{trailerFor name}"]
-
-trailerFor : String -> String
-trailerFor "hooks.golden" = "Hooks-Field: <reason>"
-trailerFor name = "Arch-Pin-Raise: \{name}: <reason>"
-
--- A golden mismatch's failure with the trailer line a rising re-pin needs and
--- the command that re-pins. A `Pass`, a missing golden (an initial pin, not a
--- rise) and a fall-only mismatch come back unchanged.
-withTrailerHint : String ->
-  Option (List String) ->
-  List String ->
-  Expectation ->
-  Expectation
-withTrailerHint name (Some old) rows (Fail msg e a) =
-  match trailerHints name old rows
-    [] => Fail msg e a
-    hints =>
-      Fail (join "\n" ([msg] ++ hints ++ ["re-pin with ARCH_PINS_WRITE=1"])) e a
-withTrailerHint _ _ _ result = result
-
--- The golden's rows on disk, none when it is absent.
-goldenOnDisk : String -> <IO> Option (List String)
-goldenOnDisk path = match readFile path
-  Ok text => Some (fileRows text)
-  Err _ => None
-
-pin : String -> List String -> <IO> Expectation
-pin name rows =
-  let path = underRoot "test/arch_goldens/\{name}"
-  match getEnv "ARCH_PINS_WRITE"
-    Some "1" => match writeFile path (unlines rows)
-      Ok _ => pass
-      Err e => fail "could not write \{path}: \{e}"
-    _ =>
-      withTrailerHint
-        name
-        (goldenOnDisk path)
-        rows
-        (expectGolden path (unlines rows))
-
--- The hint line a rising `g.golden` gets.
-gHint : String
-gHint = "\{hint}Arch-Pin-Raise: g.golden: <reason>"
+-- The trailer a rising `g.golden` needs.
+gTrailer : String
+gTrailer = "Arch-Pin-Raise: g.golden: <reason>"
 
 test "arch_boundaries: a re-pin hint names the trailer for each way a golden rises" = expectEach
   [
     (
       "count grew",
       expectEqual
-        [gHint]
-        (trailerHints "g.golden" ["a\t1", "b\t2"] ["a\t1", "b\t3"]),
+        [gTrailer]
+        (trailerLines "g.golden" ["a\t1", "b\t2"] ["a\t1", "b\t3"]),
     ),
-    ("count fell", expectEqual [] (trailerHints "g.golden" ["a\t2"] ["a\t1"])),
-    ("count equal", expectEqual [] (trailerHints "g.golden" ["a\t2"] ["a\t2"])),
+    ("count fell", expectEqual [] (trailerLines "g.golden" ["a\t2"] ["a\t1"])),
+    ("count equal", expectEqual [] (trailerLines "g.golden" ["a\t2"] ["a\t2"])),
     (
       "new count row",
-      expectEqual [gHint] (trailerHints "g.golden" ["a\t1"] ["a\t1", "b\t4"]),
+      expectEqual [gTrailer] (trailerLines "g.golden" ["a\t1"] ["a\t1", "b\t4"]),
     ),
     (
       "new count row of zero reads as absent",
-      expectEqual [] (trailerHints "g.golden" ["a\t1"] ["a\t1", "b\t0"]),
+      expectEqual [] (trailerLines "g.golden" ["a\t1"] ["a\t1", "b\t0"]),
     ),
     (
       "new non-count row",
-      expectEqual [gHint] (trailerHints "g.golden" ["x"] ["x", "y"]),
+      expectEqual [gTrailer] (trailerLines "g.golden" ["x"] ["x", "y"]),
     ),
     (
       "removed row",
-      expectEqual [] (trailerHints "g.golden" ["a\t1", "x"] ["a\t1"]),
+      expectEqual [] (trailerLines "g.golden" ["a\t1", "x"] ["a\t1"]),
     ),
     (
       "a tab row whose second field is not digits is a list item",
-      expectEqual [gHint] (trailerHints "g.golden" ["a\tx"] ["a\ty"]),
+      expectEqual [gTrailer] (trailerLines "g.golden" ["a\tx"] ["a\ty"]),
     ),
     (
       "hooks.golden names Hooks-Field",
       expectEqual
-        ["\{hint}Hooks-Field: <reason>"]
-        (trailerHints "hooks.golden" ["hooks.fields\t0"] ["hooks.fields\t1"]),
+        ["Hooks-Field: <reason>"]
+        (trailerLines "hooks.golden" ["hooks.fields\t0"] ["hooks.fields\t1"]),
     ),
     (
       "nothing rose, nothing printed",
-      expectEqual [] (trailerHints "hooks.golden" [] []),
+      expectEqual [] (trailerLines "hooks.golden" [] []),
     ),
     (
-      "a closure golden that rose by two rows states the count",
+      "a closure golden gets one trailer per added row, naming it",
       expectEqual
         [
-          "needs 2 commit trailers: Arch-Pin-Raise: closure.m.golden: <reason> (one per added line)",
+          "Arch-Pin-Raise: closure.m.golden: <why it now reaches b>",
+          "Arch-Pin-Raise: closure.m.golden: <why it now reaches c>",
         ]
-        (trailerHints "closure.m.golden" ["a"] ["a", "b", "c"]),
-    ),
-    (
-      "a closure golden that rose by one row gets the plain line",
-      expectEqual
-        ["\{hint}Arch-Pin-Raise: closure.m.golden: <reason>"]
-        (trailerHints "closure.m.golden" ["a"] ["a", "b"]),
+        (trailerLines "closure.m.golden" ["a"] ["a", "b", "c"]),
     ),
   ]
 
-test "arch_boundaries: risenRows counts what arch_ratchet.sh Check B prints as rise lines" = expectEach
+test "arch_boundaries: risenRows lists what arch_ratchet.sh Check B prints as rise lines" = expectEach
   [
     (
       "duplicate count keys in head: the last row decides (3 then 1)",
-      expectEqual 0 (risenRows ["a\t2"] ["a\t3", "a\t1"]),
+      expectEqual [] (risenRows ["a\t2"] ["a\t3", "a\t1"]),
     ),
     (
       "duplicate count keys in head: the last row decides (1 then 3)",
-      expectEqual 1 (risenRows ["a\t2"] ["a\t1", "a\t3"]),
+      expectEqual ["a"] (risenRows ["a\t2"] ["a\t1", "a\t3"]),
     ),
     (
       "duplicate count keys in base: the last row decides (5 then 1)",
-      expectEqual 1 (risenRows ["a\t5", "a\t1"] ["a\t3"]),
+      expectEqual ["a"] (risenRows ["a\t5", "a\t1"] ["a\t3"]),
     ),
     (
       "duplicate count keys in base: the last row decides (1 then 5)",
-      expectEqual 0 (risenRows ["a\t1", "a\t5"] ["a\t3"]),
+      expectEqual [] (risenRows ["a\t1", "a\t5"] ["a\t3"]),
     ),
     (
       "equal duplicate count rows in head are one rise",
-      expectEqual 1 (risenRows ["a\t1"] ["a\t2", "a\t2"]),
+      expectEqual ["a"] (risenRows ["a\t1"] ["a\t2", "a\t2"]),
     ),
     (
       "an empty row is a list item",
-      expectEqual 1 (risenRows ["a"] ["a", ""]),
+      expectEqual [""] (risenRows ["a"] ["a", ""]),
     ),
     (
       "an empty row in both is no rise",
-      expectEqual 0 (risenRows ["a", ""] ["a", ""]),
+      expectEqual [] (risenRows ["a", ""] ["a", ""]),
     ),
     (
       "a repeated list item is one rise",
-      expectEqual 1 (risenRows ["a"] ["a", "b", "b"]),
+      expectEqual ["b"] (risenRows ["a"] ["a", "b", "b"]),
     ),
   ]
 
@@ -524,21 +431,21 @@ test "arch_boundaries: a mismatching golden's failure names the trailer only whe
       expectEqual
         1
         (countOccurrences
-          hint
+          "its commit message needs"
           (expectationMessage
             (withTrailerHint "g.golden" (Some ["a\t1"]) ["a\t2"] mismatch))),
     ),
     (
       "the trailer line names the golden",
       expectTextContainsAll
-        [gHint]
+        ["    \{gTrailer}"]
         (expectationMessage
           (withTrailerHint "g.golden" (Some ["a\t1"]) ["a\t2"] mismatch)),
     ),
     (
       "hooks.golden names Hooks-Field",
       expectTextContainsAll
-        ["\{hint}Hooks-Field: <reason>", "ARCH_PINS_WRITE=1"]
+        ["    Hooks-Field: <reason>", "ARCH_PINS_WRITE=1"]
         (expectationMessage
           (withTrailerHint "hooks.golden" (Some ["h\t0"]) ["h\t1"] mismatch)),
     ),
@@ -547,7 +454,7 @@ test "arch_boundaries: a mismatching golden's failure names the trailer only whe
       expectEqual
         0
         (countOccurrences
-          hint
+          "its commit message needs"
           (expectationMessage
             (withTrailerHint "g.golden" (Some ["a\t2"]) ["a\t1"] mismatch))),
     ),
@@ -744,7 +651,7 @@ allowedRefs = [
   "Ref Tyvar",
   "Ref Effvar",
   "Ref Authvar",
-  "Ref (List (Int, String))",
+  "Ref TypeNames",
   "Ref Int",
 ]
 
@@ -1109,7 +1016,11 @@ nameAtStart l = match toList (toChars l)
   _ => None
 
 identChar : Char -> Bool
-identChar c = isAlphaNumAscii c || c == '_' || c == '\''
+identChar c = wordChar c || c == '\''
+
+-- A character of the regex class `\w`.
+wordChar : Char -> Bool
+wordChar c = isAlphaNumAscii c || c == '_'
 
 namesOf : List (String, List String) -> String -> S.Set String
 namesOf mods m = match filter (p => fst p == m) mods
@@ -1862,7 +1773,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 96 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 97 (length (filter (startsWith "ModuleCells.") fields)),
       expectEqual
         []
         (symmetricDifference

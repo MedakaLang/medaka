@@ -83,12 +83,12 @@ import types.tc_diag_text.{
   writtenKindArityMsg,
   writtenKindMismatchMsg,
 }
-import types.tc_state.{emptySigVars, mctxAtIfSome, wAll}
-import types.publish.{TcDiag(..)}
+import types.tc_state.{emptySigVars, mctxAtIfSome}
 import types.tc_env.{
   ieRowLoc,
   ieRowTriple,
   ieRowsOwnedBy,
+  kindClashes,
   openedHead,
   tabNameLookup,
   KindReads(..),
@@ -119,10 +119,11 @@ import types.tc_diag.{
   pushTypeErrorOnce,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
+  typeErrorsArmed,
 }
 import types.tc_unify.{
   atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
-  freshEffMap, freshTvMap, freshVar, namedArgDomains
+  freshEffMap, freshTvMap, freshVar, namedArgDomains, refusedTvMap
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{
@@ -179,7 +180,8 @@ import frontend.ast.{
   variantName,
 }
 import types.repr.{
-  IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy, ppTyAtom
+  noTypeNames, IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy,
+  ppTyAtom
 }
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import support.ordmap.{omHasKey}
@@ -207,7 +209,7 @@ import support.util.{
   reverseL,
   zipL,
 }
-import list.{drop, filterMap, findMap, get, mapWithIndex}
+import list.{drop, filterMap, findMap, get, mapWithIndex, zipWith}
 import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
@@ -2184,7 +2186,10 @@ authArgOf mctx etbl tvs l pat (TyAuth ps loc) =
             (exactInPatternSlotMsg
               (effLabelName l)
               (authTermsSurface escStr [lit])
-              (ppAuthArg (Ref []) (Ref 0) (AConst (extendParam written)))))
+              (ppAuthArg
+                (Ref noTypeNames)
+                (Ref 0)
+                (AConst (extendParam written)))))
       ()
       lits
   authJoinAll (map (authTermOf mctx etbl tvs l pat) ps)
@@ -2486,7 +2491,7 @@ substAuthVars gctx sub =
   flatMap
     (b => match normalize (snd b)
       TAuth q =>
-        [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q))]
+        [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q None))]
       _ => [])
     sub
 
@@ -2698,10 +2703,10 @@ reportWrittenKinds mctx sc declared site items =
   let kj = kindJudgeOf sc declared items
   each
     (it => match kindErrorIn kj (fst it) (snd it)
-      Some (KindError loc msg) =>
+      Some (KindError code loc msg) =>
         pushTypeErrorOncePerSite
           mctx
-          TWrittenKindMismatch
+          code
           (orElseLoc loc (writtenTypeSpan site (snd it)))
           msg
       None => ())
@@ -2751,8 +2756,10 @@ kindJudgeOf sc declared items = KindJudge {
   kjNames = map fst declared ++ flatMap (it => tyVarNames (snd it)) items,
 }
 
--- A written type's first kind error: its span, if it has one, and the message.
-data KindError = KindError (Option Loc) String
+-- A written type's first kind error: its code, its span, if it has one, and the
+-- message.  An alias at the wrong arity is `TAliasArity`, any other error
+-- `TWrittenKindMismatch`.
+data KindError = KindError DiagCode (Option Loc) String
 
 -- The first kind error of [ty] at a position of kind [want] (`None` where it
 -- is unknown).
@@ -2808,8 +2815,7 @@ headKindError : KindJudge ->
   List Ty ->
   Option KindError
 headKindError kj counts want n misapplied loc params args
-  | misapplied = argKindErrors kj params args
-  | listLen args > listLen params =
+  | not misapplied && listLen args > listLen params =
     appKindError kj counts want n misapplied loc params args
   | otherwise = orElseWith (argKindErrors kj params args) (_ =>
     appKindError kj counts want n misapplied loc params args)
@@ -2825,10 +2831,16 @@ appKindError : KindJudge ->
   List Ty ->
   Option KindError
 appKindError kj counts want n misapplied loc params args
-  | misapplied = None
+  | misapplied =
+    Some
+      (KindError
+        TAliasArity
+        loc
+        (aliasArityMsg n (listLen params) (listLen args)))
   | listLen args > listLen params =
     Some
       (KindError
+        TWrittenKindMismatch
         loc
         (writtenKindArityMsg n (listLen params) (listLen args) kj.kjNames))
   | otherwise =
@@ -2857,6 +2869,7 @@ varKindError kj want v k args
   | listLen args > listLen (kindParams k) =
     Some
       (KindError
+        TWrittenKindMismatch
         None
         (writtenKindArityMsg
           v
@@ -2875,7 +2888,8 @@ varKindError kj want v k args
 
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varArgKindErrors _ (KRow :: _) (a :: _)
-  | isTypeNotRow a = Some (KindError (firstTyLoc a) (typeInRowSlotMsg a))
+  | isTypeNotRow a =
+    Some (KindError TWrittenKindMismatch (firstTyLoc a) (typeInRowSlotMsg a))
 varArgKindErrors kj (k :: ks) (a :: as2) =
   let here = match tyAppSpine a
     (TyCon { tyConName = n, tyConOrigin = o, tyConLoc = loc }, args) =>
@@ -2959,7 +2973,11 @@ ifaceArityError : KindScope ->
   Option KindError
 ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
   Some params if listLen params /= nArgs =>
-    Some (KindError loc (writtenKindArityMsg n (listLen params) nArgs []))
+    Some
+      (KindError
+        TWrittenKindMismatch
+        loc
+        (writtenKindArityMsg n (listLen params) nArgs []))
   _ => None
 
 -- Reports an interface named in a head or a `requires` clause with the wrong
@@ -2973,8 +2991,8 @@ reportIfaceArity : ModuleCtx ->
   Int ->
   Bool
 reportIfaceArity mctx sc o n loc nArgs = match ifaceArityError sc o n loc nArgs
-  Some (KindError at msg) =>
-    pushTypeErrorOncePerSite mctx TWrittenKindMismatch at msg
+  Some (KindError code at msg) =>
+    pushTypeErrorOncePerSite mctx code at msg
     True
   None => False
 
@@ -3012,9 +3030,7 @@ argKindErrors kj (k :: ks) (a :: as2) =
 argKindErrors kj [] (a :: as2) =
   orElseWith (kindErrorIn kj None a) (_ => argKindErrors kj [] as2)
 
--- [written], of kind [got], where [want] is expected.  Only a position of a kind of
--- `Type` and arrows is judged here, and what is written there may not be a lone row or
--- authority, which the checks of those kinds judge.  [written] renders only for a message;
+-- [written], of kind [got], where [want] is expected (`kindClashes`).  [written] renders only for a message;
 -- [applied] is how many arguments it was given, so that, where [counts], a
 -- head still wanting arguments reads as a count (`Option` expects 1 type
 -- argument, got 0).
@@ -3027,15 +3043,14 @@ kindAgainst : KindJudge ->
   Option Kind ->
   Option KindError
 kindAgainst kj counts loc written applied got (Some want) =
-  let judged = kindTypeOnly got || isNonEmptyL (kindParams got)
-  if judged && kindTypeOnly want && not (kindEq got want) then
+  if kindClashes got want then
     let missing = listLen (kindParams got) - listLen (kindParams want)
     let msg =
       if counts && missing > 0 then
         writtenKindArityMsg (written ()) (applied + missing) applied kj.kjNames
       else
         writtenKindMismatchMsg (written ()) got want
-    Some (KindError loc msg)
+    Some (KindError TWrittenKindMismatch loc msg)
   else
     None
 kindAgainst _ _ _ _ _ _ None = None
@@ -3044,25 +3059,75 @@ firstKindError : List (Unit -> Option KindError) -> Option KindError
 firstKindError checks = findMap (check => check ()) checks
 
 -- ── Recovery from a rejected written type ──────────────────────────────────
--- Once a written-kind error has rejected the module, a constructor whose own
--- application the judgement above rejects reads as a type variable wherever
--- a value's written type converts, so that error is the only one it causes.
--- The judgement is made on the type being converted, so it is the check's
--- for that type and depends on nothing recorded about other types.  An
--- impl head or a `requires` argument does not convert through here: read as
--- a variable it would be an impl for every type.
+-- A constructor whose own application the judgement above rejects reads as a
+-- type variable wherever a value's written type converts, so the error reported
+-- where it is written is the only one it causes.  The judgement is made on the
+-- type being converted, so it is the check's for that type and depends on nothing
+-- recorded about other types.  An impl's head converts through `openedHead`:
+-- a variable there is an impl for every type.
 
 -- [ty] with each rejected occurrence (`recoverIn`) replaced by a variable no
--- program can write, with those variables' names; [ty] itself when the
--- module is not rejected by a written-kind error.
+-- program can write, with those variables' names.  A rejected occurrence is
+-- reported before it converts, so a drive with no error has none to replace: [ty]
+-- is not judged again there, and no program is accepted with a type replaced.
 recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
 recoveredWrittenType mctx ty =
-  if anyList isWrittenKindError (wAll mctx.mcCells.typeErrors) then
+  if typeErrorsArmed mctx.mcGraph () then
     let kj = kindJudgeOf (kindScopeOf mctx) [] [(Some KType, ty)]
     let (out, n) = recoverIn mctx kj (Some KType) 0 ty
     (out, recoveredNames n)
   else
     (ty, [])
+
+-- Whether [ty] has an occurrence `recoveredWrittenType` replaces.
+export
+writtenTypeRecovers : ModuleCtx -> Ty -> Bool
+writtenTypeRecovers mctx ty = isNonEmptyL (snd (recoveredWrittenType mctx ty))
+
+-- The constructors [variants] of the head [o]/[name] with the rejected types of
+-- their fields replaced, and the variables that stand there.  A declaration's
+-- fields elaborate ahead of `checkDeclaredKinds`, so what is asked here is that
+-- check's own question.
+export
+recoveredVariants : ModuleCtx ->
+  TyConOrigin ->
+  String ->
+  List String ->
+  List Variant ->
+  (List Variant, List String)
+recoveredVariants mctx o name params variants =
+  let sc = kindScopeOf mctx
+  let items =
+    map
+      (t => (Some KType, t))
+      (flatMap (v => payloadAstTypes (variantPayload v)) variants)
+  let kj = kindJudgeOf sc (headParamKinds sc o name params) items
+  if isSome (findMap (it => kindErrorIn kj (fst it) (snd it)) items) then
+    let (out, n) = recoverVariants mctx kj 0 variants
+    (out, recoveredNames n)
+  else
+    (variants, [])
+
+recoverVariants : ModuleCtx ->
+  KindJudge ->
+  Int ->
+  List Variant ->
+  (List Variant, Int)
+recoverVariants mctx kj n0 vs0 = go n0 vs0
+  where
+    go n [] = ([], n)
+    go n ((Variant c payload) :: rest) =
+      let (tys, n2) = recoverAll mctx kj n (payloadAstTypes payload)
+      let (rest2, n3) = go n2 rest
+      (Variant c (payloadWithTypes tys payload) :: rest2, n3)
+
+payloadWithTypes : List Ty -> ConPayload -> ConPayload
+payloadWithTypes tys (ConPos _) = ConPos tys
+payloadWithTypes tys (ConNamed fields omitted) =
+  ConNamed (zipWith fieldWithType fields tys) omitted
+
+fieldWithType : Field -> Ty -> Field
+fieldWithType (Field name _) ty = Field name ty
 
 -- [ty] as it converts, with its rejected occurrences replaced
 -- (`recoveredWrittenType`), and [tvs] with a fresh variable for each.
@@ -3073,11 +3138,7 @@ recoveredScope : ModuleCtx ->
   (Ty, List (String, Mono))
 recoveredScope mctx tvs ty = match recoveredWrittenType mctx ty
   (_, []) => (ty, tvs)
-  (written, names) => (written, tvs ++ freshTvMap mctx names)
-
-isWrittenKindError : TcDiag -> Bool
-isWrittenKindError (TcDiag TWrittenKindMismatch _ _ _ _ _) = True
-isWrittenKindError _ = False
+  (written, names) => (written, tvs ++ refusedTvMap mctx names)
 
 recoveredName : Int -> String
 recoveredName i = "$kind$\{intToString i}$"
@@ -3227,8 +3288,7 @@ orphanRowCheck mctx increment owner row =
   match implPlacementAmong increment owner iface tys
     -- A misapplied alias in the head has its own report, and the type it was meant
     -- for may be one this module declares.
-    Orphan _ if isSome
-      (openedHead mctx.mcGraph.declEnvsRef.value.deData.deAliases tys) => ()
+    Orphan _ if isSome (openedHead mctx iface tys) => ()
     Orphan homes =>
       pushTypeErrorAt
         mctx

@@ -1,5 +1,5 @@
 # META
-source_lines=1500
+source_lines=1502
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -459,7 +459,8 @@ extern sliceError : Int -> Int -> a
 -- `enableRunStdoutFlush` is called exactly once, only by the real
 -- `medaka run` CLI driver, never by the pure differential-oracle eval
 -- probes, which share this same source but never call it, so their captured
--- output is unaffected.
+-- output is unaffected.  Both do nothing when a program under `medaka run`
+-- calls them, so a guest cannot rewrite its host's output.
 extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 
@@ -942,16 +943,16 @@ extern atan2 : Float -> Float -> Float
 -- intermediate overflow.
 extern hypot : Float -> Float -> Float
 
--- Medaka Int is 63-bit (see intMaxBound), so this can only construct floats
--- whose bit pattern fits in 63 bits; arbitrary 64-bit patterns (bit 62/63
--- set: negative floats, large exponents, top-bit NaN/inf) must go through
--- `bytesToFloat64` instead.
+-- Medaka Int is 63-bit (see intMaxBound) and is sign-extended here, so this
+-- reaches only the patterns whose top two bits agree: `0.0` to just under `2.0`,
+-- and `-2.0` down to `-inf` with the NaNs after it. Any other pattern goes
+-- through `bytesToFloat64`.
 
 -- | The float whose IEEE 754 bit pattern is the given integer.
 extern intBitsToFloat : Int -> Float
 
 -- | The float encoded by the eight big-endian bytes of an array starting at
--- an offset. Bytes are `0` to `255`.
+-- an offset. Bytes are `0` to `255`. Panics unless all eight are in the array.
 extern bytesToFloat64 : Array Int -> Int -> Float
 
 -- | A float as its eight big-endian IEEE 754 bytes, `0` to `255` each.
@@ -1006,11 +1007,12 @@ extern debugCharLit : Char -> String
 export
 extern arrayLength : Array a -> Int
 
--- | A new array of the given length, every element a copy of the value.
+-- | A new array of the given length, every element a copy of the value. A
+-- negative length panics.
 extern arrayMake : Int -> a -> Array a
 
 -- | A new array of the given length whose element at each index is the
--- function applied to that index.
+-- function applied to that index. A negative length panics.
 extern arrayMakeWith : Int -> (Int -> <e> a) -> <e> Array a
 
 -- | The element at an index, with no bounds check. For library internals
@@ -1148,7 +1150,7 @@ extern i64ToBits : I64 -> U64
 -- restricted to the standard library and to modules compiled with
 -- `--allow-internal`.
 
--- | A new block of the given number of zero bytes.
+-- | A new block of the given number of zero bytes. A negative number panics.
 extern byteBlockMake : Int -> ByteBlock
 
 -- | The number of bytes.
@@ -1260,9 +1262,9 @@ export
 extern stringSlice : Int -> Int -> String -> String
 
 -- The codepoint starting at a byte offset, packed as `codepoint * 8 + width`
--- (width in bytes). The offset must be inside the string and on a codepoint
--- boundary. Internal primitive for `string.mdk`; a mid-codepoint offset yields
--- a plausible wrong Int.
+-- (width in bytes), or `0` for an offset outside the string. An offset inside
+-- it must be on a codepoint boundary: another one yields a plausible wrong Int.
+-- Internal primitive for `string.mdk`.
 extern stringCodepointAtByte : String -> Int -> Int
 
 -- The bytes `[lo, hi)` of a string. Panics unless both offsets are in range,

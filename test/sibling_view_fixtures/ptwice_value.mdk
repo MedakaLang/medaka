@@ -1,0 +1,4 @@
+-- Declares `chime` as a value.
+export
+chime : Int -> Int
+chime _ = 2

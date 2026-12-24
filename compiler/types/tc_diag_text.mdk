@@ -50,6 +50,10 @@ import frontend.ast.{
 }
 import frontend.exhaust.{DeadAlt(..)}
 import types.repr.{
+  TypeNames,
+  noTypeNames,
+  typeNameOf,
+  typeNamesOf,
   normalize,
   IfaceRef(..),
   Mono(..),
@@ -75,7 +79,7 @@ import types.tc_types.{
   MethodBodyKind(..),
   RecordInfo,
 }
-import list.{filterMap, findMap, lookup, take}
+import list.{filterMap, findMap, take}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
@@ -137,13 +141,13 @@ declareRemedy labels allowed =
 export
 patternIndexMsg : Authority -> String
 patternIndexMsg term =
-  let t = authorityTermTextIn (Ref []) (Ref 0) term
+  let t = authorityTermTextIn (Ref noTypeNames) (Ref 0) term
   "a pattern-ranging `Authority L*` index is equated with \{t}, which is not a pattern; write a pattern there, such as `\"data/*\"` or `*`"
 
 export
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderFlatRow f =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   ppEffArgFmt
     (renderAtomsOrEmpty (fst f))
     (joinWith " | " (map (m => ppEffvarName ctx m) (snd f)))
@@ -402,11 +406,6 @@ binderTypeMsg n ty =
   "named argument `\{n}` has type `\{ty}`, but an effect atom names it as an authority, and only a `String` argument can be one; give `\{n}` the type `String` or write the label bare"
 
 export
-externGrantMsg : String -> String -> String
-externGrantMsg n want =
-  "foreign declaration `\{n}` redeclares a built-in that is held to the bound of its argument, and this signature does not carry that bound; declare it at the built-in's signature, `\{want}`"
-
-export
 binderDomainMsg : String -> String
 binderDomainMsg n =
   "authority `\{n}` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"
@@ -436,7 +435,7 @@ tcDiagGoalKey (mid, TcDiag code _ loc msg _ _) =
 export
 authorityIndexMsg : Authority -> Authority -> String
 authorityIndexMsg a b =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let sa = authorityTermTextIn ctx cnt a
   let sb = authorityTermTextIn ctx cnt b
@@ -448,7 +447,7 @@ authorityIndexMsg a b =
 export
 authorityCoverMsg : Authority -> Authority -> String
 authorityCoverMsg lower upper =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
   let hi = authorityTermTextIn ctx cnt upper
@@ -458,7 +457,7 @@ authorityCoverMsg lower upper =
 -- as it is written, under a naming context shared by every term of one
 -- message, so two distinct variables with one binder name read apart.
 export
-authorityTermTextIn : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+authorityTermTextIn : Ref TypeNames -> Ref Int -> Authority -> String
 authorityTermTextIn ctx cnt q =
   if authIsTop q then "the whole domain" else ppAuthority ctx cnt q
 
@@ -524,7 +523,7 @@ paramVarianceMismatchMsg l1 l2 =
 export
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg iface heads goals =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let head = joinWith " " (ppEach ctx cnt 3 heads)
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
@@ -535,7 +534,7 @@ instanceRowsDifferMsg iface heads goals =
 export
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceQualifiersDifferMsg iface heads goals =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let head = joinWith " " (ppEach ctx cnt 3 heads)
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
@@ -550,7 +549,7 @@ instanceQualifiersDifferMsg iface heads goals =
 export
 givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 givenQualifiersDifferMsg iface given goals =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let held = joinWith " " (ppEach ctx cnt 3 given)
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
@@ -893,7 +892,7 @@ fieldTypeDiffersMsg : String ->
   Mono ->
   String
 fieldTypeDiffersMsg fname tname a ta b tb =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let sa = ppGo ctx cnt 0 ta
   let sb = ppGo ctx cnt 0 tb
@@ -1498,10 +1497,10 @@ boundaryAmbiguityMsg iface args ids heads
   | isEmptyL ids || not (anyList (a => not (isUnboundTvar a)) args) =
     ambiguousAmongMsg iface heads
   | otherwise =
-    let ctx = Ref []
+    let ctx = Ref noTypeNames
     let cnt = Ref 0
     let shown = map (ppGo ctx cnt 3) args
-    let open = dedup (filterMap (i => lookup i ctx.value) ids)
+    let open = dedup (filterMap (i => typeNameOf i ctx.value) ids)
     ambiguousGoalMsg
       (joinWith " " (iface :: shown))
       open
@@ -1521,7 +1520,8 @@ sigVarGoalMsg : DeclaringBinder ->
 sigVarGoalMsg binder sigTvMaps sigVarIds iface hasOpen args =
   let owners = flatMap (sigVarOwner sigTvMaps) (dedupI sigVarIds)
   let named = map snd owners
-  let pred = "\{iface} \{joinWith " " (ppEach (Ref named) (Ref 0) 3 args)}"
+  let pred =
+    "\{iface} \{joinWith " " (ppEach (Ref (typeNamesOf named)) (Ref 0) 3 args)}"
   let vars = joinWith " and " (map (owner => "`\{snd (snd owner)}`") owners)
   let orContext = if hasOpen then "" else " or add `\{pred} =>`"
   match binder
@@ -1608,7 +1608,7 @@ uncoveredGoalMsg : DeclaringBinder ->
 uncoveredGoalMsg binder varMaps iface args =
   let owners =
     flatMap (sigVarOwner varMaps) (dedupI (flatMap monoUnboundIds args))
-  let rendered = ppEach (Ref (map snd owners)) (Ref 0) 3 args
+  let rendered = ppEach (Ref (typeNamesOf (map snd owners))) (Ref 0) 3 args
   let pred = joinWith " " (iface :: rendered)
   match binder
     DeclaredBySignature =>
@@ -1660,16 +1660,6 @@ export
 effVarLaunderMsg : String -> String -> List Atom -> String
 effVarLaunderMsg subject evar escaping =
   "\{subject} launders an effect: the body performs <\{renderAtoms escaping}> inside the effect variable <\{evar}> at a position whose declared row does not include it; declare <\{renderAtoms escaping}> at that position, or perform it through an argument"
-
--- Which arrow a spine row belongs to, for a signature with more than one: a
--- row written on another arrow of the declaration does not cover it.
-export
-ffiArrowNote : Int -> Int -> String
-ffiArrowNote i arrows =
-  if arrows > 1 then
-    " on the result of argument \{display i} of \{display arrows}"
-  else
-    ""
 
 -- #797: [tail] renders alongside the atoms so an argument-carried open row —
 -- the one shape that still reaches this message with a tail — reports the row

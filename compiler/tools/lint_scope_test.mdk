@@ -2,10 +2,10 @@
 -- the binder a position resolves to as (name, kind, line, column of its site).
 -- Columns are 0-based, as in the AST.
 
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectTrue}
 import frontend.ast.{Loc(..)}
 import string.{repeat}
-import support.util.{listLen}
+import support.util.{joinWith, listLen}
 import frontend.parser.{parseLocated}
 import tools.lint_scope.{
   Binder(..), BinderKind(..), binderOf, buildScopes, importUses, unusedBinders,
@@ -186,3 +186,48 @@ allBinders fs = fs.fsBinders
 
 allUses : FileScopes -> List Use
 allUses fs = fs.fsUses
+
+-- Twenty nested `let`s: a use sees the innermost binder of its name whether that is
+-- one of the nearest levels or one far out, and an inner binding of the name of an
+-- outer one leaves the outer one to the uses before it.
+test "a deep scope answers with the innermost binder of a name" =
+  let nested = joinWith "" (map (i => "  let y\{debug i} = x\n") [1..=20])
+  let src = "f x =\n  let y3 = 0\n\{nested}  y20 + y3 + y1 + x\n"
+  expectEach [
+    (
+      "nearest level",
+      expectEqual (Some ("y20", BLet, 22, 6)) (resolved src 23 2),
+    ),
+    ("the inner y3", expectEqual (Some ("y3", BLet, 5, 6)) (resolved src 23 8)),
+    ("a far level", expectEqual (Some ("y1", BLet, 3, 6)) (resolved src 23 13)),
+    (
+      "the parameter",
+      expectEqual (Some ("x", BParam, 1, 2)) (resolved src 23 18),
+    ),
+    (
+      "only the outer y3 is unused",
+      expectEqual ["y3"] (filter (== "y3") (unusedNames src)),
+    ),
+  ]
+
+-- Twelve functions in one `where`, the first with two clauses, inside a level that
+-- binds the name of one of them.
+test "a wide level has one binder a name and shadows the level around it" =
+  let functions = joinWith "" (map (i => "    h\{debug i} b = h1 b\n") [2..=12])
+  let src =
+    "f h5 = h12 (h5 1)\n  where\n    h1 0 = 0\n    h1 a = h5 a\n\{functions}"
+  expectEach [
+    (
+      "in the body",
+      expectEqual (Some ("h5", BWhere, 8, 4)) (resolved src 1 12),
+    ),
+    (
+      "in a clause",
+      expectEqual (Some ("h5", BWhere, 8, 4)) (resolved src 4 11),
+    ),
+    (
+      "the first clause",
+      expectEqual (Some ("h1", BWhere, 3, 4)) (resolved src 5 11),
+    ),
+    ("the parameter is unused", expectTrue (elem "h5" (unusedNames src))),
+  ]

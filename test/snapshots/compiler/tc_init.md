@@ -1,5 +1,5 @@
 # META
-source_lines=1675
+source_lines=1739
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -53,7 +53,7 @@ import frontend.ast.{
   isUnminted,
   patBoundNames,
 }
-import list.{last, span}
+import list.{indexed, last, span}
 import map as M
 import string.{nextChar, split, startCursor, stripPrefix}
 import support.ordmap.{
@@ -67,8 +67,8 @@ import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
 import types.route_key.{implRouteKeyWord}
 import types.tc_env.{
-  ceRowIface, ceRowMethods, ceRowSupers, ieRowTriple, ieRowsAll, ieScopedFor,
-  methodRowIface
+  ceRowIface, ceRowMethods, ceRowSupers, ieRowTriple, ieRowsRequiring,
+  ieScopedFor, methodRowIface
 }
 import types.tc_types.{
   ClassEnv(..),
@@ -518,7 +518,7 @@ dispatchClosureOf envs mid =
             (map (q => ifaceIdentity q.requireOrigin q.requireHead) reqs)
             acc)
       withSupers
-      (ieRowsAll (ieScopedFor mid envs envs.deImpls))
+      (ieRowsRequiring (ieScopedFor mid envs envs.deImpls))
   M.foldWithKey
     (acc k _ => omInsert k (closureFrom steps [k] omEmpty []) acc)
     omEmpty
@@ -713,9 +713,41 @@ localMethodNames (_ :: rest) acc = localMethodNames rest acc
 
 -- ── the graph ────────────────────────────────────────────────────────────────
 
+-- The initialisation graph of a module's declarations: every node, with its mentions.
 export
 initGraphOf : InitInputs -> InitGraph
-initGraphOf inputs =
+initGraphOf = graphBy (w defaults _ raw => walkNodes w defaults 0 raw [])
+
+-- `initGraphOf` with the nodes no initialised value reaches left out, their bodies never
+-- walked.  The rules and the order are the whole graph's: both depend only on the nodes
+-- the values reach (`orderOf`, `valueReach`).
+export
+initValueGraphOf : InitInputs -> InitGraph
+initValueGraphOf = graphBy walkReached
+
+-- Whether [decls] bind a top-level name with no parameter, `main` aside: a module that
+-- binds none has no value to order or to check.
+export
+bindsValue : List Decl -> Bool
+bindsValue = any bindsValueHere
+
+bindsValueHere : Decl -> Bool
+bindsValueHere (DAttrib _ d) = bindsValueHere d
+bindsValueHere (DFunDef _ n [] _ _ _) = n /= "main"
+bindsValueHere (DLetGroup _ binds) =
+  any
+    (b => match b
+      LetBind n clauses _ _ => n /= "main" && any isNullaryClause clauses)
+    binds
+bindsValueHere _ = False
+
+isNullaryClause : FunClause -> Bool
+isNullaryClause (FunClause ps _) = isEmptyL ps
+
+graphBy : (InitWalk -> OrdMap (List LocalDefault) -> OrdMap Unit -> List RawNode -> List InitNode) ->
+  InitInputs ->
+  InitGraph
+graphBy walkOver inputs =
   let raw = map (classify inputs) (rawNodes inputs.iiDecls)
   let impls = filter (n => n.rnodeKind == ImplNode) raw
   let w = InitWalk {
@@ -744,20 +776,21 @@ initGraphOf inputs =
     iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
   }
   let defaults = localDefaults inputs.iiDecls omEmpty
+  let notInitialised =
+    fold
+      (acc n =>
+        if n.rnodeArity == 0
+          && n.rnodeKind /= ImplNode
+          && (omHasKey n.rnodeName inputs.iiExempt
+            || omHasKey n.rnodeName inputs.iiConstrained) then
+          omInsert n.rnodeName () acc
+        else
+          acc)
+      omEmpty
+      raw
   InitGraph {
-    igraphNodes = walkNodes w defaults 0 raw [],
-    igraphNotInitialised =
-      fold
-        (acc n =>
-          if n.rnodeArity == 0
-            && n.rnodeKind /= ImplNode
-            && (omHasKey n.rnodeName inputs.iiExempt
-              || omHasKey n.rnodeName inputs.iiConstrained) then
-            omInsert n.rnodeName () acc
-          else
-            acc)
-        omEmpty
-        raw,
+    igraphNodes = walkOver w defaults notInitialised raw,
+    igraphNotInitialised = notInitialised,
     igraphImplWords =
       fold (acc n => addSteps n.rnodeWord [n.rnodeName] acc) omEmpty impls,
   }
@@ -883,26 +916,57 @@ walkNodes : InitWalk ->
 walkNodes w defaults k0 xs0 acc0 = go k0 xs0 acc0
   where
     go _ [] acc = reverseL acc
-    go k (n :: rest) acc =
-      let own = walkBodies w n.rnodeBodies []
-      let mentions =
-        if n.rnodeKind == ImplNode then
-          let ds = optionOr [] (omLookup n.rnodeKey defaults)
-          walkBodies w (map (d => (d.ldParams, d.ldBody)) ds) own
-        else
-          own
-      go
-        (k + 1)
-        rest
-        (InitNode {
-            inodeName = n.rnodeName,
-            inodeLabel = n.rnodeLabel,
-            inodeKind = n.rnodeKind,
-            inodeOrder = k,
-            inodeLoc = n.rnodeLoc,
-            inodeMentions = reverseL mentions,
-          }
-          :: acc)
+    go k (n :: rest) acc = go (k + 1) rest (walkNode w defaults (k, n) :: acc)
+
+-- The walked nodes of [raw] an initialised value reaches, the values included, in source
+-- order; [notInitialised] names the value nodes that are never initialised.
+walkReached : InitWalk ->
+  OrdMap (List LocalDefault) ->
+  OrdMap Unit ->
+  List RawNode ->
+  List InitNode
+walkReached w defaults notInitialised raw = go (map fst roots) omEmpty empty
+  where
+    named = map (kn => ((snd kn).rnodeName, kn)) (indexed raw)
+    byName = fold addNamed omEmpty (reverseL named)
+    addNamed acc (name, kn) =
+      omInsert name (kn :: optionOr [] (omLookup name acc)) acc
+    roots =
+      filter
+        ((name, (_, n)) =>
+          n.rnodeKind == ValueNode && not (omHasKey name notInitialised))
+        named
+    go [] _ walked = M.values walked
+    go (name :: rest) seen walked
+      | omHasKey name seen = go rest seen walked
+      | otherwise =
+        let nodes =
+          map (walkNode w defaults) (optionOr [] (omLookup name byName))
+        go
+          (fold pushTargets rest nodes)
+          (omInsert name () seen)
+          (fold (acc n => M.insert n.inodeOrder n acc) walked nodes)
+    pushTargets work n =
+      fold (acc m => m.mentionTarget :: acc) work n.inodeMentions
+
+-- The node at place [k] of its module with its body's mentions.
+walkNode : InitWalk -> OrdMap (List LocalDefault) -> (Int, RawNode) -> InitNode
+walkNode w defaults (k, n) =
+  let own = walkBodies w n.rnodeBodies []
+  let mentions =
+    if n.rnodeKind == ImplNode then
+      let ds = optionOr [] (omLookup n.rnodeKey defaults)
+      walkBodies w (map (d => (d.ldParams, d.ldBody)) ds) own
+    else
+      own
+  InitNode {
+    inodeName = n.rnodeName,
+    inodeLabel = n.rnodeLabel,
+    inodeKind = n.rnodeKind,
+    inodeOrder = k,
+    inodeLoc = n.rnodeLoc,
+    inodeMentions = reverseL mentions,
+  }
 
 walkBodies : InitWalk ->
   List (List Pat, Expr) ->
@@ -1680,7 +1744,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" false) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Route" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ifaceIdentity" false) (mem "isUnminted" false) (mem "patBoundNames" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "span" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false) (mem "span" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "nextChar" false) (mem "split" false) (mem "startCursor" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false))))
@@ -1690,7 +1754,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "isInstanceKey" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowSupers" false) (mem "ieRowTriple" false) (mem "ieRowsAll" false) (mem "ieScopedFor" false) (mem "methodRowIface" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowSupers" false) (mem "ieRowTriple" false) (mem "ieRowsRequiring" false) (mem "ieScopedFor" false) (mem "methodRowIface" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "MethodEnv" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true))))
 (DData Public "InitInputs" () ((variant "InitInputs" (ConNamed (field "iiModule" (TyCon "String")) (field "iiDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "iiSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "iiMethodIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiDispatchClosure" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiCalleeIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiBinopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiUnopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiImportedValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiConstrained" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiExempt" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "InitPosition" () ((variant "AtDeref" (ConPos)) (variant "AtStore" (ConPos)) (variant "AtGuard" (ConPos)) (variant "AtDelay" (ConPos))) ())
@@ -1755,7 +1819,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "constrainedOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "constrainedOf" ((PVar "mctx")) (EBlock (DoLet false false (PVar "ids") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EVar "row") (arm (PTuple (PTuple (PVar "n") (PVar "bid")) (PVar "obls")) () (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "obls")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "ids")) (EApp (EVar "Some") (EVar "bid")))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))))) (EVar "omEmpty")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value")))))
 (DTypeSig false "dispatchClosureOf" (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "dispatchClosureOf" ((PVar "envs") (PVar "mid")) (EBlock (DoLet false false (PVar "withSupers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EApp (EVar "ceRowIface") (EVar "row")))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "s") "superOrigin")) (EFieldAccess (EVar "s") "superHead")))) (EApp (EVar "ceRowSupers") (EVar "row"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PTuple PWild (PVar "ty") PWild) () (EApp (EApp (EVar "tyConstraintKeys") (EVar "ty")) (EListLit)))))) (EApp (EVar "ceRowMethods") (EVar "row"))))) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EFieldAccess (EVar "envs") "deIfaces") "ceRows"))) (DoLet false false (PVar "steps") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EApp (EVar "ieRowTriple") (EVar "row")) (arm (PTuple (PVar "ir") PWild (PVar "reqs")) () (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EVar "ir"))) (EApp (EApp (EVar "map") (ELam ((PVar "q")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "q") "requireOrigin")) (EFieldAccess (EVar "q") "requireHead")))) (EVar "reqs"))) (EVar "acc")))))) (EVar "withSupers")) (EApp (EVar "ieRowsAll") (EApp (EApp (EApp (EVar "ieScopedFor") (EVar "mid")) (EVar "envs")) (EFieldAccess (EVar "envs") "deImpls"))))) (DoExpr (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "k") PWild) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EApp (EApp (EApp (EApp (EVar "closureFrom") (EVar "steps")) (EListLit (EVar "k"))) (EVar "omEmpty")) (EListLit))) (EVar "acc")))) (EVar "omEmpty")) (EVar "steps")))))
+(DFunDef false "dispatchClosureOf" ((PVar "envs") (PVar "mid")) (EBlock (DoLet false false (PVar "withSupers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EApp (EVar "ceRowIface") (EVar "row")))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "s") "superOrigin")) (EFieldAccess (EVar "s") "superHead")))) (EApp (EVar "ceRowSupers") (EVar "row"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PTuple PWild (PVar "ty") PWild) () (EApp (EApp (EVar "tyConstraintKeys") (EVar "ty")) (EListLit)))))) (EApp (EVar "ceRowMethods") (EVar "row"))))) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EFieldAccess (EVar "envs") "deIfaces") "ceRows"))) (DoLet false false (PVar "steps") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EApp (EVar "ieRowTriple") (EVar "row")) (arm (PTuple (PVar "ir") PWild (PVar "reqs")) () (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EVar "ir"))) (EApp (EApp (EVar "map") (ELam ((PVar "q")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "q") "requireOrigin")) (EFieldAccess (EVar "q") "requireHead")))) (EVar "reqs"))) (EVar "acc")))))) (EVar "withSupers")) (EApp (EVar "ieRowsRequiring") (EApp (EApp (EApp (EVar "ieScopedFor") (EVar "mid")) (EVar "envs")) (EFieldAccess (EVar "envs") "deImpls"))))) (DoExpr (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "k") PWild) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EApp (EApp (EApp (EApp (EVar "closureFrom") (EVar "steps")) (EListLit (EVar "k"))) (EVar "omEmpty")) (EListLit))) (EVar "acc")))) (EVar "omEmpty")) (EVar "steps")))))
 (DTypeSig false "addSteps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "addSteps" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "addSteps" ((PVar "k") (PVar "ks") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "acc")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EVar "ks") (EVar "old"))) (EVar "acc"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "ks")) (EVar "acc")))))
@@ -1811,7 +1875,20 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "localMethodNames" ((PCons (PRec "DInterface" ((rf "methods" None) (rf "ifaceOrigin" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild PWild PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "a")))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "localMethodNames" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EVar "acc")))
 (DTypeSig true "initGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
-(DFunDef false "initGraphOf" ((PVar "inputs")) (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EVar "map") (EApp (EVar "classify") (EVar "inputs"))) (EApp (EVar "rawNodes") (EFieldAccess (EVar "inputs") "iiDecls")))) (DoLet false false (PVar "impls") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")))) (EVar "raw"))) (DoLet false false (PVar "w") (ERecordCreate "InitWalk" ((fa "iwInputs" (EVar "inputs")) (fa "iwTop" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "n") "rnodeArity")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "raw"))) (fa "iwImpls" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EVar "impls"))) (fa "iwImplsByKey" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EMatch (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EApp (EVar "addSteps") (EVar "key")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "impls")))) (fa "iwImplsUnknown" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "isNone") (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey"))))) (EVar "impls")))) (fa "iwLocalMethods" (EApp (EApp (EVar "localMethodNames") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty")))))) (DoLet false false (PVar "defaults") (EApp (EApp (EVar "localDefaults") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "InitGraph" ((fa "igraphNodes" (EApp (EApp (EApp (EApp (EApp (EVar "walkNodes") (EVar "w")) (EVar "defaults")) (ELit (LInt 0))) (EVar "raw")) (EListLit))) (fa "igraphNotInitialised" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0))) (EBinOp "/=" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode"))) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiExempt")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "raw"))) (fa "igraphImplWords" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "addSteps") (EFieldAccess (EVar "n") "rnodeWord")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc")))) (EVar "omEmpty")) (EVar "impls"))))))))
+(DFunDef false "initGraphOf" () (EApp (EVar "graphBy") (ELam ((PVar "w") (PVar "defaults") PWild (PVar "raw")) (EApp (EApp (EApp (EApp (EApp (EVar "walkNodes") (EVar "w")) (EVar "defaults")) (ELit (LInt 0))) (EVar "raw")) (EListLit)))))
+(DTypeSig true "initValueGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
+(DFunDef false "initValueGraphOf" () (EApp (EVar "graphBy") (EVar "walkReached")))
+(DTypeSig true "bindsValue" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
+(DFunDef false "bindsValue" () (EApp (EVar "any") (EVar "bindsValueHere")))
+(DTypeSig false "bindsValueHere" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "bindsValueHere" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bindsValueHere") (EVar "d")))
+(DFunDef false "bindsValueHere" ((PCon "DFunDef" PWild (PVar "n") (PList) PWild PWild PWild)) (EBinOp "/=" (EVar "n") (ELit (LString "main"))))
+(DFunDef false "bindsValueHere" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "any") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) () (EBinOp "&&" (EBinOp "/=" (EVar "n") (ELit (LString "main"))) (EApp (EApp (EVar "any") (EVar "isNullaryClause")) (EVar "clauses"))))))) (EVar "binds")))
+(DFunDef false "bindsValueHere" (PWild) (EVar "False"))
+(DTypeSig false "isNullaryClause" (TyFun (TyCon "FunClause") (TyCon "Bool")))
+(DFunDef false "isNullaryClause" ((PCon "FunClause" (PVar "ps") PWild)) (EApp (EVar "isEmptyL") (EVar "ps")))
+(DTypeSig false "graphBy" (TyFun (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyApp (TyCon "List") (TyCon "InitNode")))))) (TyFun (TyCon "InitInputs") (TyCon "InitGraph"))))
+(DFunDef false "graphBy" ((PVar "walkOver") (PVar "inputs")) (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EVar "map") (EApp (EVar "classify") (EVar "inputs"))) (EApp (EVar "rawNodes") (EFieldAccess (EVar "inputs") "iiDecls")))) (DoLet false false (PVar "impls") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")))) (EVar "raw"))) (DoLet false false (PVar "w") (ERecordCreate "InitWalk" ((fa "iwInputs" (EVar "inputs")) (fa "iwTop" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "n") "rnodeArity")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "raw"))) (fa "iwImpls" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EVar "impls"))) (fa "iwImplsByKey" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EMatch (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EApp (EVar "addSteps") (EVar "key")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "impls")))) (fa "iwImplsUnknown" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "isNone") (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey"))))) (EVar "impls")))) (fa "iwLocalMethods" (EApp (EApp (EVar "localMethodNames") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty")))))) (DoLet false false (PVar "defaults") (EApp (EApp (EVar "localDefaults") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty"))) (DoLet false false (PVar "notInitialised") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0))) (EBinOp "/=" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode"))) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiExempt")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "raw"))) (DoExpr (ERecordCreate "InitGraph" ((fa "igraphNodes" (EApp (EApp (EApp (EApp (EVar "walkOver") (EVar "w")) (EVar "defaults")) (EVar "notInitialised")) (EVar "raw"))) (fa "igraphNotInitialised" (EVar "notInitialised")) (fa "igraphImplWords" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "addSteps") (EFieldAccess (EVar "n") "rnodeWord")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc")))) (EVar "omEmpty")) (EVar "impls"))))))))
 (DTypeSig true "narrowSolvedSites" (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyFun (TyCon "InitGraph") (TyCon "InitGraph"))))
 (DFunDef false "narrowSolvedSites" ((PVar "solved") (PVar "g")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "g") "igraphImplWords")) (ELit (LInt 0))) (EVar "g") (ERecordUpdate (EVar "g") ((fa "igraphNodes" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ERecordUpdate (EVar "n") ((fa "inodeMentions" (EApp (EApp (EApp (EVar "narrowMentions") (EVar "solved")) (EFieldAccess (EVar "g") "igraphImplWords")) (EFieldAccess (EVar "n") "inodeMentions"))))))) (EFieldAccess (EVar "g") "igraphNodes")))))))
 (DTypeSig true "narrowablePart" (TyFun (TyCon "InitGraph") (TyApp (TyCon "Option") (TyCon "InitGraph"))))
@@ -1829,7 +1906,11 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "classify" (TyFun (TyCon "InitInputs") (TyFun (TyCon "RawNode") (TyCon "RawNode"))))
 (DFunDef false "classify" ((PVar "inputs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "FunctionNode")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (ERecordUpdate (EVar "n") ((fa "rnodeKind" (EVar "ValueNode")))) (EVar "n")))
 (DTypeSig false "walkNodes" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyFun (TyApp (TyCon "List") (TyCon "InitNode")) (TyApp (TyCon "List") (TyCon "InitNode"))))))))
-(DFunDef false "walkNodes" ((PVar "w") (PVar "defaults") (PVar "k0") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc"))) (clause ((PVar "k") (PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EFieldAccess (EVar "n") "rnodeBodies")) (EListLit))) (DoLet false false (PVar "mentions") (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "n") "rnodeKey")) (EVar "defaults")))) (DoExpr (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EFieldAccess (EVar "d") "ldParams") (EFieldAccess (EVar "d") "ldBody")))) (EVar "ds"))) (EVar "own")))) (EVar "own"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (ERecordCreate "InitNode" ((fa "inodeName" (EFieldAccess (EVar "n") "rnodeName")) (fa "inodeLabel" (EFieldAccess (EVar "n") "rnodeLabel")) (fa "inodeKind" (EFieldAccess (EVar "n") "rnodeKind")) (fa "inodeOrder" (EVar "k")) (fa "inodeLoc" (EFieldAccess (EVar "n") "rnodeLoc")) (fa "inodeMentions" (EApp (EVar "reverseL") (EVar "mentions"))))) (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "xs0")) (EVar "acc0"))))
+(DFunDef false "walkNodes" ((PVar "w") (PVar "defaults") (PVar "k0") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc"))) (clause ((PVar "k") (PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EVar "walkNode") (EVar "w")) (EVar "defaults")) (ETuple (EVar "k") (EVar "n"))) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "xs0")) (EVar "acc0"))))
+(DTypeSig false "walkReached" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyApp (TyCon "List") (TyCon "InitNode")))))))
+(DFunDef false "walkReached" ((PVar "w") (PVar "defaults") (PVar "notInitialised") (PVar "raw")) (ELetGroup ((lgb "named" (clause () (EApp (EApp (EVar "map") (ELam ((PVar "kn")) (ETuple (EFieldAccess (EApp (EVar "snd") (EVar "kn")) "rnodeName") (EVar "kn")))) (EApp (EVar "indexed") (EVar "raw"))))) (lgb "byName" (clause () (EApp (EApp (EApp (EVar "fold") (EVar "addNamed")) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "named"))))) (lgb "addNamed" (clause ((PVar "acc") (PTuple (PVar "name") (PVar "kn"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "kn") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "acc"))))) (EVar "acc")))) (lgb "roots" (clause () (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "name") (PTuple PWild (PVar "n")))) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ValueNode")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "notInitialised")))))) (EVar "named")))) (lgb "go" (clause ((PList) PWild (PVar "walked")) (EApp (EVar "M.values") (EVar "walked"))) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "seen") (PVar "walked")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "seen")) (EVar "walked")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "nodes") (EApp (EApp (EVar "map") (EApp (EApp (EVar "walkNode") (EVar "w")) (EVar "defaults"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "byName"))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "fold") (EVar "pushTargets")) (EVar "rest")) (EVar "nodes"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "n") "inodeOrder")) (EVar "n")) (EVar "acc")))) (EVar "walked")) (EVar "nodes"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "pushTargets" (clause ((PVar "work") (PVar "n")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (EBinOp "::" (EFieldAccess (EVar "m") "mentionTarget") (EVar "acc")))) (EVar "work")) (EFieldAccess (EVar "n") "inodeMentions"))))) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "roots"))) (EVar "omEmpty")) (EVar "empty"))))
+(DTypeSig false "walkNode" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyTuple (TyCon "Int") (TyCon "RawNode")) (TyCon "InitNode")))))
+(DFunDef false "walkNode" ((PVar "w") (PVar "defaults") (PTuple (PVar "k") (PVar "n"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EFieldAccess (EVar "n") "rnodeBodies")) (EListLit))) (DoLet false false (PVar "mentions") (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "n") "rnodeKey")) (EVar "defaults")))) (DoExpr (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EFieldAccess (EVar "d") "ldParams") (EFieldAccess (EVar "d") "ldBody")))) (EVar "ds"))) (EVar "own")))) (EVar "own"))) (DoExpr (ERecordCreate "InitNode" ((fa "inodeName" (EFieldAccess (EVar "n") "rnodeName")) (fa "inodeLabel" (EFieldAccess (EVar "n") "rnodeLabel")) (fa "inodeKind" (EFieldAccess (EVar "n") "rnodeKind")) (fa "inodeOrder" (EVar "k")) (fa "inodeLoc" (EFieldAccess (EVar "n") "rnodeLoc")) (fa "inodeMentions" (EApp (EVar "reverseL") (EVar "mentions"))))))))
 (DTypeSig false "walkBodies" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "InitMention")) (TyApp (TyCon "List") (TyCon "InitMention"))))))
 (DFunDef false "walkBodies" ((PVar "w") (PVar "bodies") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc2") (PVar "b")) (EMatch (EVar "b") (arm (PTuple (PVar "ps") (PVar "body")) () (EApp (EApp (EApp (EApp (EApp (EVar "walk") (EVar "w")) (EVar "CtxReturn")) (EApp (EApp (EVar "bindPats") (EVar "ps")) (EVar "omEmpty"))) (EVar "body")) (EVar "acc2")))))) (EVar "acc")) (EVar "bodies")))
 (DData Private "WalkCtx" () ((variant "CtxReturn" (ConPos)) (variant "CtxGuard" (ConPos)) (variant "CtxGuardBody" (ConPos)) (variant "CtxDeref" (ConPos)) (variant "CtxDelay" (ConPos))) ())
@@ -2033,7 +2114,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" false) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Route" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ifaceIdentity" false) (mem "isUnminted" false) (mem "patBoundNames" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "span" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "last" false) (mem "span" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "nextChar" false) (mem "split" false) (mem "startCursor" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false))))
@@ -2043,7 +2124,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "isInstanceKey" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowSupers" false) (mem "ieRowTriple" false) (mem "ieRowsAll" false) (mem "ieScopedFor" false) (mem "methodRowIface" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowSupers" false) (mem "ieRowTriple" false) (mem "ieRowsRequiring" false) (mem "ieScopedFor" false) (mem "methodRowIface" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "MethodEnv" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true))))
 (DData Public "InitInputs" () ((variant "InitInputs" (ConNamed (field "iiModule" (TyCon "String")) (field "iiDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "iiSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme"))) (field "iiMethodIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiDispatchClosure" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiCalleeIfaces" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "iiBinopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiUnopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (field "iiImportedValues" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiConstrained" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "iiExempt" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "InitPosition" () ((variant "AtDeref" (ConPos)) (variant "AtStore" (ConPos)) (variant "AtGuard" (ConPos)) (variant "AtDelay" (ConPos))) ())
@@ -2108,7 +2189,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "constrainedOf" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "constrainedOf" ((PVar "mctx")) (EBlock (DoLet false false (PVar "ids") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value")) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EVar "row") (arm (PTuple (PTuple (PVar "n") (PVar "bid")) (PVar "obls")) () (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "obls")) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "ids")) (EApp (EVar "Some") (EVar "bid")))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))))) (EVar "omEmpty")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value")))))
 (DTypeSig false "dispatchClosureOf" (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "dispatchClosureOf" ((PVar "envs") (PVar "mid")) (EBlock (DoLet false false (PVar "withSupers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EApp (EVar "ceRowIface") (EVar "row")))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "s") "superOrigin")) (EFieldAccess (EVar "s") "superHead")))) (EApp (EVar "ceRowSupers") (EVar "row"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PTuple PWild (PVar "ty") PWild) () (EApp (EApp (EVar "tyConstraintKeys") (EVar "ty")) (EListLit)))))) (EApp (EVar "ceRowMethods") (EVar "row"))))) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EFieldAccess (EVar "envs") "deIfaces") "ceRows"))) (DoLet false false (PVar "steps") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EApp (EVar "ieRowTriple") (EVar "row")) (arm (PTuple (PVar "ir") PWild (PVar "reqs")) () (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EVar "ir"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "q") "requireOrigin")) (EFieldAccess (EVar "q") "requireHead")))) (EVar "reqs"))) (EVar "acc")))))) (EVar "withSupers")) (EApp (EVar "ieRowsAll") (EApp (EApp (EApp (EVar "ieScopedFor") (EVar "mid")) (EVar "envs")) (EFieldAccess (EVar "envs") "deImpls"))))) (DoExpr (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "k") PWild) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EApp (EApp (EApp (EApp (EVar "closureFrom") (EVar "steps")) (EListLit (EVar "k"))) (EVar "omEmpty")) (EListLit))) (EVar "acc")))) (EVar "omEmpty")) (EVar "steps")))))
+(DFunDef false "dispatchClosureOf" ((PVar "envs") (PVar "mid")) (EBlock (DoLet false false (PVar "withSupers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EApp (EVar "ceRowIface") (EVar "row")))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "s") "superOrigin")) (EFieldAccess (EVar "s") "superHead")))) (EApp (EVar "ceRowSupers") (EVar "row"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PTuple PWild (PVar "ty") PWild) () (EApp (EApp (EVar "tyConstraintKeys") (EVar "ty")) (EListLit)))))) (EApp (EVar "ceRowMethods") (EVar "row"))))) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EFieldAccess (EVar "envs") "deIfaces") "ceRows"))) (DoLet false false (PVar "steps") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EMatch (EApp (EVar "ieRowTriple") (EVar "row")) (arm (PTuple (PVar "ir") PWild (PVar "reqs")) () (EApp (EApp (EApp (EVar "addSteps") (EApp (EVar "refKey") (EVar "ir"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (EApp (EApp (EVar "ifaceIdentity") (EFieldAccess (EVar "q") "requireOrigin")) (EFieldAccess (EVar "q") "requireHead")))) (EVar "reqs"))) (EVar "acc")))))) (EVar "withSupers")) (EApp (EVar "ieRowsRequiring") (EApp (EApp (EApp (EVar "ieScopedFor") (EVar "mid")) (EVar "envs")) (EFieldAccess (EVar "envs") "deImpls"))))) (DoExpr (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "k") PWild) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EApp (EApp (EApp (EApp (EVar "closureFrom") (EVar "steps")) (EListLit (EVar "k"))) (EVar "omEmpty")) (EListLit))) (EVar "acc")))) (EVar "omEmpty")) (EVar "steps")))))
 (DTypeSig false "addSteps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "addSteps" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "addSteps" ((PVar "k") (PVar "ks") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "acc")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "++" (EVar "ks") (EVar "old"))) (EVar "acc"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "ks")) (EVar "acc")))))
@@ -2164,7 +2245,20 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "localMethodNames" ((PCons (PRec "DInterface" ((rf "methods" None) (rf "ifaceOrigin" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild PWild PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "a")))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "localMethodNames" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EVar "acc")))
 (DTypeSig true "initGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
-(DFunDef false "initGraphOf" ((PVar "inputs")) (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EMethodRef "map") (EApp (EVar "classify") (EVar "inputs"))) (EApp (EVar "rawNodes") (EFieldAccess (EVar "inputs") "iiDecls")))) (DoLet false false (PVar "impls") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")))) (EVar "raw"))) (DoLet false false (PVar "w") (ERecordCreate "InitWalk" ((fa "iwInputs" (EVar "inputs")) (fa "iwTop" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "n") "rnodeArity")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "raw"))) (fa "iwImpls" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EVar "impls"))) (fa "iwImplsByKey" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EMatch (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EApp (EVar "addSteps") (EVar "key")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "impls")))) (fa "iwImplsUnknown" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "isNone") (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey"))))) (EVar "impls")))) (fa "iwLocalMethods" (EApp (EApp (EVar "localMethodNames") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty")))))) (DoLet false false (PVar "defaults") (EApp (EApp (EVar "localDefaults") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "InitGraph" ((fa "igraphNodes" (EApp (EApp (EApp (EApp (EApp (EVar "walkNodes") (EVar "w")) (EVar "defaults")) (ELit (LInt 0))) (EVar "raw")) (EListLit))) (fa "igraphNotInitialised" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0))) (EBinOp "/=" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode"))) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiExempt")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "raw"))) (fa "igraphImplWords" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "addSteps") (EFieldAccess (EVar "n") "rnodeWord")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc")))) (EVar "omEmpty")) (EVar "impls"))))))))
+(DFunDef false "initGraphOf" () (EApp (EVar "graphBy") (ELam ((PVar "w") (PVar "defaults") PWild (PVar "raw")) (EApp (EApp (EApp (EApp (EApp (EVar "walkNodes") (EVar "w")) (EVar "defaults")) (ELit (LInt 0))) (EVar "raw")) (EListLit)))))
+(DTypeSig true "initValueGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
+(DFunDef false "initValueGraphOf" () (EApp (EVar "graphBy") (EVar "walkReached")))
+(DTypeSig true "bindsValue" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
+(DFunDef false "bindsValue" () (EApp (EDictApp "any") (EVar "bindsValueHere")))
+(DTypeSig false "bindsValueHere" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "bindsValueHere" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bindsValueHere") (EVar "d")))
+(DFunDef false "bindsValueHere" ((PCon "DFunDef" PWild (PVar "n") (PList) PWild PWild PWild)) (EBinOp "/=" (EVar "n") (ELit (LString "main"))))
+(DFunDef false "bindsValueHere" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) () (EBinOp "&&" (EBinOp "/=" (EVar "n") (ELit (LString "main"))) (EApp (EApp (EDictApp "any") (EVar "isNullaryClause")) (EVar "clauses"))))))) (EVar "binds")))
+(DFunDef false "bindsValueHere" (PWild) (EVar "False"))
+(DTypeSig false "isNullaryClause" (TyFun (TyCon "FunClause") (TyCon "Bool")))
+(DFunDef false "isNullaryClause" ((PCon "FunClause" (PVar "ps") PWild)) (EApp (EVar "isEmptyL") (EVar "ps")))
+(DTypeSig false "graphBy" (TyFun (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyApp (TyCon "List") (TyCon "InitNode")))))) (TyFun (TyCon "InitInputs") (TyCon "InitGraph"))))
+(DFunDef false "graphBy" ((PVar "walkOver") (PVar "inputs")) (EBlock (DoLet false false (PVar "raw") (EApp (EApp (EMethodRef "map") (EApp (EVar "classify") (EVar "inputs"))) (EApp (EVar "rawNodes") (EFieldAccess (EVar "inputs") "iiDecls")))) (DoLet false false (PVar "impls") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")))) (EVar "raw"))) (DoLet false false (PVar "w") (ERecordCreate "InitWalk" ((fa "iwInputs" (EVar "inputs")) (fa "iwTop" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "n") "rnodeArity")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "raw"))) (fa "iwImpls" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EVar "impls"))) (fa "iwImplsByKey" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EMatch (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EApp (EVar "addSteps") (EVar "key")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "impls")))) (fa "iwImplsUnknown" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EFieldAccess (EVar "n") "rnodeName"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "isNone") (EApp (EVar "knownIface") (EFieldAccess (EVar "n") "rnodeKey"))))) (EVar "impls")))) (fa "iwLocalMethods" (EApp (EApp (EVar "localMethodNames") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty")))))) (DoLet false false (PVar "defaults") (EApp (EApp (EVar "localDefaults") (EFieldAccess (EVar "inputs") "iiDecls")) (EVar "omEmpty"))) (DoLet false false (PVar "notInitialised") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0))) (EBinOp "/=" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode"))) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiExempt")) (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "n") "rnodeName")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "raw"))) (DoExpr (ERecordCreate "InitGraph" ((fa "igraphNodes" (EApp (EApp (EApp (EApp (EVar "walkOver") (EVar "w")) (EVar "defaults")) (EVar "notInitialised")) (EVar "raw"))) (fa "igraphNotInitialised" (EVar "notInitialised")) (fa "igraphImplWords" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "addSteps") (EFieldAccess (EVar "n") "rnodeWord")) (EListLit (EFieldAccess (EVar "n") "rnodeName"))) (EVar "acc")))) (EVar "omEmpty")) (EVar "impls"))))))))
 (DTypeSig true "narrowSolvedSites" (TyFun (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))) (TyFun (TyCon "InitGraph") (TyCon "InitGraph"))))
 (DFunDef false "narrowSolvedSites" ((PVar "solved") (PVar "g")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "g") "igraphImplWords")) (ELit (LInt 0))) (EVar "g") (ERecordUpdate (EVar "g") ((fa "igraphNodes" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ERecordUpdate (EVar "n") ((fa "inodeMentions" (EApp (EApp (EApp (EVar "narrowMentions") (EVar "solved")) (EFieldAccess (EVar "g") "igraphImplWords")) (EFieldAccess (EVar "n") "inodeMentions"))))))) (EFieldAccess (EVar "g") "igraphNodes")))))))
 (DTypeSig true "narrowablePart" (TyFun (TyCon "InitGraph") (TyApp (TyCon "Option") (TyCon "InitGraph"))))
@@ -2182,7 +2276,11 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DTypeSig false "classify" (TyFun (TyCon "InitInputs") (TyFun (TyCon "RawNode") (TyCon "RawNode"))))
 (DFunDef false "classify" ((PVar "inputs") (PVar "n")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "FunctionNode")) (EBinOp "==" (EFieldAccess (EVar "n") "rnodeArity") (ELit (LInt 0)))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "n") "rnodeName")) (EFieldAccess (EVar "inputs") "iiConstrained")))) (ERecordUpdate (EVar "n") ((fa "rnodeKind" (EVar "ValueNode")))) (EVar "n")))
 (DTypeSig false "walkNodes" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyFun (TyApp (TyCon "List") (TyCon "InitNode")) (TyApp (TyCon "List") (TyCon "InitNode"))))))))
-(DFunDef false "walkNodes" ((PVar "w") (PVar "defaults") (PVar "k0") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc"))) (clause ((PVar "k") (PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EFieldAccess (EVar "n") "rnodeBodies")) (EListLit))) (DoLet false false (PVar "mentions") (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "n") "rnodeKey")) (EVar "defaults")))) (DoExpr (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EFieldAccess (EVar "d") "ldParams") (EFieldAccess (EVar "d") "ldBody")))) (EVar "ds"))) (EVar "own")))) (EVar "own"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (ERecordCreate "InitNode" ((fa "inodeName" (EFieldAccess (EVar "n") "rnodeName")) (fa "inodeLabel" (EFieldAccess (EVar "n") "rnodeLabel")) (fa "inodeKind" (EFieldAccess (EVar "n") "rnodeKind")) (fa "inodeOrder" (EVar "k")) (fa "inodeLoc" (EFieldAccess (EVar "n") "rnodeLoc")) (fa "inodeMentions" (EApp (EVar "reverseL") (EVar "mentions"))))) (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "xs0")) (EVar "acc0"))))
+(DFunDef false "walkNodes" ((PVar "w") (PVar "defaults") (PVar "k0") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc"))) (clause ((PVar "k") (PCons (PVar "n") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EVar "walkNode") (EVar "w")) (EVar "defaults")) (ETuple (EVar "k") (EVar "n"))) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "xs0")) (EVar "acc0"))))
+(DTypeSig false "walkReached" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "RawNode")) (TyApp (TyCon "List") (TyCon "InitNode")))))))
+(DFunDef false "walkReached" ((PVar "w") (PVar "defaults") (PVar "notInitialised") (PVar "raw")) (ELetGroup ((lgb "named" (clause () (EApp (EApp (EMethodRef "map") (ELam ((PVar "kn")) (ETuple (EFieldAccess (EApp (EVar "snd") (EVar "kn")) "rnodeName") (EVar "kn")))) (EApp (EVar "indexed") (EVar "raw"))))) (lgb "byName" (clause () (EApp (EApp (EApp (EMethodRef "fold") (EVar "addNamed")) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "named"))))) (lgb "addNamed" (clause ((PVar "acc") (PTuple (PVar "name") (PVar "kn"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "kn") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "acc"))))) (EVar "acc")))) (lgb "roots" (clause () (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "name") (PTuple PWild (PVar "n")))) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ValueNode")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "notInitialised")))))) (EVar "named")))) (lgb "go" (clause ((PList) PWild (PVar "walked")) (EApp (EVar "M.values") (EVar "walked"))) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "seen") (PVar "walked")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "seen")) (EVar "walked")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "nodes") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "walkNode") (EVar "w")) (EVar "defaults"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "byName"))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EMethodRef "fold") (EVar "pushTargets")) (EVar "rest")) (EVar "nodes"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "n") "inodeOrder")) (EVar "n")) (EVar "acc")))) (EVar "walked")) (EVar "nodes"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "pushTargets" (clause ((PVar "work") (PVar "n")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (EBinOp "::" (EFieldAccess (EVar "m") "mentionTarget") (EVar "acc")))) (EVar "work")) (EFieldAccess (EVar "n") "inodeMentions"))))) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "roots"))) (EVar "omEmpty")) (EMethodRef "empty"))))
+(DTypeSig false "walkNode" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalDefault"))) (TyFun (TyTuple (TyCon "Int") (TyCon "RawNode")) (TyCon "InitNode")))))
+(DFunDef false "walkNode" ((PVar "w") (PVar "defaults") (PTuple (PVar "k") (PVar "n"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EFieldAccess (EVar "n") "rnodeBodies")) (EListLit))) (DoLet false false (PVar "mentions") (EIf (EBinOp "==" (EFieldAccess (EVar "n") "rnodeKind") (EVar "ImplNode")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "n") "rnodeKey")) (EVar "defaults")))) (DoExpr (EApp (EApp (EApp (EVar "walkBodies") (EVar "w")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EFieldAccess (EVar "d") "ldParams") (EFieldAccess (EVar "d") "ldBody")))) (EVar "ds"))) (EVar "own")))) (EVar "own"))) (DoExpr (ERecordCreate "InitNode" ((fa "inodeName" (EFieldAccess (EVar "n") "rnodeName")) (fa "inodeLabel" (EFieldAccess (EVar "n") "rnodeLabel")) (fa "inodeKind" (EFieldAccess (EVar "n") "rnodeKind")) (fa "inodeOrder" (EVar "k")) (fa "inodeLoc" (EFieldAccess (EVar "n") "rnodeLoc")) (fa "inodeMentions" (EApp (EVar "reverseL") (EVar "mentions"))))))))
 (DTypeSig false "walkBodies" (TyFun (TyCon "InitWalk") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "InitMention")) (TyApp (TyCon "List") (TyCon "InitMention"))))))
 (DFunDef false "walkBodies" ((PVar "w") (PVar "bodies") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc2") (PVar "b")) (EMatch (EVar "b") (arm (PTuple (PVar "ps") (PVar "body")) () (EApp (EApp (EApp (EApp (EApp (EVar "walk") (EVar "w")) (EVar "CtxReturn")) (EApp (EApp (EVar "bindPats") (EVar "ps")) (EVar "omEmpty"))) (EVar "body")) (EVar "acc2")))))) (EVar "acc")) (EVar "bodies")))
 (DData Private "WalkCtx" () ((variant "CtxReturn" (ConPos)) (variant "CtxGuard" (ConPos)) (variant "CtxGuardBody" (ConPos)) (variant "CtxDeref" (ConPos)) (variant "CtxDelay" (ConPos))) ())

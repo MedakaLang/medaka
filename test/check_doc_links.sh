@@ -42,7 +42,11 @@
 # [T-COMMENT-REGISTER] demands such a pointer name a repo-relative path, and
 # before this widening nothing checked that it still resolved.
 #
-# Both checks are text-only against the CURRENT source tree — a dead
+#   3. Bare gate and fixture names with no directory (`diff_compiler_foo.sh`,
+#      `foo_fixtures/`), in the documents that tell a reader what to run today.
+#      See step 2b.
+#
+# These checks are text-only against the CURRENT source tree — a dead
 # reference means the file genuinely does not exist on disk right now.
 #
 # ⚠️ KNOWN GAP — tier 2 is BLIND TO DIRECTORY CITATIONS (#1654): the
@@ -117,7 +121,12 @@ trap 'rm -rf "$WORK"' EXIT
 command -v git >/dev/null 2>&1 || { echo "FAIL: git not found (needed to enumerate the tracked citing corpus)"; exit 2; }
 command -v awk >/dev/null 2>&1 || { echo "FAIL: awk not found"; exit 2; }
 
-# ── 1. Enumerate every tracked citing file. ─────────────────────────────────
+# ── 1. Enumerate every citing file: tracked, or untracked and not ignored. ──
+# A page is checked before `git add`, not first in CI (MedakaLang/medaka#5334).
+repo_files() { # [pathspec...] -> tracked and untracked unignored paths, once each
+  { git ls-files "$@"; git ls-files --others --exclude-standard "$@"; } | sort -u
+}
+
 # git ls-files (not `find`) so gitignored/generated trees (playground/dist,
 # node_modules, …) never enter the corpus, and so a filename containing
 # spaces comes through as a whole line, not word-split. No tracked markdown
@@ -148,7 +157,7 @@ command -v awk >/dev/null 2>&1 || { echo "FAIL: awk not found"; exit 2; }
 # exception cite its own excused path, and each new REF line would need a
 # second REF line to excuse the first. Neither file is documentation citing a
 # path; both are inventories of paths already known dead.
-git ls-files '*.md' '*.sh' '*.mdk' '*.txt' \
+repo_files '*.md' '*.sh' '*.mdk' '*.txt' \
   ':!:test/snapshots/**' \
   ':!:test/DOC-LINK-EXCEPTIONS.txt' \
   ':!:test/AGENT-DOC-SYMBOL-EXCEPTIONS.txt' > "$WORK/citing_files.txt"
@@ -410,6 +419,81 @@ BEGIN {
 }
 ' > "$WORK/refs.tsv"
 
+# ── 2b. Tier 3: bare gate and fixture names. ────────────────────────────────
+# `diff_compiler_foo.sh` or `foo_fixtures/` with no directory is how a gate is
+# usually named in prose, and tier 2 never sees it. Read in the documents that
+# tell a reader what to run today; design records, findings, the archive and the
+# dated survey docs/ops/TESTING-INVENTORY.md name gates as they were. A backticked name of one of these shapes must belong to a
+# tracked file, a tracked directory, or a gate in test/gates.toml:
+#
+#   diff_compiler_* bootstrap_* selfcompile_*   with or without .sh, or a glob
+#   <name>.sh    <name>_fixtures/
+#
+# The probe names three things that do not exist, so a tier that stopped reading
+# fails instead of passing.
+repo_files '*AGENTS.md' '.claude/*.md' 'docs/ops/*.md' 'docs/spec/*.md' 'test/*README.md' \
+  ':!:test/snapshots/**' ':!:sqlite*/**' ':!:docs/spec/archive/**' \
+  ':!:docs/ops/TESTING-INVENTORY.md' > "$WORK/gate_docs.txt"
+NAME_PROBE="$WORK/name_probe.md"
+printf '%s\n' '`run_gates.sh`, `diff_compiler_no_such_gate.sh`, `no_such_fixtures/`' \
+  'Run `sh test/run_gates.sh diff_compiler_no_such_*` first.' > "$NAME_PROBE"
+printf '%s\n' "$NAME_PROBE" >> "$WORK/gate_docs.txt"
+repo_files > "$WORK/tracked.txt"
+LC_ALL=C awk -v TRACKED="$WORK/tracked.txt" -v DOCS="$WORK/gate_docs.txt" '
+function known(tok,    stem, k) {
+  if (tok ~ /\*$/) {
+    stem = substr(tok, 1, length(tok) - 1)
+    for (k in gate) if (index(k, stem) == 1) return 1
+    return 0
+  }
+  if (tok ~ /\/$/) return (substr(tok, 1, length(tok) - 1) in dir)
+  stem = tok
+  sub(/\.sh$/, "", stem)
+  return (tok in base) || (stem in gate)
+}
+function readSpan(fname, lineno, span,    before, after, tok) {
+  while (match(span, /[A-Za-z0-9_]+(\.sh|\/|\*)?/)) {
+    before = substr(span, RSTART - 1, 1)
+    if (RSTART == 1) before = ""
+    tok = substr(span, RSTART, RLENGTH)
+    span = substr(span, RSTART + RLENGTH)
+    after = substr(span, 1, 1)
+    # A longer path is tier 2, and a placeholder or an alternation is no name.
+    if (before ~ /[.\/*}>$-]/ || after ~ /[A-Za-z0-9_.{<*-]/) {
+      if (after != "." || span ~ /^\.[A-Za-z0-9]/) continue
+    }
+    if (tok ~ /^(diff_compiler|bootstrap|selfcompile)_[a-z0-9_]+(\.sh|\*)?$/ || \
+        tok ~ /^[a-z0-9_]+\.sh$/ || tok ~ /^[a-z0-9_]+_fixtures\/$/)
+      printf "%s\t%d\tNAME\t%s\t%s\t\n", fname, lineno, tok, (known(tok) ? "test" : "test/" tok)
+  }
+}
+BEGIN {
+  while ((getline p < TRACKED) > 0) {
+    n = split(p, part, "/")
+    for (i = 1; i < n; i++) dir[part[i]] = 1
+    b = part[n]; base[b] = 1
+    if (sub(/(_test\.mdk|\.sh)$/, "", b)) gate[b] = 1
+  }
+  while ((getline line < "test/gates.toml") > 0)
+    if (line ~ /^name = "/) { split(line, part, "\""); gate[part[2]] = 1 }
+  while ((getline fname < DOCS) > 0) {
+    lineno = 0
+    while ((getline line < fname) > 0) {
+      lineno++
+      n = split(line, part, "`")
+      for (i = 2; i <= n; i += 2) readSpan(fname, lineno, part[i])
+    }
+    close(fname)
+  }
+}
+' > "$WORK/names.tsv"
+PROBE_DEAD="$(awk -F '\t' -v p="$NAME_PROBE" '$1 == p && $5 != "test"' "$WORK/names.tsv" | wc -l | tr -d ' ')"
+if [ "$PROBE_DEAD" -ne 3 ]; then
+  echo "FAIL: the bare-name control names 3 gates and fixtures that do not exist and $PROBE_DEAD came out dead"
+  exit 1
+fi
+awk -F '\t' -v p="$NAME_PROBE" '$1 != p' "$WORK/names.tsv" >> "$WORK/refs.tsv"
+
 TOTAL_REFS="$(wc -l < "$WORK/refs.tsv" | tr -d ' ')"
 TOTAL_FILES="$(wc -l < "$WORK/citing_files.txt" | tr -d ' ')"
 
@@ -591,6 +675,30 @@ if [ -s "$WORK/exc_file.tsv" ]; then
       STALE=$((STALE + 1))
     fi
   done < "$WORK/exc_file.tsv"
+fi
+
+# ── 5c. Control: an untracked page is read, an ignored one is not. ──────────
+# This script over a scratch repository whose only dead references are in an
+# uncommitted page and an ignored one.
+if [ -z "${DOC_LINKS_IN_CONTROL:-}" ]; then
+  CTL="$WORK/control"
+  mkdir -p "$CTL/test" "$CTL/docs"
+  cp "$ROOT/test/check_doc_links.sh" "$CTL/test/check_doc_links.sh"
+  printf 'IGNORED.md\n' > "$CTL/.gitignore"
+  printf '[a page](docs/NEW.md)\n' > "$CTL/README.md"
+  # The bare-name control of step 2b counts on run_gates.sh being a real script.
+  : > "$CTL/test/gates.toml"; : > "$CTL/test/run_gates.sh"
+  git -C "$CTL" init -q && git -C "$CTL" add .gitignore README.md || exit 2
+  printf 'See `docs/absent.md`.\n' > "$CTL/docs/NEW.md"
+  printf 'See `docs/unseen.md`.\n' > "$CTL/docs/IGNORED.md"
+  DOC_LINKS_IN_CONTROL=1 sh "$CTL/test/check_doc_links.sh" > "$WORK/control.out" 2>&1
+  CTL_RC=$?
+  if [ "$CTL_RC" -ne 1 ] || ! grep -q '^docs/NEW.md:1: DEAD -> docs/absent.md ' "$WORK/control.out" \
+    || grep -q 'IGNORED.md:' "$WORK/control.out"; then
+    echo "FAIL: control — an untracked page's dead reference must be reported and an ignored page's not (exit $CTL_RC):"
+    sed 's/^/    /' "$WORK/control.out"
+    exit 1
+  fi
 fi
 
 # ── 6. Report. ────────────────────────────────────────────────────────────

@@ -1,0 +1,7 @@
+-- A declaration spelled like a prelude extern is the program's own foreign
+-- function, so its `bind` clause names the symbol a call reaches.
+extern bitAnd : Int -> Int -> <FFI "c"> Int
+  bind c "my_and"
+
+main : <IO, FFI "c"> Unit
+main = println (bitAnd 6 3)

@@ -226,7 +226,7 @@ def main():
             raise AssertionError(row)
         if contains is not None and contains not in result.stdout + result.stderr:
             raise AssertionError(row)
-        if exact is not None and (result.stdout != exact or result.stderr):
+        if exact is not None and (result.stdout != exact or (result.stderr and contains is None)):
             raise AssertionError(row)
         return result
 
@@ -264,7 +264,8 @@ def main():
             expected, "accepted" if expected == 0 else "rejected")
     for fn in ("throughAlias", "throughWrapper", "throughList", "throughRef"):
         run([binary, "manifest", model, "--fn", fn], contains="Exec = true  # unresolved: authority variable `p`")
-    run([binary, "manifest", model, "--fn", "throughPacked"], exact="[package.capabilities]\nExec = true\n")
+    run([binary, "manifest", model, "--fn", "throughPacked"], exact="[package.capabilities]\nExec = true\n",
+        contains="note: `Exec` hands this manifest on")
 
     surface = str(out / "surface.mdk")
     for fn, allowed, expected in [

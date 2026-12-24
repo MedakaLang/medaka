@@ -38,6 +38,7 @@ firstSpanBelow	Expr	1/43
 grantExprInner	Expr	6/43
 grantSpine	Expr	2/43
 graphAliasRow	Decl	1/14
+hasEffectParam	Decl	1/14
 ifaceMethodRowOf	Decl	2/14
 implDeclFact	Decl	2/14
 implDeclLoc	Decl	2/14

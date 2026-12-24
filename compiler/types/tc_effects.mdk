@@ -13,6 +13,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  PredicateSlot,
   BindingRole(..),
   AbsorptionEvent(..),
   GrantBinder(..),
@@ -31,6 +32,7 @@ import types.tc_types.{
   TcEnv,
 }
 import types.tc_mono.{
+  oncePerVars,
   authIdsIn,
   qualifierAuthIds,
   allArrowEffs,
@@ -107,7 +109,9 @@ import types.tc_decls_types.{
   rowArgNamesIn,
 }
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
-import types.tc_solve_check.{registerLocalAbs, settleScopeQualifiers}
+import types.tc_solve_check.{
+  localAbsSlots, registerLocalAbs, settleScopeQualifiers
+}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -129,7 +133,8 @@ import types.effect_rows.{
   rowFlat,
 }
 import types.repr.{
-  AuthResidual(..), Mono(..), Scheme(..), ppEachShared, IfaceRef(..)
+  noTypeNames, AuthResidual(..), Mono(..), Scheme(..), ppEachShared,
+  IfaceRef(..)
 }
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import frontend.ast.{
@@ -252,14 +257,14 @@ settleOpenScopeQualifiers mctx _ = match mctx.mcCells.openEffectScopes.value
 
 -- Close the scope, keeping as residuals the unproven obligations over the
 -- authorities [roles] quantifies at a member (`rlQuantified`, see
--- `closeSummaryScope`); each comes back with its member index.
+-- `closeSummaryScope`), by the index of the member that keeps them.
 export
 finishEffectSummaryScopeKeeping : ModuleCtx ->
   Option GroupCtx ->
   ScopeRoles ->
   Map Int Unit ->
   Map Int (Ref Effvar) ->
-  List (Int, AuthResidual)
+  Map Int (List AuthResidual)
 finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
   settleOpenScopeQualifiers mctx ()
   let outcome =
@@ -276,15 +281,19 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
       (widenOpenedFor mctx)
   reportEffectSummaryFailures mctx group outcome.esoFailures
   finishFileValueScope mctx ()
-  map
-    ((member, w) => (
-      member,
-      AuthResidual {
+  foldRight
+    ((members, w) acc =>
+      let residual = AuthResidual {
         arLower = w.awLower,
         arUpper = w.awUpper,
         arExact = w.awExact,
-      },
-    ))
+      }
+      fold
+        (m index =>
+          IdMap.insert index (residual :: optionOr [] (IdMap.get index m)) m)
+        acc
+        members)
+    Map.empty
     outcome.esoResiduals
 
 -- [members] in group order, each with its role and type.  A quantifying
@@ -336,7 +345,7 @@ quantifyingMembers members =
 export
 finishValueEffectsKeeping : DynCtx ->
   List (Bool, Mono) ->
-  List (Int, AuthResidual)
+  Map Int (List AuthResidual)
 finishValueEffectsKeeping dyn generalizing =
   let members =
     map ((generalizes, mono) => (localRole generalizes, mono)) generalizing
@@ -512,7 +521,7 @@ reportRowFailure mctx group failure =
   let (upper, upperCells) = rowFlat failure.esfUpper
   let escaping = atomsEscape mctx.mcGraph (fst (rowFlat failure.esfLower)) upper
   if failure.esfExact then
-    let rows = ppEachShared (Ref []) (Ref 0) [
+    let rows = ppEachShared (Ref noTypeNames) (Ref 0) [
       TEff failure.esfLower,
       TEff failure.esfUpper,
     ]
@@ -531,7 +540,7 @@ reportRowFailure mctx group failure =
       (effectInclusionMsg
         failure.esfContext.osFn
         escaping
-        (ppEachShared (Ref []) (Ref 0) [
+        (ppEachShared (Ref noTypeNames) (Ref 0) [
           TEff failure.esfLower,
           TEff failure.esfUpper,
         ]))
@@ -1068,15 +1077,14 @@ registerLocalAbsIf : ModuleCtx ->
   String ->
   Option ScopeId ->
   Scheme ->
-  Int ->
-  Int ->
+  (List Int -> List PredicateSlot) ->
   Unit
-registerLocalAbsIf mctx name lscope sch oblN0 callN0 =
+registerLocalAbsIf mctx name lscope sch slotsOver =
   recordLocalQuantified mctx.mcGraph sch
   match lscope
     Some scope =>
       registerLocalGrants mctx.mcGraph name sch
-      registerLocalAbs mctx name scope sch oblN0 callN0
+      registerLocalAbs mctx name scope sch slotsOver
     None => ()
 
 -- A generalized local's quantified variables stay in the enclosing binding's
@@ -1121,11 +1129,12 @@ registerLocalGroupAbs : TcEnv ->
   Unit
 registerLocalGroupAbs genv oblN0 callN0 xs0 = go xs0
   where
+    slotsOver = oncePerVars (localAbsSlots genv.teDyn.dcModule oblN0 callN0)
     go [] = ()
     go ((LetBind name _ _ _, lscope) :: rest) =
       match lookupVar genv name
         Some sch =>
-          registerLocalAbsIf genv.teDyn.dcModule name lscope sch oblN0 callN0
+          registerLocalAbsIf genv.teDyn.dcModule name lscope sch slotsOver
         None => ()
       go rest
 

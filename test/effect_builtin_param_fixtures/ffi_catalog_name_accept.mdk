@@ -1,0 +1,9 @@
+-- `log` is also a prelude extern (`Float -> Float`). An own declaration beats the
+-- prelude's, so this is a foreign function at the type written here, not a second
+-- type for the logarithm.
+extern log : String -> <FFI "c/mylog"> Unit
+
+main : <IO, FFI "c/mylog"> Unit
+main =
+  let _ = log "hello from my C logger"
+  println "done"

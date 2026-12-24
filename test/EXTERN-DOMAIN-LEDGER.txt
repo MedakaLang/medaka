@@ -30,7 +30,7 @@
 #   BOUNDARY <key[,key...]>  <reason>
 #            Partial / edge-heavy domain WITH boundary fixtures pinning the edge
 #            across all three engines.  Each <key> is a corpus/name pin key
-#            (llvm/<n>, llvmT/<n>, wasm/<n>, wasmT/<n>).  The gate verifies, for
+#            (llvm/<n>, llvmT/<n>, wasm/<n>, wasmT/<n>, engine/<n>).  The gate verifies, for
 #            each key: the fixture .mdk exists, a matching .pin exists, and the
 #            fixture SOURCE names this extern (so the row cannot point at an
 #            unrelated cell).  The cross-engine value comparison itself is done by
@@ -75,50 +75,50 @@ asin	BOUNDARY	llvm/asin_under	defined on [-1,1]; outside -> NaN
 # intToFloat: total map, but the 63-bit Int extremes are the precision boundary.
 intToFloat	BOUNDARY	llvm/int_to_float_max,llvm/int_to_float_min	boundary at intMaxBound (2^62-1) / intMinBound (-2^62)
 #
-# ── PENDING: edge domain, boundary cells not yet authored (#476 residual) ─────
-# Float->Float that can emit NaN/+-inf/-0.0 at edge inputs (the render is the
-# known-fragile part — see the float-tostring/neg-zero divergence history).
-floatToString	PENDING	#476 renders NaN / +-inf / -0.0 -> known-fragile edge; pin a dedicated cell
-floor	PENDING	#476 NaN/+-inf pass through; -0.0 handling at the edge
-ceil	PENDING	#476 NaN/+-inf pass through; -0.0 handling at the edge
-round	PENDING	#476 NaN/+-inf pass through; half-way rounding + -0.0 at the edge
-trunc	PENDING	#476 NaN/+-inf pass through; -0.0 at the edge
-log2	PENDING	#476 sibling of log: 0 -> -inf, negative -> NaN
-log10	PENDING	#476 sibling of log: 0 -> -inf, negative -> NaN
-exp	PENDING	#476 overflows to +inf for large input
-cosh	PENDING	#476 overflows to +inf for large |input|
-sinh	PENDING	#476 overflows to +-inf for large |input|
-tan	PENDING	#476 near the poles (odd multiples of pi/2) the result blows up
-pow	PENDING	#476 0^negative -> +inf; negative^fractional -> NaN
-hypot	PENDING	#476 overflows to +inf near the Float max
-atan2	PENDING	#476 the (0,0) input and quadrant/sign edges
-floatRem	PENDING	#476 x rem 0 -> NaN; rem with +-inf operands
-intBitsToFloat	PENDING	#476 NaN / +-inf / -0.0 bit patterns reinterpret to fragile-render floats
-hashFloat	PENDING	#476 hashing NaN and -0.0 (must agree with +0.0) is an edge (cf #416 hash SIGSEGV class)
-# Bit shifts: defined since N4 (#3377): an amount >= 63 shifts every bit out, a negative
-# one panics.  Pinned across all three engines by engine/int_shift_edges, a key this
-# ledger's BOUNDARY rows cannot name yet (they take llvm/ and wasm/ corpus keys).
-shiftLeft	PENDING	#476 shift amount >= 63 (gives 0) or negative (panics) is the edge; pinned by engine/int_shift_edges
-shiftRight	PENDING	#476 shift amount >= 63 (gives 0 or -1) or negative (panics) is the edge; pinned by engine/int_shift_edges
-intShiftLeft	PENDING	#476 shiftLeft under another name: amount >= 63 or negative is the edge
-intShiftRight	PENDING	#476 shiftRight under another name: amount >= 63 or negative is the edge
-# Array / string / bytes with out-of-range or invalid-input domains.
-arrayGetUnsafe	PENDING	#476 out-of-bounds index is genuinely unsafe/UB — probe with care before pinning
-arraySetUnsafe	PENDING	#476 out-of-bounds index is genuinely unsafe/UB — probe with care before pinning
-arrayMake	PENDING	#476 negative / zero length is the edge
-arrayMakeWith	PENDING	#476 negative / zero length is the edge
-arrayBlit	PENDING	#476 out-of-range src/dst offsets and length
-bytesToFloat64	PENDING	#476 out-of-range byte offset into the Array Int
-stringSlice	PENDING	#476 out-of-range / inverted start/end indices
-stringSliceBytes	PENDING	#4490 out-of-range / inverted / mid-codepoint byte offsets panic
-stringCodepointAtByte	PENDING	#4490 a mid-codepoint byte offset decodes a continuation byte to a plausible wrong packed Int; internal-extern-only (internalExterns, compiler/frontend/resolve.mdk)
-stringFromUtf8Bytes	PENDING	#476 invalid / truncated UTF-8 byte sequences
-byteBlockMake	PENDING	#476 negative length is the edge; now internal-extern-only (internalExterns, compiler/frontend/resolve.mdk) — reachable only via stdlib or --allow-internal
-byteBlockGetUnsafe	PENDING	#476 out-of-bounds index is genuinely unsafe/UB — probe with care before pinning
-byteBlockSetUnsafe	PENDING	#476 out-of-bounds index is genuinely unsafe/UB; the VALUE edge (a store outside 0..255 keeps the low eight bits) is exercised by test/engine_fixtures/byteblock_kernel.mdk, which is not a pinnable corpus
-byteBlockCopyUnsafe	PENDING	#476 a length past the source block's own length reads out of bounds
-byteBlockBlit	PENDING	#476 out-of-range src/dst offsets and length, same shape as arrayBlit's
-byteBlockToString	PENDING	#476 invalid / truncated UTF-8 byte sequences, same shape as stringFromUtf8Bytes'
+# Float externs whose IEEE 754 / C Annex F edges are exact on every engine.
+floatToString	BOUNDARY	engine/extern_float_edges	nan, inf, -inf, -0.0, the subnormal and the largest magnitude, and the two exponent forms
+floor	BOUNDARY	engine/extern_float_edges	NaN, the infinities and both zeros pass through; halves; 2^52 - 0.5
+ceil	BOUNDARY	engine/extern_float_edges	NaN, the infinities and both zeros pass through; a value in (-1, 0) gives -0.0
+round	BOUNDARY	engine/extern_float_edges	halves go away from zero; the double below 0.5 goes to 0.0; 2^52 + 1 stays itself
+trunc	BOUNDARY	engine/extern_float_edges	NaN, the infinities and both zeros pass through; a value in (-1, 0) gives -0.0
+log2	BOUNDARY	engine/extern_float_edges	either zero -> -inf, negative -> NaN, an exact power of two is exact, the subnormal end
+log10	BOUNDARY	engine/extern_float_edges	either zero -> -inf, negative -> NaN, an exact power of ten is exact
+exp	BOUNDARY	engine/extern_float_edges	-inf -> 0.0; overflows to inf and underflows to 0.0
+cosh	BOUNDARY	engine/extern_float_edges	even: either infinity or a large argument -> inf
+sinh	BOUNDARY	engine/extern_float_edges	odd: keeps the sign of zero, of an infinity and of an overflow
+tan	BOUNDARY	engine/extern_float_edges	an infinity -> NaN; finite at the double nearest pi/2
+pow	BOUNDARY	engine/extern_float_edges	x^0 = 1^y = (-1)^inf = 1 even for NaN; the poles at zero keep the sign for an odd exponent; negative^fraction -> NaN; the overflow and underflow ends
+hypot	BOUNDARY	engine/extern_float_edges	an infinity wins over NaN; overflow -> inf; the subnormal end
+atan2	BOUNDARY	engine/extern_float_edges	the four signed-zero origins, the axes, the infinite diagonals, NaN
+floatRem	BOUNDARY	engine/extern_float_edges	x rem 0 and inf rem y -> NaN; x rem inf = x; the sign of the dividend, on a zero too
+intBitsToFloat	BOUNDARY	engine/extern_float_edges	the 63-bit Int is sign-extended: intMaxBound is just under 2.0, intMinBound is -2.0, -1 is a NaN
+hashFloat	BOUNDARY	engine/extern_float_edges	0.0 and -0.0 hash alike, as every NaN does; never negative
+# Bit shifts: an amount of 63 or more shifts every bit out and a negative one panics;
+# the panic is held by the wasm modules corpus (w_int_shift_*_negative).
+shiftLeft	BOUNDARY	engine/int_shift_edges	63 or more gives 0; bits past bit 62 are dropped
+shiftRight	BOUNDARY	engine/int_shift_edges	arithmetic: 63 or more gives 0, or -1 for a negative value
+intShiftLeft	BOUNDARY	engine/int_shift_edges	shiftLeft under its internal name
+intShiftRight	BOUNDARY	engine/int_shift_edges	shiftRight under its internal name
+# Array, String and ByteBlock externs. An out-of-range index of an `Unsafe` extern or a
+# blit is outside the domain (stdlib/runtime.mdk: "no bounds check"), so it has no answer
+# to compare. The panics named here are held on every engine by
+# test/wasm_host_probes_test.mdk ("a size or offset no array has").
+arrayGetUnsafe	BOUNDARY	engine/extern_array_edges	the first and last index, and an element at either end of Int; no other index is in the domain
+arraySetUnsafe	BOUNDARY	engine/extern_array_edges	the first and last index, and an element at either end of Int; no other index is in the domain
+arrayMake	BOUNDARY	engine/extern_array_edges	length 0 is the empty array; a negative length panics
+arrayMakeWith	BOUNDARY	engine/extern_array_edges	length 0 is the empty array and never calls the function; a negative length panics
+arrayBlit	BOUNDARY	engine/extern_array_edges	overlapping regions of one array in both directions, and a length of 0 at the end offset
+bytesToFloat64	BOUNDARY	engine/extern_array_edges	the infinite, NaN, -0.0 and subnormal patterns, and the last offset that fits; one past it panics
+stringSlice	BOUNDARY	engine/extern_string_edges	each bound is clamped to the string, however large, and a reversed range is empty
+stringSliceBytes	BOUNDARY	engine/extern_string_edges	the empty ranges at both ends; out-of-range, reversed and mid-character offsets panic
+stringCodepointAtByte	BOUNDARY	engine/extern_string_edges	each width of character and the last one, and 0 for an offset outside the string; a mid-character offset is outside the domain
+stringFromUtf8Bytes	BOUNDARY	engine/extern_string_edges	one U+FFFD for each maximal ill-formed subpart; only the low eight bits of an element count
+byteBlockMake	BOUNDARY	engine/extern_array_edges	length 0 is the empty block; a negative length panics
+byteBlockGetUnsafe	BOUNDARY	engine/extern_array_edges	the first and last index; no other index is in the domain
+byteBlockSetUnsafe	BOUNDARY	engine/extern_array_edges	the first and last index; a value outside 0..255 keeps its low eight bits
+byteBlockCopyUnsafe	BOUNDARY	engine/extern_array_edges	a length of 0 and of the whole block; no longer one is in the domain
+byteBlockBlit	BOUNDARY	engine/extern_array_edges	overlapping regions of one block in both directions, and a length of 0 at the end offset
+byteBlockToString	BOUNDARY	engine/extern_string_edges	one U+FFFD for each maximal ill-formed subpart, as stringFromUtf8Bytes
 #
 # ── TOTAL: every input yields a well-defined finite comparable value ──────────
 # Nullary constants.

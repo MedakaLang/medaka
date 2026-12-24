@@ -1,0 +1,6 @@
+-- The crossable set applies to every foreign declaration, one spelled and typed
+-- like a prelude extern included: `Option String` cannot cross.
+extern getEnv : String -> <Env, FFI "c"> Option String
+
+main : <IO> Unit
+main = println "ffi cross catalog name reject"

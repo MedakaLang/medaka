@@ -1401,6 +1401,23 @@ test "a test sibling's private names resolve in doctests, tests and properties" 
       ])
       ["eval", "native", "vm"])
 
+-- The subject carries a method and a value of one name; the sibling gives that name to
+-- a third declaration and reads another name through the subject's qualifier.  Its own
+-- import is what runs.
+test "a test sibling's import is what runs beside names its subject carries twice" =
+  expectAll
+    (map
+      (engine => match siblingFixtureRun engine "ptwice_test.mdk"
+        Ok (code, out, _) =>
+          labelFail
+            "\{engine} ptwice_test"
+            (expectAll [
+              expectEqual 0 code,
+              expectTrue (contains "1/1 passed" out),
+            ])
+        Err e => fail e)
+      ["eval", "native", "vm"])
+
 test "the vm test engine builds bytecode with the selected link policy" = withScratchDir
   (dir =>
     let report = dir ++ "/report"

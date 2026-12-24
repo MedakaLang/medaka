@@ -1,6 +1,7 @@
 #ifndef GC_THREADS
 #define GC_THREADS
 #endif
+#include "fail.h"
 #include "medaka_runtime.h"
 #include "vm/enter.h"
 #include "vm/closure.h"
@@ -314,21 +315,21 @@ static int handle_lifetime(int use_session) {
   handle_test test = {.use_session = use_session};
   test.handle_root = GC_malloc_uncollectable(sizeof(*test.handle_root));
   test.weak_owner = GC_malloc_atomic_uncollectable(sizeof(*test.weak_owner));
-  if (!test.handle_root || !test.weak_owner) goto fail;
+  if (!test.handle_root || !test.weak_owner) FAIL();
   *test.handle_root = NULL;
   *test.weak_owner = NULL;
   GC_allow_register_threads();
-  if (!handle_worker(install_handle, &test) || !test.ok) goto fail;
+  if (!handle_worker(install_handle, &test) || !test.ok) FAIL();
   GC_gcollect();
-  if (!handle_worker(check_handle, &test) || !test.ok) goto fail;
+  if (!handle_worker(check_handle, &test) || !test.ok) FAIL();
   *test.handle_root = NULL;
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
     GC_gcollect();
-    if (!handle_worker(check_owner, &test)) goto fail;
+    if (!handle_worker(check_owner, &test)) FAIL();
     alive = test.ok;
   }
-  if (alive) goto fail;
+  if (alive) FAIL();
   GC_unregister_disappearing_link(test.weak_owner);
   GC_free(test.weak_owner);
   GC_free(test.handle_root);
@@ -395,14 +396,14 @@ static int callback_argument_lifetime(void) {
   callback_args_test test = {0}; pthread_t thread;
   test.closure = GC_malloc_uncollectable(sizeof(*test.closure));
   test.weak_args = GC_malloc_atomic_uncollectable(sizeof(*test.weak_args));
-  if (!test.closure || !test.weak_args) goto fail;
+  if (!test.closure || !test.weak_args) FAIL();
   *test.closure = NULL; *test.weak_args = NULL;
   GC_allow_register_threads();
   if (pthread_create(&thread, NULL, create_argument_callback, &test) != 0 ||
-      pthread_join(thread, NULL) != 0 || !test.ok) goto fail;
+      pthread_join(thread, NULL) != 0 || !test.ok) FAIL();
   GC_gcollect();
   if (pthread_create(&thread, NULL, check_argument_callback, &test) != 0 ||
-      pthread_join(thread, NULL) != 0 || !test.ok) goto fail;
+      pthread_join(thread, NULL) != 0 || !test.ok) FAIL();
   GC_unregister_disappearing_link(test.weak_args);
   GC_free(test.weak_args); GC_free(test.closure);
   return 1;

@@ -5,9 +5,10 @@
 import map as M
 import map.{Map}
 import types.effect_authority.{
-  renderAuthority, Authority(..), Authvar(..), authvarId, authvarLevel,
-  authBeyond, authNorm, authSub, authVars, authJoinAll, linkAuthvar, authIsTop,
-  authSplit, authvarIsPattern, markAuthvarPattern
+  renderAuthority, renderAuthorityWith, Authority(..), Authvar(..), authvarId,
+  authvarLevel, authBeyond, authNorm, authNormVars, authSub, authSubN, authVars,
+  authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
+  markAuthvarPattern
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -16,6 +17,7 @@ import types.effect_rows.{
 }
 import support.util.{reverseL, isNonEmptyL, isEmptyL, anyList, allList}
 import support.scc.{tarjanSCCs}
+import list.{indexed}
 
 export data SummarySolver c = SummarySolver {
   essStack : Ref (List (SummaryScope c)),
@@ -126,11 +128,11 @@ internalAuth roles cell = match roles.rlTyped
   None => False
 
 -- What closing a scope decides: the obligations it could neither prove nor
--- hand outward, and the obligations it keeps for a scheme — each with the
--- member index the caller gave the quantified authorities it relates.
+-- hand outward, and the obligations it keeps for a scheme — each once, with the
+-- indices the caller gave the members whose schemes keep it.
 public export data ScopeOutcome c = ScopeOutcome {
   esoFailures : List (SummaryFailure c),
-  esoResiduals : List (Int, AuthWanted c),
+  esoResiduals : List (List Int, AuthWanted c),
 }
 
 export
@@ -913,14 +915,14 @@ ownedFlexibleAuth : SummaryScope c -> Map Int Unit -> Ref Authvar -> Bool
 ownedFlexibleAuth scope rigid cell = match !cell
   AUnbound id level _ _ _ =>
     level >= scope.essLevel && id > scope.essEffvarFloor && not (M.has id rigid)
-  ALink _ _ _ => False
+  ALink _ _ _ _ => False
 
 outerFlexibleAuth : SummaryScope c -> Map Int Unit -> Ref Authvar -> Bool
 outerFlexibleAuth scope rigid cell = match !cell
   AUnbound id level _ _ _ =>
     (level < scope.essLevel || id <= scope.essEffvarFloor)
       && not (M.has id rigid)
-  ALink _ _ _ => False
+  ALink _ _ _ _ => False
 
 -- A declaration universal is rigid wherever it was minted: a contract's
 -- variables are allocated before the body's scope opens, and an obligation
@@ -928,7 +930,7 @@ outerFlexibleAuth scope rigid cell = match !cell
 localRigidAuth : SummaryScope c -> Map Int Unit -> Ref Authvar -> Bool
 localRigidAuth _ rigid cell = match !cell
   AUnbound id _ _ _ _ => M.has id rigid
-  ALink _ _ _ => False
+  ALink _ _ _ _ => False
 
 -- A binder of the closing group: a variable a member's type mentions that no
 -- monomorphic member hands outward, and that is either one of the group's
@@ -950,7 +952,7 @@ binderAuth scope rigid outward roles cell = match roles.rlTyped
         && not (M.has id outward)
         && (M.has id rigid && level >= scope.essLevel
           || ownedFlexibleAuth scope rigid cell)
-    ALink _ _ _ => False
+    ALink _ _ _ _ => False
   None => localRigidAuth scope rigid cell
 
 -- The solve in which every owned flexible variable takes the join of its lower bounds,
@@ -997,7 +999,7 @@ outsideAuth : SummaryScope c -> Map Int Unit -> Ref Authvar -> Bool
 outsideAuth scope outward cell = match !cell
   AUnbound id level _ _ _ =>
     M.has id outward || level < scope.essLevel || id <= scope.essEffvarFloor
-  ALink _ _ _ => False
+  ALink _ _ _ _ => False
 
 -- Solve the scope's owned variables, keeping residual-eligible ones open.
 -- Local variables go first, with every quantifiable one held back, so a local
@@ -1074,6 +1076,7 @@ residualEligible : SummaryScope c ->
 residualEligible _ quantifiable _ _ _ _
   | M.isEmpty quantifiable = M.empty
 residualEligible scope quantifiable outward rigid mentions wanteds =
+  let mentionedBy = membersMentioning mentions
   let cells =
     fold
       (acc w =>
@@ -1114,7 +1117,7 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
           let seen2 = M.foldWithKey (m k _ => M.insert k () m) seen comp
           let ids = M.keys comp
           let members =
-            componentKeepers quantifiable rigid outside forced mentions ids
+            componentKeepers quantifiable rigid outside forced mentionedBy ids
           (
             seen2,
             if isEmptyL members then
@@ -1159,29 +1162,45 @@ componentKeepers : Map Int (List Int) ->
   Map Int Unit ->
   (Int -> Bool) ->
   Map Int Unit ->
-  List (Map Int Unit) ->
+  Map Int (List Int) ->
   List Int ->
   List Int
-componentKeepers quantifiable rigid outside forced mentions ids =
+componentKeepers quantifiable rigid outside forced mentionedBy ids =
   let locals = filter (id => not (outside id)) ids
   let isForced = anyList (id => M.has id forced) ids
   match locals
     _ :: _ if not isForced =>
-      let keepers = mentioningMembers mentions locals
+      let keepers = mentioningMembers mentionedBy locals
       let quantifiedByAll =
         id =>
           not (M.has id rigid) && optionOr [] (M.get id quantifiable) == keepers
       if allList quantifiedByAll locals then keepers else []
     _ => []
 
--- The index of every member whose authorities include one of [ids], ascending.
-mentioningMembers : List (Map Int Unit) -> List Int -> List Int
-mentioningMembers mentions ids = go 0 mentions
-  where
-    go _ [] = []
-    go index (auths :: rest)
-      | anyList (id => M.has id auths) ids = index :: go (index + 1) rest
-      | otherwise = go (index + 1) rest
+-- Each authority with the index of every member that mentions it, ascending.
+membersMentioning : List (Map Int Unit) -> Map Int (List Int)
+membersMentioning mentions =
+  foldRight
+    ((index, auths) acc =>
+      M.foldWithKey
+        (m id _ => M.insert id (index :: optionOr [] (M.get id m)) m)
+        acc
+        auths)
+    M.empty
+    (indexed mentions)
+
+-- The index of every member that mentions one of [ids], ascending.
+mentioningMembers : Map Int (List Int) -> List Int -> List Int
+mentioningMembers mentionedBy ids =
+  let members = map (id => optionOr [] (M.get id mentionedBy)) ids
+  match members
+    [only] => only
+    _ =>
+      M.keys
+        (fold
+          (acc indices => fold (m index => M.insert index () m) acc indices)
+          M.empty
+          members)
 
 -- The lower bounds an obligation states on owned variables: its whole lower side for an
 -- upper side that is one owned variable.  Where the upper side is a join of one owned
@@ -1323,14 +1342,14 @@ bottomUnbounded owned wanteds =
         (_ cell =>
           if isUnboundAuth cell && owned cell then linkAuthvar cell (AJoin []))
         ()
-        (authVars (authNorm w.awLower) ++ authVars (authNorm w.awUpper)))
+        (snd (authNormVars w.awLower) ++ snd (authNormVars w.awUpper)))
     ()
     wanteds
 
 isUnboundAuth : Ref Authvar -> Bool
 isUnboundAuth cell = match !cell
   AUnbound _ _ _ _ _ => True
-  ALink _ _ _ => False
+  ALink _ _ _ _ => False
 
 lowersOf : Int -> Map Int (Ref Authvar, List Authority) -> List Authority
 lowersOf id m = match M.get id m
@@ -1457,28 +1476,59 @@ checkAuthorities : SummarySolver c ->
   Map Int Unit ->
   (Ref Authvar -> Bool) ->
   Map Int (List Int) ->
-  (List (Int, AuthWanted c), List (SummaryFailure c))
+  (List (List Int, AuthWanted c), List (SummaryFailure c))
 checkAuthorities solver scope rigid outward binder eligible =
   let wanteds = reverseL scope.essAuthorities.value
   let keep = keptResidual (outsideAuth scope outward) eligible
-  let kept = flatMap keep wanteds
-  let decided = filter (w => isEmptyL (keep w)) wanteds
-  (kept, decideAuthorities solver scope rigid outward binder decided)
+  let kept = filterMap keep wanteds
+  let decided = filter (w => isNone (keep w)) wanteds
+  (
+    distinctResiduals kept M.empty,
+    decideAuthorities solver scope rigid outward binder decided,
+  )
+
+-- [kept] with each relation once: every member of a recursive group can record one,
+-- and a use of any of them owes it once.
+distinctResiduals : List (List Int, AuthWanted c) ->
+  Map String (List (AuthWanted c)) ->
+  List (List Int, AuthWanted c)
+distinctResiduals [] _ = []
+distinctResiduals ((members, w) :: rest) seen =
+  let key = "\{relationSideKey w.awLower}\t\{relationSideKey w.awUpper}"
+  let alike = optionOr [] (M.get key seen)
+  if anyList (sameRelation w) alike then
+    distinctResiduals rest seen
+  else
+    (members, w) :: distinctResiduals rest (M.insert key (w :: alike) seen)
+
+relationSideKey : Authority -> String
+relationSideKey q =
+  renderAuthorityWith (cell => "k\{intToString (authvarId cell)}") q
+
+-- Whether two normalised obligations state one relation.
+sameRelation : AuthWanted c -> AuthWanted c -> Bool
+sameRelation a b =
+  a.awExact == b.awExact
+    && sameAuthority a.awLower b.awLower
+    && sameAuthority a.awUpper b.awUpper
+
+sameAuthority : Authority -> Authority -> Bool
+sameAuthority p q = authSubN p q && authSubN q p
 
 -- An unproven obligation over eligible variables, constants and authorities
--- outside this scope is kept for each member that keeps those variables,
--- normalised.
+-- outside this scope is kept, normalised, for the members that keep those
+-- variables.
 keptResidual : (Ref Authvar -> Bool) ->
   Map Int (List Int) ->
   AuthWanted c ->
-  List (Int, AuthWanted c)
+  Option (List Int, AuthWanted c)
 keptResidual outside eligible w =
-  let lo = authNorm w.awLower
-  let hi = authNorm w.awUpper
-  let cells = authVars lo ++ authVars hi
+  let (lo, lowerVars) = authNormVars w.awLower
+  let (hi, upperVars) = authNormVars w.awUpper
+  let cells = lowerVars ++ upperVars
   let isKept c = M.has (authvarId c) eligible || outside c
   match filterMap (c => M.get (authvarId c) eligible) cells
-    members :: _ if not (authSub lo hi) && allList isKept cells =>
+    members :: _ if not (authSubN lo hi) && allList isKept cells =>
       let kept = AuthWanted {
         awLower = lo,
         awUpper = hi,
@@ -1487,8 +1537,8 @@ keptResidual outside eligible w =
         awExact = w.awExact,
         awResidualOf = w.awResidualOf,
       }
-      map (member => (member, kept)) members
-    _ => []
+      Some (members, kept)
+    _ => None
 
 decideAuthorities : SummarySolver c ->
   SummaryScope c ->
@@ -1501,12 +1551,12 @@ decideAuthorities solver scope rigid outward binder wanteds =
   distinctFailures
     (flatMap
       (w =>
-        let lo = authNorm w.awLower
-        let hi = authNorm w.awUpper
-        if authSub lo hi then
+        let (lo, lowerVars) = authNormVars w.awLower
+        let (hi, upperVars) = authNormVars w.awUpper
+        if authSubN lo hi then
           []
         else
-          let cells = authVars lo ++ authVars hi
+          let cells = lowerVars ++ upperVars
           -- an obligation moves out over an outward authority (the
           -- enclosing scope owns it once this group closes) or an outer
           -- variable, and never when it names a binder of this group (a
@@ -1609,7 +1659,7 @@ closeRootAuthorities solver rigid exported widen =
       (w =>
         let lo = authNorm w.awLower
         let hi = authNorm w.awUpper
-        if authSub lo hi then [] else [authorityFailure w lo hi])
+        if authSubN lo hi then [] else [authorityFailure w lo hi])
       wanteds)
 
 authorityFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c

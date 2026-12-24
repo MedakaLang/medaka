@@ -34,7 +34,7 @@ import test.{
   fail,
   labelFail,
 }
-import test_process.{boundedVerbSeconds, medakaBin, medakaRoot}
+import test_process.{boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot}
 
 dirRel : String
 dirRel = "test/guide_scripts"
@@ -121,9 +121,6 @@ runCommandMessage =
 overflowMessage : String
 overflowMessage =
   "runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`"
-
-noMainMessage : String
-noMainMessage = "no `main` in this file; add `main = ...`"
 
 rejections : List (String, List String)
 rejections = [
@@ -490,11 +487,66 @@ test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
       (Ok "\"a\u{fffd}b\"\n")
       (clean (spawnBody bin file ("printf 'a\\377b' | " ++ runIn ""))))
 
-test "medaka run /dev/stdin does not run a program that arrives through a pipe" =
-  rejected
-    "inline_stdin"
-    "cat \"$1\" | MEDAKA_STRICT=1 \"$0\" run /dev/stdin"
-    noMainMessage
+test "medaka run /dev/stdin reads a program from a pipe or a file, as - does" = expectAll
+  [
+    labelFail
+      "pipe"
+      (graded
+        "inline_stdin"
+        "cat \"$1\" | MEDAKA_STRICT=1 \"$0\" run /dev/stdin"),
+    labelFail
+      "file"
+      (graded "inline_stdin" "MEDAKA_STRICT=1 \"$0\" run /dev/stdin < \"$1\""),
+  ]
+
+-- What `medaka <args> /dev/stdin` answers to a program piped to it.
+piped : String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+piped args = boundedVerb "sh" [
+  "-c",
+  "printf 'main   =   nope\\n' | MEDAKA_STRICT=1 \"$0\" \{args} /dev/stdin",
+  medakaBin (),
+]
+
+readOnce : String
+readOnce =
+  "/dev/stdin: a pipe or another special file gives its text only once; save the program to a file"
+
+-- `check` reads its file twice and once called the second, empty reading ok.
+test "a verb that reads its file again refuses a pipe" =
+  expectEach
+    (map
+      (verb => (
+        verb,
+        expectEqual (Ok (1, "", "medaka \{verb}: \{readOnce}\n")) (piped verb),
+      ))
+      ["check", "build", "test", "doc", "manifest"])
+
+test "check --json and build --json refuse a pipe in their envelope" =
+  expectEach
+    (map
+      (args => (
+        args,
+        match piped args
+          Err e => fail e
+          Ok (code, out, err) => expectAll [
+            expectEqual (1, "") (code, err),
+            expectTextContainsAll
+              ["\"code\":\"R-FILE-NOT-FOUND\"", "gives its text only once"]
+              out,
+          ],
+      ))
+      ["check --json", "build --json"])
+
+test "fmt and lint read a pipe, and write none back" = expectAll [
+  labelFail
+    "fmt --stdout"
+    (expectEqual (Ok (0, "main = nope\n", "")) (piped "fmt --stdout")),
+  labelFail "lint" (expectEqual (Ok (0, "", "")) (piped "lint")),
+  labelFail
+    "fmt --write"
+    (expectEqual (Ok (1, "", "\{readOnce}\n")) (piped "fmt --write")),
+]
 
 -- # MEDAKA_SEED
 
@@ -684,8 +736,7 @@ test "the page quotes every compiler message the programs produce" =
     Err e => fail e
     Ok page =>
       expectTextContainsAll
-        ([runCommandMessage, overflowMessage, noMainMessage]
-          ++ flatMap snd rejections)
+        ([runCommandMessage, overflowMessage] ++ flatMap snd rejections)
         page
 
 -- The cheat sheet: the setup before the `-- cells` marker is shown whole, and

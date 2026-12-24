@@ -50,7 +50,7 @@ test "checked heads determine both arities through a whole-arrow alias" =
         (sourceExterns RawSource "ffi_alias_whole" [] decls)),
   ]
 
-test "C and JS aliases and builtin exemptions keep their separate identities" =
+test "C and JS aliases keep their separate identities, and raw syntax names a prelude extern by its spelling" =
   let rows =
     sourceExterns
       RawSource
@@ -74,4 +74,14 @@ test "C and JS aliases and builtin exemptions keep their separate identities" =
       [[("c", "c_shared"), ("js", "jsShared")], [("c", "intToString")]]
       (map (row => row.sourceHosts) rows),
     expectEqual [RawSource, RawSource] (map (row => row.sourceProvenance) rows),
+  ]
+
+test "a checked declaration is foreign whatever it is spelled like, but for the runtime's own" =
+  let bindings mid =
+    parse "extern log : Float -> <FFI \"c\"> Float\n"
+      |> sourceExterns CheckedSource mid [("log", ([], (["Float"], "Float")))]
+      |> map (row => row.sourceBinding)
+  expectAll [
+    expectEqual [ForeignBinding] (bindings "main"),
+    expectEqual [RuntimeBinding "log"] (bindings "runtime"),
   ]

@@ -3,7 +3,7 @@
 import frontend.ast.{Loc(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{filterList, splitNl, startsWith}
+import support.util.{filterList, sortUniqS, splitNl, startsWith}
 import hash_map.{HashMap, new, insertInPlace, has, getOr}
 import string.{drop as strDrop, trimAscii}
 import tools.printer.{declToString}
@@ -28,7 +28,6 @@ import tools.lint_shared.{
   dedupeNamesLoc,
   nameSetOf,
   ruleNameDeadCode,
-  sortUniqS,
 }
 
 export

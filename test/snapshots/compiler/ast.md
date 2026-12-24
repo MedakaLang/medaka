@@ -1,5 +1,5 @@
 # META
-source_lines=3260
+source_lines=3246
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -376,8 +376,8 @@ public export data ModuleHome =
 -- spelling another module of its load could have, or that no root holds.
 -- Only the loader (`driver/loader.mdk`) mints one, from the file and the
 -- load's fixed scope, so two files never share an id.  One file has one id
--- per load except the entry (MedakaLang/medaka#1223) and a file reached
--- through two symlinks that leave every root.
+-- per load, the entry included, except a file reached through two symlinks
+-- that leave every root.
 public export data ModuleId =
   | ModuleAt ModuleHome (List String)
   | ModuleFile String
@@ -2253,20 +2253,6 @@ externBindings d = match d.edBinds
   [] => [ExternBind { ebHost = "c", ebSymbol = d.edName, ebLoc = d.edLoc }]
   bs => bs
 
--- Prepends an extern's (Medaka name, ((host, symbol) bindings, signature)) row
--- to `more`, unless the declaration is skipped (a builtin name).  Both FFI
--- row producers build their rows through this one rule.
-export
-externRowCons : Bool ->
-  ExternDecl ->
-  a ->
-  List (String, (List (String, String), a)) ->
-  List (String, (List (String, String), a))
-externRowCons True _ _ more = more
-externRowCons False d sig more =
-  (d.edName, (map (b => (b.ebHost, b.ebSymbol)) (externBindings d), sig))
-    :: more
-
 -- The symbol an FFI row binds for `host`.  Each emitter reads its own host's
 -- binding through this, so the two backends cannot disagree on which clause
 -- a declaration's call goes to.
@@ -3744,9 +3730,6 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "externDecls" ((PCons PWild (PVar "rest"))) (EApp (EVar "externDecls") (EVar "rest")))
 (DTypeSig true "externBindings" (TyFun (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "ExternBind"))))
 (DFunDef false "externBindings" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "edBinds") (arm (PList) () (EListLit (ERecordCreate "ExternBind" ((fa "ebHost" (ELit (LString "c"))) (fa "ebSymbol" (EFieldAccess (EVar "d") "edName")) (fa "ebLoc" (EFieldAccess (EVar "d") "edLoc")))))) (arm (PVar "bs") () (EVar "bs"))))
-(DTypeSig true "externRowCons" (TyFun (TyCon "Bool") (TyFun (TyCon "ExternDecl") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyVar "a")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyVar "a")))))))))
-(DFunDef false "externRowCons" ((PCon "True") PWild PWild (PVar "more")) (EVar "more"))
-(DFunDef false "externRowCons" ((PCon "False") (PVar "d") (PVar "sig") (PVar "more")) (EBinOp "::" (ETuple (EFieldAccess (EVar "d") "edName") (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "d"))) (EVar "sig"))) (EVar "more")))
 (DTypeSig true "hostSymbol" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "hostSymbol" (PWild (PList)) (EVar "None"))
 (DFunDef false "hostSymbol" ((PVar "host") (PCons (PTuple (PVar "h") (PVar "sym")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "h") (EVar "host")) (EApp (EVar "Some") (EVar "sym")) (EIf (EVar "otherwise") (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -4454,9 +4437,6 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "externDecls" ((PCons PWild (PVar "rest"))) (EApp (EVar "externDecls") (EVar "rest")))
 (DTypeSig true "externBindings" (TyFun (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "ExternBind"))))
 (DFunDef false "externBindings" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "edBinds") (arm (PList) () (EListLit (ERecordCreate "ExternBind" ((fa "ebHost" (ELit (LString "c"))) (fa "ebSymbol" (EFieldAccess (EVar "d") "edName")) (fa "ebLoc" (EFieldAccess (EVar "d") "edLoc")))))) (arm (PVar "bs") () (EVar "bs"))))
-(DTypeSig true "externRowCons" (TyFun (TyCon "Bool") (TyFun (TyCon "ExternDecl") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyVar "a")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyVar "a")))))))))
-(DFunDef false "externRowCons" ((PCon "True") PWild PWild (PVar "more")) (EVar "more"))
-(DFunDef false "externRowCons" ((PCon "False") (PVar "d") (PVar "sig") (PVar "more")) (EBinOp "::" (ETuple (EFieldAccess (EVar "d") "edName") (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "d"))) (EVar "sig"))) (EVar "more")))
 (DTypeSig true "hostSymbol" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "hostSymbol" (PWild (PList)) (EVar "None"))
 (DFunDef false "hostSymbol" ((PVar "host") (PCons (PTuple (PVar "h") (PVar "sym")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "h") (EVar "host")) (EApp (EVar "Some") (EVar "sym")) (EIf (EVar "otherwise") (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))

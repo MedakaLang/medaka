@@ -8,8 +8,7 @@
 #
 # This ledger's own gate (`diff_compiler_import_order.sh`) grades the LLVM raw
 # emitter only. The WasmGC emitter (`compiler/entries/wasm_emit_modules_main.mdk`)
-# shares the same `entry_support.runEmitWith`/`underivedMainDiags` scaffolding
-# (F3's mechanism), so the F3 hole was measured to reproduce there too, cheaply:
+# shares the same `entry_support.runEmitWith` scaffolding, so the F3 hole was measured to reproduce there too, cheaply:
 # `sh test/wasm/build_wasm_oracle.sh --modules-only` (~46s), then invoked directly
 # on #1667's own repro (`test/import_order_fixtures/1667-emitter-accepts-check-rejects`)
 # — `./test/bin/wasm_emit_modules_main stdlib/runtime.mdk stdlib/core.mdk main.mdk
@@ -90,49 +89,13 @@
 # the emitter), so this user-facing path is not exposed through the normal CLI —
 # that bound is what keeps #1667 off the S0 ladder.
 #
-# ── MECHANISM, FOR THE ROWS BELOW THAT SHARE IT ────────────────────────────────
+# ── WHY THE EMITTER AGREES ────────────────────────────────────────────────────
 #
-# ⚠️ CORRECTED (F3, correction round, RUN-XMOD-041) — a prior draft of this
-# paragraph attributed the gap to `shouldAutoPrintMain`/`main`'s TYPE ("which
-# every Unit-`main` fixture in this corpus skips"). Measured false: a 2x2 over
-# {single,multi}-module x {unit,non-unit}-main shows `main`'s type moves NOTHING
-# (both single-module cells are `emit=1:noir`; both multi-module cells are
-# `emit=0:ir`).
-#
-# The real mechanism is `underivedMainDiags` (compiler/driver/main_autoprint.mdk),
-# the ONLY site on this path that `failWith`s on a typecheck diagnostic. Its first
-# clause pattern-matches a SINGLETON module list (`[(_, entryDecls)]`); every other
-# shape — every multi-module program, i.e. any program with an import — falls to
-# the wildcard clause, which unconditionally returns `[]`. So for the entire
-# import-order corpus (every case here has >=2 modules by construction — it
-# permutes import clauses), that diagnostic-surfacing arm is structurally
-# unreachable, independent of `main`'s type; the emitter also typechecks MANGLED
-# decls where check/run typecheck un-mangled ones (see the gate's own header,
-# "THE EMITTER-VERDICT ARM"). Rows below citing this paragraph share this ONE
-# mechanism — the wildcard match on `underivedMainDiags`, not five or six
-# independent bugs.
-#
-# ── SUPERSEDED IN BOTH HALVES (ruling 3 shape (a), on top of #2809) ───────────
-#
-# Neither half of the paragraph above still describes the emit path, and the two
-# rows that drained are the measurement that says so.
-#
-#   * The MANGLED-decls half is gone: #2809 made the child elaborate the trees the
-#     loader parsed and mangle afterwards, so the child and `check` now solve the
-#     same program. That is what drained `1667-emitter-accepts-check-rejects` —
-#     its `check=1;emit=0:ir` became `check=1;emit=3:noir`, i.e. the emitter now
-#     REJECTS, with no IR, the program it used to accept, link and run to a
-#     confident wrong answer. The row is deleted per the drain protocol above; the
-#     CASE stays in the corpus, unledgered, which is the stronger guard (an
-#     unledgered case must AGREE, so a regression fails this gate by name). The
-#     `1667` row in test/MUST-FAIL-NOT-PINNABLE.txt still holds: the guard named
-#     there is this arm, and this arm is still grading that case.
-#   * The discard-diagnostics half is gone: the child no longer discards its
-#     per-module diagnostics at all. `entry_support.emitFullGate` renders them
-#     through the same face `check` uses and exits 3 on any error, so
-#     `underivedMainDiags`' wildcard clause is no longer the only arm that can
-#     reject — which is why the reject reaches a multi-module case for the first
-#     time.
+# The child elaborates the trees the loader parsed and mangles afterwards, so it and
+# `check` solve the same program, and `entry_support.emitFullGate` renders its
+# diagnostics through the same face `check` uses and exits 3 on any error. The
+# `1667-emitter-accepts-check-rejects` case stays in the corpus, unledgered, so it
+# must AGREE and a regression fails this gate by name.
 #
 # ── WHAT THIS FILE HOLDS: NO ROWS ─────────────────────────────────────────────
 #

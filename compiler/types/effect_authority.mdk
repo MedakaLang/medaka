@@ -11,7 +11,7 @@
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, retagParam
+  lookupAxis, domainKey, retagParam, joinsInAnyGrouping
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -37,9 +37,11 @@ public export data Authority =
 -- Identity belongs to the cell and survives linking, as an effect variable's
 -- does, and so does the domain: a linked variable still has its label's
 -- declared schema, never the axes of the constant it was linked to.
+-- A link's last field is its target in canonical form when the target holds no
+-- variable, so no later solution can change that form (`closedNorm`).
 public export data Authvar =
   | AUnbound Int Int Param Bool (Option AuthBinder)
-  | ALink Int Param Authority
+  | ALink Int Param Authority (Option Authority)
 
 -- A binder as its declaration writes it: its name, and the domain written after
 -- its type (` @Store*`), empty where none is.  Both are for printing; the
@@ -58,13 +60,13 @@ export
 authvarId : Ref Authvar -> Int
 authvarId cell = match !cell
   AUnbound id _ _ _ _ => id
-  ALink id _ _ => id
+  ALink id _ _ _ => id
 
 export
 authvarLevel : Ref Authvar -> Int
 authvarLevel cell = match !cell
   AUnbound _ level _ _ _ => level
-  ALink _ _ a => authLevelOf a
+  ALink _ _ a _ => authLevelOf a
 
 authLevelOf : Authority -> Int
 authLevelOf (AVar cell) = authvarLevel cell
@@ -77,13 +79,13 @@ export
 authvarDomain : Ref Authvar -> Param
 authvarDomain cell = match !cell
   AUnbound _ _ top _ _ => top
-  ALink _ top _ => top
+  ALink _ top _ _ => top
 
 export
 authvarBinder : Ref Authvar -> Option AuthBinder
 authvarBinder cell = match !cell
   AUnbound _ _ _ _ binder => binder
-  ALink _ _ _ => None
+  ALink _ _ _ _ => None
 
 export
 authvarName : Ref Authvar -> Option String
@@ -95,7 +97,7 @@ export
 authvarIsPattern : Ref Authvar -> Bool
 authvarIsPattern cell = match !cell
   AUnbound _ _ _ pat _ => pat
-  ALink _ _ target => authIsPattern target
+  ALink _ _ target _ => authIsPattern target
 
 -- Narrow a flexible variable to its domain's patterns: it now stands for
 -- what a pattern-ranging variable it was equated with stands for. Only a
@@ -104,7 +106,7 @@ export
 markAuthvarPattern : Ref Authvar -> Unit
 markAuthvarPattern cell = match !cell
   AUnbound id level top _ name => cell := AUnbound id level top True name
-  ALink _ _ _ => ()
+  ALink _ _ _ _ => ()
 
 -- Every solution goes through here, so a pattern-ranging variable never
 -- links outside its range: the term is closed to the least pattern above it
@@ -115,7 +117,7 @@ export
 linkAuthvar : Ref Authvar -> Authority -> Unit
 linkAuthvar cell a =
   let target = if authvarIsPattern cell then authPatternClose a else a
-  cell := ALink (authvarId cell) (authvarDomain cell) target
+  cell := ALink (authvarId cell) (authvarDomain cell) target (closedNorm target)
 
 -- The least term of the pattern range above [a] (the closure π of
 -- EFFECTS-SEMANTICS §4.1): each constant extended to the pattern it begins,
@@ -201,11 +203,37 @@ filterVars (_ :: ms) = filterVars ms
 -- a one-operand join collapsed.
 export
 authNorm : Authority -> Authority
+authNorm (AVar cell) = match !cell
+  ALink _ _ _ (Some normed) => normed
+  ALink _ _ target None => authNorm target
+  AUnbound _ _ _ _ _ => AVar cell
 authNorm a =
   let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
-  match dantichain consts
-    [c] => if isSubTop c then AConst c else assemble [c] tuples vars
-    cs => assemble cs tuples vars
+  normParts consts tuples vars
+
+-- The canonical form of a term that holds no variable; none of any other term.
+closedNorm : Authority -> Option Authority
+closedNorm (AVar cell) = match !cell
+  ALink _ _ _ (normed@(Some _)) => normed
+  ALink _ _ target None => closedNorm target
+  AUnbound _ _ _ _ _ => None
+closedNorm a = match collect [a] (Parts [] [] M.empty)
+  (consts, [], vars) if M.isEmpty vars => Some (normParts consts [] vars)
+  _ => None
+
+-- A term's canonical form with the variables that form mentions.
+export
+authNormVars : Authority -> (Authority, List (Ref Authvar))
+authNormVars a = match closedNorm a
+  Some normed => (normed, [])
+  None =>
+    let normed = authNorm a
+    (normed, authVars normed)
+
+normParts : List Param -> List Authority -> Map Int (Ref Authvar) -> Authority
+normParts consts tuples vars = match dantichain consts
+  [c] => if isSubTop c then AConst c else assemble [c] tuples vars
+  cs => assemble cs tuples vars
 
 -- A term's operands, gathered: constants, Product tuples that still hold a
 -- variable, and variables by identity.
@@ -218,7 +246,7 @@ collect [] (Parts consts tuples vars) = (consts, reverseL tuples, vars)
 collect ((AConst p) :: rest) (Parts consts tuples vars) =
   collect rest (Parts (p :: consts) tuples vars)
 collect ((AVar cell) :: rest) (Parts consts tuples vars) = match !cell
-  ALink _ _ target => collect (target :: rest) (Parts consts tuples vars)
+  ALink _ _ target _ => collect (target :: rest) (Parts consts tuples vars)
   AUnbound id _ _ _ _ =>
     collect rest (Parts consts tuples (M.insert id cell vars))
 collect ((AJoin ms) :: rest) parts = collect (ms ++ rest) parts
@@ -308,6 +336,19 @@ export
 authJoinAll : List Authority -> Authority
 authJoinAll ms = authNorm (AJoin ms)
 
+-- The join of [ms] taken from the last to the first, each `authJoin`ed onto
+-- those after it. It is normalised once where grouping cannot change the
+-- result: normalising per operand re-reads every constant for each new one.
+export
+authJoinOnto : List Authority -> Authority
+authJoinOnto ms =
+  let (consts, tuples, vars) = collect ms (Parts [] [] M.empty)
+  if joinsInAnyGrouping consts then
+    normParts consts tuples vars
+  else match reverseL ms
+    [] => AJoin []
+    m :: earlier => fold (acc x => authJoin x acc) m earlier
+
 -- The concrete element a term denotes, when it is one constant.
 export
 authConst : Authority -> Option Param
@@ -364,6 +405,8 @@ export
 authSub : Authority -> Authority -> Bool
 authSub lo hi = authSubN (authNorm lo) (authNorm hi)
 
+-- `authSub` of two terms already in canonical form.
+export
 authSubN : Authority -> Authority -> Bool
 authSubN (AJoin []) _ = True
 authSubN (AConst c) (AConst d) = dsub c d

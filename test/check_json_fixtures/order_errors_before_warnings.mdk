@@ -1,0 +1,10 @@
+-- Within a file the typechecker's errors come before its warnings, wherever they stand
+-- in the source (docs/ops/CLI-CONFORMANCE.md §5c).
+data H = H
+data C = R | G
+
+f : C -> Int
+f c = match c
+  R => 1
+
+main = H

@@ -88,6 +88,7 @@ import types.publish.{tcCode, tcLoc, tcMsg}
 import types.tc_state.{wAll}
 import support.diag_codes.{codeText}
 import support.ordmap.{omEmpty, omKeys, omLookup}
+import map as IdMap
 import support.util.{contains, listLen}
 import list.{findIndex, range, reverse, sort, zip}
 import string.{split}
@@ -167,6 +168,19 @@ f x = used x
   expectEqual
     [["base"], ["other"], ["used"]]
     (filter (r => not (isEmpty r)) (map declRefNames decls))
+
+test "references are listed in source order through every nested form" =
+  expectEqual
+    ["a", "b", "c", "d", "e", "g", "h", "i", "k", "l"]
+    (refsOf
+      """
+f x =
+  let y = a x
+  let z = if b then c else d y
+  match e
+    Some w if g w => h [i, w]
+    _ => k { l | fld = z }
+""")
 
 test "a clause, impl method, interface default or prop parameter is no reference" = expectAll
   [
@@ -710,11 +724,12 @@ test "the residuals of one member are those its index owns, in order" =
     [True, False]
     (map
       (r => r.arExact)
-      (residualsOf 1 [
-        (1, residual True),
-        (2, residual True),
-        (1, residual False),
-      ]))
+      (residualsOf
+        1
+        (IdMap.fromList [
+          (1, [residual True, residual False]),
+          (2, [residual True]),
+        ])))
 
 -- ── the law preconditions ─────────────────────────────────────────────────
 

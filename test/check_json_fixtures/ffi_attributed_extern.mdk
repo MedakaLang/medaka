@@ -1,0 +1,5 @@
+-- An attribute above an `extern` leaves the FFI's rules on it.
+@inline
+extern plain : Int -> Int
+
+main = println 1

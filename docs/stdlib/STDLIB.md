@@ -226,7 +226,7 @@ and prepended to every program by the compiler.
   Helpers:
   - ✅ `isSome : Option a -> Bool` — true if `Some _`
   - ✅ `isNone : Option a -> Bool` — true if `None`
-  - ✅ `fromOption : a -> Option a -> a` — extract value or fall back to default (also known as `withDefault` in some langs)
+  - ✅ `optionOr : a -> Option a -> a` — extract value or fall back to default (also known as `withDefault` in some langs)
   - ✅ `okOr : e -> Option a -> Result e a` — `Some x → Ok x`, `None → Err e`
   - ✅ `toOption : Result e a -> Option a` — `Ok x → Some x`, `Err _ → None`
   - ✅ Instances: `Eq (Option a)`, `Ord (Option a)`, `Debug (Option a)`, `Mappable Option`, `Foldable Option`, `Applicative Option`, `Thenable Option`
@@ -235,7 +235,7 @@ and prepended to every program by the compiler.
   Helpers:
   - ✅ `isOk : Result e a -> Bool` — true if `Ok _`
   - ✅ `isErr : Result e a -> Bool` — true if `Err _`
-  - ✅ `fromResultOr : a -> Result e a -> a` — extract `Ok` value or fall back to default (renamed from the earlier draft's `fromResult` to avoid collision with `Option`'s)
+  - ✅ `resultOr : a -> Result e a -> a` — extract `Ok` value or fall back to default
   - ✅ `mapErr : (e -> f) -> Result e a -> Result f a` — apply to the `Err` side, pass `Ok` through
   - ✅ Instances: `Eq (Result e a)`, `Ord (Result e a)`, `Debug (Result e a)`, `Mappable (Result e)`, `Thenable (Result e)`
 
@@ -262,13 +262,13 @@ and prepended to every program by the compiler.
 - ✅ `curry : ((a, b) -> c) -> a -> b -> c` — turn a tuple-taking function into a 2-arg function
 - ✅ `uncurry : (a -> b -> c) -> (a, b) -> c` — turn a 2-arg function into a tuple-taking function
 - ✅ `discard : Mappable f => f a -> f Unit` — run for structure/effect, discard the result (Haskell `void`)
-- ✅ `replaceWith : Mappable f => f a -> b -> f b` — replace every element with a constant (Haskell `$>`)
+- ✅ `mapConst : Mappable f => b -> f a -> f b` — replace every element with a constant (Haskell `$>`)
 - ✅ `map2 : Applicative f => (a -> b -> c) -> f a -> f b -> f c` — lift a 2-arg function over two containers (Elm-style; Haskell `liftA2`)
 - ✅ `map3 : Applicative f => (a -> b -> c -> d) -> f a -> f b -> f c -> f d` — lift a 3-arg function over three containers (Haskell `liftA3`)
 - ✅ `foldThen : Thenable m => (b -> a -> m b) -> b -> List a -> m b` — effectful left fold (Haskell `foldM`); `-Then` house convention
 - ✅ `repeatThen : Thenable m => Int -> m a -> m (List a)` — run an effectful action N times, collecting results (Haskell `replicateM`)
 - ✅ `filterThen : Thenable m => (a -> m Bool) -> List a -> m (List a)` — effectful filter (Haskell `filterM`)
-- ✅ `forEach : Thenable m => List a -> (a -> m Unit) -> m Unit` — run an action per element, discard results (Haskell `for_`)
+- ✅ `forEach : Thenable m => (a -> <e> m Unit) -> List a -> <e> m Unit` — run an action per element, discard results (Haskell `for_`)
 - ✅ `runEach : Thenable m => List (m a) -> m Unit` — run a list of ready actions, discard results (Haskell `sequence_`)
 - ✅ `guard : Alternative f => Bool -> f Unit` — fail the computation when the condition is false
 
@@ -385,8 +385,8 @@ into a sequence; `string.toSeq` yields its characters.
 
 ### Effectful traversal
 
-- ✅ `traverse : Thenable m => (a -> <e> m b) -> List a -> <e> m (List b)` — map an effectful function over a list, collecting results inside the effect; short-circuits on the first `Err`/`None` (`list.mdk`)
-- ✅ `sequence : Thenable m => List (m a) -> m (List a)` — flip a list of effects into an effect of a list (`sequence == traverse identity`) (`list.mdk`)
+- ✅ `traverse : (Traversable t, Thenable m) => (a -> <e> m b) -> t a -> <e> m (t b)` — map an effectful function over a container, collecting results inside the effect; short-circuits on the first `Err`/`None` (`core.mdk`)
+- ✅ `sequence : (Traversable t, Thenable m) => t (m a) -> m (t a)` — flip a container of effects into an effect of a container (`sequence == traverse identity`) (`core.mdk`)
 
 ### Option/Result-list combinators (P1, 2026-07-02)
 
@@ -647,9 +647,8 @@ typechecked as if it had no declared effect, then errored on the
 - ✅ `makeWith : Int -> (Int -> a) -> Array a` — generate element at each index via the function
 - ✅ `fromList : List a -> Array a` — copy list contents into a new array
 - ✅ `singleton : a -> Array a` — one-element array
-- ✅ `empty : Array a` — the empty array
+- ✅ the empty array is `[||]`, or the prelude's `empty` at type `Array a` (`Monoid`)
 - ✅ `range : Int -> Int -> Array Int` — `[lo, hi)` as an array
-- ✅ `replicate : Int -> a -> Array a` — alias for `make`; included for symmetry with `List`
 - ✅ `copy : Array a -> Array a` — fresh array with the same contents (useful before mutation)
 
 ### Observation
@@ -678,9 +677,9 @@ typechecked as if it had no declared effect, then errored on the
 
 ### Mutation (untracked — modifies in place, no effect row)
 
-- ✅ `set : Int -> a -> Array a -> Unit` — bounds-checked write (panics on OOB)
-- ✅ `swap : Int -> Int -> Array a -> Unit`
-- ✅ `fill : a -> Array a -> Unit`
+- ✅ `setInPlace : Int -> a -> Array a -> Unit` — bounds-checked write (panics on OOB)
+- ✅ `swapInPlace : Int -> Int -> Array a -> Unit`
+- ✅ `fillInPlace : a -> Array a -> Unit`
 - ✅ `sortInPlace : Ord a => Array a -> Unit`
 - ✅ `sortInPlaceBy : (a -> a -> <e> Ordering) -> Array a -> <e> Unit`
 
@@ -1256,9 +1255,9 @@ which is what makes `impl Bimappable (,)` possible.
 - **Deliberately NO `impl Thenable Validation`** — a monadic `andThen` must
   short-circuit, which is incoherent with accumulating errors on the same type.
   Convert to `Result` first if short-circuiting sequencing is needed.
-- ✅ `validationToResult : Validation e a -> Result e a` — drop to the
+- ✅ `toResult : Validation e a -> Result e a` — drop to the
   short-circuiting `Result`
-- ✅ `resultToValidation : Result e a -> Validation e a` — lift a `Result` into
+- ✅ `fromResult : Result e a -> Validation e a` — lift a `Result` into
   the accumulating `Validation`
 
 ## Module 21 — `non_empty` ✅ implemented (P1, 2026-07-02)

@@ -11,13 +11,15 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{EmitPlan, prepareWasmPlan}
 import ir.core_ir.{CProgram}
 import test.{
-  expectAll, expectEqual, expectTrue, expectSatisfies, labelFail, fail
+  expectAll, expectAtLeast, expectEqual, expectTrue, expectSatisfies, labelFail,
+  fail
 }
 import test_process.{
   withScratchDir, boundedVerbSeconds, expectSpawnOkLine, expectSpawnFailsAll,
   underRoot, medakaBin
 }
-import string.{replaceFirst, contains}
+import list.{drop, filterMap}
+import string.{contains, replaceFirst, split, startsWith, take}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
@@ -381,6 +383,41 @@ main = f 1
         (any (e => isSome (stringIndexOf "notDefinedAnywhere" e)))
         events
     Err defects => expectEqual [] (map defectFacts defects)
+
+-- The first string literal within [n] characters after each `gap` helper named in the
+-- emitter's source: the text the helper is given.
+gapTexts : String -> List String
+gapTexts src =
+  let after = drop 1 (split " gap" src ++ split "(gap" src)
+  filterMap
+    (rest =>
+      if any
+        (h => startsWith h rest)
+        [
+          "LP", "LTy", "L2P", "L3P", "SP", "SIntP", "OptE"
+        ] then match split "\"" (take 250 rest)
+        _ :: text :: _ => Some text
+        _ => None
+      else
+        None)
+    after
+
+-- `gap`'s prefix says this emitter has no lowering of a construct.  A name, instance or
+-- slot a lookup did not find is as often the fault of what built the input, so such a
+-- text goes through `missLP` or a peer, which adds no cause.
+test "no text that claims an unwritten lowering reports a failed lookup" =
+  match readFile (underRoot "compiler/backend/wasm_emit.mdk")
+    Err e => fail "could not read wasm_emit.mdk: \{e}"
+    Ok src =>
+      let texts = gapTexts src
+      let lookups = [
+        "unbound", "not in scope", "unknown", "no impl of", "is not a slot",
+        "no method table", "internal error", "has no `js` binding"
+      ]
+      expectAll [
+        expectAtLeast 20 (length texts),
+        expectEqual [] (filter (t => any (w => contains w t) lookups) texts),
+      ]
 
 -- A parameter named like a top-level function is a local, not a value use of the
 -- function, so no `$codety` wrapper is written for a module that declares no

@@ -1546,13 +1546,14 @@ error: hm.mdk: no `main` in this file; add `main = ...`
 **E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
 working directory when the entry was spelled relative, and absolute otherwise, as every
 path is "as the loader spells them". Every verb's diagnostic names the path that reaches
-the real file, for a load error and for a type error, whether or not the entry imports a
-module. Under `--json`, the `file` of an entry that imports nothing is the path as it was
+the real file, for a parse error, a load error and a type error, whether or not the entry
+imports a module. Under `--json`, the `file` of an entry that imports nothing is the path as it was
 typed.
 Probe `e10`: `app/lnk_load.mdk` links to `app/sub/load.mdk`, which imports a module that
 does not exist, `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
-and has a type error, and `app/lnk_alone.mdk` links to `app/sub/alone.mdk`, which imports
-nothing and has a type error. The first line of each, the first up to the list of modules:
+and has a type error, `app/lnk_alone.mdk` links to `app/sub/alone.mdk`, which imports
+nothing and has a type error, and `app/lnk_unparsed.mdk` links to `app/sub/unparsed.mdk`,
+which does not parse. The first line of each, the first up to the list of modules:
 
 <!-- fixture: doors/e10/app/lnk_load.mdk check 1 -->
 ```
@@ -1582,6 +1583,31 @@ error: sub/alone.mdk:2:7: type mismatch: Int vs String
 <!-- fixture: doors/e10/app/lnk_alone.mdk check-policy 1 -->
 ```
 error: sub/alone.mdk:2:7: type mismatch: Int vs String
+```
+
+<!-- fixture: doors/e10/app/lnk_unparsed.mdk check 1 -->
+```
+error: sub/unparsed.mdk:2:9: unexpected `)`
+```
+
+<!-- fixture: doors/e10/app/lnk_unparsed.mdk run 1 -->
+```
+error: sub/unparsed.mdk:2:9: unexpected `)`
+```
+
+<!-- fixture: doors/e10/app/lnk_unparsed.mdk build 1 -->
+```
+error: sub/unparsed.mdk:2:9: unexpected `)`
+```
+
+<!-- fixture: doors/e10/app/lnk_unparsed.mdk check-policy 1 -->
+```
+error: sub/unparsed.mdk:2:9: unexpected `)`
+```
+
+<!-- fixture: doors/e10/app/lnk_unparsed.mdk test 1 -->
+```
+error: sub/unparsed.mdk:2:9: unexpected `)`
 ```
 
 What is named after the command keeps the user's spelling: `medaka build lnk.mdk` writes

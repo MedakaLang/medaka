@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/ffi_catalog_name.mdk:2:7: the extern `log` is reached via `main → log`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds
+  |
+2 | extern log : Float -> <FFI "c"> Float
+  |        ^

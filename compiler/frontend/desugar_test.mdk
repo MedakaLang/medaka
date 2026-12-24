@@ -10,7 +10,7 @@ import test.{
 import core as C
 import map.{Map, get}
 import async.{Async, run, liftIO}
-import frontend.desugar.{desugar}
+import frontend.desugar.{checkDerives, desugar}
 import frontend.ast.{
   Attr(..), BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..),
   PropParam(..), UsePath(..), noBinderId, stripLocE
@@ -335,3 +335,26 @@ f x = x
 """),
     ),
   ]
+
+-- The names in the `deriving` clause of [src]'s declarations that nothing derives.
+underived : String -> Result String (List String)
+underived src = match parseLocatedResult src
+  Ok decls => Ok (map fst (checkDerives decls))
+  Err _ => Err "does not parse"
+
+test "a newtype derives what a one-field data does" =
+  expectEach
+    (map
+      (keyword =>
+        let derives =
+          names => underived "\{keyword} W a = W a deriving (\{names})\n"
+        (
+          keyword,
+          expectAll [
+            expectEqual
+              (Ok [])
+              (derives "Eq, Ord, Debug, Display, Hashable, Generic"),
+            expectEqual (Ok 1) (map length (derives "Num")),
+          ],
+        ))
+      ["data", "newtype"])

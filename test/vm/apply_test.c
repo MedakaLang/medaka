@@ -1,6 +1,7 @@
 #ifndef GC_THREADS
 #define GC_THREADS
 #endif
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/apply.h"
 #include "vm/opcodes.h"
@@ -201,20 +202,20 @@ static int escaped_lifetime(void) {
   lifetime test = {0};
   test.result = calloc(1, sizeof(*test.result));
   test.weak = GC_malloc_atomic_uncollectable(4 * sizeof(*test.weak));
-  if (!test.result || !test.weak) goto fail;
+  if (!test.result || !test.weak) FAIL();
   memset(test.weak, 0, 4 * sizeof(*test.weak));
   GC_allow_register_threads();
-  if (!worker(create_escaped, &test) || !test.ok) goto fail;
+  if (!worker(create_escaped, &test) || !test.ok) FAIL();
   GC_gcollect();
-  if (!worker(apply_escaped, &test) || !test.ok) goto fail;
-  if (!worker(release_escaped, &test)) goto fail;
+  if (!worker(apply_escaped, &test) || !test.ok) FAIL();
+  if (!worker(release_escaped, &test)) FAIL();
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
     GC_gcollect();
-    if (!worker(check_weak, &test)) goto fail;
+    if (!worker(check_weak, &test)) FAIL();
     alive = test.ok;
   }
-  if (alive) goto fail;
+  if (alive) FAIL();
   for (int i = 0; i < 4; ++i) GC_unregister_disappearing_link(&test.weak[i]);
   GC_free(test.weak); free(test.result);
   return 1;
@@ -438,7 +439,7 @@ int vm_apply_tests(void) {
   object o = make_object(42); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.data, o.n, &fault);
   mdk_vm_result r1 = {0}, r2 = {0}, r3 = {0}, r4 = {0};
-  if (!program || !capture_extent(program) || !saturated_capture_limits(program)) goto fail;
+  if (!program || !capture_extent(program) || !saturated_capture_limits(program)) FAIL();
   const mdk_vm_limits limits = {256, 32, 1000};
   mdk_vm_word values[] = {3, 5, 7};
   const mdk_vm_word factory_args[] = {3, 5, 7};
@@ -447,81 +448,81 @@ int vm_apply_tests(void) {
   mdk_vm_word scalar = mdk_vm_closure_new(program, 3, NULL);
   mdk_vm_word factory = mdk_vm_closure_new(program, 4, NULL);
   mdk_vm_word wide = mdk_vm_closure_new(program, 5, NULL);
-  if (!original || !loop || !scalar || !factory || !wide) goto fail;
-  if (__mdk_apply(scalar, 0, NULL) != 85) goto fail;
+  if (!original || !loop || !scalar || !factory || !wide) FAIL();
+  if (__mdk_apply(scalar, 0, NULL) != 85) FAIL();
   if (!native_argument_order(original, wide)) {
-    fprintf(stderr, "native application argument order or GC root failed\n"); goto fail;
+    fprintf(stderr, "native application argument order or GC root failed\n"); FAIL();
   }
   if (!native_chain_depth(program)) {
-    fprintf(stderr, "native application chain failed\n"); goto fail;
+    fprintf(stderr, "native application chain failed\n"); FAIL();
   }
   /* Native generic apply must enter the VM vector for every application shape. */
   mdk_vm_word native_exact = __mdk_apply(original, 3, values);
   GC_gcollect();
   mdk_vm_word *native_tuple = mdk_vm_cell(native_exact, 4);
   if (!native_tuple || native_tuple[0] != MDK_TUPLE_TAG || native_tuple[1] != 3 ||
-      native_tuple[2] != 5 || native_tuple[3] != 7) goto fail;
+      native_tuple[2] != 5 || native_tuple[3] != 7) FAIL();
   GC_reachable_here((void *)(uintptr_t)native_exact);
   mdk_vm_word vm_pap = mdk_vm_pap(original, 1, values);
   mdk_vm_word native_from_vm = __mdk_apply(vm_pap, 2, values + 1);
   native_tuple = mdk_vm_cell(native_from_vm, 4);
-  if (!native_tuple || native_tuple[1] != 3 || native_tuple[2] != 5 || native_tuple[3] != 7) goto fail;
+  if (!native_tuple || native_tuple[1] != 3 || native_tuple[2] != 5 || native_tuple[3] != 7) FAIL();
   mdk_vm_word native_pap = __mdk_apply(original, 1, values);
   mdk_vm_result native_pap_result = {0};
-  if (!mdk_vm_apply(native_pap, values + 1, 2, limits, &native_pap_result, &fault)) goto fail;
+  if (!mdk_vm_apply(native_pap, values + 1, 2, limits, &native_pap_result, &fault)) FAIL();
   native_tuple = mdk_vm_cell(native_pap_result.value, 4);
   int native_pap_ok = native_tuple && native_tuple[1] == 3 && native_tuple[2] == 5 && native_tuple[3] == 7;
   mdk_vm_result_destroy(&native_pap_result);
-  if (!native_pap_ok) goto fail;
+  if (!native_pap_ok) FAIL();
   mdk_vm_word native_over = __mdk_apply(factory, 3, values);
   native_tuple = mdk_vm_cell(native_over, 4);
-  if (!native_tuple || native_tuple[1] != 3 || native_tuple[2] != 5 || native_tuple[3] != 7) goto fail;
+  if (!native_tuple || native_tuple[1] != 3 || native_tuple[2] != 5 || native_tuple[3] != 7) FAIL();
   mdk_vm_word wide_args[33];
   for (int i = 0; i < 33; ++i) wide_args[i] = 2 * i + 1;
   mdk_vm_word wide_pap = __mdk_apply(wide, 17, wide_args);
   mdk_vm_word wide_result = __mdk_apply(wide_pap, 16, wide_args + 17);
   native_tuple = mdk_vm_cell(wide_result, 3);
   if (!native_tuple || native_tuple[0] != MDK_TUPLE_TAG || native_tuple[1] != 1 ||
-      native_tuple[2] != 65) goto fail;
-  if (!mdk_vm_apply(original, values, 1, limits, &r1, &fault)) goto fail;
+      native_tuple[2] != 65) FAIL();
+  if (!mdk_vm_apply(original, values, 1, limits, &r1, &fault)) FAIL();
   values[0] = 99;
   mdk_vm_word *pap = mdk_vm_cell(r1.value, MDK_PAP_ARGS_SLOT + 1);
   if (!pap || pap[0] != MDK_PAP_HEADER || pap[MDK_PAP_CLOSURE_SLOT] != original ||
-      pap[MDK_PAP_COUNT_SLOT] != 1 || pap[MDK_PAP_ARGS_SLOT] != 3) goto fail;
-  if (!mdk_vm_apply(r1.value, values + 1, 1, limits, &r2, &fault)) goto fail;
+      pap[MDK_PAP_COUNT_SLOT] != 1 || pap[MDK_PAP_ARGS_SLOT] != 3) FAIL();
+  if (!mdk_vm_apply(r1.value, values + 1, 1, limits, &r2, &fault)) FAIL();
   values[1] = 99;
   pap = mdk_vm_cell(r2.value, MDK_PAP_ARGS_SLOT + 2);
   if (!pap || pap[0] != MDK_PAP_HEADER || pap[MDK_PAP_CLOSURE_SLOT] != original ||
       pap[MDK_PAP_COUNT_SLOT] != 2 || pap[MDK_PAP_ARGS_SLOT] != 3 ||
-      pap[MDK_PAP_ARGS_SLOT + 1] != 5) goto fail;
+      pap[MDK_PAP_ARGS_SLOT + 1] != 5) FAIL();
   mdk_vm_program_destroy(program);
   program = NULL;
   GC_gcollect();
-  if (!mdk_vm_apply(r2.value, values + 2, 1, limits, &r3, &fault)) goto fail;
+  if (!mdk_vm_apply(r2.value, values + 2, 1, limits, &r3, &fault)) FAIL();
   mdk_vm_word *tuple = mdk_vm_cell(r3.value, 4);
-  if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 3 || tuple[2] != 5 || tuple[3] != 7) goto fail;
-  if (!mdk_vm_apply(factory, factory_args, 3, limits, &r4, &fault)) goto fail;
+  if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 3 || tuple[2] != 5 || tuple[3] != 7) FAIL();
+  if (!mdk_vm_apply(factory, factory_args, 3, limits, &r4, &fault)) FAIL();
   tuple = mdk_vm_cell(r4.value, 4);
-  if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 3 || tuple[2] != 5 || tuple[3] != 7) goto fail;
+  if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 3 || tuple[2] != 5 || tuple[3] != 7) FAIL();
   if (!apply_error(loop, values, 1, (mdk_vm_limits){256, 32, 100}, "VM instruction limit reached") ||
       !apply_error(scalar, values, 1, limits, "dynamic target is not a local VM callable") ||
       !apply_error(original, values, 3, (mdk_vm_limits){2, 32, 100}, "VM stack limit reached") ||
-      !apply_error(factory, values, 3, (mdk_vm_limits){256, 1, 100}, "VM stack limit reached")) goto fail;
+      !apply_error(factory, values, 3, (mdk_vm_limits){256, 1, 100}, "VM stack limit reached")) FAIL();
   mdk_vm_word bad = mdk_vm_pap(original, 1, values);
   pap = mdk_vm_cell(bad, MDK_PAP_ARGS_SLOT + 1);
-  if (!pap) goto fail;
+  if (!pap) FAIL();
   pap[MDK_PAP_COUNT_SLOT] = -1;
-  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) goto fail;
+  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) FAIL();
   pap[MDK_PAP_COUNT_SLOT] = 3;
-  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) goto fail;
+  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) FAIL();
   pap[MDK_PAP_COUNT_SLOT] = 1; pap[MDK_PAP_CLOSURE_SLOT] = 3;
-  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) goto fail;
+  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) FAIL();
   pap[0] = 123;
-  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) goto fail;
+  if (!apply_error(bad, values, 1, limits, "target is not a VM callable")) FAIL();
   mdk_vm_result_destroy(&r1); mdk_vm_result_destroy(&r2);
   mdk_vm_result_destroy(&r3); mdk_vm_result_destroy(&r4);
   mdk_vm_program_destroy(program);
-  if (!escaped_lifetime() || !input_constants()) goto fail;
+  if (!escaped_lifetime() || !input_constants()) FAIL();
   return 0;
 fail:
   mdk_vm_result_destroy(&r1); mdk_vm_result_destroy(&r2);

@@ -226,7 +226,7 @@ variableIds (FrozenConst _) = []
 
 test "freeze follows aliases, retains joins and products, and shares local variable identity across the batch" =
   let cell = Ref (AUnbound 80 0 (PPrefix None) True (Some (plainBinder "path")))
-  let alias = Ref (ALink 81 (PPrefix None) (AVar cell))
+  let alias = Ref (ALink 81 (PPrefix None) (AVar cell) None)
   let other =
     Ref (AUnbound 99 0 (PPrefix None) False (Some (plainBinder "other")))
   let row authority =
@@ -283,7 +283,7 @@ test "a frozen publication and its verdict survive cell mutation and unrelated q
     Ok [manifest] =>
       let before = describe manifest
       let changed =
-        cell := ALink 42 (PPrefix None) (AConst (PPrefix (Some "cfg/*")))
+        cell := ALink 42 (PPrefix None) (AConst (PPrefix (Some "cfg/*"))) None
       let unrelated =
         publishedText [input HostInvocation (net "unrelated/*") unit []]
       expectAll [

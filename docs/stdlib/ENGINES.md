@@ -94,8 +94,8 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `runCommand` | refused | refused | refused | real | refused | policy |
 | `runCommandBatch` | refused | refused | refused | real | refused | policy |
 | `exit` | refused | real | refused | real | real | real |
-| `stashRunStdout` | real | real | real | real | refused | real |
-| `enableRunStdoutFlush` | real | real | real | real | refused | real |
+| `stashRunStdout` | canned | canned | canned | real | refused | canned |
+| `enableRunStdoutFlush` | canned | canned | canned | real | refused | canned |
 | `vmLoadObject` | refused | refused | refused | real | refused | refused |
 | `vmPackageInterface` | refused | refused | refused | real | refused | refused |
 | `vmRunInt` | refused | refused | refused | real | refused | refused |

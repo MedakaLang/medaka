@@ -4,14 +4,15 @@ declEnvPolarityEntries : List (TabKey, List Polarity) -> List Decl -> List (TabK
 declEnvPolarityEntriesFix : List (TabKey, List Polarity) -> List Decl -> List (TabKey, List Polarity)
 declEnvPolarityFixGo : List (TabKey, List Polarity) -> List Decl -> Int -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
 declEnvRowPolarityEntries : Int -> DeclEnvModule -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
-declHasPolarityEntry : Map String (List TabKey) -> Decl -> Bool
+declHasPolarityEntry : Map String (List (TabKey, List Polarity)) -> Decl -> Bool
 declPolarityKeys : List Decl -> List TabKey
 fieldTyOf : Field -> Ty
 inferParamPolarities : List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List Polarity
 joinPolarities : List Polarity -> Polarity
 joinPolaritiesGo : Polarity -> List Polarity -> Polarity
 paramOccPolarities : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List Polarity
-paramOccPolaritiesArgs : List (TabKey, List Polarity) -> String -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List Polarity
+paramOccurrences : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List (Polarity, List EffAtomTy)
+paramOccurrencesArgs : List (TabKey, List Polarity) -> String -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List (Polarity, List EffAtomTy)
 payloadAstTypes : ConPayload -> List Ty
 polJoin : Polarity -> Polarity -> Polarity
 polMul : Polarity -> Polarity -> Polarity

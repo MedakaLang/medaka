@@ -186,7 +186,7 @@ pick landed on Apache-2.0 alone, still permissive with an explicit patent grant)
 
 One honest public page of "what doesn't work yet." Converts "this is broken" into
 "this is a known preview limitation." Source material already exists internally
-(`compiler/EMITTER-GAPS.md`, PLAN.md "Known parser gaps", the parked items) —
+(`compiler/EMITTER-GAPS.md`, the parked items) —
 this is a *curation + rewrite-for-humans* task, not new investigation.
 
 ### W8 — Release hygiene — 🟡 SHOULD (some floor)

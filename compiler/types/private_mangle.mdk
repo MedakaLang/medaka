@@ -1144,14 +1144,10 @@ externDeclEntries name ((DAttrib _ decl) :: rest) =
   externDeclEntries name [decl] ++ externDeclEntries name rest
 externDeclEntries name (_ :: rest) = externDeclEntries name rest
 
--- The program-wide name of an extern declared in module `mid`.  One with bind
--- clauses names whatever its clauses bind, which another module may bind
--- differently under the same Medaka name, so like a function it takes the
--- module-scoped name and both emitters key its foreign call by that.  One with
--- none binds the C symbol it is spelled as (`frontend.ast.externBindings`), the
--- one function every module spelling it shares; a `stdlib/runtime.mdk` catalog
--- name is always of this kind (T-FFI-BUILTIN-BIND refuses its clauses) and the
--- emitters dispatch it by that spelling, so it keeps it.
+-- The program-wide name of an extern declared in module `mid`.  It names whatever
+-- its bindings bind, which another module may bind differently under the same Medaka
+-- name, so like a function it takes a module-scoped name and the emitters key its
+-- foreign call by that.
 externSymbolName : String -> ExternDecl -> String
 externSymbolName mid ed = sourceExternSymbol mid ed.edName
 

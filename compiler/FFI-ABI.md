@@ -50,67 +50,21 @@ type error (`T-FFI-UNLABELLED`). Its predecessor STAMPED the atom in when it was
 missing, and did so for *every* row shape, not only the empty one: a declared
 `<Net "a.com/*">` silently typed as `<FFI, Net "a.com/*">`, so the row in the
 source and the row the effect system enforced were two different rows and no
-signature could be written honestly and believed. Two populations are exempt,
-both by the same test the crossable guard uses: a program the loader owns to
-`stdlibRoot` (`stdlib/runtime.mdk`'s catalog IS the effect vocabulary), and a
-local redeclaration of a catalog name (`ffiIsBuiltinExternName` — such a name is
-lowered as the builtin whatever its local row claims, so the row is not a
-foreign-call contract). **That second exemption is bounded by two rules of its
-own**: the redeclared signature must match the catalog row's *shape*
-(`T-FFI-BUILTIN-SHADOW`, below) and must not *narrow* its effect row
-(`T-FFI-CATALOG-NARROW`, below).
+signature could be written honestly and believed. A program the loader owns to
+`stdlibRoot` is exempt: `stdlib/runtime.mdk`'s catalog IS the effect vocabulary.
 
-⚠️ **The catalog-name exemption requires a SIGNATURE match, not just a name
-match** (`T-FFI-BUILTIN-SHADOW`, added by the `ffi-lower-and-link` review round,
-S0-3). The name-only exemption was measured on *compatible* redeclarations only
-(`bitAnd`, `getEnv`); an incompatible one got the same free pass and the same
-builtin codegen, so `extern log : String -> <FFI "mylog"> Unit` compiled to `call
-double @mdk_log(double <String cell pointer>)` at exit 0 and the author's own C
-`log` was never called. Such a declaration is now a located type error: the
-emitter routes a catalog name to the builtin regardless of typecheck's verdict
-(`ffiExternRows` subtracts every `stdlib/runtime.mdk` extern name outright; `emitApp` tests `isAnyExtern`
-before the FFI arm), so a shape-incompatible redeclaration is a claim no lowering
-can honour in either reading. Comparison is at **type-head granularity** —
-argument heads plus return head, effect rows and constraint prefixes walked
-through, type variables normalised — the same projection the emitter's FFI index
-stores. The compatible-redeclaration idiom the effect-domain fixtures rely on is
-untouched.
-
-**A catalog redeclaration is private, and keeps the bound its argument names**
-(`T-FFI-BUILTIN-SHADOW`, `ffiBuiltinExportMsg` and `externGrantMsg`). Every
-reader of a builtin finds it by spelling: the checker's grant pass
-(`grantCalleeOf`), the emitters (`isAnyExtern`), the reach that refuses a
-withheld builtin (`builtinRefusals`) and the tree evaluator's builtin table. An
-exported redeclaration imported under another name, `import m.{netResolve as
-removeFile}`, was therefore another builtin to the tree evaluator, no builtin
-to the reach, and a call with no grant to the checker. `export` on a
-redeclaration is refused, as `stdlib/runtime.mdk` exports none of its own. A
-redeclaration of one of the `fileGrantExterns` is also refused unless its
-scheme quantifies one authority for each bound the builtin takes: a use passes
-one grant for each, so `extern readFile : String -> <FileRead> …` was called
-with its bound missing and read its own closure as the result.
-
-🚨 **A catalog redeclaration may not NARROW the catalog's effect row**
-(`T-FFI-CATALOG-NARROW`, #2163, the `ffi-boundary-honesty` sprint). The
-shape rule above walks *through* effect rows on purpose, so `<>` and
-`<FileWrite path>` are one shape to it — which left epic #2070's own R2 escape
-hatch open for all 138 catalog names. `extern writeFile : String -> String -> <>
-Result Unit String` matched the catalog's heads, passed every rule above, typed
-its caller as `String -> Unit`, and the emitter (name-keyed, and never reached by
-a typecheck verdict) still lowered the call to the real `writeFile`: `medaka
-check` printed `innocent : String -> Unit` at exit 0 for a function that writes
-to disk.
-
-The rule is **subsumption, not equality, and not a ban**: the declared row must
-COVER the catalog's own row, and may be wider. A wider row over-declares what the
-caller must permit, which is the safe direction — so `extern putStrLn : String ->
-<IO> Unit` stays legal against the catalog's narrower `<Stdout>` (the bound's
-`IO` is widened to its security-label alias before the comparison, exactly as an
-`<IO>`-bounded body row is). The compatible- and wider-redeclaration idioms the
-fixture corpora rely on are untouched; only the *narrowing* case is refused, and
-the ~100 catalog rows that write no effect row at all (`bitAnd`, `arrayBlit`, the
-math family) are silent under it by construction, since the empty row is covered
-by everything.
+**A declaration spelled like a prelude extern is a foreign declaration like any
+other.** `extern log : Float -> <FFI "c"> Float` declares the program's own
+function, which beats the prelude's `log` in its module and in a module that
+imports it, as an own definition does (`docs/spec/SHADOW-SEMANTICS.md`); every
+other module keeps the prelude's. It meets every rule on this page, may carry a
+`bind` clause, and is called through the C ABI. So `extern writeFile : String ->
+String -> <> Result String Unit` is refused twice, for the missing `FFI` and for
+`Result`, and no declaration can restate a prelude extern at another type or a
+narrower row. The checker records which declaration each extern is
+(`ExternBindingKind`, `types/extern_source.mdk`), and every engine reads that
+record, not the name. Two names are the runtime's alone and no program may
+declare them: `__setRef__` and `__fallthrough__` (`T-FFI-RESERVED-NAME`).
 
 ⚠️ **A NULLARY `extern k : Int` is rejected** (`T-FFI-NULLARY`, same review round,
 S0-2). An effect row lives on an arrow's result, so a signature with no arrow has
@@ -128,20 +82,22 @@ unwraps either alias shape to a bare `TyCon` before the label rule ever matches.
 An effect row lives on an arrow's result, so a nullary foreign declaration is
 refused rather than labelled, and the arrow spelling is the whole answer.
 
-🚨 **The `mdk_` prefix is reserved** (`T-FFI-RESERVED-NAME`, same review round,
-S0-4). A foreign declaration's C symbol is its `bind c "sym"` clause, or its own
+🚨 **The runtime's symbols are reserved** (`T-FFI-RESERVED-NAME`, same review round,
+S0-4): the prefixes `mdk_` and `__mdk_`, and `main`. A foreign declaration's C symbol is its `bind c "sym"` clause, or its own
 name when it has none, and `mdk_*` is the runtime's own C symbol namespace
 (`runtime/medaka_rt.c`), so `extern mdk_nil : Unit -> <FFI "c"> Int` linked onto
 the runtime internal and printed its Nil constructor word at exit 0. Any user
-extern whose C symbol starts with `mdk_` is refused, at any signature and with no catalog-name exemption — a *mismatched*
+extern whose C symbol is one of these is refused, at any signature — a *mismatched*
 signature was already loud (clang rejects the conflicting `declare`); the silent
 half is the matching one.
 
 🚨 **One C symbol, one signature, program-wide.** Two declarations (in one module
 or two) that bind the same C symbol, by name or by `bind c`, with *different*
-type-head shapes is refused at Core IR lowering time (the
-`foreign declaration collision` panic in `ffiExternTypeNames`,
-`compiler/ir/core_ir_lower.mdk`), naming the symbol and both Medaka names. The
+type-head shapes are refused by the typechecker (`T-FFI-SYMBOL-SIGNATURE`,
+`ffiCheckExternSymbols` in `compiler/types/tc_foreign.mdk`), at the later binding,
+naming the symbol and both Medaka names. Core IR lowering refuses them again over
+the finished rows (the `foreign declaration collision` panic,
+`compiler/ir/core_ir_lower.mdk`). The
 collision rule keys on the symbol, because the FFI index is Medaka-name keyed but
 every `declare` and call is emitted under the symbol; before this the first
 declaration won and the other declaration's calls were marshalled through it — a

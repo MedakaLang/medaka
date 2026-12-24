@@ -1,5 +1,5 @@
 # META
-source_lines=129
+source_lines=138
 stages=DESUGAR,MARK
 # SOURCE
 -- Where a module's declarations use a top-level `main` (language-design I4),
@@ -21,28 +21,35 @@ public export data MainSpelling = MainSpelling {
   msOwner : Option String,
 }
 
+-- Which declaration uses a `main`: the module's own `main` binding, under its
+-- own name, or any other.
+public export data MainUser = MainItself | AnotherBinding
+
 -- The first use of a top-level `main` among [decls] under one of [spellings],
--- located at the innermost span around it, else at its declaration.  The
--- module's own `main` binding may mention its own name.
+-- located at the innermost span around it, else at its declaration.  A `main`
+-- binding's use of its own name is one: its body has no value to read either.
 export
 mainUseSite : List MainSpelling ->
   List Decl ->
-  Option (Option Loc, MainSpelling)
+  Option (Option Loc, MainSpelling, MainUser)
 mainUseSite [] _ = None
 mainUseSite _ [] = None
 mainUseSite spellings (d :: rest) =
-  match findMap (s => map (at => (at, s)) (mainUseIn s d)) spellings
+  match findMap (s => map (at => (at, s, userOf s d)) (mainUseIn s d)) spellings
     Some found => Some found
     None => mainUseSite spellings rest
 
+userOf : MainSpelling -> Decl -> MainUser
+userOf s d
+  | isNone s.msOwner && definesMain d = MainItself
+  | otherwise = AnotherBinding
+
 -- Where [d] uses the top-level `main` that [s] spells.
 mainUseIn : MainSpelling -> Decl -> Option (Option Loc)
-mainUseIn s d
-  | isNone s.msOwner && definesMain d = None
-  | otherwise =
-    map
-      (at => if isNone at then declSite d else at)
-      (firstTopUse s.msName (declBodies d))
+mainUseIn s d =
+  map
+    (at => if isNone at then declSite d else at)
+    (firstTopUse s.msName (declBodies d))
 
 declSite : Decl -> Option Loc
 declSite (DAttrib _ d) = declSite d
@@ -50,8 +57,10 @@ declSite (DFunDef _ _ _ _ site _) = Some site
 declSite _ = None
 
 export
-mainUsedMsg : MainSpelling -> String
-mainUsedMsg s = match s.msOwner
+mainUsedMsg : MainSpelling -> MainUser -> String
+mainUsedMsg _ MainItself =
+  "`main` is the program body, not a value: it is never initialised, so its own body cannot use it; to run the body again, move it into a function and call that function from `main`"
+mainUsedMsg s AnotherBinding = match s.msOwner
   None =>
     "`main` is the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own binding and use that from `main` and here"
   Some m =>
@@ -139,18 +148,22 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DData Public "MainSpelling" () ((variant "MainSpelling" (ConNamed (field "msName" (TyCon "String")) (field "msOwner" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DTypeSig true "mainUseSite" (TyFun (TyApp (TyCon "List") (TyCon "MainSpelling")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "MainSpelling"))))))
+(DData Public "MainUser" () ((variant "MainItself" (ConPos)) (variant "AnotherBinding" (ConPos))) ())
+(DTypeSig true "mainUseSite" (TyFun (TyApp (TyCon "List") (TyCon "MainSpelling")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "MainSpelling") (TyCon "MainUser"))))))
 (DFunDef false "mainUseSite" ((PList) PWild) (EVar "None"))
 (DFunDef false "mainUseSite" (PWild (PList)) (EVar "None"))
-(DFunDef false "mainUseSite" ((PVar "spellings") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "at")) (ETuple (EVar "at") (EVar "s")))) (EApp (EApp (EVar "mainUseIn") (EVar "s")) (EVar "d"))))) (EVar "spellings")) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "Some") (EVar "found"))) (arm (PCon "None") () (EApp (EApp (EVar "mainUseSite") (EVar "spellings")) (EVar "rest")))))
+(DFunDef false "mainUseSite" ((PVar "spellings") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "s")) (EApp (EApp (EVar "map") (ELam ((PVar "at")) (ETuple (EVar "at") (EVar "s") (EApp (EApp (EVar "userOf") (EVar "s")) (EVar "d"))))) (EApp (EApp (EVar "mainUseIn") (EVar "s")) (EVar "d"))))) (EVar "spellings")) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "Some") (EVar "found"))) (arm (PCon "None") () (EApp (EApp (EVar "mainUseSite") (EVar "spellings")) (EVar "rest")))))
+(DTypeSig false "userOf" (TyFun (TyCon "MainSpelling") (TyFun (TyCon "Decl") (TyCon "MainUser"))))
+(DFunDef false "userOf" ((PVar "s") (PVar "d")) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "s") "msOwner")) (EApp (EVar "definesMain") (EVar "d"))) (EVar "MainItself") (EIf (EVar "otherwise") (EVar "AnotherBinding") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mainUseIn" (TyFun (TyCon "MainSpelling") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "mainUseIn" ((PVar "s") (PVar "d")) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "s") "msOwner")) (EApp (EVar "definesMain") (EVar "d"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (ELam ((PVar "at")) (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EVar "declSite") (EVar "d")) (EVar "at")))) (EApp (EApp (EVar "firstTopUse") (EFieldAccess (EVar "s") "msName")) (EApp (EVar "declBodies") (EVar "d")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "mainUseIn" ((PVar "s") (PVar "d")) (EApp (EApp (EVar "map") (ELam ((PVar "at")) (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EVar "declSite") (EVar "d")) (EVar "at")))) (EApp (EApp (EVar "firstTopUse") (EFieldAccess (EVar "s") "msName")) (EApp (EVar "declBodies") (EVar "d")))))
 (DTypeSig false "declSite" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "declSite" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declSite") (EVar "d")))
 (DFunDef false "declSite" ((PCon "DFunDef" PWild PWild PWild PWild (PVar "site") PWild)) (EApp (EVar "Some") (EVar "site")))
 (DFunDef false "declSite" (PWild) (EVar "None"))
-(DTypeSig true "mainUsedMsg" (TyFun (TyCon "MainSpelling") (TyCon "String")))
-(DFunDef false "mainUsedMsg" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "msOwner") (arm (PCon "None") () (ELit (LString "`main` is the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own binding and use that from `main` and here"))) (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "msName"))) (ELit (LString "` is the `main` of module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own exported binding in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` and use that instead"))))))
+(DTypeSig true "mainUsedMsg" (TyFun (TyCon "MainSpelling") (TyFun (TyCon "MainUser") (TyCon "String"))))
+(DFunDef false "mainUsedMsg" (PWild (PCon "MainItself")) (ELit (LString "`main` is the program body, not a value: it is never initialised, so its own body cannot use it; to run the body again, move it into a function and call that function from `main`")))
+(DFunDef false "mainUsedMsg" ((PVar "s") (PCon "AnotherBinding")) (EMatch (EFieldAccess (EVar "s") "msOwner") (arm (PCon "None") () (ELit (LString "`main` is the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own binding and use that from `main` and here"))) (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "msName"))) (ELit (LString "` is the `main` of module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own exported binding in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` and use that instead"))))))
 (DTypeSig true "definesTopMain" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "definesTopMain" ((PVar "decls")) (EApp (EApp (EVar "anyList") (EVar "definesMain")) (EVar "decls")))
 (DTypeSig false "definesMain" (TyFun (TyCon "Decl") (TyCon "Bool")))
@@ -191,18 +204,22 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DData Public "MainSpelling" () ((variant "MainSpelling" (ConNamed (field "msName" (TyCon "String")) (field "msOwner" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DTypeSig true "mainUseSite" (TyFun (TyApp (TyCon "List") (TyCon "MainSpelling")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "MainSpelling"))))))
+(DData Public "MainUser" () ((variant "MainItself" (ConPos)) (variant "AnotherBinding" (ConPos))) ())
+(DTypeSig true "mainUseSite" (TyFun (TyApp (TyCon "List") (TyCon "MainSpelling")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "MainSpelling") (TyCon "MainUser"))))))
 (DFunDef false "mainUseSite" ((PList) PWild) (EVar "None"))
 (DFunDef false "mainUseSite" (PWild (PList)) (EVar "None"))
-(DFunDef false "mainUseSite" ((PVar "spellings") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "at")) (ETuple (EVar "at") (EVar "s")))) (EApp (EApp (EVar "mainUseIn") (EVar "s")) (EVar "d"))))) (EVar "spellings")) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "Some") (EVar "found"))) (arm (PCon "None") () (EApp (EApp (EVar "mainUseSite") (EVar "spellings")) (EVar "rest")))))
+(DFunDef false "mainUseSite" ((PVar "spellings") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "s")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "at")) (ETuple (EVar "at") (EVar "s") (EApp (EApp (EVar "userOf") (EVar "s")) (EVar "d"))))) (EApp (EApp (EVar "mainUseIn") (EVar "s")) (EVar "d"))))) (EVar "spellings")) (arm (PCon "Some" (PVar "found")) () (EApp (EVar "Some") (EVar "found"))) (arm (PCon "None") () (EApp (EApp (EVar "mainUseSite") (EVar "spellings")) (EVar "rest")))))
+(DTypeSig false "userOf" (TyFun (TyCon "MainSpelling") (TyFun (TyCon "Decl") (TyCon "MainUser"))))
+(DFunDef false "userOf" ((PVar "s") (PVar "d")) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "s") "msOwner")) (EApp (EVar "definesMain") (EVar "d"))) (EVar "MainItself") (EIf (EVar "otherwise") (EVar "AnotherBinding") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mainUseIn" (TyFun (TyCon "MainSpelling") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "mainUseIn" ((PVar "s") (PVar "d")) (EIf (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "s") "msOwner")) (EApp (EVar "definesMain") (EVar "d"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (ELam ((PVar "at")) (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EVar "declSite") (EVar "d")) (EVar "at")))) (EApp (EApp (EVar "firstTopUse") (EFieldAccess (EVar "s") "msName")) (EApp (EVar "declBodies") (EVar "d")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "mainUseIn" ((PVar "s") (PVar "d")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "at")) (EIf (EApp (EVar "isNone") (EVar "at")) (EApp (EVar "declSite") (EVar "d")) (EVar "at")))) (EApp (EApp (EVar "firstTopUse") (EFieldAccess (EVar "s") "msName")) (EApp (EVar "declBodies") (EVar "d")))))
 (DTypeSig false "declSite" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "declSite" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declSite") (EVar "d")))
 (DFunDef false "declSite" ((PCon "DFunDef" PWild PWild PWild PWild (PVar "site") PWild)) (EApp (EVar "Some") (EVar "site")))
 (DFunDef false "declSite" (PWild) (EVar "None"))
-(DTypeSig true "mainUsedMsg" (TyFun (TyCon "MainSpelling") (TyCon "String")))
-(DFunDef false "mainUsedMsg" ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "msOwner") (arm (PCon "None") () (ELit (LString "`main` is the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own binding and use that from `main` and here"))) (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "msName"))) (ELit (LString "` is the `main` of module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own exported binding in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` and use that instead"))))))
+(DTypeSig true "mainUsedMsg" (TyFun (TyCon "MainSpelling") (TyFun (TyCon "MainUser") (TyCon "String"))))
+(DFunDef false "mainUsedMsg" (PWild (PCon "MainItself")) (ELit (LString "`main` is the program body, not a value: it is never initialised, so its own body cannot use it; to run the body again, move it into a function and call that function from `main`")))
+(DFunDef false "mainUsedMsg" ((PVar "s") (PCon "AnotherBinding")) (EMatch (EFieldAccess (EVar "s") "msOwner") (arm (PCon "None") () (ELit (LString "`main` is the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own binding and use that from `main` and here"))) (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "msName"))) (ELit (LString "` is the `main` of module `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`, the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own exported binding in `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` and use that instead"))))))
 (DTypeSig true "definesTopMain" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "definesTopMain" ((PVar "decls")) (EApp (EApp (EVar "anyList") (EVar "definesMain")) (EVar "decls")))
 (DTypeSig false "definesMain" (TyFun (TyCon "Decl") (TyCon "Bool")))

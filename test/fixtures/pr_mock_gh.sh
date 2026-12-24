@@ -53,7 +53,16 @@ if [ "$1" = api ] && printf '%s' "$*" | grep -q 'rulesets'; then
 fi
 
 # --- land: this PR's latest merge_group run (ID STATUS CONCLUSION) ---
+# $MOCK_QUEUE_RUNS is a file of them, one a line, popped like $MOCK_SNAPS.
 if [ "$1" = api ] && printf '%s' "$*" | grep -q 'event=merge_group'; then
+  if [ -n "${MOCK_QUEUE_RUNS:-}" ]; then
+    head -1 "$MOCK_QUEUE_RUNS"
+    if [ "$(wc -l <"$MOCK_QUEUE_RUNS")" -gt 1 ]; then
+      tail -n +2 "$MOCK_QUEUE_RUNS" >"$MOCK_QUEUE_RUNS.rest"
+      mv "$MOCK_QUEUE_RUNS.rest" "$MOCK_QUEUE_RUNS"
+    fi
+    exit 0
+  fi
   [ -n "${MOCK_QUEUE_RUN:-}" ] && printf '%s\n' "$MOCK_QUEUE_RUN"
   exit 0
 fi
@@ -83,6 +92,23 @@ fi
 # --- receipt: workflow metadata and jobs TSV (already post-jq) ---
 if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/runs/.*/jobs'; then
   [ -n "${MOCK_JOBS:-}" ] && printf '%s\n' "$MOCK_JOBS"
+  exit 0
+fi
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/runs/[0-9]* --jq .status$'; then
+  printf '%s\n' "${MOCK_RUN_STATUS:-completed}"
+  exit 0
+fi
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/jobs/.*/logs'; then
+  [ -n "${MOCK_JOB_LOG:-}" ] || exit 1
+  # As the real one: a log with terminal escapes is refused unless they are allowed.
+  case "$MOCK_JOB_LOG" in
+    *"$(printf '\033')"*) case "$*" in *--allow-escape-sequences*) ;; *) exit 1 ;; esac ;;
+  esac
+  printf '%s\n' "$MOCK_JOB_LOG"
+  exit 0
+fi
+if [ "$1" = issue ] && [ "$2" = list ]; then
+  [ -n "${MOCK_KNOWN_RED:-}" ] && printf '%s\n' "$MOCK_KNOWN_RED"
   exit 0
 fi
 if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/runs/'; then

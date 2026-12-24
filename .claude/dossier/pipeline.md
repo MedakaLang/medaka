@@ -1,4 +1,4 @@
-## [P-DOCTEST-RESIDUAL] `compiler/tools/doctest.mdk` module-identity residual (#1223)
+## The doctest runner's flatten
 
 ⚠️ **NOT two drivers.** This row said "prelude-only → single-file" until 2026-07-30, which
 reads as a second elaboration path and is false: the prelude-only arm routes a no-import
@@ -13,26 +13,11 @@ first compute `livePrelude = dropShadowedExp userNames coreDecls` and needs a
 Both are workarounds for the flatten; under DICT §7.1 U1 (prelude is a node) a genuine
 2-node graph needs neither, since SHADOW S1's per-module scoping already answers them.
 
-⚠️ **A third residual existed here, not of the flatten, and it is PARTIALLY fixed**
-(ARCH E-5, #1521, owns but does not close #1223): the prelude-only doctest path once
-stamped its one node under a synthetic id, `"__user__"`, while the loader stamped the same
-file under its loader-derived id, so one declaration carried two identities in a single
-`medaka test <dir>` process (#1223, S2). Every prelude-only arm (`exampleEnv`'s `DtSingle`
-clause for doctests, `prepareSingle` for the prop and `test "…"` phases) now names its node
-`canonicalPathId` (`driver/loader.mdk`) through the shared `singleRootId`: the loader's own
-mint, the key a sibling's import of the file gets, which depends on the file's realpath and
-the roots and dependencies of its project and not on the importing module or the import's
-spelling, except a file whose realpath leaves every root (a symlinked directory), named on
-both sides by its path below the root it is spelled under. Plain `moduleIdOfPath` (first
-root) is not that key; it diverges when a target sits below its own `medaka.toml`.
-
-Orthogonal to the flatten: the prelude-only arm was already on the Module path; only the
-node's NAME was wrong. **This closes only the NO-IMPORT case.** A separate residual is still
-open for IMPORT-BEARING files (`prepareMulti`'s `loadProgramFilesLocatedE`, untouched by this
-fix): the entry of a graph load keeps the id its first search root gives it (`mintEntry`),
-while the same file reached as another target's dependency gets the mint's id, measured from
-the outermost root holding it. The dedicated
-origin-agreement control has since been retired; #1223 stays OPEN.
+The node's name is no residual: every prelude-only arm names it `canonicalPathId`
+(`driver/loader.mdk`) through the shared `singleRootId`, and the entry of a graph load gets
+the same key (`mintEntry`), so one file has one id as a test target, as an entry and as an
+import (#1223, closed). Plain `moduleIdOfPath` (first root) is not that key; it diverges
+when a target sits below its own `medaka.toml`.
 
 Derive rather than trust this row: `grep -n singleRootId compiler/tools/test_*.mdk`
 
@@ -166,7 +151,7 @@ Support files:
 | `compiler/tools/lsp.mdk` | LSP/stdio: diagnostics/fmt/symbols/hover/definition/highlight/completion/inlay |
 | `compiler/tools/mcp.mdk` | `medaka mcp` — MCP stdio, 9 tools (check/type_at/explain_dispatch/symbols/definition/references/fmt/lint/test). **Prefer over grep/Bash.** `docs/ops/MCP.md` |
 | `compiler/tools/lint.mdk` | `medaka lint` — AST linter, RAW pre-desugar AST; `Rule`/`ProjectRule`; `--fix`/`--deny`/`--disable`/`--only` |
-| `compiler/tools/doctest.mdk` | Doctest extraction. **[P-DOCTEST-RESIDUAL]** #1223 OPEN: no-import FIXED (`singleRootId` → `canonicalPathId`, last-root), import-bearing NOT — `prepareMulti` loads through `loadProgramFilesLocatedE`, which stamps the entry first-root. Unpinned; listed in `test/MUST-FAIL-NOT-PINNABLE.txt`. Derive: `grep -n 'FIRST containing root' compiler/driver/loader.mdk` |
+| `compiler/tools/doctest.mdk` | Doctest extraction. One file has one id as target, entry and import (`singleRootId`, `mintEntry`; pinned in `compiler/driver/loader_test.mdk`). |
 | `compiler/tools/check.mdk` / `check_policy.mdk` | `medaka check` entry + policy checker |
 | `compiler/tools/test_cmd.mdk` / `prop_runner.mdk` | `medaka test` — doctests + property tests |
 | `compiler/tools/doc.mdk` / `new_cmd.mdk` / `repl.mdk` | `medaka doc` / `new` / `repl` |

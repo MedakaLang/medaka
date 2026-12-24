@@ -69,7 +69,7 @@ force a must_fail pin on a shape it can't express):
 - **check-side** (check wrongly accepts / rejects, wrong diagnostic) → `test/must_fail_fixtures/<N>-slug/`
   (`cmd: check`, asserting the current wrong exit).
 - **run≠build / build-crash** → the build/build-run verb of the must_fail suite, OR the
-  `diff_compiler_engines` corpus (asserts eval==native==wasm on THIS box — #509-safe, no
+  `diff_compiler_engines_part*` corpus (asserts eval==native==wasm on THIS box — #509-safe, no
   absolute-value pin), OR a `diff_compiler_build` regression program.
 - **shadow / obligation** → `test/shadow_fixtures/` or `test/run_check_agreement_fixtures/`.
 

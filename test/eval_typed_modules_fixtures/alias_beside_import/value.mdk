@@ -1,0 +1,7 @@
+export
+pick : Int -> String
+pick _ = "value"
+
+export
+other : Int -> String
+other _ = "other"

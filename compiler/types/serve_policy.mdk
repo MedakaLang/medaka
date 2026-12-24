@@ -47,11 +47,12 @@ import frontend.ast.{Decl, SiblingPair}
 import frontend.decl_heads.{hasHeadBody}
 
 -- What the policy needs from the typechecker: the drain of the queues a module's
--- check left (its findings attached to the rows so far), and the unbound variables
--- of a type.
+-- check left (its findings attached to the rows so far), the unbound variables
+-- of a type, and whether a module's C symbols are its own to claim.
 public export data ServeOps = ServeOps {
   soDrain : ModuleCtx -> List ModDiags -> List ModDiags,
   soUnboundIds : Mono -> List Int,
+  soClaimSymbols : GraphCtx -> String -> List Decl -> Bool,
 }
 
 -- The stdlib modules a drive may take as checked libraries and what their files
@@ -283,7 +284,11 @@ serveChecked : ServeState ->
   ServeStep DiagsPayload
 serveChecked st mid prog prev next =
   let unrecorded done = (done, diagsServe (unrecordedState next mid))
-  match stepSource st prev mid
+  -- The refusal of a C symbol another module owns names that module, which the key
+  -- does not hold: it is neither served nor recorded.
+  let alone =
+    st.ssOps.soClaimSymbols prev.mcGraph mid prog || anyList hasHeadBody prog
+  match if alone then stepSource st prev mid else None
     Some source =>
       let (key, hit) = lookupStep st prev mid source (dedup (useModuleIds prog))
       match hit

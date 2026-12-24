@@ -5,7 +5,7 @@ import types.capability_manifest.{EntryKey(..)}
 --   medaka run compiler/entries/eval_autoprint_main.mdk <runtime.mdk> <core.mdk> <entry.mdk> [root ...]
 --
 -- This is the interpreter path (loadProgram → elaborateModules →
--- evalModulesOutput) PLUS the composite-main auto-print wrap
+-- evalModulesOutputFacts) PLUS the composite-main auto-print wrap
 -- (driver/main_autoprint.mdk) that every verb applies to a bare VALUE `main`
 -- (`main = 1 + 2`) — the shape essentially every fixture in test/llvm_fixtures/
 -- and test/wasm/fixtures/ uses.  `medaka run` applies the same wrap

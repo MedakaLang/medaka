@@ -23,7 +23,8 @@ import driver.loader.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
-  envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL, startsWith
+  envOr, initList, joinNl, joinWith, setRefName, splitNl, listLen, reverseL,
+  startsWith
 }
 import tools.doctest.{printedUnder}
 import string.{stripPrefix}
@@ -1085,8 +1086,7 @@ importLine nonce spellings modules owner = match (
   _ => ""
 
 moduleAlias : String -> List PlanModule -> String -> Option String
-moduleAlias nonce modules owner =
-  moduleAliasGo nonce (dropLastPlanModule modules) owner 0
+moduleAlias nonce modules owner = moduleAliasGo nonce (initList modules) owner 0
 
 moduleAliasGo : String -> List PlanModule -> String -> Int -> Option String
 moduleAliasGo nonce xs0 owner i0 = go xs0 i0
@@ -1097,11 +1097,6 @@ moduleAliasGo nonce xs0 owner i0 = go xs0 i0
         Some "NpModule_\{probeNameNonce nonce}_\{intToString i}"
       else
         go rest (i + 1)
-
-dropLastPlanModule : List PlanModule -> List PlanModule
-dropLastPlanModule [] = []
-dropLastPlanModule [_] = []
-dropLastPlanModule (x :: xs) = x :: dropLastPlanModule xs
 
 planSourceTy : String -> List PlanModule -> GenPlan -> String
 planSourceTy nonce modules x0 = go x0

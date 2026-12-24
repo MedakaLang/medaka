@@ -9,6 +9,7 @@
 
 import driver.version.{medakaVersion}
 import test.{
+  expectAll,
   Expectation(..),
   expectEach,
   expectEqual,
@@ -19,9 +20,10 @@ import test.{
 }
 import test_process.{boundedVerb, makeSymlink, medakaBin, withScratchDir}
 import fs.{makeDirAll}
-import list.{get, last, lookup, uniqueBy, sort, take}
+import list.{get, last, lookup, uniqueBy, sort, sortOn, take}
 import string.{split, stripPrefix}
 import driver.loader.{
+  canonicalPathId,
   DerivedProject(..),
   EntryTrust(..),
   GraphJudged(..),
@@ -237,6 +239,48 @@ test "two spellings of one module give one id and one context root" =
   expectEqual
     [("src.util", porder), ("src.util", porder)]
     (idsAndRoots ["util", "src.util"])
+
+-- `src` holds the entry and the project root holds `src`: `a.mdk` is loaded as the
+-- entry, and as what `b.mdk` imports.
+residual : String
+residual = "test/origin_entry_residual_fixture"
+
+-- The key a load of [entry] gives each of its files, by path.
+keysByPath : String -> <IO> Result String (List (String, String))
+keysByPath entry =
+  mapErr
+    loadErrorMessage
+    (map
+      (mods => sortOn fst (map ((key, path, _) => (path, key)) mods))
+      (loadProgramFilesE
+        (_ => None)
+        entry
+        ["\{residual}/src", residual, "stdlib"]))
+
+test "a file has one id as the entry of a load and as another file's import" = expectAll
+  [
+    expectEqual
+      (Ok [
+        ("\{residual}/src/a.mdk", "src.a"),
+        ("\{residual}/src/helper.mdk", "src.helper"),
+      ])
+      (keysByPath "\{residual}/src/a.mdk"),
+    expectEqual
+      (Ok [
+        ("\{residual}/src/a.mdk", "src.a"),
+        ("\{residual}/src/b.mdk", "src.b"),
+        ("\{residual}/src/helper.mdk", "src.helper"),
+      ])
+      (keysByPath "\{residual}/src/b.mdk"),
+  ]
+
+test "the id of a file outside any load is the one a load gives it as the entry" =
+  expectEqual
+    "src.a"
+    (canonicalPathId
+      []
+      ["\{residual}/src", residual, "stdlib"]
+      "\{residual}/src/a.mdk")
 
 -- `medaka build` appends the compiler's directory, absolute, to a target's
 -- roots, so a target inside the compiler, named relatively, reaches one

@@ -1,5 +1,5 @@
 # META
-source_lines=1000
+source_lines=998
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_trees.mdk — the prelude, graph and elaborated trees one
@@ -191,12 +191,10 @@ singleRootScope coreDecls target =
 -- dependency carries one key, whether or not the two files share a directory: the
 -- outermost root depends only on the set of roots each file's own
 -- `entrySearchRoots` walk reaches, and both walk up to the same `medaka.toml`.
--- The entry of a graph load keeps its first-root key (`mintEntry`), which differs
--- from this one for a target below its own `medaka.toml`.
+-- The entry of a graph load has the same key (`mintEntry`).
 --
 -- A caller derives the id through this function: an id recomputed inline can
--- drift from it silently.  The doctest module identity this id feeds is still
--- open for import-bearing doctests (MedakaLang/medaka#1223).
+-- drift from it silently.
 export
 singleRootId : List String -> String -> <IO> String
 singleRootId roots target =

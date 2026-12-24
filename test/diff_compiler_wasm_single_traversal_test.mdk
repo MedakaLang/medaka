@@ -381,13 +381,16 @@ valueRow dir route (ValueCase name src want) =
         runWat path (watPayload route out) want "",
       ]
 
+-- A refusal is `E-PANIC` when an emitter meets a node it does not lower, and
+-- `REFUSED` when the typed entry's check of the program fails.
 refusalRow : String ->
   String ->
   String ->
   String ->
   String ->
+  String ->
   <IO, Exec, FileWrite> Expectation
-refusalRow dir route name src needle =
+refusalRow dir route name src kind needle =
   let path = "\{dir}/\{route}-\{name}.mdk"
   match writeFile path src
     Err e => fail e
@@ -395,7 +398,7 @@ refusalRow dir route name src needle =
       expectSpawnFailsAll "env" (strictArgs
         "\{dir}/\{entryName route}"
         (entryArgs route path)) [
-        "E-PANIC", needle
+        kind, needle
       ],
       match emit dir route path
         Err e => fail e
@@ -520,6 +523,7 @@ baseline dir =
             route
             "unit"
             "main = ()"
+            "E-PANIC"
             "scalar-mode: Unit main has no scalar value to print",
         ),
         (
@@ -535,6 +539,7 @@ probe n = v
     v = n + 1
 main = probe 8
 """
+            "E-PANIC"
             "scalar-mode: unsupported Core IR node CLetGroup",
         ),
         (route ++ "/raw-ABI", abiRow dir route False),
@@ -693,14 +698,16 @@ main =
         "typed"
         "unannotated-dictionary"
         dictionaryBaseline
-        "dictionary slot with no route",
+        "REFUSED"
+        "this call to `f` is missing the dictionary for its `Num` constraint",
       trapRow dir "raw" "unannotated-Float" floatBaseline "illegal cast",
       refusalRow
         dir
         "typed"
         "unannotated-Float"
         floatBaseline
-        "dictionary slot with no route",
+        "REFUSED"
+        "this call to `f` is missing the dictionary for its `Num` constraint",
       valueRow dir "modules" (ValueCase "product" "main = 6 * 7" "42"),
       valueRow dir "playground" (ValueCase "product" "main = 6 * 7" "42"),
       expectEach
@@ -884,6 +891,25 @@ interpretedEmitterWitness dir =
 
 test "interpreted typed emitters emit the default method fixture as the compiled one does" =
   withScratchDir interpretedEmitterWitness
+
+-- Without a prelude the program's `println` is unbound and its `==` has no `Eq`
+-- class to dispatch through, so an entry refuses it before it elaborates.
+noPreludeRefusal : String -> <IO, Exec> Expectation
+noPreludeRefusal backend =
+  let runtime = underRoot "stdlib/runtime.mdk"
+  let program = underRoot "test/engine_fixtures/binop_parametric_eq.mdk"
+  match interpretedEmit runtime program backend
+    Ok _ => fail "\{backend}: emitted a program with a type error"
+    Err e => expectAll [
+      expectTextContainsAll
+        ["exited 1", "REFUSED: the program does not typecheck"]
+        e,
+      expectFalse (contains "builtinMethodRef" e),
+    ]
+
+test "typed emitters refuse a program that needs the prelude they were not given" =
+  expectEach
+    (map (backend => (backend, noPreludeRefusal backend)) ["llvm", "wasm"])
 
 option4687 : String
 option4687 =

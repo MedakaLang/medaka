@@ -5,7 +5,7 @@ check_hello.exhaust.oracle	3
 check_hello.lex.pairs	1
 check_hello.load.located	1
 check_hello.parse.prescan	1
-check_hello.read.source	2
+check_hello.read.source	1
 check_hello.resolve	1
 check_hello.typecheck.drive	1
 check_hello.typecheck.module	1
@@ -16,7 +16,7 @@ check_three_mod.exhaust.oracle	7
 check_three_mod.lex.pairs	3
 check_three_mod.load.located	1
 check_three_mod.parse.prescan	3
-check_three_mod.read.source	7
+check_three_mod.read.source	6
 check_three_mod.resolve	6
 check_three_mod.typecheck.drive	1
 check_three_mod.typecheck.module	3
@@ -27,7 +27,7 @@ check_json_three_mod.exhaust.oracle	7
 check_json_three_mod.lex.pairs	3
 check_json_three_mod.load.located	1
 check_json_three_mod.parse.prescan	3
-check_json_three_mod.read.source	7
+check_json_three_mod.read.source	6
 check_json_three_mod.resolve	6
 check_json_three_mod.typecheck.drive	1
 check_json_three_mod.typecheck.module	3
@@ -49,7 +49,7 @@ check_startup4.exhaust.oracle	3
 check_startup4.lex.pairs	1
 check_startup4.load.located	1
 check_startup4.parse.prescan	1
-check_startup4.read.source	18
+check_startup4.read.source	17
 check_startup4.resolve	17
 check_startup4.typecheck.drive	1
 check_startup4.typecheck.module	1
@@ -115,10 +115,10 @@ test_probe.typecheck.drive	2
 test_probe.typecheck.module	4
 lint_probe.exit	0
 lint_probe.exhaust.oracle	1
-lint_probe.lex.pairs	219
+lint_probe.lex.pairs	38
 lint_probe.lint.comments	1
-lint_probe.parse.positions	183
-lint_probe.parse.prescan	219
+lint_probe.parse.positions	2
+lint_probe.parse.prescan	38
 lint_probe.read.source	1
 check_bad.exit	1
 check_bad.desugar	1
@@ -127,7 +127,7 @@ check_bad.exhaust.oracle	3
 check_bad.lex.pairs	1
 check_bad.load.located	1
 check_bad.parse.prescan	1
-check_bad.read.source	2
+check_bad.read.source	1
 check_bad.resolve	1
 check_bad.typecheck.drive	1
 check_bad.typecheck.module	1
@@ -161,7 +161,7 @@ check_vm.exhaust.oracle	3
 check_vm.lex.pairs	1
 check_vm.load.located	1
 check_vm.parse.prescan	1
-check_vm.read.source	2
+check_vm.read.source	1
 check_vm.resolve	1
 check_vm.typecheck.drive	1
 check_vm.typecheck.module	1
@@ -195,7 +195,7 @@ check_vmm.exhaust.oracle	5
 check_vmm.lex.pairs	2
 check_vmm.load.located	1
 check_vmm.parse.prescan	2
-check_vmm.read.source	3
+check_vmm.read.source	2
 check_vmm.resolve	2
 check_vmm.typecheck.drive	1
 check_vmm.typecheck.module	2
@@ -274,7 +274,7 @@ check_target_three.exhaust.oracle	13
 check_target_three.lex.pairs	3
 check_target_three.load.located	1
 check_target_three.parse.prescan	3
-check_target_three.read.source	7
+check_target_three.read.source	6
 check_target_three.resolve	6
 check_target_three.typecheck.drive	1
 check_target_three.typecheck.module	7

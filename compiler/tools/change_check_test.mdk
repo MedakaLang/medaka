@@ -7,13 +7,16 @@ import fs.{withTempDir}
 import list.{last, sort, unique}
 import string.{split}
 import support.path.{canonicalOrSelf}
-import test.{Expectation, expectAll, expectEach, expectEqual, fail}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue, fail
+}
 import tools.agent_symbols.{
   newSession, openSnapshot, pathInSnapshot, sourceText
 }
 import tools.change_check.{
   ChangeCheck(..), Entry(..), Joint(..), ScopeCheck(..), Toolchain(..),
-  checkChange, checkScope, entriesIn, graphOf, jointOf, spellingOf
+  checkAfterFirst, checkChange, checkScope, entriesIn, graphOf, jointOf,
+  spellingOf
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..)}
 import tools.mcp_edits_test.{writeIn}
@@ -261,6 +264,58 @@ test "another type breaks every file that uses the name, not the ones that do no
       expectEqual ["base_test.mdk", "mid.mdk"] (filesOf check.ccDelta.dlNew),
     ),
     ("every dependent is reached", expectEqual [] check.ccUnchecked),
+  ]))
+
+-- `checkAfterFirst` of [file] holding [text], as `changed` asks `checkChange`.
+changedAfterFirst : String -> String -> String -> <IO> Option ChangeCheck
+changedAfterFirst dir file text =
+  let tc = toolchain ()
+  let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/\{file}"
+  do
+    path <- pathInSnapshot snap "\{dir}/\{file}"
+    source <- sourceText snap path
+    edit <- toOption (editFile path source [(0, stringLength source, text)])
+    Some (checkAfterFirst tc snap 100000 (_ loc => [loc]) [edit])
+
+-- `base.mdk` with a function more: it checks as it did, warning included.
+oneMore : String
+oneMore =
+  "export twice : Int -> Int\ntwice n = n * 2\n\nexport label : String\nlabel = \"\"\n\npick : Option Int -> Int\npick (Some n) = n\n\nexport thrice : Int -> Int\nthrice n = n * 3\n"
+
+test "a change that leaves no error is not compared with the project before it" = inFiles
+  dependents
+  (dir =>
+    let compared =
+      map
+        (c => sort (map nameOf c.ccEntries))
+        (toList (changed dir "base.mdk" oneMore 100000))
+    onCheck (changedAfterFirst dir "base.mdk" oneMore) (check => [
+      ("not compared", expectFalse check.ccCompared),
+      (
+        "nothing is called new or gone",
+        expectEqual
+          ([], [])
+          (filesOf check.ccDelta.dlNew, filesOf check.ccDelta.dlGone),
+      ),
+      (
+        "the warning that is there after it",
+        expectEqual ["base.mdk"] (filesOf (map snd check.ccDelta.dlKept)),
+      ),
+      ("every dependent is reached", expectEqual [] check.ccUnchecked),
+      (
+        "through the same loads",
+        expectEqual compared [sort (map nameOf check.ccEntries)],
+      ),
+    ]))
+
+test "a change that leaves an error is compared, to tell the new ones" = inFiles
+  dependents
+  (dir => onCheck (changedAfterFirst dir "base.mdk" onStrings) (check => [
+    ("compared", expectTrue check.ccCompared),
+    (
+      "new",
+      expectEqual ["base_test.mdk", "mid.mdk"] (filesOf check.ccDelta.dlNew),
+    ),
   ]))
 
 test "a bound leaves dependents out and names each" = inFiles

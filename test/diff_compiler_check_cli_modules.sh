@@ -470,7 +470,7 @@ esac
 
 # 12b. THE SAME RESOLVE ERROR THROUGH `run` AND `build` (#186 / #1360 — the build/run
 #      half of #41).  #41's per-module `pathMap` was wired into `checkRoute` ONLY;
-#      `typecheckGateRoute` (build) and the run route kept the single-`target`
+#      the build and run routes kept the single-`target`
 #      fallback renderer, so an IMPORTED module's resolve error printed under the
 #      ENTRY file's name.  Measured before the fix, on this very fixture:
 #        check : reshelper.mdk:2:11:  (correct)
@@ -514,7 +514,7 @@ esac
 #      with its own unbound `missingName` — is still on disk here.  Importing THAT
 #      would make this leg a second dep-attribution test: the loader is
 #      dependency-first (`visitModF` appends a module AFTER recursing into its
-#      imports) and `resolveModulesErrorsByPathGo` concatenates in that order, so
+#      imports) and the resolve errors are concatenated in that order, so
 #      the FIRST diagnostic line would be reshelper's, not the entry's, and the
 #      entry-module case would silently go untested.  `helper.mdk` (written at the
 #      top of this gate) is clean, so `nosuchName` is the only resolve error and
@@ -2200,7 +2200,7 @@ unwrapEvil (MyJust n) = n + 1000
 EOF
 # `Ordering` + `Foldable` together make `programIsCore` (a purely SYNTACTIC
 # self-test, compiler/frontend/resolve.mdk) answer True for x1280_evil, which
-# collapses its `typeSeed` and is what lets it declare a second `Option` at all.
+# leaves it no prelude type names and is what lets it declare a second `Option` at all.
 # That predicate is #1279's OTHER fix territory and is deliberately NOT touched
 # here — this leg asserts the supply half closes the hole on its own.
 cat > "$TMP/x1280_bridge.mdk" <<'EOF'
@@ -2449,8 +2449,8 @@ case "$a34_json" in
   *) fail=$((fail+1)); printf 'FAIL 1112-A34/orphan-code (no T-ORPHAN-IMPL in: [%s])\n' "$a34_json" ;;
 esac
 # 9. #1512 (ARCH A-3.2b residual, slice 1/3): THE CROSS-MODULE TYPE-ALIAS TABLE IS
-#    STAGE K.  `CrossRun.universeAliasTable` — the per-module-grown accumulator
-#    `loadDataUniverse`/`storeDataUniverse` marshalled — is retired; the per-run
+#    STAGE K.  the alias table that grew module by module
+#    is retired; the per-run
 #    `aliasTableRef` is now seeded by `aliasUniverseAt cur declEnvsRef.deData.deAliases`,
 #    i.e. the public aliases of every module at a STRICTLY LOWER ordinal.
 #
@@ -2628,8 +2628,7 @@ fi
 # The OTHER narrowing direction, and the one that decides how broad the new guard is:
 # a matching impl in the same module (`iface`) but with NO `requires` needs no
 # dictionary at all (R5 measured `define i64 @mdk_nest__nest(i64 %arg0)`, arity 1), so
-# it must still compile and RUN.  `unroutedGroundReqs` is deliberately narrower than
-# Door 4's own guard for exactly this program.
+# it must still compile and RUN.
 mkdir -p "$TMP/d4c"
 cp "$TMP/d4b/nest.mdk"  "$TMP/d4c/nest.mdk"
 cp "$TMP/d4b/main.mdk"  "$TMP/d4c/main.mdk"
@@ -3000,13 +2999,13 @@ fi
 # The patterns below therefore allow an arbitrary alphanumeric/underscore prefix and
 # suffix around the escaped `(Wrap Int)` payload, and NOTHING ELSE. Both load-bearing
 # halves are intact: the `(i64 %x)$` anchor still pins ARITY 1 (a one-argument call at
-# end of line), and the escaped `_28_Wrap_20_Int_29_` substring still pins the SPECIFIC
-# impl over the general escaped `_28_Wrap_20_a_29_` one — that substring is absent from
+# end of line), and the escaped "_28_Wrap_20_Int_29_" substring still pins the SPECIFIC
+# impl over the general escaped "_28_Wrap_20_a_29_" one — that substring is absent from
 # the general impl's spelling, and the general impl's call also takes 2 args, so the
 # arity-1 anchor excludes it a second, independent way. Do not relax either to silence a
 # future red — a red here means the orders diverged or the general impl won, and both are
 # the S0 this leg exists for. Since #1397 a type in a route word carries its module
-# (`iface__Wrap`, escaped `iface_5f__5f_Wrap`), so the payload pattern allows a prefix
+# ("iface__Wrap", escaped "iface_5f__5f_Wrap"), so the payload pattern allows a prefix
 # before `Wrap`; the `Int` payload and the arity-1 anchor are unchanged.
 if [ ! -f "$TMP/sa4c.main.bin.ll" ] || [ ! -f "$TMP/sa4c.control.bin.ll" ]; then
   fail=$((fail+1)); printf 'FAIL SA-4c/route-word-order-invariant (no IR kept — build refused, see the leg above)\n'
@@ -3174,7 +3173,7 @@ case "$no1597_out" in
 esac
 
 # 18. #2137: the FFI declaration-honesty checks (T-FFI-UNLABELLED / NONCROSSABLE /
-#     BUILTIN-SHADOW / RESERVED-NAME / NULLARY / CATALOG-NARROW, epic #2070) were
+#     RESERVED-NAME / NULLARY, epic #2070) were
 #     pinned only on the FLAT single-file path (test/effect_builtin_param_fixtures/)
 #     — never through `check`/`build`'s multi-module loader.  This leg proves the
 #     rule fires identically cross-module: an IMPORTED module declares an extern
@@ -3206,7 +3205,7 @@ else
   fail=$((fail+1)); printf 'FAIL ffi-xmod/build (build exit %d, binary present=%s)\n' "$ffi_bld_code" "$([ -x "$TMP/ffiuse.out" ] && echo yes || echo no)"
 fi
 
-# 19. package-sealed import resolution (loader `childRoots`).  `roots` is ordered
+# 19. package-sealed import resolution (compiler/driver/loader.mdk).  `roots` is ordered
 #     entry-dir FIRST (`[entryDir, projRoot, stdlibDir]`), and every module in the
 #     graph used to inherit that order for its OWN imports — so a user file merely
 #     NAMED like a stdlib module hijacked the STDLIB's private view of it.  A

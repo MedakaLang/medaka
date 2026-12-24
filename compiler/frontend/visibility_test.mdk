@@ -917,24 +917,3 @@ test "a core use-path may name what core exports, interface methods included, an
     expectEqual ["hidden"] (omKeys (corePrivateNames (declsOf corePreludeSrc))),
     expectFalse (isPubExp imports "hidden"),
   ]
-
-test "a surface lists the externs its own module declares, not those it re-exports" =
-  let lib =
-    buildExportsWith
-      (coreExports [])
-      omEmpty
-      "lib"
-      (declsOf "export extern prim : Int -> Int\nexport own : Int\nown = 1")
-      []
-  let hub =
-    buildExportsWith
-      (coreExports [])
-      (omInsert "lib" lib omEmpty)
-      "hub"
-      (declsOf "export import lib.{prim, own}")
-      []
-  expectAll [
-    expectEqual ["prim"] (omKeys lib.expExterns),
-    expectEqual ["prim", "own"] hub.expValues,
-    expectEqual [] (omKeys hub.expExterns),
-  ]

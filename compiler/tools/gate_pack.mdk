@@ -2102,9 +2102,13 @@ balThinCount (c :: cs)
 -- "0 of N" is worth stating, because it is the reader's evidence that the
 -- baseline is not currently resting on single-sample data, not merely an
 -- absence of a warning they might otherwise wonder about.
-balThinLine : List GateCost -> String
-balThinLine base =
-  "  \{intToString (balThinCount base)} of \{intToString (listLen base)} gates are scheduled off a single sample (samples < \{intToString balThinSamples})\n"
+-- Both counts are over the packed candidates: a baseline row whose gate the
+-- registry no longer declares, or runs outside the matrix, is scheduled by
+-- nothing.
+balThinLine : List Cand -> List GateCost -> String
+balThinLine cs base =
+  let rows = filterMap (c => costRowOf c.crun base) cs
+  "  \{intToString (balThinCount rows)} of \{intToString (listLen rows)} gates are scheduled off a single sample (samples < \{intToString balThinSamples})\n"
 
 -- ── Out-of-sample error of the packing statistic (S-2, #2222) ───────────────
 
@@ -2717,7 +2721,7 @@ balCompute regPath setup gates shs base runs regSrc =
         "medaka gate balance: \{regPath}\n",
         balReport label setup cs rows ps runs,
         balCoverage gates,
-        balThinLine base,
+        balThinLine cs base,
         balOosBlock base cs runs,
         balStabLine cs rows0 ps rows,
         "  hysteresis: a move needs a pole gain of more than \{intToString balMarginPct}%",

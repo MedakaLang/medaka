@@ -1,0 +1,5 @@
+export interface Area a where
+  area : a -> Int
+
+export impl Area Int where
+  area n = n * 10

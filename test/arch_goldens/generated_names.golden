@@ -88,6 +88,7 @@ backend.wasm_symbol_names wasmName "t.user." unspellable	1
 backend.wasm_symbol_names wasmName "u." unspellable	1
 driver.build_cmd programModuleName "source_filename = \"program.ll\"\n" unspellable	1
 driver.build_vm_runtime objectName "vm_" spellable	1
+driver.main_autoprint asyncForcedName "0asyncmain" unspellable	1
 driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
 driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
 driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
@@ -249,10 +250,6 @@ tools.prop_helpers EVar "$prop_value" unspellable	1
 tools.prop_helpers PVar "$prop_value" unspellable	1
 tools.prop_helpers generatorName "$prop_gen_\{intToString i}" unspellable	1
 tools.prop_helpers shrinkerName "$prop_shrink_\{intToString i}" unspellable	1
-tools.prop_runner lineDetailPrefix "" unspellable	1
-tools.prop_runner lineDetailPrefix "line \{intToString line}: " unspellable	1
-tools.prop_runner propLocPrefix "" unspellable	1
-tools.prop_runner propLocPrefix "\{target}:\{intToString line}: " unspellable	1
 tools.refindex attributeName "deprecated" spellable	1
 tools.refindex attributeName "inline" spellable	1
 tools.refindex attributeName "must_use" spellable	1

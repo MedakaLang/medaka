@@ -194,6 +194,9 @@ and a run, with these differences:
   runs, since valgrind has no call that installs the system call filter, and a
   binary on a kernel or inside a sandbox that has none. Start it with
   `MEDAKA_CONFINE=require` in its environment and it refuses to run there.
+- A row with an element that holds a line break, or one longer than a path,
+  is that whole label to the kernel: the binary's profile is a line for each
+  element. A run under a policy with such an element does not start.
 - The kernel stacks sixteen profiles. A held program that starts a held
   program that starts another, seventeen deep, runs the seventeenth inside
   the sixteen around it and with no profile of its own. A run under a policy
@@ -233,12 +236,21 @@ profile is wider than the policy in these ways. The run's own calls stay held
 to the elements, by the runtime.
 
 - A pattern `d/s*` is the directory `d`. When `d` is not there yet, it is the
-  directory that will hold `d`, so that the run can make it.
+  directory that will hold `d`, so that the run can make it. Patterns in `/`
+  are in the narrower list below.
 - An exact `FileWrite` element is the directory that holds the file, because
   making or replacing one name takes the right to write its directory. A
   policy that grants `Exec` and writes `notes.txt` beside its own source lets
   a started program rewrite that source; `run --policy` warns about an exact
   write element beside `Exec`. Give what the run writes a directory of its own.
+- An exact `FileWrite` element that names a symbolic link is the file the
+  link leads to, as above, and also one right on the directory that holds the
+  link: removing a file there. With `FileLink` in the row it is also making a
+  symbolic link there. They let the run remove the link or put another link
+  in its place, and they let a started program do the same to every file
+  under that directory. A file the run then writes under the link's name is
+  refused to it: the element was fixed, when the bound was entered, at the
+  file the link led to.
 - An exact `FileRead` or `Exec` element is the file that is there when the
   run starts. A file made later under that name, or put in that file's place,
   is refused to started programs, and to the run.
@@ -311,7 +323,33 @@ It is narrower than the policy in these:
   cannot name the directories of `/` to leave those two out, so its rule is
   `/` and what it may write there is what the profile around it admits.
 - An exact `FileWrite` element that names a directory already there gives the
-  kernel no rule, so removing or renaming that directory is refused.
+  kernel no rule: the directory that holds it is not the element's to write.
+  The kernel refuses the run removing that directory, renaming it, making it
+  again or flushing it. A run that starts with the directory absent makes it,
+  by the rule for the directory that holds it. An element that names a link
+  to a directory has the rights of a link, above. Grant a pattern on the
+  directory, or the one above.
+- No grant makes a new entry directly in `/`, `FileWrite` whole included: its
+  rule is every entry `/` has when the run starts, apart from `/proc` and
+  `/sys`. A program that runs in `/`, as in a container, writes into a
+  directory. Two programs are outside this: the one above that cannot list
+  `/`, and one whose row grants every label whole, which is under no profile.
+- An exact `FileWrite` element that names an entry of `/` or of `/dev` is the
+  file or device that is there when the run starts. The directory that holds
+  it is every file, or every device of the machine, which no element stands
+  for. The run and what it starts write the file; the kernel refuses removing
+  it or making it, so an element that names nothing there, or a symbolic link
+  there such as `/dev/stdout`, has no rule of its own. A link is still the
+  file it leads to, by the rule for that file: `/dev/stdout` sent to
+  `/data/log` is the directory `/data`. A device anywhere is the device
+  alone. A `FileRead` element on such an entry stays the entry, whatever the
+  run may write.
+- A pattern in `/`, such as `/out*`, is the entries of `/` it admits that are
+  there when the run starts and are no symbolic link. A pattern on a
+  directory of `/` or of `/dev` that is not there, such as `/out/*` before
+  `/out` is made, has no rule, and the run cannot make that directory. Make
+  it before the run. The one exception is the program above that cannot list
+  `/`: its rule for a pattern in `/` is `/` too.
 
 What the kernel does not hold:
 
@@ -632,6 +670,18 @@ These are open, and each is the thing to search the tracker for.
   not, and one that stays out is refused in different words for the two cases.
   The program learns that the directory exists, and nothing of what it holds.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
+
+- **A label a program declares can be credited with a narrower index than
+  the program performs, when the string comes from a file or a program
+  bound.** One pattern admits different strings as a path and as text:
+  `.//a/x` is inside `"a/*"` as a path and not as text. A string bounded by
+  `FileRead "a/*"` that is passed straight to a function of a program's own
+  label, `effect Store Prefix`, is charged `Store` whole. Passed inside
+  another value, an `Option` or a record, or through a function with no
+  signature, it is charged `Store "a/*"`, and the row and the manifest then
+  name less than the program does. Nothing checks a program's own label when
+  it runs. The labels the host grants are not affected: each of their calls is
+  judged again at run time.
 
 One more is a place where the compiler accepts a call that the runtime then
 refuses. It lets a program do no more than its row says:

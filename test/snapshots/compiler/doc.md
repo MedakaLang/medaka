@@ -1,5 +1,5 @@
 # META
-source_lines=2186
+source_lines=2191
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -55,8 +55,7 @@ import frontend.ast.{
   LetBind(..),
   Pat(..),
   UsePath(..),
-  UseMember,
-  useMemberOrigin,
+  UseMember(..),
   useMemberLocal,
   DeriveRef,
   deriveRefName,
@@ -67,7 +66,7 @@ import types.repr.{Scheme(..), ppScheme}
 import types.publish.{pubSchemes}
 import frontend.resolve.{internalExterns}
 import support.util.{
-  zipL, joinWith, reverseL, escStr, splitNl, lookupAssoc, startsWith
+  zipL, joinWith, reverseL, escStr, splitNl, lookupAssoc, startsWith, dedupBy
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
@@ -77,6 +76,7 @@ import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
+import map as M
 import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
 import string as Str
@@ -811,131 +811,123 @@ derivingEntries bare decl line schemes tbl (tyName, params, kinds, derives, shap
       [(name, DocEntry name sigStr "" doc (declKind decl) line)]
   own ++ derivedEntries tyName params kinds shape line derives
 
--- ── re-exports (hole (a)) ───────────────────────────────────────────────────
--- `export import core.{Filterable, filter, filterMap}` (`stdlib/list.mdk:8`,
--- the tree's only re-export today) parses to `DUse True (UseGroup path members)`
--- and rendered NOTHING before this slice: `renderSig` had no `DUse` arm, so
--- `list`'s page silently omitted three names its users reach through it.
---
--- Expansion is one entry per member (like `allLetgroupEntries`, not `renderSig`,
--- which is one-entry-per-decl by construction), under the member's LOCAL name
--- (`useMemberLocal` — its alias if written `a as b`).
---
--- THE RULE, decided after measuring rather than assuming: `docSchemesFor`
--- returns `publishedEntrySchemes`, the importing module's OWN top-level schemes, and
--- a re-export is not a top-level binding there — so a re-exported name has no
--- LOCAL scheme to render (measured: `medaka check --types stdlib/list.mdk`
--- lists none of `Filterable`/`filter`/`filterMap`).  The local lookup is still
--- tried first (it costs nothing and is right if a future resolve change starts
--- registering re-exports locally); when it misses we resolve the ORIGIN
--- module's own schemes through the same `projectEntrySchemes` machinery
--- (`originSchemeTable`, computed once per page in `computeModuleDoc` because
--- it is IO) and render the real signature — `medaka check --types
--- stdlib/core.mdk` does list `filter`/`filterMap`, so the origin lookup hits
--- where the local one cannot (#2421).
---
--- Only when BOTH miss does the entry fall back to documenting the re-export by
--- name and origin — `Filterable : re-export of core.Filterable`.  That arm is
--- still reachable and still correct: a re-exported INTERFACE or TYPE name has
--- no value scheme anywhere by construction, so there is no signature to find,
--- and naming the origin is a true statement about the module's surface rather
--- than an inferred signature we cannot justify.
+-- ── re-exports ──────────────────────────────────────────────────────────────
+-- `export import m.{a, b as c}` documents one entry per member, under the name
+-- the member has here.  A re-export is not a top-level binding of the page's
+-- module, so its signature is read from the module it comes from: the type its
+-- author wrote (an interface method's joined with the interface's own
+-- constraint), or the declaration of a type or interface.  A value nobody
+-- annotated renders its inferred scheme.  Only a name with none of these, and a
+-- type or interface re-exported under another name, whose declaration names
+-- something this page's reader cannot write, is documented by its origin alone.
+
+-- What a module of re-exported names says of them: the written surface of each
+-- name it declares, and its inferred schemes.
+data Origin = Origin {
+  originSurface : M.Map String Surface,
+  originSchemes : List (String, Scheme),
+}
+
+-- `Method` carries the interface's head as a constraint, `Filterable f`.
+data Surface = Written Ty | Method String Ty | Declared Decl
+
+noOrigin : Origin
+noOrigin = Origin { originSurface = M.empty, originSchemes = [] }
+
 reexportEntries : Int ->
-  List (String, Scheme) ->
   List CommentRow ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   (List String, List UseMember) ->
   List (String, DocEntry)
-reexportEntries line schemes tbl origins (path, members) =
+reexportEntries line tbl origins (path, members) =
   let doc = findDocForLine tbl line
   let originMod = joinWith "." path
-  reexportEntriesGo
-    originMod
-    members
-    schemes
-    (originSchemesOf originMod origins)
-    doc
-    line
-
-reexportEntriesGo : String ->
-  List UseMember ->
-  List (String, Scheme) ->
-  List (String, Scheme) ->
-  String ->
-  Int ->
-  List (String, DocEntry)
-reexportEntriesGo originMod xs0 schemes originSchemes doc line = go xs0
-  where
-    go [] = []
-    go (m :: rest) =
+  let origin = optionOr noOrigin (lookupAssoc originMod origins)
+  map
+    (m =>
       let local = useMemberLocal m
-      let origin = useMemberOrigin m
-      let sigStr = match lookupScheme local schemes
-        Some s => "\{local} : \{ppScheme s}"
-        None => match lookupScheme origin originSchemes
-          Some s => "\{local} : \{ppScheme s}"
-          None => "\{local} : re-export of \{originMod}.\{origin}"
-      (local, DocEntry local sigStr "" doc KPlain line) :: go rest
+      let sig = reexportSig originMod origin m
+      (local, DocEntry local sig "" doc KPlain line))
+    members
 
--- The origin-module scheme table: dotted module id -> that module's own
--- top-level schemes, for every `export import m.{…}` in the page's raw decls.
--- Built once per page (a re-export names at most a handful of modules, and the
--- tree has exactly one such decl today), keyed by the dotted path so two
--- re-exports from the same module share one load.
-originSchemesOf : String ->
-  List (String, List (String, Scheme)) ->
-  List (String, Scheme)
-originSchemesOf _ [] = []
-originSchemesOf mid ((m, ss) :: rest)
-  | mid == m = ss
-  | otherwise = originSchemesOf mid rest
+reexportSig : String -> Origin -> UseMember -> String
+reexportSig originMod origin m =
+  -- An `export import` cannot rename, so this is also the name of the origin's
+  -- own declaration.
+  let name = useMemberLocal m
+  let byOrigin = "\{name} : re-export of \{originMod}.\{name}"
+  match M.get name origin.originSurface
+    Some (Written ty) => "\{name} : \{ppTyDoc ty}"
+    Some (Method goal ty) => "\{name} : \{constrainedBy goal (ppTyDoc ty)}"
+    Some (Declared decl) =>
+      optionOr
+        byOrigin
+        (map snd (renderSig False (asReexported m decl) origin.originSchemes))
+    None => match lookupScheme name origin.originSchemes
+      Some s => "\{name} : \{ppScheme s}"
+      None => byOrigin
 
-originSchemeTable : String ->
+-- A type re-exported without `(..)` leaves its constructors behind.
+asReexported : UseMember -> Decl -> Decl
+asReexported (UseMember _ False _ _) (decl@(DData { dataName = _ })) =
+  DData { decl | dataVis = VisAbstract }
+asReexported _ decl = decl
+
+-- The written surface of each name [decls] declares.  An interface method with
+-- a default body is listed twice, the written type first, so the first stands.
+surfacesOf : List Decl -> M.Map String Surface
+surfacesOf decls =
+  fold
+    (acc (name, surface) =>
+      if M.has name acc then acc else M.insert name surface acc)
+    M.empty
+    (concatMapDoc declSurfaces decls)
+
+declSurfaces : Decl -> List (String, Surface)
+declSurfaces (DAttrib _ decl) = declSurfaces decl
+declSurfaces (DTypeSig _ name ty _) = [(name, Written ty)]
+declSurfaces (DExtern (ExternDecl { edName = name, edTy = ty, ... })) =
+  [(name, Written ty)]
+declSurfaces (decl@(DInterface { name, typarams, methods })) =
+  let goal = joinWith " " (name :: typarams)
+  (name, Declared decl)
+    :: map ((IfaceMethod method ty _ _) => (method, Method goal ty)) methods
+declSurfaces (decl@(DData { dataName = name })) = [(name, Declared decl)]
+declSurfaces (decl@(DNewtype { newtypeName = name })) = [(name, Declared decl)]
+declSurfaces (decl@(DTypeAlias { tyAliasName = name })) =
+  [(name, Declared decl)]
+declSurfaces _ = []
+
+-- Dotted module id -> what that module says of its names, for every
+-- `export import m.{…}` in the page's raw decls.
+originTable : String ->
   String ->
   List String ->
   List Decl ->
-  <IO> List (String, List (String, Scheme))
-originSchemeTable runtimeSrc coreSrc roots xs0 = go xs0
-  where
-    go [] = []
-    go (d :: ds) =
-      let rest = go ds
-      match useGroupOf d
-        None => rest
-        Some (path, _) =>
-          let mid = joinWith "." path
-          if hasOriginEntry mid rest then
-            rest
-          else
-            (mid, originModuleSchemes runtimeSrc coreSrc roots path) :: rest
+  <IO> List (String, Origin)
+originTable runtimeSrc coreSrc roots decls =
+  map
+    (path => (joinWith "." path, originOf runtimeSrc coreSrc roots path))
+    (dedupBy (joinWith ".") (map fst (filterMap useGroupOf decls)))
 
-hasOriginEntry : String -> List (String, List (String, Scheme)) -> Bool
-hasOriginEntry _ [] = False
-hasOriginEntry mid ((m, _) :: rest)
-  | mid == m = True
-  | otherwise = hasOriginEntry mid rest
-
--- Typecheck the ORIGIN module as its own entry point and hand back its own
--- top-level schemes.  Deliberately QUIET where `docSchemesFor` is loud: an
--- origin module that cannot be found or loaded costs a re-export line its
--- signature (the `re-export of` fallback), never the page.  `core` is the one
--- origin in the tree and it is the implicit prelude, so it is NEVER a member
--- of the importing module's loaded graph (`loader.mdk:389` drops it) — which
--- is exactly why its schemes have to be resolved by a separate entry load
--- rather than picked out of the page's own multi-module check.
-originModuleSchemes : String ->
-  String ->
-  List String ->
-  List String ->
-  <IO> List (String, Scheme)
-originModuleSchemes runtimeSrc coreSrc roots path =
+-- Quiet where `docSchemesFor` is loud: an origin module that cannot be found or
+-- loaded costs a re-export line its signature, never the page.  `core` is the
+-- implicit prelude, so it is never a member of the importing module's loaded
+-- graph; an origin's schemes come from a load of its own.
+originOf : String -> String -> List String -> List String -> <IO> Origin
+originOf runtimeSrc coreSrc roots path =
   match findOriginFile roots (joinWith "/" path)
-    None => []
-    Some p =>
-      match (projectEntrySchemes
-        (freshLoad (_ => None) p roots runtimeSrc coreSrc))
-        None => []
-        Some ss => pubSchemes ss
+    None => noOrigin
+    Some p => Origin {
+      originSurface = match map parseResult (readSource p)
+        Ok (Ok decls) => surfacesOf decls
+        _ => M.empty,
+      originSchemes =
+        match (projectEntrySchemes
+          (freshLoad (_ => None) p roots runtimeSrc coreSrc))
+          None => []
+          Some ss => pubSchemes ss,
+    }
 
 findOriginFile : List String -> String -> <IO> Option String
 findOriginFile [] _ = None
@@ -945,7 +937,7 @@ findOriginFile (r :: rs) rel =
 
 -- Match a re-exporting `export import m.{a, b}`, returning (path, members).
 -- Only `UseGroup` re-exports name members; `export import m.*` / `m as A` name
--- none individually and are deliberately left alone (there are none in the tree).
+-- none individually and are left alone.
 useGroupOf : Decl -> Option (List String, List UseMember)
 useGroupOf (DUse True (UseGroup path members) _) = Some (path, members)
 useGroupOf _ = None
@@ -956,7 +948,7 @@ extractEntries : Bool ->
   List Decl ->
   List DeclPos ->
   List (String, Scheme) ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   List Comment ->
   List DocEntry
 extractEntries bare decls positions schemes origins comments =
@@ -972,7 +964,7 @@ extractFold : Bool ->
   List (String, String) ->
   List (Decl, DeclPos) ->
   List (String, Scheme) ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   List CommentRow ->
   List DocEntry ->
   S.Set String ->
@@ -1035,14 +1027,14 @@ multiEntriesFor : Bool ->
   Decl ->
   Int ->
   List (String, Scheme) ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   List CommentRow ->
   Option (List (String, DocEntry))
 multiEntriesFor bare decl line schemes origins tbl = match letgroupOf decl
   Some (isPub, bindings) =>
     Some (allLetgroupEntries isPub bindings line schemes tbl)
   None => match useGroupOf decl
-    Some pm => Some (reexportEntries line schemes tbl origins pm)
+    Some pm => Some (reexportEntries line tbl origins pm)
     None => map (derivingEntries bare decl line schemes tbl) (derivesOf decl)
 
 -- Add each letgroup extra if its name is unseen (first wins).
@@ -1206,16 +1198,26 @@ renderDocProse doc =
     let segs = docSegments (splitNl doc)
     joinWith "\n\n" (map renderDocSegment segs)
 
--- The module's own header: the comment block starting at the FIRST comment
--- in the file (contiguous by line — stops at the first line with no comment),
--- independent of whether it is adjacent to the first decl (it usually isn't —
--- this file's own header, lines 1-16, is followed by a blank line before the
--- first `import`).  `tbl` is the same (line, text) assoc list `findDocForLine`
--- reads; comments arrive from `collectComments` in ascending source order.
-moduleHeaderFrom : List CommentRow -> String
-moduleHeaderFrom [] = ""
-moduleHeaderFrom ((startLine, text, b) :: rest) =
-  markedDoc (collectHeaderLines ((startLine, text, b) :: rest) startLine)
+-- The module's own header: the comment block starting at the first comment in
+-- the file (contiguous by line, so it stops at the first line with no comment),
+-- when a gap separates it from [firstDecl], the line of the first declaration
+-- that is not an import.  A block directly above that declaration is its doc,
+-- whether or not the declaration is public, and one below it heads nothing.
+moduleHeaderFrom : Option Int -> List CommentRow -> String
+moduleHeaderFrom _ [] = ""
+moduleHeaderFrom firstDecl (tbl@((startLine, _, _) :: _)) =
+  let rows = collectHeaderLines tbl startLine
+  if any (startLine + length rows >= _) firstDecl then "" else markedDoc rows
+
+firstDeclLine : List Decl -> List DeclPos -> Option Int
+firstDeclLine decls positions =
+  zipDoc decls positions
+    |> find ((decl, _) => not (isPlainImport decl))
+    |> map ((_, pos) => declPosLine pos)
+
+isPlainImport : Decl -> Bool
+isPlainImport (DUse isPub _ _) = not isPub
+isPlainImport _ = False
 
 collectHeaderLines : List CommentRow -> Int -> List CommentRow
 collectHeaderLines tbl line = match lookupLineLast tbl line
@@ -1503,10 +1505,10 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
   let positions = positionsDecls (snd parsed)
   let comments = collectComments src
   let schemes = docSchemesFor runtimeSrc coreSrc filename roots rawDecls
-  let origins = originSchemeTable runtimeSrc coreSrc roots rawDecls
+  let origins = originTable runtimeSrc coreSrc roots rawDecls
   let moduleName = docModuleName roots filename
   let tbl = buildCommentTbl comments
-  let header = moduleHeaderFrom tbl
+  let header = moduleHeaderFrom (firstDeclLine rawDecls positions) tbl
   let primitiveLayer = preludeOnlyModule moduleName
   let entries =
     dropInternalExterns
@@ -1520,24 +1522,9 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
         comments)
   ModuleDoc
     moduleName
-    (dedupHeader header entries)
+    header
     (insertSections (sectionsFrom tbl) entries)
     (declaredTypeNames rawDecls)
-
--- When the header comment sits directly above the FIRST decl with no gap
--- (no blank line — e.g. `test/doc_fixtures/multiline.mdk`), `findDocForLine`
--- (unchanged extraction logic) legitimately attaches that SAME comment block
--- to that decl's own doc too — so the naive header would render identical
--- text twice, once as the lead paragraph and once as the first entry's own
--- doc.  Drop the header in that one case; keep it whenever it differs (the
--- usual case, a gap before the first decl — `stdlib/list.mdk`, this file).
-dedupHeader : String -> List DocEntry -> String
-dedupHeader header entries =
-  if header /= "" && header == firstEntryDoc entries then "" else header
-
-firstEntryDoc : List DocEntry -> String
-firstEntryDoc [] = ""
-firstEntryDoc ((DocEntry _ _ _ doc _ _) :: _) = doc
 
 export
 renderModulePage : ModuleDoc -> String
@@ -1824,6 +1811,7 @@ inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
         exportedNames
         (filter (e => not (isSection e) && not (isImpl e)) entries))
   let held = heldAliases moduleName exported
+  let headed = headedNames entries
   concatMapDoc
     (e =>
       if isSection e then
@@ -1831,7 +1819,7 @@ inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
       else
         map
           (inventoryJson moduleName (inventoryAnchor tbl entries e) held)
-          (inventoryRows e))
+          (inventoryRows headed e))
     entries
 
 -- One name of the inventory.  `call` is the call shape the page prints under a
@@ -1862,9 +1850,10 @@ inventoryKindName InvInterface = "interface"
 inventoryKindName InvMethod = "method"
 inventoryKindName InvInstance = "instance"
 
--- An entry's own row, then one for each method of an interface.
-inventoryRows : DocEntry -> List InventoryRow
-inventoryRows (e@(DocEntry name sig head doc _ _)) =
+-- An entry's own row, then one for each method of an interface that [headed],
+-- the names with a heading on the page, lacks.
+inventoryRows : S.Set String -> DocEntry -> List InventoryRow
+inventoryRows headed (e@(DocEntry name sig head doc _ _)) =
   let prose = renderDocProse doc
   let own = InventoryRow {
     name = name,
@@ -1875,7 +1864,7 @@ inventoryRows (e@(DocEntry name sig head doc _ _)) =
     doc = prose,
     within = None,
   }
-  own :: map (methodInventoryRow name prose) (typedMethods sig)
+  own :: map (methodInventoryRow name prose) (unheadedMethods headed sig)
 
 inventoryKind : DocEntry -> InventoryKind
 inventoryKind (DocEntry _ _ _ _ KTypeDecl _) = InvType
@@ -2020,24 +2009,40 @@ renderIndexModule (ModuleDoc name header entries _) =
   let summaryBlock = if summary == "" then "" else summary ++ "\n\n"
   let listed = filter (e => not (isImpl e) && not (isSection e)) entries
   let tbl = pageAnchors name entries
-  let links = joinWith "\n" (map (renderIndexLink name tbl) listed)
+  let links =
+    joinWith "\n" (map (renderIndexLink name tbl (headedNames entries)) listed)
   "\{head}\{summaryBlock}\{links}\n\n"
 
-renderIndexLink : String -> AnchorTable -> DocEntry -> String
-renderIndexLink moduleName tbl e = match e
+renderIndexLink : String -> AnchorTable -> S.Set String -> DocEntry -> String
+renderIndexLink moduleName tbl headed e = match e
   DocEntry name sig _ _ _ _ =>
     let target = "\{moduleName}.md#\{anchorOf tbl e}"
     joinWith
       "\n"
       ("- [`\{name}`](\{target})\{indexSignature name sig}"
-        :: indexMethodRows target sig)
+        :: indexMethodRows headed target sig)
 
 -- The rows of an interface's methods, each typed as a function of that name
--- is and linked to the interface.  A method is on no page heading of its own,
--- so without a row a search of the index for `andThen` or `fold` finds
--- nothing, or finds another module's function of the same name.
-indexMethodRows : String -> String -> List String
-indexMethodRows target sig = map (methodRow target) (typedMethods sig)
+-- is and linked to the interface.  A method is on no page heading of its own
+-- unless the page re-exports it by name, so without a row a search of the index
+-- for `andThen` or `fold` finds nothing, or finds another module's function of
+-- the same name.
+indexMethodRows : S.Set String -> String -> String -> List String
+indexMethodRows headed target sig =
+  map (methodRow target) (unheadedMethods headed sig)
+
+-- The names a page gives a heading: every entry's but a section's or an
+-- instance's.
+headedNames : List DocEntry -> S.Set String
+headedNames entries =
+  entries
+    |> filter (e => not (isImpl e) && not (isSection e))
+    |> map ((DocEntry name _ _ _ _ _) => name)
+    |> S.fromList
+
+unheadedMethods : S.Set String -> String -> List (String, String)
+unheadedMethods headed sig =
+  filter ((name, _) => not (S.has name headed)) (typedMethods sig)
 
 -- The methods an interface's rendered declaration lists, each with its type as
 -- a function of that name has it.  Empty for any other declaration.
@@ -2192,12 +2197,12 @@ loadFailureText filename roots =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "KindAnn" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "ctorBindersSource" false) (mem "tyParamSources" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "Require" true) (mem "LetBind" true) (mem "Pat" true) (mem "UsePath" true) (mem "UseMember" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "DeriveRef" false) (mem "deriveRefName" false) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "KindAnn" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "ctorBindersSource" false) (mem "tyParamSources" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "Require" true) (mem "LetBind" true) (mem "Pat" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "DeriveRef" false) (mem "deriveRefName" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "preludeAliases" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "ppScheme" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "pubSchemes" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "internalExterns" false))))
-(DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
@@ -2206,6 +2211,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
 (DUse false (UseAlias ("string") "Str"))
@@ -2402,29 +2408,41 @@ loadFailureText filename roots =
 (DFunDef false "derivesOf" (PWild) (EVar "None"))
 (DTypeSig false "derivingEntries" (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyCon "DeriveShape")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))))))))))
 (DFunDef false "derivingEntries" ((PVar "bare") (PVar "decl") (PVar "line") (PVar "schemes") (PVar "tbl") (PTuple (PVar "tyName") (PVar "params") (PVar "kinds") (PVar "derives") (PVar "shape"))) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoLet false false (PVar "own") (EMatch (EApp (EApp (EApp (EVar "renderSig") (EVar "bare")) (EVar "decl")) (EVar "schemes")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "name") (PVar "sigStr"))) () (EListLit (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "name")) (EVar "sigStr")) (ELit (LString ""))) (EVar "doc")) (EApp (EVar "declKind") (EVar "decl"))) (EVar "line"))))))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "derivedEntries") (EVar "tyName")) (EVar "params")) (EVar "kinds")) (EVar "shape")) (EVar "line")) (EVar "derives"))))))
-(DTypeSig false "reexportEntries" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry")))))))))
-(DFunDef false "reexportEntries" ((PVar "line") (PVar "schemes") (PVar "tbl") (PVar "origins") (PTuple (PVar "path") (PVar "members"))) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoLet false false (PVar "originMod") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reexportEntriesGo") (EVar "originMod")) (EVar "members")) (EVar "schemes")) (EApp (EApp (EVar "originSchemesOf") (EVar "originMod")) (EVar "origins"))) (EVar "doc")) (EVar "line")))))
-(DTypeSig false "reexportEntriesGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "UseMember")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))))))))))
-(DFunDef false "reexportEntriesGo" ((PVar "originMod") (PVar "xs0") (PVar "schemes") (PVar "originSchemes") (PVar "doc") (PVar "line")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "local") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "origin") (EApp (EVar "useMemberOrigin") (EVar "m"))) (DoLet false false (PVar "sigStr") (EMatch (EApp (EApp (EVar "lookupScheme") (EVar "local")) (EVar "schemes")) (arm (PCon "Some" (PVar "s")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "local"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppScheme") (EVar "s")))) (ELit (LString "")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupScheme") (EVar "origin")) (EVar "originSchemes")) (arm (PCon "Some" (PVar "s")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "local"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppScheme") (EVar "s")))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "local"))) (ELit (LString " : re-export of "))) (EApp (EVar "$core.display") (EVar "originMod"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString "")))))))) (DoExpr (EBinOp "::" (ETuple (EVar "local") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "local")) (EVar "sigStr")) (ELit (LString ""))) (EVar "doc")) (EVar "KPlain")) (EVar "line"))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "originSchemesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
-(DFunDef false "originSchemesOf" (PWild (PList)) (EListLit))
-(DFunDef false "originSchemesOf" ((PVar "mid") (PCons (PTuple (PVar "m") (PVar "ss")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "mid") (EVar "m")) (EVar "ss") (EIf (EVar "otherwise") (EApp (EApp (EVar "originSchemesOf") (EVar "mid")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "originSchemeTable" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))))
-(DFunDef false "originSchemeTable" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "d") (PVar "ds"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ds"))) (DoExpr (EMatch (EApp (EVar "useGroupOf") (EVar "d")) (arm (PCon "None") () (EVar "rest")) (arm (PCon "Some" (PTuple (PVar "path") PWild)) () (EBlock (DoLet false false (PVar "mid") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path"))) (DoExpr (EIf (EApp (EApp (EVar "hasOriginEntry") (EVar "mid")) (EVar "rest")) (EVar "rest") (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "originModuleSchemes") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "path"))) (EVar "rest")))))))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "hasOriginEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyCon "Bool"))))
-(DFunDef false "hasOriginEntry" (PWild (PList)) (EVar "False"))
-(DFunDef false "hasOriginEntry" ((PVar "mid") (PCons (PTuple (PVar "m") PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "mid") (EVar "m")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "hasOriginEntry") (EVar "mid")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "originModuleSchemes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))
-(DFunDef false "originModuleSchemes" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "path")) (EMatch (EApp (EApp (EVar "findOriginFile") (EVar "roots")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "p")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ss")) () (EApp (EVar "pubSchemes") (EVar "ss")))))))
+(DData Private "Origin" () ((variant "Origin" (ConNamed (field "originSurface" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Surface"))) (field "originSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))) ())
+(DData Private "Surface" () ((variant "Written" (ConPos (TyCon "Ty"))) (variant "Method" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "Declared" (ConPos (TyCon "Decl")))) ())
+(DTypeSig false "noOrigin" (TyCon "Origin"))
+(DFunDef false "noOrigin" () (ERecordCreate "Origin" ((fa "originSurface" (EVar "M.empty")) (fa "originSchemes" (EListLit)))))
+(DTypeSig false "reexportEntries" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))))))))
+(DFunDef false "reexportEntries" ((PVar "line") (PVar "tbl") (PVar "origins") (PTuple (PVar "path") (PVar "members"))) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoLet false false (PVar "originMod") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path"))) (DoLet false false (PVar "origin") (EApp (EApp (EVar "optionOr") (EVar "noOrigin")) (EApp (EApp (EVar "lookupAssoc") (EVar "originMod")) (EVar "origins")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EBlock (DoLet false false (PVar "local") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "sig") (EApp (EApp (EApp (EVar "reexportSig") (EVar "originMod")) (EVar "origin")) (EVar "m"))) (DoExpr (ETuple (EVar "local") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "local")) (EVar "sig")) (ELit (LString ""))) (EVar "doc")) (EVar "KPlain")) (EVar "line"))))))) (EVar "members")))))
+(DTypeSig false "reexportSig" (TyFun (TyCon "String") (TyFun (TyCon "Origin") (TyFun (TyCon "UseMember") (TyCon "String")))))
+(DFunDef false "reexportSig" ((PVar "originMod") (PVar "origin") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "byOrigin") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : re-export of "))) (EApp (EVar "$core.display") (EVar "originMod"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "origin") "originSurface")) (arm (PCon "Some" (PCon "Written" (PVar "ty"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppTyDoc") (EVar "ty")))) (ELit (LString "")))) (arm (PCon "Some" (PCon "Method" (PVar "goal") (PVar "ty"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "constrainedBy") (EVar "goal")) (EApp (EVar "ppTyDoc") (EVar "ty"))))) (ELit (LString "")))) (arm (PCon "Some" (PCon "Declared" (PVar "decl"))) () (EApp (EApp (EVar "optionOr") (EVar "byOrigin")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EVar "renderSig") (EVar "False")) (EApp (EApp (EVar "asReexported") (EVar "m")) (EVar "decl"))) (EFieldAccess (EVar "origin") "originSchemes"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupScheme") (EVar "name")) (EFieldAccess (EVar "origin") "originSchemes")) (arm (PCon "Some" (PVar "s")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppScheme") (EVar "s")))) (ELit (LString "")))) (arm (PCon "None") () (EVar "byOrigin"))))))))
+(DTypeSig false "asReexported" (TyFun (TyCon "UseMember") (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "asReexported" ((PCon "UseMember" PWild (PCon "False") PWild PWild) (PAs "decl" (PRec "DData" ((rf "dataName" PWild)) false))) (EVariantUpdate "DData" (EVar "decl") ((fa "dataVis" (EVar "VisAbstract")))))
+(DFunDef false "asReexported" (PWild (PVar "decl")) (EVar "decl"))
+(DTypeSig false "surfacesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Surface"))))
+(DFunDef false "surfacesOf" ((PVar "decls")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "surface"))) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "M.insert") (EVar "name")) (EVar "surface")) (EVar "acc"))))) (EVar "M.empty")) (EApp (EApp (EVar "concatMapDoc") (EVar "declSurfaces")) (EVar "decls"))))
+(DTypeSig false "declSurfaces" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Surface")))))
+(DFunDef false "declSurfaces" ((PCon "DAttrib" PWild (PVar "decl"))) (EApp (EVar "declSurfaces") (EVar "decl")))
+(DFunDef false "declSurfaces" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") PWild)) (EListLit (ETuple (EVar "name") (EApp (EVar "Written") (EVar "ty")))))
+(DFunDef false "declSurfaces" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "name")) (rf "edTy" (PVar "ty"))) true))) (EListLit (ETuple (EVar "name") (EApp (EVar "Written") (EVar "ty")))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DInterface" ((rf "name" None) (rf "typarams" None) (rf "methods" None)) false))) (EBlock (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EVar "typarams")))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl"))) (EApp (EApp (EVar "map") (ELam ((PCon "IfaceMethod" (PVar "method") (PVar "ty") PWild PWild)) (ETuple (EVar "method") (EApp (EApp (EVar "Method") (EVar "goal")) (EVar "ty"))))) (EVar "methods"))))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DData" ((rf "dataName" (PVar "name"))) false))) (EListLit (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl")))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DNewtype" ((rf "newtypeName" (PVar "name"))) false))) (EListLit (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl")))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "name"))) false))) (EListLit (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl")))))
+(DFunDef false "declSurfaces" (PWild) (EListLit))
+(DTypeSig false "originTable" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin")))))))))
+(DFunDef false "originTable" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "decls")) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path")) (EApp (EApp (EApp (EApp (EVar "originOf") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "path"))))) (EApp (EApp (EVar "dedupBy") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterMap") (EVar "useGroupOf")) (EVar "decls"))))))
+(DTypeSig false "originOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Origin")))))))
+(DFunDef false "originOf" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "path")) (EMatch (EApp (EApp (EVar "findOriginFile") (EVar "roots")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "path"))) (arm (PCon "None") () (EVar "noOrigin")) (arm (PCon "Some" (PVar "p")) () (ERecordCreate "Origin" ((fa "originSurface" (EMatch (EApp (EApp (EVar "map") (EVar "parseResult")) (EApp (EVar "readSource") (EVar "p"))) (arm (PCon "Ok" (PCon "Ok" (PVar "decls"))) () (EApp (EVar "surfacesOf") (EVar "decls"))) (arm PWild () (EVar "M.empty")))) (fa "originSchemes" (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "p")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ss")) () (EApp (EVar "pubSchemes") (EVar "ss"))))))))))
 (DTypeSig false "findOriginFile" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "findOriginFile" ((PList) PWild) (EVar "None"))
 (DFunDef false "findOriginFile" ((PCons (PVar "r") (PVar "rs")) (PVar "rel")) (EBlock (DoLet false false (PVar "p") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ".mdk")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "Some") (EVar "p")) (EApp (EApp (EVar "findOriginFile") (EVar "rs")) (EVar "rel"))))))
 (DTypeSig false "useGroupOf" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember"))))))
 (DFunDef false "useGroupOf" ((PCon "DUse" (PCon "True") (PCon "UseGroup" (PVar "path") (PVar "members")) PWild)) (EApp (EVar "Some") (ETuple (EVar "path") (EVar "members"))))
 (DFunDef false "useGroupOf" (PWild) (EVar "None"))
-(DTypeSig false "extractEntries" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "DocEntry")))))))))
+(DTypeSig false "extractEntries" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "DocEntry")))))))))
 (DFunDef false "extractEntries" ((PVar "bare") (PVar "decls") (PVar "positions") (PVar "schemes") (PVar "origins") (PVar "comments")) (EBlock (DoLet false false (PVar "tbl") (EApp (EVar "buildCommentTbl") (EVar "comments"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "zipDoc") (EVar "decls")) (EVar "positions"))) (DoLet false false (PVar "heads") (EApp (EVar "clauseHeads") (EVar "decls"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "extractFold") (EVar "bare")) (EVar "heads")) (EVar "pairs")) (EVar "schemes")) (EVar "origins")) (EVar "tbl")) (EListLit)) (EApp (EVar "S.fromList") (EListLit)))) (DoExpr (EApp (EVar "reverseL") (EApp (EVar "fst") (EVar "result"))))))
-(DTypeSig false "extractFold" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String"))))))))))))
+(DTypeSig false "extractFold" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String"))))))))))))
 (DFunDef false "extractFold" ((PVar "bare") (PVar "heads") (PVar "xs0") (PVar "schemes") (PVar "origins") (PVar "tbl") (PVar "revs0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "revEntries") (PVar "seen")) (ETuple (EVar "revEntries") (EVar "seen"))) (clause ((PCons (PTuple (PCon "DAttrib" PWild (PVar "decl")) (PVar "dp")) (PVar "rest")) (PVar "revEntries") (PVar "seen")) (EApp (EApp (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "decl") (EVar "dp")) (EVar "rest"))) (EVar "revEntries")) (EVar "seen"))) (clause ((PCons (PTuple (PVar "decl") (PVar "dp")) (PVar "rest")) (PVar "revEntries") (PVar "seen")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "declPosLine") (EVar "dp"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "multiEntriesFor") (EVar "bare")) (EVar "decl")) (EVar "line")) (EVar "schemes")) (EVar "origins")) (EVar "tbl")) (arm (PCon "Some" (PVar "extras")) () (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EVar "foldExtras") (EVar "extras")) (EVar "revEntries")) (EVar "seen"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EVar "fst") (EVar "acc"))) (EApp (EVar "snd") (EVar "acc")))))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "renderSig") (EVar "bare")) (EVar "decl")) (EVar "schemes")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "revEntries")) (EVar "seen"))) (arm (PCon "Some" (PTuple (PVar "name") (PVar "sigStr"))) () (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "revEntries")) (EVar "seen")) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "name")) (EVar "sigStr")) (EApp (EApp (EVar "headFor") (EVar "name")) (EVar "heads"))) (EVar "doc")) (EApp (EVar "declKind") (EVar "decl"))) (EVar "line")) (EVar "revEntries"))) (EApp (EApp (EVar "S.insert") (EVar "name")) (EVar "seen"))))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "revs0")) (EVar "seen0"))))
 (DTypeSig false "insertSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry")))))
 (DFunDef false "insertSections" ((PList) (PVar "entries")) (EVar "entries"))
@@ -2434,8 +2452,8 @@ loadFailureText filename roots =
 (DFunDef false "sectionEntry" ((PVar "line") (PVar "title")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "title")) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString ""))) (EVar "KSection")) (EVar "line")))
 (DTypeSig false "entryLine" (TyFun (TyCon "DocEntry") (TyCon "Int")))
 (DFunDef false "entryLine" ((PCon "DocEntry" PWild PWild PWild PWild PWild (PVar "line"))) (EVar "line"))
-(DTypeSig false "multiEntriesFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry")))))))))))
-(DFunDef false "multiEntriesFor" ((PVar "bare") (PVar "decl") (PVar "line") (PVar "schemes") (PVar "origins") (PVar "tbl")) (EMatch (EApp (EVar "letgroupOf") (EVar "decl")) (arm (PCon "Some" (PTuple (PVar "isPub") (PVar "bindings"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "allLetgroupEntries") (EVar "isPub")) (EVar "bindings")) (EVar "line")) (EVar "schemes")) (EVar "tbl")))) (arm (PCon "None") () (EMatch (EApp (EVar "useGroupOf") (EVar "decl")) (arm (PCon "Some" (PVar "pm")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "reexportEntries") (EVar "line")) (EVar "schemes")) (EVar "tbl")) (EVar "origins")) (EVar "pm")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "derivingEntries") (EVar "bare")) (EVar "decl")) (EVar "line")) (EVar "schemes")) (EVar "tbl"))) (EApp (EVar "derivesOf") (EVar "decl"))))))))
+(DTypeSig false "multiEntriesFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry")))))))))))
+(DFunDef false "multiEntriesFor" ((PVar "bare") (PVar "decl") (PVar "line") (PVar "schemes") (PVar "origins") (PVar "tbl")) (EMatch (EApp (EVar "letgroupOf") (EVar "decl")) (arm (PCon "Some" (PTuple (PVar "isPub") (PVar "bindings"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "allLetgroupEntries") (EVar "isPub")) (EVar "bindings")) (EVar "line")) (EVar "schemes")) (EVar "tbl")))) (arm (PCon "None") () (EMatch (EApp (EVar "useGroupOf") (EVar "decl")) (arm (PCon "Some" (PVar "pm")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "reexportEntries") (EVar "line")) (EVar "tbl")) (EVar "origins")) (EVar "pm")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "derivingEntries") (EVar "bare")) (EVar "decl")) (EVar "line")) (EVar "schemes")) (EVar "tbl"))) (EApp (EVar "derivesOf") (EVar "decl"))))))))
 (DTypeSig false "foldExtras" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String")))))))
 (DFunDef false "foldExtras" ((PList) (PVar "revEntries") (PVar "seen")) (ETuple (EVar "revEntries") (EVar "seen")))
 (DFunDef false "foldExtras" ((PCons (PTuple (PVar "name") (PVar "e")) (PVar "rest")) (PVar "revEntries") (PVar "seen")) (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EVar "foldExtras") (EVar "rest")) (EVar "revEntries")) (EVar "seen")) (EApp (EApp (EApp (EVar "foldExtras") (EVar "rest")) (EBinOp "::" (EVar "e") (EVar "revEntries"))) (EApp (EApp (EVar "S.insert") (EVar "name")) (EVar "seen")))))
@@ -2481,9 +2499,14 @@ loadFailureText filename roots =
 (DFunDef false "renderDocSegment" ((PCon "ExampleSeg" (PVar "ls"))) (EBinOp "++" (EBinOp "++" (ELit (LString "```medaka\n")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "ls"))) (ELit (LString "\n```"))))
 (DTypeSig false "renderDocProse" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renderDocProse" ((PVar "doc")) (EIf (EBinOp "==" (EVar "doc") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "segs") (EApp (EVar "docSegments") (EApp (EVar "splitNl") (EVar "doc")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n\n"))) (EApp (EApp (EVar "map") (EVar "renderDocSegment")) (EVar "segs")))))))
-(DTypeSig false "moduleHeaderFrom" (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyCon "String")))
-(DFunDef false "moduleHeaderFrom" ((PList)) (ELit (LString "")))
-(DFunDef false "moduleHeaderFrom" ((PCons (PTuple (PVar "startLine") (PVar "text") (PVar "b")) (PVar "rest"))) (EApp (EVar "markedDoc") (EApp (EApp (EVar "collectHeaderLines") (EBinOp "::" (ETuple (EVar "startLine") (EVar "text") (EVar "b")) (EVar "rest"))) (EVar "startLine"))))
+(DTypeSig false "moduleHeaderFrom" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyCon "String"))))
+(DFunDef false "moduleHeaderFrom" (PWild (PList)) (ELit (LString "")))
+(DFunDef false "moduleHeaderFrom" ((PVar "firstDecl") (PAs "tbl" (PCons (PTuple (PVar "startLine") PWild PWild) PWild))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "collectHeaderLines") (EVar "tbl")) (EVar "startLine"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EBinOp "+" (EVar "startLine") (EApp (EVar "length") (EVar "rows"))) (EVar "$sec$s")))) (EVar "firstDecl")) (ELit (LString "")) (EApp (EVar "markedDoc") (EVar "rows"))))))
+(DTypeSig false "firstDeclLine" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "firstDeclLine" ((PVar "decls") (PVar "positions")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zipDoc") (EVar "decls")) (EVar "positions")) (EApp (EVar "find") (ELam ((PTuple (PVar "decl") PWild)) (EApp (EVar "not") (EApp (EVar "isPlainImport") (EVar "decl")))))) (EApp (EVar "map") (ELam ((PTuple PWild (PVar "pos"))) (EApp (EVar "declPosLine") (EVar "pos"))))))
+(DTypeSig false "isPlainImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isPlainImport" ((PCon "DUse" (PVar "isPub") PWild PWild)) (EApp (EVar "not") (EVar "isPub")))
+(DFunDef false "isPlainImport" (PWild) (EVar "False"))
 (DTypeSig false "collectHeaderLines" (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CommentRow")))))
 (DFunDef false "collectHeaderLines" ((PVar "tbl") (PVar "line")) (EMatch (EApp (EApp (EVar "lookupLineLast") (EVar "tbl")) (EVar "line")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "t") (PVar "b"))) () (EBinOp "::" (ETuple (EVar "line") (EVar "t") (EVar "b")) (EApp (EApp (EVar "collectHeaderLines") (EVar "tbl")) (EBinOp "+" (EVar "line") (ELit (LInt 1))))))))
 (DTypeSig false "renderMarkdown" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String")))))
@@ -2561,12 +2584,7 @@ loadFailureText filename roots =
 (DTypeSig true "docParseError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "docParseError" ((PVar "path") (PVar "src")) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorLine") (EVar "e")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorCol") (EVar "e")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString "")))))))
 (DTypeSig true "computeModuleDoc" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ModuleDoc"))))))))
-(DFunDef false "computeModuleDoc" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "src") (PVar "filename") (PVar "roots")) (EBlock (DoLet false false (PVar "parsed") (EApp (EVar "parseWithPositions") (EVar "src"))) (DoLet false false (PVar "rawDecls") (EApp (EVar "fst") (EVar "parsed"))) (DoLet false false (PVar "positions") (EApp (EVar "positionsDecls") (EApp (EVar "snd") (EVar "parsed")))) (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoLet false false (PVar "schemes") (EApp (EApp (EApp (EApp (EApp (EVar "docSchemesFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "filename")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "origins") (EApp (EApp (EApp (EApp (EVar "originSchemeTable") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "moduleName") (EApp (EApp (EVar "docModuleName") (EVar "roots")) (EVar "filename"))) (DoLet false false (PVar "tbl") (EApp (EVar "buildCommentTbl") (EVar "comments"))) (DoLet false false (PVar "header") (EApp (EVar "moduleHeaderFrom") (EVar "tbl"))) (DoLet false false (PVar "primitiveLayer") (EApp (EVar "preludeOnlyModule") (EVar "moduleName"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "dropInternalExterns") (EVar "primitiveLayer")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "extractEntries") (EVar "primitiveLayer")) (EVar "rawDecls")) (EVar "positions")) (EVar "schemes")) (EVar "origins")) (EVar "comments")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ModuleDoc") (EVar "moduleName")) (EApp (EApp (EVar "dedupHeader") (EVar "header")) (EVar "entries"))) (EApp (EApp (EVar "insertSections") (EApp (EVar "sectionsFrom") (EVar "tbl"))) (EVar "entries"))) (EApp (EVar "declaredTypeNames") (EVar "rawDecls"))))))
-(DTypeSig false "dedupHeader" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String"))))
-(DFunDef false "dedupHeader" ((PVar "header") (PVar "entries")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "header") (ELit (LString ""))) (EBinOp "==" (EVar "header") (EApp (EVar "firstEntryDoc") (EVar "entries")))) (ELit (LString "")) (EVar "header")))
-(DTypeSig false "firstEntryDoc" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String")))
-(DFunDef false "firstEntryDoc" ((PList)) (ELit (LString "")))
-(DFunDef false "firstEntryDoc" ((PCons (PCon "DocEntry" PWild PWild PWild (PVar "doc") PWild PWild) PWild)) (EVar "doc"))
+(DFunDef false "computeModuleDoc" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "src") (PVar "filename") (PVar "roots")) (EBlock (DoLet false false (PVar "parsed") (EApp (EVar "parseWithPositions") (EVar "src"))) (DoLet false false (PVar "rawDecls") (EApp (EVar "fst") (EVar "parsed"))) (DoLet false false (PVar "positions") (EApp (EVar "positionsDecls") (EApp (EVar "snd") (EVar "parsed")))) (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoLet false false (PVar "schemes") (EApp (EApp (EApp (EApp (EApp (EVar "docSchemesFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "filename")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "origins") (EApp (EApp (EApp (EApp (EVar "originTable") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "moduleName") (EApp (EApp (EVar "docModuleName") (EVar "roots")) (EVar "filename"))) (DoLet false false (PVar "tbl") (EApp (EVar "buildCommentTbl") (EVar "comments"))) (DoLet false false (PVar "header") (EApp (EApp (EVar "moduleHeaderFrom") (EApp (EApp (EVar "firstDeclLine") (EVar "rawDecls")) (EVar "positions"))) (EVar "tbl"))) (DoLet false false (PVar "primitiveLayer") (EApp (EVar "preludeOnlyModule") (EVar "moduleName"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "dropInternalExterns") (EVar "primitiveLayer")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "extractEntries") (EVar "primitiveLayer")) (EVar "rawDecls")) (EVar "positions")) (EVar "schemes")) (EVar "origins")) (EVar "comments")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ModuleDoc") (EVar "moduleName")) (EVar "header")) (EApp (EApp (EVar "insertSections") (EApp (EVar "sectionsFrom") (EVar "tbl"))) (EVar "entries"))) (EApp (EVar "declaredTypeNames") (EVar "rawDecls"))))))
 (DTypeSig true "renderModulePage" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
 (DFunDef false "renderModulePage" ((PCon "ModuleDoc" (PVar "name") (PVar "header") (PVar "entries") PWild)) (EApp (EApp (EApp (EVar "renderMarkdown") (EVar "name")) (EVar "header")) (EVar "entries")))
 (DTypeSig true "rebucketLibraryImpls" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyCon "ModuleDoc"))))
@@ -2636,7 +2654,7 @@ loadFailureText filename roots =
 (DTypeSig true "renderInventory" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
 (DFunDef false "renderInventory" ((PVar "mds")) (EBinOp "++" (EBinOp "++" (ELit (LString "[\n")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ",\n"))) (EApp (EApp (EVar "map") (EVar "render")) (EApp (EApp (EVar "concatMapDoc") (EVar "inventoryEntriesFor")) (EVar "mds")))))) (ELit (LString "\n]\n"))))
 (DTypeSig false "inventoryEntriesFor" (TyFun (TyCon "ModuleDoc") (TyApp (TyCon "List") (TyCon "Json"))))
-(DFunDef false "inventoryEntriesFor" ((PCon "ModuleDoc" (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoLet false false (PVar "exported") (EApp (EVar "S.fromList") (EApp (EApp (EVar "concatMapDoc") (EVar "exportedNames")) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e")))))) (EVar "entries"))))) (DoLet false false (PVar "held") (EApp (EApp (EVar "heldAliases") (EVar "moduleName")) (EVar "exported"))) (DoExpr (EApp (EApp (EVar "concatMapDoc") (ELam ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (EListLit) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "inventoryJson") (EVar "moduleName")) (EApp (EApp (EApp (EVar "inventoryAnchor") (EVar "tbl")) (EVar "entries")) (EVar "e"))) (EVar "held"))) (EApp (EVar "inventoryRows") (EVar "e")))))) (EVar "entries")))))
+(DFunDef false "inventoryEntriesFor" ((PCon "ModuleDoc" (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoLet false false (PVar "exported") (EApp (EVar "S.fromList") (EApp (EApp (EVar "concatMapDoc") (EVar "exportedNames")) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e")))))) (EVar "entries"))))) (DoLet false false (PVar "held") (EApp (EApp (EVar "heldAliases") (EVar "moduleName")) (EVar "exported"))) (DoLet false false (PVar "headed") (EApp (EVar "headedNames") (EVar "entries"))) (DoExpr (EApp (EApp (EVar "concatMapDoc") (ELam ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (EListLit) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "inventoryJson") (EVar "moduleName")) (EApp (EApp (EApp (EVar "inventoryAnchor") (EVar "tbl")) (EVar "entries")) (EVar "e"))) (EVar "held"))) (EApp (EApp (EVar "inventoryRows") (EVar "headed")) (EVar "e")))))) (EVar "entries")))))
 (DData Private "InventoryRow" () ((variant "InventoryRow" (ConNamed (field "name" (TyCon "String")) (field "kind" (TyCon "InventoryKind")) (field "signature" (TyCon "String")) (field "call" (TyCon "String")) (field "summary" (TyCon "String")) (field "doc" (TyCon "String")) (field "within" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Private "InventoryKind" () ((variant "InvValue" (ConPos)) (variant "InvType" (ConPos)) (variant "InvInterface" (ConPos)) (variant "InvMethod" (ConPos)) (variant "InvInstance" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "InventoryKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "InvValue") (PCon "InvValue")) () (EVar "True")) (arm (PTuple (PCon "InvType") (PCon "InvType")) () (EVar "True")) (arm (PTuple (PCon "InvInterface") (PCon "InvInterface")) () (EVar "True")) (arm (PTuple (PCon "InvMethod") (PCon "InvMethod")) () (EVar "True")) (arm (PTuple (PCon "InvInstance") (PCon "InvInstance")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -2646,8 +2664,8 @@ loadFailureText filename roots =
 (DFunDef false "inventoryKindName" ((PCon "InvInterface")) (ELit (LString "interface")))
 (DFunDef false "inventoryKindName" ((PCon "InvMethod")) (ELit (LString "method")))
 (DFunDef false "inventoryKindName" ((PCon "InvInstance")) (ELit (LString "instance")))
-(DTypeSig false "inventoryRows" (TyFun (TyCon "DocEntry") (TyApp (TyCon "List") (TyCon "InventoryRow"))))
-(DFunDef false "inventoryRows" ((PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") PWild PWild))) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "own") (ERecordCreate "InventoryRow" ((fa "name" (EVar "name")) (fa "kind" (EApp (EVar "inventoryKind") (EVar "e"))) (fa "signature" (EVar "sig")) (fa "call" (EVar "head")) (fa "summary" (EApp (EVar "firstSentence") (EVar "prose"))) (fa "doc" (EVar "prose")) (fa "within" (EVar "None"))))) (DoExpr (EBinOp "::" (EVar "own") (EApp (EApp (EVar "map") (EApp (EApp (EVar "methodInventoryRow") (EVar "name")) (EVar "prose"))) (EApp (EVar "typedMethods") (EVar "sig")))))))
+(DTypeSig false "inventoryRows" (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "DocEntry") (TyApp (TyCon "List") (TyCon "InventoryRow")))))
+(DFunDef false "inventoryRows" ((PVar "headed") (PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") PWild PWild))) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "own") (ERecordCreate "InventoryRow" ((fa "name" (EVar "name")) (fa "kind" (EApp (EVar "inventoryKind") (EVar "e"))) (fa "signature" (EVar "sig")) (fa "call" (EVar "head")) (fa "summary" (EApp (EVar "firstSentence") (EVar "prose"))) (fa "doc" (EVar "prose")) (fa "within" (EVar "None"))))) (DoExpr (EBinOp "::" (EVar "own") (EApp (EApp (EVar "map") (EApp (EApp (EVar "methodInventoryRow") (EVar "name")) (EVar "prose"))) (EApp (EApp (EVar "unheadedMethods") (EVar "headed")) (EVar "sig")))))))
 (DTypeSig false "inventoryKind" (TyFun (TyCon "DocEntry") (TyCon "InventoryKind")))
 (DFunDef false "inventoryKind" ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KTypeDecl") PWild)) (EVar "InvType"))
 (DFunDef false "inventoryKind" ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KImplOn" PWild) PWild)) (EVar "InvInstance"))
@@ -2682,11 +2700,15 @@ loadFailureText filename roots =
 (DTypeSig true "renderIndex" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
 (DFunDef false "renderIndex" ((PVar "mds")) (EApp (EVar "stringConcat") (EBinOp "::" (ELit (LString "# Library Index\n\n")) (EApp (EApp (EVar "map") (EVar "renderIndexModule")) (EVar "mds")))))
 (DTypeSig false "renderIndexModule" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
-(DFunDef false "renderIndexModule" ((PCon "ModuleDoc" (PVar "name") (PVar "header") (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "head") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "## [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".md)\n\n")))) (DoLet false false (PVar "summary") (EApp (EVar "firstSentence") (EApp (EVar "renderDocProse") (EVar "header")))) (DoLet false false (PVar "summaryBlock") (EIf (EBinOp "==" (EVar "summary") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "summary") (ELit (LString "\n\n"))))) (DoLet false false (PVar "listed") (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e")))))) (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "name")) (EVar "entries"))) (DoLet false false (PVar "links") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "renderIndexLink") (EVar "name")) (EVar "tbl"))) (EVar "listed")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "summaryBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "links"))) (ELit (LString "\n\n"))))))
-(DTypeSig false "renderIndexLink" (TyFun (TyCon "String") (TyFun (TyCon "AnchorTable") (TyFun (TyCon "DocEntry") (TyCon "String")))))
-(DFunDef false "renderIndexLink" ((PVar "moduleName") (PVar "tbl") (PVar "e")) (EMatch (EVar "e") (arm (PCon "DocEntry" (PVar "name") (PVar "sig") PWild PWild PWild PWild) () (EBlock (DoLet false false (PVar "target") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "moduleName"))) (ELit (LString ".md#"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "anchorOf") (EVar "tbl")) (EVar "e")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "- [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "indexSignature") (EVar "name")) (EVar "sig")))) (ELit (LString ""))) (EApp (EApp (EVar "indexMethodRows") (EVar "target")) (EVar "sig")))))))))
-(DTypeSig false "indexMethodRows" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "indexMethodRows" ((PVar "target") (PVar "sig")) (EApp (EApp (EVar "map") (EApp (EVar "methodRow") (EVar "target"))) (EApp (EVar "typedMethods") (EVar "sig"))))
+(DFunDef false "renderIndexModule" ((PCon "ModuleDoc" (PVar "name") (PVar "header") (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "head") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "## [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".md)\n\n")))) (DoLet false false (PVar "summary") (EApp (EVar "firstSentence") (EApp (EVar "renderDocProse") (EVar "header")))) (DoLet false false (PVar "summaryBlock") (EIf (EBinOp "==" (EVar "summary") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "summary") (ELit (LString "\n\n"))))) (DoLet false false (PVar "listed") (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e")))))) (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "name")) (EVar "entries"))) (DoLet false false (PVar "links") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "renderIndexLink") (EVar "name")) (EVar "tbl")) (EApp (EVar "headedNames") (EVar "entries")))) (EVar "listed")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "summaryBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "links"))) (ELit (LString "\n\n"))))))
+(DTypeSig false "renderIndexLink" (TyFun (TyCon "String") (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "DocEntry") (TyCon "String"))))))
+(DFunDef false "renderIndexLink" ((PVar "moduleName") (PVar "tbl") (PVar "headed") (PVar "e")) (EMatch (EVar "e") (arm (PCon "DocEntry" (PVar "name") (PVar "sig") PWild PWild PWild PWild) () (EBlock (DoLet false false (PVar "target") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "moduleName"))) (ELit (LString ".md#"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "anchorOf") (EVar "tbl")) (EVar "e")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "- [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "indexSignature") (EVar "name")) (EVar "sig")))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "indexMethodRows") (EVar "headed")) (EVar "target")) (EVar "sig")))))))))
+(DTypeSig false "indexMethodRows" (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "indexMethodRows" ((PVar "headed") (PVar "target") (PVar "sig")) (EApp (EApp (EVar "map") (EApp (EVar "methodRow") (EVar "target"))) (EApp (EApp (EVar "unheadedMethods") (EVar "headed")) (EVar "sig"))))
+(DTypeSig false "headedNames" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String"))))
+(DFunDef false "headedNames" ((PVar "entries")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "entries") (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))))))) (EApp (EVar "map") (ELam ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild PWild)) (EVar "name")))) (EVar "S.fromList")))
+(DTypeSig false "unheadedMethods" (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "unheadedMethods" ((PVar "headed") (PVar "sig")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "name") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "headed"))))) (EApp (EVar "typedMethods") (EVar "sig"))))
 (DTypeSig false "typedMethods" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "typedMethods" ((PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PCons (PVar "first") (PVar "methods")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "interface "))) (EVar "first")))) (EBlock (DoLet false false (PVar "goal") (EApp (EVar "interfaceGoal") (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 10))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "ty"))) (ETuple (EVar "name") (EApp (EApp (EVar "constrainedBy") (EVar "goal")) (EVar "ty"))))) (EApp (EApp (EVar "filterMap") (EVar "methodOf")) (EVar "methods")))))) (arm PWild () (EListLit))))
 (DTypeSig false "methodRow" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))
@@ -2721,12 +2743,12 @@ loadFailureText filename roots =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false) (mem "parseResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "KindAnn" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "ctorBindersSource" false) (mem "tyParamSources" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "Require" true) (mem "LetBind" true) (mem "Pat" true) (mem "UsePath" true) (mem "UseMember" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "DeriveRef" false) (mem "deriveRefName" false) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "KindAnn" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "ctorBindersSource" false) (mem "tyParamSources" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "Require" true) (mem "LetBind" true) (mem "Pat" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "DeriveRef" false) (mem "deriveRefName" false) (mem "authTermsSurface" false))))
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "preludeAliases" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "ppScheme" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "pubSchemes" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "internalExterns" false))))
-(DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "projectEntrySchemes" false) (mem "freshLoad" false) (mem "loadErrorText" false))))
@@ -2735,6 +2757,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "value" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseAlias ("map") "M"))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("string") ((mem "countWhere" false) (mem "split" false) (mem "toLowerAscii" false) (mem "trimAscii" false) (mem "trimRight" false))))
 (DUse false (UseAlias ("string") "Str"))
@@ -2931,29 +2954,41 @@ loadFailureText filename roots =
 (DFunDef false "derivesOf" (PWild) (EVar "None"))
 (DTypeSig false "derivingEntries" (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyCon "DeriveShape")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))))))))))
 (DFunDef false "derivingEntries" ((PVar "bare") (PVar "decl") (PVar "line") (PVar "schemes") (PVar "tbl") (PTuple (PVar "tyName") (PVar "params") (PVar "kinds") (PVar "derives") (PVar "shape"))) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoLet false false (PVar "own") (EMatch (EApp (EApp (EApp (EVar "renderSig") (EVar "bare")) (EVar "decl")) (EVar "schemes")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "name") (PVar "sigStr"))) () (EListLit (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "name")) (EVar "sigStr")) (ELit (LString ""))) (EVar "doc")) (EApp (EVar "declKind") (EVar "decl"))) (EVar "line"))))))) (DoExpr (EBinOp "++" (EVar "own") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "derivedEntries") (EVar "tyName")) (EVar "params")) (EVar "kinds")) (EVar "shape")) (EVar "line")) (EVar "derives"))))))
-(DTypeSig false "reexportEntries" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry")))))))))
-(DFunDef false "reexportEntries" ((PVar "line") (PVar "schemes") (PVar "tbl") (PVar "origins") (PTuple (PVar "path") (PVar "members"))) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoLet false false (PVar "originMod") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reexportEntriesGo") (EVar "originMod")) (EVar "members")) (EVar "schemes")) (EApp (EApp (EVar "originSchemesOf") (EVar "originMod")) (EVar "origins"))) (EVar "doc")) (EVar "line")))))
-(DTypeSig false "reexportEntriesGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "UseMember")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))))))))))
-(DFunDef false "reexportEntriesGo" ((PVar "originMod") (PVar "xs0") (PVar "schemes") (PVar "originSchemes") (PVar "doc") (PVar "line")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest"))) (EBlock (DoLet false false (PVar "local") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "origin") (EApp (EVar "useMemberOrigin") (EVar "m"))) (DoLet false false (PVar "sigStr") (EMatch (EApp (EApp (EVar "lookupScheme") (EVar "local")) (EVar "schemes")) (arm (PCon "Some" (PVar "s")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "local"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppScheme") (EVar "s")))) (ELit (LString "")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupScheme") (EVar "origin")) (EVar "originSchemes")) (arm (PCon "Some" (PVar "s")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "local"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppScheme") (EVar "s")))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "local"))) (ELit (LString " : re-export of "))) (EApp (EVar "$core.display") (EVar "originMod"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString "")))))))) (DoExpr (EBinOp "::" (ETuple (EVar "local") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "local")) (EVar "sigStr")) (ELit (LString ""))) (EVar "doc")) (EVar "KPlain")) (EVar "line"))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "originSchemesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
-(DFunDef false "originSchemesOf" (PWild (PList)) (EListLit))
-(DFunDef false "originSchemesOf" ((PVar "mid") (PCons (PTuple (PVar "m") (PVar "ss")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "mid") (EVar "m")) (EVar "ss") (EIf (EVar "otherwise") (EApp (EApp (EVar "originSchemesOf") (EVar "mid")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "originSchemeTable" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))))
-(DFunDef false "originSchemeTable" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "d") (PVar "ds"))) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "go") (EVar "ds"))) (DoExpr (EMatch (EApp (EVar "useGroupOf") (EVar "d")) (arm (PCon "None") () (EVar "rest")) (arm (PCon "Some" (PTuple (PVar "path") PWild)) () (EBlock (DoLet false false (PVar "mid") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path"))) (DoExpr (EIf (EApp (EApp (EVar "hasOriginEntry") (EVar "mid")) (EVar "rest")) (EVar "rest") (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "originModuleSchemes") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "path"))) (EVar "rest")))))))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "hasOriginEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyCon "Bool"))))
-(DFunDef false "hasOriginEntry" (PWild (PList)) (EVar "False"))
-(DFunDef false "hasOriginEntry" ((PVar "mid") (PCons (PTuple (PVar "m") PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "mid") (EVar "m")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "hasOriginEntry") (EVar "mid")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "originModuleSchemes" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))))
-(DFunDef false "originModuleSchemes" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "path")) (EMatch (EApp (EApp (EVar "findOriginFile") (EVar "roots")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "path"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "p")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ss")) () (EApp (EVar "pubSchemes") (EVar "ss")))))))
+(DData Private "Origin" () ((variant "Origin" (ConNamed (field "originSurface" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Surface"))) (field "originSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))) ())
+(DData Private "Surface" () ((variant "Written" (ConPos (TyCon "Ty"))) (variant "Method" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "Declared" (ConPos (TyCon "Decl")))) ())
+(DTypeSig false "noOrigin" (TyCon "Origin"))
+(DFunDef false "noOrigin" () (ERecordCreate "Origin" ((fa "originSurface" (EVar "M.empty")) (fa "originSchemes" (EListLit)))))
+(DTypeSig false "reexportEntries" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))))))))
+(DFunDef false "reexportEntries" ((PVar "line") (PVar "tbl") (PVar "origins") (PTuple (PVar "path") (PVar "members"))) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoLet false false (PVar "originMod") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path"))) (DoLet false false (PVar "origin") (EApp (EApp (EVar "optionOr") (EVar "noOrigin")) (EApp (EApp (EVar "lookupAssoc") (EVar "originMod")) (EVar "origins")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EBlock (DoLet false false (PVar "local") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "sig") (EApp (EApp (EApp (EVar "reexportSig") (EVar "originMod")) (EVar "origin")) (EVar "m"))) (DoExpr (ETuple (EVar "local") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "local")) (EVar "sig")) (ELit (LString ""))) (EVar "doc")) (EVar "KPlain")) (EVar "line"))))))) (EVar "members")))))
+(DTypeSig false "reexportSig" (TyFun (TyCon "String") (TyFun (TyCon "Origin") (TyFun (TyCon "UseMember") (TyCon "String")))))
+(DFunDef false "reexportSig" ((PVar "originMod") (PVar "origin") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "byOrigin") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : re-export of "))) (EApp (EVar "$core.display") (EVar "originMod"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EFieldAccess (EVar "origin") "originSurface")) (arm (PCon "Some" (PCon "Written" (PVar "ty"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppTyDoc") (EVar "ty")))) (ELit (LString "")))) (arm (PCon "Some" (PCon "Method" (PVar "goal") (PVar "ty"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "constrainedBy") (EVar "goal")) (EApp (EVar "ppTyDoc") (EVar "ty"))))) (ELit (LString "")))) (arm (PCon "Some" (PCon "Declared" (PVar "decl"))) () (EApp (EApp (EVar "optionOr") (EVar "byOrigin")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EVar "renderSig") (EVar "False")) (EApp (EApp (EVar "asReexported") (EVar "m")) (EVar "decl"))) (EFieldAccess (EVar "origin") "originSchemes"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupScheme") (EVar "name")) (EFieldAccess (EVar "origin") "originSchemes")) (arm (PCon "Some" (PVar "s")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppScheme") (EVar "s")))) (ELit (LString "")))) (arm (PCon "None") () (EVar "byOrigin"))))))))
+(DTypeSig false "asReexported" (TyFun (TyCon "UseMember") (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "asReexported" ((PCon "UseMember" PWild (PCon "False") PWild PWild) (PAs "decl" (PRec "DData" ((rf "dataName" PWild)) false))) (EVariantUpdate "DData" (EVar "decl") ((fa "dataVis" (EVar "VisAbstract")))))
+(DFunDef false "asReexported" (PWild (PVar "decl")) (EVar "decl"))
+(DTypeSig false "surfacesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Surface"))))
+(DFunDef false "surfacesOf" ((PVar "decls")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "surface"))) (EIf (EApp (EApp (EVar "M.has") (EVar "name")) (EVar "acc")) (EVar "acc") (EApp (EApp (EApp (EVar "M.insert") (EVar "name")) (EVar "surface")) (EVar "acc"))))) (EVar "M.empty")) (EApp (EApp (EVar "concatMapDoc") (EVar "declSurfaces")) (EVar "decls"))))
+(DTypeSig false "declSurfaces" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Surface")))))
+(DFunDef false "declSurfaces" ((PCon "DAttrib" PWild (PVar "decl"))) (EApp (EVar "declSurfaces") (EVar "decl")))
+(DFunDef false "declSurfaces" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") PWild)) (EListLit (ETuple (EVar "name") (EApp (EVar "Written") (EVar "ty")))))
+(DFunDef false "declSurfaces" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "name")) (rf "edTy" (PVar "ty"))) true))) (EListLit (ETuple (EVar "name") (EApp (EVar "Written") (EVar "ty")))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DInterface" ((rf "name" None) (rf "typarams" None) (rf "methods" None)) false))) (EBlock (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EVar "typarams")))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl"))) (EApp (EApp (EMethodRef "map") (ELam ((PCon "IfaceMethod" (PVar "method") (PVar "ty") PWild PWild)) (ETuple (EVar "method") (EApp (EApp (EVar "Method") (EVar "goal")) (EVar "ty"))))) (EVar "methods"))))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DData" ((rf "dataName" (PVar "name"))) false))) (EListLit (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl")))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DNewtype" ((rf "newtypeName" (PVar "name"))) false))) (EListLit (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl")))))
+(DFunDef false "declSurfaces" ((PAs "decl" (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "name"))) false))) (EListLit (ETuple (EVar "name") (EApp (EVar "Declared") (EVar "decl")))))
+(DFunDef false "declSurfaces" (PWild) (EListLit))
+(DTypeSig false "originTable" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin")))))))))
+(DFunDef false "originTable" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "path")) (EApp (EApp (EApp (EApp (EVar "originOf") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "path"))))) (EApp (EApp (EVar "dedupBy") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EMethodRef "filterMap") (EVar "useGroupOf")) (EVar "decls"))))))
+(DTypeSig false "originOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Origin")))))))
+(DFunDef false "originOf" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "roots") (PVar "path")) (EMatch (EApp (EApp (EVar "findOriginFile") (EVar "roots")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "path"))) (arm (PCon "None") () (EVar "noOrigin")) (arm (PCon "Some" (PVar "p")) () (ERecordCreate "Origin" ((fa "originSurface" (EMatch (EApp (EApp (EMethodRef "map") (EVar "parseResult")) (EApp (EVar "readSource") (EVar "p"))) (arm (PCon "Ok" (PCon "Ok" (PVar "decls"))) () (EApp (EVar "surfacesOf") (EVar "decls"))) (arm PWild () (EVar "M.empty")))) (fa "originSchemes" (EMatch (EApp (EVar "projectEntrySchemes") (EApp (EApp (EApp (EApp (EApp (EVar "freshLoad") (ELam (PWild) (EVar "None"))) (EVar "p")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ss")) () (EApp (EVar "pubSchemes") (EVar "ss"))))))))))
 (DTypeSig false "findOriginFile" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "findOriginFile" ((PList) PWild) (EVar "None"))
 (DFunDef false "findOriginFile" ((PCons (PVar "r") (PVar "rs")) (PVar "rel")) (EBlock (DoLet false false (PVar "p") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ".mdk")))) (DoExpr (EIf (EApp (EVar "fileExists") (EVar "p")) (EApp (EVar "Some") (EVar "p")) (EApp (EApp (EVar "findOriginFile") (EVar "rs")) (EVar "rel"))))))
 (DTypeSig false "useGroupOf" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "UseMember"))))))
 (DFunDef false "useGroupOf" ((PCon "DUse" (PCon "True") (PCon "UseGroup" (PVar "path") (PVar "members")) PWild)) (EApp (EVar "Some") (ETuple (EVar "path") (EVar "members"))))
 (DFunDef false "useGroupOf" (PWild) (EVar "None"))
-(DTypeSig false "extractEntries" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "DocEntry")))))))))
+(DTypeSig false "extractEntries" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "DocEntry")))))))))
 (DFunDef false "extractEntries" ((PVar "bare") (PVar "decls") (PVar "positions") (PVar "schemes") (PVar "origins") (PVar "comments")) (EBlock (DoLet false false (PVar "tbl") (EApp (EVar "buildCommentTbl") (EVar "comments"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "zipDoc") (EVar "decls")) (EVar "positions"))) (DoLet false false (PVar "heads") (EApp (EVar "clauseHeads") (EVar "decls"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "extractFold") (EVar "bare")) (EVar "heads")) (EVar "pairs")) (EVar "schemes")) (EVar "origins")) (EVar "tbl")) (EListLit)) (EApp (EVar "S.fromList") (EListLit)))) (DoExpr (EApp (EVar "reverseL") (EApp (EVar "fst") (EVar "result"))))))
-(DTypeSig false "extractFold" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String"))))))))))))
+(DTypeSig false "extractFold" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String"))))))))))))
 (DFunDef false "extractFold" ((PVar "bare") (PVar "heads") (PVar "xs0") (PVar "schemes") (PVar "origins") (PVar "tbl") (PVar "revs0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "revEntries") (PVar "seen")) (ETuple (EVar "revEntries") (EVar "seen"))) (clause ((PCons (PTuple (PCon "DAttrib" PWild (PVar "decl")) (PVar "dp")) (PVar "rest")) (PVar "revEntries") (PVar "seen")) (EApp (EApp (EApp (EVar "go") (EBinOp "::" (ETuple (EVar "decl") (EVar "dp")) (EVar "rest"))) (EVar "revEntries")) (EVar "seen"))) (clause ((PCons (PTuple (PVar "decl") (PVar "dp")) (PVar "rest")) (PVar "revEntries") (PVar "seen")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "declPosLine") (EVar "dp"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "multiEntriesFor") (EVar "bare")) (EVar "decl")) (EVar "line")) (EVar "schemes")) (EVar "origins")) (EVar "tbl")) (arm (PCon "Some" (PVar "extras")) () (EBlock (DoLet false false (PVar "acc") (EApp (EApp (EApp (EVar "foldExtras") (EVar "extras")) (EVar "revEntries")) (EVar "seen"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EVar "fst") (EVar "acc"))) (EApp (EVar "snd") (EVar "acc")))))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "renderSig") (EVar "bare")) (EVar "decl")) (EVar "schemes")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "revEntries")) (EVar "seen"))) (arm (PCon "Some" (PTuple (PVar "name") (PVar "sigStr"))) () (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "revEntries")) (EVar "seen")) (EBlock (DoLet false false (PVar "doc") (EApp (EApp (EVar "findDocForLine") (EVar "tbl")) (EVar "line"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "name")) (EVar "sigStr")) (EApp (EApp (EVar "headFor") (EVar "name")) (EVar "heads"))) (EVar "doc")) (EApp (EVar "declKind") (EVar "decl"))) (EVar "line")) (EVar "revEntries"))) (EApp (EApp (EVar "S.insert") (EVar "name")) (EVar "seen"))))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "revs0")) (EVar "seen0"))))
 (DTypeSig false "insertSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "List") (TyCon "DocEntry")))))
 (DFunDef false "insertSections" ((PList) (PVar "entries")) (EVar "entries"))
@@ -2963,8 +2998,8 @@ loadFailureText filename roots =
 (DFunDef false "sectionEntry" ((PVar "line") (PVar "title")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DocEntry") (EVar "title")) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString ""))) (EVar "KSection")) (EVar "line")))
 (DTypeSig false "entryLine" (TyFun (TyCon "DocEntry") (TyCon "Int")))
 (DFunDef false "entryLine" ((PCon "DocEntry" PWild PWild PWild PWild PWild (PVar "line"))) (EVar "line"))
-(DTypeSig false "multiEntriesFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry")))))))))))
-(DFunDef false "multiEntriesFor" ((PVar "bare") (PVar "decl") (PVar "line") (PVar "schemes") (PVar "origins") (PVar "tbl")) (EMatch (EApp (EVar "letgroupOf") (EVar "decl")) (arm (PCon "Some" (PTuple (PVar "isPub") (PVar "bindings"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "allLetgroupEntries") (EVar "isPub")) (EVar "bindings")) (EVar "line")) (EVar "schemes")) (EVar "tbl")))) (arm (PCon "None") () (EMatch (EApp (EVar "useGroupOf") (EVar "decl")) (arm (PCon "Some" (PVar "pm")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "reexportEntries") (EVar "line")) (EVar "schemes")) (EVar "tbl")) (EVar "origins")) (EVar "pm")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "derivingEntries") (EVar "bare")) (EVar "decl")) (EVar "line")) (EVar "schemes")) (EVar "tbl"))) (EApp (EVar "derivesOf") (EVar "decl"))))))))
+(DTypeSig false "multiEntriesFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Origin"))) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry")))))))))))
+(DFunDef false "multiEntriesFor" ((PVar "bare") (PVar "decl") (PVar "line") (PVar "schemes") (PVar "origins") (PVar "tbl")) (EMatch (EApp (EVar "letgroupOf") (EVar "decl")) (arm (PCon "Some" (PTuple (PVar "isPub") (PVar "bindings"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "allLetgroupEntries") (EVar "isPub")) (EVar "bindings")) (EVar "line")) (EVar "schemes")) (EVar "tbl")))) (arm (PCon "None") () (EMatch (EApp (EVar "useGroupOf") (EVar "decl")) (arm (PCon "Some" (PVar "pm")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "reexportEntries") (EVar "line")) (EVar "tbl")) (EVar "origins")) (EVar "pm")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "derivingEntries") (EVar "bare")) (EVar "decl")) (EVar "line")) (EVar "schemes")) (EVar "tbl"))) (EApp (EVar "derivesOf") (EVar "decl"))))))))
 (DTypeSig false "foldExtras" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "DocEntry"))) (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String")))))))
 (DFunDef false "foldExtras" ((PList) (PVar "revEntries") (PVar "seen")) (ETuple (EVar "revEntries") (EVar "seen")))
 (DFunDef false "foldExtras" ((PCons (PTuple (PVar "name") (PVar "e")) (PVar "rest")) (PVar "revEntries") (PVar "seen")) (EIf (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EVar "foldExtras") (EVar "rest")) (EVar "revEntries")) (EVar "seen")) (EApp (EApp (EApp (EVar "foldExtras") (EVar "rest")) (EBinOp "::" (EVar "e") (EVar "revEntries"))) (EApp (EApp (EVar "S.insert") (EVar "name")) (EVar "seen")))))
@@ -3010,9 +3045,14 @@ loadFailureText filename roots =
 (DFunDef false "renderDocSegment" ((PCon "ExampleSeg" (PVar "ls"))) (EBinOp "++" (EBinOp "++" (ELit (LString "```medaka\n")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "ls"))) (ELit (LString "\n```"))))
 (DTypeSig false "renderDocProse" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "renderDocProse" ((PVar "doc")) (EIf (EBinOp "==" (EVar "doc") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "segs") (EApp (EVar "docSegments") (EApp (EVar "splitNl") (EVar "doc")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n\n"))) (EApp (EApp (EMethodRef "map") (EVar "renderDocSegment")) (EVar "segs")))))))
-(DTypeSig false "moduleHeaderFrom" (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyCon "String")))
-(DFunDef false "moduleHeaderFrom" ((PList)) (ELit (LString "")))
-(DFunDef false "moduleHeaderFrom" ((PCons (PTuple (PVar "startLine") (PVar "text") (PVar "b")) (PVar "rest"))) (EApp (EVar "markedDoc") (EApp (EApp (EVar "collectHeaderLines") (EBinOp "::" (ETuple (EVar "startLine") (EVar "text") (EVar "b")) (EVar "rest"))) (EVar "startLine"))))
+(DTypeSig false "moduleHeaderFrom" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyCon "String"))))
+(DFunDef false "moduleHeaderFrom" (PWild (PList)) (ELit (LString "")))
+(DFunDef false "moduleHeaderFrom" ((PVar "firstDecl") (PAs "tbl" (PCons (PTuple (PVar "startLine") PWild PWild) PWild))) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "collectHeaderLines") (EVar "tbl")) (EVar "startLine"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EBinOp "+" (EVar "startLine") (EApp (EMethodRef "length") (EVar "rows"))) (EVar "$sec$s")))) (EVar "firstDecl")) (ELit (LString "")) (EApp (EVar "markedDoc") (EVar "rows"))))))
+(DTypeSig false "firstDeclLine" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "firstDeclLine" ((PVar "decls") (PVar "positions")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zipDoc") (EVar "decls")) (EVar "positions")) (EApp (EDictApp "find") (ELam ((PTuple (PVar "decl") PWild)) (EApp (EVar "not") (EApp (EVar "isPlainImport") (EVar "decl")))))) (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "pos"))) (EApp (EVar "declPosLine") (EVar "pos"))))))
+(DTypeSig false "isPlainImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isPlainImport" ((PCon "DUse" (PVar "isPub") PWild PWild)) (EApp (EVar "not") (EVar "isPub")))
+(DFunDef false "isPlainImport" (PWild) (EVar "False"))
 (DTypeSig false "collectHeaderLines" (TyFun (TyApp (TyCon "List") (TyCon "CommentRow")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CommentRow")))))
 (DFunDef false "collectHeaderLines" ((PVar "tbl") (PVar "line")) (EMatch (EApp (EApp (EVar "lookupLineLast") (EVar "tbl")) (EVar "line")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "t") (PVar "b"))) () (EBinOp "::" (ETuple (EVar "line") (EVar "t") (EVar "b")) (EApp (EApp (EVar "collectHeaderLines") (EVar "tbl")) (EBinOp "+" (EVar "line") (ELit (LInt 1))))))))
 (DTypeSig false "renderMarkdown" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String")))))
@@ -3090,12 +3130,7 @@ loadFailureText filename roots =
 (DTypeSig true "docParseError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "docParseError" ((PVar "path") (PVar "src")) (EMatch (EApp (EVar "parseResult") (EVar "src")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorLine") (EVar "e")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorCol") (EVar "e")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString "")))))))
 (DTypeSig true "computeModuleDoc" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ModuleDoc"))))))))
-(DFunDef false "computeModuleDoc" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "src") (PVar "filename") (PVar "roots")) (EBlock (DoLet false false (PVar "parsed") (EApp (EVar "parseWithPositions") (EVar "src"))) (DoLet false false (PVar "rawDecls") (EApp (EVar "fst") (EVar "parsed"))) (DoLet false false (PVar "positions") (EApp (EVar "positionsDecls") (EApp (EVar "snd") (EVar "parsed")))) (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoLet false false (PVar "schemes") (EApp (EApp (EApp (EApp (EApp (EVar "docSchemesFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "filename")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "origins") (EApp (EApp (EApp (EApp (EVar "originSchemeTable") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "moduleName") (EApp (EApp (EVar "docModuleName") (EVar "roots")) (EVar "filename"))) (DoLet false false (PVar "tbl") (EApp (EVar "buildCommentTbl") (EVar "comments"))) (DoLet false false (PVar "header") (EApp (EVar "moduleHeaderFrom") (EVar "tbl"))) (DoLet false false (PVar "primitiveLayer") (EApp (EVar "preludeOnlyModule") (EVar "moduleName"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "dropInternalExterns") (EVar "primitiveLayer")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "extractEntries") (EVar "primitiveLayer")) (EVar "rawDecls")) (EVar "positions")) (EVar "schemes")) (EVar "origins")) (EVar "comments")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ModuleDoc") (EVar "moduleName")) (EApp (EApp (EVar "dedupHeader") (EVar "header")) (EVar "entries"))) (EApp (EApp (EVar "insertSections") (EApp (EVar "sectionsFrom") (EVar "tbl"))) (EVar "entries"))) (EApp (EVar "declaredTypeNames") (EVar "rawDecls"))))))
-(DTypeSig false "dedupHeader" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String"))))
-(DFunDef false "dedupHeader" ((PVar "header") (PVar "entries")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "header") (ELit (LString ""))) (EBinOp "==" (EVar "header") (EApp (EVar "firstEntryDoc") (EVar "entries")))) (ELit (LString "")) (EVar "header")))
-(DTypeSig false "firstEntryDoc" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyCon "String")))
-(DFunDef false "firstEntryDoc" ((PList)) (ELit (LString "")))
-(DFunDef false "firstEntryDoc" ((PCons (PCon "DocEntry" PWild PWild PWild (PVar "doc") PWild PWild) PWild)) (EVar "doc"))
+(DFunDef false "computeModuleDoc" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "src") (PVar "filename") (PVar "roots")) (EBlock (DoLet false false (PVar "parsed") (EApp (EVar "parseWithPositions") (EVar "src"))) (DoLet false false (PVar "rawDecls") (EApp (EVar "fst") (EVar "parsed"))) (DoLet false false (PVar "positions") (EApp (EVar "positionsDecls") (EApp (EVar "snd") (EVar "parsed")))) (DoLet false false (PVar "comments") (EApp (EVar "collectComments") (EVar "src"))) (DoLet false false (PVar "schemes") (EApp (EApp (EApp (EApp (EApp (EVar "docSchemesFor") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "filename")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "origins") (EApp (EApp (EApp (EApp (EVar "originTable") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "roots")) (EVar "rawDecls"))) (DoLet false false (PVar "moduleName") (EApp (EApp (EVar "docModuleName") (EVar "roots")) (EVar "filename"))) (DoLet false false (PVar "tbl") (EApp (EVar "buildCommentTbl") (EVar "comments"))) (DoLet false false (PVar "header") (EApp (EApp (EVar "moduleHeaderFrom") (EApp (EApp (EVar "firstDeclLine") (EVar "rawDecls")) (EVar "positions"))) (EVar "tbl"))) (DoLet false false (PVar "primitiveLayer") (EApp (EVar "preludeOnlyModule") (EVar "moduleName"))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "dropInternalExterns") (EVar "primitiveLayer")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "extractEntries") (EVar "primitiveLayer")) (EVar "rawDecls")) (EVar "positions")) (EVar "schemes")) (EVar "origins")) (EVar "comments")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ModuleDoc") (EVar "moduleName")) (EVar "header")) (EApp (EApp (EVar "insertSections") (EApp (EVar "sectionsFrom") (EVar "tbl"))) (EVar "entries"))) (EApp (EVar "declaredTypeNames") (EVar "rawDecls"))))))
 (DTypeSig true "renderModulePage" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
 (DFunDef false "renderModulePage" ((PCon "ModuleDoc" (PVar "name") (PVar "header") (PVar "entries") PWild)) (EApp (EApp (EApp (EVar "renderMarkdown") (EVar "name")) (EVar "header")) (EVar "entries")))
 (DTypeSig true "rebucketLibraryImpls" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyApp (TyCon "List") (TyCon "ModuleDoc"))))
@@ -3165,7 +3200,7 @@ loadFailureText filename roots =
 (DTypeSig true "renderInventory" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
 (DFunDef false "renderInventory" ((PVar "mds")) (EBinOp "++" (EBinOp "++" (ELit (LString "[\n")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ",\n"))) (EApp (EApp (EMethodRef "map") (EVar "render")) (EApp (EApp (EVar "concatMapDoc") (EVar "inventoryEntriesFor")) (EVar "mds")))))) (ELit (LString "\n]\n"))))
 (DTypeSig false "inventoryEntriesFor" (TyFun (TyCon "ModuleDoc") (TyApp (TyCon "List") (TyCon "Json"))))
-(DFunDef false "inventoryEntriesFor" ((PCon "ModuleDoc" (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoLet false false (PVar "exported") (EApp (EVar "S.fromList") (EApp (EApp (EVar "concatMapDoc") (EVar "exportedNames")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e")))))) (EVar "entries"))))) (DoLet false false (PVar "held") (EApp (EApp (EVar "heldAliases") (EVar "moduleName")) (EVar "exported"))) (DoExpr (EApp (EApp (EVar "concatMapDoc") (ELam ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (EListLit) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "inventoryJson") (EVar "moduleName")) (EApp (EApp (EApp (EVar "inventoryAnchor") (EVar "tbl")) (EVar "entries")) (EVar "e"))) (EVar "held"))) (EApp (EVar "inventoryRows") (EVar "e")))))) (EVar "entries")))))
+(DFunDef false "inventoryEntriesFor" ((PCon "ModuleDoc" (PVar "moduleName") PWild (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "moduleName")) (EVar "entries"))) (DoLet false false (PVar "exported") (EApp (EVar "S.fromList") (EApp (EApp (EVar "concatMapDoc") (EVar "exportedNames")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e")))))) (EVar "entries"))))) (DoLet false false (PVar "held") (EApp (EApp (EVar "heldAliases") (EVar "moduleName")) (EVar "exported"))) (DoLet false false (PVar "headed") (EApp (EVar "headedNames") (EVar "entries"))) (DoExpr (EApp (EApp (EVar "concatMapDoc") (ELam ((PVar "e")) (EIf (EApp (EVar "isSection") (EVar "e")) (EListLit) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "inventoryJson") (EVar "moduleName")) (EApp (EApp (EApp (EVar "inventoryAnchor") (EVar "tbl")) (EVar "entries")) (EVar "e"))) (EVar "held"))) (EApp (EApp (EVar "inventoryRows") (EVar "headed")) (EVar "e")))))) (EVar "entries")))))
 (DData Private "InventoryRow" () ((variant "InventoryRow" (ConNamed (field "name" (TyCon "String")) (field "kind" (TyCon "InventoryKind")) (field "signature" (TyCon "String")) (field "call" (TyCon "String")) (field "summary" (TyCon "String")) (field "doc" (TyCon "String")) (field "within" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Private "InventoryKind" () ((variant "InvValue" (ConPos)) (variant "InvType" (ConPos)) (variant "InvInterface" (ConPos)) (variant "InvMethod" (ConPos)) (variant "InvInstance" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "InventoryKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "InvValue") (PCon "InvValue")) () (EVar "True")) (arm (PTuple (PCon "InvType") (PCon "InvType")) () (EVar "True")) (arm (PTuple (PCon "InvInterface") (PCon "InvInterface")) () (EVar "True")) (arm (PTuple (PCon "InvMethod") (PCon "InvMethod")) () (EVar "True")) (arm (PTuple (PCon "InvInstance") (PCon "InvInstance")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -3175,8 +3210,8 @@ loadFailureText filename roots =
 (DFunDef false "inventoryKindName" ((PCon "InvInterface")) (ELit (LString "interface")))
 (DFunDef false "inventoryKindName" ((PCon "InvMethod")) (ELit (LString "method")))
 (DFunDef false "inventoryKindName" ((PCon "InvInstance")) (ELit (LString "instance")))
-(DTypeSig false "inventoryRows" (TyFun (TyCon "DocEntry") (TyApp (TyCon "List") (TyCon "InventoryRow"))))
-(DFunDef false "inventoryRows" ((PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") PWild PWild))) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "own") (ERecordCreate "InventoryRow" ((fa "name" (EVar "name")) (fa "kind" (EApp (EVar "inventoryKind") (EVar "e"))) (fa "signature" (EVar "sig")) (fa "call" (EVar "head")) (fa "summary" (EApp (EVar "firstSentence") (EVar "prose"))) (fa "doc" (EVar "prose")) (fa "within" (EVar "None"))))) (DoExpr (EBinOp "::" (EVar "own") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "methodInventoryRow") (EVar "name")) (EVar "prose"))) (EApp (EVar "typedMethods") (EVar "sig")))))))
+(DTypeSig false "inventoryRows" (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "DocEntry") (TyApp (TyCon "List") (TyCon "InventoryRow")))))
+(DFunDef false "inventoryRows" ((PVar "headed") (PAs "e" (PCon "DocEntry" (PVar "name") (PVar "sig") (PVar "head") (PVar "doc") PWild PWild))) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "renderDocProse") (EVar "doc"))) (DoLet false false (PVar "own") (ERecordCreate "InventoryRow" ((fa "name" (EVar "name")) (fa "kind" (EApp (EVar "inventoryKind") (EVar "e"))) (fa "signature" (EVar "sig")) (fa "call" (EVar "head")) (fa "summary" (EApp (EVar "firstSentence") (EVar "prose"))) (fa "doc" (EVar "prose")) (fa "within" (EVar "None"))))) (DoExpr (EBinOp "::" (EVar "own") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "methodInventoryRow") (EVar "name")) (EVar "prose"))) (EApp (EApp (EVar "unheadedMethods") (EVar "headed")) (EVar "sig")))))))
 (DTypeSig false "inventoryKind" (TyFun (TyCon "DocEntry") (TyCon "InventoryKind")))
 (DFunDef false "inventoryKind" ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KTypeDecl") PWild)) (EVar "InvType"))
 (DFunDef false "inventoryKind" ((PCon "DocEntry" PWild PWild PWild PWild (PCon "KImplOn" PWild) PWild)) (EVar "InvInstance"))
@@ -3211,11 +3246,15 @@ loadFailureText filename roots =
 (DTypeSig true "renderIndex" (TyFun (TyApp (TyCon "List") (TyCon "ModuleDoc")) (TyCon "String")))
 (DFunDef false "renderIndex" ((PVar "mds")) (EApp (EVar "stringConcat") (EBinOp "::" (ELit (LString "# Library Index\n\n")) (EApp (EApp (EMethodRef "map") (EVar "renderIndexModule")) (EVar "mds")))))
 (DTypeSig false "renderIndexModule" (TyFun (TyCon "ModuleDoc") (TyCon "String")))
-(DFunDef false "renderIndexModule" ((PCon "ModuleDoc" (PVar "name") (PVar "header") (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "head") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "## [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".md)\n\n")))) (DoLet false false (PVar "summary") (EApp (EVar "firstSentence") (EApp (EVar "renderDocProse") (EVar "header")))) (DoLet false false (PVar "summaryBlock") (EIf (EBinOp "==" (EVar "summary") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "summary") (ELit (LString "\n\n"))))) (DoLet false false (PVar "listed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e")))))) (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "name")) (EVar "entries"))) (DoLet false false (PVar "links") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "renderIndexLink") (EVar "name")) (EVar "tbl"))) (EVar "listed")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "summaryBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "links"))) (ELit (LString "\n\n"))))))
-(DTypeSig false "renderIndexLink" (TyFun (TyCon "String") (TyFun (TyCon "AnchorTable") (TyFun (TyCon "DocEntry") (TyCon "String")))))
-(DFunDef false "renderIndexLink" ((PVar "moduleName") (PVar "tbl") (PVar "e")) (EMatch (EVar "e") (arm (PCon "DocEntry" (PVar "name") (PVar "sig") PWild PWild PWild PWild) () (EBlock (DoLet false false (PVar "target") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "moduleName"))) (ELit (LString ".md#"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "anchorOf") (EVar "tbl")) (EVar "e")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "- [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "indexSignature") (EVar "name")) (EVar "sig")))) (ELit (LString ""))) (EApp (EApp (EVar "indexMethodRows") (EVar "target")) (EVar "sig")))))))))
-(DTypeSig false "indexMethodRows" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "indexMethodRows" ((PVar "target") (PVar "sig")) (EApp (EApp (EMethodRef "map") (EApp (EVar "methodRow") (EVar "target"))) (EApp (EVar "typedMethods") (EVar "sig"))))
+(DFunDef false "renderIndexModule" ((PCon "ModuleDoc" (PVar "name") (PVar "header") (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "head") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "## [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ".md)\n\n")))) (DoLet false false (PVar "summary") (EApp (EVar "firstSentence") (EApp (EVar "renderDocProse") (EVar "header")))) (DoLet false false (PVar "summaryBlock") (EIf (EBinOp "==" (EVar "summary") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "summary") (ELit (LString "\n\n"))))) (DoLet false false (PVar "listed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e")))))) (EVar "entries"))) (DoLet false false (PVar "tbl") (EApp (EApp (EVar "pageAnchors") (EVar "name")) (EVar "entries"))) (DoLet false false (PVar "links") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "renderIndexLink") (EVar "name")) (EVar "tbl")) (EApp (EVar "headedNames") (EVar "entries")))) (EVar "listed")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "summaryBlock"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "links"))) (ELit (LString "\n\n"))))))
+(DTypeSig false "renderIndexLink" (TyFun (TyCon "String") (TyFun (TyCon "AnchorTable") (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "DocEntry") (TyCon "String"))))))
+(DFunDef false "renderIndexLink" ((PVar "moduleName") (PVar "tbl") (PVar "headed") (PVar "e")) (EMatch (EVar "e") (arm (PCon "DocEntry" (PVar "name") (PVar "sig") PWild PWild PWild PWild) () (EBlock (DoLet false false (PVar "target") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "moduleName"))) (ELit (LString ".md#"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "anchorOf") (EVar "tbl")) (EVar "e")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "- [`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`]("))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "indexSignature") (EVar "name")) (EVar "sig")))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "indexMethodRows") (EVar "headed")) (EVar "target")) (EVar "sig")))))))))
+(DTypeSig false "indexMethodRows" (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "indexMethodRows" ((PVar "headed") (PVar "target") (PVar "sig")) (EApp (EApp (EMethodRef "map") (EApp (EVar "methodRow") (EVar "target"))) (EApp (EApp (EVar "unheadedMethods") (EVar "headed")) (EVar "sig"))))
+(DTypeSig false "headedNames" (TyFun (TyApp (TyCon "List") (TyCon "DocEntry")) (TyApp (TyCon "S.Set") (TyCon "String"))))
+(DFunDef false "headedNames" ((PVar "entries")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "entries") (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isImpl") (EVar "e"))) (EApp (EVar "not") (EApp (EVar "isSection") (EVar "e"))))))) (EApp (EMethodRef "map") (ELam ((PCon "DocEntry" (PVar "name") PWild PWild PWild PWild PWild)) (EVar "name")))) (EVar "S.fromList")))
+(DTypeSig false "unheadedMethods" (TyFun (TyApp (TyCon "S.Set") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "unheadedMethods" ((PVar "headed") (PVar "sig")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "name") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "name")) (EVar "headed"))))) (EApp (EVar "typedMethods") (EVar "sig"))))
 (DTypeSig false "typedMethods" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "typedMethods" ((PVar "sig")) (EMatch (EApp (EVar "splitNl") (EVar "sig")) (arm (PCons (PVar "first") (PVar "methods")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "interface "))) (EVar "first")))) (EBlock (DoLet false false (PVar "goal") (EApp (EVar "interfaceGoal") (EApp (EApp (EApp (EVar "dsub") (ELit (LInt 10))) (EApp (EVar "dlen") (EVar "first"))) (EVar "first")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "ty"))) (ETuple (EVar "name") (EApp (EApp (EVar "constrainedBy") (EVar "goal")) (EVar "ty"))))) (EApp (EApp (EMethodRef "filterMap") (EVar "methodOf")) (EVar "methods")))))) (arm PWild () (EListLit))))
 (DTypeSig false "methodRow" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))

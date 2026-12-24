@@ -275,7 +275,7 @@ implMethodNameOf (ImplMethod n _ _) = n
 
 export
 declRefs : Decl -> List String
-declRefs d = flatMap collectVars (declBodies d)
+declRefs d = collectEach collectVars (declBodies d) []
 
 export
 declBodies : Decl -> List Expr
@@ -308,46 +308,49 @@ ifaceMethodBodies (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
   map funClauseBody clauses
 ifaceMethodBodies (IfaceMethod _ _ None _) = []
 
--- all referenced names (EVar/EMethodRef/EDictApp) in an expr tree
-collectVars : Expr -> List String
-collectVars (EVar x) = [x]
-collectVars (EMethodRef x) = [x]
-collectVars (EDictApp x) = [x]
-collectVars (EApp a b) = collectVars a ++ collectVars b
-collectVars (ELam _ b) = collectVars b
-collectVars (ELet _ _ _ e1 e2) = collectVars e1 ++ collectVars e2
-collectVars (ELetGroup bs e2) = flatMap letBindVars bs ++ collectVars e2
-collectVars (EMatch e0 arms) = collectVars e0 ++ flatMap armVars arms
-collectVars (EIf c t el) = collectVars c ++ collectVars t ++ collectVars el
-collectVars (EBinOp _ a b _) = collectVars a ++ collectVars b
-collectVars (EUnOp _ a _) = collectVars a
+-- All referenced names (EVar/EMethodRef/EDictApp) in an expr tree, left to
+-- right, ahead of [acc]: a long operator chain costs one cons a name.
+collectVars : Expr -> List String -> List String
+collectVars (EVar x) acc = x :: acc
+collectVars (EMethodRef x) acc = x :: acc
+collectVars (EDictApp x) acc = x :: acc
+collectVars (EApp a b) acc = collectVars a (collectVars b acc)
+collectVars (ELam _ b) acc = collectVars b acc
+collectVars (ELet _ _ _ e1 e2) acc = collectVars e1 (collectVars e2 acc)
+collectVars (ELetGroup bs e2) acc =
+  collectEach letBindVars bs (collectVars e2 acc)
+collectVars (EMatch e0 arms) acc = collectVars e0 (collectEach armVars arms acc)
+collectVars (EIf c t el) acc =
+  collectVars c (collectVars t (collectVars el acc))
+collectVars (EBinOp _ a b _) acc = collectVars a (collectVars b acc)
+collectVars (EUnOp _ a _) acc = collectVars a acc
 -- The operator name IS a reference: a backtick infix `a `divide` b` names the
 -- plain top-level function divide (marker leaves it EInfix when divide is
 -- neither a method nor a constrained fn), so DCE must see divide as reachable
 -- or it drops the def and the emitter hits `unbound variable 'divide'`. Built-in
 -- operator symbols (`+`/`==`) never name a DFunDef, so adding them is inert.
-collectVars (EInfix op a b) = op :: collectVars a ++ collectVars b
-collectVars (EFieldAccess e0 _ _) = collectVars e0
-collectVars (ERecordCreate _ _ fs) = flatMap fieldAssignVars fs
-collectVars (ERecordUpdate e0 fs _) =
-  collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EVariantUpdate _ _ e0 fs) =
-  collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EArrayLit es) = flatMap collectVars es
-collectVars (EListLit es) = flatMap collectVars es
-collectVars (ETuple es) = flatMap collectVars es
-collectVars (EIndex e0 i) = collectVars e0 ++ collectVars i
-collectVars (ERangeList lo hi _) = collectVars lo ++ collectVars hi
-collectVars (ERangeArray lo hi _) = collectVars lo ++ collectVars hi
-collectVars (ESlice e0 lo hi _) =
-  collectVars e0 ++ collectVars lo ++ collectVars hi
-collectVars (EBlock stmts) = flatMap doStmtVars stmts
-collectVars (EDo _ stmts) = flatMap doStmtVars stmts
-collectVars (EAnnot e0 _) = collectVars e0
-collectVars (EStringInterp parts) = flatMap interpVars parts
-collectVars (EGuards arms) = flatMap guardArmVars arms
-collectVars (ESection (SecRight _ e0 _)) = collectVars e0
-collectVars (ESection (SecLeft e0 _ _)) = collectVars e0
+collectVars (EInfix op a b) acc = op :: collectVars a (collectVars b acc)
+collectVars (EFieldAccess e0 _ _) acc = collectVars e0 acc
+collectVars (ERecordCreate _ _ fs) acc = collectEach fieldAssignVars fs acc
+collectVars (ERecordUpdate e0 fs _) acc =
+  collectVars e0 (collectEach fieldAssignVars fs acc)
+collectVars (EVariantUpdate _ _ e0 fs) acc =
+  collectVars e0 (collectEach fieldAssignVars fs acc)
+collectVars (EArrayLit es) acc = collectEach collectVars es acc
+collectVars (EListLit es) acc = collectEach collectVars es acc
+collectVars (ETuple es) acc = collectEach collectVars es acc
+collectVars (EIndex e0 i) acc = collectVars e0 (collectVars i acc)
+collectVars (ERangeList lo hi _) acc = collectVars lo (collectVars hi acc)
+collectVars (ERangeArray lo hi _) acc = collectVars lo (collectVars hi acc)
+collectVars (ESlice e0 lo hi _) acc =
+  collectVars e0 (collectVars lo (collectVars hi acc))
+collectVars (EBlock stmts) acc = collectEach doStmtVars stmts acc
+collectVars (EDo _ stmts) acc = collectEach doStmtVars stmts acc
+collectVars (EAnnot e0 _) acc = collectVars e0 acc
+collectVars (EStringInterp parts) acc = collectEach interpVars parts acc
+collectVars (EGuards arms) acc = collectEach guardArmVars arms acc
+collectVars (ESection (SecRight _ e0 _)) acc = collectVars e0 acc
+collectVars (ESection (SecLeft e0 _ _)) acc = collectVars e0 acc
 -- Post-typecheck elaborated reference nodes (EVarAt/EMethodAt/EDictAt all carry
 -- the referenced name as their first field).  These never appear in marker's own
 -- pre-elaboration input, so adding them is inert for marking — but it makes
@@ -355,54 +358,62 @@ collectVars (ESection (SecLeft e0 _ _)) = collectVars e0
 -- the elaborated tree, where return-position methods are EMethodAt, constrained
 -- fns EDictAt, and resolved vars EVarAt).  Missing one here would silently drop a
 -- still-reachable binding.
-collectVars (EVarAt x _) = [x]
-collectVars (EMethodAt x _ _) = [x]
-collectVars (EDictAt x _ _) = [x]
+collectVars (EVarAt x _) acc = x :: acc
+collectVars (EMethodAt x _ _) acc = x :: acc
+collectVars (EDictAt x _ _) acc = x :: acc
 -- Remaining reference-bearing forms (for soundness as a DCE reference walk; some
 -- are desugared away before the prelude reaches DCE, but the user program may
 -- still carry them).  Missing one risks dropping a reachable binding.
-collectVars (EHeadAnnot e0 _) = collectVars e0
-collectVars (EAsPat _ e0) = collectVars e0
-collectVars (EOrPat es) = flatMap collectVars es
-collectVars (EMapLit _ kvs) = flatMap mapLitPairVars kvs
-collectVars (ESetLit _ es) = flatMap collectVars es
-collectVars (ELoc _ e) = collectVars e
-collectVars (EDoOrigin _ e) = collectVars e
-collectVars (ERef x _) = [x]
-collectVars (ELit _ | ESection (SecBare _ _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  []
+collectVars (EHeadAnnot e0 _) acc = collectVars e0 acc
+collectVars (EAsPat _ e0) acc = collectVars e0 acc
+collectVars (EOrPat es) acc = collectEach collectVars es acc
+collectVars (EMapLit _ kvs) acc = collectEach mapLitPairVars kvs acc
+collectVars (ESetLit _ es) acc = collectEach collectVars es acc
+collectVars (ELoc _ e) acc = collectVars e acc
+collectVars (EDoOrigin _ e) acc = collectVars e acc
+collectVars (ERef x _) acc = x :: acc
+collectVars (ELit _ | ESection (SecBare _ _) | ENumLit _ _ _ | EWideLit _ _ _ _) acc =
+  acc
 
-letBindVars : LetBind -> List String
-letBindVars (LetBind _ clauses _ _) = flatMap funClauseVars clauses
+-- The names [collect] adds for each of [xs], in order, ahead of [acc].
+collectEach : (a -> List String -> List String) ->
+  List a ->
+  List String ->
+  List String
+collectEach collect xs acc = foldRight collect acc xs
 
-funClauseVars : FunClause -> List String
-funClauseVars (FunClause _ body) = collectVars body
+letBindVars : LetBind -> List String -> List String
+letBindVars (LetBind _ clauses _ _) acc = collectEach funClauseVars clauses acc
 
-armVars : Arm -> List String
-armVars (Arm _ gs body) = flatMap guardVars gs ++ collectVars body
+funClauseVars : FunClause -> List String -> List String
+funClauseVars (FunClause _ body) acc = collectVars body acc
 
-guardVars : Guard -> List String
-guardVars (GBool e) = collectVars e
-guardVars (GBind _ e) = collectVars e
+armVars : Arm -> List String -> List String
+armVars (Arm _ gs body) acc = collectEach guardVars gs (collectVars body acc)
 
-guardArmVars : GuardArm -> List String
-guardArmVars (GuardArm gs body) = flatMap guardVars gs ++ collectVars body
+guardVars : Guard -> List String -> List String
+guardVars (GBool e) acc = collectVars e acc
+guardVars (GBind _ e) acc = collectVars e acc
 
-fieldAssignVars : FieldAssign -> List String
-fieldAssignVars (FieldAssign _ e) = collectVars e
+guardArmVars : GuardArm -> List String -> List String
+guardArmVars (GuardArm gs body) acc =
+  collectEach guardVars gs (collectVars body acc)
 
-doStmtVars : DoStmt -> List String
-doStmtVars (DoExpr e) = collectVars e
-doStmtVars (DoBind _ e) = collectVars e
-doStmtVars (DoLet _ _ _ e _) = collectVars e
-doStmtVars (DoAssign _ e) = collectVars e
+fieldAssignVars : FieldAssign -> List String -> List String
+fieldAssignVars (FieldAssign _ e) acc = collectVars e acc
 
-interpVars : InterpPart -> List String
-interpVars (InterpStr _) = []
-interpVars (InterpExpr e) = collectVars e
+doStmtVars : DoStmt -> List String -> List String
+doStmtVars (DoExpr e) acc = collectVars e acc
+doStmtVars (DoBind _ e) acc = collectVars e acc
+doStmtVars (DoLet _ _ _ e _) acc = collectVars e acc
+doStmtVars (DoAssign _ e) acc = collectVars e acc
 
-mapLitPairVars : (Expr, Expr) -> List String
-mapLitPairVars (k, v) = collectVars k ++ collectVars v
+interpVars : InterpPart -> List String -> List String
+interpVars (InterpStr _) acc = acc
+interpVars (InterpExpr e) acc = collectVars e acc
+
+mapLitPairVars : (Expr, Expr) -> List String -> List String
+mapLitPairVars (k, v) acc = collectVars k (collectVars v acc)
 
 -- ── Local-binder collection ───────────────────────────────────────────────
 -- Every name bound by a *local* pattern anywhere in the program: clause/lambda

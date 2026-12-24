@@ -125,13 +125,15 @@ import string.{
   split,
   startsWith,
   stripPrefix,
+  stripSuffix,
   toLowerAscii,
   trim,
   unlines,
 }
 import int
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
+  Expectation, expectAll, expectEach, expectEqual, expectOkThen,
+  expectTextContainsAll, fail
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,
@@ -626,7 +628,7 @@ typecheckErrorFixturesDir = "test/typecheck_error_fixtures"
    rules out an EMPTY scan — a corpus that lost fifty fixtures still reports
    nothing. -}
 typecheckErrorFixtureCount : Int
-typecheckErrorFixtureCount = 169
+typecheckErrorFixtureCount = 164
 
 {- | Fixtures whose documented error depends on the prelude (#11: an integer
    literal desugars to `fromInt`, so the no-prelude driver structurally
@@ -640,10 +642,6 @@ typecheckPreludeDep = [
   "effect_socket_ok.mdk",
   "effect_socket_launder.mdk",
   "effect_socket_forge.mdk",
-  "effect_socket_redeclare.mdk",
-  "effect_socket_redeclare_ok.mdk",
-  "effect_catalog_redeclare_rows.mdk",
-  "effect_catalog_redeclare_rows_ok.mdk",
   "effect_data_field_ok.mdk",
   "effect_data_field_launder.mdk",
   "effect_existential_ok.mdk",
@@ -654,7 +652,6 @@ typecheckPreludeDep = [
   "effect_named_authority_method_launder.mdk",
   "effect_named_authority_method_ok.mdk",
   "effect_catalog_position_launder.mdk",
-  "effect_catalog_position_ok.mdk",
   "effect_prefix_exact.mdk",
   "effect_named_authority_launder.mdk",
   "effect_named_authority_ok.mdk",
@@ -675,6 +672,8 @@ typecheckPreludeDep = [
   "effect_delayed_join_launder.mdk",
   "int_vs_string.mdk",
   "value_restriction.mdk",
+  "value_restriction_ref.mdk",
+  "value_restriction_ref_nonfinal.mdk",
   "value_restriction_scc.mdk",
   "value_restriction_sig_pointfree.mdk",
   "value_restriction_sig_expansive.mdk",
@@ -1518,7 +1517,7 @@ testBatteryFailures () =
       "\{fix}/shrink_not_called.mdk"
       [fix]
       False
-      ["counterexample: w = Wrap 0"]
+      ["FAILED (w = Wrap 0)"]
       [],
     seedDirectoryReplayFailure (),
     testContentFailure
@@ -1557,7 +1556,7 @@ evalPropertyWorkerFailures () = somes [
     [testFixturesDir]
     False
     [
-      "Testing \"int_shrink: deliberately false over Int (#1307)\" [eval] ... FAILED (line 20: failed after 1 test; counterexample: a = 0)",
+      "Testing \"int_shrink: deliberately false over Int (#1307)\" [eval] ... FAILED (a = 0)",
     ]
     ["interpreter property worker batch aborted"],
 ]
@@ -1609,6 +1608,28 @@ captureCorpusFailures () = match readFile (underRoot "test/capture_goldens.sh")
         (filter
           (w => not (elem w ["for", "name", "in", "do"]))
           (shStatementWords ls "for name in binder_loc"))
+
+-- Every `.lextok.golden` beside a corpus module, as the source file it is of.
+-- One outside `lexCorpus` is compared by nothing, so it would go stale unseen.
+lexGoldenSources : Unit ->
+  <Env {"MEDAKA_ROOT"}, FileRead> Result String (List String)
+lexGoldenSources () =
+  map
+    flat
+    (traverse
+      (dir =>
+        map
+          (names =>
+            map
+              (stem => "\{dir}/\{stem}.mdk")
+              (filterMap (stripSuffix ".lextok.golden") names))
+          (listDir (underRoot dir)))
+      ["compiler/frontend", "stdlib"])
+
+test "every token golden belongs to the lexer corpus" =
+  expectOkThen
+    (srcs => expectEqual (sort lexCorpus) (sort srcs))
+    (lexGoldenSources ())
 
 test "capture_goldens.sh iterates the same corpora this module grades" =
   report "capture-corpus" (captureCorpusFailures ())

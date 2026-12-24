@@ -15,7 +15,7 @@
    so every row that is not in a ledger must simply pass here. A module
    cannot import a `*_test` module, so the unit list is its own.
 
-   A row is one of five kinds.
+   A row is one of four kinds.
 
    - `Runs floor`: the unit builds for `wasmgc/node`. Every row passes and
      `summary.passed` is at least `floor`.
@@ -27,10 +27,6 @@
      a refusal text containing each of the needles, so the row drains
      loudly the day the unit becomes buildable. The arms that do build keep
      their count in `floor`.
-   - `DoctestsSkipped floor skip`: the runner skips the unit's doctests on
-     every compiled engine, and reports each as an error carrying `skip`.
-     The props and tests are graded, and `floor` counts them. The row
-     drains loudly the day the runner stops skipping.
    - `NoAssertions`: nothing to run; the unit runs exactly 0 assertions, as
      the `zeroAssertionModules` pins of `test/stdlib_suite_test.mdk` do.
 
@@ -91,7 +87,6 @@ data Expect =
   | Runs Int
   | Ledgered Int (List LedgerRow)
   | Refused Int (List String)
-  | DoctestsSkipped Int String
   | NoAssertions
 
 -- The text the Wasm target reports for a runtime extern it does not lower.
@@ -125,11 +120,7 @@ copyLedger name = LedgerRow Test name copyModeOnWasm
    A floor is the `summary.passed` committed when the row was written: adding
    tests only raises the real count, while a discovery regression or a
    removed test drops below it. Raise one when you add tests to that unit;
-   never regenerate every floor from a fresh run.
-
-   `core`'s doctests are skipped by the runner on every compiled engine
-   (MedakaLang/medaka#1334), so on Wasm each reports that skip as an error;
-   its props are what the floor counts. -}
+   never regenerate every floor from a fresh run. -}
 roster : List (String, Expect)
 roster = [
   ("args", Runs 44),
@@ -168,7 +159,7 @@ roster = [
   ("checksum/crc32c_test", Runs 12),
   ("checksum/crc_table", Runs 2),
   ("container_alloc_test", Refused 0 (externs ["allocBytes"])),
-  ("core", DoctestsSkipped 34 "(issue #1334)"),
+  ("core", Runs 154),
   ("core_stack_test", Runs 8),
   ("core_test", Runs 141),
   ("crypto/hmac", Runs 15),
@@ -219,9 +210,10 @@ roster = [
   ("fs_host", NoAssertions),
   ("fs_links_test", Runs 14),
   (
-    "fs_test",
-    Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
+    "fs_system_test",
+    Refused 0 (externs ["fileOpenReadRaw", "runCommand"]),
   ),
+  ("fs_test", Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw"])),
   (
     "fs_times_test",
     Ledgered 25 [
@@ -657,28 +649,6 @@ test "every refused unit still reports its refusal on every row that did not pas
         _ => [])
       (reported ()))
 
--- Why a unit whose doctests the runner skips no longer shows the skip: no row
--- fails, or a failing row does not name it.
-skipProblems : String -> String -> Report -> List String
-skipProblems name skip report = match notPassing report
-  [] => [
-    "stdlib/\{name}.mdk: no row reports the runner's doctest skip any more, so its doctests run on Wasm now; move its row to `Runs` with floor \{intToString report.passed}",
-  ]
-  _ =>
-    map
-      (row =>
-        "\{describeRow name row} without naming the runner's doctest skip \{skip}")
-      (unreportedRefusals [skip] report)
-
-test "every unit whose doctests the runner skips still reports the skip on each row that did not pass" =
-  gradedProblems
-    "doctest skips that drained or changed"
-    (flatMap
-      ((name, (expect, report)) => match expect
-        DoctestsSkipped _ skip => skipProblems name skip report
-        _ => [])
-      (reported ()))
-
 test "a unit's exit status agrees with its rows" =
   gradedProblems
     "units whose exit status contradicts their rows"
@@ -697,7 +667,6 @@ floorOf : Expect -> Option Int
 floorOf (Runs floor) = Some floor
 floorOf (Ledgered floor _) = Some floor
 floorOf (Refused floor _) = Some floor
-floorOf (DoctestsSkipped floor _) = Some floor
 floorOf NoAssertions = None
 
 failMessages : List Expectation -> List String

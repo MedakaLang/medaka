@@ -313,8 +313,8 @@ element.
 
 ## Where `deriving` fits
 
-`deriving (Eq, Ord, Debug, Display, Generic, Hashable)` on a `data` declaration
-generates the implementations you would otherwise write, from the type's structure.
+`deriving (Eq, Ord, Debug, Display, Generic, Hashable)` on a `data` or `newtype`
+declaration generates the implementations you would otherwise write, from the type's structure.
 Derived `Eq` compares constructors and then fields. Derived `Ord` orders by
 declaration position and then by fields. Derived `Debug` prints the constructor and
 its fields.

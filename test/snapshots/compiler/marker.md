@@ -1,5 +1,5 @@
 # META
-source_lines=660
+source_lines=671
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted method_marker stage.
@@ -279,7 +279,7 @@ implMethodNameOf (ImplMethod n _ _) = n
 
 export
 declRefs : Decl -> List String
-declRefs d = flatMap collectVars (declBodies d)
+declRefs d = collectEach collectVars (declBodies d) []
 
 export
 declBodies : Decl -> List Expr
@@ -312,46 +312,49 @@ ifaceMethodBodies (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
   map funClauseBody clauses
 ifaceMethodBodies (IfaceMethod _ _ None _) = []
 
--- all referenced names (EVar/EMethodRef/EDictApp) in an expr tree
-collectVars : Expr -> List String
-collectVars (EVar x) = [x]
-collectVars (EMethodRef x) = [x]
-collectVars (EDictApp x) = [x]
-collectVars (EApp a b) = collectVars a ++ collectVars b
-collectVars (ELam _ b) = collectVars b
-collectVars (ELet _ _ _ e1 e2) = collectVars e1 ++ collectVars e2
-collectVars (ELetGroup bs e2) = flatMap letBindVars bs ++ collectVars e2
-collectVars (EMatch e0 arms) = collectVars e0 ++ flatMap armVars arms
-collectVars (EIf c t el) = collectVars c ++ collectVars t ++ collectVars el
-collectVars (EBinOp _ a b _) = collectVars a ++ collectVars b
-collectVars (EUnOp _ a _) = collectVars a
+-- All referenced names (EVar/EMethodRef/EDictApp) in an expr tree, left to
+-- right, ahead of [acc]: a long operator chain costs one cons a name.
+collectVars : Expr -> List String -> List String
+collectVars (EVar x) acc = x :: acc
+collectVars (EMethodRef x) acc = x :: acc
+collectVars (EDictApp x) acc = x :: acc
+collectVars (EApp a b) acc = collectVars a (collectVars b acc)
+collectVars (ELam _ b) acc = collectVars b acc
+collectVars (ELet _ _ _ e1 e2) acc = collectVars e1 (collectVars e2 acc)
+collectVars (ELetGroup bs e2) acc =
+  collectEach letBindVars bs (collectVars e2 acc)
+collectVars (EMatch e0 arms) acc = collectVars e0 (collectEach armVars arms acc)
+collectVars (EIf c t el) acc =
+  collectVars c (collectVars t (collectVars el acc))
+collectVars (EBinOp _ a b _) acc = collectVars a (collectVars b acc)
+collectVars (EUnOp _ a _) acc = collectVars a acc
 -- The operator name IS a reference: a backtick infix `a `divide` b` names the
 -- plain top-level function divide (marker leaves it EInfix when divide is
 -- neither a method nor a constrained fn), so DCE must see divide as reachable
 -- or it drops the def and the emitter hits `unbound variable 'divide'`. Built-in
 -- operator symbols (`+`/`==`) never name a DFunDef, so adding them is inert.
-collectVars (EInfix op a b) = op :: collectVars a ++ collectVars b
-collectVars (EFieldAccess e0 _ _) = collectVars e0
-collectVars (ERecordCreate _ _ fs) = flatMap fieldAssignVars fs
-collectVars (ERecordUpdate e0 fs _) =
-  collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EVariantUpdate _ _ e0 fs) =
-  collectVars e0 ++ flatMap fieldAssignVars fs
-collectVars (EArrayLit es) = flatMap collectVars es
-collectVars (EListLit es) = flatMap collectVars es
-collectVars (ETuple es) = flatMap collectVars es
-collectVars (EIndex e0 i) = collectVars e0 ++ collectVars i
-collectVars (ERangeList lo hi _) = collectVars lo ++ collectVars hi
-collectVars (ERangeArray lo hi _) = collectVars lo ++ collectVars hi
-collectVars (ESlice e0 lo hi _) =
-  collectVars e0 ++ collectVars lo ++ collectVars hi
-collectVars (EBlock stmts) = flatMap doStmtVars stmts
-collectVars (EDo _ stmts) = flatMap doStmtVars stmts
-collectVars (EAnnot e0 _) = collectVars e0
-collectVars (EStringInterp parts) = flatMap interpVars parts
-collectVars (EGuards arms) = flatMap guardArmVars arms
-collectVars (ESection (SecRight _ e0 _)) = collectVars e0
-collectVars (ESection (SecLeft e0 _ _)) = collectVars e0
+collectVars (EInfix op a b) acc = op :: collectVars a (collectVars b acc)
+collectVars (EFieldAccess e0 _ _) acc = collectVars e0 acc
+collectVars (ERecordCreate _ _ fs) acc = collectEach fieldAssignVars fs acc
+collectVars (ERecordUpdate e0 fs _) acc =
+  collectVars e0 (collectEach fieldAssignVars fs acc)
+collectVars (EVariantUpdate _ _ e0 fs) acc =
+  collectVars e0 (collectEach fieldAssignVars fs acc)
+collectVars (EArrayLit es) acc = collectEach collectVars es acc
+collectVars (EListLit es) acc = collectEach collectVars es acc
+collectVars (ETuple es) acc = collectEach collectVars es acc
+collectVars (EIndex e0 i) acc = collectVars e0 (collectVars i acc)
+collectVars (ERangeList lo hi _) acc = collectVars lo (collectVars hi acc)
+collectVars (ERangeArray lo hi _) acc = collectVars lo (collectVars hi acc)
+collectVars (ESlice e0 lo hi _) acc =
+  collectVars e0 (collectVars lo (collectVars hi acc))
+collectVars (EBlock stmts) acc = collectEach doStmtVars stmts acc
+collectVars (EDo _ stmts) acc = collectEach doStmtVars stmts acc
+collectVars (EAnnot e0 _) acc = collectVars e0 acc
+collectVars (EStringInterp parts) acc = collectEach interpVars parts acc
+collectVars (EGuards arms) acc = collectEach guardArmVars arms acc
+collectVars (ESection (SecRight _ e0 _)) acc = collectVars e0 acc
+collectVars (ESection (SecLeft e0 _ _)) acc = collectVars e0 acc
 -- Post-typecheck elaborated reference nodes (EVarAt/EMethodAt/EDictAt all carry
 -- the referenced name as their first field).  These never appear in marker's own
 -- pre-elaboration input, so adding them is inert for marking — but it makes
@@ -359,54 +362,62 @@ collectVars (ESection (SecLeft e0 _ _)) = collectVars e0
 -- the elaborated tree, where return-position methods are EMethodAt, constrained
 -- fns EDictAt, and resolved vars EVarAt).  Missing one here would silently drop a
 -- still-reachable binding.
-collectVars (EVarAt x _) = [x]
-collectVars (EMethodAt x _ _) = [x]
-collectVars (EDictAt x _ _) = [x]
+collectVars (EVarAt x _) acc = x :: acc
+collectVars (EMethodAt x _ _) acc = x :: acc
+collectVars (EDictAt x _ _) acc = x :: acc
 -- Remaining reference-bearing forms (for soundness as a DCE reference walk; some
 -- are desugared away before the prelude reaches DCE, but the user program may
 -- still carry them).  Missing one risks dropping a reachable binding.
-collectVars (EHeadAnnot e0 _) = collectVars e0
-collectVars (EAsPat _ e0) = collectVars e0
-collectVars (EOrPat es) = flatMap collectVars es
-collectVars (EMapLit _ kvs) = flatMap mapLitPairVars kvs
-collectVars (ESetLit _ es) = flatMap collectVars es
-collectVars (ELoc _ e) = collectVars e
-collectVars (EDoOrigin _ e) = collectVars e
-collectVars (ERef x _) = [x]
-collectVars (ELit _ | ESection (SecBare _ _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  []
+collectVars (EHeadAnnot e0 _) acc = collectVars e0 acc
+collectVars (EAsPat _ e0) acc = collectVars e0 acc
+collectVars (EOrPat es) acc = collectEach collectVars es acc
+collectVars (EMapLit _ kvs) acc = collectEach mapLitPairVars kvs acc
+collectVars (ESetLit _ es) acc = collectEach collectVars es acc
+collectVars (ELoc _ e) acc = collectVars e acc
+collectVars (EDoOrigin _ e) acc = collectVars e acc
+collectVars (ERef x _) acc = x :: acc
+collectVars (ELit _ | ESection (SecBare _ _) | ENumLit _ _ _ | EWideLit _ _ _ _) acc =
+  acc
 
-letBindVars : LetBind -> List String
-letBindVars (LetBind _ clauses _ _) = flatMap funClauseVars clauses
+-- The names [collect] adds for each of [xs], in order, ahead of [acc].
+collectEach : (a -> List String -> List String) ->
+  List a ->
+  List String ->
+  List String
+collectEach collect xs acc = foldRight collect acc xs
 
-funClauseVars : FunClause -> List String
-funClauseVars (FunClause _ body) = collectVars body
+letBindVars : LetBind -> List String -> List String
+letBindVars (LetBind _ clauses _ _) acc = collectEach funClauseVars clauses acc
 
-armVars : Arm -> List String
-armVars (Arm _ gs body) = flatMap guardVars gs ++ collectVars body
+funClauseVars : FunClause -> List String -> List String
+funClauseVars (FunClause _ body) acc = collectVars body acc
 
-guardVars : Guard -> List String
-guardVars (GBool e) = collectVars e
-guardVars (GBind _ e) = collectVars e
+armVars : Arm -> List String -> List String
+armVars (Arm _ gs body) acc = collectEach guardVars gs (collectVars body acc)
 
-guardArmVars : GuardArm -> List String
-guardArmVars (GuardArm gs body) = flatMap guardVars gs ++ collectVars body
+guardVars : Guard -> List String -> List String
+guardVars (GBool e) acc = collectVars e acc
+guardVars (GBind _ e) acc = collectVars e acc
 
-fieldAssignVars : FieldAssign -> List String
-fieldAssignVars (FieldAssign _ e) = collectVars e
+guardArmVars : GuardArm -> List String -> List String
+guardArmVars (GuardArm gs body) acc =
+  collectEach guardVars gs (collectVars body acc)
 
-doStmtVars : DoStmt -> List String
-doStmtVars (DoExpr e) = collectVars e
-doStmtVars (DoBind _ e) = collectVars e
-doStmtVars (DoLet _ _ _ e _) = collectVars e
-doStmtVars (DoAssign _ e) = collectVars e
+fieldAssignVars : FieldAssign -> List String -> List String
+fieldAssignVars (FieldAssign _ e) acc = collectVars e acc
 
-interpVars : InterpPart -> List String
-interpVars (InterpStr _) = []
-interpVars (InterpExpr e) = collectVars e
+doStmtVars : DoStmt -> List String -> List String
+doStmtVars (DoExpr e) acc = collectVars e acc
+doStmtVars (DoBind _ e) acc = collectVars e acc
+doStmtVars (DoLet _ _ _ e _) acc = collectVars e acc
+doStmtVars (DoAssign _ e) acc = collectVars e acc
 
-mapLitPairVars : (Expr, Expr) -> List String
-mapLitPairVars (k, v) = collectVars k ++ collectVars v
+interpVars : InterpPart -> List String -> List String
+interpVars (InterpStr _) acc = acc
+interpVars (InterpExpr e) acc = collectVars e acc
+
+mapLitPairVars : (Expr, Expr) -> List String -> List String
+mapLitPairVars (k, v) acc = collectVars k (collectVars v acc)
 
 -- ── Local-binder collection ───────────────────────────────────────────────
 -- Every name bound by a *local* pattern anywhere in the program: clause/lambda
@@ -750,7 +761,7 @@ markerFor preludeProg =
 (DTypeSig false "implMethodNameOf" (TyFun (TyCon "ImplMethod") (TyCon "String")))
 (DFunDef false "implMethodNameOf" ((PCon "ImplMethod" (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig true "declRefs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declRefs" ((PVar "d")) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EApp (EVar "declBodies") (EVar "d"))))
+(DFunDef false "declRefs" ((PVar "d")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EApp (EVar "declBodies") (EVar "d"))) (EListLit)))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "declBodies" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (EVar "implMethodBody")) (EVar "methods")))
@@ -769,72 +780,74 @@ markerFor preludeProg =
 (DTypeSig false "ifaceMethodBodies" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EVar "map") (EVar "funClauseBody")) (EVar "clauses")))
 (DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
-(DTypeSig false "collectVars" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectVars" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EMethodRef" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EDictApp" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b"))))
-(DFunDef false "collectVars" ((PCon "ELam" PWild (PVar "b"))) (EApp (EVar "collectVars") (EVar "b")))
-(DFunDef false "collectVars" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e1")) (EApp (EVar "collectVars") (EVar "e2"))))
-(DFunDef false "collectVars" ((PCon "ELetGroup" (PVar "bs") (PVar "e2"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "letBindVars")) (EVar "bs")) (EApp (EVar "collectVars") (EVar "e2"))))
-(DFunDef false "collectVars" ((PCon "EMatch" (PVar "e0") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "armVars")) (EVar "arms"))))
-(DFunDef false "collectVars" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectVars") (EVar "c")) (EApp (EVar "collectVars") (EVar "t"))) (EApp (EVar "collectVars") (EVar "el"))))
-(DFunDef false "collectVars" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b"))))
-(DFunDef false "collectVars" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "collectVars") (EVar "a")))
-(DFunDef false "collectVars" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "op") (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b")))))
-(DFunDef false "collectVars" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs")))
-(DFunDef false "collectVars" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
-(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
-(DFunDef false "collectVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "EIndex" (PVar "e0") (PVar "i"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EVar "collectVars") (EVar "i"))))
-(DFunDef false "collectVars" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "lo")) (EApp (EVar "collectVars") (EVar "hi"))))
-(DFunDef false "collectVars" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "lo")) (EApp (EVar "collectVars") (EVar "hi"))))
-(DFunDef false "collectVars" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EVar "collectVars") (EVar "lo"))) (EApp (EVar "collectVars") (EVar "hi"))))
-(DFunDef false "collectVars" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "doStmtVars")) (EVar "stmts")))
-(DFunDef false "collectVars" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "doStmtVars")) (EVar "stmts")))
-(DFunDef false "collectVars" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EVar "interpVars")) (EVar "parts")))
-(DFunDef false "collectVars" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EVar "guardArmVars")) (EVar "arms")))
-(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild))) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild))) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EVarAt" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EMethodAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EDictAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EAsPat" PWild (PVar "e0"))) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EOrPat" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "flatMap") (EVar "mapLitPairVars")) (EVar "kvs")))
-(DFunDef false "collectVars" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "collectVars" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "collectVars" ((PCon "ERef" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((POr (PCon "ELit" PWild) (PCon "ESection" (PCon "SecBare" PWild PWild)) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
-(DTypeSig false "letBindVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "letBindVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseVars")) (EVar "clauses")))
-(DTypeSig false "funClauseVars" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "funClauseVars" ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "collectVars") (EVar "body")))
-(DTypeSig false "armVars" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "armVars" ((PCon "Arm" PWild (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "guardVars")) (EVar "gs")) (EApp (EVar "collectVars") (EVar "body"))))
-(DTypeSig false "guardVars" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "guardVars" ((PCon "GBool" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "guardVars" ((PCon "GBind" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "guardArmVars" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "guardArmVars" ((PCon "GuardArm" (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "guardVars")) (EVar "gs")) (EApp (EVar "collectVars") (EVar "body"))))
-(DTypeSig false "fieldAssignVars" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "fieldAssignVars" ((PCon "FieldAssign" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "doStmtVars" (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "doStmtVars" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "interpVars" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "interpVars" ((PCon "InterpStr" PWild)) (EListLit))
-(DFunDef false "interpVars" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "mapLitPairVars" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "mapLitPairVars" ((PTuple (PVar "k") (PVar "v"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "k")) (EApp (EVar "collectVars") (EVar "v"))))
+(DTypeSig false "collectVars" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "collectVars" ((PCon "EVar" (PVar "x")) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EMethodRef" (PVar "x")) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDictApp" (PVar "x")) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EApp" (PVar "a") (PVar "b")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "a")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ELam" PWild (PVar "b")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e1")) (EApp (EApp (EVar "collectVars") (EVar "e2")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ELetGroup" (PVar "bs") (PVar "e2")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "letBindVars")) (EVar "bs")) (EApp (EApp (EVar "collectVars") (EVar "e2")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EMatch" (PVar "e0") (PVar "arms")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EApp (EVar "collectEach") (EVar "armVars")) (EVar "arms")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "c")) (EApp (EApp (EVar "collectVars") (EVar "t")) (EApp (EApp (EVar "collectVars") (EVar "el")) (EVar "acc")))))
+(DFunDef false "collectVars" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "a")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EUnOp" PWild (PVar "a") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "a")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b")) (PVar "acc")) (EBinOp "::" (EVar "op") (EApp (EApp (EVar "collectVars") (EVar "a")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc")))))
+(DFunDef false "collectVars" ((PCon "EFieldAccess" (PVar "e0") PWild PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild PWild (PVar "fs")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "fieldAssignVars")) (EVar "fs")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EApp (EVar "collectEach") (EVar "fieldAssignVars")) (EVar "fs")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EApp (EVar "collectEach") (EVar "fieldAssignVars")) (EVar "fs")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EArrayLit" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EListLit" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ETuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EIndex" (PVar "e0") (PVar "i")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "collectVars") (EVar "i")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "lo")) (EApp (EApp (EVar "collectVars") (EVar "hi")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "lo")) (EApp (EApp (EVar "collectVars") (EVar "hi")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "collectVars") (EVar "lo")) (EApp (EApp (EVar "collectVars") (EVar "hi")) (EVar "acc")))))
+(DFunDef false "collectVars" ((PCon "EBlock" (PVar "stmts")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "doStmtVars")) (EVar "stmts")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDo" PWild (PVar "stmts")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "doStmtVars")) (EVar "stmts")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EStringInterp" (PVar "parts")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "interpVars")) (EVar "parts")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EGuards" (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "guardArmVars")) (EVar "arms")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild)) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild)) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EVarAt" (PVar "x") PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EMethodAt" (PVar "x") PWild PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDictAt" (PVar "x") PWild PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EHeadAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EAsPat" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EOrPat" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EMapLit" PWild (PVar "kvs")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "mapLitPairVars")) (EVar "kvs")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ESetLit" PWild (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ELoc" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDoOrigin" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ERef" (PVar "x") PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((POr (PCon "ELit" PWild) (PCon "ESection" (PCon "SecBare" PWild PWild)) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild)) (PVar "acc")) (EVar "acc"))
+(DTypeSig false "collectEach" (TyFun (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "collectEach" ((PVar "collect") (PVar "xs") (PVar "acc")) (EApp (EApp (EApp (EVar "foldRight") (EVar "collect")) (EVar "acc")) (EVar "xs")))
+(DTypeSig false "letBindVars" (TyFun (TyCon "LetBind") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "letBindVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "funClauseVars")) (EVar "clauses")) (EVar "acc")))
+(DTypeSig false "funClauseVars" (TyFun (TyCon "FunClause") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "funClauseVars" ((PCon "FunClause" PWild (PVar "body")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "body")) (EVar "acc")))
+(DTypeSig false "armVars" (TyFun (TyCon "Arm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "armVars" ((PCon "Arm" PWild (PVar "gs") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "guardVars")) (EVar "gs")) (EApp (EApp (EVar "collectVars") (EVar "body")) (EVar "acc"))))
+(DTypeSig false "guardVars" (TyFun (TyCon "Guard") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "guardVars" ((PCon "GBool" (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "guardVars" ((PCon "GBind" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "guardArmVars" (TyFun (TyCon "GuardArm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "guardArmVars" ((PCon "GuardArm" (PVar "gs") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "guardVars")) (EVar "gs")) (EApp (EApp (EVar "collectVars") (EVar "body")) (EVar "acc"))))
+(DTypeSig false "fieldAssignVars" (TyFun (TyCon "FieldAssign") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "fieldAssignVars" ((PCon "FieldAssign" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "doStmtVars" (TyFun (TyCon "DoStmt") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "doStmtVars" ((PCon "DoExpr" (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "doStmtVars" ((PCon "DoBind" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "doStmtVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "doStmtVars" ((PCon "DoAssign" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "interpVars" (TyFun (TyCon "InterpPart") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "interpVars" ((PCon "InterpStr" PWild) (PVar "acc")) (EVar "acc"))
+(DFunDef false "interpVars" ((PCon "InterpExpr" (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "mapLitPairVars" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "mapLitPairVars" ((PTuple (PVar "k") (PVar "v")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "k")) (EApp (EApp (EVar "collectVars") (EVar "v")) (EVar "acc"))))
 (DTypeSig false "localBoundExpr" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "localBoundExpr" ((PCon "ELam" (PVar "ps") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "patBindings")) (EVar "ps")) (EApp (EVar "localBoundExpr") (EVar "b"))))
 (DFunDef false "localBoundExpr" ((PCon "ELet" PWild PWild (PVar "p") (PVar "e1") (PVar "e2"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "patBindings") (EVar "p")) (EApp (EVar "localBoundExpr") (EVar "e1"))) (EApp (EVar "localBoundExpr") (EVar "e2"))))
@@ -1063,7 +1076,7 @@ markerFor preludeProg =
 (DTypeSig false "implMethodNameOf" (TyFun (TyCon "ImplMethod") (TyCon "String")))
 (DFunDef false "implMethodNameOf" ((PCon "ImplMethod" (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig true "declRefs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declRefs" ((PVar "d")) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EApp (EVar "declBodies") (EVar "d"))))
+(DFunDef false "declRefs" ((PVar "d")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EApp (EVar "declBodies") (EVar "d"))) (EListLit)))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "declBodies" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "implMethodBody")) (EVar "methods")))
@@ -1082,72 +1095,74 @@ markerFor preludeProg =
 (DTypeSig false "ifaceMethodBodies" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EApp (EApp (EMethodRef "map") (EVar "funClauseBody")) (EVar "clauses")))
 (DFunDef false "ifaceMethodBodies" ((PCon "IfaceMethod" PWild PWild (PCon "None") PWild)) (EListLit))
-(DTypeSig false "collectVars" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectVars" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EMethodRef" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EDictApp" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b"))))
-(DFunDef false "collectVars" ((PCon "ELam" PWild (PVar "b"))) (EApp (EVar "collectVars") (EVar "b")))
-(DFunDef false "collectVars" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e1")) (EApp (EVar "collectVars") (EVar "e2"))))
-(DFunDef false "collectVars" ((PCon "ELetGroup" (PVar "bs") (PVar "e2"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "letBindVars")) (EVar "bs")) (EApp (EVar "collectVars") (EVar "e2"))))
-(DFunDef false "collectVars" ((PCon "EMatch" (PVar "e0") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "armVars")) (EVar "arms"))))
-(DFunDef false "collectVars" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectVars") (EVar "c")) (EApp (EVar "collectVars") (EVar "t"))) (EApp (EVar "collectVars") (EVar "el"))))
-(DFunDef false "collectVars" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b"))))
-(DFunDef false "collectVars" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "collectVars") (EVar "a")))
-(DFunDef false "collectVars" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "op") (EBinOp "++" (EApp (EVar "collectVars") (EVar "a")) (EApp (EVar "collectVars") (EVar "b")))))
-(DFunDef false "collectVars" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs")))
-(DFunDef false "collectVars" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
-(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "fieldAssignVars")) (EVar "fs"))))
-(DFunDef false "collectVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "EIndex" (PVar "e0") (PVar "i"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EVar "collectVars") (EVar "i"))))
-(DFunDef false "collectVars" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "lo")) (EApp (EVar "collectVars") (EVar "hi"))))
-(DFunDef false "collectVars" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "collectVars") (EVar "lo")) (EApp (EVar "collectVars") (EVar "hi"))))
-(DFunDef false "collectVars" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectVars") (EVar "e0")) (EApp (EVar "collectVars") (EVar "lo"))) (EApp (EVar "collectVars") (EVar "hi"))))
-(DFunDef false "collectVars" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "doStmtVars")) (EVar "stmts")))
-(DFunDef false "collectVars" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "doStmtVars")) (EVar "stmts")))
-(DFunDef false "collectVars" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EVar "interpVars")) (EVar "parts")))
-(DFunDef false "collectVars" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EVar "guardArmVars")) (EVar "arms")))
-(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild))) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild))) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EVarAt" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EMethodAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EDictAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EAsPat" PWild (PVar "e0"))) (EApp (EVar "collectVars") (EVar "e0")))
-(DFunDef false "collectVars" ((PCon "EOrPat" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EDictApp "flatMap") (EVar "mapLitPairVars")) (EVar "kvs")))
-(DFunDef false "collectVars" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
-(DFunDef false "collectVars" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "collectVars" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "collectVars" ((PCon "ERef" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "collectVars" ((POr (PCon "ELit" PWild) (PCon "ESection" (PCon "SecBare" PWild PWild)) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
-(DTypeSig false "letBindVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "letBindVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseVars")) (EVar "clauses")))
-(DTypeSig false "funClauseVars" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "funClauseVars" ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "collectVars") (EVar "body")))
-(DTypeSig false "armVars" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "armVars" ((PCon "Arm" PWild (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "guardVars")) (EVar "gs")) (EApp (EVar "collectVars") (EVar "body"))))
-(DTypeSig false "guardVars" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "guardVars" ((PCon "GBool" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "guardVars" ((PCon "GBind" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "guardArmVars" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "guardArmVars" ((PCon "GuardArm" (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "guardVars")) (EVar "gs")) (EApp (EVar "collectVars") (EVar "body"))))
-(DTypeSig false "fieldAssignVars" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "fieldAssignVars" ((PCon "FieldAssign" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "doStmtVars" (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "doStmtVars" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "interpVars" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "interpVars" ((PCon "InterpStr" PWild)) (EListLit))
-(DFunDef false "interpVars" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DTypeSig false "mapLitPairVars" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "mapLitPairVars" ((PTuple (PVar "k") (PVar "v"))) (EBinOp "++" (EApp (EVar "collectVars") (EVar "k")) (EApp (EVar "collectVars") (EVar "v"))))
+(DTypeSig false "collectVars" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "collectVars" ((PCon "EVar" (PVar "x")) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EMethodRef" (PVar "x")) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDictApp" (PVar "x")) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EApp" (PVar "a") (PVar "b")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "a")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ELam" PWild (PVar "b")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e1")) (EApp (EApp (EVar "collectVars") (EVar "e2")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ELetGroup" (PVar "bs") (PVar "e2")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "letBindVars")) (EVar "bs")) (EApp (EApp (EVar "collectVars") (EVar "e2")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EMatch" (PVar "e0") (PVar "arms")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EApp (EVar "collectEach") (EVar "armVars")) (EVar "arms")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "c")) (EApp (EApp (EVar "collectVars") (EVar "t")) (EApp (EApp (EVar "collectVars") (EVar "el")) (EVar "acc")))))
+(DFunDef false "collectVars" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "a")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EUnOp" PWild (PVar "a") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "a")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b")) (PVar "acc")) (EBinOp "::" (EVar "op") (EApp (EApp (EVar "collectVars") (EVar "a")) (EApp (EApp (EVar "collectVars") (EVar "b")) (EVar "acc")))))
+(DFunDef false "collectVars" ((PCon "EFieldAccess" (PVar "e0") PWild PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ERecordCreate" PWild PWild (PVar "fs")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "fieldAssignVars")) (EVar "fs")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EApp (EVar "collectEach") (EVar "fieldAssignVars")) (EVar "fs")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EApp (EVar "collectEach") (EVar "fieldAssignVars")) (EVar "fs")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "EArrayLit" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EListLit" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ETuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EIndex" (PVar "e0") (PVar "i")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "collectVars") (EVar "i")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "lo")) (EApp (EApp (EVar "collectVars") (EVar "hi")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "lo")) (EApp (EApp (EVar "collectVars") (EVar "hi")) (EVar "acc"))))
+(DFunDef false "collectVars" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EApp (EApp (EVar "collectVars") (EVar "lo")) (EApp (EApp (EVar "collectVars") (EVar "hi")) (EVar "acc")))))
+(DFunDef false "collectVars" ((PCon "EBlock" (PVar "stmts")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "doStmtVars")) (EVar "stmts")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDo" PWild (PVar "stmts")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "doStmtVars")) (EVar "stmts")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EStringInterp" (PVar "parts")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "interpVars")) (EVar "parts")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EGuards" (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "guardArmVars")) (EVar "arms")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild)) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild)) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EVarAt" (PVar "x") PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EMethodAt" (PVar "x") PWild PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDictAt" (PVar "x") PWild PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EHeadAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EAsPat" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e0")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EOrPat" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EMapLit" PWild (PVar "kvs")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "mapLitPairVars")) (EVar "kvs")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ESetLit" PWild (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "collectVars")) (EVar "es")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ELoc" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "EDoOrigin" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "collectVars" ((PCon "ERef" (PVar "x") PWild) (PVar "acc")) (EBinOp "::" (EVar "x") (EVar "acc")))
+(DFunDef false "collectVars" ((POr (PCon "ELit" PWild) (PCon "ESection" (PCon "SecBare" PWild PWild)) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild)) (PVar "acc")) (EVar "acc"))
+(DTypeSig false "collectEach" (TyFun (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "collectEach" ((PVar "collect") (PVar "xs") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "collect")) (EVar "acc")) (EVar "xs")))
+(DTypeSig false "letBindVars" (TyFun (TyCon "LetBind") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "letBindVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "funClauseVars")) (EVar "clauses")) (EVar "acc")))
+(DTypeSig false "funClauseVars" (TyFun (TyCon "FunClause") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "funClauseVars" ((PCon "FunClause" PWild (PVar "body")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "body")) (EVar "acc")))
+(DTypeSig false "armVars" (TyFun (TyCon "Arm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "armVars" ((PCon "Arm" PWild (PVar "gs") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "guardVars")) (EVar "gs")) (EApp (EApp (EVar "collectVars") (EVar "body")) (EVar "acc"))))
+(DTypeSig false "guardVars" (TyFun (TyCon "Guard") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "guardVars" ((PCon "GBool" (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "guardVars" ((PCon "GBind" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "guardArmVars" (TyFun (TyCon "GuardArm") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "guardArmVars" ((PCon "GuardArm" (PVar "gs") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EVar "collectEach") (EVar "guardVars")) (EVar "gs")) (EApp (EApp (EVar "collectVars") (EVar "body")) (EVar "acc"))))
+(DTypeSig false "fieldAssignVars" (TyFun (TyCon "FieldAssign") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "fieldAssignVars" ((PCon "FieldAssign" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "doStmtVars" (TyFun (TyCon "DoStmt") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "doStmtVars" ((PCon "DoExpr" (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "doStmtVars" ((PCon "DoBind" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "doStmtVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DFunDef false "doStmtVars" ((PCon "DoAssign" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "interpVars" (TyFun (TyCon "InterpPart") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "interpVars" ((PCon "InterpStr" PWild) (PVar "acc")) (EVar "acc"))
+(DFunDef false "interpVars" ((PCon "InterpExpr" (PVar "e")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "e")) (EVar "acc")))
+(DTypeSig false "mapLitPairVars" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "mapLitPairVars" ((PTuple (PVar "k") (PVar "v")) (PVar "acc")) (EApp (EApp (EVar "collectVars") (EVar "k")) (EApp (EApp (EVar "collectVars") (EVar "v")) (EVar "acc"))))
 (DTypeSig false "localBoundExpr" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "localBoundExpr" ((PCon "ELam" (PVar "ps") (PVar "b"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "patBindings")) (EVar "ps")) (EApp (EVar "localBoundExpr") (EVar "b"))))
 (DFunDef false "localBoundExpr" ((PCon "ELet" PWild PWild (PVar "p") (PVar "e1") (PVar "e2"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "patBindings") (EVar "p")) (EApp (EVar "localBoundExpr") (EVar "e1"))) (EApp (EVar "localBoundExpr") (EVar "e2"))))

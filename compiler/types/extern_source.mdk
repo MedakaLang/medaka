@@ -61,7 +61,7 @@ sourceExterns provenance mid heads decls =
           resultHead = ret,
         }
         None => raw
-      let (kind, abi) = match runtimeAbi ed.edName
+      let (kind, abi) = match catalogRowOf provenance mid ed.edName
         Some canonical => (RuntimeBinding ed.edName, canonical)
         None => (ForeignBinding, shape)
       ExternSource {
@@ -74,6 +74,15 @@ sourceExterns provenance mid heads decls =
         sourceProvenance = provenance,
       })
     (externRecords decls)
+
+-- The built-in an extern of [mid] declares: a row of the module `runtime`, the
+-- catalog itself.  An extern of any other module is a foreign declaration,
+-- whatever its name.  A raw declaration list has no modules, so there a catalog
+-- name is the built-in.
+catalogRowOf : ExternProvenance -> String -> String -> Option CallableShape
+catalogRowOf RawSource _ name = runtimeAbi name
+catalogRowOf _ "runtime" name = runtimeAbi name
+catalogRowOf _ _ _ = None
 
 externRecords : List Decl -> List ExternDecl
 externRecords [] = []

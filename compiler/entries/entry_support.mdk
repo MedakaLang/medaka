@@ -18,7 +18,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 -- The emit drivers here are also part of the `medaka` binary and the emitter seed
 -- graph, through compiler/tools/emitter_cmd.mdk.
 
-import frontend.ast.{Decl(..)}
+import frontend.ast.{Decl(..), variantName}
 import types.publish.{CheckedProgram(..), TcReport(..), tcMsg}
 import types.program_facts.{
   ProgramFacts,
@@ -94,11 +94,14 @@ import driver.front_gate.{
   writeDiagJson,
 }
 export import support.util.{rootsOrDefault}
-import support.util.{anyList, isEmptyL, splitLast, startsWith, joinNl}
+import support.util.{
+  anyList, contains, filterList, isEmptyL, splitLast, startsWith, joinNl
+}
 import types.tc_types.{
   ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
 }
 import types.typecheck.{
+  checkOneDiags,
   defaultDriveInputs,
   driveInputsFor,
   elaborateModules,
@@ -122,7 +125,7 @@ import driver.diagnostics.{
   FrontProgram(..),
   GraphId(..),
   graphIdOf,
-  frontNamedFile,
+  frontNamedProgram,
   chainKeyOf,
   emitDiagExitCode,
   emitGateDiags,
@@ -178,6 +181,53 @@ elaborateAccepted inputs resolved = match resolvedErrors resolved
       flatMap (d => fst (snd d)) elab.erPerModule ++ map snd elab.erResidual
     if isEmptyL errs then Ok elab else Err (joinNl (map tcMsg errs))
   errs => Err (joinNl (map ppResError errs))
+
+-- Ends the process with the type errors of a single file a probe is about to
+-- elaborate under the runtime and [preludeDecls] alone.  Elaboration reads the
+-- built-in classes and the evidence a clean check left, so it panics on a
+-- program that has errors there: one whose operator needs a class the drive was
+-- not given, as every operator at a class does with no prelude.  The types the
+-- runtime builds are declared for the check where nothing given declares them,
+-- because the emitters lay out their constructors with no declaration to read.
+export
+refuseIllTypedFile : List Decl -> List Decl -> List Decl -> <IO> Unit
+refuseIllTypedFile runtimeDecls preludeDecls userDecls =
+  let declared = flatMap declaredCtors (preludeDecls ++ userDecls)
+  let given =
+    filterList
+        (d => not (anyList (c => contains c declared) (declaredCtors d)))
+        (parse runtimeBuiltTypes)
+      ++ preludeDecls
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk runtimeDecls given) userModuleId userDecls)
+  match errors
+    [] => ()
+    _ =>
+      failWith
+        (joinNl
+          ("REFUSED: the program does not typecheck under the prelude this probe was given"
+            :: map tcMsg errors))
+
+-- The types a runtime primitive answers in, as stdlib/core.mdk declares them.
+runtimeBuiltTypes : String
+runtimeBuiltTypes =
+  """
+public export data Ordering = Lt | Eq | Gt
+public export data Option a = Some a | None
+public export data Result e a = Ok a | Err e
+"""
+
+-- The type name and constructors [d] declares.
+declaredCtors : Decl -> List String
+declaredCtors (DAttrib _ d) = declaredCtors d
+declaredCtors (DData { dataName = name, dataCtors = ctors, ... }) =
+  name :: map variantName ctors
+declaredCtors (DNewtype { newtypeName = name, newtypeCtor = ctor, ... }) =
+  [name, ctor]
+declaredCtors (DTypeAlias { tyAliasName = name, ... }) = [name]
+declaredCtors _ = []
 
 -- ── file readers ───────────────────────────────────────────────────────────────
 
@@ -1027,9 +1077,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       fiProgram = FrontGraph modsWithPath modules,
     }
     EmitJson _ front =>
-      let program = match modsWithPath
-        [m] => frontNamedFile m
-        _ => FrontGraph modsWithPath modules
+      let program = frontNamedProgram modsWithPath modules
       frontEnd
         (cliStdlibExports front.jfStdlibDir)
         drive

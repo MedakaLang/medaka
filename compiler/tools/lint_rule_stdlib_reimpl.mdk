@@ -9,7 +9,7 @@ import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{
   escStr, anyList, filterList, reverseL, joinWith, startsWith, endsWith, dedup,
-  isEmptyL
+  isEmptyL, sortUniqS
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import path as P
@@ -43,7 +43,6 @@ import tools.lint_shared.{
   nameSetOf,
   paramNameOf,
   ruleNameStdlibReimpl,
-  sortUniqS,
   stripELoc,
   topDefNameL,
 }
