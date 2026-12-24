@@ -194,7 +194,7 @@ keys, and each finds its own again.
 
 ### 2.6 A key holds what a unit read of each function
 
-Until 2026-12-25 an interface digest covered every row, every emitter fact and every
+Until later on 2026-12-24 an interface digest covered every row, every emitter fact and every
 signature of a module, so a new exported function lowered every unit that saw the
 module again. Measured on such an edit to `compiler/support/util.mdk`: 369 of 460 units
 lowered, 368 of them byte for byte what they were, their IR, their rows, their facts and

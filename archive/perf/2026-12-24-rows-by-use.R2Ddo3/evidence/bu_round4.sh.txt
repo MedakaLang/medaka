@@ -1,0 +1,64 @@
+#!/bin/sh
+# bu_round4.sh: edits to signatures that stand alone, by the record where no kept unit
+# read what moved, each against an emission from nothing; then chains of such edits.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk; L=$T/stdlib/list.mdk
+base() { cp $S/util.mdk.orig $U; cp $S/list.mdk.orig $L; }
+same() { # same <incremental label> <full label>
+  sed 's#.*/##' $S/prof.bu.$1/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.$2/units/manifest > $S/bu.mb
+  if cmp -s $S/bu.ma $S/bu.mb && cmp -s $S/prof.bu.$1/out.ll $S/prof.bu.$2/out.ll; then echo "  $1: same as from nothing: $(wc -l < $S/bu.ma) units and the entry"; else echo "  $1 DIFFERS FROM NOTHING"; fi; }
+maxi() { python3 -I - "$U" "$1" "$2" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+assert s.count(sys.argv[2])==1
+open(p,'w').write(s.replace(sys.argv[2],sys.argv[3]))
+PY
+}
+base
+sh $S/bu_run.sh warm warm
+sh $S/bu_run.sh nochange stat
+echo "== n1 a new exported function in a hub"; printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $U; sh $S/bu_case.sh n1; base
+echo "== n9 a new exported function in a stdlib module nearly every module sees (list)"; printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $L; sh $S/bu_case.sh n9; base
+echo "== n2 an exported function's signature gains a constraint (maxI, which five units call)"; maxi 'maxI : Int -> Int -> Int
+' 'maxI : Ord a => a -> a -> a
+'; sh $S/bu_case.sh n2; base
+echo "== n8 a new exported function of a name many modules bind (acc)"; printf '\nexport\nacc : Int -> Int\nacc n = n + n\n' >> $U; sh $S/bu_case.sh n8; base
+echo "== n4 a new exported value in a hub"; printf '\nexport\nprobeLimit : Int\nprobeLimit = 42\n' >> $U; sh $S/bu_case.sh n4; base
+echo "== e9 two small functions change places (maxI, minI)"; python3 -I - "$U" <<'PY'
+import sys,re
+p=sys.argv[1]; s=open(p).read()
+m=re.search(r'export\nmaxI : Int -> Int -> Int\nmaxI a b = [^\n]*\n\n', s); n=re.search(r'export\nminI : Int -> Int -> Int\nminI a b = [^\n]*\n\n', s)
+assert m and n
+a,b=sorted([m,n], key=lambda x:x.start())
+s=s[:a.start()]+b.group(0)+s[a.end():b.start()]+a.group(0)+s[b.end():]
+open(p,'w').write(s)
+PY
+cmp -s $U $S/util.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh e9; base
+echo "== c1 a chain over the same stores: a new export by the record, then an edit that needs the whole"
+printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $U; sh $S/bu_run.sh c1a stat
+maxi 'maxI a b = if a >= b then a else b
+' 'maxI a b = if b <= a then a else b
+'; sh $S/bu_run.sh c1b cont
+sh $S/bu_run.sh c1.full full; same c1b c1.full
+echo "== c2 on from there: a second new export, whose body calls the first"
+printf '\nexport\nprobeThrice : Int -> Int\nprobeThrice n = probeTwice n + n\n' >> $U; sh $S/bu_run.sh c2a cont
+sh $S/bu_run.sh c2.full full; same c2a c2.full
+echo "== c3 on from there: a leaf comes to call the first export (tools/fmt)"
+F=$T/compiler/tools/fmt.mdk; cp $F $S/fmt.c3.orig
+grep -n '^import support.util' $F | head -2
+python3 -I - "$F" <<'PY'
+import sys,re
+p=sys.argv[1]; s=open(p).read()
+m=re.search(r'^import support\.util\.\{', s, re.M)
+assert m, "fmt does not import support.util by names"
+s=s[:m.end()]+'probeTwice, '+s[m.end():]
+s+='\nprobeUse : Int -> Int\nprobeUse n = probeTwice (n + 1)\n'
+open(p,'w').write(s)
+PY
+sh $S/bu_run.sh c3a cont
+sh $S/bu_run.sh c3.full full; same c3a c3.full
+cp $S/fmt.c3.orig $F; base
+echo "== c4 back at the base sources over the same stores"
+sh $S/bu_run.sh c4 cont
+sed 's#.*/##' $S/prof.bu.c4/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.warm/units/manifest > $S/bu.mb; cmp -s $S/bu.ma $S/bu.mb && echo "  back at the base keys" || echo "  KEYS DIFFER FROM BASE"
+uptime

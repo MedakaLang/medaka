@@ -225,6 +225,17 @@ own, CI always takes it, and the fixpoint gates compile the compiler with the tr
 emitter whatever built `./medaka`. A one-stage binary that a builder with other passes
 printed is not stored in the shared build cache.
 
+The builder's generation (2026-12-24): once a builder with other passes was kept for one
+stage, nothing replaced a tree's builder, and a one-stage build is as fast as its builder
+is, because the unit store's keys, the program record and the module store are the
+builder's code. A tree therefore built with the emitter logic of whatever commit last
+took two stages there. `BUILDER_GENERATION` in the build script is raised by a change
+that makes a compiler build faster; a kept builder with another generation in
+`.medaka/builder/generation` is replaced by the next build that may leave one: it takes
+the box's stored builder of this generation, or goes two stages with the old builder
+doing stage A. The generation is in the stored builder's key. Each new builder starts its stores empty, so raise it for a
+measured win only.
+
 Stage A of a two-stage build outside CI is the builder's work too
 (`stage_a_by_builder`): it compiles the tree's CLI a unit at a time and that binary is
 `./medaka_emitter` for stage B. After an edit to `compiler/backend` that is the edited unit
