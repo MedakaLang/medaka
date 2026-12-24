@@ -558,7 +558,7 @@ definitionReply session stdlibDir args = do
       AtName name => overColumns place name (definitionAt place))
 
 -- One answer per identifier of the name [name] on the line.
-overColumns : Place -> String -> (Int -> Json) -> Json
+overColumns : Place -> String -> (Int -> <e> Json) -> <e> Json
 overColumns place name answer =
   let line = place.plLine
   let columns =
@@ -656,16 +656,31 @@ targetRow _ _ (OfLocal _ name) =
 
 -- ── medaka_find ────────────────────────────────────────────────────────
 
+-- [readers] decides the uses of a field's name that the index cannot: `None` where it
+-- decides nothing.
 export
-referencesReply : Session -> String -> Json -> <IO> Result String Json
-referencesReply session stdlibDir args = do
+referencesReply : (Snapshot -> Target -> <IO> Option (List Site)) ->
+  Session ->
+  String ->
+  Json ->
+  <IO> Result String Json
+referencesReply readers session stdlibDir args = do
   subject <- subjectOf "medaka_find" session stdlibDir args
   let answer snap target =
-    referencesOf
-      snap
-      (boolField "includeDeclaration" True args)
-      (limitOf 1000 100000 args)
-      target
+    let found =
+      references snap (boolField "includeDeclaration" True args) target
+    let (decided, elsewhere) = match found.rfPossible
+      [] => (found, 0)
+      possible => match readers snap target
+        Some read => (
+          { found |
+            rfSites = mergeSites found.rfSites (sortOn siteOrder read),
+            rfPossible = [],
+          },
+          length possible - length read,
+        )
+        None => (found, 0)
+    referencesOf snap (limitOf 1000 100000 args) target decided elsewhere
   Ok (match subject
     BySymbol snap symbol => answer snap (OfSymbol symbol)
     Undecided snap name symbols => undecided snap name symbols
@@ -677,9 +692,10 @@ referencesReply session stdlibDir args = do
         AtColumn col => at col
         AtName name => overColumns place name at)
 
-referencesOf : Snapshot -> Bool -> Int -> Target -> Json
-referencesOf snap withDefinition limit target =
-  let found = references snap withDefinition target
+-- [elsewhere] counts the places with a field of the name that a check found to be
+-- another record's.
+referencesOf : Snapshot -> Int -> Target -> References -> Int -> Json
+referencesOf snap limit target found elsewhere =
   let sites =
     mergeSites (mergeSites found.rfSites found.rfOperators) found.rfImports
   let total = length sites
@@ -710,7 +726,7 @@ referencesOf snap withDefinition limit target =
           (
             "note",
             JString
-              "possibleFieldUses counts accesses to a field of this name that may be another record's, or the read of a `Ref`; the type before the `.` decides, which medaka_explain gives",
+              "possibleFieldUses counts accesses to a field of this name that may be another record's, or the read of a `Ref`; the type before the `.` decides. A check of the project tells them apart when the project has no errors of its own",
           ),
         ])
       ++ (if isEmpty found.rfSpellings then
@@ -718,10 +734,16 @@ referencesOf snap withDefinition limit target =
       else
         [("usesWithoutName", jArray (map JString found.rfSpellings))])
       ++ coverageFields snap target found.rfUnaccounted
-  if isEmpty missing then
+  let decided = match elsewhere
+    0 => []
+    n => [("otherRecordsUses", JInt n)]
+  if isEmpty missing && isEmpty decided then
     rows
   else
-    jObject [("locations", rows), ("incomplete", jObject missing)]
+    jObject
+      ([("locations", rows)]
+        ++ decided
+        ++ (if isEmpty missing then [] else [("incomplete", jObject missing)]))
 
 -- A use the index knows of but cannot point at, by the lines of its declaration.
 unplacedRow : (Site, Int) -> Json

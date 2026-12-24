@@ -62,7 +62,9 @@ import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
 import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
 import tools.change_check.{Toolchain(..)}
-import tools.mcp_edits.{renameDescription, renameReply, renameSchema}
+import tools.mcp_edits.{
+  fieldReaders, renameDescription, renameReply, renameSchema
+}
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{
@@ -147,8 +149,10 @@ import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
-import tools.test_report.{gradedRows, propLineField, GradedReport(..)}
-import tools.test_runner.{collectTests}
+import tools.test_report.{
+  GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
+  gradedRows, propLineField
+}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -180,6 +184,12 @@ import tools.prop_runner.{
 }
 import tools.eval_props.{propFailureKindJson}
 import tools.test_pins_report.{
+  GradedTest,
+  gradedTestIssue,
+  gradedTestPinDetail,
+  gradedTestRaw,
+  gradedTestStatus,
+  knownRedCountTests,
   GradedProp,
   gradedPropRaw,
   gradedPropPassed,
@@ -399,6 +409,7 @@ serverInstructions = joinWith " " [
   "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
   "medaka_rename renames in the whole project and writes the files, checked.",
   "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
+  "medaka_test runs a file's doctests, properties and `test` blocks, as `medaka test <file>` does, and answers with the failures.",
   "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
 
@@ -513,7 +524,7 @@ callTool state runtimeSrc coreSrc stdlibDir name given =
   let args = lineFromZero given
   match lookupTool name mcpTools
     Some (McpTool _ _ _ handler) => Some (if name == "medaka_find" then
-      findReply state stdlibDir args
+      findReply state toolchain args
     else if name == "medaka_rename" then
       renameReply session toolchain args
     else if name == "medaka_check" then
@@ -539,8 +550,9 @@ lineFromZero args = match (asObject args, fieldInt "line" args)
 
 -- medaka_find: a name's declaration and uses, declarations by a part of their name,
 -- or a file's outline.
-findReply : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
-findReply state stdlibDir args =
+findReply : Ref McpSyntaxState -> Toolchain -> Json -> <IO> ToolReply
+findReply state toolchain args =
+  let stdlibDir = toolchain.tcStdlibDir
   let (McpSyntaxState _ _ _ session) = !state
   let isGiven key = match get key args
     None | Some JNull | Some (JString "") => False
@@ -553,7 +565,9 @@ findReply state stdlibDir args =
         "medaka_find: give a `name`, a `query`, or a `file` to outline"
   else match optionOr "uses" (fieldStr "what" args)
     "uses" =>
-      navigated ReferencesAnswer (referencesReply session stdlibDir args)
+      navigated
+        ReferencesAnswer
+        (referencesReply (fieldReaders toolchain) session stdlibDir args)
     "definition" =>
       navigated DefinitionAnswer (definitionReply session stdlibDir args)
     "impls" =>
@@ -565,8 +579,15 @@ findReply state stdlibDir args =
         "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
 
 runFindTool : String -> String -> String -> Json -> <IO> ToolReply
-runFindTool _runtimeSrc _coreSrc stdlibDir args =
-  findReply (Ref (emptyMcpSyntaxState ())) stdlibDir args
+runFindTool runtimeSrc coreSrc stdlibDir args =
+  findReply
+    (Ref (emptyMcpSyntaxState ()))
+    Toolchain {
+      tcStdlibDir = stdlibDir,
+      tcRuntimeSrc = runtimeSrc,
+      tcCoreSrc = coreSrc,
+    }
+    args
 
 lookupTool : String -> List McpTool -> Option McpTool
 lookupTool _ [] = None
@@ -1782,13 +1803,13 @@ mcpTestEnginesArg args = match get "engine" args
 mcpTestCaveat : List Engine -> String
 mcpTestCaveat engines
   | mcpTestEngineHasNative engines =
-    "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for both doctests and property tests. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead."
+    "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for doctests, property tests and `test` blocks. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead."
   | otherwise =
     "⚠️ RESULTS ARE UNDER THE INTERPRETER (\{engineName EngInterp}), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."
 
 mcpTestDescription : String
 mcpTestDescription =
-  "Run one file's doctests and property tests; each call is a native build unless `engine` is \"eval\". `test` blocks are NOT run here."
+  "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\"."
 
 -- inputSchema: `file` (path), required.
 medakaTestSchema : Json
@@ -1815,6 +1836,17 @@ medakaTestSchema = jObject [
           (
             "description",
             JString "\"native\" is the default.",
+          ),
+        ],
+      ),
+      (
+        "filter",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString
+              "Run only the doctests, properties and tests whose name holds this text.",
           ),
         ],
       ),
@@ -1904,7 +1936,9 @@ primaryDoctestRun ((_, run) :: _) = run
 testReportOk : Result TestReportError GradedReport -> Bool
 testReportOk (Err _) = False
 testReportOk (Ok graded) =
-  allDoctestRunsOk graded.doctests && allPropsPass graded.props
+  allDoctestRunsOk graded.doctests
+    && allPropsPass graded.props
+    && cliCountFailedGradedTests graded.tests == 0
 
 allDoctestRunsOk : List (Engine, RunResult) -> Bool
 allDoctestRunsOk [] = True
@@ -1934,14 +1968,26 @@ testDiagnosticMessages (_, _, diags) =
 testDiagnosticFile : (String, String, List Diag) -> Json
 testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
--- `summary.ok`: whether the file passed, `null` when nothing that ran failed but
--- [skipped] `test "…"` declarations did not run (`testFileReport` asks for
--- `PropsOnly`), so the file's verdict is not known.
-testReportVerdict : Int -> Result TestReportError GradedReport -> Json
-testReportVerdict skipped outcome
-  | not (testReportOk outcome) = JBool False
-  | skipped > 0 = JNull
-  | otherwise = JBool True
+-- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
+-- and what a passing comparison compared is not what a caller reads.
+testRowJson : GradedTest -> Json
+testRowJson row =
+  let (_, name, line, raw) = gradedTestRaw row
+  let operands = match raw
+    Pass _ _ => []
+    Fail detail expected actual =>
+      [("expected", JString expected), ("actual", JString actual)]
+        ++ (if detail == "" then [] else [("detail", JString detail)])
+    Errored detail => [("detail", JString detail)]
+  jObject
+    ([
+        ("name", JString name),
+        ("line", JInt line),
+        ("status", JString (gradedTestStatus row)),
+      ]
+      ++ operands
+      ++ option [] (n => [("issue", JInt n)]) (gradedTestIssue row)
+      ++ option [] (text => [("pin", JString text)]) (gradedTestPinDetail row))
 
 -- The full structured result body.  `note` reaches only a session answered in
 -- `JsonText` style; the summary of a `Structured` one names the engine instead.
@@ -1951,15 +1997,12 @@ testReportVerdict skipped outcome
 -- like the description, both are DERIVED from the engines that actually ran
 -- (`cliDoctestRunEngineNames`), or for a file refused before any engine touched it
 -- from the engines that would have run (`requested`).
--- [skipped] is how many `test "…"` declarations the file holds, none of which
--- ran.
 testReportJson : String ->
   List Engine ->
-  Int ->
   Result TestReportError GradedReport ->
   Json
-testReportJson path requested skipped outcome =
-  let GradedReport { doctests, props, propLines, ... } = gradedRows outcome
+testReportJson path requested outcome =
+  let GradedReport { doctests, props, propLines, tests } = gradedRows outcome
   let engines =
     if isOk outcome then cliDoctestRunEngineNames doctests else requested
   jObject
@@ -1969,28 +2012,33 @@ testReportJson path requested skipped outcome =
         ("note", JString (mcpTestCaveat engines)),
       ]
       ++ typeErrorField outcome
-      ++ [("testDeclsSkipped", JBool (skipped > 0))]
       ++ [
         ("doctests", doctestsJson (primaryDoctestRun doctests)),
         ("properties", jArray (map (propJson propLines) props)),
+        ("tests", jArray (map testRowJson tests)),
         (
           "summary",
           jObject [
             (
               "passed",
               JInt
-                (runPassed (primaryDoctestRun doctests) + countPassProps props),
+                (runPassed (primaryDoctestRun doctests)
+                  + countPassProps props
+                  + cliCountPassedGradedTests tests),
             ),
             (
               "failed",
               JInt
                 (runFailed (primaryDoctestRun doctests)
                   + runErrors (primaryDoctestRun doctests)
-                  + countFailProps props),
+                  + countFailProps props
+                  + cliCountFailedGradedTests tests),
             ),
-            ("knownRed", JInt (knownRedCountProps props)),
-            ("skipped", JInt skipped),
-            ("ok", testReportVerdict skipped outcome),
+            (
+              "knownRed",
+              JInt (knownRedCountProps props + knownRedCountTests tests),
+            ),
+            ("ok", JBool (testReportOk outcome)),
           ],
         ),
       ])
@@ -2016,33 +2064,39 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
       Err e => cannotReadFile "medaka_test" path e
       Ok tsrc =>
         testReply
-          (testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc)
+          (testFileReport
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            engines
+            (fieldStr "filter" args)
+            path
+            tsrc)
 
 -- A report as the tool's reply: its verdict is in the report, not in `isError`.
 testReply : Json -> ToolReply
 testReply report = succeeded (TestReport report)
 
--- medaka_test covers doctests and properties only, so `PropsOnly` leaves the
--- `test "…"` phase unevaluated, not merely unreported.
+-- What `medaka test <file>` runs: doctests, properties and `test "…"` declarations,
+-- those whose name holds [only] when it is given.
 testFileReport : String ->
   String ->
   String ->
   List Engine ->
+  Option String ->
   String ->
   String ->
   <IO> Json
-testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
-  let parsed = parseResult tsrc
-  let skipped = option 0 (length << collectTests) (toOption parsed)
-  let outcome = match parsed
+testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
+  let outcome = match parseResult tsrc
     Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
     Ok decls =>
       runTestGradedReport
         TestOptions {
           engines = engines,
           cases = 100,
-          filter = None,
-          phases = PropsOnly,
+          filter = only,
+          phases = PropsAndTests,
         }
         (shippedInputs stdlibDir runtimeSrc coreSrc)
         TestTarget {
@@ -2051,7 +2105,7 @@ testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
           decls = desugar decls,
           roots = targetSearchRoots stdlibDir path,
         }
-  testReportJson path engines skipped outcome
+  testReportJson path engines outcome
 
 -- ── tools/call handler ───────────────────────────────────────────────────────
 

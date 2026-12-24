@@ -17,7 +17,8 @@
 #
 #   COLD (no ./medaka_emitter — fresh clone): bootstrap emitter_v0 from the gzipped
 #   committed seed (test/bootstrap_from_seed.sh, TOLERANT — a lagging seed only WARNS,
-#   never aborts), then run the warm 2-stage rebuild from current source on top of it.
+#   never aborts). It is this tree's emitter as the seed compiled it, so it compiles
+#   ./medaka, and stage A is not taken (see THE SEED'S EMITTER).
 #
 #   Either mode can be short-circuited further by the BUILD CACHE (see that section):
 #   a binary some other worktree already built from this exact source is copied into
@@ -987,16 +988,36 @@ if [ ! -x "$EMITTER" ]; then
     return 0
   fi
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
-  # -O0: stage A below rebuilds this emitter, so it runs once.  Its compile plus
-  # that one emit cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on 2026-12-22.
+  # -O0: this emitter runs once, to compile $OUT (see THE SEED'S EMITTER) or, when
+  # stage A is asked for, to compile the emitter that does.  Its compile plus one
+  # emit of the emitter's graph cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on
+  # 2026-12-22.
   SEED_TOLERANT=1 EMITTER_OPT="${EMITTER_OPT:--O0}" sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
   rc=$?
   if [ "$rc" = 2 ]; then echo "skipping (clang/libgc absent)"; exit 2; fi
   if [ "$rc" != 0 ] || [ ! -x "$EMITTER" ]; then
     echo "FAIL: cold bootstrap did not produce $EMITTER"; exit 1
   fi
+  FROM_SEED=1
 fi
 }
+
+# ---- THE SEED'S EMITTER ------------------------------------------------------------
+# test/bootstrap_from_seed.sh leaves an emitter the seed compiled from THIS tree's
+# source: this tree's code generator, in machine code the seed's code generator made.
+# It prints the IR this tree's own stage-A emitter prints, so it compiles $OUT, and
+# stage A, which would only compile the emitter a second time, is not taken:
+#
+#   seed -> emitter (this source, by the seed) -> medaka (this source, by this source)
+#
+# $OUT then takes the emitter's name, as after a one-stage build.  FROM_SEED says
+# the emitter in place is such a one: the cold start above made it, or the caller
+# says so (MEDAKA_EMITTER_FROM_SEED=1: CI's seed-health job makes it at this commit
+# and the build job installs it with no stamp).  FORCE_EMITTER_REBUILD=1 takes
+# stage A all the same.
+FROM_SEED=0
+[ "${MEDAKA_EMITTER_FROM_SEED:-}" = "1" ] && [ -x "$EMITTER" ] && FROM_SEED=1
+SEED_STAGE=0
 
 # A tree with no builder for its code generator takes the box's (see BUILDER_KEY).
 # Not when two stages were asked for, and not in CI, which keeps no builder.
@@ -2005,14 +2026,22 @@ if [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && to
 fi
 # A function, unindented: a one-stage build whose builder fails takes it late.
 stage_a() {
+if [ "$FROM_SEED" = "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -z "$STAMP_FP" ] \
+   && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ]; then
+  echo "stage A: not taken — $EMITTER is the seed's build of this tree's emitter and compiles $OUT (FORCE_EMITTER_REBUILD=1 rebuilds it first)."
+  # It carries no stamp, so it emits the whole program and vouches for no package.
+  EMITTER_FP=""
+  SEED_STAGE=1
+  return 0
+fi
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild."
 else
   if [ "$FORCE_EMITTER_REBUILD" = "1" ]; then
     echo "stage A: FORCE_EMITTER_REBUILD=1 — rebuilding emitter from current source ..."
   elif [ -z "$STAMP_FP" ]; then
-    # Either the cold branch above just minted it from the seed, or it was copied in
-    # from another tree. Both are "provenance unknown" — rebuild rather than guess.
+    # It was copied in from another tree, or it is a stored builder the cold start
+    # took as first emitter. Both are "provenance unknown" — rebuild rather than guess.
     echo "stage A: emitter provenance unknown (fresh bootstrap, or copied in from another tree) — rebuilding from current source ..."
   else
     echo "stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ..."
@@ -2415,7 +2444,8 @@ fi
 
 # One stage: ./medaka is this tree's emitter too. Linked under that name unless the
 # file there already is this tree's (an edit outside the emitter's closure leaves it).
-if [ "$ONE_STAGE" = "1" ] && [ "$EMITTER_CURRENT" != "1" ]; then
+# The same after the seed's emitter compiled it (see THE SEED'S EMITTER).
+if { [ "$ONE_STAGE" = "1" ] || [ "$SEED_STAGE" = "1" ]; } && [ "$EMITTER_CURRENT" != "1" ]; then
   if ! grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
     echo "FAIL: $OUT cannot run as the emitter, and $EMITTER is not this tree's; run MEDAKA_TWO_STAGE=1 make medaka."; exit 1
   fi

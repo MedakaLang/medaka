@@ -64,7 +64,7 @@ CHANGED_PATHS="$(mktemp "${TMPDIR:-/tmp}/medaka-preflight-changed.XXXXXX")" || {
   echo "preflight: mktemp failed while preparing changed paths" >&2
   exit 1
 }
-trap 'rm -f "$CHANGED_PATHS"' EXIT HUP INT TERM
+trap 'rm -rf "$CHANGED_PATHS" "$CHANGED_PATHS.index"' EXIT HUP INT TERM
 
 # ── Where the changed-file list comes from ───────────────────────────────────
 #
@@ -384,6 +384,62 @@ _consumes() {
   return 1
 }
 
+# ── The consumer index: each gate is read once per run ───────────────────────
+#
+# Asking `_consumes` of every gate for every directory re-read and re-stripped the
+# same few hundred files each time. The index holds, built on first use:
+#   gates      the candidates, in candidate order
+#   text/<n>   the comment-stripped text of a gate or of a helper it invokes
+#   edges      "<gate number> <n> <gate path>", one line per text a gate answers for
+# and one `grep -l` over text/ then answers a directory for every gate at once.
+# It lives in files because the callers run inside `$(...)` subshells.
+_INDEX="$CHANGED_PATHS.index"
+
+_index_build() {
+  [ -f "$_INDEX/ready" ] && return 0
+  mkdir "$_INDEX" "$_INDEX/text" 2>/dev/null || return 1
+  { _gate_candidates; _native_gate_candidates; } > "$_INDEX/gates"
+  _n=0
+  for _g in $(cat "$_INDEX/gates"); do
+    _n=$((_n + 1))
+    grep -vE '^[[:space:]]*(#|--)' "$_g" 2>/dev/null > "$_INDEX/text/$_n"
+  done
+  # Only a gate holding one of the two invocation idioms has helpers to ask for.
+  _invokers=" $(cd "$_INDEX/text" && grep -lE \
+    'sh "\$ROOT/test/(wasm/)?[A-Za-z0-9_]+\.sh|exec bash "\$\(dirname "\$0"\)/[A-Za-z0-9_]+\.sh' \
+    * 2>/dev/null | tr '\n' ' ') "
+  _i=0
+  for _g in $(cat "$_INDEX/gates"); do
+    _i=$((_i + 1))
+    printf '%s %s %s\n' "$_i" "$_i" "$_g"
+    case "$_invokers" in *" $_i "*) ;; *) continue ;; esac
+    for _h in $(_invokes "$_g"); do
+      _hp="$ROOT/$_h"
+      [ -f "$_hp" ] && [ "$_hp" != "$_g" ] || continue
+      _n=$((_n + 1))
+      grep -vE '^[[:space:]]*(#|--)' "$_hp" 2>/dev/null > "$_INDEX/text/$_n"
+      printf '%s %s %s\n' "$_i" "$_n" "$_g"
+    done
+  done > "$_INDEX/edges"
+  : > "$_INDEX/ready"
+}
+
+# Can the index answer for $1? Not when the pattern `_refs` would make of it gets a
+# diagnostic from grep: `_consumes` repeats that once per file it reads, so such a
+# name is left to it.
+_indexable() {
+  _probe="$(grep -E "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$)" </dev/null 2>&1)"
+  [ $? -eq 1 ] && [ -z "$_probe" ] && _index_build
+}
+
+# The gates for which `_consumes <gate> $1` holds, in candidate order.
+_indexed_consumers() {
+  ( cd "$_INDEX/text" && grep -lE "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|\$)" * 2>/dev/null ) |
+    awk 'FILENAME == "-" { hit[$0] = 1; next }
+         ($2 in hit) && $1 != last { last = $1; sub(/^[0-9]+ [0-9]+ /, ""); print }
+        ' - "$_INDEX/edges"
+}
+
 # Fixture directory for a changed path: climb from its parent to the nearest
 # ancestor whose name contains "fixtures" or "goldens".
 _fixture_dir_for() {
@@ -407,10 +463,14 @@ _gates_for_fixture_dir() {
   _d="$1"
   while : ; do
     _found=""
-    for _g in $(_gate_candidates; _native_gate_candidates); do
-      _consumes "$_g" "$_d" && _found="$_found
+    if _indexable "$_d"; then
+      _found="$(_indexed_consumers "$_d")"
+    else
+      for _g in $(_gate_candidates; _native_gate_candidates); do
+        _consumes "$_g" "$_d" && _found="$_found
 $_g"
-    done
+      done
+    fi
     if [ -n "$_found" ]; then
       printf '%s\n' "$_found" | grep -v '^$'
       return 0
@@ -490,9 +550,16 @@ _cur_gate=""
 while IFS= read -r _ln; do
   case "$_ln" in
     'name = "'*)
-      _cur_gate="$(printf '%s\n' "$_ln" | sed -n 's/^name = "\(.*\)"$/\1/p')" ;;
+      # Expansions, not a `sed` per line: the registry has hundreds of rows.
+      _cur_gate=""
+      case "$_ln" in
+        'name = "'*'"') _cur_gate="${_ln#'name = "'}"; _cur_gate="${_cur_gate%'"'}" ;;
+      esac ;;
     'corpus = ['*)
-      _cval="$(printf '%s\n' "$_ln" | sed -n 's/^corpus = \[\(.*\)\]$/\1/p')"
+      _cval=""
+      case "$_ln" in
+        'corpus = ['*']') _cval="${_ln#'corpus = ['}"; _cval="${_cval%']'}" ;;
+      esac
       for _cp in $_projects; do
         case ",$_cval," in
           *"\"$_cp\""*) _corpus_edges="$_corpus_edges
@@ -575,13 +642,16 @@ _gates_for_path() {
   _pp="$1"
   _pfound=""
   while : ; do
-    for _g in $(_gate_candidates; _native_gate_candidates); do
+    if _indexable "$_pp"; then _indexed=1; _pool="$(_indexed_consumers "$_pp")"
+    else _indexed=0; _pool="$(_gate_candidates; _native_gate_candidates)"; fi
+    for _g in $_pool; do
       case "$_pfound" in
         *"
 $_g
 "*) continue ;;
       esac
-      _consumes "$_g" "$_pp" && _pfound="$_pfound
+      [ "$_indexed" -eq 1 ] || _consumes "$_g" "$_pp" || continue
+      _pfound="$_pfound
 $_g
 "
     done
@@ -1794,7 +1864,11 @@ inlang_files=$(printf '%s\n' "$inlang_rows" | awk -F '|' 'NF == 3 {print $1}')
 # profile. The caller runs the changed descendant itself, not the entire tree.
 _inlang_configs() {
   _target=$1
-  printf '%s\n' "$inlang_rows" | while IFS='|' read -r _path _env _flags; do
+  # awk keeps the rows naming the target or a path above it, so the loop below,
+  # which asks the filesystem, runs for those alone.
+  printf '%s\n' "$inlang_rows" | _T="$_target" awk -F '|' '
+    $1 != "" && ($1 == ENVIRON["_T"] || index(ENVIRON["_T"], $1 "/") == 1)
+  ' | while IFS='|' read -r _path _env _flags; do
     [ -n "$_path" ] || continue
     if [ "$_path" != "$_target" ]; then
       [ -d "$ROOT/$_path" ] || continue
@@ -1804,17 +1878,25 @@ _inlang_configs() {
   done | awk '!seen[$0]++'
 }
 inlang_run=""
+# The targets as one string to match a file against, and those that are
+# directories, so a changed path is not compared with every target in turn.
+_inlang_named=" "
+_inlang_dirs=""
+for _if in $inlang_files; do
+  _inlang_named="$_inlang_named$_if "
+  [ -d "$ROOT/$_if" ] && _inlang_dirs="$_inlang_dirs $_if"
+done
 while IFS= read -r f; do
-  for _if in $inlang_files; do
-    if [ "$f" != "$_if" ]; then
-      [ -d "$ROOT/$_if" ] || continue
-      case "$f" in "$_if"/*) ;; *) continue ;; esac
-    fi
-    # Only if it still exists — a DELETED module cannot be doctested, and `changed`
-    # lists deletions (same reasoning as the gate-self-run arm above, #337).
-    [ -f "$ROOT/$f" ] || continue
-    case " $inlang_run " in *" $f "*) ;; *) inlang_run="$inlang_run $f" ;; esac
+  # Only if it still exists — a DELETED module cannot be doctested, and `changed`
+  # lists deletions (same reasoning as the gate-self-run arm above, #337).
+  [ -f "$ROOT/$f" ] || continue
+  _hit=0
+  case "$_inlang_named" in *" $f "*) _hit=1 ;; esac
+  for _if in $_inlang_dirs; do
+    case "$f" in "$_if"/*) _hit=1 ;; esac
   done
+  [ "$_hit" -eq 1 ] || continue
+  case " $inlang_run " in *" $f "*) ;; *) inlang_run="$inlang_run $f" ;; esac
 done < "$CHANGED_PATHS"
 
 # A fixture corpus an in-language test reads, but no gate does: a change under it

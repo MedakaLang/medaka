@@ -170,17 +170,34 @@ testSummary doc =
     None =>
       joinWith
         "\n"
-        ("\{file}: \{outcome doc} under \{engine}.\{notRun doc}"
+        ("\{file}: \{outcome doc} under \{engine}."
           :: exampleLines (option [] (items "examples") (get "doctests" doc))
-            ++ map propertyLine (items "properties" doc))
+            ++ map propertyLine (items "properties" doc)
+            ++ testLines (items "tests" doc))
 
--- What the counts leave out: the file's `test` declarations, which only
--- `medaka test` runs.
-notRun : Json -> String
-notRun doc = match option 0 (countField "skipped") (get "summary" doc)
-  0 => ""
-  n =>
-    " Its \{counted n "`test` declaration"} did not run here: `medaka test`, or the tool `medaka_test_job` where there is one, runs them, and until then the file has no verdict."
+-- A `test` declaration that did not pass, with what it compared; those that
+-- passed are one line.
+testLines : List Json -> List String
+testLines tests =
+  let (passed, others) =
+    partition (t => textField "status" t == Some "pass") tests
+  let passedLine = match passed
+    [] => []
+    _ => ["tests passed: \{length passed}"]
+  flatMap failedTestLines others ++ passedLine
+
+failedTestLines : Json -> List String
+failedTestLines t =
+  let issue = option "" (n => ", issue #\{n}") (intField "issue" t)
+  -- The detail of a comparison says both sides, so they are not said twice.
+  let said = match textField "detail" t
+    Some _ => ["detail", "pin"]
+    None => ["expected", "actual", "pin"]
+  "test \{render (JString (textOr "?" "name" t))} at line \{countField "line" t} \{textOr "?" "status" t}\{issue}"
+    :: flatMap
+      (key =>
+        option [] (text => ["  \{key}: \{indented text}"]) (textField key t))
+      said
 
 engineText : String -> String
 engineText "eval" = "eval (the interpreter, not the native backend)"
@@ -194,9 +211,7 @@ outcome doc = match get "summary" doc
     let failed = countField "failed" summary
     let held = countField "knownRed" summary
     let verdict =
-      if get "ok" summary == Some JNull then
-        "NO VERDICT"
-      else if not (isSet "ok" summary) then
+      if not (isSet "ok" summary) then
         "FAILED"
       else if passed + held == 0 then
         "nothing to run"
@@ -363,8 +378,13 @@ referencesLines : Json -> List String
 referencesLines doc =
   let locations = items "locations" doc
   let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
+  let elsewhere = match intField "otherRecordsUses" doc
+    None => []
+    Some n => [
+      "A check of the project decided which places name this field. Not listed, as they name another record's field of the same name or read a `Ref`: \{n}.",
+    ]
   "\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts."
-    :: flatMap referenceLines runs
+    :: flatMap referenceLines runs ++ elsewhere
 
 implementationsLines : Json -> List String
 implementationsLines doc = match textField "note" doc
@@ -460,7 +480,7 @@ possibleReason why = match intField "possibleFieldUses" why
     let places =
       if n == 1 then "1 more place reads" else "\{n} more places read"
     [
-      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and they are:",
+      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and a check of the project could not tell them apart, which it does when the project has no errors of its own. They are:",
     ]
 
 {- | A medaka_find search: each symbol with its place, handle, signature, doc
