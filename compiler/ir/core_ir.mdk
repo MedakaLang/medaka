@@ -799,6 +799,10 @@ leastLinkedArity acc inst =
 -- the program was not typechecked, so no order was carried.
 -- `factLinked` holds the rows of the libraries the program links instead of
 -- lowering (`noLinkedRows` when it lowered everything it runs).
+-- `factConstructors` is the plan of the program's constructor lists, when its
+-- lowering made one (`ir.constructor_facts.withConstructorPlan`).  A unit's
+-- lists hold every constructor of every module it sees, and each pass and each
+-- backend plan reads their facts.
 public export data DeclFacts = DeclFacts {
   factSymbolOrigins : Option CoreSymbolOrigins,
   factInitOrder : Option (List (String, List String)),
@@ -810,6 +814,26 @@ public export data DeclFacts = DeclFacts {
   factEntryOutcome : Option EntryFact,
   factExterns : OrdMap ExternDeclFact,
   factLinked : LinkedRows,
+  factConstructors : Option PlannedConstructors,
+}
+
+-- A program's constructor tables as one plan (`ir.constructor_facts`): the
+-- arity, the type and the position in it of each constructor, each type's
+-- constructors in order, and the types in the order the program names them.
+public export data ConstructorFacts = ConstructorFacts {
+  arities : OrdMap Int,
+  owners : OrdMap String,
+  rosters : OrdMap (List String),
+  ordinals : OrdMap Int,
+  typeOrder : List String,
+}
+
+-- Constructor facts with the two lists of a `CProgram` they were planned from.
+-- They are the facts of any program that holds equal lists, and of no other.
+public export data PlannedConstructors = PlannedConstructors {
+  plannedArities : List (String, Int),
+  plannedTypes : List (String, String),
+  plannedFacts : ConstructorFacts,
 }
 
 export
@@ -825,6 +849,7 @@ noDeclFacts = DeclFacts {
   factExterns = omEmpty,
   factManifests = [],
   factLinked = noLinkedRows,
+  factConstructors = None,
 }
 
 -- [facts] carrying [rows], with each linked instance's `requires` count and its
@@ -992,6 +1017,7 @@ withBinderRows rows (CProgram groups ctorArs ctorTypes impls mctx facts) = CProg
     factExterns = facts.factExterns,
     factManifests = facts.factManifests,
     factLinked = facts.factLinked,
+    factConstructors = facts.factConstructors,
   }
 
 -- Every binder id of [prog], in walk order.
