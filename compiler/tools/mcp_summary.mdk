@@ -7,7 +7,7 @@
 -- shortened: files with no diagnostics are counted, not named, doctests that
 -- passed are listed by line, and a use is placed by where it starts.
 import json.{Json(..), asArray, asInt, asString, get, jObject, render}
-import list.{groupBy, partition}
+import list.{groupBy, partition, take}
 import string.{contains, replaceAll, stripPrefix}
 import support.util.{joinWith}
 
@@ -514,10 +514,28 @@ searchSummary doc =
         "No declaration has all of \{listed} in \{place}. \{counted (countField "total" doc) "declaration"} with \{intToString held} of them, \{here}."
       else
         "\{counted (countField "total" doc) "declaration"} with \{listed} in \{place}, \{here}."
+  let below = match filterMap asString (items "heldBelow" doc)
+    [] => []
+    dirs =>
+      let more =
+        if length dirs > mostBelow then
+          ", and \{intToString (length dirs - mostBelow)} more"
+        else
+          ""
+      [
+        "Not searched: the projects below this one. Of them, these have it in a file: \{joinWith ", " (take mostBelow dirs)}\{more}. Pass one as `file`.",
+      ]
   joinWith
     "\n"
     (headline
-      :: flatMap (symbolRowLines True) rows ++ next ++ incompleteLines doc)
+      :: below
+        ++ flatMap (symbolRowLines True) rows
+        ++ next
+        ++ incompleteLines doc)
+
+-- How many projects below a search names.
+mostBelow : Int
+mostBelow = 6
 
 -- A symbol on a line of its own, with what the row says of it below when [whole].
 symbolRowLines : Bool -> Json -> List String

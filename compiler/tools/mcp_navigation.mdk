@@ -14,7 +14,8 @@ import json.{Json(..), asInt, get, jArray, jObject}
 import list.{drop, last, lookup, sortOn, span, take, unique}
 import char.{toUpperAscii}
 import string.{
-  chars, contains, fromChars, join, lines, split, stripSuffix, trim
+  capitalize, chars, contains, fromChars, join, lines, split, stripSuffix,
+  toLower, trim
 }
 import support.path.{hostTextAt}
 import support.source_index.{
@@ -1031,17 +1032,28 @@ searchReply session stdlibDir args = do
   let wanted = Filter { fiText = text, fiKind = kind, fiScope = scope }
   let home =
     openSnapshot session stdlibDir (optionOr "." (textField "file" args))
-  -- A part of a name that the project of a call with no file does not hold is looked
-  -- for in the one project below it whose files do.
-  let snap =
-    if described
-      || isSome (textField "file" args)
-      || text == ""
-      || not (isEmpty (search home wanted)) then
-      home
-    else match othersWith home (contains text)
-      [dir] => openSnapshot session stdlibDir dir
-      _ => home
+  -- The projects below that of a call with no file are not searched, and their files
+  -- are read for what is asked: a part of a name as written, with a capital, or in
+  -- small letters; each word of a description.
+  let part = optionOr text (last (split "." (trim text)))
+  let spelled body w = contains w body || contains (capitalize w) body
+  let holds body =
+    if described then
+      all (spelled body) words
+    else
+      spelled body part || contains (toLower part) body
+  let below =
+    if isSome (textField "file" args) || part == "" || scope == InLibrary then
+      []
+    else
+      othersWith home holds
+  -- A part of a name that the call's own project does not hold is answered from the
+  -- one project below whose files do.
+  let snap = match below
+    [dir] if not described && isEmpty (search home wanted) =>
+      openSnapshot session stdlibDir dir
+    _ => home
+  let heldBelow = if snapshotId snap == snapshotId home then below else []
   start <- startOf snap (textField "cursor" args)
   let named = if described then [] else search snap wanted
   -- A word that is part of no name may still be in a signature or a doc comment.
@@ -1077,6 +1089,10 @@ searchReply session stdlibDir args = do
           [("nextCursor", JString "\{snapshotId snap}:\{intToString end}")]
         else
           [])
+        ++ (if isEmpty heldBelow then
+          []
+        else
+          [("heldBelow", jArray (map JString heldBelow))])
         ++ incompleteFields
           (unparsedFields snap ++ otherProjectFields snap scope)))
 

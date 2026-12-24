@@ -300,7 +300,9 @@ are on disk at the call. What a name means is the reference index's answer
   project, that project answers, and a rename by `name` is of it; with the name in
   several, the error names them and none is opened. A word of a comment or a string
   is no name. From the root of the compiler's repository,
-  `medaka_find {"name": "checkScope"}` answers from `compiler`.
+  `medaka_find {"name": "checkScope"}` answers from `compiler`. A search that stays
+  in its own project says which of the projects below have what was asked in a file
+  (`heldBelow`, and a line that starts `Not searched:`), so the next call can name one.
 
 **Memory (#850).** The server keeps the last snapshot of up to two projects: the text
 of every file and the index packed into flat arrays, not the parsed trees. After a
