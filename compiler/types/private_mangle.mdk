@@ -1849,9 +1849,6 @@ renameStmts rm bound ((DoLet m r p e site) :: rest) =
 renameStmts rm bound ((DoAssign x e) :: rest) =
   DoAssign (renameUseName rm bound x) (renameScoped rm bound e)
     :: renameStmts rm bound rest
-renameStmts rm bound ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign (renameUseName rm bound x) fs (renameScoped rm bound e)
-    :: renameStmts rm bound rest
 
 letBindNamesPM : List LetBind -> List String
 letBindNamesPM binds = map letBindName binds

@@ -1,5 +1,5 @@
 # META
-source_lines=742
+source_lines=741
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's elaborated trees as a value, an on-disk file and a process
@@ -595,7 +595,6 @@ relocStmt h (DoExpr e) = DoExpr (relocExpr h e)
 relocStmt h (DoBind p e) = DoBind (relocPat h p) (relocExpr h e)
 relocStmt h (DoLet m r p e site) = DoLet m r (relocPat h p) (relocExpr h e) site
 relocStmt h (DoAssign x e) = DoAssign x (relocExpr h e)
-relocStmt h (DoFieldAssign x fs e) = DoFieldAssign x fs (relocExpr h e)
 
 relocAssign : BinderHooks -> FieldAssign -> FieldAssign
 relocAssign h (FieldAssign n v) = FieldAssign n (relocExpr h v)
@@ -936,7 +935,6 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))) (EVar "site")))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
-(DFunDef false "relocStmt" ((PVar "h") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DTypeSig false "relocAssign" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
 (DFunDef false "relocAssign" ((PVar "h") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "v"))))
 (DTypeSig false "relocInterp" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
@@ -1160,7 +1158,6 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))) (EVar "site")))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
-(DFunDef false "relocStmt" ((PVar "h") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DTypeSig false "relocAssign" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
 (DFunDef false "relocAssign" ((PVar "h") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "v"))))
 (DTypeSig false "relocInterp" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))

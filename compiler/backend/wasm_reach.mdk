@@ -1,8 +1,64 @@
 import backend.dispatch_reach.{reachProgram}
+import backend.extern_catalog.{RuntimeExternDomain}
+import backend.emit_plan.{EmitPlan, prepareReachedWasmPlan}
 import ir.core_ir.{CProgram}
+import ir.core_pass.{
+  CorePass(..),
+  PassConfig(..),
+  PassRun(..),
+  defaultPassConfig,
+  runPasses,
+}
+import support.ordmap.{OrdMap}
+import support.util.{filterList}
 
--- Native LLVM emission relies on clang for dead-code removal. The Wasm modules
--- route performs dispatch-aware reachability before constructing its emit plan.
+-- Native LLVM emission relies on clang for dead-code removal.  The Wasm modules
+-- route drops what a run of the program cannot reach before its emit plan is built,
+-- as a named Core pass whose context is the strict value-initializer roots.
+
 export
-wasmReachFilter : List String -> CProgram -> CProgram
-wasmReachFilter = reachProgram
+wasmReachPass : CorePass (List String)
+wasmReachPass = CorePass {
+  passName = "wasm-reach",
+  passRun = valueRoots prog => reachProgram ("main" :: valueRoots) prog,
+}
+
+-- The passes this route adds to lowering's own, by the names a dump request uses.
+export
+wasmRoutePassNames : List String
+wasmRoutePassNames = [wasmReachPass.passName]
+
+-- The wasm modules entries' builder: reach first, then every plan field over the
+-- reached program, which is also the program the emitter must receive. The
+-- complete runtime domain is retained separately from the reached selection.
+export
+buildEmitPlanReached : List String ->
+  RuntimeExternDomain ->
+  OrdMap (List Int) ->
+  CProgram ->
+  (EmitPlan, CProgram)
+buildEmitPlanReached valueRoots domain ctorFields prog =
+  let (plan, run) =
+    buildEmitPlanReachedWith defaultPassConfig valueRoots domain ctorFields prog
+  (plan, run.program)
+
+-- `buildEmitPlanReached` with the reach pass run under [config]: the run carries
+-- the dumps and lint findings that `config` asks for.  `input` is no pass of this
+-- one-pass run: it names the program the lowering started from.
+export
+buildEmitPlanReachedWith : PassConfig ->
+  List String ->
+  RuntimeExternDomain ->
+  OrdMap (List Int) ->
+  CProgram ->
+  (EmitPlan, PassRun)
+buildEmitPlanReachedWith config valueRoots domain ctorFields prog =
+  let run =
+    runPasses
+      { config | dumpAfter = filterList (/= "input") config.dumpAfter }
+      valueRoots
+      [wasmReachPass]
+      prog
+  let (plan, prepared) =
+    prepareReachedWasmPlan domain ctorFields prog run.program
+  (plan, { run | program = prepared })

@@ -1,5 +1,6 @@
 import backend.bc_asm.*
 import backend.bc_isa.{Instruction(..), decodeInstructions}
+import backend.bc_isa_test_support_test.{op}
 import backend.bc_object.{Constant(..), SwitchArm(..)}
 import test.{Expectation, expectAll, expectEqual, fail}
 
@@ -24,12 +25,12 @@ test "assembly resolves forward and backward labels across variable width instru
     Ok result =>
       expectEqual
         (Ok [
-          Instruction 0 [4],
-          Instruction 20 [24],
-          Instruction 7 [3, 0],
-          Instruction 19 [0],
-          Instruction 0 [9],
-          Instruction 35 [],
+          op "CONST" [4],
+          op "BRANCH_FALSE" [24],
+          op "CLOSURE" [3, 0],
+          op "JUMP" [0],
+          op "CONST" [9],
+          op "RETURN" [],
         ])
         (decodeInstructions result.code)
 
@@ -37,7 +38,7 @@ test "label aliases share instruction starts and unused end labels are legal" =
   match assemble [Label 4, Label 5, Emit 19 [LabelTarget 5], Label 6] []
     Err fault => fail (display fault)
     Ok result =>
-      expectEqual (Ok [Instruction 19 [0]]) (decodeInstructions result.code)
+      expectEqual (Ok [op "JUMP" [0]]) (decodeInstructions result.code)
 
 test "assembly rejects ambiguous or unresolved labels" = expectAll [
   refuses (DuplicateLabel 1) [Label 1, Emit 35 [], Label 1] [],

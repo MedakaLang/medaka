@@ -764,25 +764,11 @@ envExtendUnstamped : List String -> Env -> Env
 envExtendUnstamped names env =
   fold (acc x => if envHas x acc then acc else envBindUnstamped x acc) env names
 
--- every variable a pattern binds, with its id
-export
-patBinders : Pat -> List (String, BinderId)
-patBinders (PVar x _ bid) = [(x, bid)]
-patBinders (PAs x _ bid p) = (x, bid) :: patBinders p
-patBinders (PCon _ _ args) = flatMap patBinders args
-patBinders (PTuple ps) = flatMap patBinders ps
-patBinders (PCons h t) = patBinders h ++ patBinders t
-patBinders (PList ps) = flatMap patBinders ps
--- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
--- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
--- out, so none of them reaches a backend.
-patBinders (PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) = []
-
 -- [env] extended with every variable [pat] binds
 export
 envBindPat : Pat -> Env -> Env
 envBindPat pat env =
-  fold (acc b => envBind (fst b) (snd b) acc) env (patBinders pat)
+  fold (acc b => envBind (fst b) (snd b) acc) env (CW.patBinderIds pat)
 
 stampRowOf : WasmTypeContext -> String -> Option BinderRow
 stampRowOf prog ord = omLookup ord prog.rows
@@ -1051,10 +1037,10 @@ needMany : HelperAcc -> List String -> HelperAcc
 needMany = fold need
 
 needTrap : HelperAcc -> HelperAcc
-needTrap acc = need acc "stderrByteImportLines"
+needTrap acc = needMany acc ["stderrWordLines", "stderrByteImportLines"]
 
 needSite : HelperAcc -> HelperAcc
-needSite acc = { needMany acc ["siteRuntimeLines", "trapIntRuntimeLines", "stderrByteImportLines"] |
+needSite acc = { needMany (needTrap acc) ["siteRuntimeLines", "trapIntRuntimeLines"] |
   site = True,
 }
 
@@ -1287,7 +1273,10 @@ sourceRoots source str clos keys js acc =
       needTrap acc
     else
       acc
-  if contains "mdk_write_err_byte" keys then needTrap acc else acc
+  if contains "mdk_write_err_byte" keys then
+    need acc "stderrByteImportLines"
+  else
+    acc
 
 hostHelperRoots : List (String, String)
 hostHelperRoots = [
@@ -1444,6 +1433,17 @@ implFailureRoots acc entries =
     acc
     (omKeys groups)
 
+-- A lambda's parameters are tested ahead of its body, and a miss traps.
+lamParamTrap : HelperAcc -> List Pat -> HelperAcc
+lamParamTrap acc pats = if any isTestedParam pats then needTrap acc else acc
+
+-- Whether matching a parameter against the pattern reads a tag or a literal: a
+-- tuple has one shape, so only its elements can miss.
+isTestedParam : Pat -> Bool
+isTestedParam (PTuple ps) = any isTestedParam ps
+isTestedParam (PAs _ _ _ p) = isTestedParam p
+isTestedParam p = not (isPlainParam p)
+
 localFunctionRoots : Bool -> HelperAcc -> List Pat -> CExpr -> HelperAcc
 localFunctionRoots refMode acc pats body =
   if refMode
@@ -1486,7 +1486,7 @@ hExpr : WasmTypeContext ->
   HelperAcc
 hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
   where
-    go acc env (CBinPrim op l r tag _) =
+    go acc env (CBinPrim op l r tag loc) =
       let branch =
         if refMode then selectWasmBin ctx str env op l r tag else "int"
       let acc =
@@ -1510,7 +1510,7 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
           acc
       let acc =
         if (op == "/" || op == "%") && branch /= "float" then
-          needTrap acc
+          locatedTrap acc loc
         else
           acc
       go (go acc env l) env r
@@ -1553,7 +1553,10 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
       go
         (fold
           (hPat refMode)
-          (if refMode then need acc "closApplyLines" else acc)
+          (if refMode then
+            need (lamParamTrap acc pats) "closApplyLines"
+          else
+            acc)
           pats)
         (fold (flip envBindPat) env pats)
         b
@@ -1956,6 +1959,7 @@ helperOrder = [
   "floatStrLines",
   "floatFixedLines",
   "floatSigLines",
+  "stderrWordLines",
   "trapIntRuntimeLines",
   "intRuntimeLines",
   "siteRuntimeLines",
@@ -2048,10 +2052,10 @@ helperManifestWith _ _ _ "valueMulRuntimeLines" =
 helperManifestWith i64 _ _ "valueDivRuntimeLines" =
   valueArithManifest
     "div"
-    (["mdk_int_div", "mdk_write_err_byte"]
+    (["mdk_int_div", "mdk_write_err_word"]
       ++ (if i64 then ["mdk_i64_div"] else []))
 helperManifestWith _ _ _ "valueModRuntimeLines" =
-  valueArithManifest "mod" ["mdk_float_rem", "mdk_write_err_byte"]
+  valueArithManifest "mod" ["mdk_float_rem", "mdk_write_err_word"]
 helperManifestWith _ _ _ "valueCmpNumRuntimeLines" =
   helperFunctions
     [
@@ -2354,6 +2358,8 @@ helperManifestWith _ _ _ "floatSigLines" =
   helperFunctions
     [("mdk_float_to_significant", 2)]
     ["mdk_float_sig", "mdk_float_sig_byte"]
+helperManifestWith _ _ _ "stderrWordLines" =
+  helperFunctions [("mdk_write_err_word", 1)] ["mdk_write_err_byte"]
 helperManifestWith _ _ _ "trapIntRuntimeLines" =
   helperFunctions
     [("mdk_write_err_digits", 1), ("mdk_write_err_int", 1)]
@@ -2364,12 +2370,12 @@ helperManifestWith _ _ nonexhaustive "siteRuntimeLines" = helperFunctions ((
     1,
   )
   :: (if nonexhaustive then [("mdk_trap_nonexh", 1)] else [])) [
-  "mdk_write_err_byte", "mdk_write_err_int"
+  "mdk_write_err_byte", "mdk_write_err_int", "mdk_write_err_word"
 ]
 helperManifestWith _ _ _ "strSliceAtRuntimeLines" =
   helperFunctions
     [("mdk_str_slice_bytes_at", 4)]
-    ["mdk_str_slice_bytes", "mdk_write_err_byte", "mdk_write_err_loc"]
+    ["mdk_str_slice_bytes", "mdk_write_err_loc", "mdk_write_err_word"]
 helperManifestWith _ _ _ name =
   panic ("internal error: unknown-wasm-helper-manifest: " ++ name)
 
@@ -2421,7 +2427,7 @@ intHelperManifest used =
     if isEmptyL arith && isEmptyL shifts then
       []
     else
-      ["mdk_write_err_byte", "mdk_write_err_int"]
+      ["mdk_write_err_byte", "mdk_write_err_int", "mdk_write_err_word"]
   helperFunctions
     (core
       ++ map intOpFunc arith
@@ -2606,6 +2612,7 @@ helperNamedUses _ "charClassRuntimeLines" = []
 helperNamedUses _ "ioReadAllLines" = []
 helperNamedUses _ "ioReadAllBytesLines" = [(WasmType "arr", 3)]
 helperNamedUses _ "ioExecutablePathLines" = []
+helperNamedUses _ "stderrWordLines" = []
 helperNamedUses _ "trapIntRuntimeLines" = []
 helperNamedUses _ "intRuntimeLines" = []
 helperNamedUses _ "siteRuntimeLines" = []
@@ -2652,7 +2659,7 @@ helperDependencies _ "byteBlockRuntimeLines" =
 helperDependencies _ "floatRuntimeLines" = ["floatFmtImportLines"]
 helperDependencies _ "hashFloatRuntimeLines" = ["hashRuntimeLines"]
 helperDependencies _ "intRuntimeLines" =
-  ["siteRuntimeLines", "stderrByteImportLines", "trapIntRuntimeLines"]
+  ["siteRuntimeLines", "stderrWordLines", "trapIntRuntimeLines"]
 helperDependencies _ "ioAppendFileLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioArgsLines" = ["utf8LossyRuntimeLines"]
@@ -2726,12 +2733,13 @@ helperDependencies _ "copyFileLines" =
 helperDependencies _ "readFileBytesLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "siteRuntimeLines" =
-  ["stderrByteImportLines", "trapIntRuntimeLines"]
+  ["stderrWordLines", "trapIntRuntimeLines"]
 helperDependencies _ "stderrRuntimeLines" = ["stderrByteImportLines"]
+helperDependencies _ "stderrWordLines" = ["stderrByteImportLines"]
 helperDependencies _ "strCodecRuntimeLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "strSearchRuntimeLines" = ["strLeafRuntimeLines"]
 helperDependencies _ "strSliceAtRuntimeLines" = [
-  "siteRuntimeLines", "stderrByteImportLines", "strLeafRuntimeLines",
+  "siteRuntimeLines", "stderrWordLines", "strLeafRuntimeLines",
   "trapIntRuntimeLines"
 ]
 helperDependencies _ "strToIntRuntimeLines" = ["ioRuntimeLines"]
@@ -2740,12 +2748,12 @@ helperDependencies _ "valueAddRuntimeLines" =
   ["intRuntimeLines", "ioRuntimeLines"]
 helperDependencies _ "valueCmpNumRuntimeLines" = ["ioRuntimeLines"]
 helperDependencies wide "valueDivRuntimeLines" =
-  ["intRuntimeLines", "ioRuntimeLines", "stderrByteImportLines"]
+  ["intRuntimeLines", "ioRuntimeLines", "stderrWordLines"]
     ++ (if wide then ["i64RuntimeLines"] else [])
 helperDependencies _ "valueEqRuntimeLines" =
   ["ioRuntimeLines", "strSearchRuntimeLines"]
 helperDependencies _ "valueModRuntimeLines" =
-  ["floatRemRuntimeLines", "ioRuntimeLines", "stderrByteImportLines"]
+  ["floatRemRuntimeLines", "ioRuntimeLines", "stderrWordLines"]
 helperDependencies _ "valueMulRuntimeLines" =
   ["intRuntimeLines", "ioRuntimeLines"]
 helperDependencies _ "valueSubRuntimeLines" =

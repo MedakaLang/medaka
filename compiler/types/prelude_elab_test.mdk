@@ -546,7 +546,6 @@ exprRows =
       ("EBlock DoBind", EBlock [DoBind boundVar var]),
       ("EDo DoLet", EDo False [DoLet False False boundVar var noDeclLoc]),
       ("DoAssign", EBlock [DoAssign "x" binding]),
-      ("DoFieldAssign", EBlock [DoFieldAssign "x" ["f"] binding]),
       ("ELoc", ELoc noDeclLoc binding),
       ("EDoOrigin", EDoOrigin noDeclLoc binding),
       ("EApp", EApp var binding),

@@ -1,7 +1,6 @@
 backend.bc_extern
 backend.bc_isa
 backend.core_validate
-backend.dispatch_reach
 backend.emit_plan
 backend.emit_support
 backend.emit_target
@@ -26,7 +25,6 @@ backend.trmc_analysis
 backend.wasm_demand
 backend.wasm_fn_values
 backend.wasm_names
-backend.wasm_reach
 backend.wasm_symbol_names
 backend.wasm_symbols
 driver.diagnostic_value
@@ -97,7 +95,6 @@ support.char
 support.content_digest
 support.diag_codes
 support.foreign_names
-support.graph
 support.manifest
 support.opcount
 support.ordmap

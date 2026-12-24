@@ -1,5 +1,5 @@
 # META
-source_lines=428
+source_lines=426
 stages=DESUGAR,MARK
 # SOURCE
 -- Structural S-expression dump of the AST. Tags are the
@@ -269,8 +269,6 @@ doStmtSexp (DoBind p e) = node "DoBind" [patSexp p, exprSexp e]
 doStmtSexp (DoLet m r p e _) =
   node "DoLet" [boolStr m, boolStr r, patSexp p, exprSexp e]
 doStmtSexp (DoAssign x e) = node "DoAssign" [escStr x, exprSexp e]
-doStmtSexp (DoFieldAssign x fs e) =
-  node "DoFieldAssign" [escStr x, slist (map escStr fs), exprSexp e]
 
 visSexp : DataVis -> String
 visSexp VisPrivate = "Private"
@@ -573,7 +571,6 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "doStmtSexp" ((PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "DoBind"))) (EListLit (EApp (EVar "patSexp") (EVar "p")) (EApp (EVar "exprSexp") (EVar "e")))))
 (DFunDef false "doStmtSexp" ((PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") PWild)) (EApp (EApp (EVar "node") (ELit (LString "DoLet"))) (EListLit (EApp (EVar "boolStr") (EVar "m")) (EApp (EVar "boolStr") (EVar "r")) (EApp (EVar "patSexp") (EVar "p")) (EApp (EVar "exprSexp") (EVar "e")))))
 (DFunDef false "doStmtSexp" ((PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "DoAssign"))) (EListLit (EApp (EVar "escStr") (EVar "x")) (EApp (EVar "exprSexp") (EVar "e")))))
-(DFunDef false "doStmtSexp" ((PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "DoFieldAssign"))) (EListLit (EApp (EVar "escStr") (EVar "x")) (EApp (EVar "slist") (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "fs"))) (EApp (EVar "exprSexp") (EVar "e")))))
 (DTypeSig false "visSexp" (TyFun (TyCon "DataVis") (TyCon "String")))
 (DFunDef false "visSexp" ((PCon "VisPrivate")) (ELit (LString "Private")))
 (DFunDef false "visSexp" ((PCon "VisAbstract")) (ELit (LString "Abstract")))
@@ -782,7 +779,6 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "doStmtSexp" ((PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "DoBind"))) (EListLit (EApp (EVar "patSexp") (EVar "p")) (EApp (EVar "exprSexp") (EVar "e")))))
 (DFunDef false "doStmtSexp" ((PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") PWild)) (EApp (EApp (EVar "node") (ELit (LString "DoLet"))) (EListLit (EApp (EVar "boolStr") (EVar "m")) (EApp (EVar "boolStr") (EVar "r")) (EApp (EVar "patSexp") (EVar "p")) (EApp (EVar "exprSexp") (EVar "e")))))
 (DFunDef false "doStmtSexp" ((PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "DoAssign"))) (EListLit (EApp (EVar "escStr") (EVar "x")) (EApp (EVar "exprSexp") (EVar "e")))))
-(DFunDef false "doStmtSexp" ((PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "DoFieldAssign"))) (EListLit (EApp (EVar "escStr") (EVar "x")) (EApp (EVar "slist") (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "fs"))) (EApp (EVar "exprSexp") (EVar "e")))))
 (DTypeSig false "visSexp" (TyFun (TyCon "DataVis") (TyCon "String")))
 (DFunDef false "visSexp" ((PCon "VisPrivate")) (ELit (LString "Private")))
 (DFunDef false "visSexp" ((PCon "VisAbstract")) (ELit (LString "Abstract")))

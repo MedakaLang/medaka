@@ -62,6 +62,7 @@ import ir.core_ir.{
   CProgram(..),
   CStmt(..),
   MethodEvidence(..),
+  entryKey,
   noImplSym,
   CTree(..),
   DeclFacts(..),
@@ -83,7 +84,6 @@ import backend.emit_plan.{
   ReachUnits(..),
   buildEmitPlan,
   lookupMethodResult,
-  buildEmitPlanReached,
   MethodSlot(..),
   MethodTables(..),
   InstanceTable(..),
@@ -95,8 +95,8 @@ import backend.trmc_analysis.{
   ctorTailIsCons, dispEntriesOf, dispMembersOf, dispRootOf
 }
 import backend.wasm_preamble.{jsImportField}
+import backend.wasm_reach.{buildEmitPlanReached}
 import backend.global_plan.{ModuleInit(..), validateGlobalInit}
-import ir.core_walk.{implName}
 
 val : String -> CExpr -> CBind
 val name rhs = synthBind name [CClause [] rhs]
@@ -242,9 +242,7 @@ noRecompute file = match readFile "\{medakaRoot ()}/compiler/backend/\{file}"
     labelFail
       "\{file} calls detectDispatchGroups"
       (neverMentions "detectDispatchGroups" text),
-    labelFail
-      "\{file} calls wasmReachFilter"
-      (neverMentions "wasmReachFilter" text),
+    labelFail "\{file} calls wasmReachPass" (neverMentions "wasmReachPass" text),
   ]
 
 test "neither emitter recomputes a plan analysis" = expectAll [
@@ -286,9 +284,7 @@ noEntryReach : String -> <IO, FileRead> Expectation
 noEntryReach file = match readFile "\{medakaRoot ()}/compiler/entries/\{file}"
   Err e => expectEqual "readable" "cannot read \{file}: \{e}"
   Ok text =>
-    labelFail
-      "\{file} calls wasmReachFilter"
-      (neverMentions "wasmReachFilter" text)
+    labelFail "\{file} calls wasmReachPass" (neverMentions "wasmReachPass" text)
 
 test "no entry runs reach itself" =
   match listDir "\{medakaRoot ()}/compiler/entries"
@@ -813,18 +809,18 @@ test "the emit-route entries are exactly the pinned roster and each builds its p
 
 -- ── wasm-only reach ─────────────────────────────────────────────────────────
 
--- main = m            (dispatch only: a CMethod, no static reference to the impl)
+-- main = m@Int        (dispatch only: a CMethod, no static reference to the impl)
 -- impl m for Int = g  (the impl body reads the value global g)
 -- g = g               (a self-loop)
 -- dead = 2            (named by nothing)
--- impl k for Int = 3  (k is mentioned by nothing reachable)
+-- impl m for Bool = 3 (no route names the instance)
 -- Units: 3 binds + 2 impls = 5; reach keeps main, g and the m impl = 3.
 methodRef : String -> CExpr
-methodRef name = CMethod name (MethodEvidence "" 0 RNone [] [])
+methodRef name = CMethod name (MethodEvidence "I" 0 (RKey "Int" [] []) [] [])
 
-implOf : String -> CExpr -> CImplEntry
-implOf method body =
-  CImplEntry method 0 0 (CImplTagged "Int" "Int" "I" noImplSym [] [] body)
+implOf : String -> String -> CExpr -> CImplEntry
+implOf method key body =
+  CImplEntry method 0 0 (CImplTagged key key "I" noImplSym [] [] body)
 
 reachProgram : CProgram
 reachProgram =
@@ -836,12 +832,12 @@ reachProgram =
     ]
     []
     []
-    [implOf "m" (ref "g"), implOf "k" (CLit (LInt 3))]
+    [implOf "m" "Int" (ref "g"), implOf "m" "Bool" (CLit (LInt 3))]
     []
     { noDeclFacts | factInitOrder = Some [("", ["g", "dead"])] }
 
-implMethods : CProgram -> List String
-implMethods (CProgram _ _ _ impls _ _) = map implName impls
+implKeys : CProgram -> List String
+implKeys (CProgram _ _ _ impls _ _) = map entryKey impls
 
 bindNames : CProgram -> List String
 bindNames (CProgram groups _ _ _ _ _) = map bindNm groups
@@ -854,8 +850,8 @@ test "wasm reach keeps a dispatch-only impl and its value global, drops the rest
     buildEmitPlanReached [] PreludeFreeRuntime omEmpty reachProgram
   expectAll [
     labelFail
-      "the m impl survives, the k impl does not"
-      (expectEqual ["m"] (implMethods reached)),
+      "the Int instance survives, the Bool one does not"
+      (expectEqual ["Int"] (implKeys reached)),
     labelFail
       "main and g survive, dead does not"
       (expectEqual ["main", "g"] (bindNames reached)),
@@ -1035,6 +1031,64 @@ test "a mutually tail-calling cons family is one dispatch group" =
     (map
       (g => (dispRootOf g, dispMembersOf g))
       (trmcPlan [] consFamily).dispGroups)
+
+-- `consFamily` whose cell head calls the first of [count] helpers, each calling the
+-- next; the last returns [last].
+helperFamily : Int -> CExpr -> List CBind
+helperFamily count last =
+  let helper i =
+    fn
+      "h\{intToString i}"
+      ["k"]
+      (if i == count - 1 then
+        last
+      else
+        call "h\{intToString (i + 1)}" [ref "k"])
+  [
+      fn
+        "c0"
+        ["k"]
+        (CIf
+          (prim "<=" (ref "k") (int 0))
+          (CList [])
+          (prim "::" (int 0) (call "c0" [prim "-" (ref "k") (int 1)]))),
+      fn
+        "c1"
+        ["k"]
+        (CIf
+          (prim "<=" (ref "k") (int 0))
+          (call "c0" [int 1])
+          (prim
+            "::"
+            (call "h0" [ref "k"])
+            (call "c1" [prim "-" (ref "k") (int 1)]))),
+      val "main" (call "c1" [int 5]),
+    ]
+    ++ map helper [0..count]
+
+groupMembers : List CBind -> List (List String)
+groupMembers binds = map dispMembersOf (trmcPlan [] binds).dispGroups
+
+test "how many helpers a cell's head reaches does not decide the group" =
+  expectEach
+    (map
+      (count => (
+        "\{intToString count} helpers",
+        expectEqual [["c1", "c0"]] (groupMembers (helperFamily count (int 1))),
+      ))
+      [1, 200, 300, 1000])
+
+test "a head whose helper calls back into the family forms no group with it" =
+  expectEach
+    (map
+      (count => (
+        "\{intToString count} helpers",
+        expectEqual
+          []
+          (groupMembers
+            (helperFamily count (prim "+" (int 1) (call "c0" [int 0])))),
+      ))
+      [1, 300])
 
 -- The same family with a value outside it calling `c0` directly, as a caller
 -- does once the inliner has unfolded `c1` into it: the group stays whole, and

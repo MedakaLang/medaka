@@ -226,7 +226,6 @@ stmtScope (DoLet _ _ pat _ _) lets = shadowed (patBoundNames pat) lets
 stmtScope (DoBind pat _) lets = shadowed (patBoundNames pat) lets
 stmtScope (DoAssign x _) lets = shadowed [x] lets
 stmtScope (DoExpr _) lets = lets
-stmtScope (DoFieldAssign _ _ _) lets = lets
 
 -- An arm that merely renames the scrutinee reads it; any other pattern, and a
 -- binding guard, binds names whose values the abstraction cannot see, so they

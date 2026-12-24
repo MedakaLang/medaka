@@ -2446,8 +2446,6 @@ checkStmt cur env scope (DoAssign x e) = (
     :: checkExpr cur env scope e,
   scopeExtend [x] scope,
 )
-checkStmt cur env scope (DoFieldAssign _ _ e) =
-  (checkExpr cur env scope e, scope)
 
 checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
 checkInterp _ _ _ (InterpStr _) = []
@@ -5620,8 +5618,6 @@ stampStmts env ((DoBind p e) :: rest) =
   DoBind (stampPat env p) (stampExpr env e) :: stampStmts (insertPat p env) rest
 stampStmts env ((DoAssign x e) :: rest) =
   DoAssign x (stampExpr env e) :: stampStmts env rest
-stampStmts env ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign x fs (stampExpr env e) :: stampStmts env rest
 
 stampInterp : StampEnv -> InterpPart -> InterpPart
 stampInterp _ (p@(InterpStr _)) = p
@@ -6243,7 +6239,6 @@ unqualStmt ctx (DoBind p e) = DoBind (unqualPat ctx p) (unqualExpr ctx e)
 unqualStmt ctx (DoLet m r p e site) =
   DoLet m r (unqualPat ctx p) (unqualExpr ctx e) site
 unqualStmt ctx (DoAssign x e) = DoAssign x (unqualExpr ctx e)
-unqualStmt ctx (DoFieldAssign x fs e) = DoFieldAssign x fs (unqualExpr ctx e)
 
 unqualInterp : AliasCtx -> InterpPart -> InterpPart
 unqualInterp _ (InterpStr s) = InterpStr s

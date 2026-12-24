@@ -165,8 +165,6 @@ walkStmts scopes owner env0 loc stmts0 = go env0 stmts0
       let env2 = without (patBoundNames p) env
       walk scopes owner (if isRec then env2 else env) loc e ++ go env2 rest
     go env ((DoAssign _ e) :: rest) = walk scopes owner env loc e ++ go env rest
-    go env ((DoFieldAssign _ _ e) :: rest) =
-      walk scopes owner env loc e ++ go env rest
 
 groupNames : LetBind -> List String
 groupNames (LetBind n clauses _ _) =

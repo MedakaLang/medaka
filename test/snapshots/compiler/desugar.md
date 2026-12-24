@@ -1,5 +1,5 @@
 # META
-source_lines=1848
+source_lines=1847
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -672,7 +672,6 @@ doStmtLoc (DoExpr e) = exprLoc e
 doStmtLoc (DoBind _ e) = exprLoc e
 doStmtLoc (DoLet _ _ _ e _) = exprLoc e
 doStmtLoc (DoAssign _ e) = exprLoc e
-doStmtLoc (DoFieldAssign _ _ e) = exprLoc e
 
 exprLoc : Expr -> Option Loc
 exprLoc (ELoc l _) = Some l
@@ -2090,7 +2089,6 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "doStmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
 (DFunDef false "doStmtLoc" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "exprLoc") (EVar "e")))
 (DFunDef false "doStmtLoc" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
-(DFunDef false "doStmtLoc" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
 (DTypeSig false "exprLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "exprLoc" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "exprLoc" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "exprLoc") (EVar "f")))
@@ -2732,7 +2730,6 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "doStmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
 (DFunDef false "doStmtLoc" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "exprLoc") (EVar "e")))
 (DFunDef false "doStmtLoc" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
-(DFunDef false "doStmtLoc" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
 (DTypeSig false "exprLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "exprLoc" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "exprLoc" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "exprLoc") (EVar "f")))

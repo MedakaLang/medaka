@@ -218,7 +218,7 @@ main =
   let f = (x,y) => x
   42
 """
-        ["closApplyLines", "stderrByteImportLines"]
+        ["closApplyLines", "stderrByteImportLines", "stderrWordLines"]
         ["C_Tup2", "T_zZ_24_Tuple2", "argarr", "clos", "codety"],
     ),
     (
@@ -229,7 +229,7 @@ main =
   let f = (x :: xs) => x
   42
 """
-        ["closApplyLines", "stderrByteImportLines"]
+        ["closApplyLines", "stderrByteImportLines", "stderrWordLines"]
         ["C_Cons", "T_List"],
     ),
   ]

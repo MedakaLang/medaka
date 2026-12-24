@@ -1,5 +1,5 @@
 # META
-source_lines=3227
+source_lines=3222
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -684,7 +684,6 @@ stmtSpan (DoExpr e) = exprSpan e
 stmtSpan (DoBind p e) = mergeSpan (patSpan p) (exprSpan e)
 stmtSpan (DoLet _ _ p e _) = mergeSpan (patSpan p) (exprSpan e)
 stmtSpan (DoAssign _ e) = exprSpan e
-stmtSpan (DoFieldAssign _ _ e) = exprSpan e
 
 -- ── Pieces: sequences with comments and blank lines ──────────────────────
 
@@ -1791,10 +1790,6 @@ printDoStmt (DoLet isMut False pat e _) =
     (Cat (if isMut then text "mut " else Nil) (letBindingDoc pat e))
 printDoStmt (DoLet isMut True pat e _) = printDoLetRec isMut pat e
 printDoStmt (DoAssign x e) = Cat (text x) (sepBody " =" e)
-printDoStmt (DoFieldAssign x fields e) =
-  Cat
-    (text x)
-    (Cat (text ".") (Cat (text (joinWith "." fields)) (sepBody " =" e)))
 
 -- The `let`-binder pattern position is special: `letKind` (parser.mdk) reads
 -- a leading bare identifier as the start of a plain/function-shaped binder
@@ -3494,7 +3489,6 @@ effAxesDoc axes =
 (DFunDef false "stmtSpan" ((PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EVar "exprSpan") (EVar "e"))))
 (DFunDef false "stmtSpan" ((PCon "DoLet" PWild PWild (PVar "p") (PVar "e") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EVar "exprSpan") (EVar "e"))))
 (DFunDef false "stmtSpan" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "stmtSpan" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
 (DData Private "Piece" () ((variant "Piece" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyFun (TyCon "Unit") (TyCon "Doc"))))) ())
 (DData Private "PieceOut" () ((variant "PieceOut" (ConPos (TyCon "Bool") (TyCon "Doc")))) ())
 (DTypeSig false "pieceOutDoc" (TyFun (TyCon "PieceOut") (TyCon "Doc")))
@@ -3905,7 +3899,6 @@ effAxesDoc axes =
 (DFunDef false "printDoStmt" ((PCon "DoLet" (PVar "isMut") (PCon "False") (PVar "pat") (PVar "e") PWild)) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "let ")))) (EApp (EApp (EVar "Cat") (EIf (EVar "isMut") (EApp (EVar "text") (ELit (LString "mut "))) (EVar "Nil"))) (EApp (EApp (EVar "letBindingDoc") (EVar "pat")) (EVar "e")))))
 (DFunDef false "printDoStmt" ((PCon "DoLet" (PVar "isMut") (PCon "True") (PVar "pat") (PVar "e") PWild)) (EApp (EApp (EApp (EVar "printDoLetRec") (EVar "isMut")) (EVar "pat")) (EVar "e")))
 (DFunDef false "printDoStmt" ((PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "x"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "e"))))
-(DFunDef false "printDoStmt" ((PCon "DoFieldAssign" (PVar "x") (PVar "fields") (PVar "e"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "x"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString ".")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "fields")))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "e"))))))
 (DTypeSig false "printLetBinderPat" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printLetBinderPat" ((PVar "pat")) (EIf (EApp (EVar "letBinderNeedsParens") (EVar "pat")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPat") (EVar "pat"))) (EApp (EVar "text") (ELit (LString ")"))))) (EApp (EVar "printPat") (EVar "pat"))))
 (DTypeSig false "letBinderNeedsParens" (TyFun (TyCon "Pat") (TyCon "Bool")))
@@ -4535,7 +4528,6 @@ effAxesDoc axes =
 (DFunDef false "stmtSpan" ((PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EVar "exprSpan") (EVar "e"))))
 (DFunDef false "stmtSpan" ((PCon "DoLet" PWild PWild (PVar "p") (PVar "e") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EVar "exprSpan") (EVar "e"))))
 (DFunDef false "stmtSpan" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "stmtSpan" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
 (DData Private "Piece" () ((variant "Piece" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyFun (TyCon "Unit") (TyCon "Doc"))))) ())
 (DData Private "PieceOut" () ((variant "PieceOut" (ConPos (TyCon "Bool") (TyCon "Doc")))) ())
 (DTypeSig false "pieceOutDoc" (TyFun (TyCon "PieceOut") (TyCon "Doc")))
@@ -4946,7 +4938,6 @@ effAxesDoc axes =
 (DFunDef false "printDoStmt" ((PCon "DoLet" (PVar "isMut") (PCon "False") (PVar "pat") (PVar "e") PWild)) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "let ")))) (EApp (EApp (EVar "Cat") (EIf (EVar "isMut") (EApp (EVar "text") (ELit (LString "mut "))) (EVar "Nil"))) (EApp (EApp (EVar "letBindingDoc") (EVar "pat")) (EVar "e")))))
 (DFunDef false "printDoStmt" ((PCon "DoLet" (PVar "isMut") (PCon "True") (PVar "pat") (PVar "e") PWild)) (EApp (EApp (EApp (EVar "printDoLetRec") (EVar "isMut")) (EVar "pat")) (EVar "e")))
 (DFunDef false "printDoStmt" ((PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "x"))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "e"))))
-(DFunDef false "printDoStmt" ((PCon "DoFieldAssign" (PVar "x") (PVar "fields") (PVar "e"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "x"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString ".")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "fields")))) (EApp (EApp (EVar "sepBody") (ELit (LString " ="))) (EVar "e"))))))
 (DTypeSig false "printLetBinderPat" (TyFun (TyCon "Pat") (TyCon "Doc")))
 (DFunDef false "printLetBinderPat" ((PVar "pat")) (EIf (EApp (EVar "letBinderNeedsParens") (EVar "pat")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EApp (EVar "printPat") (EVar "pat"))) (EApp (EVar "text") (ELit (LString ")"))))) (EApp (EVar "printPat") (EVar "pat"))))
 (DTypeSig false "letBinderNeedsParens" (TyFun (TyCon "Pat") (TyCon "Bool")))

@@ -340,7 +340,7 @@ guardHeads cands acc (GBind p _) = patHeads cands acc p
 stmtHeads : OrdMap Unit -> List String -> DoStmt -> List String
 stmtHeads cands acc (DoBind p _) = patHeads cands acc p
 stmtHeads cands acc (DoLet _ _ p _ _) = patHeads cands acc p
-stmtHeads _ acc (DoExpr _ | DoAssign _ _ | DoFieldAssign _ _ _) = acc
+stmtHeads _ acc (DoExpr _ | DoAssign _ _) = acc
 
 patsHeads : OrdMap Unit -> List String -> List Pat -> List String
 patsHeads cands acc ps = fold (patHeads cands) acc ps
@@ -492,7 +492,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "stmtHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "stmtHeads" ((PVar "cands") (PVar "acc") (PCon "DoBind" (PVar "p") PWild)) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
 (DFunDef false "stmtHeads" ((PVar "cands") (PVar "acc") (PCon "DoLet" PWild PWild (PVar "p") PWild PWild)) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
-(DFunDef false "stmtHeads" (PWild (PVar "acc") (POr (PCon "DoExpr" PWild) (PCon "DoAssign" PWild PWild) (PCon "DoFieldAssign" PWild PWild PWild))) (EVar "acc"))
+(DFunDef false "stmtHeads" (PWild (PVar "acc") (POr (PCon "DoExpr" PWild) (PCon "DoAssign" PWild PWild))) (EVar "acc"))
 (DTypeSig false "patsHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "patsHeads" ((PVar "cands") (PVar "acc") (PVar "ps")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "patHeads") (EVar "cands"))) (EVar "acc")) (EVar "ps")))
 (DTypeSig false "patHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -633,7 +633,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "stmtHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "stmtHeads" ((PVar "cands") (PVar "acc") (PCon "DoBind" (PVar "p") PWild)) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
 (DFunDef false "stmtHeads" ((PVar "cands") (PVar "acc") (PCon "DoLet" PWild PWild (PVar "p") PWild PWild)) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
-(DFunDef false "stmtHeads" (PWild (PVar "acc") (POr (PCon "DoExpr" PWild) (PCon "DoAssign" PWild PWild) (PCon "DoFieldAssign" PWild PWild PWild))) (EVar "acc"))
+(DFunDef false "stmtHeads" (PWild (PVar "acc") (POr (PCon "DoExpr" PWild) (PCon "DoAssign" PWild PWild))) (EVar "acc"))
 (DTypeSig false "patsHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "patsHeads" ((PVar "cands") (PVar "acc") (PVar "ps")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "patHeads") (EVar "cands"))) (EVar "acc")) (EVar "ps")))
 (DTypeSig false "patHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))))

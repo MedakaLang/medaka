@@ -1,5 +1,5 @@
 # META
-source_lines=601
+source_lines=583
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{
@@ -61,7 +61,6 @@ import support.ordmap.{
   omMapValues,
 }
 import support.util.{lenKey, reverseL, filterList, listLen}
-import backend.wasm_reach.{wasmReachFilter}
 import backend.emit_support.{eagerReachMap}
 import backend.trmc_analysis.{
   TrmcVerdicts(..),
@@ -75,7 +74,7 @@ import backend.trmc_analysis.{
   bindName,
 }
 
--- `wasmOnlyReach` is `Some` only on a plan from `buildEmitPlanReached`: the unit
+-- `wasmOnlyReach` is `Some` only on a plan from `prepareReachedWasmPlan`: the unit
 -- counts (top-level binds plus impl entries) before and after the dispatch-rooted
 -- reach filter, whose result the plan's other fields were computed over.  Reach is
 -- wasm-only because native whole mode emits every function but `@mdk_program_main`
@@ -296,33 +295,16 @@ buildEmitPlanWithIdentity : Backend ->
 buildEmitPlanWithIdentity target domain package prog =
   planOver target domain None omEmpty (planProgramIdentity package prog) prog
 
--- The wasm modules entries' builder: reach first, then every plan field over the
--- reached program, which is also the program the emitter must receive. The
--- complete runtime domain is retained separately from the reached selection.
+-- The Wasm plan of [reached], the part of [prog] a reach pass kept.  Identities are
+-- planned from [prog], so a symbol's name does not depend on what was dropped.
 export
-buildEmitPlanReached : List String ->
-  RuntimeExternDomain ->
+prepareReachedWasmPlan : RuntimeExternDomain ->
   OrdMap (List Int) ->
   CProgram ->
-  (EmitPlan, CProgram)
-buildEmitPlanReached valueRoots domain ctorFields prog =
-  buildEmitPlanReachedWithIdentity
-    valueRoots
-    domain
-    ctorFields
-    emptyPackage
-    prog
-
-export
-buildEmitPlanReachedWithIdentity : List String ->
-  RuntimeExternDomain ->
-  OrdMap (List Int) ->
-  PackageIdentity ->
   CProgram ->
   (EmitPlan, CProgram)
-buildEmitPlanReachedWithIdentity valueRoots domain ctorFields package prog =
-  let identity = planProgramIdentity package prog
-  let reached = wasmReachFilter valueRoots prog
+prepareReachedWasmPlan domain ctorFields prog reached =
+  let identity = planProgramIdentity emptyPackage prog
   let units = ReachUnits {
     total = programUnitCount prog,
     kept = programUnitCount reached,
@@ -620,7 +602,6 @@ data DemandScope = DemandScope {
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmUse" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "reverseL" false) (mem "filterList" false) (mem "listLen" false))))
-(DUse false (UseGroup ("backend" "wasm_reach") ((mem "wasmReachFilter" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "eagerReachMap" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" true) (mem "SelfRef" true) (mem "DispGroup" false) (mem "trmcEligible" false) (mem "detectDispatchGroups" false) (mem "dictUniformClauses" false) (mem "methodSelf" false) (mem "clauseArityOf" false) (mem "bindName" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequest" false) (mem "CapabilityManifest" false))))
@@ -655,10 +636,8 @@ data DemandScope = DemandScope {
 (DFunDef false "buildEmitPlan" ((PVar "target") (PVar "domain") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "target")) (EVar "domain")) (EVar "emptyPackage")) (EVar "prog")))
 (DTypeSig true "buildEmitPlanWithIdentity" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyCon "EmitPlan"))))))
 (DFunDef false "buildEmitPlanWithIdentity" ((PVar "target") (PVar "domain") (PVar "package") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planOver") (EVar "target")) (EVar "domain")) (EVar "None")) (EVar "omEmpty")) (EApp (EApp (EVar "planProgramIdentity") (EVar "package")) (EVar "prog"))) (EVar "prog")))
-(DTypeSig true "buildEmitPlanReached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram")))))))
-(DFunDef false "buildEmitPlanReached" ((PVar "valueRoots") (PVar "domain") (PVar "ctorFields") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "buildEmitPlanReachedWithIdentity") (EVar "valueRoots")) (EVar "domain")) (EVar "ctorFields")) (EVar "emptyPackage")) (EVar "prog")))
-(DTypeSig true "buildEmitPlanReachedWithIdentity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram"))))))))
-(DFunDef false "buildEmitPlanReachedWithIdentity" ((PVar "valueRoots") (PVar "domain") (PVar "ctorFields") (PVar "package") (PVar "prog")) (EBlock (DoLet false false (PVar "identity") (EApp (EApp (EVar "planProgramIdentity") (EVar "package")) (EVar "prog"))) (DoLet false false (PVar "reached") (EApp (EApp (EVar "wasmReachFilter") (EVar "valueRoots")) (EVar "prog"))) (DoLet false false (PVar "units") (ERecordCreate "ReachUnits" ((fa "total" (EApp (EVar "programUnitCount") (EVar "prog"))) (fa "kept" (EApp (EVar "programUnitCount") (EVar "reached")))))) (DoLet false false (PVar "prepared") (EApp (EVar "uniqueBinders") (EVar "reached"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planOver") (EVar "WasmBackend")) (EVar "domain")) (EApp (EVar "Some") (EVar "units"))) (EVar "ctorFields")) (EVar "identity")) (EVar "prepared")) (EVar "prepared")))))
+(DTypeSig true "prepareReachedWasmPlan" (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram")))))))
+(DFunDef false "prepareReachedWasmPlan" ((PVar "domain") (PVar "ctorFields") (PVar "prog") (PVar "reached")) (EBlock (DoLet false false (PVar "identity") (EApp (EApp (EVar "planProgramIdentity") (EVar "emptyPackage")) (EVar "prog"))) (DoLet false false (PVar "units") (ERecordCreate "ReachUnits" ((fa "total" (EApp (EVar "programUnitCount") (EVar "prog"))) (fa "kept" (EApp (EVar "programUnitCount") (EVar "reached")))))) (DoLet false false (PVar "prepared") (EApp (EVar "uniqueBinders") (EVar "reached"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planOver") (EVar "WasmBackend")) (EVar "domain")) (EApp (EVar "Some") (EVar "units"))) (EVar "ctorFields")) (EVar "identity")) (EVar "prepared")) (EVar "prepared")))))
 (DTypeSig true "prepareWasmPlan" (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram"))))))
 (DFunDef false "prepareWasmPlan" ((PVar "domain") (PVar "ctorFields") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "prepareWasmPlanWithIdentity") (EVar "domain")) (EVar "ctorFields")) (EVar "emptyPackage")) (EVar "prog")))
 (DTypeSig true "prepareWasmPlanWithIdentity" (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram")))))))
@@ -731,7 +710,6 @@ data DemandScope = DemandScope {
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmUse" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "reverseL" false) (mem "filterList" false) (mem "listLen" false))))
-(DUse false (UseGroup ("backend" "wasm_reach") ((mem "wasmReachFilter" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "eagerReachMap" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" true) (mem "SelfRef" true) (mem "DispGroup" false) (mem "trmcEligible" false) (mem "detectDispatchGroups" false) (mem "dictUniformClauses" false) (mem "methodSelf" false) (mem "clauseArityOf" false) (mem "bindName" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequest" false) (mem "CapabilityManifest" false))))
@@ -766,10 +744,8 @@ data DemandScope = DemandScope {
 (DFunDef false "buildEmitPlan" ((PVar "target") (PVar "domain") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "target")) (EVar "domain")) (EVar "emptyPackage")) (EVar "prog")))
 (DTypeSig true "buildEmitPlanWithIdentity" (TyFun (TyCon "Backend") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyCon "EmitPlan"))))))
 (DFunDef false "buildEmitPlanWithIdentity" ((PVar "target") (PVar "domain") (PVar "package") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planOver") (EVar "target")) (EVar "domain")) (EVar "None")) (EVar "omEmpty")) (EApp (EApp (EVar "planProgramIdentity") (EVar "package")) (EVar "prog"))) (EVar "prog")))
-(DTypeSig true "buildEmitPlanReached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram")))))))
-(DFunDef false "buildEmitPlanReached" ((PVar "valueRoots") (PVar "domain") (PVar "ctorFields") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "buildEmitPlanReachedWithIdentity") (EVar "valueRoots")) (EVar "domain")) (EVar "ctorFields")) (EVar "emptyPackage")) (EVar "prog")))
-(DTypeSig true "buildEmitPlanReachedWithIdentity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram"))))))))
-(DFunDef false "buildEmitPlanReachedWithIdentity" ((PVar "valueRoots") (PVar "domain") (PVar "ctorFields") (PVar "package") (PVar "prog")) (EBlock (DoLet false false (PVar "identity") (EApp (EApp (EVar "planProgramIdentity") (EVar "package")) (EVar "prog"))) (DoLet false false (PVar "reached") (EApp (EApp (EVar "wasmReachFilter") (EVar "valueRoots")) (EVar "prog"))) (DoLet false false (PVar "units") (ERecordCreate "ReachUnits" ((fa "total" (EApp (EVar "programUnitCount") (EVar "prog"))) (fa "kept" (EApp (EVar "programUnitCount") (EVar "reached")))))) (DoLet false false (PVar "prepared") (EApp (EVar "uniqueBinders") (EVar "reached"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planOver") (EVar "WasmBackend")) (EVar "domain")) (EApp (EVar "Some") (EVar "units"))) (EVar "ctorFields")) (EVar "identity")) (EVar "prepared")) (EVar "prepared")))))
+(DTypeSig true "prepareReachedWasmPlan" (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram")))))))
+(DFunDef false "prepareReachedWasmPlan" ((PVar "domain") (PVar "ctorFields") (PVar "prog") (PVar "reached")) (EBlock (DoLet false false (PVar "identity") (EApp (EApp (EVar "planProgramIdentity") (EVar "emptyPackage")) (EVar "prog"))) (DoLet false false (PVar "units") (ERecordCreate "ReachUnits" ((fa "total" (EApp (EVar "programUnitCount") (EVar "prog"))) (fa "kept" (EApp (EVar "programUnitCount") (EVar "reached")))))) (DoLet false false (PVar "prepared") (EApp (EVar "uniqueBinders") (EVar "reached"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planOver") (EVar "WasmBackend")) (EVar "domain")) (EApp (EVar "Some") (EVar "units"))) (EVar "ctorFields")) (EVar "identity")) (EVar "prepared")) (EVar "prepared")))))
 (DTypeSig true "prepareWasmPlan" (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram"))))))
 (DFunDef false "prepareWasmPlan" ((PVar "domain") (PVar "ctorFields") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "prepareWasmPlanWithIdentity") (EVar "domain")) (EVar "ctorFields")) (EVar "emptyPackage")) (EVar "prog")))
 (DTypeSig true "prepareWasmPlanWithIdentity" (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "CProgram")))))))

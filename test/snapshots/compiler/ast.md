@@ -1,5 +1,5 @@
 # META
-source_lines=3244
+source_lines=3258
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1781,7 +1781,6 @@ public export data DoStmt =
   -- renders it, and a synthesized statement carries `noDeclLoc`.
   | DoLet Bool Bool Pat Expr Loc
   | DoAssign String Expr
-  | DoFieldAssign String (List String) Expr
 
 -- parts of an interpolated string `"…\{expr}…"`
 -- lint-disable-next-line rule-clone-type
@@ -2218,6 +2217,24 @@ public export data ExternBind = ExternBind {
   ebSymbol : String,
   ebLoc : Loc,
 }
+
+-- The field names of each record constructor, in declared order.  The interpreter
+-- and both backends lay a record out by this table and no other: the declaration is
+-- always there, whatever dead-code removal keeps and whichever record sites a walk
+-- would see, and it gives create, access, update and pattern one order.
+export
+declaredRecordFieldOrders : List Decl -> List (String, List String)
+declaredRecordFieldOrders decls = flatMap recordFieldOrders decls
+
+recordFieldOrders : Decl -> List (String, List String)
+recordFieldOrders (DData { dataCtors = variants }) =
+  flatMap variantFieldOrder variants
+recordFieldOrders (DAttrib _ d) = recordFieldOrders d
+recordFieldOrders _ = []
+
+variantFieldOrder : Variant -> List (String, List String)
+variantFieldOrder (Variant n (ConNamed fs _)) = [(n, map fieldName fs)]
+variantFieldOrder _ = []
 
 export
 externDecls : List Decl -> List ExternDecl
@@ -3201,9 +3218,6 @@ mapDoStmtB f (DoLet m r p e site) =
 mapDoStmtB f (DoAssign x e) =
   let (e2, c) = mapTyInExpr f e
   (DoAssign x e2, c)
-mapDoStmtB f (DoFieldAssign x fs e) =
-  let (e2, c) = mapTyInExpr f e
-  (DoFieldAssign x fs e2, c)
 
 mapInterpsB : (Ty -> (Ty, Bool)) -> List InterpPart -> (List InterpPart, Bool)
 mapInterpsB _ [] = ([], False)
@@ -3657,7 +3671,7 @@ public export data SiblingPair = SiblingPair {
 (DData Public "RecPatField" () ((variant "RecPatField" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Pat"))))) ())
 (DData Public "Guard" () ((variant "GBool" (ConPos (TyCon "Expr"))) (variant "GBind" (ConPos (TyCon "Pat") (TyCon "Expr")))) ())
 (DData Public "Arm" () ((variant "Arm" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Expr")))) ())
-(DData Public "DoStmt" () ((variant "DoExpr" (ConPos (TyCon "Expr"))) (variant "DoBind" (ConPos (TyCon "Pat") (TyCon "Expr"))) (variant "DoLet" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Loc"))) (variant "DoAssign" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "DoFieldAssign" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr")))) ())
+(DData Public "DoStmt" () ((variant "DoExpr" (ConPos (TyCon "Expr"))) (variant "DoBind" (ConPos (TyCon "Pat") (TyCon "Expr"))) (variant "DoLet" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Loc"))) (variant "DoAssign" (ConPos (TyCon "String") (TyCon "Expr")))) ())
 (DData Public "InterpPart" () ((variant "InterpStr" (ConPos (TyCon "String"))) (variant "InterpExpr" (ConPos (TyCon "Expr")))) ())
 (DData Public "GuardArm" () ((variant "GuardArm" (ConPos (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Expr")))) ())
 (DData Public "FieldAssign" () ((variant "FieldAssign" (ConPos (TyCon "String") (TyCon "Expr")))) ())
@@ -3712,6 +3726,15 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "deriveRefName" ((PCon "DeriveRef" (PVar "n") PWild)) (EVar "n"))
 (DData Public "ExternDecl" () ((variant "ExternDecl" (ConNamed (field "edPub" (TyCon "Bool")) (field "edName" (TyCon "String")) (field "edTy" (TyCon "Ty")) (field "edLoc" (TyCon "Loc")) (field "edBinds" (TyApp (TyCon "List") (TyCon "ExternBind")))))) ())
 (DData Public "ExternBind" () ((variant "ExternBind" (ConNamed (field "ebHost" (TyCon "String")) (field "ebSymbol" (TyCon "String")) (field "ebLoc" (TyCon "Loc"))))) ())
+(DTypeSig true "declaredRecordFieldOrders" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "declaredRecordFieldOrders" ((PVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "recordFieldOrders")) (EVar "decls")))
+(DTypeSig false "recordFieldOrders" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "recordFieldOrders" ((PRec "DData" ((rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EVar "flatMap") (EVar "variantFieldOrder")) (EVar "variants")))
+(DFunDef false "recordFieldOrders" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "recordFieldOrders") (EVar "d")))
+(DFunDef false "recordFieldOrders" (PWild) (EListLit))
+(DTypeSig false "variantFieldOrder" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "variantFieldOrder" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fs") PWild))) (EListLit (ETuple (EVar "n") (EApp (EApp (EVar "map") (EVar "fieldName")) (EVar "fs")))))
+(DFunDef false "variantFieldOrder" (PWild) (EListLit))
 (DTypeSig true "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
 (DFunDef false "externDecls" ((PList)) (EListLit))
 (DFunDef false "externDecls" ((PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBinOp "::" (EVar "d") (EApp (EVar "externDecls") (EVar "rest"))))
@@ -3934,7 +3957,6 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoBind" (PVar "p") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "c1")) (EApp (EApp (EVar "mapTyInPat") (EVar "f")) (EVar "p"))) (DoLet false false (PTuple (PVar "e2") (PVar "c2")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "DoBind") (EVar "p2")) (EVar "e2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
 (DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EVar "e2")) (EVar "site")) (EVar "c")))))
 (DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "DoAssign") (EVar "x")) (EVar "e2")) (EVar "c")))))
-(DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EVar "e2")) (EVar "c")))))
 (DTypeSig false "mapInterpsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyTuple (TyApp (TyCon "List") (TyCon "InterpPart")) (TyCon "Bool")))))
 (DFunDef false "mapInterpsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapInterpsB" ((PVar "f") (PCons (PCon "InterpStr" (PVar "s")) (PVar "rest0"))) (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "c")) (EApp (EApp (EVar "mapInterpsB") (EVar "f")) (EVar "rest0"))) (DoExpr (ETuple (EBinOp "::" (EApp (EVar "InterpStr") (EVar "s")) (EVar "rest2")) (EVar "c")))))
@@ -4359,7 +4381,7 @@ public export data SiblingPair = SiblingPair {
 (DData Public "RecPatField" () ((variant "RecPatField" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Pat"))))) ())
 (DData Public "Guard" () ((variant "GBool" (ConPos (TyCon "Expr"))) (variant "GBind" (ConPos (TyCon "Pat") (TyCon "Expr")))) ())
 (DData Public "Arm" () ((variant "Arm" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Expr")))) ())
-(DData Public "DoStmt" () ((variant "DoExpr" (ConPos (TyCon "Expr"))) (variant "DoBind" (ConPos (TyCon "Pat") (TyCon "Expr"))) (variant "DoLet" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Loc"))) (variant "DoAssign" (ConPos (TyCon "String") (TyCon "Expr"))) (variant "DoFieldAssign" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr")))) ())
+(DData Public "DoStmt" () ((variant "DoExpr" (ConPos (TyCon "Expr"))) (variant "DoBind" (ConPos (TyCon "Pat") (TyCon "Expr"))) (variant "DoLet" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "Pat") (TyCon "Expr") (TyCon "Loc"))) (variant "DoAssign" (ConPos (TyCon "String") (TyCon "Expr")))) ())
 (DData Public "InterpPart" () ((variant "InterpStr" (ConPos (TyCon "String"))) (variant "InterpExpr" (ConPos (TyCon "Expr")))) ())
 (DData Public "GuardArm" () ((variant "GuardArm" (ConPos (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Expr")))) ())
 (DData Public "FieldAssign" () ((variant "FieldAssign" (ConPos (TyCon "String") (TyCon "Expr")))) ())
@@ -4414,6 +4436,15 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "deriveRefName" ((PCon "DeriveRef" (PVar "n") PWild)) (EVar "n"))
 (DData Public "ExternDecl" () ((variant "ExternDecl" (ConNamed (field "edPub" (TyCon "Bool")) (field "edName" (TyCon "String")) (field "edTy" (TyCon "Ty")) (field "edLoc" (TyCon "Loc")) (field "edBinds" (TyApp (TyCon "List") (TyCon "ExternBind")))))) ())
 (DData Public "ExternBind" () ((variant "ExternBind" (ConNamed (field "ebHost" (TyCon "String")) (field "ebSymbol" (TyCon "String")) (field "ebLoc" (TyCon "Loc"))))) ())
+(DTypeSig true "declaredRecordFieldOrders" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "declaredRecordFieldOrders" ((PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "recordFieldOrders")) (EVar "decls")))
+(DTypeSig false "recordFieldOrders" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "recordFieldOrders" ((PRec "DData" ((rf "dataCtors" (PVar "variants"))) false)) (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldOrder")) (EVar "variants")))
+(DFunDef false "recordFieldOrders" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "recordFieldOrders") (EVar "d")))
+(DFunDef false "recordFieldOrders" (PWild) (EListLit))
+(DTypeSig false "variantFieldOrder" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "variantFieldOrder" ((PCon "Variant" (PVar "n") (PCon "ConNamed" (PVar "fs") PWild))) (EListLit (ETuple (EVar "n") (EApp (EApp (EMethodRef "map") (EVar "fieldName")) (EVar "fs")))))
+(DFunDef false "variantFieldOrder" (PWild) (EListLit))
 (DTypeSig true "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
 (DFunDef false "externDecls" ((PList)) (EListLit))
 (DFunDef false "externDecls" ((PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBinOp "::" (EVar "d") (EApp (EVar "externDecls") (EVar "rest"))))
@@ -4636,7 +4667,6 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoBind" (PVar "p") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "c1")) (EApp (EApp (EVar "mapTyInPat") (EVar "f")) (EVar "p"))) (DoLet false false (PTuple (PVar "e2") (PVar "c2")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "DoBind") (EVar "p2")) (EVar "e2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
 (DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EVar "e2")) (EVar "site")) (EVar "c")))))
 (DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EVar "DoAssign") (EVar "x")) (EVar "e2")) (EVar "c")))))
-(DFunDef false "mapDoStmtB" ((PVar "f") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EVar "e2")) (EVar "c")))))
 (DTypeSig false "mapInterpsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyTuple (TyApp (TyCon "List") (TyCon "InterpPart")) (TyCon "Bool")))))
 (DFunDef false "mapInterpsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapInterpsB" ((PVar "f") (PCons (PCon "InterpStr" (PVar "s")) (PVar "rest0"))) (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "c")) (EApp (EApp (EVar "mapInterpsB") (EVar "f")) (EVar "rest0"))) (DoExpr (ETuple (EBinOp "::" (EApp (EVar "InterpStr") (EVar "s")) (EVar "rest2")) (EVar "c")))))

@@ -1179,8 +1179,6 @@ walkStmts w ctx bound0 xs0 acc0 = go bound0 xs0 acc0
       go after rest (walk w (evalCtx ctx) (if r then after else bound) e acc)
     go bound ((DoAssign x e) :: rest) acc =
       go (omInsert x () bound) rest (walk w (evalCtx ctx) bound e acc)
-    go bound ((DoFieldAssign _ _ e) :: rest) acc =
-      go bound rest (walk w (evalCtx ctx) bound e acc)
 
 walkSection : InitWalk ->
   WalkCtx ->

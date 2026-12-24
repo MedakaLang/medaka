@@ -5,6 +5,7 @@ import backend.bc_extern.{VmLowering(..), vmExtern}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
 import backend.bc_object.{FunctionCode}
 import backend.bc_isa.{Instruction(..), decodeInstructions, inlineAliases}
+import backend.bc_isa_test_support_test.{op}
 import backend.extern_requirements.{planExterns}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
@@ -37,10 +38,10 @@ test "file runtime wrappers retain trailing grant slots" = withRuntime
       expectEqual 2 (code : FunctionCode).argumentCount,
       expectEqual
         (Ok [
-          Instruction 1 [0],
-          Instruction 1 [1],
-          Instruction 36 [0, 2, 0],
-          Instruction 35 [],
+          op "LOAD_SLOT" [0],
+          op "LOAD_SLOT" [1],
+          op "EXTERN_CALL" [0, 2, 0],
+          op "RETURN" [],
         ])
         (decodeInstructions (code : FunctionCode).code),
     ]
@@ -53,12 +54,12 @@ test "rename wrappers retain both ordered grant arguments" = withRuntime
       expectEqual 4 (code : FunctionCode).argumentCount,
       expectEqual
         (Ok [
-          Instruction 1 [0],
-          Instruction 1 [1],
-          Instruction 1 [2],
-          Instruction 1 [3],
-          Instruction 36 [0, 4, 0],
-          Instruction 35 [],
+          op "LOAD_SLOT" [0],
+          op "LOAD_SLOT" [1],
+          op "LOAD_SLOT" [2],
+          op "LOAD_SLOT" [3],
+          op "EXTERN_CALL" [0, 4, 0],
+          op "RETURN" [],
         ])
         (decodeInstructions (code : FunctionCode).code),
     ]

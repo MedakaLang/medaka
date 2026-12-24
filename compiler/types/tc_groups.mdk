@@ -1445,7 +1445,6 @@ doStmtEVars (DoExpr e) = allEVars e
 doStmtEVars (DoLet _ _ _ e _) = allEVars e
 doStmtEVars (DoBind _ e) = allEVars e
 doStmtEVars (DoAssign _ e) = allEVars e
-doStmtEVars (DoFieldAssign _ _ e) = allEVars e
 
 fieldAssignEVars : FieldAssign -> List String
 fieldAssignEVars (FieldAssign _ e) = allEVars e
@@ -1575,8 +1574,6 @@ freeStmtsEVars bound ((DoBind p e) :: rest) =
   freeEVars bound e ++ freeStmtsEVars (namesToSet (patVarsTc p) bound) rest
 freeStmtsEVars bound ((DoAssign x e) :: rest) =
   freeEVars bound e ++ freeStmtsEVars (namesToSet [x] bound) rest
-freeStmtsEVars bound ((DoFieldAssign _ _ e) :: rest) =
-  freeEVars bound e ++ freeStmtsEVars bound rest
 
 export
 depGraphMap : List String ->

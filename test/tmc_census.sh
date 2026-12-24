@@ -243,12 +243,12 @@ is_shipping_item() {
 # Comparison semantics differ BY ARM, and that asymmetry is by design:
 #
 #   • PROBE arm (llvm_emit_main / wasm_emit_main): EXACT parity, as always.
-#     Neither probe calls wasmReachFilter, so any set difference at all is a
+#     Neither probe calls wasmReachPass, so any set difference at all is a
 #     real detection/eligibility drift — exactly what this census exists for.
 #
 #   • SHIPPING arm (<x>.ship + check_main, emitted by wasm_emit_modules_main):
 #     wasm's set may be a strict SUBSET of llvm's.  wasm_emit_modules_main runs
-#     wasmReachFilter (compiler/backend/wasm_reach.mdk, the
+#     wasmReachPass (compiler/backend/wasm_reach.mdk, the
 #     wasm-emit-only-what-runs sprint) over the CProgram AFTER TRMC marking,
 #     dropping dispatch-unreachable functions before emission — so a TMC'd
 #     helper this fixture never reaches is simply never emitted, and therefore
@@ -288,7 +288,7 @@ is_shipping_item() {
         echo "    REMOVE from wasm's set, so this is not a prune artifact.  wasm-only lines:"
         printf '%s\n' "$wasm_only" | sed 's/^/      /'
       else
-        echo "    PROBE arm — exact parity required here (wasmReachFilter never runs on this arm)."
+        echo "    PROBE arm — exact parity required here (wasmReachPass never runs on this arm)."
       fi
       diff "$l" "$w" | sed 's/^/    /'
     fi

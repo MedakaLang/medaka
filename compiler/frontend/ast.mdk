@@ -1777,7 +1777,6 @@ public export data DoStmt =
   -- renders it, and a synthesized statement carries `noDeclLoc`.
   | DoLet Bool Bool Pat Expr Loc
   | DoAssign String Expr
-  | DoFieldAssign String (List String) Expr
 
 -- parts of an interpolated string `"…\{expr}…"`
 -- lint-disable-next-line rule-clone-type
@@ -2214,6 +2213,24 @@ public export data ExternBind = ExternBind {
   ebSymbol : String,
   ebLoc : Loc,
 }
+
+-- The field names of each record constructor, in declared order.  The interpreter
+-- and both backends lay a record out by this table and no other: the declaration is
+-- always there, whatever dead-code removal keeps and whichever record sites a walk
+-- would see, and it gives create, access, update and pattern one order.
+export
+declaredRecordFieldOrders : List Decl -> List (String, List String)
+declaredRecordFieldOrders decls = flatMap recordFieldOrders decls
+
+recordFieldOrders : Decl -> List (String, List String)
+recordFieldOrders (DData { dataCtors = variants }) =
+  flatMap variantFieldOrder variants
+recordFieldOrders (DAttrib _ d) = recordFieldOrders d
+recordFieldOrders _ = []
+
+variantFieldOrder : Variant -> List (String, List String)
+variantFieldOrder (Variant n (ConNamed fs _)) = [(n, map fieldName fs)]
+variantFieldOrder _ = []
 
 export
 externDecls : List Decl -> List ExternDecl
@@ -3197,9 +3214,6 @@ mapDoStmtB f (DoLet m r p e site) =
 mapDoStmtB f (DoAssign x e) =
   let (e2, c) = mapTyInExpr f e
   (DoAssign x e2, c)
-mapDoStmtB f (DoFieldAssign x fs e) =
-  let (e2, c) = mapTyInExpr f e
-  (DoFieldAssign x fs e2, c)
 
 mapInterpsB : (Ty -> (Ty, Bool)) -> List InterpPart -> (List InterpPart, Bool)
 mapInterpsB _ [] = ([], False)

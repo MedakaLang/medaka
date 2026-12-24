@@ -186,7 +186,6 @@ stmtExprs (DoExpr e) = [e]
 stmtExprs (DoBind _ e) = [e]
 stmtExprs (DoLet _ _ _ e _) = [e]
 stmtExprs (DoAssign _ e) = [e]
-stmtExprs (DoFieldAssign _ _ e) = [e]
 
 letBindExprs : LetBind -> List Expr
 letBindExprs (LetBind _ clauses _ _) = map ((FunClause _ body) => body) clauses
@@ -278,7 +277,6 @@ mapDoStmt g (DoExpr e) = DoExpr (g e)
 mapDoStmt g (DoBind p e) = DoBind p (g e)
 mapDoStmt g (DoLet m r p e site) = DoLet m r p (g e) site
 mapDoStmt g (DoAssign x e) = DoAssign x (g e)
-mapDoStmt g (DoFieldAssign x fs e) = DoFieldAssign x fs (g e)
 
 mapInterp : (Expr -> Expr) -> InterpPart -> InterpPart
 mapInterp _ (InterpStr s) = InterpStr s
@@ -421,4 +419,3 @@ stmtLoc (DoExpr e) = firstExprLoc e
 stmtLoc (DoBind _ e) = firstExprLoc e
 stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
 stmtLoc (DoAssign _ e) = firstExprLoc e
-stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e

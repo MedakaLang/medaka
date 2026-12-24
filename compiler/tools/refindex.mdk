@@ -1059,9 +1059,6 @@ walkStmts w scope0 curLoc xs0 = go scope0 xs0
       recordLoose w (localOrValue w scope x) x
       walkExpr w scope curLoc e
       go scope rest
-    go scope ((DoFieldAssign _ _ e) :: rest) =
-      walkExpr w scope curLoc e
-      go scope rest
 
 localOrValue : W -> List (List (String, String)) -> String -> String
 localOrValue w scope n =

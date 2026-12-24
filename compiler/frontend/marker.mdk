@@ -396,7 +396,6 @@ doStmtVars (DoExpr e) = collectVars e
 doStmtVars (DoBind _ e) = collectVars e
 doStmtVars (DoLet _ _ _ e _) = collectVars e
 doStmtVars (DoAssign _ e) = collectVars e
-doStmtVars (DoFieldAssign _ _ e) = collectVars e
 
 interpVars : InterpPart -> List String
 interpVars (InterpStr _) = []
@@ -484,7 +483,6 @@ doStmtBound (DoExpr e) = localBoundExpr e
 doStmtBound (DoBind p e) = patBindings p ++ localBoundExpr e
 doStmtBound (DoLet _ _ p e _) = patBindings p ++ localBoundExpr e
 doStmtBound (DoAssign _ e) = localBoundExpr e
-doStmtBound (DoFieldAssign _ _ e) = localBoundExpr e
 
 interpBound : InterpPart -> List String
 interpBound (InterpStr _) = []
@@ -612,7 +610,6 @@ stmtBinds name (DoBind p e) =
 stmtBinds name (DoLet _ _ p e _) =
   contains name (patBindings p) || exprBindsLocal name e
 stmtBinds name (DoAssign _ e) = exprBindsLocal name e
-stmtBinds name (DoFieldAssign _ _ e) = exprBindsLocal name e
 
 interpBinds : String -> InterpPart -> Bool
 interpBinds _ (InterpStr _) = False

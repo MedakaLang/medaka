@@ -155,7 +155,6 @@ collectStmt (DoExpr e) = collectEVars e
 collectStmt (DoBind _ e) = collectEVars e
 collectStmt (DoLet _ _ _ e _) = collectEVars e
 collectStmt (DoAssign _ e) = collectEVars e
-collectStmt (DoFieldAssign _ _ e) = collectEVars e
 
 concatMapCP : (a -> List b) -> List a -> List b
 concatMapCP _ [] = []
