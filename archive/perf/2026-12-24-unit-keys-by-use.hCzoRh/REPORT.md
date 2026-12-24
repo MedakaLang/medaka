@@ -106,6 +106,11 @@ under.
 
 - `evidence/rounds-final.txt`: both rounds of the comparison on the commit this report is
   filed with. `evidence/bu_all.sh.txt` and `evidence/bu_round2.sh.txt` are the rounds.
+- `evidence/rounds-merged.txt`: the same two rounds on the branch after `main` was merged
+  into it (460 units). Every case again leaves what an emission from nothing leaves. Its
+  figures are above the table's (a private body edit 5.41 G, a new export 246.76 G,
+  everything from empty stores 292.55 G) and are not comparable with it: the tree and the
+  compiler are `main`'s of a day later, and no baseline was taken on that tree.
 - `test/build_cmd_test.mdk`, "unit build: a stored unit is reused exactly when what it
   reads is unchanged" and "unit emit: an emission from the record leaves what an emission
   of the whole leaves", carry the cases at the size of a three-module program: a body the
