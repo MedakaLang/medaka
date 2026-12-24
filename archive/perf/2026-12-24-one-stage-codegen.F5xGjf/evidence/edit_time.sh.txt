@@ -1,0 +1,10 @@
+#!/bin/sh
+# edit_time.sh <tree> <label>: one `make medaka` through the slot runner, stamped; prints
+# the wall from the build's first line to its last, and the stage lines.
+W="$1"; L="$2"; S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+MEDAKA_CODEGEN_JOBS=${JOBS:-2} nice -n 5 python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=22G -p MemorySwapMax=0 \
+  sh /var/tmp/medaka-build-slots/run.sh make -C "$W" medaka > "$S/edit.$L.log" 2>&1
+first=$(grep -m1 "Entering directory" "$S/edit.$L.log" | awk '{print $1}')
+last=$(grep "exit " "$S/edit.$L.log" | tail -1 | awk '{print $1}')
+echo "$L: build $(echo "$last $first" | awk '{printf "%.1f", $1-$2}') s (slot wait $first s) load $(cut -d' ' -f1-3 /proc/loadavg)"
+grep "stage A\|stage B: \(built\|package\)\|codegen:\|units:\|BUILT\|FAIL\|bdwgc\|runtime" "$S/edit.$L.log" | cut -c1-210
