@@ -189,6 +189,20 @@ test "manifest_emit: golden TOML renderings" = expectEach [
       "[package.capabilities]\nClock = true",
   ),
   (
+    "a program's label under a host label's name is keyed by its module in the manifest of `main`",
+    golden
+      "manifest_borrowed_label.mdk"
+      "main"
+      "[package.capabilities]\n\"manifest_borrowed_label.FileWrite\" = true\nStdout = true",
+  ),
+  (
+    "and bare in the manifest of an entry a host calls",
+    golden
+      "manifest_borrowed_label.mdk"
+      "entry"
+      "[package.capabilities]\nFileWrite = true\nStdout = true",
+  ),
+  (
     "hole-golden (surviving inferred-hole atom renders as true)",
     golden
       "manifest_hole_plugin.mdk"

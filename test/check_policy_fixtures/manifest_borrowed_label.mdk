@@ -1,0 +1,16 @@
+-- A program's own label under the name of one the host grants.  The manifest
+-- of the executed `main` keys it by its module, so the line does not read as
+-- the host's grant in a policy written from it; an entry a host calls keeps
+-- the bare key, since that host gives the entry's labels their meaning.
+effect FileWrite
+
+mark : Unit -> <FileWrite> Unit
+mark _ = ()
+
+entry : Unit -> <FileWrite, Stdout> Unit
+entry _ =
+  mark ()
+  println "marked"
+
+main : <FileWrite, Stdout> Unit
+main = entry ()
