@@ -1,5 +1,5 @@
 import support.util.{anyList, joinWith}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectErrContains}
 import tools.check_policy.{
   qualifiedKey, joinTomlLines, manifestKey, paramToml, parsePolicy,
   policyLabels, unresolvedWhy
@@ -29,7 +29,7 @@ test "manifest keys qualify a label only when two origins spell it" = expectAll
 
 -- The entries `--allow` states, as a reject report renders them.
 allowed : String -> Result String (List String)
-allowed text = map policyLabels (parsePolicy text)
+allowed text = map policyLabels (parsePolicy (== "Env") text)
 
 test "a separator inside a quoted pattern of --allow is part of the pattern" = expectAll
   [
@@ -45,6 +45,32 @@ test "a separator inside a quoted pattern of --allow is part of the pattern" = e
       (allowed "Http=Host=\"a.com/x;y=1\";Method={GET}"),
     expectEqual (Ok ["Http Host=\"a.com/*\""]) (allowed "Http=Host=\"a.com/*\""),
   ]
+
+test "--allow reads a value as a manifest writes it" = expectAll [
+  expectEqual
+    (Ok ["Stdout", "FileRead \"a\"", "FileRead \"b, c\""])
+    (allowed "Stdout, FileRead = [\"a\", \"b, c\"]"),
+  expectEqual
+    (Ok ["FileRead \"back\\\\slash\"", "Exec"])
+    (allowed "FileRead=\"back\\\\slash\",Exec"),
+  expectEqual
+    (Ok ["FileRead \"tab\\tx\"", "FileRead \"q\\\"x,y\""])
+    (allowed "FileRead=\"tab\\u0009x\",FileRead=\"q\\\"x,y\""),
+  expectEqual
+    (Ok ["Env {\"HOME\", \"PATH\"}"])
+    (allowed "Env=[\"HOME\", \"PATH\"]"),
+  expectEqual (Ok ["Exec \"true\""]) (allowed "Exec=true"),
+  expectEqual
+    (Ok ["FileRead \"a[1].txt\"", "Exec"])
+    (allowed "FileRead=a[1].txt,Exec"),
+  expectEqual (Ok []) (allowed "FileRead=[]"),
+  expectErrContains
+    "policy entry 'FileRead=\"a\\qb\"'"
+    (allowed "FileRead=\"a\\qb\""),
+  expectErrContains
+    "only an array of strings is read"
+    (allowed "FileRead=[1, 2]"),
+]
 
 test "manifest quotes effect parameters as valid TOML strings" = expectAll [
   expectEqual
