@@ -85,6 +85,19 @@ if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/runs/.*/jobs'; then
   [ -n "${MOCK_JOBS:-}" ] && printf '%s\n' "$MOCK_JOBS"
   exit 0
 fi
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/runs/[0-9]* --jq .status$'; then
+  printf '%s\n' "${MOCK_RUN_STATUS:-completed}"
+  exit 0
+fi
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/jobs/.*/logs'; then
+  [ -n "${MOCK_JOB_LOG:-}" ] || exit 1
+  printf '%s\n' "$MOCK_JOB_LOG"
+  exit 0
+fi
+if [ "$1" = issue ] && [ "$2" = list ]; then
+  [ -n "${MOCK_KNOWN_RED:-}" ] && printf '%s\n' "$MOCK_KNOWN_RED"
+  exit 0
+fi
 if [ "$1" = api ] && printf '%s' "$*" | grep -q 'actions/runs/'; then
   printf '%s\n' "${MOCK_RUN_META:-deadbeef	pull_request	completed	success}"
   exit 0

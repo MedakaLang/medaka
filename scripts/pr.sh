@@ -20,7 +20,7 @@
 #   pr.sh complete  --number N --sha SHA [--interval S] [--timeout S]
 #
 #   WAIT OPTIONS: [--interval S] [--timeout S] [--no-checks-grace S]
-#                 [--required a,b,...]
+#                 [--required a,b,...] [--queue-grace S]
 #
 # watch and land are the only supported way to wait on a PR. They exit on the
 # first actionable event and print one `verdict:` line plus `next:` hints:
@@ -285,7 +285,9 @@ cmd_enqueue() {
 #
 # The loop exits on the FIRST actionable event, not when everything is
 # terminal: a required check that already failed is reported while slower
-# shards still run. Each verdict has its own exit code and a next step:
+# shards still run, and the verdict then says the run is unfinished, because
+# GitHub refuses to re-run a job until its whole run is completed. Each verdict
+# has its own exit code and a next step:
 #
 #   0 GREEN / MERGED   1 RED            2 CONFLICT      3 QUEUE_FAILED
 #   4 HEAD_MOVED       5 CLOSED         6 STUCK         7 TIMEOUT
@@ -297,24 +299,26 @@ cmd_enqueue() {
 # removal event and merge_group run. Candidate-construction rejections stop;
 # failed runs are QUEUE_FAILED; other lapses have bounded re-arming.
 
-PR_QUERY='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state isDraft mergeable mergeStateStatus headRefOid isInMergeQueue mergeQueueEntry{state enqueuedAt} autoMergeRequest{enabledAt} timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{id createdAt reason}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$n) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}}}'
+PR_QUERY='query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){state isDraft mergeable mergeStateStatus headRefOid isInMergeQueue mergeQueueEntry{state enqueuedAt position} autoMergeRequest{enabledAt} timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{id createdAt reason}}} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{databaseId startedAt name status conclusion isRequired(pullRequestNumber:$n) checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state isRequired(pullRequestNumber:$n)}}}}}}}}}}'
 
 # One `pr` row, then one `check` row per check:
-#   pr    STATE DRAFT MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ENQUEUEDAT ARMED
-#   check NAME STATUS CONCLUSION ISREQUIRED RUNID
+#   pr    STATE DRAFT MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ENQUEUEDAT ARMED QUEUEPOSITION
+#   check NAME STATUS CONCLUSION ISREQUIRED RUNID JOBID STARTEDAT
 #   removal CREATEDAT REASON ID
 PR_JQ='.data.repository.pullRequest as $p
 | (["pr", $p.state, ($p.isDraft|tostring), ($p.mergeable // ""), ($p.mergeStateStatus // ""),
     $p.headRefOid, ($p.isInMergeQueue|tostring), ($p.mergeQueueEntry.state // ""),
-    ($p.mergeQueueEntry.enqueuedAt // ""), (if $p.autoMergeRequest then "armed" else "" end)] | @tsv),
+    ($p.mergeQueueEntry.enqueuedAt // ""), (if $p.autoMergeRequest then "armed" else "" end),
+    (($p.mergeQueueEntry.position // "")|tostring)] | @tsv),
   (($p.commits.nodes[0].commit.statusCheckRollup.contexts.nodes // [])[]
    | if .__typename == "CheckRun"
      then ["check", .name, .status, (.conclusion // ""), (.isRequired|tostring),
-           ((.checkSuite.workflowRun.databaseId // "")|tostring)]
+           ((.checkSuite.workflowRun.databaseId // "")|tostring),
+           ((.databaseId // "")|tostring), (.startedAt // "")]
      else ["check", .context,
            (if .state == "PENDING" or .state == "EXPECTED" then "PENDING" else "COMPLETED" end),
            (if .state == "PENDING" or .state == "EXPECTED" then "" else .state end),
-           (.isRequired|tostring), ""]
+           (.isRequired|tostring), "", "", ""]
      end | @tsv),
   (($p.timelineItems.nodes // [])[] | ["removal", .createdAt, (.reason // ""), .id] | @tsv)'
 
@@ -351,6 +355,85 @@ failed_jobs() {
     2>/dev/null | tr '\n' ' '
 }
 
+# The names of the checks in file $1 that have not completed, comma-separated;
+# with $2, only those of that workflow run.
+unfinished_checks() {
+  awk -F "$TAB" -v run="${2:-}" 'toupper($2) != "COMPLETED" && (run == "" || $5 == run) {
+    printf "%s%s", sep, $1; sep = ", " }' "$1"
+}
+
+# The gates that a failed shard's log names as failed: run_gates.sh ends with
+# one `FAILED: a b c` line. $1 is the check's job id. Prints nothing when the log
+# cannot be read or the job is not a gate shard.
+failing_gates() {
+  [ -n "$1" ] || return 0
+  $GH api "repos/$REPO/actions/jobs/$1/logs" 2>/dev/null |
+    sed -n 's/^\([0-9TZ:.-]* \)\{0,1\}FAILED: *//p' | tail -1 | tr -d '\r'
+}
+
+# Prints the open `known-red` issues whose title names one of $1, a
+# space-separated list of gates and checks. A title often drops the
+# `diff_compiler_` prefix, so that is tried without it too.
+known_red_naming() {
+  $GH issue list --repo "$REPO" --label known-red --state open --limit 200 \
+    --json number,title --jq '.[] | "#\(.number) (\(.title))"' 2>/dev/null |
+    awk -v names="$1" '
+      BEGIN { n = split(names, name, /[ ,]+/) }
+      # w is in t with no name character on either side
+      function has(t, w,   at, off, b, a) {
+        off = 0
+        while ((at = index(substr(t, off + 1), w)) > 0) {
+          at += off
+          b = at == 1 ? " " : substr(t, at - 1, 1)
+          a = substr(t, at + length(w), 1)
+          if (b !~ /[A-Za-z0-9_]/ && a !~ /[A-Za-z0-9_]/) return 1
+          off = at
+        }
+        return 0
+      }
+      { for (i = 1; i <= n; i++) {
+          if (name[i] == "") continue
+          short = name[i]; sub(/^diff_compiler_/, "", short)
+          if (has($0, name[i]) || has($0, short)) { print; next }
+        } }'
+}
+
+# Seconds from ISO instant $1 to ISO instant $2, both UTC. `date` spells the
+# parse differently on Linux and macOS.
+iso_seconds_between() {
+  awk -v a="$1" -v b="$2" '
+    function secs(t,   p, y, m, era, yoe, doy) {
+      if (split(t, p, /[-T:Z]/) < 6) return -1
+      y = p[1] + 0; m = p[2] + 0
+      if (m <= 2) y--
+      era = int(y / 400); yoe = y - era * 400
+      doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + p[3] - 1
+      return (era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy) * 86400 \
+        + p[4] * 3600 + p[5] * 60 + p[6]
+    }
+    BEGIN { x = secs(a); y = secs(b); if (x < 0 || y < 0) print "?"; else print y - x }'
+}
+
+# What a queue stall leaves behind, for finding its cause (#5048): the entry, the
+# states this wait saw it in, its merge_group run, and when each check started.
+queue_evidence() {
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "queue entry: isInMergeQueue=$inqueue state=$qstate position=${qpos:-?} enqueuedAt=${qsince:-?} age=$(iso_seconds_between "${qsince:-}" "$now")s now=$now"
+  echo "queue states seen by this wait:"
+  sed 's/^/  /' "$wdir/queue_states"
+  erun="$(latest_queue_run "${qsince:-$start_iso}")"
+  if [ -n "$erun" ]; then
+    echo "merge_group run: $(printf '%s' "$erun" | tr '\t' ' ')"
+    $GH api "repos/$REPO/actions/runs/$(printf '%s' "$erun" | cut -f1)/jobs?per_page=100" --paginate \
+      --jq '.jobs[] | "\(.name): started_at=\(.started_at) completed_at=\(.completed_at) \(.conclusion // .status)"' \
+      2>/dev/null | sed 's/^/  /'
+  else
+    echo "merge_group run: none found since the entry was made"
+  fi
+  echo "checks on the head:"
+  awk -F "$TAB" '$4 == "true" { print "  " $1 ": startedAt=" ($7 == "" ? "?" : $7) " " tolower($3 == "" ? $2 : $3) }' "$checks"
+}
+
 arm() {
   $GH pr merge "$num" --repo "$REPO" --auto --merge >/dev/null 2>&1 || true
 }
@@ -372,6 +455,7 @@ cmd_wait() {
   timeout=''
   nochecks=600
   max_rearm=3
+  queue_grace=1200
   REQUIRED_FLAG=''
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -380,6 +464,7 @@ cmd_wait() {
       --timeout) timeout="$2"; shift 2 ;;
       --no-checks-grace) nochecks="$2"; shift 2 ;;
       --required) REQUIRED_FLAG="$2"; shift 2 ;;
+      --queue-grace) queue_grace="$2"; shift 2 ;;
       --repo) REPO_FLAG="$2"; shift 2 ;;
       *) die "$mode: unknown argument: $1" ;;
     esac
@@ -402,6 +487,7 @@ cmd_wait() {
     echo "$mode: PR $num — required set unreadable; using each check's isRequired flag"
   fi
   : >"$wdir/prev"
+  : >"$wdir/queue_states"
 
   start_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   head0=''
@@ -418,6 +504,8 @@ cmd_wait() {
   armed_now=0
   waiting_run=''
   removal_seen=''
+  prev_queue=''
+  mergeable_elapsed=0
 
   while :; do
     snap="$wdir/snap"
@@ -440,6 +528,7 @@ cmd_wait() {
       qstate="$(printf '%s' "$prline" | cut -f8)"
       qsince="$(printf '%s' "$prline" | cut -f9)"
       armed="$(printf '%s' "$prline" | cut -f10)"
+      qpos="$(printf '%s' "$prline" | cut -f11)"
       [ -n "$head0" ] || head0="$head"
 
       cur_pr="state=$state mergeable=$mergeable mergeState=$mss queue=${qstate:-no} auto=${armed:-off} draft=$draft"
@@ -460,6 +549,10 @@ cmd_wait() {
       fi
       [ "$state" = CLOSED ] && verdict 5 CLOSED "closed without merging"
       if [ "$head" != "$head0" ]; then
+        # A push cancels the old head's run, and the new head's check list says
+        # nothing about it.
+        cancelled="$(unfinished_checks "$wdir/prev")"
+        [ -z "$cancelled" ] || echo "checks of $(short "$head0") cancelled by HEAD_MOVED: $cancelled"
         verdict 4 HEAD_MOVED "head is now $(short "$head") (a push landed)" \
           "re-run $mode; the verdict so far was for $(short "$head0")"
       fi
@@ -503,7 +596,7 @@ cmd_wait() {
           st = toupper($2); c = toupper($3)
           if (st != "COMPLETED") { if (r) pend++; else apend++; next }
           if (c == "SUCCESS" || c == "NEUTRAL" || c == "SKIPPED") next
-          line = $1 FS tolower(c) FS $5
+          line = $1 FS tolower(c) FS $5 FS $6
           if (r) bad = bad "fail" FS line "\n"; else adv = adv "adv" FS line "\n" }
         END { miss = ""
           if (have) for (n in want) if (!(n in seen)) miss = miss " " n
@@ -520,13 +613,35 @@ cmd_wait() {
       if grep -q '^fail	' "$eval_out"; then
         names="$(grep '^fail	' "$eval_out" | awk -F "$TAB" '{ printf "%s%s (%s)", sep, $2, $3; sep = ", " }')"
         run="$(grep '^fail	' "$eval_out" | head -1 | cut -f4)"
-        if grep '^fail	' "$eval_out" | cut -f3 | grep -qv '^cancelled$'; then
-          verdict 1 RED "required check failed: $names" \
-            "gh run view ${run:-<run>} --repo $REPO --log-failed | tail -80" \
-            "gh issue list --label known-red  (a red gate is usually not your break)"
+        rerun="gh run rerun ${run:-<run>} --repo $REPO --failed"
+        progress=''
+        run_status=''
+        [ -z "$run" ] || run_status="$($GH api "repos/$REPO/actions/runs/$run" --jq .status 2>/dev/null)"
+        left=''
+        [ -z "$run" ] || left="$(unfinished_checks "$checks" "$run")"
+        if [ -n "$left" ] || { [ -n "$run_status" ] && [ "$run_status" != completed ]; }; then
+          progress="; run $run is STILL IN PROGRESS${left:+ (unfinished: $left)}"
+          rerun="a re-run is refused until run $run completes: gh run watch $run --repo $REPO >/dev/null; $rerun"
         fi
-        verdict 1 RED "required check cancelled: $names (infra or superseded, not a code result)" \
-          "wait for run ${run:-<run>} to read completed, then: gh run rerun ${run:-<run>} --repo $REPO --failed  (once)"
+        if grep '^fail	' "$eval_out" | cut -f3 | grep -qv '^cancelled$'; then
+          reds=''
+          while IFS= read -r line; do
+            [ "$(printf '%s' "$line" | cut -f3)" != cancelled ] || continue
+            cname="$(printf '%s' "$line" | cut -f2)"
+            gates="$(failing_gates "$(printf '%s' "$line" | cut -f5)")"
+            [ -z "$gates" ] || echo "check $cname: failed gates: $gates"
+            reds="$reds ${gates:-$cname}"
+          done <<EOF
+$(grep '^fail	' "$eval_out")
+EOF
+          known_red_naming "$reds" | sed 's/^/known-red: /'
+          verdict 1 RED "required check failed: $names$progress" \
+            "gh run view ${run:-<run>} --repo $REPO --log-failed | tail -80" \
+            "gh issue list --label known-red  (a red gate is usually not your break)" \
+            "to re-run the failed jobs once, after reading them: $rerun"
+        fi
+        verdict 1 RED "required check cancelled: $names (infra or superseded, not a code result)$progress" \
+          "$rerun  (once)"
       fi
 
       green=0
@@ -598,6 +713,23 @@ cmd_wait() {
           enq_at="${qsince:-$start_iso}"
           idle_green=0
           waiting_run=''
+          if [ "$qstate/$qpos" != "$prev_queue" ]; then
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $qstate position=${qpos:-?}" >>"$wdir/queue_states"
+            prev_queue="$qstate/$qpos"
+          fi
+          # An entry behind another may wait at MERGEABLE for that one's checks;
+          # the first has nothing left to wait for.
+          if [ "$qstate" = MERGEABLE ] && [ "${qpos:-1}" = 1 ]; then
+            mergeable_elapsed=$((mergeable_elapsed + interval))
+          else
+            mergeable_elapsed=0
+          fi
+          if [ "$mergeable_elapsed" -gt "$queue_grace" ]; then
+            queue_evidence
+            verdict 6 STUCK "first in the merge queue and MERGEABLE for over ${queue_grace}s, and not merged" \
+              "re-run land; that merged such a PR at once before (#5048)" \
+              "put the queue evidence above on #5048 (reopen it): the cause of the stall is not known"
+          fi
         elif [ "$armed_now" = 0 ]; then
           arm
           armed_now=1
