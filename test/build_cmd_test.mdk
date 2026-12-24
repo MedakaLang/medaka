@@ -147,38 +147,41 @@ case "$out" in *probe*) : > "$out"; exit 0 ;; esac
 exit 0
 """
 
+-- The program and the executable `silentCc` at [cc], under [work].
+silentSetup : String -> String -> <Exec, IO, FileWrite> Result String Unit
+silentSetup work cc = match writeFile "\{work}/hi.mdk" "main = println \"hi\"\n"
+  Err e => Err "could not write the program: \{e}"
+  Ok _ => match writeFile cc silentCc
+    Err e => Err "could not write the compiler: \{e}"
+    Ok _ => match boundedVerb "chmod" ["+x", cc]
+      Err e => Err "could not chmod the compiler: \{e}"
+      Ok (0, _, _) => Ok ()
+      Ok (code, _, err) => Err "chmod exited \{intToString code}: \{err}"
+
 -- `build` of a one-line program with `silentCc` as the C compiler, linking as
 -- [mode] says: the exit code, the output and whether the program is there.
+-- The object cache is off, so that no object this compiler made reaches the
+-- box's cache.
 silentLink : String ->
   String ->
-  <Exec, IO, FileRead> Result String (Int, String, Bool)
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, Bool)
 silentLink work mode =
   let cc = "\{work}/silentcc"
   let out = "\{work}/out.\{mode}"
-  match writeFile "\{work}/hi.mdk" "main = println \"hi\"\n"
-    Err e => Err "could not write the program: \{e}"
-    Ok _ => match writeFile cc silentCc
-      Err e => Err "could not write the compiler: \{e}"
-      Ok _ => match boundedVerb "chmod" ["+x", cc]
-        Err e => Err "could not chmod the compiler: \{e}"
-        Ok _ => match (boundedInTree
-          600
-          "env"
-          [
-            "CC=\{cc}",
-            "FAKECC_LINK=\{mode}",
-            "MEDAKA_NO_OBJ_CACHE=1",
-            medakaBin (),
-            "build",
-            "\{work}/hi.mdk",
-            "-o",
-            out,
-          ])
-          -- an object this compiler made must not reach the box's cache
-
-          Err e => Err "could not spawn build: \{e}"
-          Ok (code, stdout, stderr) =>
-            Ok (code, stdout ++ stderr, fileExists out)
+  match silentSetup work cc
+    Err e => Err e
+    Ok _ => match boundedInTree 600 "env" [
+      "CC=\{cc}",
+      "FAKECC_LINK=\{mode}",
+      "MEDAKA_NO_OBJ_CACHE=1",
+      medakaBin (),
+      "build",
+      "\{work}/hi.mdk",
+      "-o",
+      out,
+    ]
+      Err e => Err "could not spawn build: \{e}"
+      Ok (code, stdout, stderr) => Ok (code, stdout ++ stderr, fileExists out)
 
 -- MedakaLang/medaka#3060: a build once exited 0 with a 0-byte binary.
 test "build_cmd: a link that reports success and leaves no program fails the build" = withScratchDir
