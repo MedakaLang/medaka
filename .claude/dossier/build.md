@@ -202,8 +202,10 @@ commits older than the tree: what it refuses in an edited tree is reported as th
 tree's error, with `MEDAKA_TWO_STAGE=1` named as the way past it, and what it refuses in
 a tree whose sources are main's sends the build to two stages. A cold start outside CI
 takes the newest stored builder, of any code generator, as its first emitter in place of
-the seed's; stage A rebuilds the emitter from the tree's source either way, and falls
-back to the seed when that emitter is too old for it.
+the seed's; stage A rebuilds the emitter from the tree's source, and falls back to the
+seed when that emitter is too old for it. An emitter the seed bootstrap made is the
+tree's own emitter already, so it compiles `./medaka` and stage A is not taken
+(`FORCE_EMITTER_REBUILD=1` takes it).
 
 The ThinLTO link names the C runtime through a symbolic link in the partition directory.
 Bitcode carries the name its source was given, and a partition that imports from the

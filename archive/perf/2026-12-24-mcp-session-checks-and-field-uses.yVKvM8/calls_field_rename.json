@@ -1,0 +1,1 @@
+[["medaka_rename", {"file": "tools/gate_registry.mdk", "name": "field Gate.name", "newName": "gateId", "dryRun": true}]]
