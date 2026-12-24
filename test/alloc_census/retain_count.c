@@ -1,8 +1,9 @@
 /* Retention census for test/retain_census.sh (#4090).
  *
  * Every allocation carries one hidden header word naming where it was made, and the
- * caller gets the cell 8 bytes past it (Boehm recognises interior pointers, so the
- * cell keeps its header alive):
+ * caller gets the cell 8 bytes past it.  runtime/medaka_rt.c turns interior
+ * pointers off, so the offset is registered as a displacement: without it a cell
+ * that only the heap points to is collected while still in use.
  *
  *   MAGIC << 48 | class << 47 | id << 24 | min(n, 2^24 - 1)
  *
@@ -157,6 +158,9 @@ static void note_alloc(long long n) {
     if (!s || end == s || *end || step == 0) step = 1000000000ULL;
     /* Boehm 8.2 exports no name for the pointer-free kind; read it off a probe. */
     atomic_kind = GC_get_kind_and_size(GC_malloc_atomic(8), NULL);
+    /* After the probe: the collector is initialised by now, and initialising it
+     * clears the displacements registered before. */
+    GC_register_displacement(8);
     if (p) out = fopen(p, "w");
     parse_ids(getenv("RETAIN_REF_SITES"), tgt_site, NSITES);
     parse_ids(getenv("RETAIN_REF_APP"), tgt_app, APP_SLOTS);
