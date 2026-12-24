@@ -1,5 +1,5 @@
 # META
-source_lines=2867
+source_lines=2863
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -38,7 +38,7 @@ import string.{
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
-  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive, touchEach
+  fileDigest, linkVmRuntime, runtimeDigest, runtimeUnitArchive, touchEach
 }
 import driver.cc_version.{ccVersion, ccVersionText, installedDir}
 import driver.interface_files.{
@@ -2199,7 +2199,7 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 -- without a compiler-source edit alongside it.  What we hash, exactly and only:
 -- the cc name, `cc --version`, the full compile flag list (opt level + -pthread
 -- + gcSectionsCflags + detectGC's cflags + -flto=thin when on), and the
--- contents of medaka_rt.c, medaka_abi.h and medaka_runtime.h.
+-- contents of medaka_rt.c and of every header beside it.
 --
 -- ⚠️ KNOWN GAPS in that key — it is NOT a complete function of everything the
 -- object depends on.  Inputs
@@ -2237,8 +2237,8 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 
 -- Where the object cache lives.  "" = no cache (disabled, or no home to put it
 -- in).  Per-USER and shared across projects on purpose: the object is a pure
--- function of medaka_rt.c, medaka_abi.h and the clang flags, identical for every project on
--- the machine, so a per-project `.medaka/` would store N identical copies and
+-- function of medaka_rt.c, its headers and the clang flags, identical for every
+-- project on the machine, so a per-project `.medaka/` would store N identical copies and
 -- litter user repositories with build droppings for no benefit.
 export
 objCacheDir : Unit -> <IO> String
@@ -2261,11 +2261,7 @@ rtObjCacheKey cc rtC optFlag rtCflags =
   let version = resultOr "" (ccVersionText cc)
   resultOr
     ""
-    (inputDigest (debug (cc, version, flags)) (dirOf rtC) [
-      baseOf rtC,
-      "medaka_abi.h",
-      "medaka_runtime.h",
-    ])
+    (runtimeDigest (debug (cc, version, flags)) (dirOf rtC) [baseOf rtC])
 
 -- Resolve the cached runtime object, populating the cache on a miss.  Returns
 -- the object path, or "" meaning "no cached object — compile the .c inline".
@@ -2878,7 +2874,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
+(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "linkVmRuntime" false) (mem "runtimeDigest" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
 (DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
@@ -3206,7 +3202,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "objCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC")) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))
+(DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "runtimeDigest") (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC"))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EVar "touchEach") (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
 (DTypeSig false "rtObjUsable" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -3260,7 +3256,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
+(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "linkVmRuntime" false) (mem "runtimeDigest" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
 (DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
@@ -3588,7 +3584,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "objCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_OBJ_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (ELit (LString "")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC")) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))
+(DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "runtimeDigest") (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC"))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EVar "touchEach") (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
 (DTypeSig false "rtObjUsable" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
