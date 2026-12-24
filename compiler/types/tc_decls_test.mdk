@@ -450,15 +450,15 @@ test "a declared Effect parameter admits a row at its slot with no diagnostic" =
 test "pubTopFnNames lists the exported functions that have a definition" =
   expectEqual
     ["shown"]
-    (unique
-      (pubTopFnNames
-        (parse
-          """
-            export shown : Int -> Int
-            export shown x = x
-            export lonely : Int
-            hidden x = x
-            """)))
+    (pubTopFnNames
+      (parse
+        """
+          export shown : Int -> Int
+          export shown 0 = 0
+          export shown x = x
+          export lonely : Int
+          hidden x = x
+          """))
 
 test "a private constrained function cannot give its dictionary to an exported method of the same name" = withFirstSig
   "example : Int -> Bool"

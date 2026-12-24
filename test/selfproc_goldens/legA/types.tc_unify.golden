@@ -21,7 +21,7 @@ binderIn : Ref (Map Int Unit) -> Authority -> Bool
 binderLabel : ModuleCtx -> String -> String -> Option String -> Option String
 binderLabelIn : ModuleCtx -> String -> Ty -> Option String
 boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> Option Authority -> String
-builtinSlotPolarities : TabKey -> Mono -> Int -> Option (List Polarity)
+builtinPolarities : TabKey -> Option (List Polarity)
 calleeArrow : DynCtx -> Mono -> (Mono, EffRow, Mono)
 captureScope : ModuleCtx -> Unit -> ScopeId
 clampPrefix : List CSlot -> Option CDeclaredPrefix -> CDeclaredPrefix

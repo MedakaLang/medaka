@@ -1,5 +1,5 @@
 # META
-source_lines=251
+source_lines=246
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -208,11 +208,6 @@ extendPolarityTable : List (TabKey, List Polarity) ->
 extendPolarityTable entries (tab, idx) =
   (entries ++ tab, fold pushIndexed idx (reverseL entries))
 
--- Prepend one entry, so it shadows an older entry for the same type.
-export
-pushPolarityEntry : ModuleCtx -> (TabKey, List Polarity) -> Unit
-pushPolarityEntry mctx entry = pushPolarityEntries mctx [entry]
-
 -- Prepend [entries] in order, ahead of the current table.
 export
 pushPolarityEntries : ModuleCtx -> List (TabKey, List Polarity) -> Unit
@@ -317,8 +312,6 @@ completionInvocationViews entry core views =
 (DFunDef false "polarityTableOf" ((PVar "rows")) (EApp (EApp (EVar "extendPolarityTable") (EVar "rows")) (ETuple (EListLit) (EVar "omEmpty"))))
 (DTypeSig true "extendPolarityTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "PolarityTable") (TyCon "PolarityTable"))))
 (DFunDef false "extendPolarityTable" ((PVar "entries") (PTuple (PVar "tab") (PVar "idx"))) (ETuple (EBinOp "++" (EVar "entries") (EVar "tab")) (EApp (EApp (EApp (EVar "fold") (EVar "pushIndexed")) (EVar "idx")) (EApp (EVar "reverseL") (EVar "entries")))))
-(DTypeSig true "pushPolarityEntry" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "Unit"))))
-(DFunDef false "pushPolarityEntry" ((PVar "mctx") (PVar "entry")) (EApp (EApp (EVar "pushPolarityEntries") (EVar "mctx")) (EListLit (EVar "entry"))))
 (DTypeSig true "pushPolarityEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "Unit"))))
 (DFunDef false "pushPolarityEntries" ((PVar "mctx") (PVar "entries")) (EApp (EApp (EVar "setPolarityTable") (EVar "mctx")) (EApp (EApp (EVar "extendPolarityTable") (EVar "entries")) (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")))))
 (DTypeSig false "pushIndexed" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))) (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))))
@@ -391,8 +384,6 @@ completionInvocationViews entry core views =
 (DFunDef false "polarityTableOf" ((PVar "rows")) (EApp (EApp (EVar "extendPolarityTable") (EVar "rows")) (ETuple (EListLit) (EVar "omEmpty"))))
 (DTypeSig true "extendPolarityTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "PolarityTable") (TyCon "PolarityTable"))))
 (DFunDef false "extendPolarityTable" ((PVar "entries") (PTuple (PVar "tab") (PVar "idx"))) (ETuple (EBinOp "++" (EVar "entries") (EVar "tab")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "pushIndexed")) (EVar "idx")) (EApp (EVar "reverseL") (EVar "entries")))))
-(DTypeSig true "pushPolarityEntry" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "Unit"))))
-(DFunDef false "pushPolarityEntry" ((PVar "mctx") (PVar "entry")) (EApp (EApp (EVar "pushPolarityEntries") (EVar "mctx")) (EListLit (EVar "entry"))))
 (DTypeSig true "pushPolarityEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "Unit"))))
 (DFunDef false "pushPolarityEntries" ((PVar "mctx") (PVar "entries")) (EApp (EApp (EVar "setPolarityTable") (EVar "mctx")) (EApp (EApp (EVar "extendPolarityTable") (EVar "entries")) (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")))))
 (DTypeSig false "pushIndexed" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))) (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))))
