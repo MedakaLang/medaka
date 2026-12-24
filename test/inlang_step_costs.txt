@@ -1,0 +1,3 @@
+# Wall seconds of each `make test` step in CI, the median over the runs named below.
+# Written by scripts/inlang_costs.py; the Makefile deals the steps over the shards by it.
+# Runs: none yet
