@@ -3608,6 +3608,86 @@ renameProseRun dir =
 test "mcp medaka_rename edits the doctests, comments and test titles that name the binder" =
   withScratchDir renameProseRun
 
+-- A longer name moves a line past the width.  The file that was formatted is written
+-- formatted; the one that was not keeps the text of the edits alone.
+renameFormatsRun : String -> <Exec, IO, FileRead> Expectation
+renameFormatsRun dir =
+  let rename dry = (
+    "medaka_rename",
+    jObject [
+      ("name", JString "total"),
+      ("newName", JString "totalOfTheTwo"),
+      ("dryRun", JBool dry),
+    ],
+  )
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/sums.mdk"
+      "export\ntotal : Int -> Int -> Int\ntotal a b = a + b\n\nexport\ngrand : Int\ngrand = total (total 1000000 2000000) (total (total 3000000 4000000) 5000000)\n"
+    _ <- writeOk
+      "\{dir}/loose.mdk"
+      "import sums.{total}\n\nexport loose : Int\nloose   =   total 1 2\n"
+    answers <- sessionAnswers dir [
+      rename True,
+      rename False,
+      (
+        "medaka_check",
+        jObject [("paths", jArray [JString "sums.mdk", JString "loose.mdk"])],
+      ),
+    ]
+    sums <- readFile "\{dir}/sums.mdk"
+    loose <- readFile "\{dir}/loose.mdk"
+    Ok (answers, sums, loose)
+  match staged
+    Err e => fail e
+    Ok ([planned, wrote, checked], sums, loose) => expectEach [
+      (
+        "a dry run says which files the edits leave unformatted",
+        expectTextContainsAll
+          [
+            "The new name moves lines past the width in 1 file formatted now. Format after applying the edits (medaka_check with `fix`):",
+            "sums.mdk",
+          ]
+          (resultText planned),
+      ),
+      (
+        "the rename says which it formatted",
+        expectAll [
+          expectTextContainsAll
+            [
+              "8 edits in 2 files, written.",
+              "The new name moved lines past the width in 1 file formatted before the rename. Written formatted:",
+            ]
+            (resultText wrote),
+          expectFalse
+            (contains "Written formatted: loose.mdk" (resultText wrote)),
+        ],
+      ),
+      (
+        "the formatted file is formatted",
+        expectEqual
+          "export\ntotalOfTheTwo : Int -> Int -> Int\ntotalOfTheTwo a b = a + b\n\nexport\ngrand : Int\ngrand =\n  totalOfTheTwo\n    (totalOfTheTwo 1000000 2000000)\n    (totalOfTheTwo (totalOfTheTwo 3000000 4000000) 5000000)\n"
+          sums,
+      ),
+      (
+        "the file that was not formatted has the edits alone",
+        expectEqual
+          "import sums.{totalOfTheTwo}\n\nexport loose : Int\nloose   =   totalOfTheTwo 1 2\n"
+          loose,
+      ),
+      (
+        "the project checks",
+        expectTextContainsAll
+          ["Checked 2 files", "no errors."]
+          (resultText checked),
+      ),
+    ]
+    Ok _ => fail "expected three answers"
+
+test "mcp medaka_rename writes a formatted file formatted" =
+  withScratchDir renameFormatsRun
+
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String
 sedRename =

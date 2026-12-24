@@ -351,6 +351,12 @@ answer.
   document (`files`), not in the text. Should a file fail to be written, the answer
   is an error that names it: the other files are renamed already, so the project
   does not check until that one is done, and the edits of every file follow.
+- **A rename writes a formatted file formatted.** A longer name moves a line past the
+  width, so a file that was formatted before the rename, and that the edits alone
+  would leave otherwise, is written as the formatter writes it; `formatted` lists
+  those files and the text names them. A file that was not formatted before keeps
+  the edits alone, and so does a byte-pinned one. Under `dryRun` the same list says
+  which files to format after applying the edits.
 - **`medaka_check` with `fix`** formats each file where it is, and says which changed.
   A byte-pinned file, and formatted text that would not parse, are left as they are
   and make the result an error; the other files are formatted all the same.
