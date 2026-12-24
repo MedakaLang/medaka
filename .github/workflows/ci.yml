@@ -2009,7 +2009,7 @@ jobs:
   # ── The in-language suite: doctests, properties, `test "..."` decls ───────────
   # `make test` runs in five shards (`INLANG_SHARD`, Makefile): shard 1 is the
   # `compiler/types` directory step alone with every core, shards 2 to 5 deal the
-  # other steps round-robin.  As two shards the
+  # other steps by their measured cost (test/inlang_step_costs.txt).  As two shards the
   # suite took ~26 min of the 30 min timeout in each and a slow runner crossed it.
   # The Makefile derives each shard's steps, so a new `inlang-*` step needs no edit
   # here.  The required
