@@ -107,6 +107,7 @@ numericReturnRoute : Route -> List Route -> Route
 occurrenceDispatchMonos : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
 outerRigidIds : Option Int -> List Mono -> Map String Unit -> Map String Unit
 posing : UObligation -> List Mono -> List PosedPredicate -> Option (List PosedPredicate, Bool)
+predicateHeads : IfaceRef -> List Mono -> List String
 prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
 pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit

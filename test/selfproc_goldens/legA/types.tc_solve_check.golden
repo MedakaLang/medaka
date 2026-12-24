@@ -25,7 +25,7 @@ cslotVecKey : (CSlot, List Mono) -> String
 declaredPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot
 dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
-defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Mono -> Unit
+defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> List UObligation -> List Int -> Mono -> Unit
 defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Unit
 defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultGroupNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit

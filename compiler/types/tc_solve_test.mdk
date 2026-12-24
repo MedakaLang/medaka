@@ -643,6 +643,30 @@ test "a goal window holds each open predicate once, in order, and no closed goal
       window.gwGoals
   expectEqual ["Ord a", "Ord a", "Eq a", "Ord List a", "Ord a"] shown
 
+-- Predicates over one variable that differ in a head, or only below it, stay apart, and
+-- one posed again in another scope is no new predicate.
+test "a goal window tells predicates over one variable apart" =
+  let m = fresh ()
+  let a = freshVar m ()
+  let list = t => TApp (tconBuiltin "List") t
+  let option = t => TApp (tconBuiltin "Option") t
+  let eq = ifaceOf "Eq"
+  let goals = [
+    oblOver eq [list a],
+    oblOver eq [option a],
+    oblOver eq [list (list a)],
+    oblOver eq [list (option a)],
+    oblOver (ifaceOf "Ord") [list a],
+    oblOver eq [list a],
+    { oblOver eq [option a] | uoScope = ScopeId 1 },
+  ]
+  let window = goalWindowOf m.mcGraph goals
+  let onVar = table => sort (flatMap (g => g) (IdMap.values table))
+  expectAll [
+    expectEqual [0, 1, 2, 3, 4, 5] (onVar window.gwByVar.value),
+    expectEqual [0, 1, 2, 3, 4] (onVar window.gwPredsByVar.value),
+  ]
+
 -- A literal records a `Num` goal even where no prelude declares the class.  No instance
 -- answers it, and it must not refute the candidates of the goals beside it.
 test "with no `Num` class a literal's goal is no part of the window" =
