@@ -718,6 +718,10 @@ big : Int -> Int
 big n = n + \{sumTerms ()}
 
 export
+plain : Int -> Int
+plain n = if n > 9 then n - 9 else n
+
+export
 unsigned n = n + 1
 
 export
@@ -736,7 +740,7 @@ later n = walk n
 midSrc : String
 midSrc =
   """
-import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, unsigned}
+import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned}
 
 export
 shapeName : Shape -> String
@@ -761,7 +765,7 @@ both n =
     nameOf (Box n),
     tagOf (Box n),
     intToString (scale * 2),
-    intToString (big 0),
+    intToString (big (plain 0)),
     debug (unsigned 1),
   ]
   match parts
@@ -813,12 +817,34 @@ edits = [
     "unsigned n = intToString n"
     "circle square n=2 box-name/box-tag/6/820/\"1\""
     None,
+  -- `shapes` hands on the body of a small function, and a unit is keyed on the
+  -- bodies its lowering asked for: `mid` calls `plain`, and neither `describe`,
+  -- which the entry calls, nor `later`
   Edit
-    "the body of a small signed function"
+    "the body of a small function the importer calls"
+    "then n - 9 else n\n"
+    "then n - 9 else n + 1\n"
+    "circle square n=2 box-name/box-tag/6/821/2"
+    (Some 2),
+  -- `mid` asked for the body of `big` and was told there is none
+  Edit
+    "a body the importer calls becomes small enough to be exposed"
+    "big n = n + \{sumTerms ()}"
+    "big n = n + 820"
+    baseOutput
+    (Some 2),
+  Edit
+    "the body of a small function the entry alone calls"
     "\"n=\""
     "\"m=\""
     "circle square m=2 box-name/box-tag/6/820/2"
-    None,
+    (Some 1),
+  Edit
+    "the body of a small function nothing calls"
+    "then 1 else k + walk (k - 1)"
+    "then 2 else k + walk (k - 1)"
+    baseOutput
+    (Some 1),
   -- from here each edit is one the importer cannot see: only `shapes` itself is
   -- lowered again
   Edit
@@ -1137,8 +1163,29 @@ recordEdits = [
     "export\nbig : Int -> Int\nbig n = n +"
     "spare : Int -> Int\nspare n = n + 2\n\nexport\nbig : Int -> Int\nbig n = spare n +"
     FromPart,
-  -- the importer holds this body, so the part is given up for the whole
-  RecordEdit "the body of a small signed function" "\"n=\"" "\"m=\"" FromWhole,
+  -- no other unit asked for this body, though `shapes` hands it on
+  RecordEdit
+    "the body of a small function nothing calls"
+    "then 1 else k + walk (k - 1)"
+    "then 2 else k + walk (k - 1)"
+    FromPart,
+  -- the entry asked for this body, and `mid` for the next, so the part is
+  -- given up for the whole
+  RecordEdit
+    "the body of a small function the entry calls"
+    "\"n=\""
+    "\"m=\""
+    FromWhole,
+  RecordEdit
+    "a body the importer calls becomes small enough to be exposed"
+    "big n = n + \{sumTerms ()}"
+    "big n = n + 820"
+    FromWhole,
+  RecordEdit
+    "the body of a small function the importer calls"
+    "then n - 9 else n\n"
+    "then n - 9 else n + 1\n"
+    FromWhole,
   RecordEdit
     "a new private function that a small body calls"
     "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
@@ -1176,7 +1223,7 @@ sameUnits a b names =
               (Ok left, Ok right) => expectEqual left right
               _ => fail "a store does not hold \{stem}.\{ext}",
           ))
-          ["ll", "rows", "facts", "iface"])
+          ["ll", "rows", "facts", "iface", "reads"])
       names)
 
 recordRow : String ->

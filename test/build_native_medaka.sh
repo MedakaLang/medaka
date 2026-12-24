@@ -1746,9 +1746,11 @@ unit_link() {
     exit "$_urc"
   ) || return 1
   # What this build used is the store's newest: unit_store_evict goes by access
-  # times, and a unit that was not lowered was not read.
+  # times, and a unit that was not lowered was not read. The list of keys a unit
+  # is found by (<weak key>.keys) is not named by the manifest; one that goes is
+  # written again by the next lowering of its unit.
   if [ -n "$UNIT_STORE" ]; then
-    sed -n 's/\.ll$//p' "$UNIT_DIR/manifest" | awk '{ print $0 ".ll"; print $0 ".rows"; print $0 ".facts"; print $0 ".sum" }' \
+    sed -n 's/\.ll$//p' "$UNIT_DIR/manifest" | awk '{ print $0 ".ll"; print $0 ".rows"; print $0 ".facts"; print $0 ".iface"; print $0 ".reads"; print $0 ".sum" }' \
       | xargs touch -a -c 2>/dev/null || true
   fi
   return 0
