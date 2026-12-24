@@ -182,7 +182,7 @@ exceeds 0.8% — the profile is *flat*, which is what "no algorithmic hot spot l
 **124 → 5** and buys **1.02×**. **So collection is not the cost — ALLOCATION is.** See #124.
 
 ### `medaka build` (and therefore CI) is **CLANG-BOUND**
-CI's critical path is `diff_compiler_engines` = **346 small fixtures × (`medaka build` + clang)**.
+CI's critical path is `diff_compiler_engines_part*` = **346 small fixtures × (`medaka build` + clang)**.
 A **9-line** program used to emit **32,896 lines of IR — 271 of its 272 functions were prelude.**
 
 Native exact boxed tail calls use `tailcc` and `musttail`, including mutual calls

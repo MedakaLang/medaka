@@ -392,3 +392,4 @@ REF	stdlib/byteparser.mdk	cited by dated design records (docs/design/{ATPROTO-PD
 REF	stdlib/nonempty.mdk	cited by docs/stdlib/FP-STDLIB-DESIGN.md and a perf archive listing as the module was named then; it is now stdlib/non_empty.mdk -- legitimate history
 REF	test/check_module_fixtures/attributed_record_no_field_vote/entry.mdk	Renamed: an attributed record votes as a field owner; cited only by a 2026-11-12 perf report's raw file list.
 REF	test/check_module_fixtures/attributed_record_no_field_vote/m.mdk	Renamed: an attributed record votes as a field owner; cited only by a 2026-11-12 perf report's raw file list.
+REF	test/installer.sh	the upstream Bluesky PDS repository's own install script, which docs/ops/PDS-ORACLE.md says the oracle does not use; it was never a file of this tree

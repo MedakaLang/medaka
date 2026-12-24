@@ -1470,7 +1470,7 @@ lessons generalise past this subsystem.
 Twelve issues, three of them S0, from landing three PRs. **Six came out of BUILDING and
 REVIEWING a conformance gate and its specs, not from looking for bugs.** #616's premise —
 a spec with no executing gate accumulates divergence silently — is now measured rather
-than argued: two of the S0s are invisible to `diff_compiler_engines` *by construction*,
+than argued: two of the S0s are invisible to `diff_compiler_engines_part*` *by construction*,
 because both engines agree on the wrong value.
 
 - 🔴 **PROVING A NEGATIVE INSIDE ONE FILE IS NOT PROVING A NEGATIVE. Four wrong verdicts,
@@ -1829,7 +1829,7 @@ budget it as a review step, not an optional extra.
 ## #1319 unit 2, 2026-08-06/07 — SPLIT the adversarial review into two lenses; they catch disjoint sets
 
 Three rounds on one PR (`typecheck.mdk`, +313 lines), run **during a GitHub Actions outage**, so
-CI was not even a floor. The author reported ~50 local gates green, `selfcompile_emit` 40/40
+CI was not even a floor. The author reported ~50 local gates green, the emitter self-compile gate 40/40
 byte-identical, `engines` 562 fixtures 0 regressions. It would have merged on a green rollup.
 
 **Two reviewers, two briefs, and they found disjoint defect sets — neither found the other's:**
