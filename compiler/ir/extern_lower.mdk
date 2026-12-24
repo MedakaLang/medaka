@@ -18,7 +18,10 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omFromNames, omHasKey, omInsert, omLookup,
   omKeys
 }
-import support.util.{listLen, contains, fallthroughName}
+import support.util.{
+  listLen,
+  fallthroughName,
+}
 import list.{range, reverse, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
@@ -320,15 +323,16 @@ expandCellValues pick prog =
   walkExternVars
     (scope supplied name addr => match headFact (pick scope supplied name)
       Some fact if supplied < 0
-        && contains fact.declaredName cellExterns => match fact.callableShape
+        && isCellExtern fact.bindingKind => match fact.callableShape
         Some shape =>
           saturateCall name addr [] shape.loweredCoreArity undecidedCall
         None => CVar name addr
       _ => CVar name addr)
     prog
 
-cellExterns : List String
-cellExterns = ["Ref", "setRef"]
+isCellExtern : ExternBindingKind -> Bool
+isCellExtern (RuntimeBinding key) = key == "Ref" || key == "setRef"
+isCellExtern ForeignBinding = False
 
 -- An extern applied to fewer arguments than its lowered arity becomes a lambda
 -- over the missing ones, each supplied argument that is not plain let-bound first

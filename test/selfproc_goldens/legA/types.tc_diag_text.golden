@@ -95,7 +95,6 @@ exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
 existentialFieldReadMsg : String -> String -> String
 existentialScopeMsg : Option String -> String
-ffiArrowNote : Int -> Int -> String
 fieldBinderMsg : String -> String
 fieldDeclDescr : (String, RecordInfo) -> String
 fieldDeclTypeName : (String, RecordInfo) -> String

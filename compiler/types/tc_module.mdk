@@ -172,9 +172,8 @@ import types.tc_diag_text.{
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
 import types.tc_foreign.{
-  directExternSigs, externDecls, ffiCheckExternsCatalogRow,
-  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
-  ffiStampMode, nonGeneratedExternDecls
+  directExternSigs, externDecls, ffiCheckExternsCrossable,
+  ffiCheckExternsLabelled, ffiStampMode, nonGeneratedExternDecls
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
@@ -886,18 +885,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `rejectCyclicAliases` (`tc_decls`) so `expandAliasHeadTy` cannot recurse forever on a
   -- cyclic alias.  Order between them is not significant: diagnostics
   -- accumulate ([T-ERRORS-ACCUM]) and a signature can honestly fail more than one.
-  --
-  -- Four sibling loops rather than four arms inside one walk: each has its own
-  -- exemption discipline (the crossable rule exempts a catalog-name
-  -- redeclaration, the label and binding rules hold one to its bind clauses
-  -- only, the shadow rule IS that exemption's admission test, and the
-  -- catalog-row rule fires ONLY on a catalog name), and folding them together
-  -- would force one `if` to speak for four notions of "this declaration is not
-  -- mine".
   ffiCheckExternsCrossable mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsLabelled mctx (ffiStampMode gctx mid) prog
-  ffiCheckExternsShadow mctx (ffiStampMode gctx mid) prog
-  ffiCheckExternsCatalogRow mctx (ffiStampMode gctx mid) prog
   -- (#4 cont) post-globalS mode setup: the method-constraint cross seed (AFTER
   -- globalS's row registration, per installMethodPredicateSlots).
   let envSeed = extendVars dataEnv seed

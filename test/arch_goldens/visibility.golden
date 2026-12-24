@@ -2,7 +2,7 @@ visibility.driver.main_autoprint	2
 visibility.frontend.ast	6
 visibility.frontend.ast_codec	10
 visibility.frontend.parser	3
-visibility.frontend.visibility	26
+visibility.frontend.visibility	25
 visibility.ir.sexp	5
 visibility.tools.doc	13
 visibility.tools.fmt	2

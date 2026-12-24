@@ -38,7 +38,6 @@ import support.ordmap.{
   omEmpty,
   omHasKey,
   omInsert,
-  omKeys,
   omLookup,
   omFromNames,
   omFromPairs,
@@ -317,10 +316,6 @@ public export data ModuleExports = ModuleExports {
   -- refuse a bare `import m.{Ctor}` with a diagnostic that says the ctor is
   -- withheld; it crosses no `export import` hop.
   expAbstractCtors : List (String, String),
-  -- The externs among the module's own values.  An extern binds the runtime's
-  -- primitive of its spelling, so a declaration listed here is not the module's
-  -- own definition.  Read by declaring module; it crosses no `export import` hop.
-  expExterns : OrdMap Unit,
   -- The top-level names the module declares and does not export, in the value,
   -- type, constructor, interface and effect-label namespaces.  Read only to tell an import
   -- that names one of them that the name exists (`UnexportedName`), so it is
@@ -828,7 +823,6 @@ coreImports = indexExports ModuleExports {
   expEffects = [],
   expEffectOrigins = [],
   expAbstractCtors = [],
-  expExterns = omEmpty,
   unexportedNames = _ => [],
   expNewtypeCtors = [],
   nameSet = omEmpty,
@@ -1245,22 +1239,6 @@ nsNewtypeCtors = ExpNs {
   nsCarry = noCarry,
 }
 
--- The extern names of `nsValues`; see `expExterns`.  No carriage: a hop's reader
--- asks the declaring module.
-nsExterns : ExpNs String
-nsExterns = ExpNs {
-  nsGet = exp => omKeys exp.expExterns,
-  nsDirectOf =
-    d => match d
-      DExtern (ExternDecl { edPub = True, edName = n, ... }) => exportedExtern n
-      _ => [],
-  nsFullOf =
-    d => match d
-      DExtern (ExternDecl { edName = n, ... }) => exportedExtern n
-      _ => [],
-  nsCarry = noCarry,
-}
-
 -- (ctorName, typeName) of every `export data` (no `public`) constructor; see
 -- `expAbstractCtors`.  No carriage, as for `nsNewtypeCtors`.
 nsAbstractCtors : ExpNs (String, String)
@@ -1477,7 +1455,6 @@ buildSurface view coreExp known modId prog ifaceVals =
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,
     expAbstractCtors = directUnder view nsAbstractCtors prog,
-    expExterns = omFromNames (directUnder view nsExterns prog) omEmpty,
     unexportedNames = _ => unexportedUnder view prog,
     nameSet = omEmpty,
     ctorTypes = omEmpty,

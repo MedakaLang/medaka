@@ -18,7 +18,7 @@ import types.invocation_basis.{publishInvocationView}
 -- compiler generation, each valid for the IO joins it lists.  A key
 -- (`InterfaceKey`) names what an on-disk copy was built from; the caller
 -- hashes the source texts and supplies the compiler identity.
-import frontend.ast.{Ty, TabKey, DataVis, Variant}
+import frontend.ast.{TabKey, DataVis, Variant}
 import list.{mapAccum, zip}
 import map as M
 import map.{Map, entries}
@@ -53,7 +53,7 @@ public export data PreludeInterface = PreludeInterface {
   piMethodPredicateSlotsQual : List ((String, String), List MethodPredicateSlot),
   piCtorExistentials : Map Int Unit,
   piAnyExistentials : Bool,
-  piExternNames : OrdMap (Ty, List (String, Int)),
+  piExternNames : OrdMap Unit,
   piTyvarNext : Int,
   piEffvarNext : Int,
   piCore : List (String, PubScheme),
@@ -118,7 +118,7 @@ mapSlots f = map (row => (fst row, map f (snd row)))
 export
 freezeInterface : CrossRun ->
   GraphRun ->
-  OrdMap (Ty, List (String, Int)) ->
+  OrdMap Unit ->
   List (String, PubScheme) ->
   OrdMap Unit ->
   InvocationView ->

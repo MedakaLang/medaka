@@ -31,7 +31,7 @@ import types.interface_sexp.{
   bindingSExp, bindingOfSExp, pubSchemeSExp, pubSchemeOfSExp, ifaceRefSExp,
   ifaceRefOfSExp, nested, listSExp, listOfSExp, pairSExp, pairOfSExp,
   tripleSExp, tripleOfSExp, optionSExp, optionOfSExp, unitSExp, unitOfSExp,
-  ordMapSExp, ordMapOfSExp, intMapSExp, intMapOfSExp, surfaceTySExp,
+  ordMapSExp, ordMapOfSExp, intMapSExp, intMapOfSExp, surfaceNode,
   surfaceTyOfSExp, variantSExp, variantOfSExp, tabKeySExp, tabKeyOfSExp,
   dataVisSExp, dataVisOfSExp, recordInfoSExp, recordInfoOfSExp,
   predicateSlotSExp, predicateSlotOfSExp, methodPredicateSlotSExp,
@@ -43,8 +43,8 @@ import types.interface_sexp.{
   rooted, decMono, decScheme, decRow, decParam, decOrigin, decClasses, Reader,
   atomOfSExp, atomUnder, effLabelOfSExp, effLabelUnder, monoUnder, effRowUnder,
   authorityOfSExp, authorityUnder, vecOblOfSExp, vecOblUnder, pubSchemeUnder,
-  ifaceRefUnder, bindingUnder, surfaceTyUnder, variantUnder, tabKeyUnder,
-  dataVisUnder, recordInfoUnder, predicateSlotUnder, methodPredicateSlotUnder,
+  ifaceRefUnder, bindingUnder, variantUnder, tabKeyUnder, dataVisUnder,
+  recordInfoUnder, predicateSlotUnder, methodPredicateSlotUnder,
   cDeclaredPrefixUnder
 }
 import types.interface_frame.{sha256Hex, InterfaceFault}
@@ -985,15 +985,9 @@ fieldLaws pi = [
     pi.piAnyExistentials,
   field
     "piExternNames"
-    (ordMapSExp (pairSExp surfaceTySExp (listSExp (pairSExp SAtom intAtom))))
-    (ordMapOfSExp
-      (pairOfSExp
-        (nested surfaceTyOfSExp)
-        (listOfSExp (pairOfSExp expectAtom atomInt))))
-    (m =>
-      map
-        (row => "\{fst row} : \{tyView (fst (snd row))} \{snd (snd row)}")
-        (M.entries m))
+    (ordMapSExp unitSExp)
+    (ordMapOfSExp unitOfSExp)
+    omKeys
     pi.piExternNames,
   field "piTyvarNext" intAtom atomInt (n => [intToString n]) pi.piTyvarNext,
   field "piEffvarNext" intAtom atomInt (n => [intToString n]) pi.piEffvarNext,
@@ -1197,7 +1191,7 @@ fixtureLaws : List FieldLaw
 fixtureLaws = [
   field
     "rich type"
-    surfaceTySExp
+    surfaceNode
     (nested surfaceTyOfSExp)
     (t => [tyView t])
     (richTyAt someLoc),
@@ -1278,8 +1272,8 @@ test "the shapes the prelude's value lacks round-trip" =
 
 test "a location never reaches the text" =
   expectEqual
-    (renderSExp (surfaceTySExp (richTyAt None)))
-    (renderSExp (surfaceTySExp (richTyAt someLoc)))
+    (renderSExp (surfaceNode (richTyAt None)))
+    (renderSExp (surfaceNode (richTyAt someLoc)))
 
 -- Every node kind of a surface type, data declaration, record and predicate
 -- slot that the check requires in a prelude interface.  `unresolved` and an
@@ -1950,7 +1944,6 @@ test "a fixed-root reader under a tracked path refuses as its whole-value reader
     ("pub", pinsRoot "pub" pubSchemeOfSExp pubSchemeUnder),
     ("iface", pinsRoot "iface" ifaceRefOfSExp ifaceRefUnder),
     ("binding", pinsRoot "binding" bindingOfSExp bindingUnder),
-    ("ty", pinsRoot "ty" surfaceTyOfSExp surfaceTyUnder),
     ("variant", pinsRoot "variant" variantOfSExp variantUnder),
     ("tabkey", pinsRoot "tabkey" tabKeyOfSExp tabKeyUnder),
     ("vis", pinsRoot "vis" dataVisOfSExp dataVisUnder),

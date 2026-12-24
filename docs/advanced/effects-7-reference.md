@@ -68,7 +68,6 @@ The first words of each message, and where the rule behind it is explained.
 | `` unknown effect `…` `` | a label nobody declared | [III](effects-3-labels.md) |
 | `` ambiguous effect label: `…` is declared by both … `` | two modules' labels with one spelling in scope | [III](effects-3-labels.md) |
 | `` foreign declaration `…` does not name the `FFI` effect `` | an `extern` without `FFI` | [III](effects-3-labels.md) |
-| `` foreign declaration `…` redeclares a built-in with a narrower effect row `` | a catalog name redeclared too narrowly | [III](effects-3-labels.md) |
 | `invalid effect parameter on <…>` | a written element the domain refuses: an empty element, or more than 16 members | [IV](effects-4-authority.md) |
 | `` `…` reaches "…" where only … is admitted `` | a body under a named authority reaches a value it did not derive from it | [IV](effects-4-authority.md) |
 | `` `…` reaches … where its declared bound admits only … `` | a returned value, constructor or existential exceeds a written bound | [IV](effects-4-authority.md), [V](effects-5-data.md) |

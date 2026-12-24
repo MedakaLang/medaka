@@ -106,6 +106,17 @@ recordLocalBind : ModuleCtx ->
   Unit
 recordLocalBind mctx name loc bid v context =
   recordBinderType mctx.mcGraph bid name v None False
+  recordHoverBinder mctx name loc v context
+
+-- The binder's row alone, for one whose runtime type is queued apart.
+export
+recordHoverBinder : ModuleCtx ->
+  String ->
+  Option Loc ->
+  Mono ->
+  List VecObl ->
+  Unit
+recordHoverBinder mctx name loc v context =
   mctx.mcCells.localBindRefs :=
     LocalBinder {
         lbName = localSourceName name,

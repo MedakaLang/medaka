@@ -596,10 +596,9 @@ What landed, in the order the decision record prescribed:
    (`authWidenValue`, called only from `joinBranches`), whose longest common
    prefix is spelled `lcp*` (#3391). An element without a trailing `*` is
    exact and admits only itself.
-9. **Catalog redeclaration.** A user `extern` redeclaring a catalog name is
-   checked against the catalog's row with one authority variable per argument
-   position, so a binder covers the catalog's only when it names the same
-   argument (`ffiCheckCatalogRowOne`).
+9. **Externs spelled like a catalog name.** A user `extern` is a foreign
+   declaration whatever its name, so the catalog's row is never restated by a
+   program and needs no comparison (`types/extern_source.mdk`).
 
 Delivered after this checkpoint: the data-half checkpoint below. A
 destructured qualified value (`Some x` from `Option (String @κ)`) loses its
@@ -810,11 +809,9 @@ range now covers the misspelled field).
 
 ### Item 7 checkpoint: authority-indexed sockets
 
-A redeclared catalog extern types its callers while the built-in runs, so it
-is admitted only as an instance of the catalog's signature (`ffiSigInstance`,
-`compiler/types/typecheck.mdk`), and its row is compared with the catalog row
-instantiated by the same match. This is what keeps the catalog the only proof
-source for an `extern data` head.
+Only the catalog may return a value of an `extern data` head: a user `extern` is a
+foreign declaration whatever its name, and such a type does not cross the C
+boundary. This is what keeps the catalog the only proof source for the head.
 
 1. **`extern data`** (a head with kinded parameters and no constructors,
    `DData.dataExtern`): its values come only from externs, so extern

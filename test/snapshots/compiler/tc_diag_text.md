@@ -1,5 +1,5 @@
 # META
-source_lines=2079
+source_lines=2069
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1649,16 +1649,6 @@ effVarLaunderMsg : String -> String -> List Atom -> String
 effVarLaunderMsg subject evar escaping =
   "\{subject} launders an effect: the body performs <\{renderAtoms escaping}> inside the effect variable <\{evar}> at a position whose declared row does not include it; declare <\{renderAtoms escaping}> at that position, or perform it through an argument"
 
--- Which arrow a spine row belongs to, for a signature with more than one: a
--- row written on another arrow of the declaration does not cover it.
-export
-ffiArrowNote : Int -> Int -> String
-ffiArrowNote i arrows =
-  if arrows > 1 then
-    " on the result of argument \{display i} of \{display arrows}"
-  else
-    ""
-
 -- #797: [tail] renders alongside the atoms so an argument-carried open row —
 -- the one shape that still reaches this message with a tail — reports the row
 -- that was actually written (`<e>`, `<Stdout | e>`) instead of the false `<>`.
@@ -2565,8 +2555,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "collapsesEffvarsMsg" ((PVar "subject") (PVar "mty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " identifies effect variables that the declared type `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "mty")))) (ELit (LString "` keeps distinct; keep the body's effects on the variable the signature declares at each position"))))
 (DTypeSig true "effVarLaunderMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "effVarLaunderMsg" ((PVar "subject") (PVar "evar") (PVar "escaping")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " launders an effect: the body performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> inside the effect variable <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> at a position whose declared row does not include it; declare <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> at that position, or perform it through an argument"))))
-(DTypeSig true "ffiArrowNote" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "ffiArrowNote" ((PVar "i") (PVar "arrows")) (EIf (EBinOp ">" (EVar "arrows") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " on the result of argument ")) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "i")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "display") (EVar "arrows")))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "effectEscapeMsg" ((PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (ELit (LString "performed one"))) (EVar "extras")) (ELit (LString "allowed one"))) (EVar "declared")))) (ELit (LString ""))))
 (DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))))
@@ -3198,8 +3186,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "collapsesEffvarsMsg" ((PVar "subject") (PVar "mty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " identifies effect variables that the declared type `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "mty")))) (ELit (LString "` keeps distinct; keep the body's effects on the variable the signature declares at each position"))))
 (DTypeSig true "effVarLaunderMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "effVarLaunderMsg" ((PVar "subject") (PVar "evar") (PVar "escaping")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " launders an effect: the body performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> inside the effect variable <"))) (EApp (EVar "$core.display") (EVar "evar"))) (ELit (LString "> at a position whose declared row does not include it; declare <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "escaping")))) (ELit (LString "> at that position, or perform it through an argument"))))
-(DTypeSig true "ffiArrowNote" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "ffiArrowNote" ((PVar "i") (PVar "arrows")) (EIf (EBinOp ">" (EVar "arrows") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " on the result of argument ")) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "i")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EMethodRef "display") (EVar "arrows")))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig true "effectEscapeMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "effectEscapeMsg" ((PVar "name") (PVar "declared") (PVar "tail") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` performs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> but its signature allows only "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "renderDeclaredRow") (EVar "declared")) (EVar "tail")))) (ELit (LString "; add <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> to the declared row"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "sharedLabelClause") (ELit (LString "performed one"))) (EVar "extras")) (ELit (LString "allowed one"))) (EVar "declared")))) (ELit (LString ""))))
 (DTypeSig true "signatureRowHelp" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))))

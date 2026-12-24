@@ -1,6 +1,6 @@
--- A catalog extern redeclared through an alias of its own signature is the
--- catalog's declaration: it checks, and every engine passes the grant.
--- Expected value from the source: the file does not exist, so `missing`.
+-- A declaration spelled like the prelude's `readFile`, through an alias of its
+-- signature, is a foreign declaration: it names no `FFI` and `Result` cannot
+-- cross.
 type Reader = (path : String) -> <FileRead path> Result String String
 
 extern readFile : Reader

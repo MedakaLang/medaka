@@ -1673,20 +1673,6 @@ test "`check --types` prints a type the module shadows with its module" = withSc
               |> sort,
           ))
 
-test "a redeclared built-in names each alias of one spelling by its module" =
-  checks
-    [
-      ("a.mdk", "export type Id = Int\n"),
-      ("b.mdk", "export type Id = String\n"),
-      (
-        "main.mdk",
-        "import a as A\nimport b as B\n\nextern intToString : B.Id -> A.Id\n\nmain = println 1\n",
-      ),
-    ]
-    [
-      "error: main.mdk:4:21: foreign declaration `intToString` redeclares a built-in at a type it does not have: the built-in is `Int -> String`, this declaration claims `b.Id -> a.Id`; rename the extern, or declare it at the built-in's signature",
-    ]
-
 test "a second interface of one name is one error, whichever of the two an impl fits" =
   let twice first second =
     only

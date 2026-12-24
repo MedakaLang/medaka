@@ -28,10 +28,10 @@
 # synthetic root importing the CLI and every entry (see "Passes 1+2" below): the
 # per-entry fan-out it replaced re-checked the shared closure 73 times.
 #
-# WARNING-severity diagnostics (e.g. the internal-only `arrayGetUnsafe` notes,
-# non-exhaustive-match warnings) do NOT fail this gate — only `error`/`error@` is
-# treated as failing, mirroring the `<severity>:` convention documented in
-# compiler/entries/diagnostics_project_main.mdk's own output format.
+# WARNING-severity diagnostics (e.g. the internal-only `arrayGetUnsafe` notes) do
+# NOT fail this gate, except a non-exhaustive match or function, which is a missing
+# arm in the compiler (#1239). The severities are the `<severity>:` convention
+# documented in compiler/entries/diagnostics_project_main.mdk's own output format.
 #
 # ⚠️ SLOW ORACLE, NOT SLOW GATE: the compiled oracle runs in ~75s over the
 # aggregate closure (~400 modules, no incremental caching) — seconds-fast relative to
@@ -138,14 +138,14 @@ if [ "$status" -ne 0 ]; then
 fi
 
 # Bucket the flat "## FILE <path>" / "<severity>[@line:col]: <message>" stream
-# by file, then report only files carrying at least one error-severity line.
+# by file, then report only files carrying at least one failing line.
 errors="$(printf '%s\n' "$out" | awk '
   /^## FILE / { file = $0; next }
-  /^error(@|:)/ { print file; print; next }
+  /^error(@|:)/ || /^warning[^ ]*: non-exhaustive / { print file; print; next }
 ')"
 
 if [ -n "$errors" ]; then
-  echo "FAIL: compiler source has type errors (medaka_cli.mdk + entries closure):"
+  echo "FAIL: compiler source has type errors or non-exhaustive matches (medaka_cli.mdk + entries closure):"
   echo "$errors"
   exit 1
 fi
@@ -812,7 +812,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 # it. That is exactly the false positive the remedy predicts — "a pattern that
 # legitimately BINDS the origin is the expected first false positive; list it, and
 # the list stays the audit" — so they are listed rather than the filter widened.
-# NONE OF THEM CONSTRUCTS A `TCon` — that is the property, and it is checked by the
+# BUT FOR THE DECODER'S, NONE OF THEM CONSTRUCTS A `TCon` — that is the property, and it is checked by the
 # exact-set comparison, not by counting.
 #
 # ⚠️ THIS LINE SAID "NONE of the seven" AND THEN ENUMERATED EIGHT FUNCTIONS, two
@@ -856,6 +856,15 @@ echo "checking #1110 Mono.TCon mint set ..."
 #   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
 #     origin to look up how many arguments the type takes, for the words of a
 #     T-IMPL-TOO-SPECIFIC already raised.
+#   `noteOrigin` and `qualifiedLabel` (`compiler/types/type_spelling.mdk`): which
+#     type names a message must qualify, and the qualified spelling.
+#   `sameTyConHead n o "String" OriginBuiltin` (`compiler/types/effect_infer.mdk`):
+#     whether a type is the builtin `String`.
+#   `runtimeTypeOf`, `appliedRuntimeType` (`compiler/types/runtime_types.mdk`): the
+#     run-time representation of a head, by its identity.
+#   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The
+#     decoder's `Ok (z, TCon name origin)` does construct: it carries the origin the
+#     file holds, and the module sits below `tc_mono`, so it cannot call `tconFrom`.
 #   `TCon name (OriginModule m) => [(name, m)]`  — `declaredTypes`
 #     (`compiler/types/tc_dispatch_evidence.mdk`): which module declares each type a
 #     recorded goal names, for the words of `medaka_explain`. It READS the origin of
@@ -868,6 +877,13 @@ echo "checking #1110 Mono.TCon mint set ..."
 # seventh" while the list already held more than that — an ordinal is a count.)
 mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
+TCon n o => noteOrigin n o acc
+TCon n o => if omHasKey n names then TRigid (qualifiedLabel o n) else t
+TCon n o => sameTyConHead n o \"String\" OriginBuiltin
+Ok (z, TCon name origin)
+runtimeTypeOf isCell (TCon n o) = headRuntimeType isCell n o
+appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
+monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
 TCon n o =>
 TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
@@ -889,10 +905,11 @@ tconFrom o n = TCon n o
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin
 tconUnresolved n = TCon n OriginUnresolved"
 # #2586: `Mono` and its renderers live in compiler/types/repr.mdk since the first
-# extraction; the declaration line is there, the mints stay in typecheck, and
-# `mainIsAsyncNow` reads its origin in entry_outcome.mdk. One set over all three
-# files, so every `TCon` mint or origin-binding pattern is graded.
-mono_tcon_actual=$(cat "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk "$ROOT/compiler/types/repr.mdk" "$ROOT/compiler/types/entry_outcome.mdk" \
+# extraction; the declaration line is there, the mints are in tc_mono, and the
+# readers are spread over the layer. One set over every module of compiler/types
+# but the tests, so every `TCon` mint or origin-binding pattern is graded, an
+# interface decoder's included (#4390).
+mono_tcon_actual=$(find "$ROOT/compiler/types" -name '*.mdk' ! -name '*_test.mdk' -exec cat {} + \
   | grep -wE 'TCon' \
   | sed 's/^[[:space:]]*//' \
   | grep -vE '^--' \

@@ -1,0 +1,12 @@
+-- NS3: an ambiguous name is an error at its use, so a module that names neither
+-- constructor is accepted
+import a.{MethodRow(..)}
+import b.{EvidenceRow(..)}
+
+slotOf : MethodRow -> Int
+slotOf r = r.slot
+
+goalOf : EvidenceRow -> Int
+goalOf r = r.goal
+
+main = println 1

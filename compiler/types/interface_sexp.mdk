@@ -487,9 +487,6 @@ zonkSlotArgs s = match s.psArgs
   PSArgsKnown args =>
     { s | psArgs = PSArgsKnown (snd (mapAccum zonkMono emptyZonk args)) }
 
-surfaceTySExp : Ty -> SExp
-surfaceTySExp = surfaceNode
-
 export
 variantSExp : Variant -> SExp
 variantSExp = variantNode
@@ -1378,10 +1375,6 @@ export
 surfaceTyOfSExp : SExp -> Result SexpError Ty
 surfaceTyOfSExp = readFixed surfaceTyRoot
 
--- [surfaceTyOfSExp] read as a child of the path given.
-surfaceTyUnder : Reader Ty
-surfaceTyUnder path node = readFixedUnder surfaceTyRoot path node
-
 variantRoot : FixedRoot Variant
 variantRoot = FixedRoot "variant" decVariant
 
@@ -1482,7 +1475,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 9
+interfaceFormatVersion = 10
 
 export
 cacheOfSections : List InterfaceSection ->
@@ -1636,9 +1629,7 @@ interfaceNode (PreludeInterface dispatch ctors ctorPop recordPop classes funSlot
       methodSlotsQual,
     intMapSExp unitSExp ctorEx,
     boolNode anyEx,
-    ordMapSExp
-      (pairSExp surfaceTySExp (listSExp (pairSExp SAtom intNode)))
-      externs,
+    ordMapSExp unitSExp externs,
     intNode tyvarNext,
     intNode effvarNext,
     listSExp (pairSExp SAtom pubSchemeSExp) core,
@@ -1766,10 +1757,7 @@ decInterface path (SList [SAtom "interface", n1, n2, n3, n4, n5, n6, n7, n8, n9,
     methodSlotsQual <- decMethodSlotsQual (p 11) n11
     ctorEx <- intMapOfSExp unitOfSExp (p 12) n12
     anyEx <- atomBool (p 13) n13
-    externs <- ordMapOfSExp
-      (pairOfSExp surfaceTyUnder (listOfSExp (pairOfSExp expectAtom atomInt)))
-      (p 14)
-      n14
+    externs <- ordMapOfSExp unitOfSExp (p 14) n14
     tyvarNext <- atomInt (p 15) n15
     effvarNext <- atomInt (p 16) n16
     core <- listOfSExp (pairOfSExp expectAtom pubSchemeUnder) (p 17) n17

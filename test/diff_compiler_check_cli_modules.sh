@@ -3173,7 +3173,7 @@ case "$no1597_out" in
 esac
 
 # 18. #2137: the FFI declaration-honesty checks (T-FFI-UNLABELLED / NONCROSSABLE /
-#     BUILTIN-SHADOW / RESERVED-NAME / NULLARY / CATALOG-NARROW, epic #2070) were
+#     RESERVED-NAME / NULLARY, epic #2070) were
 #     pinned only on the FLAT single-file path (test/effect_builtin_param_fixtures/)
 #     — never through `check`/`build`'s multi-module loader.  This leg proves the
 #     rule fires identically cross-module: an IMPORTED module declares an extern

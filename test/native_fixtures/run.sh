@@ -936,8 +936,6 @@ load out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 copy in: Ok
 copy src out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 copy dst out: Err ENOTCAPABLE: outdir/../pwned.txt $outside [\"outdir/*\"]"
-confine_case redeclared_extern/main . "Ok granted
-Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 confine_case method_named_readfile/main . "2
 Ok [\"granted\"]
 Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"

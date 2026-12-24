@@ -118,7 +118,7 @@ manifestLintInternal : String -> <IO> Bool
 manifestSiteRoot : String -> <IO> Result String (Option String)
 mdkBaseName : List String -> String -> Option String
 mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
-mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
+mintEntry : MintScope -> List String -> String -> String -> String -> <IO> ModuleId
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
 mintSpelled : MintScope -> String -> String -> String -> <IO> Option (ModuleId, String)

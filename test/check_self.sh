@@ -13,8 +13,14 @@
 # This script answers ONLY "is the compiler source type-clean" by reusing the
 # `./medaka check` CLI's OWN exit-code contract (it already exits 1 on any
 # ERROR-severity diagnostic anywhere in the loaded project — see
-# `checkRoute`/`locatedProjectDiags` in compiler/driver/medaka_cli.mdk) — no
-# awk/parsing needed, and nothing to build beyond `./medaka` itself.
+# `checkRoute`/`locatedProjectDiags` in compiler/driver/medaka_cli.mdk), with
+# nothing to build beyond `./medaka` itself.
+#
+# A non-exhaustive match or function in the closure also fails, though `check` only
+# warns of one: a constructor added to a compiler ADT without an arm somewhere
+# is a panic waiting in the compiler (#1239). The closure has none, so there is no
+# allow-list; an arm that cannot be reached says so with a `panic`. An `_ =>` arm
+# is exhaustive and is `test/catch_all_census.py`'s business.
 #
 # Scope (DERIVED from typecheck_compiler_source.sh, not invented): this is the
 # first PASS line of that script only — "medaka_cli.mdk closure is
@@ -37,8 +43,8 @@
 # for the medaka_cli.mdk closure alone.
 #
 # Usage: sh test/check_self.sh
-# Exit:  0 clean (0 error-severity diagnostics in the medaka_cli.mdk closure);
-#        1 a type/resolve error was found (the located diagnostic is printed);
+# Exit:  0 clean (no error and no non-exhaustive match in the medaka_cli.mdk closure);
+#        1 one was found (the located diagnostic is printed);
 #        2 ./medaka is missing/not executable — build it first: make medaka.
 set -u
 
@@ -64,5 +70,40 @@ if [ "$status" -ne 0 ]; then
   exit 1
 fi
 
-echo "PASS: medaka_cli.mdk closure is type-clean (./medaka check, no oracle)."
+# The located non-exhaustive warnings of a `check` output on stdin.
+nonexhaustive_of() {
+  grep -E '^warning: [^ ]+: non-exhaustive ' || true
+}
+
+# The control keeps the pattern in step with the wording of the two warnings.
+control="$(mktemp -d)"
+trap 'rm -rf "$control"' EXIT
+cat > "$control/probe.mdk" <<'EOF'
+data C = A | B | Z
+
+f : C -> Int
+f A = 1
+f B = 2
+
+g : C -> Int
+g c = match c
+  A => 1
+  B => 2
+
+main = println (f A + g B)
+EOF
+found="$("$MEDAKA" check "$control/probe.mdk" 2>&1 | nonexhaustive_of | wc -l | tr -d ' ')"
+if [ "$found" != 2 ]; then
+  echo "FAIL: the control program's two non-exhaustive warnings were read as $found; fix nonexhaustive_of in $0"
+  exit 1
+fi
+
+partial="$(printf '%s\n' "$out" | nonexhaustive_of)"
+if [ -n "$partial" ]; then
+  echo "FAIL: compiler source has a non-exhaustive match (medaka_cli.mdk closure); add the missing arm:"
+  printf '%s\n' "$partial"
+  exit 1
+fi
+
+echo "PASS: medaka_cli.mdk closure is type-clean and exhaustive (./medaka check, no oracle)."
 exit 0

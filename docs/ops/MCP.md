@@ -622,9 +622,6 @@ A job keeps its first 50 failures, 2000 characters of any text, and reads at mos
 of report per file. A finished job is kept for an hour, the last 20 of them. No job
 outlives its connection.
 
-A job is no truer than `medaka test`: doctests that need a module's own identity through
-an import can be wrong (#1223).
-
 #### Which compiler it was
 
 A subagent in its own worktree inherits the parent's connection, and that is enough:

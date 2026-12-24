@@ -1,5 +1,5 @@
 # META
-source_lines=517
+source_lines=511
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -60,12 +60,6 @@ atomKey (Atom l _) = labelKey l
 export
 atomAuth : Atom -> Authority
 atomAuth (Atom _ a) = a
-
--- An atom as one atom per term of its authority.
-export
-atomTerms : Atom -> List Atom
-atomTerms (Atom l (AJoin (ms@(_ :: _)))) = map (Atom l) ms
-atomTerms a = [a]
 
 -- The labels whose calls the runtime holds to the bounds in force. A comment or
 -- name that says "file bound" means a bound on any of them.
@@ -547,9 +541,6 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomKey" ((PCon "Atom" (PVar "l") PWild)) (EApp (EVar "labelKey") (EVar "l")))
 (DTypeSig true "atomAuth" (TyFun (TyCon "Atom") (TyCon "Authority")))
 (DFunDef false "atomAuth" ((PCon "Atom" PWild (PVar "a"))) (EVar "a"))
-(DTypeSig true "atomTerms" (TyFun (TyCon "Atom") (TyApp (TyCon "List") (TyCon "Atom"))))
-(DFunDef false "atomTerms" ((PCon "Atom" (PVar "l") (PCon "AJoin" (PAs "ms" (PCons PWild PWild))))) (EApp (EApp (EVar "map") (EApp (EVar "Atom") (EVar "l"))) (EVar "ms")))
-(DFunDef false "atomTerms" ((PVar "a")) (EListLit (EVar "a")))
 (DTypeSig true "runtimeBoundLabels" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec")) (ELit (LString "Net"))))
 (DTypeSig true "rowFileBounds" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -718,9 +709,6 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomKey" ((PCon "Atom" (PVar "l") PWild)) (EApp (EVar "labelKey") (EVar "l")))
 (DTypeSig true "atomAuth" (TyFun (TyCon "Atom") (TyCon "Authority")))
 (DFunDef false "atomAuth" ((PCon "Atom" PWild (PVar "a"))) (EVar "a"))
-(DTypeSig true "atomTerms" (TyFun (TyCon "Atom") (TyApp (TyCon "List") (TyCon "Atom"))))
-(DFunDef false "atomTerms" ((PCon "Atom" (PVar "l") (PCon "AJoin" (PAs "ms" (PCons PWild PWild))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "Atom") (EVar "l"))) (EVar "ms")))
-(DFunDef false "atomTerms" ((PVar "a")) (EListLit (EVar "a")))
 (DTypeSig true "runtimeBoundLabels" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec")) (ELit (LString "Net"))))
 (DTypeSig true "rowFileBounds" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
