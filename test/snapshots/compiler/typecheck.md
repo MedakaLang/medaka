@@ -1,5 +1,5 @@
 # META
-source_lines=3182
+source_lines=3180
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -400,11 +400,7 @@ import types.tc_decls.{
   tagModuleExports,
   withDeclParamKinds,
 }
-import types.tc_foreign.{
-  externDecls,
-  addExternNames,
-  ffiExternTypeRowsWith,
-}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_entail.{
   directSuperGoals,
 }
@@ -437,6 +433,7 @@ import types.tc_global.{
   graphCoherenceConflict,
 }
 import types.tc_module.{
+  claimModuleSymbols,
   checkBodyImpl,
   checkGraphFinish,
   checkModuleFull,
@@ -2145,7 +2142,7 @@ checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
 
 -- ── serving modules from their interfaces ───────────────────────────────────
 
--- The drain and open-variable test the serve policy (`types/serve_policy.mdk`) calls.
+-- What the serve policy (`types/serve_policy.mdk`) calls.
 serveOps : ServeOps
 serveOps = ServeOps {
   soDrain =
@@ -2153,6 +2150,7 @@ serveOps = ServeOps {
       [] => rows
       findings => attachDrainFindings findings rows,
   soUnboundIds = monoUnboundIds,
+  soClaimSymbols = claimModuleSymbols,
 }
 
 -- [rows] with every row past the oldest [n] frozen: the oldest [n] were frozen when
@@ -3240,7 +3238,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
 (DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
-(DUse false (UseGroup ("types" "tc_module") ((mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "elabModuleStamp" false) (mem "externSchemesGo" false) (mem "seedRows" false) (mem "settleClosedBody" false))))
+(DUse false (UseGroup ("types" "tc_module") ((mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "elabModuleStamp" false) (mem "externSchemesGo" false) (mem "seedRows" false) (mem "settleClosedBody" false))))
 (DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "l")) (EApp (EApp (EVar "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
@@ -3446,7 +3444,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig true "checkModulesChainReportForGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
 (DFunDef false "checkModulesChainReportForGraph" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "serveOps" (TyCon "ServeOps"))
-(DFunDef false "serveOps" () (ERecordCreate "ServeOps" ((fa "soDrain" (ELam ((PVar "mctx") (PVar "rows")) (EMatch (EApp (EVar "checkGraphFinish") (EVar "mctx")) (arm (PList) () (EVar "rows")) (arm (PVar "findings") () (EApp (EApp (EVar "attachDrainFindings") (EVar "findings")) (EVar "rows")))))) (fa "soUnboundIds" (EVar "monoUnboundIds")))))
+(DFunDef false "serveOps" () (ERecordCreate "ServeOps" ((fa "soDrain" (ELam ((PVar "mctx") (PVar "rows")) (EMatch (EApp (EVar "checkGraphFinish") (EVar "mctx")) (arm (PList) () (EVar "rows")) (arm (PVar "findings") () (EApp (EApp (EVar "attachDrainFindings") (EVar "findings")) (EVar "rows")))))) (fa "soUnboundIds" (EVar "monoUnboundIds")) (fa "soClaimSymbols" (EVar "claimModuleSymbols")))))
 (DTypeSig false "freezeFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "freezeFrom" ((PVar "n") (PVar "rows")) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "n")) (EVar "rows")) (EApp (EApp (EVar "map") (EVar "freezeModDiags")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "rows")))))
 (DTypeSig false "buildDispositions" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "DeclEnvs") (TyCon "DispositionTable"))))
@@ -3618,7 +3616,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
 (DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
-(DUse false (UseGroup ("types" "tc_module") ((mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "elabModuleStamp" false) (mem "externSchemesGo" false) (mem "seedRows" false) (mem "settleClosedBody" false))))
+(DUse false (UseGroup ("types" "tc_module") ((mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "elabModuleStamp" false) (mem "externSchemesGo" false) (mem "seedRows" false) (mem "settleClosedBody" false))))
 (DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "l")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
@@ -3824,7 +3822,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig true "checkModulesChainReportForGraph" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "StepKeys") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))))))
 (DFunDef false "checkModulesChainReportForGraph" ((PVar "inputs") (PVar "valueMain") (PVar "chainKey") (PVar "stepKeys") (PVar "resolved")) (EBlock (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EVar "chainArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "chainKey")) (EVar "stepKeys")) (EVar "resolved")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "serveOps" (TyCon "ServeOps"))
-(DFunDef false "serveOps" () (ERecordCreate "ServeOps" ((fa "soDrain" (ELam ((PVar "mctx") (PVar "rows")) (EMatch (EApp (EVar "checkGraphFinish") (EVar "mctx")) (arm (PList) () (EVar "rows")) (arm (PVar "findings") () (EApp (EApp (EVar "attachDrainFindings") (EVar "findings")) (EVar "rows")))))) (fa "soUnboundIds" (EVar "monoUnboundIds")))))
+(DFunDef false "serveOps" () (ERecordCreate "ServeOps" ((fa "soDrain" (ELam ((PVar "mctx") (PVar "rows")) (EMatch (EApp (EVar "checkGraphFinish") (EVar "mctx")) (arm (PList) () (EVar "rows")) (arm (PVar "findings") () (EApp (EApp (EVar "attachDrainFindings") (EVar "findings")) (EVar "rows")))))) (fa "soUnboundIds" (EVar "monoUnboundIds")) (fa "soClaimSymbols" (EVar "claimModuleSymbols")))))
 (DTypeSig false "freezeFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "freezeFrom" ((PVar "n") (PVar "rows")) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "n")) (EVar "rows")) (EApp (EApp (EMethodRef "map") (EVar "freezeModDiags")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "rows")))))
 (DTypeSig false "buildDispositions" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "DeclEnvs") (TyCon "DispositionTable"))))

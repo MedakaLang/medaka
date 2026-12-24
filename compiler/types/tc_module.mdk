@@ -65,12 +65,13 @@ import types.publish.{PubScheme(..), TcDiag(..)}
 import types.tc_env.{
   ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt, ceRowDoneKey,
   ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers, ceRowsVisibleAt,
-  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declEnvsOrdOf,
-  declTopFnNames, emptyMethodModulePredicateSlots, extendBindings,
-  extendLocalVar, extendMethodRows, extendTermBindings, extendVars, funDefs,
-  ieUniverse, ieScopedFor, ifaceMethodNames, ifaceTabKey, importedBindings,
-  importLocFor, legacyMethodSchemes, methodRowsByIdentity, methodSlotKey,
-  namesToSet, publicDataDecl, publicDataDecls, withCtors
+  aliasOwnAt, aliasUniverseAt, declEnvRowVisible, declEnvSiblingSees,
+  declEnvVisibleTo, declEnvsOrdOf, declTopFnNames,
+  emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
+  extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
+  ieScopedFor, ifaceMethodNames, ifaceTabKey, importedBindings, importLocFor,
+  legacyMethodSchemes, methodRowsByIdentity, methodSlotKey, namesToSet,
+  publicDataDecl, publicDataDecls, withCtors
 }
 import types.tc_decls.{
   addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
@@ -173,9 +174,9 @@ import types.tc_diag_text.{
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
 import types.tc_foreign.{
-  directExternSigs, externDecls, ffiCheckExternsCrossable,
-  ffiCheckExternsLabelled, ffiCheckExternSymbols, ffiStampMode,
-  nonGeneratedExternDecls
+  claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
+  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols,
+  ffiStampMode, nonGeneratedExternDecls
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
@@ -3377,6 +3378,22 @@ checkGraphFinish mctx =
   mctx.mcGraph.typeErrorsStickyDiags := savedStickyDiags
   arm ()
   holes
+
+-- Claims the C symbols module [mid] binds for it before its check is run or skipped,
+-- read as its check reads them: through the aliases it sees, and none for a module
+-- the foreign-declaration rules leave out.  `False` when another module owns one of
+-- them at another signature.
+export
+claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
+claimModuleSymbols gctx mid prog
+  | isEmptyL (foreignSymbolsOf [] mid prog) || not (ffiStampMode gctx mid) =
+    True
+  | otherwise =
+    let envs = gctx.declEnvsRef.value
+    let cur = declEnvsOrdOf mid envs
+    let aliases = envs.deData.deAliases
+    let seen = aliasOwnAt cur aliases ++ aliasUniverseAt cur aliases
+    claimSymbols gctx (foreignSymbolsOf seen mid prog)
 
 -- The scope invariants of the bodies stamping produced, reported as internal errors.
 -- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a

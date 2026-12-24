@@ -396,11 +396,7 @@ import types.tc_decls.{
   tagModuleExports,
   withDeclParamKinds,
 }
-import types.tc_foreign.{
-  externDecls,
-  addExternNames,
-  ffiExternTypeRowsWith,
-}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_entail.{
   directSuperGoals,
 }
@@ -433,6 +429,7 @@ import types.tc_global.{
   graphCoherenceConflict,
 }
 import types.tc_module.{
+  claimModuleSymbols,
   checkBodyImpl,
   checkGraphFinish,
   checkModuleFull,
@@ -2141,7 +2138,7 @@ checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
 
 -- ── serving modules from their interfaces ───────────────────────────────────
 
--- The drain and open-variable test the serve policy (`types/serve_policy.mdk`) calls.
+-- What the serve policy (`types/serve_policy.mdk`) calls.
 serveOps : ServeOps
 serveOps = ServeOps {
   soDrain =
@@ -2149,6 +2146,7 @@ serveOps = ServeOps {
       [] => rows
       findings => attachDrainFindings findings rows,
   soUnboundIds = monoUnboundIds,
+  soClaimSymbols = claimModuleSymbols,
 }
 
 -- [rows] with every row past the oldest [n] frozen: the oldest [n] were frozen when

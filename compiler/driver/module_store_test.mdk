@@ -102,24 +102,26 @@ emit store root = emitUnder "" store root
 
 -- `emit` with `MEDAKA_STORE_CUTOFF` set to [cutoff].
 emitUnder : String -> String -> String -> <IO> Result String (String, String)
-emitUnder cutoff store root =
-  let run = boundedVerbSeconds 300 "env" [
-    "MEDAKA_EMITTER_MODE=1",
-    "MEDAKA_STAGE_COUNTS=1",
-    "MEDAKA_NO_INTERFACE=",
-    "MEDAKA_EMIT_HALF=",
-    "MEDAKA_MODULE_STORE=\{store}",
-    "MEDAKA_STORE_CUTOFF=\{cutoff}",
-    medakaBin (),
-    underRoot "stdlib/runtime.mdk",
-    underRoot "stdlib/core.mdk",
-    "\{root}/main.mdk",
-    root,
-    underRoot "stdlib",
-  ]
-  match run
-    Ok (0, ir, counts) => Ok (ir, counts)
-    other => Err "the emit of \{root} failed: \{debug other}"
+emitUnder cutoff store root = match runEmit cutoff store root
+  Ok (0, ir, counts) => Ok (ir, counts)
+  other => Err "the emit of \{root} failed: \{debug other}"
+
+-- The exit code, output and error output of one emit.
+runEmit : String -> String -> String -> <IO> Result String (Int, String, String)
+runEmit cutoff store root = boundedVerbSeconds 300 "env" [
+  "MEDAKA_EMITTER_MODE=1",
+  "MEDAKA_STAGE_COUNTS=1",
+  "MEDAKA_NO_INTERFACE=",
+  "MEDAKA_EMIT_HALF=",
+  "MEDAKA_MODULE_STORE=\{store}",
+  "MEDAKA_STORE_CUTOFF=\{cutoff}",
+  medakaBin (),
+  underRoot "stdlib/runtime.mdk",
+  underRoot "stdlib/core.mdk",
+  "\{root}/main.mdk",
+  root,
+  underRoot "stdlib",
+]
 
 countOf : String -> String -> Int
 countOf counter counts =
@@ -331,3 +333,62 @@ test "without the cutoff, an edit of an import's body has its importers checked 
       labelFail "module versions" (expectEqual 4 entries),
       if same then pass else fail "the IR differs from an emit with no store",
     ])
+
+-- ── C symbols ────────────────────────────────────────────────────────────
+
+-- Two modules that bind one C symbol at two signatures: each is accepted alone.
+intLabs : String
+intLabs = """
+  export
+  extern intLabs : Int -> <FFI "c"> Int
+    bind c "labs"
+  """
+
+floatLabs : String
+floatLabs =
+  """
+  export
+  extern floatLabs : Float -> <FFI "c"> Float
+    bind c "labs"
+  """
+
+-- A program at [root] that calls the externs [calls] of those modules.
+stageLabs : String -> List String -> <IO> Result String Unit
+stageLabs root calls = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/ints.mdk" intLabs
+  _ <- writeFile "\{root}/floats.mdk" floatLabs
+  let imports = map (m => "import \{m}\n") calls
+  writeFile "\{root}/main.mdk" (S.join "" imports ++ "main = println \"ok\"\n")
+
+-- What the program of both modules says over a store that holds each of them.
+bothAfterParts : String -> <IO> Result String String
+bothAfterParts dir = do
+  _ <- stageLabs "\{dir}/i" ["ints"]
+  _ <- stageLabs "\{dir}/f" ["floats"]
+  _ <- stageLabs "\{dir}/both" ["ints", "floats"]
+  _ <- emit "\{dir}/store" "\{dir}/i"
+  _ <- emit "\{dir}/store" "\{dir}/f"
+  (_, _, err) <- runEmit "" "\{dir}/store" "\{dir}/both"
+  Ok err
+
+test "two served modules that bind one C symbol at two signatures are refused together" = withScratchDir
+  (dir => match bothAfterParts dir
+    Err e => fail e
+    Ok err =>
+      if S.contains "`floatLabs` binds the C symbol `labs`" err then
+        pass
+      else
+        fail "no T-FFI-SYMBOL-SIGNATURE refusal: \{err}")
+
+test "a module refused beside another owner of its C symbol is accepted without it" = withScratchDir
+  (dir =>
+    let run = do
+      _ <- stageLabs "\{dir}/both" ["ints", "floats"]
+      _ <- stageLabs "\{dir}/f" ["floats"]
+      (code, _, _) <- runEmit "" "\{dir}/store" "\{dir}/both"
+      _ <- emit "\{dir}/store" "\{dir}/f"
+      Ok code
+    match run
+      Err e => fail e
+      Ok code => expectNotEqual 0 code)
