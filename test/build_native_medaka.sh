@@ -867,6 +867,7 @@ builder_take() {
 cache_get() {
   _k="$1"; _dest="$2"; _stamp="$3"
   [ -n "$CACHE_DIR" ] || return 1
+  [ -n "$_k" ] || return 1
   _ent="$CACHE_DIR/$_k.bin"; _sha="$CACHE_DIR/$_k.sha"
   if ! { [ -f "$_ent" ] && [ -f "$_sha" ]; }; then
     # Distinguish "never built at this key" from "was built and cached here, then
@@ -1606,6 +1607,12 @@ STORE_CUTOFF="${MEDAKA_STORE_CUTOFF:-$UNITS}"
 if [ "$UNITS" = "1" ]; then
   CLI_KEY="${CLI_KEY:+$CLI_KEY-units}"
   CLI_KEY_ONE="${CLI_KEY_ONE:+$CLI_KEY_ONE-units}"
+  # A switch that changes what a unit hands on changes the binary, and no cache
+  # name holds it: such a build reads no cache entry and writes none.
+  if [ -n "${MEDAKA_UNIT_BODIES:-}${MEDAKA_UNIT_BODY_LIMIT:-}${MEDAKA_UNIT_SITES:-}${MEDAKA_UNIT_HIDE:-}" ]; then
+    CLI_KEY=""
+    CLI_KEY_ONE=""
+  fi
 fi
 
 # unit_dirs: an empty $UNIT_DIR for an emit to list its units in, and the store.
