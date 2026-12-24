@@ -821,6 +821,12 @@ public export data EffParamTy =
   | EPName String
   | EPSet (List String)
   | EPProduct (List (String, EffParamTy))
+  -- A qualifier's literal read in a named label's domain, `@FileRead "a/*"`.
+  -- A qualifier names no label of its own, and a path, a program name and
+  -- text each compare one pattern their own way (EFFECTS-SEMANTICS §4.1), so
+  -- the label says which. The identity is the label's, acquired by resolve as
+  -- an atom's is.
+  | EPIn String TyConOrigin String
 
 export
 effAtomBare : String -> EffAtomTy
@@ -1219,6 +1225,7 @@ effParamSurface _ (EPName n) = " " ++ n
 effParamSurface esc (EPSet xs) = " " ++ effSetSurface esc xs
 effParamSurface esc (EPProduct axes) =
   " " ++ join " " (map (a => "\{fst a}=\{effAxisSurface esc (snd a)}") axes)
+effParamSurface esc (EPIn l _ s) = " \{l} \{esc s}"
 
 effAxisSurface : (String -> String) -> EffParamTy -> String
 effAxisSurface esc (EPLit s) = esc s
@@ -1363,7 +1370,7 @@ export
 effParamNames : EffParamTy -> List String
 effParamNames (EPName n) = [n]
 effParamNames (EPProduct axes) = flatMap (a => effParamNames (snd a)) axes
-effParamNames (EPTop | EPLit _ | EPSet _) = []
+effParamNames (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
 
 -- The names a written authority term refers to.
 export
@@ -1374,6 +1381,23 @@ authTermNames ps =
       EPName n => [n]
       _ => [])
     ps
+
+-- The labels a written qualifier reads a literal under.
+export
+qualTermLabels : List EffParamTy -> List String
+qualTermLabels ps =
+  flatMap
+    (p => match p
+      EPIn l _ _ => [l]
+      _ => [])
+    ps
+
+-- A labelled literal as the parameter its label's own atom would write: the
+-- form the domain's readers take.
+export
+unlabelledTerm : EffParamTy -> EffParamTy
+unlabelledTerm (EPIn _ _ s) = EPLit s
+unlabelledTerm p = p
 
 -- The arrow associates right, so only a LEFT operand that is itself an arrow
 -- needs parentheses: `Effect -> Type -> Type` prints bare, and `(Type ->

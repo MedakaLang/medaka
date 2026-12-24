@@ -437,6 +437,11 @@ wEffParam w (EPSet ss) =
 wEffParam w (EPProduct fields) =
   wInt w 4
   wList wEffField w fields
+wEffParam w (EPIn label origin s) =
+  wInt w 5
+  wStr w label
+  wOrigin w origin
+  wStr w s
 
 wEffField : Writer -> (String, EffParamTy) -> Unit
 wEffField w (name, param) =
@@ -1104,6 +1109,10 @@ rEffParam r = match rInt r
   2 => EPName (rStr r)
   3 => EPSet (rList rStr r)
   4 => EPProduct (rList rEffField r)
+  5 =>
+    let label = rStr r
+    let origin = rOrigin r
+    EPIn label origin (rStr r)
   _ => refuse r "bad EffParamTy tag" EPTop
 
 rEffField : Reader -> (String, EffParamTy)

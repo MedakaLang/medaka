@@ -1237,6 +1237,7 @@ walkEffect w (EffAtomTy { eatLabel, eatLoc, eatParam, ... }) =
 -- The names an effect's parameter is written with: an argument's label, or an axis.
 walkTerm : W -> EffParamTy -> Unit
 walkTerm _ (EPTop | EPLit _ | EPSet _) = ()
+walkTerm w (EPIn l _ _) = recordLoose w (resolveIn w nsEffect l) l
 walkTerm w (EPName n) = recordInert w n
 walkTerm w (EPProduct axes) =
   each
