@@ -289,7 +289,7 @@ On Linux the policy also holds the programs the script starts. `medaka run
 in turn, read and write only the files the policy grants and the system's own
 directories, and open no network socket unless it grants `Net`. A command that
 needs a temporary file, such as a compiler or `mktemp`, has a directory made
-for the run: `TMPDIR` names it, and it is removed when the run ends.
+for the run: `TMPDIR` names it, and it is removed shortly after the run ends.
 `--no-confine` runs the script without the kernel's part.
 [What the Check Guarantees](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 says exactly what the kernel admits.

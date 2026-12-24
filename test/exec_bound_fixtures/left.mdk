@@ -1,6 +1,8 @@
 -- Leaves a tree in the run's temporary directory for whoever removes it: a
 -- file, a directory that can no longer be written, one that can no longer be
--- listed, and links that lead out of it to `out` and to a file there.
+-- listed, links that lead out of it to `out` and to a file there, and 300
+-- directories one inside the other; then takes its own right to write the
+-- directory away.
 main = match runCommand "sh" ["-c", tree]
   Ok (0, _, _) => println "left"
   Ok (_, _, err) => putStr err
@@ -8,4 +10,4 @@ main = match runCommand "sh" ["-c", tree]
 
 tree : String
 tree =
-  "mkdir -p \"$TMPDIR/d/e\" && echo y > \"$TMPDIR/d/e/g\" && chmod 555 \"$TMPDIR/d/e\" && mkdir \"$TMPDIR/shut\" && echo z > \"$TMPDIR/shut/in\" && chmod 000 \"$TMPDIR/shut\" && ln -s \"$PWD/out\" \"$TMPDIR/d/out\" && ln -s \"$PWD/out/secret\" \"$TMPDIR/secret\""
+  "mkdir -p \"$TMPDIR/d/e\" && echo y > \"$TMPDIR/d/e/g\" && chmod 555 \"$TMPDIR/d/e\" && mkdir \"$TMPDIR/shut\" && echo z > \"$TMPDIR/shut/in\" && chmod 000 \"$TMPDIR/shut\" && ln -s \"$PWD/out\" \"$TMPDIR/d/out\" && ln -s \"$PWD/out/secret\" \"$TMPDIR/secret\" && (cd \"$TMPDIR\" && i=0 && while [ $i -lt 300 ]; do mkdir n && cd n && i=$((i+1)); done) && chmod 555 \"$TMPDIR\""

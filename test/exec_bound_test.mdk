@@ -285,10 +285,12 @@ test "a program launched from the runtime's own thread is held too" =
     "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}stop what was submitted:\nsignalled\n"
 
 probed : String -> String -> String
-probed datagram trace = unlines [
+probed datagram others = unlines [
   "datagram socket: \{datagram}",
   "unix socket: done",
-  "trace: \{trace}",
+  "trace: \{others}",
+  "its own limits: done",
+  "another process's limits: \{others}",
 ]
 
 test "the system call filter holds what Landlock does not judge" =
@@ -414,6 +416,21 @@ test "a held run has a temporary directory of its own" =
         expectEqual
           (Ok (0, temporary "tmp" "done"))
           (runWithTemp dir "temp" ["--no-confine"]),
+      ),
+      (
+        "started with SIGCHLD ignored",
+        expectEqual
+          (Ok (0, temporary "its own" "refused"))
+          (inTree dir "sh" [
+            "-c",
+            "trap '' CHLD; TMPDIR=tmp exec \"$@\"",
+            "sh",
+            medakaBin (),
+            "run",
+            "--policy",
+            "policy.toml",
+            fixture "temp",
+          ]),
       ),
     ])
 

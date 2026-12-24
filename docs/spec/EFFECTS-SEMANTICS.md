@@ -1832,8 +1832,8 @@ three exceptions: an exact `FileRead` or `Exec` element is the file present
 when the run starts, no `FileWrite` grant reaches `/proc` or `/sys`, and an
 exact `FileWrite` element that names a directory already there gives no rule.
 The profile also admits a temporary directory made new for the run, which
-`TMPDIR` names from the program's first step and which is removed when the run
-ends; the run's own calls are still judged against the policy's bounds.
+`TMPDIR` names from the program's first step and which is removed after the
+run ends; the run's own calls are still judged against the policy's bounds.
 `--no-confine` leaves the kernel out, and a kernel without Landlock, or with
 one older than Linux 6.2, refuses the run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 lists what the profile admits.

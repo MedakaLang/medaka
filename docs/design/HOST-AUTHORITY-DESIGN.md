@@ -349,7 +349,17 @@ The prototype's result is in `medaka run --policy` on Linux, on unless
   run lasts. The keeper is held by nothing and the tree it removes was
   written by held programs, so it works through descriptors, opens nothing
   through a link, and stops after 30 seconds. It is not a child of the run,
-  which therefore has no child it did not start.
+  which therefore has no child it did not start; the exception is a run that
+  is the first process of a container, which adopts it and ends it.
+  The directory stays open in the driver from the moment it is made until the
+  profile has its rule, and the rule is given that descriptor. The first
+  version added the rule by path after the program was loaded, and a review
+  found that whoever could write the directory above (a program left by
+  another run whose policy grants it, with `FileLink`) could put a link under
+  the name in between and have the rule fall on the link's target.
+- **The filter refuses another process's resource limits.** The kernel lets
+  any process of the same user read and set them, Landlock does not judge the
+  call, and a limit can stop a process outside the run, the keeper included.
 
 Still open from §6: the baseline (`/proc`), built binaries, `medaka test
 --policy`, macOS, and Unix sockets by path.
