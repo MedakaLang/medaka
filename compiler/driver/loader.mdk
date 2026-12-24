@@ -1410,6 +1410,9 @@ parsedModule parseFn path src =
 --     the trust predicates (`judgedModsGo`) judge the file a module was read
 --     from and the package the mint put it in, rather than whatever its key
 --     resolves to.  Keys are injective over a load, so each key has one row.
+--   * `names` holds, per module key, the name the project calls the module by
+--     (`projectName`), which is what a capability policy writes in front of a
+--     label the module declares.
 -- A load that returns narrows both to that graph (`settleLoad`), so they are
 -- bounded by the graph and no graph size evicts a module mid-load.
 data LoadedText = { source : String, digest : Ref (Option String) }
@@ -1417,15 +1420,19 @@ data LoadedText = { source : String, digest : Ref (Option String) }
 data LoadRecords = {
   sources : OrdMap LoadedText,
   homes : OrdMap (String, String),
+  names : OrdMap String,
 }
 
 loadedSourcesRef : Ref LoadRecords
-loadedSourcesRef = Ref LoadRecords { sources = omEmpty, homes = omEmpty }
+loadedSourcesRef = Ref noLoadRecords
+
+noLoadRecords : LoadRecords
+noLoadRecords =
+  LoadRecords { sources = omEmpty, homes = omEmpty, names = omEmpty }
 
 export
 clearLoadedSourceRecords : Unit -> Unit
-clearLoadedSourceRecords () =
-  loadedSourcesRef := LoadRecords { sources = omEmpty, homes = omEmpty }
+clearLoadedSourceRecords () = loadedSourcesRef := noLoadRecords
 
 noteLoadedSource : String -> String -> Unit
 noteLoadedSource path src =
@@ -1442,6 +1449,17 @@ noteLoadedHome key path homeRoot =
   let records = !loadedSourcesRef
   loadedSourcesRef :=
     { records | homes = omInsert key (path, homeRoot) records.homes }
+
+noteLoadedName : String -> String -> Unit
+noteLoadedName key name =
+  let records = !loadedSourcesRef
+  loadedSourcesRef := { records | names = omInsert key name records.names }
+
+-- The name the project calls the module keyed `key` by, as the last load
+-- recorded it (`projectName`); the key itself for a module no load minted.
+export
+moduleNameOf : String -> String
+moduleNameOf key = optionOr key (omLookup key (!loadedSourcesRef).names)
 
 -- The source the loader last parsed for `path` (None if it never did).
 export
@@ -1478,6 +1496,8 @@ settleLoad acc =
   loadedSourcesRef := LoadRecords {
     sources = omFromPairs kept omEmpty,
     homes = omFromPairs (loadedHomes acc) omEmpty,
+    names =
+      omFromPairs (map ((key, _, _) => (key, moduleNameOf key)) acc) omEmpty,
   }
   map ((_, row) => row.source) kept
 
@@ -1745,6 +1765,34 @@ spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
 spelledOrFile scope cPath id =
   if spellingTaken scope cPath id then ModuleFile cPath else id
 
+-- The name the project calls a module of the load by: its dotted spelling
+-- where that names it alone among the project's modules and its dependencies',
+-- else its file's path from the project's directory, which holds a `/` and so
+-- is no module's spelling.  A project module spelled like a stdlib module has
+-- another key than its spelling, and keeps the spelling as its name: the stdlib
+-- declares nothing a policy names.  No name depends on where the project lies.
+projectName : MintScope -> ModuleId -> <IO> String
+projectName _ (id@(ModuleAt _ _)) = moduleKey id
+projectName scope (ModuleFile cPath) =
+  let byFile = relativeBetween (optionOr "" (last scope.searchRoots)) cPath
+  match fileHome scope cPath
+    None => byFile
+    Some (home, cRoot) =>
+      let id = ModuleAt home (segmentsUnder cRoot cPath)
+      if spellingShared scope cPath id then byFile else moduleKey id
+
+-- The module keyed `key` is a scratch copy of the file at `real`, a probe
+-- `medaka test` built around its tests: the project calls it what it calls that
+-- file.
+export
+noteStandIn : String -> String -> String -> <IO> Unit
+noteStandIn stdlibDir key real =
+  let deps = readDeps (findProjectRootOrSelf (entryDirOf stdlibDir real))
+  let scope = mintScopeOf deps (targetSearchRoots stdlibDir real)
+  let cPath = canonicalOrSelf real
+  let id = optionOr (ModuleFile cPath) (map fst (mintAt scope cPath cPath))
+  noteLoadedName key (projectName scope id)
+
 -- Whether the dotted spelling of `id`, the module at `cPath`, cannot be its
 -- key because another module of the load could be spelled that way: (a) a
 -- segment holds a dot, or the dependency name it is spelled under is not a
@@ -1757,10 +1805,16 @@ spelledOrFile scope cPath id =
 spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 spellingTaken _ _ (ModuleFile _) = False
 spellingTaken scope cPath (ModuleAt home segments) =
-  let s = moduleKey (ModuleAt home segments)
+  home /= StdlibHome
+      && stdlibHas scope.stdlibRoot (moduleKey (ModuleAt home segments))
+    || spellingShared scope cPath (ModuleAt home segments)
+
+-- `spellingTaken` but for rule (b).
+spellingShared : MintScope -> String -> ModuleId -> <IO> Bool
+spellingShared _ _ (ModuleFile _) = False
+spellingShared scope cPath (ModuleAt home segments) =
   any (seg => Str.contains "." seg) segments
     || notPlainName home
-    || home /= StdlibHome && stdlibHas scope.stdlibRoot s
     || homeSpellingTaken
       scope.searchRoots
       scope.packages
@@ -3221,6 +3275,7 @@ visitModChecked parseFn read scope graph roots stack visited acc importer (EdgeT
   else do
     prog <- readModuleAt parseFn read file
     let _ = noteLoadedHome key file homeRoot
+    let _ = noteLoadedName key (projectName scope id)
     let ctx = contextOf graph contextRoot
     let edges = importEdges scope graph roots contextRoot ctx prog
     let prog2 = rewriteDecls edges prog

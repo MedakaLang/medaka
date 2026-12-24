@@ -1,5 +1,5 @@
 # META
-source_lines=785
+source_lines=787
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -23,7 +23,8 @@ stages=DESUGAR,MARK
 -- A key that puts a module in front of a label, `"m.Store"`, grants the label
 -- that module declares and no other.  The bare `Store` grants the label of
 -- every module that has no key of its own.  `medaka manifest` writes the
--- longer key where one row holds two labels of one name.
+-- longer key where one row holds two labels of one name.  The module is named
+-- as the project names it (`driver.loader.moduleNameOf`).
 --
 -- A label with no key is not granted.  Every other table of the file is left
 -- alone, so the policy can live in a project's `medaka.toml`; a table under
@@ -151,7 +152,8 @@ readableKey key = match splitKey key
   (None, label) if isIndex label =>
     Err
       "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`"
-  (Some mid, label) if label == "" || any (== "") (split "." mid) =>
+  (Some mid, label) if label == ""
+    || isNone (stringIndexOf "/" mid) && any (== "") (split "." mid) =>
     Err
       "`\"\{key}\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"
   _ => Ok ()
@@ -823,7 +825,7 @@ hostRemark pattern =
 (DTypeSig false "tableInside" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "tableInside" ((PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.capabilities.")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "]` has a table inside it; an axis of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is one key with a string or an array of strings"))))
 (DTypeSig false "readableKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "readableKey" ((PVar "key")) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple PWild (PLit (LString "IO"))) () (EApp (EVar "Err") (EVar "ioNotGranted"))) (arm (PTuple (PCon "None") (PVar "label")) ((GBool (EApp (EVar "isIndex") (EVar "label")))) (EApp (EVar "Err") (ELit (LString "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`")))) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) ((GBool (EBinOp "||" (EBinOp "==" (EVar "label") (ELit (LString ""))) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "mid")))))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`\"")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "readableKey" ((PVar "key")) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple PWild (PLit (LString "IO"))) () (EApp (EVar "Err") (EVar "ioNotGranted"))) (arm (PTuple (PCon "None") (PVar "label")) ((GBool (EApp (EVar "isIndex") (EVar "label")))) (EApp (EVar "Err") (ELit (LString "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`")))) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) ((GBool (EBinOp "||" (EBinOp "==" (EVar "label") (ELit (LString ""))) (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "mid"))) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "mid"))))))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`\"")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "splitKey" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "splitKey" ((PVar "key")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PAs "parts" (PCons PWild (PCons PWild PWild))) () (ETuple (EApp (EApp (EVar "map") (EApp (EVar "join") (ELit (LString ".")))) (EApp (EVar "init") (EVar "parts"))) (EApp (EApp (EVar "optionOr") (EVar "key")) (EApp (EVar "last") (EVar "parts"))))) (arm PWild () (ETuple (EVar "None") (EVar "key")))))
 (DTypeSig true "qualifiedKeys" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -984,7 +986,7 @@ hostRemark pattern =
 (DTypeSig false "tableInside" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "tableInside" ((PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`[agent.capabilities.")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "]` has a table inside it; an axis of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is one key with a string or an array of strings"))))
 (DTypeSig false "readableKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "readableKey" ((PVar "key")) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple PWild (PLit (LString "IO"))) () (EApp (EVar "Err") (EVar "ioNotGranted"))) (arm (PTuple (PCon "None") (PVar "label")) ((GBool (EApp (EVar "isIndex") (EVar "label")))) (EApp (EVar "Err") (ELit (LString "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`")))) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) ((GBool (EBinOp "||" (EBinOp "==" (EVar "label") (ELit (LString ""))) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "mid")))))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`\"")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "readableKey" ((PVar "key")) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple PWild (PLit (LString "IO"))) () (EApp (EVar "Err") (EVar "ioNotGranted"))) (arm (PTuple (PCon "None") (PVar "label")) ((GBool (EApp (EVar "isIndex") (EVar "label")))) (EApp (EVar "Err") (ELit (LString "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`")))) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) ((GBool (EBinOp "||" (EBinOp "==" (EVar "label") (ELit (LString ""))) (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "mid"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "mid"))))))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "`\"")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "splitKey" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "splitKey" ((PVar "key")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PAs "parts" (PCons PWild (PCons PWild PWild))) () (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (ELit (LString ".")))) (EApp (EVar "init") (EVar "parts"))) (EApp (EApp (EVar "optionOr") (EVar "key")) (EApp (EVar "last") (EVar "parts"))))) (arm PWild () (ETuple (EVar "None") (EVar "key")))))
 (DTypeSig true "qualifiedKeys" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))

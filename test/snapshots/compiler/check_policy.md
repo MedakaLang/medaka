@@ -1,5 +1,5 @@
 # META
-source_lines=996
+source_lines=1070
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -14,7 +14,8 @@ import map as FV
 import map.{Map}
 import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
-import frontend.ast.{TyConOrigin(..)}
+import frontend.ast.{TyConOrigin(..), bareDecl}
+import driver.loader.{moduleNameOf}
 import string.{trimLeft}
 import support.char.{isControlChar}
 import types.effect_domain.{
@@ -28,7 +29,9 @@ import types.effect_policy.{
   PolicyVerdict(..), Permit(..), buildCallGraph, fnEffectsTable, refusedLike,
   topNames, viaChain, allOk
 }
-import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..)}
+import types.effect_rows.{
+  atomKey, atomLabel, atomAuth, labelKey, Atom(..), EffLabel(..)
+}
 import ir.dce.{
   ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
 }
@@ -90,11 +93,11 @@ import eval.eval.{
 }
 import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, escOneHex2,
-  anyList, contains, zipL
+  anyList, contains, isNonEmptyL, zipL
 }
 import list.{last, replicate, unique}
 import support.ordmap.{
-  omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
 
 -- ── policy args ──────────────────────────────────────────────────────────
@@ -420,6 +423,12 @@ lookupValue k ((n, v) :: rest) = if k == n then Some v else lookupValue k rest
 -- module graph (the entry last), and `tiRuntime` is `stdlib/runtime.mdk`, whose
 -- externs are the built-ins.  `tiOutputs` is the drive's own outputs, which
 -- the effect domains and the grants flag are read from.
+--
+-- A verdict, a manifest and a policy speak of a label as the project names its
+-- module (`driver.loader.moduleNameOf`), and a drive keys a module by its
+-- file's identity, so the manifests and the domains of `tiOutputs` are named
+-- here, once (`namedOutputs`).  `tiEffectModules` is the names of the modules
+-- that declare a label, by key.
 public export data TargetInputs = TargetInputs {
   tiSchemes : List (String, Scheme),
   tiEntryDecls : List Decl,
@@ -428,9 +437,66 @@ public export data TargetInputs = TargetInputs {
   tiModules : List (String, List Decl),
   tiRuntime : List Decl,
   tiOutputs : DriveOutputs,
+  tiEffectModules : OrdMap String,
   tiStdlibOwned : List String,
   tiModuleSchemes : List (String, List (String, Scheme)),
 }
+
+-- The name of each module of [modules] that declares a label, by its key.
+export
+effectModules : List (String, List Decl) -> OrdMap String
+effectModules modules =
+  omFromPairs
+    (map
+      ((mid, _) => (mid, moduleNameOf mid))
+      (filter ((_, decls) => isNonEmptyL (declaredEffects decls)) modules))
+    omEmpty
+
+-- The labels [decls] declare.
+export
+declaredEffects : List Decl -> List String
+declaredEffects = flatMap (d => match bareDecl d
+  DEffect _ name _ _ _ _ => [name]
+  _ => [])
+
+-- [outputs] with each label of a module in [names] named by the module's name.
+export
+namedOutputs : OrdMap String ->
+  List (String, List Decl) ->
+  DriveOutputs ->
+  DriveOutputs
+namedOutputs names modules outputs =
+  let namedAtom a = { a | origin = namedOrigin names a.origin }
+  let namedDomains =
+    flatMap
+      ((mid, decls) =>
+        filterMap
+          (label =>
+            map
+              (domain => (
+                labelKey
+                  (EffLabel label (namedOrigin names (OriginModule mid))),
+                domain,
+              ))
+              (lookupAssoc
+                (labelKey (EffLabel label (OriginModule mid)))
+                outputs.doEffectDomains))
+          (declaredEffects decls))
+      (filter ((mid, _) => omLookup mid names /= Some mid) modules)
+  { outputs |
+    doManifests =
+      map (m => { m | atoms = map namedAtom m.atoms }) outputs.doManifests,
+    doEffectDomains = namedDomains ++ outputs.doEffectDomains,
+  }
+
+namedOrigin : OrdMap String -> TyConOrigin -> TyConOrigin
+namedOrigin names (OriginModule mid) =
+  OriginModule (optionOr mid (omLookup mid names))
+namedOrigin _ origin = origin
+
+namedLabel : OrdMap String -> Atom -> Atom
+namedLabel names (Atom (EffLabel label origin) authority) =
+  Atom (EffLabel label (namedOrigin names origin)) authority
 
 -- The route from the entry module's [start] to what performs [wanted]
 -- (`viaChain`), each step as (module, name).  A step into a module of the
@@ -466,7 +532,13 @@ effectRoute analysis start wanted =
   match omLookup (stepText (entry, start)) keyOf
     None => [(entry, start)]
     Some key =>
-      filterMap (k => omLookup k named) (viaChain graph table key wanted)
+      filterMap
+        (k => omLookup k named)
+        (viaChain
+          graph
+          table
+          key
+          (map (namedLabel analysis.tiEffectModules >> _) wanted))
 
 -- Each top-level name of a unit with the one `scopeUnitNames` gives it.
 unitSteps : ScopedUnit -> List ((String, String), String)
@@ -532,6 +604,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
     None => (elaborateModulesWithReport inputs valueMain executes resolved, [])
   let (preludePub, ownPub, _, _) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
+  let named = effectModules modsD
   let autoPrintCall =
     if shouldAutoPrintMain outputs.doEntryOutcome coreD modsD then
       lookupAssoc "println" preludeSchemes
@@ -558,7 +631,8 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
         tiCore = coreD,
         tiModules = modsD,
         tiRuntime = rtD,
-        tiOutputs = outputs,
+        tiOutputs = namedOutputs named modsD outputs,
+        tiEffectModules = named,
         tiStdlibOwned = omKeys inputs.diStdlibOwned,
         tiModuleSchemes = moduleSchemes report,
       },
@@ -1007,7 +1081,8 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "target_profile") ((mem "isGatedLabel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "drender" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
@@ -1015,7 +1090,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "decodeSetParam" false))))
 (DUse false (UseAlias ("types" "effect_policy") "EP"))
 (DUse false (UseGroup ("types" "effect_policy") ((mem "PolicyVerdict" true) (mem "Permit" true) (mem "buildCallGraph" false) (mem "fnEffectsTable" false) (mem "refusedLike" false) (mem "topNames" false) (mem "viaChain" false) (mem "allOk" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "atomKey" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "Atom" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "atomKey" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "labelKey" false) (mem "Atom" true) (mem "EffLabel" true))))
 (DUse false (UseGroup ("ir" "dce") ((mem "ReachRoots" true) (mem "declaresBuiltins" false) (mem "reachedExternRoutes" false) (mem "runtimeUnit" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "effParamSurface" false) (mem "Decl" true) (mem "Expr" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "shouldAutoPrintMain" false))))
@@ -1030,9 +1105,9 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
 (DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "buildStampExterns" false) (mem "externBindings" false) (mem "apply" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "ppValue" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "escOneHex2" false) (mem "anyList" false) (mem "contains" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "escOneHex2" false) (mem "anyList" false) (mem "contains" false) (mem "isNonEmptyL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "replicate" false) (mem "unique" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DData Public "PolicyArgs" () ((variant "PolicyArgs" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String") (TyCon "String")))) ())
 (DTypeSig false "splitComma" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "splitComma" ((PVar "s")) (EApp (EVar "filterNonEmpty") (EApp (EApp (EApp (EApp (EApp (EVar "splitCommaGo") (EApp (EVar "stringToChars") (EVar "s"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "s")))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))))
@@ -1090,9 +1165,20 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "lookupValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "lookupValue" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupValue" ((PVar "k") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupValue") (EVar "k")) (EVar "rest"))))
-(DData Public "TargetInputs" () ((variant "TargetInputs" (ConNamed (field "tiSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "tiEntryDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiAutoPrintCall" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "tiCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "tiRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiOutputs" (TyCon "DriveOutputs")) (field "tiStdlibOwned" (TyApp (TyCon "List") (TyCon "String"))) (field "tiModuleSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))) ())
+(DData Public "TargetInputs" () ((variant "TargetInputs" (ConNamed (field "tiSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "tiEntryDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiAutoPrintCall" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "tiCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "tiRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiOutputs" (TyCon "DriveOutputs")) (field "tiEffectModules" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "tiStdlibOwned" (TyApp (TyCon "List") (TyCon "String"))) (field "tiModuleSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))) ())
+(DTypeSig true "effectModules" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
+(DFunDef false "effectModules" ((PVar "modules")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EVar "mid") (EApp (EVar "moduleNameOf") (EVar "mid"))))) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "declaredEffects") (EVar "decls"))))) (EVar "modules")))) (EVar "omEmpty")))
+(DTypeSig true "declaredEffects" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "declaredEffects" () (EApp (EVar "flatMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))))
+(DTypeSig true "namedOutputs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveOutputs") (TyCon "DriveOutputs")))))
+(DFunDef false "namedOutputs" ((PVar "names") (PVar "modules") (PVar "outputs")) (EBlock (DoLet false true (PVar "namedAtom") (ELam ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "origin" (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EFieldAccess (EVar "a") "origin"))))))) (DoLet false false (PVar "namedDomains") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "filterMap") (ELam ((PVar "label")) (EApp (EApp (EVar "map") (ELam ((PVar "domain")) (ETuple (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EVar "domain")))) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EFieldAccess (EVar "outputs") "doEffectDomains"))))) (EApp (EVar "declaredEffects") (EVar "decls"))))) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "names")) (EApp (EVar "Some") (EVar "mid"))))) (EVar "modules")))) (DoExpr (ERecordUpdate (EVar "outputs") ((fa "doManifests" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ERecordUpdate (EVar "m") ((fa "atoms" (EApp (EApp (EVar "map") (EVar "namedAtom")) (EFieldAccess (EVar "m") "atoms"))))))) (EFieldAccess (EVar "outputs") "doManifests"))) (fa "doEffectDomains" (EBinOp "++" (EVar "namedDomains") (EFieldAccess (EVar "outputs") "doEffectDomains"))))))))
+(DTypeSig false "namedOrigin" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))
+(DFunDef false "namedOrigin" ((PVar "names") (PCon "OriginModule" (PVar "mid"))) (EApp (EVar "OriginModule") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "names")))))
+(DFunDef false "namedOrigin" (PWild (PVar "origin")) (EVar "origin"))
+(DTypeSig false "namedLabel" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Atom") (TyCon "Atom"))))
+(DFunDef false "namedLabel" ((PVar "names") (PCon "Atom" (PCon "EffLabel" (PVar "label") (PVar "origin")) (PVar "authority"))) (EApp (EApp (EVar "Atom") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EVar "origin")))) (EVar "authority")))
 (DTypeSig true "effectRoute" (TyFun (TyCon "TargetInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Atom") (TyCon "Bool"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "effectRoute" ((PVar "analysis") (PVar "start") (PVar "wanted")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "fst")) (EApp (EVar "last") (EFieldAccess (EVar "analysis") "tiModules")))) (DoLet false false (PTuple PWild (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoLet false false (PVar "steps") (EApp (EApp (EVar "flatMap") (EVar "unitSteps")) (EVar "units"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EVar "key") (EVar "step")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "keyOf") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EApp (EVar "stepText") (EVar "step")) (EVar "key")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "u") "unitId")) (EFieldAccess (EVar "analysis") "tiStdlibOwned"))))) (EVar "units"))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "buildCallGraph") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "steps"))) (EVar "omEmpty"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "u")) (EApp (EApp (EVar "map") (EFieldAccess (EVar "u") "scopeDecl")) (EFieldAccess (EVar "u") "unitDecls")))) (EVar "own")))) (DoLet false false (PVar "table") (EApp (EVar "fnEffectsTable") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "schemes"))) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PVar "scheme"))) (EApp (EApp (EVar "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EVar "scheme")))) (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "mid") (EVar "name")))) (EVar "keyOf"))))) (EVar "schemes")))) (EFieldAccess (EVar "analysis") "tiModuleSchemes")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "entry") (EVar "start")))) (EVar "keyOf")) (arm (PCon "None") () (EListLit (ETuple (EVar "entry") (EVar "start")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "filterMap") (ELam ((PVar "k")) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "named")))) (EApp (EApp (EApp (EApp (EVar "viaChain") (EVar "graph")) (EVar "table")) (EVar "key")) (EVar "wanted"))))))))
+(DFunDef false "effectRoute" ((PVar "analysis") (PVar "start") (PVar "wanted")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "fst")) (EApp (EVar "last") (EFieldAccess (EVar "analysis") "tiModules")))) (DoLet false false (PTuple PWild (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoLet false false (PVar "steps") (EApp (EApp (EVar "flatMap") (EVar "unitSteps")) (EVar "units"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EVar "key") (EVar "step")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "keyOf") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EApp (EVar "stepText") (EVar "step")) (EVar "key")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "u") "unitId")) (EFieldAccess (EVar "analysis") "tiStdlibOwned"))))) (EVar "units"))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "buildCallGraph") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "steps"))) (EVar "omEmpty"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "u")) (EApp (EApp (EVar "map") (EFieldAccess (EVar "u") "scopeDecl")) (EFieldAccess (EVar "u") "unitDecls")))) (EVar "own")))) (DoLet false false (PVar "table") (EApp (EVar "fnEffectsTable") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "schemes"))) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PVar "scheme"))) (EApp (EApp (EVar "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EVar "scheme")))) (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "mid") (EVar "name")))) (EVar "keyOf"))))) (EVar "schemes")))) (EFieldAccess (EVar "analysis") "tiModuleSchemes")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "entry") (EVar "start")))) (EVar "keyOf")) (arm (PCon "None") () (EListLit (ETuple (EVar "entry") (EVar "start")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "filterMap") (ELam ((PVar "k")) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "named")))) (EApp (EApp (EApp (EApp (EVar "viaChain") (EVar "graph")) (EVar "table")) (EVar "key")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp ">>" (EApp (EVar "namedLabel") (EFieldAccess (EVar "analysis") "tiEffectModules")) (EVar "$sec$s")))) (EVar "wanted")))))))))
 (DTypeSig false "unitSteps" (TyFun (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "unitSteps" ((PVar "u")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "zipL") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EFieldAccess (EVar "u") "unitId") (EVar "n")))) (EApp (EVar "topNames") (EVar "d")))) (EApp (EVar "topNames") (EApp (EFieldAccess (EVar "u") "scopeDecl") (EVar "d")))))) (EFieldAccess (EVar "u") "unitDecls")))
 (DTypeSig false "stepText" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))
@@ -1103,7 +1189,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig true "analyzeProgramReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "analyzeProgramReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EVar "None")) (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")))
 (DTypeSig true "analyzeKeyedReport" (TyFun (TyApp (TyCon "Option") (TyCon "StepKeys")) (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
-(DFunDef false "analyzeKeyedReport" ((PVar "keyed") (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EBlock (DoLet false false (PVar "rtD") (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (DoLet false false (PVar "coreD") (EApp (EVar "resolvedCore") (EVar "resolved"))) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PTuple (PTuple (PVar "elaborated") (PVar "report") (PVar "outputs")) (PVar "rows")) (EMatch (EVar "keyed") (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (ELit (LString ""))) (EVar "keys")) (EVar "resolved"))) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) (EListLit))))) (DoLet false false (PTuple (PVar "preludePub") (PVar "ownPub") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "preludeSchemes") (EApp (EVar "pubSchemes") (EVar "preludePub"))) (DoLet false false (PVar "autoPrintCall") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "coreD")) (EVar "modsD")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EVar "preludeSchemes")) (EVar "None"))) (DoExpr (ETuple (ERecordCreate "EntryAnalysis" ((fa "eaElab" (EVar "elaborated")) (fa "eaStdlibDecls" (EIf (EBinOp "==" (EFieldAccess (EVar "outputs") "doServedModules") (ELit (LInt 0))) (EListLit) (EApp (EApp (EVar "flatMap") (ELam ((PVar "row")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "demId")) (EFieldAccess (EVar "inputs") "diStdlibOwned")) (EListLit (ETuple (EFieldAccess (EVar "row") "demId") (EFieldAccess (EVar "row") "demDecls"))) (EListLit)))) (EVar "rows")))) (fa "eaTarget" (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EApp (EVar "pubSchemes") (EVar "ownPub")) (EVar "preludeSchemes"))) (fa "tiEntryDecls" (EApp (EVar "entryModuleDecls") (EVar "modsD"))) (fa "tiAutoPrintCall" (EVar "autoPrintCall")) (fa "tiCore" (EVar "coreD")) (fa "tiModules" (EVar "modsD")) (fa "tiRuntime" (EVar "rtD")) (fa "tiOutputs" (EVar "outputs")) (fa "tiStdlibOwned" (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))) (fa "tiModuleSchemes" (EApp (EVar "moduleSchemes") (EVar "report")))))))) (EVar "report") (EVar "outputs")))))
+(DFunDef false "analyzeKeyedReport" ((PVar "keyed") (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EBlock (DoLet false false (PVar "rtD") (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (DoLet false false (PVar "coreD") (EApp (EVar "resolvedCore") (EVar "resolved"))) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PTuple (PTuple (PVar "elaborated") (PVar "report") (PVar "outputs")) (PVar "rows")) (EMatch (EVar "keyed") (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (ELit (LString ""))) (EVar "keys")) (EVar "resolved"))) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) (EListLit))))) (DoLet false false (PTuple (PVar "preludePub") (PVar "ownPub") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "preludeSchemes") (EApp (EVar "pubSchemes") (EVar "preludePub"))) (DoLet false false (PVar "named") (EApp (EVar "effectModules") (EVar "modsD"))) (DoLet false false (PVar "autoPrintCall") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "coreD")) (EVar "modsD")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EVar "preludeSchemes")) (EVar "None"))) (DoExpr (ETuple (ERecordCreate "EntryAnalysis" ((fa "eaElab" (EVar "elaborated")) (fa "eaStdlibDecls" (EIf (EBinOp "==" (EFieldAccess (EVar "outputs") "doServedModules") (ELit (LInt 0))) (EListLit) (EApp (EApp (EVar "flatMap") (ELam ((PVar "row")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "demId")) (EFieldAccess (EVar "inputs") "diStdlibOwned")) (EListLit (ETuple (EFieldAccess (EVar "row") "demId") (EFieldAccess (EVar "row") "demDecls"))) (EListLit)))) (EVar "rows")))) (fa "eaTarget" (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EApp (EVar "pubSchemes") (EVar "ownPub")) (EVar "preludeSchemes"))) (fa "tiEntryDecls" (EApp (EVar "entryModuleDecls") (EVar "modsD"))) (fa "tiAutoPrintCall" (EVar "autoPrintCall")) (fa "tiCore" (EVar "coreD")) (fa "tiModules" (EVar "modsD")) (fa "tiRuntime" (EVar "rtD")) (fa "tiOutputs" (EApp (EApp (EApp (EVar "namedOutputs") (EVar "named")) (EVar "modsD")) (EVar "outputs"))) (fa "tiEffectModules" (EVar "named")) (fa "tiStdlibOwned" (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))) (fa "tiModuleSchemes" (EApp (EVar "moduleSchemes") (EVar "report")))))))) (EVar "report") (EVar "outputs")))))
 (DTypeSig false "entryModuleDecls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "entryModuleDecls" ((PList)) (EListLit))
 (DFunDef false "entryModuleDecls" ((PList (PTuple PWild (PVar "decls")))) (EVar "decls"))
@@ -1233,7 +1319,8 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "target_profile") ((mem "isGatedLabel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "drender" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
@@ -1241,7 +1328,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "decodeSetParam" false))))
 (DUse false (UseAlias ("types" "effect_policy") "EP"))
 (DUse false (UseGroup ("types" "effect_policy") ((mem "PolicyVerdict" true) (mem "Permit" true) (mem "buildCallGraph" false) (mem "fnEffectsTable" false) (mem "refusedLike" false) (mem "topNames" false) (mem "viaChain" false) (mem "allOk" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "atomKey" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "Atom" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "atomKey" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "labelKey" false) (mem "Atom" true) (mem "EffLabel" true))))
 (DUse false (UseGroup ("ir" "dce") ((mem "ReachRoots" true) (mem "declaresBuiltins" false) (mem "reachedExternRoutes" false) (mem "runtimeUnit" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "effParamSurface" false) (mem "Decl" true) (mem "Expr" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "shouldAutoPrintMain" false))))
@@ -1256,9 +1343,9 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
 (DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "buildStampExterns" false) (mem "externBindings" false) (mem "apply" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "ppValue" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "escOneHex2" false) (mem "anyList" false) (mem "contains" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "escOneHex2" false) (mem "anyList" false) (mem "contains" false) (mem "isNonEmptyL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "replicate" false) (mem "unique" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DData Public "PolicyArgs" () ((variant "PolicyArgs" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String") (TyCon "String")))) ())
 (DTypeSig false "splitComma" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "splitComma" ((PVar "s")) (EApp (EVar "filterNonEmpty") (EApp (EApp (EApp (EApp (EApp (EVar "splitCommaGo") (EApp (EVar "stringToChars") (EVar "s"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "s")))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))))
@@ -1316,9 +1403,20 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "lookupValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "lookupValue" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupValue" ((PVar "k") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupValue") (EVar "k")) (EVar "rest"))))
-(DData Public "TargetInputs" () ((variant "TargetInputs" (ConNamed (field "tiSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "tiEntryDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiAutoPrintCall" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "tiCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "tiRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiOutputs" (TyCon "DriveOutputs")) (field "tiStdlibOwned" (TyApp (TyCon "List") (TyCon "String"))) (field "tiModuleSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))) ())
+(DData Public "TargetInputs" () ((variant "TargetInputs" (ConNamed (field "tiSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "tiEntryDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiAutoPrintCall" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "tiCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "tiRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiOutputs" (TyCon "DriveOutputs")) (field "tiEffectModules" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "tiStdlibOwned" (TyApp (TyCon "List") (TyCon "String"))) (field "tiModuleSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))) ())
+(DTypeSig true "effectModules" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
+(DFunDef false "effectModules" ((PVar "modules")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EVar "mid") (EApp (EVar "moduleNameOf") (EVar "mid"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "declaredEffects") (EVar "decls"))))) (EVar "modules")))) (EVar "omEmpty")))
+(DTypeSig true "declaredEffects" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "declaredEffects" () (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))))
+(DTypeSig true "namedOutputs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveOutputs") (TyCon "DriveOutputs")))))
+(DFunDef false "namedOutputs" ((PVar "names") (PVar "modules") (PVar "outputs")) (EBlock (DoLet false true (PVar "namedAtom") (ELam ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "origin" (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EFieldAccess (EVar "a") "origin"))))))) (DoLet false false (PVar "namedDomains") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "label")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "domain")) (ETuple (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EVar "domain")))) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EFieldAccess (EVar "outputs") "doEffectDomains"))))) (EApp (EVar "declaredEffects") (EVar "decls"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "names")) (EApp (EVar "Some") (EVar "mid"))))) (EVar "modules")))) (DoExpr (ERecordUpdate (EVar "outputs") ((fa "doManifests" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ERecordUpdate (EVar "m") ((fa "atoms" (EApp (EApp (EMethodRef "map") (EVar "namedAtom")) (EFieldAccess (EVar "m") "atoms"))))))) (EFieldAccess (EVar "outputs") "doManifests"))) (fa "doEffectDomains" (EBinOp "++" (EVar "namedDomains") (EFieldAccess (EVar "outputs") "doEffectDomains"))))))))
+(DTypeSig false "namedOrigin" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))
+(DFunDef false "namedOrigin" ((PVar "names") (PCon "OriginModule" (PVar "mid"))) (EApp (EVar "OriginModule") (EApp (EApp (EVar "optionOr") (EVar "mid")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "names")))))
+(DFunDef false "namedOrigin" (PWild (PVar "origin")) (EVar "origin"))
+(DTypeSig false "namedLabel" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Atom") (TyCon "Atom"))))
+(DFunDef false "namedLabel" ((PVar "names") (PCon "Atom" (PCon "EffLabel" (PVar "label") (PVar "origin")) (PVar "authority"))) (EApp (EApp (EVar "Atom") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EVar "origin")))) (EVar "authority")))
 (DTypeSig true "effectRoute" (TyFun (TyCon "TargetInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Atom") (TyCon "Bool"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "effectRoute" ((PVar "analysis") (PVar "start") (PVar "wanted")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "fst")) (EApp (EVar "last") (EFieldAccess (EVar "analysis") "tiModules")))) (DoLet false false (PTuple PWild (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoLet false false (PVar "steps") (EApp (EApp (EDictApp "flatMap") (EVar "unitSteps")) (EVar "units"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EVar "key") (EVar "step")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "keyOf") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EApp (EVar "stepText") (EVar "step")) (EVar "key")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "u") "unitId")) (EFieldAccess (EVar "analysis") "tiStdlibOwned"))))) (EVar "units"))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "buildCallGraph") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "steps"))) (EVar "omEmpty"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "u")) (EApp (EApp (EMethodRef "map") (EFieldAccess (EVar "u") "scopeDecl")) (EFieldAccess (EVar "u") "unitDecls")))) (EVar "own")))) (DoLet false false (PVar "table") (EApp (EVar "fnEffectsTable") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "schemes"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PVar "scheme"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EVar "scheme")))) (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "mid") (EVar "name")))) (EVar "keyOf"))))) (EVar "schemes")))) (EFieldAccess (EVar "analysis") "tiModuleSchemes")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "entry") (EVar "start")))) (EVar "keyOf")) (arm (PCon "None") () (EListLit (ETuple (EVar "entry") (EVar "start")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "k")) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "named")))) (EApp (EApp (EApp (EApp (EVar "viaChain") (EVar "graph")) (EVar "table")) (EVar "key")) (EVar "wanted"))))))))
+(DFunDef false "effectRoute" ((PVar "analysis") (PVar "start") (PVar "wanted")) (EBlock (DoLet false false (PVar "entry") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (EVar "fst")) (EApp (EVar "last") (EFieldAccess (EVar "analysis") "tiModules")))) (DoLet false false (PTuple PWild (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoLet false false (PVar "steps") (EApp (EApp (EDictApp "flatMap") (EVar "unitSteps")) (EVar "units"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EVar "key") (EVar "step")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "keyOf") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "step") (PVar "key"))) (ETuple (EApp (EVar "stepText") (EVar "step")) (EVar "key")))) (EVar "steps"))) (EVar "omEmpty"))) (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "u") "unitId")) (EFieldAccess (EVar "analysis") "tiStdlibOwned"))))) (EVar "units"))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "buildCallGraph") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "steps"))) (EVar "omEmpty"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "u")) (EApp (EApp (EMethodRef "map") (EFieldAccess (EVar "u") "scopeDecl")) (EFieldAccess (EVar "u") "unitDecls")))) (EVar "own")))) (DoLet false false (PVar "table") (EApp (EVar "fnEffectsTable") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "schemes"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PVar "scheme"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EVar "scheme")))) (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "mid") (EVar "name")))) (EVar "keyOf"))))) (EVar "schemes")))) (EFieldAccess (EVar "analysis") "tiModuleSchemes")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "stepText") (ETuple (EVar "entry") (EVar "start")))) (EVar "keyOf")) (arm (PCon "None") () (EListLit (ETuple (EVar "entry") (EVar "start")))) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "k")) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "named")))) (EApp (EApp (EApp (EApp (EVar "viaChain") (EVar "graph")) (EVar "table")) (EVar "key")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp ">>" (EApp (EVar "namedLabel") (EFieldAccess (EVar "analysis") "tiEffectModules")) (EVar "$sec$s")))) (EVar "wanted")))))))))
 (DTypeSig false "unitSteps" (TyFun (TyCon "ScopedUnit") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "unitSteps" ((PVar "u")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "zipL") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EFieldAccess (EVar "u") "unitId") (EVar "n")))) (EApp (EVar "topNames") (EVar "d")))) (EApp (EVar "topNames") (EApp (EFieldAccess (EVar "u") "scopeDecl") (EVar "d")))))) (EFieldAccess (EVar "u") "unitDecls")))
 (DTypeSig false "stepText" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String")))
@@ -1329,7 +1427,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig true "analyzeProgramReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "analyzeProgramReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EVar "None")) (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")))
 (DTypeSig true "analyzeKeyedReport" (TyFun (TyApp (TyCon "Option") (TyCon "StepKeys")) (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "EntryAnalysis") (TyCon "TcReport") (TyCon "DriveOutputs"))))))))
-(DFunDef false "analyzeKeyedReport" ((PVar "keyed") (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EBlock (DoLet false false (PVar "rtD") (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (DoLet false false (PVar "coreD") (EApp (EVar "resolvedCore") (EVar "resolved"))) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PTuple (PTuple (PVar "elaborated") (PVar "report") (PVar "outputs")) (PVar "rows")) (EMatch (EVar "keyed") (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (ELit (LString ""))) (EVar "keys")) (EVar "resolved"))) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) (EListLit))))) (DoLet false false (PTuple (PVar "preludePub") (PVar "ownPub") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "preludeSchemes") (EApp (EVar "pubSchemes") (EVar "preludePub"))) (DoLet false false (PVar "autoPrintCall") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "coreD")) (EVar "modsD")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EVar "preludeSchemes")) (EVar "None"))) (DoExpr (ETuple (ERecordCreate "EntryAnalysis" ((fa "eaElab" (EVar "elaborated")) (fa "eaStdlibDecls" (EIf (EBinOp "==" (EFieldAccess (EVar "outputs") "doServedModules") (ELit (LInt 0))) (EListLit) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "row")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "demId")) (EFieldAccess (EVar "inputs") "diStdlibOwned")) (EListLit (ETuple (EFieldAccess (EVar "row") "demId") (EFieldAccess (EVar "row") "demDecls"))) (EListLit)))) (EVar "rows")))) (fa "eaTarget" (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EApp (EVar "pubSchemes") (EVar "ownPub")) (EVar "preludeSchemes"))) (fa "tiEntryDecls" (EApp (EVar "entryModuleDecls") (EVar "modsD"))) (fa "tiAutoPrintCall" (EVar "autoPrintCall")) (fa "tiCore" (EVar "coreD")) (fa "tiModules" (EVar "modsD")) (fa "tiRuntime" (EVar "rtD")) (fa "tiOutputs" (EVar "outputs")) (fa "tiStdlibOwned" (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))) (fa "tiModuleSchemes" (EApp (EVar "moduleSchemes") (EVar "report")))))))) (EVar "report") (EVar "outputs")))))
+(DFunDef false "analyzeKeyedReport" ((PVar "keyed") (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EBlock (DoLet false false (PVar "rtD") (EApp (EVar "resolvedRuntime") (EVar "resolved"))) (DoLet false false (PVar "coreD") (EApp (EVar "resolvedCore") (EVar "resolved"))) (DoLet false false (PVar "modsD") (EApp (EVar "resolvedModules") (EVar "resolved"))) (DoLet false false (PTuple (PTuple (PVar "elaborated") (PVar "report") (PVar "outputs")) (PVar "rows")) (EMatch (EVar "keyed") (arm (PCon "Some" (PVar "keys")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesKeyed") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (ELit (LString ""))) (EVar "keys")) (EVar "resolved"))) (arm (PCon "None") () (ETuple (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) (EListLit))))) (DoLet false false (PTuple (PVar "preludePub") (PVar "ownPub") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "preludeSchemes") (EApp (EVar "pubSchemes") (EVar "preludePub"))) (DoLet false false (PVar "named") (EApp (EVar "effectModules") (EVar "modsD"))) (DoLet false false (PVar "autoPrintCall") (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EFieldAccess (EVar "outputs") "doEntryOutcome")) (EVar "coreD")) (EVar "modsD")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "println"))) (EVar "preludeSchemes")) (EVar "None"))) (DoExpr (ETuple (ERecordCreate "EntryAnalysis" ((fa "eaElab" (EVar "elaborated")) (fa "eaStdlibDecls" (EIf (EBinOp "==" (EFieldAccess (EVar "outputs") "doServedModules") (ELit (LInt 0))) (EListLit) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "row")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "demId")) (EFieldAccess (EVar "inputs") "diStdlibOwned")) (EListLit (ETuple (EFieldAccess (EVar "row") "demId") (EFieldAccess (EVar "row") "demDecls"))) (EListLit)))) (EVar "rows")))) (fa "eaTarget" (ERecordCreate "TargetInputs" ((fa "tiSchemes" (EBinOp "++" (EApp (EVar "pubSchemes") (EVar "ownPub")) (EVar "preludeSchemes"))) (fa "tiEntryDecls" (EApp (EVar "entryModuleDecls") (EVar "modsD"))) (fa "tiAutoPrintCall" (EVar "autoPrintCall")) (fa "tiCore" (EVar "coreD")) (fa "tiModules" (EVar "modsD")) (fa "tiRuntime" (EVar "rtD")) (fa "tiOutputs" (EApp (EApp (EApp (EVar "namedOutputs") (EVar "named")) (EVar "modsD")) (EVar "outputs"))) (fa "tiEffectModules" (EVar "named")) (fa "tiStdlibOwned" (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))) (fa "tiModuleSchemes" (EApp (EVar "moduleSchemes") (EVar "report")))))))) (EVar "report") (EVar "outputs")))))
 (DTypeSig false "entryModuleDecls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "entryModuleDecls" ((PList)) (EListLit))
 (DFunDef false "entryModuleDecls" ((PList (PTuple PWild (PVar "decls")))) (EVar "decls"))

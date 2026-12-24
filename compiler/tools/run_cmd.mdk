@@ -52,7 +52,8 @@ import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
   heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
-  LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
+  LoadedDecls, loadedSourceOf, loadedSourceDigest, noteStandIn, readTargetE,
+  stdinPath
 }
 import driver.front_gate.{cliStdlibExports, loadFailureDiag, loadFailureText}
 import driver.diagnostics.{
@@ -623,6 +624,10 @@ prepareInvocation invocation sourcesMatch argv =
             if not jsonMode then emitOverrideNotes notes
             mp
       let mods = map dropPathTriple modsWithPath
+      match (invocation, last mods)
+        (ProbeBuild { sourceTarget }, Some (mid, _)) =>
+          noteStandIn stdlibDir mid sourceTarget
+        _ => ()
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
       match (invocation, terms.policy)

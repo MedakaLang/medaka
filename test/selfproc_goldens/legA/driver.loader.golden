@@ -129,6 +129,7 @@ moduleFileOf : List (String, String) -> List String -> String -> <IO> Option Str
 moduleHomeOf : List (String, String) -> List String -> String -> <IO> Option (String, String)
 moduleIdOfPath : List String -> String -> String
 moduleIdsUnder : List String -> String -> String -> <IO> List String
+moduleNameOf : String -> String
 modulesShown : Int
 modulesText : List String -> String
 nameStep : DepLine -> Unnamed -> String -> String
@@ -137,6 +138,7 @@ namesDependency : List String -> List String -> Bool
 namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
 nestedImportNote : List String -> String -> List Decl -> <IO> String
 noImportNotes : ImportNotes
+noLoadRecords : LoadRecords
 notImportableFile : String -> List String -> String -> <IO> Option String
 notImportableMessage : String -> String -> String
 notKeyIn : Option String -> String -> List PackageError -> PackageError -> <IO> List (String, NotKey)
@@ -145,7 +147,9 @@ notKeyStep : PackageNotes -> DepLine -> String -> NotKey -> String
 notKeyWhy : Option String -> String -> String -> String -> String -> <IO> String
 notPlainName : ModuleHome -> Bool
 noteLoadedHome : String -> String -> String -> Unit
+noteLoadedName : String -> String -> Unit
 noteLoadedSource : String -> String -> Unit
+noteStandIn : String -> String -> String -> <IO> Unit
 noteText : Option String -> String
 openedKey : Opener -> String
 openedWhat : Opener -> String
@@ -178,6 +182,7 @@ parseCachedWith : (String -> <e> Result ParseError (List Decl)) -> Ref (Map Stri
 parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
 pathFromManifest : String -> DepLine -> <IO> String
 projectDirOf : DerivedProject -> String
+projectName : MintScope -> ModuleId -> <IO> String
 projectRootFrom : DerivedProject -> String -> <IO> Option String
 projectRootOfPath : String -> String -> <IO> String
 projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
@@ -227,6 +232,7 @@ slashToDot : String -> String
 sourceNotUtf8Message : String -> String
 sourceText : DepLine -> String
 spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
+spellingShared : MintScope -> String -> ModuleId -> <IO> Bool
 spellingTaken : MintScope -> String -> ModuleId -> <IO> Bool
 splitDot : String -> List String
 splitOnChar : String -> String -> List String

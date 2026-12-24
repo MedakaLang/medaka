@@ -137,9 +137,17 @@ the module `store` declares. Where the policy has both keys, the longer one deci
 for its module and the bare one for the rest. `medaka manifest` writes the longer key
 when a program performs two labels of one name.
 
+The module is written as an `import` in the project writes it: `tools.store` for
+`tools/store.mdk`, `dep.store` for the module `store` of the dependency `dep`, and
+`fs` for the project's own `fs.mdk`, though the stdlib has an `fs` too. For a file
+whose spelling could name another module, such as `my.store.mdk`, the key holds the
+file's path in the project: `"./my.store.mdk.Audit"`. `medaka test --policy` uses the
+name of the test file.
+
 If a key names a module that does not declare the label, and the program performs a
 label of that name which only the bare key covers, the run is refused: the policy does
-not say which of the two it means.
+not say which of the two it means. That holds for the language's own labels too, which
+no module declares: `"store.FileRead"` beside `FileRead` is refused.
 
 The flag goes before the program's file. Everything after the file is the
 program's own arguments, so `medaka run echo.mdk --policy policy.toml` runs
