@@ -5766,10 +5766,20 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
   return refused;
 }
 
+/* Why the system starts nothing by a name that ends in a `/`: it names a
+ * directory, or a file that is none. */
+static int mdk_slashed_program_error(const char *name) {
+  struct stat st;
+  if (stat(name, &st) != 0) return errno;
+  return S_ISDIR(st.st_mode) ? EACCES : ENOTDIR;
+}
+
 /* A program is judged by the real file that would run, as a path is by its
  * canonical form: a name with a `/` is a path, and one without is the file PATH
  * gives for it.  The caller executes `file`, not the name, so that a second
- * lookup cannot find another. */
+ * lookup cannot find another.  A name that ends in a `/` is judged as the path
+ * it is and then starts nothing, as it starts nothing where no bound is in
+ * force: its canonical form has lost the `/` and would name a program. */
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal) {
   if (!mdk_file_bounded(grant, MDK_BOUND_EXEC)) return MDK_PROGRAM_OPEN;
@@ -5794,6 +5804,11 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
     mdk_performed_line("refused\n", 8);
     *refusal = mdk_refusal(program, refused, resolved);
     return MDK_PROGRAM_REFUSED;
+  }
+  size_t length = strlen(name);
+  if (!missing && length > 0 && name[length - 1] == '/') {
+    missing = 1;
+    *error = mdk_slashed_program_error(name);
   }
   return missing ? MDK_PROGRAM_MISSING : MDK_PROGRAM_JUDGED;
 }
