@@ -99,7 +99,9 @@ runHelpText = stringConcat [
   "                    On Linux the kernel is given the policy too (Landlock),\n",
   "                    and holds the run and every program it starts to the\n",
   "                    files, programs and network the policy grants. A kernel\n",
-  "                    without Landlock refuses the run.\n",
+  "                    without Landlock refuses the run. A held run gets a\n",
+  "                    temporary directory of its own, which TMPDIR names and\n",
+  "                    which is removed when the run ends.\n",
   "  --no-confine      with --policy: do not give the policy to the kernel. The\n",
   "                    run is still checked call by call; a program it starts\n",
   "                    is then held by nothing.\n",
@@ -453,6 +455,20 @@ confineRun policy = match policyProfile policy
       runAbort
         "error: the kernel did not take the profile of `\{policy.file}`: \{outcome}"
 
+-- The runtime's entry that makes a held run's temporary directory and the
+-- process that removes it when the run ends (runtime/medaka_rt.c): "" when
+-- the directory is there, or on a system that holds no run, else what failed.
+extern medakaConfineTemp : Unit -> <FFI "c"> String
+
+-- Asked for before the program is loaded: the process that removes the
+-- directory is a copy of this one, and keeps every page this one has by then.
+prepareRunTemp : Unit -> <IO, FFI "c"> Unit
+prepareRunTemp () =
+  let outcome = medakaConfineTemp ()
+  if outcome /= "" then
+    runAbort
+      "error: the run got no temporary directory of its own: \{outcome}; `TMPDIR` names where it is made, and `--no-confine` runs the program without one"
+
 runInvocation : RunInvocation -> Bool -> List String -> <IO, FFI "c"> Unit
 runInvocation invocation sourcesMatch argv =
   let run = prepareInvocation invocation sourcesMatch argv
@@ -461,7 +477,7 @@ runInvocation invocation sourcesMatch argv =
 prepareInvocation : RunInvocation ->
   Bool ->
   List String ->
-  <IO> (Unit -> <IO, FFI "c"> Unit)
+  <IO, FFI "c"> (Unit -> <IO, FFI "c"> Unit)
 prepareInvocation invocation sourcesMatch argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
@@ -535,6 +551,9 @@ prepareInvocation invocation sourcesMatch argv =
         None if unconfined =>
           runAbort
             "medaka run: `--no-confine` goes with `--policy <file>`: without a policy the kernel is given nothing"
+        _ => ()
+      match (invocation, terms.policy)
+        (UserRun, Some _) if not unconfined => prepareRunTemp ()
         _ => ()
       let confine = match (invocation, terms.policy)
         (UserRun, Some held) if not unconfined => _ => confineRun held

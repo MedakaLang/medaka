@@ -1,0 +1,25 @@
+-- What a program the run starts finds for temporary files: where `TMPDIR`
+-- points, whether it can write there and beside it, and whether it can start
+-- a program it put there.  The run is started with `TMPDIR` naming `tmp`.
+answer : String -> <Exec "sh"> String
+answer command = match runCommand "sh" ["-c", command]
+  Ok (_, out, _) => out
+  Err e => "\{e}\n"
+
+started : String -> <Exec "sh"> String
+started command = match runCommand "sh" ["-c", command]
+  Ok (0, _, _) => "done"
+  Ok _ => "refused"
+  Err e => e
+
+own : String
+own =
+  "case \"$TMPDIR\" in \"$PWD\"/tmp/medaka-run-??????) echo its own;; *) echo \"$TMPDIR\";; esac"
+
+main =
+  putStr "TMPDIR: \{answer own}"
+  println
+    "write there: \{started "echo x > \"$TMPDIR/f\" && cat \"$TMPDIR/f\""}"
+  println "write beside it: \{started "echo x > tmp/beside"}"
+  println
+    "start what it put there: \{started "cp /bin/true \"$TMPDIR/t\" && \"$TMPDIR/t\""}"
