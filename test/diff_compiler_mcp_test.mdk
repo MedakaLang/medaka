@@ -2443,15 +2443,42 @@ byNameRun dir =
     _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
     _ <- writeOk "\{dir}/lib.mdk" byNameLib
     _ <- writeOk "\{dir}/main.mdk" byNameMain
+    _ <- writeOk
+      "\{dir}/pets.mdk"
+      "public export data Pet = { name : String }\n\ncalled : Pet -> String\ncalled p = p.name\n"
     sessionAnswers dir [
       named "greet",
       named "name",
       named "lib.Person.name",
       named "nothingHere",
+      (
+        "medaka_find",
+        jObject [("name", JString "name"), ("file", JString "pets.mdk")],
+      ),
+      (
+        "medaka_find",
+        jObject [
+          ("name", JString "Pet.name"),
+          ("file", JString "pets.mdk"),
+          ("line", JInt 1),
+        ],
+      ),
     ]
   match staged
     Err e => fail e
-    Ok [greet, shared, narrowed, unknown] => expectEach [
+    Ok [greet, shared, narrowed, unknown, inFile, onLine] => expectEach [
+      (
+        "a file beside a name means the declaration of that file",
+        expectTextContainsAll
+          ["2 references in 1 file", "  4:13  called p = p.name"]
+          (resultText inFile),
+      ),
+      (
+        "a name beside a line is looked for on that line",
+        expectTextContainsAll
+          ["2 references in 1 file", "  4:13  called p = p.name"]
+          (resultText onLine),
+      ),
       (
         "each use with its source line",
         expectTextContainsAll
@@ -2466,8 +2493,8 @@ byNameRun dir =
         "a shared name offers each of its declarations",
         expectTextContainsAll
           [
-            "AMBIGUOUS: 2 declarations", "`name`: lib.Person.name",
-            "`name`: lib.Town.name"
+            "AMBIGUOUS: 3 declarations", "`name`: lib.Person.name",
+            "`name`: lib.Town.name", "`name`: pets.name"
           ]
           (resultText shared),
       ),

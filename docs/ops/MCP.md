@@ -43,7 +43,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | Tool | Args | What it does |
 |------|------|---------------|
 | `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
-| `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling |
+| `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling. Where several declarations have the `name`, a `file` beside it means those the file declares; a `name` beside a `line` is looked for on that line, as `symbol` is |
 | `medaka_find` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's); each row has a signature, doc comment, location and `handle` |
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |

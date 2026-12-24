@@ -185,13 +185,25 @@ subjectOf tool session stdlibDir args = match textField "handle" args
       let name = match (named snap written, textField "file" args)
         ([], Some file) => unqualified snap file written
         _ => written
-      match named snap name
+      match declaredIn snap (textField "file" args) (named snap name)
         [] =>
           Err
             "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
         [symbol] => Ok (BySymbol snap symbol)
         several => Ok (Undecided snap (trim name) several)
     _ => map ByPlace (placeOf tool session stdlibDir args)
+
+-- Of several declarations of one name, those that [file] declares, when it declares
+-- any: the file a caller names beside a name says which of them is meant.
+declaredIn : Snapshot -> Option String -> List Symbol -> <FileRead> List Symbol
+declaredIn snap file symbols = match andThen file (pathInSnapshot snap)
+  None => symbols
+  Some path =>
+    let isHere s = match s.sySite
+      Site at _ => at == path
+    match filter isHere symbols
+      [] => symbols
+      here => here
 
 -- [name] with the qualifier that an import of [file] binds written as the module it
 -- stands for: under `import map as M`, `M.get` is `map.get`, and under any import of
@@ -316,13 +328,22 @@ placeOf tool session stdlibDir args = match (
 -- the column chooses among its places on the line, so a column counted from 1 or in
 -- other units still finds the name.
 atOf : String -> Json -> Result String (At, Option Int)
-atOf tool args = match (intField "col" args, textField "symbol" args)
+atOf tool args = match (intField "col" args, nameOnLine args)
   (Some col, Some name) => Ok (AtName name, Some col)
   (None, None) =>
     Err
       "\{tool}: missing argument — provide 'col' (integer) or 'symbol' (string)"
   (Some col, None) => Ok (AtColumn col, None)
   (None, Some name) => Ok (AtName name, None)
+
+-- The name a call with a `line` looks for on it: its `symbol`, or else the last part
+-- of its `name`, so that a `name` given with a `line` is found there.
+nameOnLine : Json -> Option String
+nameOnLine args = match textField "symbol" args
+  Some symbol => Some symbol
+  None => andThen (textField "name" args) (written => andThen (last
+    (split " " (trim written))) (w =>
+    last (split "." w)))
 
 -- The place among [tokens], those of the line, that a name with a column means: the
 -- name's nearest to the column.  A name the line does not have stays a name, for the
