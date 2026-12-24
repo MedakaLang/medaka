@@ -953,31 +953,32 @@ binderAuth scope rigid outward roles cell = match roles.rlTyped
     ALink _ _ _ => False
   None => localRigidAuth scope rigid cell
 
--- Every owned flexible variable takes the join of its lower bounds, its
--- least solution.  Variables bounded by each other collapse to one
+-- The solve in which every owned flexible variable takes the join of its lower bounds,
+-- its least solution.  Variables bounded by each other collapse to one
 -- representative first, so no solution can refer back to itself.  [widen]
 -- is the checker's policy for a solution that names something a variable of
 -- the given level may not see (an existential opened in a scope younger than
 -- the variable); it is applied to every solution written.
-solveOwnedAuthorities : SummaryScope c ->
+ownedSolve : SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
   Map Int (List Int) ->
   (Ref Authvar -> Bool) ->
   (Int -> Authority -> Authority) ->
-  Unit
-solveOwnedAuthorities scope rigid outward held internal widen =
+  AuthSolve
+ownedSolve scope rigid outward held internal widen =
   let owned =
     cell =>
       ownedFlexibleAuth scope rigid cell
         && not (M.has (authvarId cell) held)
         && not (M.has (authvarId cell) outward)
-  solveAuthorities
-    owned
-    (cell => M.has (authvarId cell) rigid)
-    (cell => owned cell && internal cell)
-    widen
-    (reverseL scope.essAuthorities.value)
+  AuthSolve {
+    asOwned = owned,
+    asFixed = cell => M.has (authvarId cell) rigid,
+    asHeld = held,
+    asDefaultable = cell => owned cell && internal cell,
+    asWiden = widen,
+  }
 
 -- A universal is never outward: it is rigid in the scope that declared it,
 -- which decides every obligation over it.
@@ -1003,7 +1004,9 @@ outsideAuth scope outward cell = match !cell
 -- choice between two quantified authorities (a callee's instantiated binder)
 -- takes its least solution in terms of them; eligibility is then decided on
 -- what remains, and a quantifiable variable that is not eligible is solved as
--- any owned variable is.  Returns the eligible variables.
+-- any owned variable is.  Solving those no joined bound reaches can leave another
+-- eligible, so eligibility is decided again before a joined bound fixes any.  Returns
+-- the eligible variables.
 solveOwnedStaged : SummaryScope c ->
   Map Int Unit ->
   ScopeRoles ->
@@ -1011,40 +1014,42 @@ solveOwnedStaged : SummaryScope c ->
   Map Int (List Int)
 solveOwnedStaged scope rigid roles widen =
   let quantifiable = roles.rlQuantified ()
+  let outward = withoutRigid rigid roles.rlOutward
+  let holding held =
+    ownedSolve scope rigid outward held (internalAuth roles) widen
+  let wanteds = reverseL scope.essAuthorities.value
+  solveAuthorities (holding quantifiable) wanteds
   if M.isEmpty quantifiable then
-    solveOwnedAuthorities
-      scope
-      rigid
-      (withoutRigid rigid roles.rlOutward)
-      M.empty
-      (internalAuth roles)
-      widen
     M.empty
   else
-    let outward = withoutRigid rigid roles.rlOutward
-    solveOwnedAuthorities
-      scope
-      rigid
-      outward
-      quantifiable
-      (internalAuth roles)
-      widen
-    let eligible =
-      residualEligible
-        scope
-        (roles.rlQuantified ())
-        outward
-        rigid
-        (roles.rlMemberAuths ())
-        scope.essAuthorities.value
-    solveOwnedAuthorities
-      scope
-      rigid
-      outward
+    let eligible = eligibleAuths scope rigid roles outward
+    if solveUnjoined (holding eligible) wanteds then
+      let stillEligible = eligibleAuths scope rigid roles outward
+      solveAuthorities (holding stillEligible) wanteds
+      stillEligible
+    else
       eligible
-      (internalAuth roles)
-      widen
-    eligible
+
+-- The variables to keep for residuals (`residualEligible`), once those that bound each
+-- other are linked: two members that hold them then hold one variable.
+eligibleAuths : SummaryScope c ->
+  Map Int Unit ->
+  ScopeRoles ->
+  Map Int Unit ->
+  Map Int (List Int)
+eligibleAuths scope rigid roles outward =
+  linkCycles
+    (cell =>
+      ownedFlexibleAuth scope rigid cell
+        && not (M.has (authvarId cell) outward))
+    scope.essAuthorities.value
+  residualEligible
+    scope
+    (roles.rlQuantified ())
+    outward
+    rigid
+    (roles.rlMemberAuths ())
+    scope.essAuthorities.value
 
 -- The quantifiable variables whose obligations become residuals rather than
 -- being solved, each with the members that keep them: those whose whole
@@ -1187,35 +1192,101 @@ mentioningMembers mentions ids = go 0 mentions
 lowerBoundsOf : (Ref Authvar -> Bool) ->
   (Ref Authvar -> Bool) ->
   AuthWanted c ->
-  List (Ref Authvar, Authority)
+  List LowerBound
 lowerBoundsOf owned fixed w = match authNorm w.awUpper
-  AVar cell if owned cell => [(cell, w.awLower)]
+  AVar cell if owned cell => [
+    LowerBound {
+      lbCell = cell,
+      lbLower = w.awLower,
+      lbJoined = False,
+    },
+  ]
   AJoin ms =>
     let settled = m => allList fixed (authVars m)
     match filter (m => not (settled m)) ms
       [AVar cell] if owned cell =>
         map
-          (lower => (cell, lower))
+          (lower => LowerBound {
+            lbCell = cell,
+            lbLower = lower,
+            lbJoined = True,
+          })
           (filter settled (authBeyond w.awLower (AJoin (filter settled ms))))
       _ => []
   _ => []
 
-solveAuthorities : (Ref Authvar -> Bool) ->
-  (Ref Authvar -> Bool) ->
-  (Ref Authvar -> Bool) ->
-  (Int -> Authority -> Authority) ->
-  List (AuthWanted c) ->
-  Unit
-solveAuthorities owned fixed defaultable widen wanteds =
+-- A lower bound of one variable; [lbJoined] when its upper side was a join.
+data LowerBound = LowerBound {
+  lbCell : Ref Authvar,
+  lbLower : Authority,
+  lbJoined : Bool,
+}
+
+-- What one solve of a set of obligations may do: solve the [asOwned] variables, give
+-- the unbounded [asDefaultable] ones the empty authority, and rely on the [asFixed]
+-- ones, which no solve changes.  [asHeld] are the variables a later solve decides.
+data AuthSolve = AuthSolve {
+  asOwned : Ref Authvar -> Bool,
+  asFixed : Ref Authvar -> Bool,
+  asHeld : Map Int (List Int),
+  asDefaultable : Ref Authvar -> Bool,
+  asWiden : Int -> Authority -> Authority,
+}
+
+-- A variable bounded below by a held one is solved from its unjoined bounds alone: the
+-- rest of each joined bound is then an obligation on the held variable, which a scheme
+-- can keep.  The variables no joined bound reaches are solved first, so a chain of them
+-- reads through to a held one.
+solveAuthorities : AuthSolve -> List (AuthWanted c) -> Unit
+solveAuthorities solve wanteds =
+  if solveUnjoined solve wanteds then
+    let bounds = flatMap (lowerBoundsOf solve.asOwned solve.asFixed) wanteds
+    let mentionsHeld b =
+      not b.lbJoined
+        && anyList
+          (cell => M.has (authvarId cell) solve.asHeld)
+          (authVars b.lbLower)
+    let underHeld = boundedIds (filter mentionsHeld bounds)
+    solveLowerBounds
+      solve
+      wanteds
+      (filter
+        (b => not (b.lbJoined && M.has (authvarId b.lbCell) underHeld))
+        bounds)
+
+-- Solve the variables no joined bound reaches.  Whether any variable is left; until none
+-- is, a variable without a bound may still be given one, so none takes the empty
+-- authority.
+solveUnjoined : AuthSolve -> List (AuthWanted c) -> Bool
+solveUnjoined solve wanteds =
+  let bounds = flatMap (lowerBoundsOf solve.asOwned solve.asFixed) wanteds
+  let joined = boundedIds (filter (b => b.lbJoined) bounds)
+  let pending = not (M.isEmpty joined)
+  let unjoined cell = not (M.has (authvarId cell) joined)
+  solveLowerBounds
+    { solve |
+      asOwned = cell => solve.asOwned cell && unjoined cell,
+      asDefaultable = cell => not pending && solve.asDefaultable cell,
+    }
+    wanteds
+    (filter (b => unjoined b.lbCell) bounds)
+  pending
+
+boundedIds : List LowerBound -> Map Int Unit
+boundedIds bounds =
+  fold (acc b => M.insert (authvarId b.lbCell) () acc) M.empty bounds
+
+solveLowerBounds : AuthSolve -> List (AuthWanted c) -> List LowerBound -> Unit
+solveLowerBounds solve wanteds bounds =
   let lowers =
     fold
-      (acc bound =>
-        let id = authvarId (fst bound)
-        M.insert id (fst bound, snd bound :: lowersOf id acc) acc)
+      (acc b =>
+        let id = authvarId b.lbCell
+        M.insert id (b.lbCell, b.lbLower :: lowersOf id acc) acc)
       M.empty
-      (flatMap (lowerBoundsOf owned fixed) wanteds)
+      bounds
   match M.keys lowers
-    [] => bottomUnbounded defaultable wanteds
+    [] => bottomUnbounded solve.asDefaultable wanteds
     ids =>
       let names = map intToString ids
       let idOfName =
@@ -1227,15 +1298,15 @@ solveAuthorities owned fixed defaultable widen wanteds =
               (intToString id)
               (map
                 intToString
-                (dependencies owned lowers (snd (nodeOf id lowers))))
+                (dependencies solve.asOwned lowers (snd (nodeOf id lowers))))
               acc)
           M.empty
           ids
       fold
-        (_ members => solveClass lowers idOfName widen members)
+        (_ members => solveClass lowers idOfName solve.asWiden members)
         ()
         (tarjanSCCs names edges)
-      bottomUnbounded defaultable wanteds
+      bottomUnbounded solve.asDefaultable wanteds
 
 -- An owned variable no obligation bounds below (it only ever appears on the
 -- lower side, or every lower bound it had was itself unbounded) is still
@@ -1266,9 +1337,7 @@ lowersOf id m = match M.get id m
   Some (_, ls) => ls
   None => []
 
-nodeOf : Int ->
-  Map Int (Ref Authvar, List Authority) ->
-  (Ref Authvar, List Authority)
+nodeOf : Int -> Map Int (Ref Authvar, List a) -> (Ref Authvar, List a)
 nodeOf id m = optionOrPanic "missing authority equation vertex" (M.get id m)
 
 dependencies : (Ref Authvar -> Bool) ->
@@ -1292,39 +1361,79 @@ solveClass : Map Int (Ref Authvar, List Authority) ->
   (Int -> Authority -> Authority) ->
   List String ->
   Unit
-solveClass _ _ _ [] = ()
-solveClass nodes idOfName widen (first :: rest) =
-  let repId = idOfVertex idOfName first
-  let (rep, _) = nodeOf repId nodes
-  let members = map (idOfVertex idOfName) rest
-  -- every member will read the representative's solution, so it is widened
-  -- for the oldest of them, found before the members are linked (a linked
-  -- cell reports its target's level)
-  let oldest =
-    fold
-      (acc id =>
-        let (cell, _) = nodeOf id nodes
-        min acc (authvarLevel cell))
-      (authvarLevel rep)
-      members
-  -- one pattern-ranging member makes the class pattern-ranging: every member
-  -- reads the representative, so its solution is the least pattern above the
-  -- lower bounds (`linkAuthvar`)
-  if anyList
-    (id => authvarIsPattern (fst (nodeOf id nodes)))
-    (repId :: members) then
-    markAuthvarPattern rep
-  fold
-    (_ id =>
-      let (cell, _) = nodeOf id nodes
-      linkAuthvar cell (AVar rep))
-    ()
-    members
-  let all = flatMap (id => snd (nodeOf id nodes)) (repId :: members)
-  let kept = filter (q => not (isVar repId q)) (joinMembers (authJoinAll all))
-  match kept
+solveClass nodes idOfName widen members =
+  let ids = map (idOfVertex idOfName) members
+  match map (id => fst (nodeOf id nodes)) ids
     [] => ()
-    _ => linkAuthvar rep (widen oldest (authJoinAll kept))
+    rep :: rest =>
+      linkCycle rep rest
+      let all = flatMap (id => snd (nodeOf id nodes)) ids
+      let kept =
+        filter
+          (q => not (isVar (authvarId rep) q))
+          (joinMembers (authJoinAll all))
+      match kept
+        [] => ()
+        _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+
+-- Variables bounded by each other are one variable: the others link to [rep].  Each
+-- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
+-- when any is, since its solution is then the least pattern above the lower bounds
+-- (`linkAuthvar`).
+linkCycle : Ref Authvar -> List (Ref Authvar) -> Unit
+linkCycle rep others =
+  let oldest =
+    fold (acc cell => min acc (authvarLevel cell)) (authvarLevel rep) others
+  retainAuthAt M.empty oldest rep
+  if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
+  each (cell => linkAuthvar cell (AVar rep)) others
+
+-- Link the variables of [owned] that the unjoined bounds of [wanteds] make equal, and
+-- solve none.
+linkCycles : (Ref Authvar -> Bool) -> List (AuthWanted c) -> Unit
+linkCycles owned wanteds =
+  let cells =
+    fold
+      (acc w => match authNorm w.awUpper
+        AVar cell if owned cell =>
+          fold
+            (m lower => match lower
+              AVar other if owned other => insertBound cell other m
+              _ => m)
+            acc
+            (joinMembers w.awLower)
+        _ => acc)
+      M.empty
+      wanteds
+  let edges =
+    M.foldWithKey
+      (acc id node =>
+        M.insert
+          (intToString id)
+          (map (lower => intToString (authvarId lower)) (snd node))
+          acc)
+      M.empty
+      cells
+  let idOfName =
+    M.foldWithKey (acc id _ => M.insert (intToString id) id acc) M.empty cells
+  each
+    (names => match map (n => fst (nodeOf (idOfVertex idOfName n) cells)) names
+      rep :: others if isNonEmptyL others => linkCycle rep others
+      _ => ())
+    (tarjanSCCs (M.keys edges) edges)
+
+-- [lower] among the lower bounds of [cell], itself a vertex.
+insertBound : Ref Authvar ->
+  Ref Authvar ->
+  Map Int (Ref Authvar, List (Ref Authvar)) ->
+  Map Int (Ref Authvar, List (Ref Authvar))
+insertBound cell lower cells =
+  let lowers = option [] snd (M.get (authvarId cell) cells)
+  let bounded = M.insert (authvarId cell) (cell, lower :: lowers) cells
+  if M.has (authvarId lower) bounded then
+    bounded
+  else
+    M.insert (authvarId lower) (lower, []) bounded
 
 idOfVertex : Map String Int -> String -> Int
 idOfVertex idOfName name =
@@ -1485,10 +1594,14 @@ closeRootAuthorities solver rigid exported widen =
   let wanteds = reverseL solver.essRoot.value
   let owned = cell => not (M.has (authvarId cell) rigid)
   solveAuthorities
-    owned
-    (cell => M.has (authvarId cell) rigid)
-    (cell => owned cell && not (M.has (authvarId cell) exported))
-    widen
+    AuthSolve {
+      asOwned = owned,
+      asFixed = cell => M.has (authvarId cell) rigid,
+      asHeld = M.empty,
+      asDefaultable =
+        cell => owned cell && not (M.has (authvarId cell) exported),
+      asWiden = widen,
+    }
     wanteds
   solver.essRoot := []
   distinctFailures
