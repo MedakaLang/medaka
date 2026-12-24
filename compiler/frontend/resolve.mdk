@@ -3326,7 +3326,9 @@ duplicateErrors preludeDecls prog =
   let preludeIfaces = map fst (interfaceList preludeDecls)
   let ifaceClashes = reservedClashes "prelude interface" preludeIfaces ifaces
   -- `IO` in a row is shorthand for the host's labels, never one label
-  reservedClashes "built-in effect label" ["IO"] (namedLocs effectNames prog)
+  let effects = namedLocs effectNames prog
+  reservedClashes "built-in effect label" ["IO"] effects
+    ++ ownDups "effect" effects omEmpty
     ++ reservedClashes "built-in type" primitiveTypes types
     ++ ownDups "type" types omEmpty
     ++ reservedClashes "built-in constructor" primitiveConstructors ctors

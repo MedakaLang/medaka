@@ -1,0 +1,8 @@
+effect Store Prefix
+
+effect Store
+
+save : String -> <Store> Unit
+save _ = ()
+
+main = save "a"
