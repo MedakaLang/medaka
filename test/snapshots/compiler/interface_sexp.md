@@ -192,7 +192,7 @@ authNode (AVar cell) = match !cell
     boolNode pat,
     optionSExp binderNode binder,
   ]
-  ALink id _ _ => unzonked "the linked authority variable \{id}"
+  ALink id _ _ _ => unzonked "the linked authority variable \{id}"
 authNode (AJoin members) = tagged "ajoin" [SList (map authNode members)]
 authNode (AProduct axes) =
   tagged "aproduct" [listSExp (pairSExp SAtom authNode) axes]
@@ -1954,7 +1954,7 @@ decodeParsed _ _ top =
 (DFunDef false "unzonked" ((PVar "what")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " reached the printer unzonked")))))
 (DTypeSig false "authNode" (TyFun (TyCon "Authority") (TyCon "SExp")))
 (DFunDef false "authNode" ((PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "tagged") (ELit (LString "const"))) (EListLit (EApp (EVar "paramNode") (EVar "p")))))
-(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
+(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
 (DFunDef false "authNode" ((PCon "AJoin" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "ajoin"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "authNode")) (EVar "members"))))))
 (DFunDef false "authNode" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "aproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "authNode"))) (EVar "axes")))))
 (DTypeSig false "labelNode" (TyFun (TyCon "EffLabel") (TyCon "SExp")))
@@ -2624,7 +2624,7 @@ decodeParsed _ _ top =
 (DFunDef false "unzonked" ((PVar "what")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " reached the printer unzonked")))))
 (DTypeSig false "authNode" (TyFun (TyCon "Authority") (TyCon "SExp")))
 (DFunDef false "authNode" ((PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "tagged") (ELit (LString "const"))) (EListLit (EApp (EVar "paramNode") (EVar "p")))))
-(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
+(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
 (DFunDef false "authNode" ((PCon "AJoin" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "ajoin"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "authNode")) (EVar "members"))))))
 (DFunDef false "authNode" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "aproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "authNode"))) (EVar "axes")))))
 (DTypeSig false "labelNode" (TyFun (TyCon "EffLabel") (TyCon "SExp")))

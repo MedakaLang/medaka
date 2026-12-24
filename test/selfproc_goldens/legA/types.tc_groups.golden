@@ -23,11 +23,10 @@ checkSigsTooGeneral : ModuleCtx -> List (String, Ty, List (String, Mono)) -> Uni
 clauseIsNonFunction : FunClause -> Bool
 clauseIsValue : TcEnv -> FunClause -> Bool
 clauseRefs : (List Pat, Expr) -> List String
-clauseRefsUnder : Map String Unit -> (List Pat, Expr) -> List String
+clauseRefsUnder : Map String Unit -> (List Pat, Expr) -> List String -> List String
 clausesAreValue : TcEnv -> List FunClause -> Bool
 clausesDenoteValue : ModuleCtx -> Map String Unit -> String -> List (List Pat, Expr) -> Bool
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
-clausesRefsUnder : Map String Unit -> List FunClause -> List String
 clausesSpanLoc : List FunClause -> Option Loc
 componentKey : List OpenGoal -> List (Ref Tyvar) -> String
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
@@ -61,16 +60,17 @@ filterNonSelf : String -> List String -> List String
 fixedSibling : Int -> List (Int, String) -> Option String
 followRequireGoal : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 forwardedVecObls : ModuleCtx -> Bool -> List Int -> List (IfaceRef, List Mono, Option Loc) -> List VecObl
-freeArmEVars : Map String Unit -> Arm -> List String
-freeEVars : Map String Unit -> Expr -> List String
-freeFieldEVars : Map String Unit -> FieldAssign -> List String
-freeGuardArmEVars : Map String Unit -> GuardArm -> List String
-freeGuardsEVars : Map String Unit -> List Guard -> Expr -> List String
-freeInterpEVars : Map String Unit -> InterpPart -> List String
-freeKvEVars : Map String Unit -> (Expr, Expr) -> List String
-freeLetBindEVars : Map String Unit -> LetBind -> List String
-freeName : Map String Unit -> String -> List String
-freeStmtsEVars : Map String Unit -> List DoStmt -> List String
+freeArmEVars : Map String Unit -> Arm -> List String -> List String
+freeEVars : Map String Unit -> Expr -> List String -> List String
+freeEach : (a -> List String -> List String) -> List a -> List String -> List String
+freeFieldEVars : Map String Unit -> FieldAssign -> List String -> List String
+freeGuardArmEVars : Map String Unit -> GuardArm -> List String -> List String
+freeGuardsEVars : Map String Unit -> List Guard -> Expr -> List String -> List String
+freeInterpEVars : Map String Unit -> InterpPart -> List String -> List String
+freeKvEVars : Map String Unit -> (Expr, Expr) -> List String -> List String
+freeLetBindEVars : Map String Unit -> LetBind -> List String -> List String
+freeName : Map String Unit -> String -> List String -> List String
+freeStmtsEVars : Map String Unit -> List DoStmt -> List String -> List String
 funClauseEVars : FunClause -> List String
 genBindingRestricted : DynCtx -> Map Int Unit -> List AuthResidual -> Bool -> EffRow -> Mono -> Scheme
 genLocalBinding : DynCtx -> GoalMarks -> List AuthResidual -> Bool -> Mono -> Scheme

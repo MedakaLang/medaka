@@ -62,6 +62,7 @@ import frontend.ast.{
   variantFieldTys,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{reverseL}
 
 -- A violated scope invariant, with the span of the nearest enclosing `ELoc`
@@ -141,7 +142,7 @@ localRefFaults d = reverseL (bodiesFaults (declBodies d) [])
 -- The faults of one clause: its parameters bind over its body.
 export
 clauseRefFaults : List Pat -> Expr -> List RefFault
-clauseRefFaults ps body = reverseL (paramsFaults ps [] None body [])
+clauseRefFaults ps body = reverseL (paramsFaults ps noScope None body [])
 
 -- The clause-3 faults of every expression body a declaration holds: each
 -- `Global i` for which [declared] answers `False`.
@@ -182,22 +183,37 @@ globalFaults declared loc0 e0 acc0 = go loc0 e0 acc0
     goAll _ [] acc = acc
     goAll loc (x :: rest) acc = goAll loc rest (go loc x acc)
 
--- Every binder in scope, innermost first.  A body's scope holds a handful of
--- binders, so a cons per binder and a scan per reference allocate less than a
--- persistent map keyed by name.
-type Scope = List (String, BinderId)
+-- Every binder in scope: the latest ones innermost first, with their count, then
+-- the innermost of each name among the older ones.  Most bodies hold a handful of
+-- binders, for which a cons per binder and a scan per reference allocate less than a
+-- persistent map; `scopeRun` bounds that scan in a body that holds many.
+data Scope = Scope Int (List (String, BinderId)) (OrdMap BinderId)
+
+noScope : Scope
+noScope = Scope 0 [] omEmpty
+
+scopeRun : Int
+scopeRun = 32
+
+bindIn : (String, BinderId) -> Scope -> Scope
+bindIn nb (Scope k recent older)
+  | k < scopeRun = Scope (k + 1) (nb :: recent) older
+  | otherwise = Scope 1 [nb] (omFromPairs (reverseL recent) older)
+
+innermost : String -> Scope -> Option BinderId
+innermost n (Scope _ recent older) = go recent
+  where
+    go [] = omLookup n older
+    go ((m, b) :: rest) = if n == m then Some b else go rest
 
 holdsName : String -> Scope -> Bool
-holdsName _ [] = False
-holdsName n ((m, _) :: rest) = n == m || holdsName n rest
+holdsName n sc = isSome (innermost n sc)
 
--- Whether [b] is the innermost binder of [n]: the scope is innermost first, so
--- the first entry spelling [n] is the one a read must name.
+-- Whether [b] is the innermost binder of [n], the one a read must name.
 holdsBinder : String -> BinderId -> Scope -> Bool
-holdsBinder n b sc = go sc
-  where
-    go [] = False
-    go ((m, c) :: rest) = if n == m then b == c else go rest
+holdsBinder n b sc = match innermost n sc
+  Some c => b == c
+  None => False
 
 bodiesFaults : List DeclBody -> List RefFault -> List RefFault
 bodiesFaults [] acc = acc
@@ -205,16 +221,18 @@ bodiesFaults ((DeclBody owner body) :: rest) acc =
   bodiesFaults rest (ownerFaults owner body acc)
 
 ownerFaults : BodyOwner -> Expr -> List RefFault -> List RefFault
-ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps [] None body acc
-ownerFaults (OwnerImplMethod _ _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps noScope None body acc
+ownerFaults (OwnerImplMethod _ _ ps) body acc =
+  paramsFaults ps noScope None body acc
 ownerFaults (OwnerIfaceDefault _ _ ps) body acc =
-  paramsFaults ps [] None body acc
-ownerFaults (OwnerLetGroup _ ps) body acc = paramsFaults ps [] None body acc
-ownerFaults (OwnerTest _) body acc = walk [] None body acc
+  paramsFaults ps noScope None body acc
+ownerFaults (OwnerLetGroup _ ps) body acc =
+  paramsFaults ps noScope None body acc
+ownerFaults (OwnerTest _) body acc = walk noScope None body acc
 ownerFaults (OwnerProp _ params) body acc =
   scopedFaults
     (map ((PropParam x _ b _) => (x, b)) params)
-    []
+    noScope
     None
     body
     (tysOrigins None (map ((PropParam _ _ _ t) => t) params) acc)
@@ -240,7 +258,7 @@ scopedFaults binders sc loc body acc =
 
 insertBinders : List (String, BinderId) -> Scope -> Scope
 insertBinders [] sc = sc
-insertBinders (nb :: rest) sc = insertBinders rest (nb :: sc)
+insertBinders (nb :: rest) sc = insertBinders rest (bindIn nb sc)
 
 -- One fault per binder that repeats an earlier binder's id.
 sharedFaults : List (String, BinderId) ->

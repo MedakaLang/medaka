@@ -52,6 +52,7 @@ import types.tc_env.{
   ieRowsOwnedBy,
   ifaceTabKey,
   implAccFinish,
+  implScopesOf,
   instRefMid,
   lastComponent,
   lookupCtor,
@@ -76,7 +77,7 @@ import types.tc_types.{
   ModuleCtx(..),
   ModuleCells(..),
 }
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty, omFromNames, omFromPairs, omInsert}
 import types.tc_types.{
   CeRow(..), ImplRow, ImplScope(..), ImplUniverse(..), Kind(..)
 }
@@ -300,6 +301,28 @@ test "impl rows are owned by exactly one module and the owned sets cover the gra
     expectEqual
       (length (ieRowsAll env))
       (length (ieRowsOwnedBy 0 env) + length (ieRowsOwnedBy 1 env)),
+  ]
+
+test "a module's scope holds its reach and the prelude, an unknown module's the prelude" =
+  let ords =
+    omFromPairs [("core", 0), ("amod", 1), ("zmod", 2), ("far", 3)] omEmpty
+  let row = names => omFromNames names omEmpty
+  let scopes =
+    implScopesOf
+      ords
+      (omFromPairs
+        [
+          ("amod", row ["core", "amod"]),
+          ("zmod", row ["core", "amod", "zmod", "gone"]),
+        ]
+        omEmpty)
+  let held mid = match omLookup mid scopes
+    Some (ScopeReach s) => map fst (ScopeMap.entries s)
+    _ => []
+  expectAll [
+    expectEqual [0, 1] (held "amod"),
+    expectEqual [0, 1, 2] (held "zmod"),
+    expectEqual None (map (_ => ()) (omLookup "other" scopes)),
   ]
 
 -- DICT-SEMANTICS §8 I5: a module reads the rows of its own reach.  Ordinal 0 is the

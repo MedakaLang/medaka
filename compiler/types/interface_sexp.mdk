@@ -188,7 +188,7 @@ authNode (AVar cell) = match !cell
     boolNode pat,
     optionSExp binderNode binder,
   ]
-  ALink id _ _ => unzonked "the linked authority variable \{id}"
+  ALink id _ _ _ => unzonked "the linked authority variable \{id}"
 authNode (AJoin members) = tagged "ajoin" [SList (map authNode members)]
 authNode (AProduct axes) =
   tagged "aproduct" [listSExp (pairSExp SAtom authNode) axes]

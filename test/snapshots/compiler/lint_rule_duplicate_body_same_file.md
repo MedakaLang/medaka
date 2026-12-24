@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 import frontend.ast.{Loc(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, filterList, reverseL, joinWith}
+import support.util.{listLen, filterList, reverseL, joinWith, sortUniqS}
 import hash_map.{HashMap, new, insertInPlace, has, getOr}
 import tools.lint_core.{
   Category(..),
@@ -24,7 +24,7 @@ import tools.lint_core.{
   factDupClauses,
   noFix,
 }
-import tools.lint_shared.{lineLoc, ruleNameDuplicateBody, sortUniqS}
+import tools.lint_shared.{lineLoc, ruleNameDuplicateBody}
 
 export
 rule : Rule
@@ -180,10 +180,10 @@ sameFileInsert x (y :: ys)
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DupClause" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "mkRule" false) (mem "factDupClauses" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameDuplicateBody" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameDuplicateBody" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDuplicateBody")) (fa "summary" (ELit (LString "top-level function body is structurally identical to another top-level function in the SAME file (copy-paste; consolidate) — the in-file counterpart of the cross-file rule of the same name"))) (fa "doc" (ELit (LString "Two top-level functions in the same file with structurally identical bodies (location-stripped, above a complexity floor) are copy-paste. Consolidate them. The cross-file arm of the same rule compares across files.\n\nBefore:\n  f x = big x\n  g y = big y   -- same body shape\nAfter:\n  one function, called twice"))) (fa "category" (EVar "Complexity")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleDuplicateBodySameFile")) (EVar "None")))
 (DTypeSig false "dupSameFileComplexityThreshold" (TyCon "Int"))
@@ -223,10 +223,10 @@ sameFileInsert x (y :: ys)
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DupClause" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "mkRule" false) (mem "factDupClauses" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameDuplicateBody" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "ruleNameDuplicateBody" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDuplicateBody")) (fa "summary" (ELit (LString "top-level function body is structurally identical to another top-level function in the SAME file (copy-paste; consolidate) — the in-file counterpart of the cross-file rule of the same name"))) (fa "doc" (ELit (LString "Two top-level functions in the same file with structurally identical bodies (location-stripped, above a complexity floor) are copy-paste. Consolidate them. The cross-file arm of the same rule compares across files.\n\nBefore:\n  f x = big x\n  g y = big y   -- same body shape\nAfter:\n  one function, called twice"))) (fa "category" (EVar "Complexity")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleDuplicateBodySameFile")) (EVar "None")))
 (DTypeSig false "dupSameFileComplexityThreshold" (TyCon "Int"))

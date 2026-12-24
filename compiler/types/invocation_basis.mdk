@@ -2,9 +2,9 @@ import frontend.ast.{
   TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, tabKeyName, lookupTab
 }
 import types.tc_types.{
-  TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
-  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), PolarityTable,
-  manifestDriverFor
+  TcEnv(..), ModuleCtx(..), InvocationBasis(..), InvocationView(..),
+  PublishedInvocationView(..), DriveOutputs(..), DriveInputs(..), Polarity(..),
+  Kind(..), PolarityTable, manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -23,11 +23,24 @@ import map as IdMap
 export
 recordInvocationView : TcEnv -> Unit
 recordInvocationView env =
-  env.teDyn.dcModule.mcCells.invocationViewRef :=
-    InvocationView
-      (spPayloads env.teCtors)
+  env.teDyn.dcModule.mcCells.invocationBasisRef :=
+    CheckedBasis
+      env.teCtors
       env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
       env.teDyn.dcModule.mcCells.dataParamKindsRef.value
+
+-- The view of the module [mctx] checked, or whose served interface it was seated from.
+export
+invocationViewOf : ModuleCtx -> InvocationView
+invocationViewOf mctx = match mctx.mcCells.invocationBasisRef.value
+  CheckedBasis ctors pols kinds => InvocationView (spPayloads ctors) pols kinds
+  RecordedBasis view => view
+
+-- [mctx] seated from the interface that recorded [view].
+export
+seatInvocationView : ModuleCtx -> PublishedInvocationView -> Unit
+seatInvocationView mctx view =
+  mctx.mcCells.invocationBasisRef := RecordedBasis (readInvocationView view)
 
 export
 frozenInvocationView : InvocationView -> InvocationView
@@ -241,6 +254,6 @@ completionInvocationViews entry core views =
       ++ [
         (
           SourceModule entry.mcCells.currentModuleRef.value,
-          entry.mcCells.invocationViewRef.value,
+          invocationViewOf entry,
         ),
       ]

@@ -1,0 +1,44 @@
+-- Tests of the harness's own frame reader, which every LSP and MCP check reads a
+-- server's output through.
+
+import support.util.{utf8Len}
+import test.{expectAll, expectEqual}
+import tools.lsp_harness.{Frame(..), parseFrames}
+
+framed : String -> String
+framed body = "Content-Length: \{intToString (utf8Len body)}\r\n\r\n\{body}"
+
+-- Each frame's declared length, body and whether the body was whole, and whether the
+-- text ended with the last frame.
+read : String -> (List (Int, String, Bool), Bool)
+read text = match parseFrames text
+  (frames, clean) =>
+    (map ((Frame n body whole) => (n, body, whole)) frames, clean)
+
+test "frames are read in order, a length counting bytes" =
+  expectEqual
+    (
+      [(2, "{}", True), (8, "\"é→\" ", True), (0, "", True), (1, "x", True)],
+      True,
+    )
+    (read (stringConcat (map framed ["{}", "\"é→\" ", "", "x"])))
+
+test "a body that holds a header or line ends is not read as one" =
+  let body = "a\r\n\r\nContent-Length: 3\r\n\r\nabc"
+  expectEqual
+    ([(utf8Len body, body, True), (1, "y", True)], True)
+    (read (framed body ++ framed "y"))
+
+test "trailing text is clean only when it is the unit the server prints" = expectAll
+  [
+    expectEqual ([(1, "x", True)], True) (read (framed "x" ++ "0\n")),
+    expectEqual ([(1, "x", True)], False) (read (framed "x" ++ "junk")),
+    expectEqual
+      ([(1, "x", True)], False)
+      (read (framed "x" ++ "Content-Length: 4")),
+    expectEqual
+      ([(1, "x", True), (9, "", False)], False)
+      (read (framed "x" ++ "Content-Length: 9\r\n\r\nabc")),
+    expectEqual ([], False) (read ("junk" ++ framed "x")),
+    expectEqual ([], True) (read ""),
+  ]

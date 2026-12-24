@@ -43,7 +43,8 @@
 -- supply the one-module entry surface.
 
 import types.invocation_basis.{
-  readInvocationView,
+  invocationViewOf,
+  seatInvocationView,
   captureModulesOf,
   invocationResolver,
   slotVariances,
@@ -1409,7 +1410,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
           (addExternNames runtimeDecls omEmpty)
           (publishCore (coreOwnContexts coreCtx) coreSchemes.mbSchemes)
           (omMapValues (_ => ()) coreSchemes.mbStandaloneSchemes)
-          coreCtx.mcCells.invocationViewRef.value
+          (invocationViewOf coreCtx)
       match key
         Some k => seedPreludeInterface k [([join], pi)]
         None => ()
@@ -1440,7 +1441,7 @@ continueFromInterface gctx run pi =
       Ref (IdMap.union pi.piExternNames gctx.builtinExternNamesRef.value),
   }
   let mctx = initialModuleCtx restored
-  mctx.mcCells.invocationViewRef := readInvocationView pi.piInvocationView
+  seatInvocationView mctx pi.piInvocationView
   (bindings, corePub, mctx)
 
 preludePreambleMemoRef : Ref (Option (((Int, Int), String), PreludePreamble))
@@ -1869,11 +1870,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
           prev.mcGraph.promotionHarvestRef.value
       marked
     GOutDiags => []
-  let view =
-    if omHasKey mid capture then
-      Some mctx.mcCells.invocationViewRef.value
-    else
-      None
+  let view = if omHasKey mid capture then Some (invocationViewOf mctx) else None
   (schemes, diagsPayload tree published errs warns view, mctx)
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
@@ -2331,7 +2328,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       keyed
   if isSome serve then raiseToHighWater coreCtx.mcGraph
   -- Constructor and interface lookups both observe dependency order.
-  let coreView = coreCtx.mcCells.invocationViewRef.value
+  let coreView = invocationViewOf coreCtx
   let ((modules2, perModRaw, views), served, lastCtx) =
     foldModules
       FoldPlan {

@@ -4,7 +4,7 @@ declEnvPolarityEntries : List (TabKey, List Polarity) -> List Decl -> List (TabK
 declEnvPolarityEntriesFix : List (TabKey, List Polarity) -> List Decl -> List (TabKey, List Polarity)
 declEnvPolarityFixGo : List (TabKey, List Polarity) -> List Decl -> Int -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
 declEnvRowPolarityEntries : Int -> DeclEnvModule -> List (TabKey, List Polarity) -> List (TabKey, List Polarity)
-declHasPolarityEntry : Map String (List TabKey) -> Decl -> Bool
+declHasPolarityEntry : Map String (List (TabKey, List Polarity)) -> Decl -> Bool
 declPolarityKeys : List Decl -> List TabKey
 fieldTyOf : Field -> Ty
 inferParamPolarities : List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List Polarity

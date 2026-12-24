@@ -1,5 +1,5 @@
 # META
-source_lines=4346
+source_lines=4386
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -101,6 +101,7 @@ import support.ordmap.{
   omInsert,
   omKeys,
   omLookup,
+  omMapValues,
   OrdMap,
 }
 import map as ScopeMap
@@ -716,7 +717,26 @@ export
 implAccFinish : ImplAcc -> ImplEnv
 implAccFinish ia =
   let env = ia.iaEnv
-  ImplEnv { env | ieRows = reverseL env.ieRows }
+  ieSeatRows (reverseL env.ieRows) env
+
+-- [env] with [rows], in build order, as its population.
+ieSeatRows : List ImplRow -> ImplEnv -> ImplEnv
+ieSeatRows rows env = ImplEnv { env |
+  ieRows = rows,
+  ieRequiring = filterList (r => isNonEmptyL (ieRowRequires r)) rows,
+  ieOwned = fold fileOwned ScopeMap.empty (reverseL rows),
+}
+
+-- [r] ahead of the rows its module already has: [owned] is filled from the last row.
+fileOwned : ScopeMap.Map Int (List ImplRow) ->
+  ImplRow ->
+  ScopeMap.Map Int (List ImplRow)
+fileOwned owned r =
+  let ord = ieRowOrd r
+  ScopeMap.insert ord (r :: optionOr [] (ScopeMap.get ord owned)) owned
+
+ieRowRequires : ImplRow -> List Require
+ieRowRequires (ImplRow _ _ _ _ reqs _ _) = reqs
 
 export
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
@@ -995,19 +1015,26 @@ scopeRows scope rows =
   else
     filterList (r => ieInScope scope (ieRowOrd r)) rows
 
--- The scope of module [mid]: the ordinals of `deReach`'s row for it, with the
--- prelude and [mid] itself.  A module the envelope does not know reaches only the
--- prelude, so its goals are rejected rather than answered from the whole graph.
+-- Each module's scope: the ordinals [ords] gives the modules of its [reach] row,
+-- itself among them, with the prelude.
+export
+implScopesOf : OrdMap Int -> OrdMap (OrdMap Unit) -> OrdMap ImplScope
+implScopesOf ords reach = omMapValues (scopeOfReach ords) reach
+
+scopeOfReach : OrdMap Int -> OrdMap Unit -> ImplScope
+scopeOfReach ords row =
+  ScopeReach
+    (ScopeMap.fromList
+      ((0, ())
+        :: filterMap (m => map (o => (o, ())) (omLookup m ords)) (omKeys row)))
+
+-- A module the envelope does not know reaches only the prelude, so its goals are
+-- rejected rather than answered from the whole graph.
 ieScopeFor : String -> DeclEnvs -> ImplScope
 ieScopeFor mid envs =
-  let reach = optionOr omEmpty (omLookup mid envs.deReach)
-  ScopeReach
-    (fold
-      (acc m => match omLookup m envs.deOrdIndex
-        Some o => ScopeMap.insert o () acc
-        None => acc)
-      (ScopeMap.fromList [(0, ()), (declEnvsOrdOf mid envs, ())])
-      (omKeys reach))
+  optionOr
+    (ScopeReach (ScopeMap.fromList [(0, ())]))
+    (omLookup mid envs.deScopes)
 
 -- [env] as module [mid] reads it.  One record copy: the rows and buckets are shared
 -- with the whole-graph env, never rebuilt per module.
@@ -1063,6 +1090,11 @@ export
 ieRowsAll : ImplEnv -> List ImplRow
 ieRowsAll env = scopeRows env.ieScope env.ieRows
 
+-- The rows of `ieRowsAll` with a `requires`.
+export
+ieRowsRequiring : ImplEnv -> List ImplRow
+ieRowsRequiring env = scopeRows env.ieScope env.ieRequiring
+
 -- `ieRowOrd r == cur`, NOT `declEnvVisibleAt cur (ieRowOrd r)`.  The latter is the
 -- ordinal PREFIX — every earlier module too — which is a different set and the wrong
 -- one for a per-module sweep; it would also hand `declEnvVisibleAt` another reader,
@@ -1070,7 +1102,7 @@ ieRowsAll env = scopeRows env.ieScope env.ieRows
 -- reason; keep the two spellings the same.
 export
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
-ieRowsOwnedBy cur env = filterList (r => ieRowOrd r == cur) env.ieRows
+ieRowsOwnedBy cur env = optionOr [] (ScopeMap.get cur env.ieOwned)
 
 -- ═══ IE-BLOCK-END ═════════════════════════════════════════════════
 
@@ -2200,7 +2232,11 @@ declKindsSolved : GraphCtx ->
   List (Option (Bool, (TabKey, List Kind)))
 declKindsSolved gctx known ds =
   let heads = kindHeadsOf gctx ds
-  let arrows = filterList (e => anyList kindHasArrow (snd e)) known
+  let arrows =
+    if anyList kindHeadInfers heads then
+      filterList (e => anyList kindHasArrow (snd e)) known
+    else
+      []
   let others = if kindHeadsPassHeads heads then tabNameIndex known else omEmpty
   let start = map (map kindHeadStart) heads
   let solved = kindsFixpoint arrows others heads (listLen ds) start
@@ -2276,6 +2312,10 @@ kindsFixpoint arrows others heads fuel0 cur0 = go fuel0 cur0
       }
       let next = map (map (kindHeadRound reads)) heads
       if fuel <= 0 || sameKindRows cur next then next else go (fuel - 1) next
+
+kindHeadInfers : Option KindHead -> Bool
+kindHeadInfers None = False
+kindHeadInfers (Some (KindHead _ _ _ declared _)) = anyList isNone declared
 
 -- A head whose parameters are all declared has nothing to infer.
 kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
@@ -4218,7 +4258,7 @@ buildFlatImplEnv : List Decl -> ImplEnv
 buildFlatImplEnv prog =
   let rows = implRowsOf "" 0 0 (implDeclFacts prog)
   let indexed = ieIndexRows rows emptyImplEnv
-  ImplEnv { indexed | ieRows = rows }
+  ieSeatRows rows indexed
 
 -- The index-only half of `ieInsertRow`: same keys, same writer, no `ieRows` append.
 -- ARCH B-2.1-a3: both halves now go through the ONE once-per-row seam `ieFileRow`,
@@ -4360,7 +4400,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "plainUsePaths" false) (mem "subjectOf" false) (mem "viewFor" false) (mem "writtenImportsOf" false) (mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false))))
 (DUse false (UseAlias ("map") "ScopeMap"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
@@ -4457,7 +4497,13 @@ methodRowSameNameView rows =
 (DTypeSig false "emptyImplAcc" (TyCon "ImplAcc"))
 (DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))))))
 (DTypeSig true "implAccFinish" (TyFun (TyCon "ImplAcc") (TyCon "ImplEnv")))
-(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))))))))
+(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EApp (EApp (EVar "ieSeatRows") (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))) (EVar "env")))))
+(DTypeSig false "ieSeatRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
+(DFunDef false "ieSeatRows" ((PVar "rows") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EVar "rows")) (fa "ieRequiring" (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isNonEmptyL") (EApp (EVar "ieRowRequires") (EVar "r"))))) (EVar "rows"))) (fa "ieOwned" (EApp (EApp (EApp (EVar "fold") (EVar "fileOwned")) (EVar "ScopeMap.empty")) (EApp (EVar "reverseL") (EVar "rows")))))))
+(DTypeSig false "fileOwned" (TyFun (TyApp (TyApp (TyCon "ScopeMap.Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "ImplRow"))) (TyFun (TyCon "ImplRow") (TyApp (TyApp (TyCon "ScopeMap.Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "ImplRow"))))))
+(DFunDef false "fileOwned" ((PVar "owned") (PVar "r")) (EBlock (DoLet false false (PVar "ord") (EApp (EVar "ieRowOrd") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "ScopeMap.insert") (EVar "ord")) (EBinOp "::" (EVar "r") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "ScopeMap.get") (EVar "ord")) (EVar "owned"))))) (EVar "owned")))))
+(DTypeSig false "ieRowRequires" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Require"))))
+(DFunDef false "ieRowRequires" ((PCon "ImplRow" PWild PWild PWild PWild (PVar "reqs") PWild PWild)) (EVar "reqs"))
 (DTypeSig true "buildImplEnvGo" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "ImplAcc") (TyCon "ImplAcc"))))
 (DFunDef false "buildImplEnvGo" ((PList) (PVar "ia")) (EVar "ia"))
 (DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows"))))))))))
@@ -4504,8 +4550,12 @@ methodRowSameNameView rows =
 (DTypeSig true "scopeRows" (TyFun (TyCon "ImplScope") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))
 (DFunDef false "scopeRows" ((PCon "ScopeAll") (PVar "rows")) (EVar "rows"))
 (DFunDef false "scopeRows" ((PVar "scope") (PVar "rows")) (EIf (EApp (EApp (EVar "allList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows")) (EVar "rows") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows"))))
+(DTypeSig true "implScopesOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyCon "ImplScope")))))
+(DFunDef false "implScopesOf" ((PVar "ords") (PVar "reach")) (EApp (EApp (EVar "omMapValues") (EApp (EVar "scopeOfReach") (EVar "ords"))) (EVar "reach")))
+(DTypeSig false "scopeOfReach" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "ImplScope"))))
+(DFunDef false "scopeOfReach" ((PVar "ords") (PVar "row")) (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EBinOp "::" (ETuple (ELit (LInt 0)) (ELit LUnit)) (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EVar "map") (ELam ((PVar "o")) (ETuple (EVar "o") (ELit LUnit)))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "ords"))))) (EApp (EVar "omKeys") (EVar "row")))))))
 (DTypeSig false "ieScopeFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "ImplScope"))))
-(DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deReach")))) (DoExpr (EApp (EVar "ScopeReach") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "envs") "deOrdIndex")) (arm (PCon "Some" (PVar "o")) () (EApp (EApp (EApp (EVar "ScopeMap.insert") (EVar "o")) (ELit LUnit)) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)) (ETuple (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "envs")) (ELit LUnit))))) (EApp (EVar "omKeys") (EVar "reach")))))))
+(DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EApp (EApp (EVar "optionOr") (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)))))) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deScopes"))))
 (DTypeSig true "ieScopedFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieScopedFor" ((PVar "mid") (PVar "envs") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieScope" (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))))))
 (DTypeSig false "ieInsertRowKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
@@ -4517,8 +4567,10 @@ methodRowSameNameView rows =
 (DFunDef false "ieUniverse" ((PVar "env")) (EApp (EApp (EApp (EVar "ImplUniverse") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))
 (DTypeSig true "ieRowsAll" (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow"))))
 (DFunDef false "ieRowsAll" ((PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieRows")))
+(DTypeSig true "ieRowsRequiring" (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow"))))
+(DFunDef false "ieRowsRequiring" ((PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieRequiring")))
 (DTypeSig true "ieRowsOwnedBy" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
-(DFunDef false "ieRowsOwnedBy" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "cur")))) (EFieldAccess (EVar "env") "ieRows")))
+(DFunDef false "ieRowsOwnedBy" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "ScopeMap.get") (EVar "cur")) (EFieldAccess (EVar "env") "ieOwned"))))
 (DTypeSig false "ceRowKey" (TyFun (TyCon "CeRow") (TyCon "RegKey")))
 (DFunDef false "ceRowKey" ((PCon "CeRow" (PVar "k") PWild PWild PWild PWild PWild PWild PWild PWild)) (EVar "k"))
 (DTypeSig true "ceRowOrd" (TyFun (TyCon "CeRow") (TyCon "Int")))
@@ -4808,7 +4860,7 @@ methodRowSameNameView rows =
 (DTypeSig true "declKindEntriesPublicIn" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))))
 (DFunDef false "declKindEntriesPublicIn" ((PVar "gctx") (PVar "known") (PVar "ds")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "s")) (EMatch (EVar "s") (arm (PCon "Some" (PTuple (PCon "True") (PVar "entry"))) () (EApp (EVar "Some") (EVar "entry"))) (arm PWild () (EVar "None"))))) (EApp (EApp (EApp (EVar "declKindsSolved") (EVar "gctx")) (EVar "known")) (EVar "ds"))))
 (DTypeSig false "declKindsSolved" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "Bool") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))))))
-(DFunDef false "declKindsSolved" ((PVar "gctx") (PVar "known") (PVar "ds")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))) (DoLet false false (PVar "arrows") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "anyList") (EVar "kindHasArrow")) (EApp (EVar "snd") (EVar "e"))))) (EVar "known"))) (DoLet false false (PVar "others") (EIf (EApp (EVar "kindHeadsPassHeads") (EVar "heads")) (EApp (EVar "tabNameIndex") (EVar "known")) (EVar "omEmpty"))) (DoLet false false (PVar "start") (EApp (EApp (EVar "map") (EApp (EVar "map") (EVar "kindHeadStart"))) (EVar "heads"))) (DoLet false false (PVar "solved") (EApp (EApp (EApp (EApp (EApp (EVar "kindsFixpoint") (EVar "arrows")) (EVar "others")) (EVar "heads")) (EApp (EVar "listLen") (EVar "ds"))) (EVar "start"))) (DoExpr (EApp (EApp (EVar "withPublicity") (EVar "heads")) (EVar "solved")))))
+(DFunDef false "declKindsSolved" ((PVar "gctx") (PVar "known") (PVar "ds")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))) (DoLet false false (PVar "arrows") (EIf (EApp (EApp (EVar "anyList") (EVar "kindHeadInfers")) (EVar "heads")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "anyList") (EVar "kindHasArrow")) (EApp (EVar "snd") (EVar "e"))))) (EVar "known")) (EListLit))) (DoLet false false (PVar "others") (EIf (EApp (EVar "kindHeadsPassHeads") (EVar "heads")) (EApp (EVar "tabNameIndex") (EVar "known")) (EVar "omEmpty"))) (DoLet false false (PVar "start") (EApp (EApp (EVar "map") (EApp (EVar "map") (EVar "kindHeadStart"))) (EVar "heads"))) (DoLet false false (PVar "solved") (EApp (EApp (EApp (EApp (EApp (EVar "kindsFixpoint") (EVar "arrows")) (EVar "others")) (EVar "heads")) (EApp (EVar "listLen") (EVar "ds"))) (EVar "start"))) (DoExpr (EApp (EApp (EVar "withPublicity") (EVar "heads")) (EVar "solved")))))
 (DTypeSig true "declKindsReadKnown" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "declKindsReadKnown" ((PVar "gctx") (PVar "ds")) (EApp (EVar "kindHeadsPassHeads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))))
 (DTypeSig false "kindHeadsPassHeads" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyCon "Bool")))
@@ -4833,6 +4885,9 @@ methodRowSameNameView rows =
 (DFunDef false "withPublicity" (PWild PWild) (EListLit))
 (DTypeSig false "kindsFixpoint" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
 (DFunDef false "kindsFixpoint" ((PVar "arrows") (PVar "others") (PVar "heads") (PVar "fuel0") (PVar "cur0")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "cur")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "tabNameIndex") (EBinOp "++" (EApp (EVar "somes") (EVar "cur")) (EVar "arrows")))) (DoLet false false (PVar "reads") (ERecordCreate "KindReads" ((fa "krSlots" (EApp (EVar "headKindsIn") (EVar "table"))) (fa "krHeads" (ELam ((PVar "o") (PVar "n")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EVar "table")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) () (EApp (EVar "Some") (EVar "kinds"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "headKindsIn") (EVar "others")) (EVar "o")) (EVar "n")))))) (fa "krIfaces" (ELam (PWild PWild) (EVar "None")))))) (DoLet false false (PVar "next") (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EVar "kindHeadRound") (EVar "reads")))) (EVar "heads"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EApp (EApp (EVar "sameKindRows") (EVar "cur")) (EVar "next"))) (EVar "next") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "next")))))))) (EApp (EApp (EVar "go") (EVar "fuel0")) (EVar "cur0"))))
+(DTypeSig false "kindHeadInfers" (TyFun (TyApp (TyCon "Option") (TyCon "KindHead")) (TyCon "Bool")))
+(DFunDef false "kindHeadInfers" ((PCon "None")) (EVar "False"))
+(DFunDef false "kindHeadInfers" ((PCon "Some" (PCon "KindHead" PWild PWild PWild (PVar "declared") PWild))) (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")))
 (DTypeSig false "kindHeadRound" (TyFun (TyCon "KindReads") (TyFun (TyCon "KindHead") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "kindHeadRound" ((PVar "reads") (PCon "KindHead" (PVar "key") PWild (PVar "ps") (PVar "declared") (PVar "uses"))) (EIf (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EApp (EApp (EApp (EApp (EVar "kindEvidence") (EVar "reads")) (EVar "ps")) (EVar "declared")) (EVar "uses"))) (EVar "ps")) (EVar "declared"))) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EListLit)) (EVar "ps")) (EVar "declared")))))
 (DTypeSig false "kindEvidence" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
@@ -5188,7 +5243,7 @@ methodRowSameNameView rows =
 (DTypeSig true "builtinIfaceRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "IfaceRef"))))
 (DFunDef false "builtinIfaceRef" ((PVar "gctx") (PVar "c")) (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "builtinClassName") (EVar "c"))) (fa "irOrigin" (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))))))
 (DTypeSig true "buildFlatImplEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplEnv")))
-(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "indexed") ((fa "ieRows" (EVar "rows")))))))
+(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EApp (EApp (EVar "ieSeatRows") (EVar "rows")) (EVar "indexed")))))
 (DTypeSig false "ieIndexRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieIndexRows" ((PList) (PVar "env")) (EVar "env"))
 (DFunDef false "ieIndexRows" ((PCons (PVar "r") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "ieIndexRows") (EVar "rest")) (EApp (EApp (EVar "ieFileRow") (EVar "r")) (EVar "env"))))
@@ -5224,7 +5279,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "plainUsePaths" false) (mem "subjectOf" false) (mem "viewFor" false) (mem "writtenImportsOf" false) (mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false))))
 (DUse false (UseAlias ("map") "ScopeMap"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
@@ -5321,7 +5376,13 @@ methodRowSameNameView rows =
 (DTypeSig false "emptyImplAcc" (TyCon "ImplAcc"))
 (DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))))))
 (DTypeSig true "implAccFinish" (TyFun (TyCon "ImplAcc") (TyCon "ImplEnv")))
-(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))))))))
+(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EApp (EApp (EVar "ieSeatRows") (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))) (EVar "env")))))
+(DTypeSig false "ieSeatRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
+(DFunDef false "ieSeatRows" ((PVar "rows") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EVar "rows")) (fa "ieRequiring" (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isNonEmptyL") (EApp (EVar "ieRowRequires") (EVar "r"))))) (EVar "rows"))) (fa "ieOwned" (EApp (EApp (EApp (EMethodRef "fold") (EVar "fileOwned")) (EVar "ScopeMap.empty")) (EApp (EVar "reverseL") (EVar "rows")))))))
+(DTypeSig false "fileOwned" (TyFun (TyApp (TyApp (TyCon "ScopeMap.Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "ImplRow"))) (TyFun (TyCon "ImplRow") (TyApp (TyApp (TyCon "ScopeMap.Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "ImplRow"))))))
+(DFunDef false "fileOwned" ((PVar "owned") (PVar "r")) (EBlock (DoLet false false (PVar "ord") (EApp (EVar "ieRowOrd") (EVar "r"))) (DoExpr (EApp (EApp (EApp (EVar "ScopeMap.insert") (EVar "ord")) (EBinOp "::" (EVar "r") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "ScopeMap.get") (EVar "ord")) (EVar "owned"))))) (EVar "owned")))))
+(DTypeSig false "ieRowRequires" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Require"))))
+(DFunDef false "ieRowRequires" ((PCon "ImplRow" PWild PWild PWild PWild (PVar "reqs") PWild PWild)) (EVar "reqs"))
 (DTypeSig true "buildImplEnvGo" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "ImplAcc") (TyCon "ImplAcc"))))
 (DFunDef false "buildImplEnvGo" ((PList) (PVar "ia")) (EVar "ia"))
 (DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows"))))))))))
@@ -5368,8 +5429,12 @@ methodRowSameNameView rows =
 (DTypeSig true "scopeRows" (TyFun (TyCon "ImplScope") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))
 (DFunDef false "scopeRows" ((PCon "ScopeAll") (PVar "rows")) (EVar "rows"))
 (DFunDef false "scopeRows" ((PVar "scope") (PVar "rows")) (EIf (EApp (EApp (EVar "allList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows")) (EVar "rows") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows"))))
+(DTypeSig true "implScopesOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyCon "ImplScope")))))
+(DFunDef false "implScopesOf" ((PVar "ords") (PVar "reach")) (EApp (EApp (EVar "omMapValues") (EApp (EVar "scopeOfReach") (EVar "ords"))) (EVar "reach")))
+(DTypeSig false "scopeOfReach" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "ImplScope"))))
+(DFunDef false "scopeOfReach" ((PVar "ords") (PVar "row")) (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EBinOp "::" (ETuple (ELit (LInt 0)) (ELit LUnit)) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (ETuple (EVar "o") (ELit LUnit)))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "ords"))))) (EApp (EVar "omKeys") (EVar "row")))))))
 (DTypeSig false "ieScopeFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "ImplScope"))))
-(DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deReach")))) (DoExpr (EApp (EVar "ScopeReach") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "envs") "deOrdIndex")) (arm (PCon "Some" (PVar "o")) () (EApp (EApp (EApp (EVar "ScopeMap.insert") (EVar "o")) (ELit LUnit)) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)) (ETuple (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "envs")) (ELit LUnit))))) (EApp (EVar "omKeys") (EVar "reach")))))))
+(DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EApp (EApp (EVar "optionOr") (EApp (EVar "ScopeReach") (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)))))) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deScopes"))))
 (DTypeSig true "ieScopedFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieScopedFor" ((PVar "mid") (PVar "envs") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieScope" (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))))))
 (DTypeSig false "ieInsertRowKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
@@ -5381,8 +5446,10 @@ methodRowSameNameView rows =
 (DFunDef false "ieUniverse" ((PVar "env")) (EApp (EApp (EApp (EVar "ImplUniverse") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))
 (DTypeSig true "ieRowsAll" (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow"))))
 (DFunDef false "ieRowsAll" ((PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieRows")))
+(DTypeSig true "ieRowsRequiring" (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow"))))
+(DFunDef false "ieRowsRequiring" ((PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieRequiring")))
 (DTypeSig true "ieRowsOwnedBy" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
-(DFunDef false "ieRowsOwnedBy" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "cur")))) (EFieldAccess (EVar "env") "ieRows")))
+(DFunDef false "ieRowsOwnedBy" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "ScopeMap.get") (EVar "cur")) (EFieldAccess (EVar "env") "ieOwned"))))
 (DTypeSig false "ceRowKey" (TyFun (TyCon "CeRow") (TyCon "RegKey")))
 (DFunDef false "ceRowKey" ((PCon "CeRow" (PVar "k") PWild PWild PWild PWild PWild PWild PWild PWild)) (EVar "k"))
 (DTypeSig true "ceRowOrd" (TyFun (TyCon "CeRow") (TyCon "Int")))
@@ -5672,7 +5739,7 @@ methodRowSameNameView rows =
 (DTypeSig true "declKindEntriesPublicIn" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))))
 (DFunDef false "declKindEntriesPublicIn" ((PVar "gctx") (PVar "known") (PVar "ds")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "s")) (EMatch (EVar "s") (arm (PCon "Some" (PTuple (PCon "True") (PVar "entry"))) () (EApp (EVar "Some") (EVar "entry"))) (arm PWild () (EVar "None"))))) (EApp (EApp (EApp (EVar "declKindsSolved") (EVar "gctx")) (EVar "known")) (EVar "ds"))))
 (DTypeSig false "declKindsSolved" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "Bool") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))))))
-(DFunDef false "declKindsSolved" ((PVar "gctx") (PVar "known") (PVar "ds")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))) (DoLet false false (PVar "arrows") (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "anyList") (EVar "kindHasArrow")) (EApp (EVar "snd") (EVar "e"))))) (EVar "known"))) (DoLet false false (PVar "others") (EIf (EApp (EVar "kindHeadsPassHeads") (EVar "heads")) (EApp (EVar "tabNameIndex") (EVar "known")) (EVar "omEmpty"))) (DoLet false false (PVar "start") (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EVar "kindHeadStart"))) (EVar "heads"))) (DoLet false false (PVar "solved") (EApp (EApp (EApp (EApp (EApp (EVar "kindsFixpoint") (EVar "arrows")) (EVar "others")) (EVar "heads")) (EApp (EVar "listLen") (EVar "ds"))) (EVar "start"))) (DoExpr (EApp (EApp (EVar "withPublicity") (EVar "heads")) (EVar "solved")))))
+(DFunDef false "declKindsSolved" ((PVar "gctx") (PVar "known") (PVar "ds")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))) (DoLet false false (PVar "arrows") (EIf (EApp (EApp (EVar "anyList") (EVar "kindHeadInfers")) (EVar "heads")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "anyList") (EVar "kindHasArrow")) (EApp (EVar "snd") (EVar "e"))))) (EVar "known")) (EListLit))) (DoLet false false (PVar "others") (EIf (EApp (EVar "kindHeadsPassHeads") (EVar "heads")) (EApp (EVar "tabNameIndex") (EVar "known")) (EVar "omEmpty"))) (DoLet false false (PVar "start") (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EVar "kindHeadStart"))) (EVar "heads"))) (DoLet false false (PVar "solved") (EApp (EApp (EApp (EApp (EApp (EVar "kindsFixpoint") (EVar "arrows")) (EVar "others")) (EVar "heads")) (EApp (EVar "listLen") (EVar "ds"))) (EVar "start"))) (DoExpr (EApp (EApp (EVar "withPublicity") (EVar "heads")) (EVar "solved")))))
 (DTypeSig true "declKindsReadKnown" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "declKindsReadKnown" ((PVar "gctx") (PVar "ds")) (EApp (EVar "kindHeadsPassHeads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))))
 (DTypeSig false "kindHeadsPassHeads" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyCon "Bool")))
@@ -5697,6 +5764,9 @@ methodRowSameNameView rows =
 (DFunDef false "withPublicity" (PWild PWild) (EListLit))
 (DTypeSig false "kindsFixpoint" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
 (DFunDef false "kindsFixpoint" ((PVar "arrows") (PVar "others") (PVar "heads") (PVar "fuel0") (PVar "cur0")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "cur")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "tabNameIndex") (EBinOp "++" (EApp (EVar "somes") (EVar "cur")) (EVar "arrows")))) (DoLet false false (PVar "reads") (ERecordCreate "KindReads" ((fa "krSlots" (EApp (EVar "headKindsIn") (EVar "table"))) (fa "krHeads" (ELam ((PVar "o") (PVar "n")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EVar "table")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) () (EApp (EVar "Some") (EVar "kinds"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "headKindsIn") (EVar "others")) (EVar "o")) (EVar "n")))))) (fa "krIfaces" (ELam (PWild PWild) (EVar "None")))))) (DoLet false false (PVar "next") (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EVar "kindHeadRound") (EVar "reads")))) (EVar "heads"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EApp (EApp (EVar "sameKindRows") (EVar "cur")) (EVar "next"))) (EVar "next") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "next")))))))) (EApp (EApp (EVar "go") (EVar "fuel0")) (EVar "cur0"))))
+(DTypeSig false "kindHeadInfers" (TyFun (TyApp (TyCon "Option") (TyCon "KindHead")) (TyCon "Bool")))
+(DFunDef false "kindHeadInfers" ((PCon "None")) (EVar "False"))
+(DFunDef false "kindHeadInfers" ((PCon "Some" (PCon "KindHead" PWild PWild PWild (PVar "declared") PWild))) (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")))
 (DTypeSig false "kindHeadRound" (TyFun (TyCon "KindReads") (TyFun (TyCon "KindHead") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "kindHeadRound" ((PVar "reads") (PCon "KindHead" (PVar "key") PWild (PVar "ps") (PVar "declared") (PVar "uses"))) (EIf (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EApp (EApp (EApp (EApp (EVar "kindEvidence") (EVar "reads")) (EVar "ps")) (EVar "declared")) (EVar "uses"))) (EVar "ps")) (EVar "declared"))) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EListLit)) (EVar "ps")) (EVar "declared")))))
 (DTypeSig false "kindEvidence" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
@@ -6052,7 +6122,7 @@ methodRowSameNameView rows =
 (DTypeSig true "builtinIfaceRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "IfaceRef"))))
 (DFunDef false "builtinIfaceRef" ((PVar "gctx") (PVar "c")) (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "builtinClassName") (EVar "c"))) (fa "irOrigin" (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))))))
 (DTypeSig true "buildFlatImplEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplEnv")))
-(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "indexed") ((fa "ieRows" (EVar "rows")))))))
+(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EApp (EApp (EVar "ieSeatRows") (EVar "rows")) (EVar "indexed")))))
 (DTypeSig false "ieIndexRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieIndexRows" ((PList) (PVar "env")) (EVar "env"))
 (DFunDef false "ieIndexRows" ((PCons (PVar "r") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "ieIndexRows") (EVar "rest")) (EApp (EApp (EVar "ieFileRow") (EVar "r")) (EVar "env"))))

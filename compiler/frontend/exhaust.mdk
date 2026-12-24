@@ -13,6 +13,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{stageBump}
+import map as Map
 import frontend.ast.{
   patHasOr,
   variantName,
@@ -55,7 +56,6 @@ import frontend.ast.{
   tabKeyName,
   identityName,
   ifaceIdentity,
-  lookupTab,
   guardMissName,
 }
 import list.{drop, findMap, indexed, last, replicate, take, updateAt, zipWith}
@@ -151,21 +151,14 @@ patCtorKey _ origin c = ctorKey origin c
 -- it overrides the builtins (mirrors Hashtbl.replace's last-wins for find).
 -- (exported, with `buildOracle`, so typecheck.mdk's `checkMatchExhaustive` can reuse the
 -- same oracle + matrix machinery — see the note at the top of this file.)
--- ⚠️ `typeCtors` is the ONE table keyed by DECLARATION IDENTITY, not by a bare
--- type name (oracle-identity family leaf L1).  Its representation is an assoc
--- LIST read with `lookupTab` (FIRST match wins) rather than an `OrdMap`,
--- because `OrdMap` is String-keyed and rendering a `TabKey` to a String would
--- drag `types/registry.mdk`'s renderer — and through it `support/ordmap` — into
--- `frontend/ast.mdk`, which has zero imports.  The scan is over the TYPE count
--- (one entry per `data` decl in the graph), once per wildcard-headed column —
--- NOT over the constructor count, which is what the Maranget inner loop reads,
--- and which stays an `OrdMap` in the other three tables.
+-- `typeCtors` is the one table keyed by declaration identity (`TabKey`), not by a
+-- bare type name, so two modules' same-named types have a row each.
 --
 -- Every constructor in these tables, and every `PCon` head of a matrix
 -- (`desugarPat`), is a `ctorKey`: two modules' constructors of one name are two
 -- keys, so neither's arity, fields or siblings can answer for the other's.
 public export data Oracle = Oracle {
-  typeCtors : List (TabKey, List String),
+  typeCtors : Map.Map TabKey (List String),
   ctorArity : OrdMap Int,
   ctorFields : OrdMap (List String),  -- ctor → declared field names in order (DData ConNamed variants)
   -- ctor → every constructor of its OWN declaration.  An untyped column's
@@ -223,10 +216,8 @@ buildOracle decls =
   stageBump "exhaust.oracle"
   let prog = filter hasConstructors (map bareDecl decls)
   Oracle {
-    -- No `reverseL`/`oracleMap` here: `lookupTab` is FIRST-match-wins, so the
-    -- natural order (user data ahead of the builtins, an earlier `data` decl
-    -- ahead of a later one) IS the shadowing convention directly, rather than
-    -- emulated through a reversed last-write-wins fold.
+    -- The first row of a key is kept, so user data goes ahead of the builtins and
+    -- an earlier `data` decl ahead of a later one.
     -- The `data` and `newtype` contributions are composed per decl rather than
     -- appended as two whole passes, and the difference is load-bearing: `prog` on
     -- the Module arm is this module's own decls first, then imported/accumulated
@@ -236,8 +227,10 @@ buildOracle decls =
     -- sharing the newtype's constructor name would win the bare-name arity/type
     -- lookup — the wrong-arity false warning P0-9 records.
     typeCtors =
-      flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) prog
-        ++ builtinTypeCtors,
+      addAbsentTab
+        Map.empty
+        (flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) prog
+          ++ builtinTypeCtors),
     ctorArity =
       oracleMap
         (flatMap (d => dataArity d ++ newtypeArity d) prog ++ builtinArity),
@@ -267,7 +260,7 @@ hasConstructors _ = False
 -- rows are left out of the prefix tables so a decl appended to them still outranks
 -- them.
 export data OracleAcc = OracleAcc {
-  oaTypeCtors : List (TabKey, List String),
+  oaTypeCtors : Map.Map TabKey (List String),
   oaArity : OrdMap Int,
   oaFields : OrdMap (List String),
   oaSiblings : OrdMap (List String),
@@ -276,7 +269,7 @@ export data OracleAcc = OracleAcc {
 export
 oracleAccEmpty : OracleAcc
 oracleAccEmpty = OracleAcc {
-  oaTypeCtors = [],
+  oaTypeCtors = Map.empty,
   oaArity = omEmpty,
   oaFields = omEmpty,
   oaSiblings = omEmpty,
@@ -287,7 +280,9 @@ export
 oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
 oracleAccExtend acc ds = OracleAcc {
   oaTypeCtors =
-    acc.oaTypeCtors ++ flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds,
+    addAbsentTab
+      acc.oaTypeCtors
+      (flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds),
   oaArity =
     addAbsent acc.oaArity (flatMap (d => dataArity d ++ newtypeArity d) ds),
   oaFields = addAbsent acc.oaFields (flatMap dataCtorFields ds),
@@ -304,6 +299,13 @@ addAbsent m ((k, v) :: rest)
   | omHasKey k m = addAbsent m rest
   | otherwise = addAbsent (omInsert k v m) rest
 
+-- `addAbsent` over a table keyed by declaration identity.
+addAbsentTab : Map.Map TabKey a -> List (TabKey, a) -> Map.Map TabKey a
+addAbsentTab m [] = m
+addAbsentTab m ((k, v) :: rest)
+  | Map.has k m = addAbsentTab m rest
+  | otherwise = addAbsentTab (Map.insert k v m) rest
+
 -- `buildOracle (front ++ prefix)` for the decls [acc] covers.
 export
 buildOracleOver : OracleAcc -> List Decl -> Oracle
@@ -311,9 +313,10 @@ buildOracleOver acc front =
   stageBump "exhaust.oracle"
   Oracle {
     typeCtors =
-      flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) front
-        ++ acc.oaTypeCtors
-        ++ builtinTypeCtors,
+      fold
+        (m row => Map.insert (fst row) (snd row) m)
+        (addAbsentTab acc.oaTypeCtors builtinTypeCtors)
+        (reverseL (flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) front)),
     ctorArity =
       omFromPairs
         (reverseL (flatMap (d => dataArity d ++ newtypeArity d) front))
@@ -450,7 +453,7 @@ export
 oGetCtors : Oracle -> TabKey -> Option (List String)
 oGetCtors oracle t
   | (Some _) <- tupleArityOfName (tabKeyName t) = Some [tabKeyName t]
-  | otherwise = lookupTab t oracle.typeCtors
+  | otherwise = Map.get t oracle.typeCtors
 
 oGetArity : Oracle -> String -> Int
 oGetArity oracle c

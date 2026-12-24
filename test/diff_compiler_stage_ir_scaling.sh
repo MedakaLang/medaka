@@ -359,13 +359,9 @@ SCOPEREFS_N="${STAGE_IR_SCOPEREFS_N:-35}"
 # does NOT belong here — perf_scaling already grades that band on TIME/ALLOC/OPS
 # for a fraction of the machine time.
 #
-# ⚠️ AND THE SMALL BAND IS STILL ENOUGH TO PIN #1879 — do not raise MOD_N to "see it
-# better". The `modules:typecheck` KNOWN_SLOW row below is graded at THIS default
-# band, where the live O(modules^2) term shows as r2=2.217 against its siblings'
-# 2.04. That 8% signal is usable only because Ir is DETERMINISTIC; the same 8% on
-# perf_scaling's TIME arm is what flaps. Raising the band would buy a bigger ratio
-# for several times the machine time and would invalidate the row's measured
-# ceiling/fixed pair, which are stated for 25/50/100.
+# The small band is enough to see a per-module scan of the whole graph: #1879's read
+# r2=2.217 here against its siblings' 2.04, a difference usable only because Ir is
+# deterministic.
 MOD_N="${STAGE_IR_MOD_N:-25}"
 MOD_FLOOR_N="${STAGE_IR_MOD_FLOOR_N:-2}"
 # K, R and F are the per-module CONSTANTS, transcribed with their values from
@@ -495,8 +491,6 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # two drivers, and the O(modules^2) family (#153/#154) lands on stages ONLY this
 # arm can name.
 #
-# The sites behind the residual are listed at the `modules:typecheck` KNOWN_SLOW
-# entry below.
 #
 # Unlike the frontend rows above, this arm is NOT free: it is a second driver over
 # a second corpus, so it costs 4 additional callgrind runs. See the MOD_N block
@@ -537,14 +531,8 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # (Contrast the `parse` row the single-file `parse` symbol would have
 # produced: net 0, SKIP, forever. The corrected row nets 3.0e8 at N=25.)
 #
-# ⚠️ "Dead linear at this band, as expected: there is no known multi-module defect
-# that reddens at 25/50/100 ... This arm is a REGRESSION GUARD and a DRIVER-PARITY
-# claim, not a live pin" USED TO STAND HERE AND IS RETIRED. `typecheck`'s 2.190/2.217
-# above is NOT its five siblings' 2.04-2.09; it is the visible tail of a live
-# O(modules^2) term (#1879), and this arm is now that defect's LIVE PIN — see the
-# `modules:typecheck` entry in KNOWN_SLOW below for the four attributed sites and the
-# ceiling/fixed pair. The other MOD_SYMS rows remain a regression guard and a
-# driver-parity claim, as written.
+# This arm is a regression guard and a driver-parity claim. It pinned #1879 (an
+# O(modules^2) term in `typecheck`) until that row promoted; see KNOWN_SLOW below.
 #
 # DELIBERATE RED — negative control, or lack of one (F-fixround-3, §7.1): NO
 # pre-fix-red-then-fixed observation exists for the multi-module driver itself.
@@ -552,10 +540,7 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # "ok" and dead-linear on first measurement — see that slice's report §6.1,
 # which nets byte-identical to the "MEASURED margins" table above. The driver
 # was never seen red and then fixed; it has only ever been observed passing.
-# The one live non-linear reading this arm carries — `modules:typecheck`
-# 2.190/2.217 above #1879 — is NOT a pre-fix-red-then-fixed case either: it is
-# a currently OPEN, accepted-under-ceiling defect (see KNOWN_SLOW below), not a
-# closed one, so it cannot stand in as this arm's deliberate-red record. No
+# `typecheck` has since been seen ledgered (r2=2.217, #1879) and then linear. No
 # fresh negative-control shape was constructed here (constructing one cheap and
 # honest would mean re-breaking a known-fixed multi-module quadratic on
 # purpose, which risks miscalibrating the ceiling/threshold this arm now
@@ -576,8 +561,8 @@ implrows=$(stage_symbol types.tc_env ieInsertRow)"
 # ratio: the gate stays green, but FAILS if the ratio worsens past its ceiling and
 # FAILS demanding promotion the instant a fix drops it back to linear.
 #
-# THE LEDGER HOLDS EXACTLY ONE ROW: `modules:typecheck` (#1879). `match:lower` was
-# the previous entry (issue #408, ledgered at ceiling 4.00 / fixed 2.60 against a
+# The ledger holds the two `guardwild` rows (#2125). `match:lower` was an
+# earlier entry (issue #408, ledgered at ceiling 4.00 / fixed 2.60 against a
 # measured r1 3.328 r2 3.640); it PROMOTED and was removed when the two
 # `core_ir_lower.mdk` quadratics behind it were fixed for the shipped `gen_match`
 # shape — see the block above (and its scope caveat: the wildcard-row-scaling case
@@ -592,54 +577,21 @@ implrows=$(stage_symbol types.tc_env ieInsertRow)"
 # arm was scoped around (#2030) went with the local-dict pin it came from; the OP arm
 # of diff_compiler_perf_scaling.sh keeps its `conlocal` shape as a linear guard.
 #
-# ── modules:typecheck — #1879, LEDGERED 2026-08-28. THE ARM OF RECORD FOR IT. ──
+# ── modules:typecheck — #1879, no longer ledgered ────────────────────────────
 #
-# ⚠️ THIS BLOCK USED TO SAY "NO MULTI-MODULE ROW IS LEDGERED, and that too is a
-# measurement: every stage in MOD_SYMS reads 2.0-2.22 ... The module-count quadratic
-# family (#153/#154) does not reach at that band". The first clause is still true as a
-# reading and FALSE as a conclusion, and that gap is the whole of #1879: `typecheck`'s
-# 2.190/2.217 is not the same shape as its five siblings' 2.04-2.09 in the SAME run.
-# It is a real, LIVE O(modules^2) term whose LINEAR part still dominates at this band,
-# so the ratio-of-ratios detector is structurally mis-shaped for it rather than merely
-# mis-tuned: a mixed a*N + b*N^2 curve creeps toward r2=4 asymptotically and may cross
-# `r2 > r1*1.15 && r2 > 2.45` only in a narrow window of N, if ever.
-#
-# THE MEASUREMENT (this box, this tree, deterministic Ir, N=25/50/100 K=8):
-#     typecheck net 398091174 -> 871828884 -> 1932587912    r1=2.190 r2=2.217
-#     every other MOD_SYMS stage in the same run: r1 2.086-2.089, r2 2.041-2.044
-#
-# WHERE THE EXCESS IS, by callgrind inclusive Ir over the same run (r2 per doubling,
-# 4.0 = quadratic): `spPayloads` and `spCandsOf` (compiler/types/registry.mdk) read
-# 4.02 and 3.94, `tabKeyIndexHas` under `seedParamPolarityFixpointScoped`
-# (compiler/types/tc_decls_variance.mdk) 3.71, and `registerImportOverlay`
-# (compiler/types/tc_module.mdk) 3.76. No single fix drops this row's slope, so it is
-# ledgered.
-#
-# CEILING 2.45 clears the measured r2=2.217 by ~10%, the same margin convention
-# `match:lower` used (4.00 against 3.640). Ir is deterministic, so the margin absorbs
-# source drift, not run noise. FIXED 2.10 sits above the 2.041-2.044 the five sibling
-# stages read in the SAME run — i.e. above where a genuinely linear `typecheck` lands —
-# and clearly below the observed 2.217, so it can neither false-promote nor fail to
-# promote a real fix.
-#
-# 🚦 THIS ROW REPLACES `test/diff_compiler_perf_scaling.sh`'s `modules` typecheck TIME
-# verdict as the arm of record for #1879. That arm sees the SAME curve (r1=2.21 r2=2.43
-# one run, r1~2.1 r2~2.67 the next) but sits on its climbing clause's trip point, so it
-# FLAPS; and that file's `modules` shape is outside the SHAPES loop and has no ledger
-# arm at all, so the only things available to it are widening or flooring, both of which
-# [W-QUIETER] forbids. It stays live and unwidened as a coarse second opinion; a red
-# there is diagnosed against THIS row.
+# The row was ledgered at ceiling 2.45 / fixed 2.10 against a measured r2 of 2.217 while
+# four whole-graph scans ran once per module. It promoted when each module's instance
+# scope, owned impl rows and constructor view became lookups in the graph's envelope:
+#     typecheck net 337859607 -> 718334231 -> 1498680565    r1=2.126 r2=2.086
+# against 2.041-2.061 for its siblings in the same run.
 KNOWN_SLOW="
-modules:typecheck
 guardwild:lower
 guardwild:emit
 "
 #
-# THE STAGE TOTAL IS TOO COARSE TO CATCH ONE TABLE BUILD GOING QUADRATIC (#2331).
-# Putting back the three `++ [x]` appends of #2146/#2147 moves it from r2=2.241 to
-# r2=2.296, measured in one tree, so no ceiling here separates the two. The two table
+# THE STAGE TOTAL IS TOO COARSE TO CATCH ONE TABLE BUILD GOING QUADRATIC (#2331): the
+# three `++ [x]` appends of #2146/#2147 put back moved it by 0.055. The two table
 # builds are graded on their own below, as `datarows` and `implrows`.
-KNOWN_CEIL_modules_typecheck="2.45";  KNOWN_FIXED_modules_typecheck="2.10"
 
 # Rows held to a tighter line than THRESH: <shape>:<stage>:<line>:<reverted>, where
 # <reverted> is the r2 the row reads with its fix undone in the same tree. A line at
@@ -776,9 +728,8 @@ KNOWN_CEIL_guardwild_emit="${KNOWN_CEIL_guardwild_emit:-4.35}";   KNOWN_FIXED_gu
 
 # STAGE_IR_LEDGER_EXTRA: the add-only DELIBERATE-RED SEAM (#2150), the mirror of the
 # existing STAGE_IR_NO_LEDGER. The netting-guard PROMOTE branches below only run when a
-# row is BOTH ledgered AND under the guard, and KNOWN_SLOW holds exactly one row — in
-# grade_modules, none in the SHAPES loop — so grade_shape's half is otherwise
-# unobservable. Add-only (it cannot silence a real row), default-empty, set nowhere in
+# row is BOTH ledgered AND under the guard, and no shipped row is, so neither half is
+# otherwise observable. Add-only (it cannot silence a real row), default-empty, set nowhere in
 # this tree (derive: `grep -rn STAGE_IR_LEDGER_EXTRA .github test Makefile`), and
 # announced loudly on any run that uses it.
 STAGE_IR_LEDGER_EXTRA="${STAGE_IR_LEDGER_EXTRA:-}"

@@ -2474,7 +2474,7 @@ substAuthVars gctx sub =
   flatMap
     (b => match normalize (snd b)
       TAuth q =>
-        [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q))]
+        [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q None))]
       _ => [])
     sub
 
