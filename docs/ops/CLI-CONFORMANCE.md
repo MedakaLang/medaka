@@ -436,6 +436,11 @@ baseline.**
 below exercises the SAME compile-error path §4(a) covers directly — §2798 drained it, and this
 census confirms the drain from the outside.
 
+**Order.** Within one file's `diagnostics`, the typechecker's errors come before its warnings,
+wherever they stand in the source. This holds for the `Display` error on a `main` that cannot be
+printed too. A consumer that wants source order sorts by `range`.
+Pinned by `test/check_json_fixtures/order_errors_before_warnings.mdk`.
+
 | Verb | Channel | rc | Verdict |
 |---|---|---|---|
 | `check` | stdout | 1 | ✅ |
