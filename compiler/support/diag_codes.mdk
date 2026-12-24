@@ -116,6 +116,7 @@ public export data DiagCode =
   | RInternalExtern
   | RMethodNotInInterface
   | RMisplacedAuthorityBinder
+  | RMisplacedContext
   | RModuleLoad
   | RNewtypeCtorPrivate
   | RNoExportedCtors
@@ -336,6 +337,7 @@ codeText RImportOwnName = "R-IMPORT-OWN-NAME"
 codeText RInternalExtern = "R-INTERNAL-EXTERN"
 codeText RMethodNotInInterface = "R-METHOD-NOT-IN-INTERFACE"
 codeText RMisplacedAuthorityBinder = "R-MISPLACED-AUTHORITY-BINDER"
+codeText RMisplacedContext = "R-MISPLACED-CONTEXT"
 codeText RModuleLoad = "R-MODULE-LOAD"
 codeText RNewtypeCtorPrivate = "R-NEWTYPE-CTOR-PRIVATE"
 codeText RNoExportedCtors = "R-NO-EXPORTED-CTORS"
@@ -512,38 +514,38 @@ allDiagCodes = [
   RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
   RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
   RImportOwnName, RInternalExtern, RMethodNotInInterface,
-  RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
-  RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
-  RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
-  RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor, RUnknownEffect,
-  RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,
-  TAbstractField, TAliasArity, TAmbiguousAliasMethod, TAmbiguousField,
-  TAmbiguousInstance, TAmbiguousMethod, TAmbiguousReexport, TAuthority,
-  TAuthorityBinder, TAuthorityDomain, TAuthorityEscape,
-  TAuthorityExistentialScope, TAuthorityIndexMismatch, TAuthorityKind,
-  TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool, TBindOutsideDo,
-  TConflictingImpl, TCyclicSuperinterface, TCyclicValue, TDiscardedValue,
-  TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
-  TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
-  TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
-  TFfiBuiltinBind, TFfiBuiltinShadow, TFfiCatalogNarrow, TFfiCSymbol,
-  TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost, TFfiNoncrossable,
-  TFfiNullary, TFfiReservedName, TFfiUnboundHost, TFfiUnknownHost,
-  TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers, TFieldTypeDiffers,
-  TFileBoundValue, TImplKindMismatch, TImplMissingRequires, TImplTooSpecific,
-  TIncompleteImpl, TInfiniteType, TInternalOrdinal, TInternalStamp, TMainUsed,
-  TManifestEntry, TManifestInvalid, TManifestWrapper, TMethodMismatch,
-  TMissingConstraint, TMissingField, TMissingSuperImpl, TNoImpl,
-  TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes, TOrPatternTooMany,
-  TOrphanImpl, TPatternArity, TPhantomMethod, TRecursiveAlias, TRepeatedField,
-  TRequiresCycle, TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive,
-  TTargetCapability, TTargetNoBinding, TTargetNotProvided, TToplevelEffect,
-  TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField,
-  TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
-  WFfiLibDirUnused, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
-  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm,
-  WUnreachableClause
+  RMisplacedAuthorityBinder, RMisplacedContext, RModuleLoad,
+  RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
+  ROrPatternMisplaced, ROrphanSignature, RPackageManifest, RPrivateName,
+  RPrivilegedReexport, RTestModuleImport, RUnbound, RUnboundAuthority,
+  RUnboundTypeVar, RUnknownCtor, RUnknownEffect, RUnknownField,
+  RUnknownInterface, RUnknownModule, RUnknownType, TAbstractField, TAliasArity,
+  TAmbiguousAliasMethod, TAmbiguousField, TAmbiguousInstance, TAmbiguousMethod,
+  TAmbiguousReexport, TAuthority, TAuthorityBinder, TAuthorityDomain,
+  TAuthorityEscape, TAuthorityExistentialScope, TAuthorityIndexMismatch,
+  TAuthorityKind, TAuthorityPattern, TAuthorityPhantomExport, TBangOnBool,
+  TBindOutsideDo, TConflictingImpl, TCyclicSuperinterface, TCyclicValue,
+  TDiscardedValue, TDoNotMonad, TEffectArgUncovered, TEffectIndexEager,
+  TEffectIndexMismatch, TEffectKindMismatch, TEffectLaunder, TEffectLeak,
+  TEffectParam, TEffectParamVariance, TEffectUndetermined,
+  TExportUnsolvedAuthority, TFfiBuiltinBind, TFfiBuiltinShadow,
+  TFfiCatalogNarrow, TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName,
+  TFfiNoHost, TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
+  TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
+  TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
+  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
+  TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
+  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
+  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
+  TOrPatternTooMany, TOrphanImpl, TPatternArity, TPhantomMethod,
+  TRecursiveAlias, TRepeatedField, TRequiresCycle, TRequiresDepth, TResidual,
+  TRunPolicy, TSigOverExpansive, TTargetCapability, TTargetNoBinding,
+  TTargetNotProvided, TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound,
+  TUnknownCtor, TUnknownField, TUnknownRecord, TUnroutedDispatch,
+  TUpdateMultiCtor, TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
+  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
+  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
+  WUnreachableAlt, WUnreachableArm, WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.
