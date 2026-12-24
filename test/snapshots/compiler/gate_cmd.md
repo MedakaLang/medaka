@@ -1,5 +1,5 @@
 # META
-source_lines=4044
+source_lines=4020
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -97,6 +97,7 @@ import support.util.{
   envOr,
   anyList,
   contains,
+  containsWord,
   endsWith,
   escStr,
   filterList,
@@ -2275,31 +2276,6 @@ precededByLet cs i =
     && arrayGetUnsafe (k - 1) cs == 't'
     && (k == 3 || not (isIdentChar (arrayGetUnsafe (k - 4) cs)))
 
--- `haystack` names `w` as a whole word, rather than as a fragment of some
--- longer identifier. `rule-stdlib-reimpl` matches on the declared signature
--- alone, which `string.contains` shares; taking its suggestion would drop the
--- boundary condition that is the entire point here, so a call name would match
--- inside any longer identifier that happens to embed it.
-containsWord : String -> String -> Bool
--- lint-disable-next-line rule-stdlib-reimpl
-containsWord w haystack = wordBoundary (strSplit w haystack)
-
-wordBoundary : List String -> Bool
-wordBoundary (a :: b :: rest) =
-  not (endsIdent a) && not (startsIdent b) || wordBoundary (b :: rest)
-wordBoundary _ = False
-
-endsIdent : String -> Bool
-endsIdent s =
-  let cs = stringToChars s
-  let n = arrayLength cs
-  n > 0 && isIdentChar (arrayGetUnsafe (n - 1) cs)
-
-startsIdent : String -> Bool
-startsIdent s =
-  let cs = stringToChars s
-  arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
-
 {- | The spawn sites in `src` that no grading evidence answers for.
 
    Per SITE, not per file (#2899 route 3): once several gates share one
@@ -4062,7 +4038,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("tools" "gate_pack") ((mem "balNewText" false) (mem "balOtherJob" false) (mem "budgetOutput" false) (mem "timeoutFor" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "containsWord" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "stripPrefix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
 (DTypeSig true "gateHelpText" (TyCon "String"))
@@ -4490,15 +4466,6 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "skipBlanksBack" ((PVar "cs") (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "i") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar " ")))) (EApp (EApp (EVar "skipBlanksBack") (EVar "cs")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "precededByLet" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "precededByLet" ((PVar "cs") (PVar "i")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "skipBlanksBack") (EVar "cs")) (EVar "i"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 3))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 3)))) (EVar "cs")) (ELit (LChar "l")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 2)))) (EVar "cs")) (ELit (LChar "e")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "t")))) (EBinOp "||" (EBinOp "==" (EVar "k") (ELit (LInt 3))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 4)))) (EVar "cs")))))))))
-(DTypeSig false "containsWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "containsWord" ((PVar "w") (PVar "haystack")) (EApp (EVar "wordBoundary") (EApp (EApp (EVar "strSplit") (EVar "w")) (EVar "haystack"))))
-(DTypeSig false "wordBoundary" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "wordBoundary" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "endsIdent") (EVar "a"))) (EApp (EVar "not") (EApp (EVar "startsIdent") (EVar "b")))) (EApp (EVar "wordBoundary") (EBinOp "::" (EVar "b") (EVar "rest")))))
-(DFunDef false "wordBoundary" (PWild) (EVar "False"))
-(DTypeSig false "endsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "endsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "cs")))))))
-(DTypeSig false "startsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "startsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
 (DTypeSig false "ungradedSpawnSites" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GateChunk")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))
 (DFunDef false "ungradedSpawnSites" ((PVar "gateFile") (PVar "gateText") (PVar "cs")) (EBlock (DoLet false false (PVar "sites") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "spawningChunk") (EVar "c")) (EApp (EApp (EApp (EApp (EVar "gateReaches") (EVar "gateFile")) (EVar "gateText")) (EVar "cs")) (EVar "c"))))) (EVar "cs"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "spawnAnswered") (EVar "gateFile")) (EVar "cs")) (EVar "c"))))) (EVar "sites")))))
 (DTypeSig false "spawningChunk" (TyFun (TyCon "GateChunk") (TyCon "Bool")))
@@ -4854,7 +4821,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("tools" "gate_pack") ((mem "balNewText" false) (mem "balOtherJob" false) (mem "budgetOutput" false) (mem "timeoutFor" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "containsWord" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "stripPrefix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
 (DTypeSig true "gateHelpText" (TyCon "String"))
@@ -5282,15 +5249,6 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "skipBlanksBack" ((PVar "cs") (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">" (EVar "i") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar " ")))) (EApp (EApp (EVar "skipBlanksBack") (EVar "cs")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "precededByLet" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "precededByLet" ((PVar "cs") (PVar "i")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "skipBlanksBack") (EVar "cs")) (EVar "i"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 3))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 3)))) (EVar "cs")) (ELit (LChar "l")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 2)))) (EVar "cs")) (ELit (LChar "e")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "t")))) (EBinOp "||" (EBinOp "==" (EVar "k") (ELit (LInt 3))) (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "k") (ELit (LInt 4)))) (EVar "cs")))))))))
-(DTypeSig false "containsWord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "containsWord" ((PVar "w") (PVar "haystack")) (EApp (EVar "wordBoundary") (EApp (EApp (EVar "strSplit") (EVar "w")) (EVar "haystack"))))
-(DTypeSig false "wordBoundary" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "wordBoundary" ((PCons (PVar "a") (PCons (PVar "b") (PVar "rest")))) (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "endsIdent") (EVar "a"))) (EApp (EVar "not") (EApp (EVar "startsIdent") (EVar "b")))) (EApp (EVar "wordBoundary") (EBinOp "::" (EVar "b") (EVar "rest")))))
-(DFunDef false "wordBoundary" (PWild) (EVar "False"))
-(DTypeSig false "endsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "endsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "cs")))))))
-(DTypeSig false "startsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "startsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
 (DTypeSig false "ungradedSpawnSites" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GateChunk")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))
 (DFunDef false "ungradedSpawnSites" ((PVar "gateFile") (PVar "gateText") (PVar "cs")) (EBlock (DoLet false false (PVar "sites") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "&&" (EApp (EVar "spawningChunk") (EVar "c")) (EApp (EApp (EApp (EApp (EVar "gateReaches") (EVar "gateFile")) (EVar "gateText")) (EVar "cs")) (EVar "c"))))) (EVar "cs"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "spawnAnswered") (EVar "gateFile")) (EVar "cs")) (EVar "c"))))) (EVar "sites")))))
 (DTypeSig false "spawningChunk" (TyFun (TyCon "GateChunk") (TyCon "Bool")))

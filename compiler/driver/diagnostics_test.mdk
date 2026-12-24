@@ -29,7 +29,7 @@ import driver.diagnostics.{
   diagOfCarried, rawPassRows, projectWarnings, deriveErrToDiag, guardWarnToDiag,
   preludeShadowWarnToDiag, diagOfTypeError, servedResolve, LibraryTrees(..),
   noLibraryTrees, desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef,
-  resDiagText, resErrorHelpFix
+  resDiagText, resErrorHelpFix, stdlibExportsRef, moduleExports, spellsName
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolve.{
@@ -43,7 +43,10 @@ import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..)}
-import driver.loader.{loadProgramFilesLocatedCachedSourcesE, heldSourceOverride}
+import driver.loader.{
+  loadProgramFilesLocatedCachedSourcesE, heldSourceOverride, availableModuleIds,
+  moduleFileOf
+}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{
@@ -2447,6 +2450,55 @@ test "a report shows a module's own warnings in full and a library's by code" =
     expectEqual
       ([("lib.mdk", ["W-PRELUDE-METHOD-SHADOW"]), ("main.mdk", every)], 3)
       (projectWarningCodes ["lib.mdk"]),
+  ]
+
+-- A stdlib of two modules in [dir]: `measure` exports `len`, and `longer` only
+-- spells it inside `length`.
+writeLenStdlib : String -> String -> <FileWrite> Result String Unit
+writeLenStdlib dir note = do
+  _ <- writeFile "\{dir}/longer.mdk" "export\nlength : Int\nlength = 1\n"
+  writeFile "\{dir}/measure.mdk" "-- \{note}\nexport\nlen : Int\nlen = 1\n"
+
+test "the stdlib reader parses a module only when it spells the name as a word, and once per text" = withScratchDir
+  (dir => match writeLenStdlib dir "first"
+    Err e => fail e
+    Ok _ =>
+      let first = stdlibExportsReader dir ["len"]
+      let parsed = (
+        isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
+        isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
+      )
+      -- An entry that says the module exports nothing: the reader answers from
+      -- it while the file's text stands, and parses again once the text moves.
+      let text =
+        optionOr "" (map fst (omLookup "\{dir}/measure" !stdlibExportsRef))
+      stdlibExportsRef :=
+        omInsert "\{dir}/measure" (text, Some []) !stdlibExportsRef
+      let kept = stdlibExportsReader dir ["len"]
+      match writeLenStdlib dir "second"
+        Err e => fail e
+        Ok _ =>
+          expectEqual
+            ([("measure", ["len"])], (True, False), [], [("measure", ["len"])])
+            (first, parsed, kept, stdlibExportsReader dir ["len"]))
+
+-- The names stdlib module [mid] exports that the reader's text test would not
+-- find in its source, each as `module.name`.
+unspelledExports : String -> <IO, FileRead> List String
+unspelledExports mid = match moduleFileOf [] ["stdlib"] mid
+  None => ["\{mid}: no file"]
+  Some file => match readFile file
+    Err e => ["\{mid}: \{e}"]
+    Ok src => match moduleExports src
+      None => ["\{mid}: does not parse"]
+      Some names =>
+        map (n => "\{mid}.\{n}") (filter (n => not (spellsName n src)) names)
+
+test "the stdlib reader's text test passes every module for each name it exports" =
+  let ids = availableModuleIds "stdlib"
+  expectAll [
+    expectAtLeast 60 (length ids),
+    expectEqual [] (flatMap unspelledExports ids),
   ]
 
 test "a module named by an unbound name is kept though it exports none of them" =
