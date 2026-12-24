@@ -756,6 +756,8 @@ SELECTION
 # Three edges are derived from the tree, because a list of them would drift: which
 # gates read a fixture directory, which native gates import a shared test module, and
 # which projects depend on which. Each ADDS to what the rows selected.
+_fixture_dirs=""        # changed fixture directories
+_gateless_dirs=" "      # those no gate reads, judged again below against `make test`
 while IFS= read -r f; do
   case "$_mapped" in *" $f "*) _is_mapped=1 ;; *) _is_mapped=0 ;; esac
   case "$f" in
@@ -765,6 +767,7 @@ while IFS= read -r f; do
       # more, so a directory is judged at its first changed file (#4967).
       case " ${_judged_dirs:-} " in *" ${_fdir:-?}:$_is_mapped "*) continue ;; esac
       _judged_dirs="${_judged_dirs:-} ${_fdir:-?}:$_is_mapped"
+      [ -n "$_fdir" ] && [ -d "$ROOT/$_fdir" ] && _fixture_dirs="$_fixture_dirs $_fdir"
       if [ -z "$_fdir" ]; then
         [ "$_is_mapped" -eq 1 ] && continue
         echo "preflight: WARNING — could not identify a fixture directory for '$f'; falling back to the FULL suite."
@@ -780,8 +783,7 @@ while IFS= read -r f; do
           add "$(_pattern_for_gate "$_g")"
         done
       elif [ "$_is_mapped" -eq 0 ]; then
-        echo "preflight: WARNING — '$_fdir' has NO discoverable consumer: no gate's row names it, and no gate script (every .sh not in test/CI-COVERAGE-TOOLS.txt, and one hop through a helper it runs) refers to it. Either it is a DEAD fixture directory or a gate's \`corpus\` in test/gates.toml is missing it. Falling back to the FULL suite for safety."
-        mark_full "no-consumer:$_fdir"
+        _gateless_dirs="$_gateless_dirs$_fdir "
       fi
       continue ;;
 
@@ -922,6 +924,19 @@ _inlang_configs() {
   done | awk '!seen[$0]++'
 }
 inlang_run=""
+
+# One line for each command of `make test` the diff selects.
+_print_inlang() {
+  for _if in $inlang_run; do
+    _configs=$(_inlang_configs "$_if")
+    [ -n "$_configs" ] || { echo "preflight: no in-language profile for $_if" >&2; exit 1; }
+    while IFS='|' read -r _env _flags; do
+      printf '  INLANG    %s./medaka test %s%s\n' "${_env:+$_env }" "${_flags:+$_flags }" "$_if"
+    done <<EOF
+$_configs
+EOF
+  done
+}
 # The targets as one string to match a file against, and those that are
 # directories, so a changed path is not compared with every target in turn.
 _inlang_named=" "
@@ -943,14 +958,32 @@ while IFS= read -r f; do
   case " $inlang_run " in *" $f "*) ;; *) inlang_run="$inlang_run $f" ;; esac
 done < "$CHANGED_PATHS"
 
-# A fixture corpus an in-language test reads, but no gate does: a change under it
-# re-runs the module that reads it.
-if grep -q '^test/lint_internal_fixtures/' "$CHANGED_PATHS"; then
+# A changed fixture directory re-runs the in-language tests that read it. When no
+# gate reads it either, nothing would grade the change, and the suite runs whole.
+_inlang_readers() {
   for _if in $inlang_files; do
-    [ "$_if" = "compiler/tools/lint_test.mdk" ] || continue
+    if [ -d "$ROOT/$_if" ]; then
+      (cd "$ROOT" && find "$_if" -name '*_test.mdk')
+    else
+      printf '%s\n' "$_if"
+    fi
+  done | sort -u | while IFS= read -r _if; do
+    _refs "$ROOT/$_if" "$1" && printf '%s\n' "$_if"
+  done
+}
+for _fdir in $_fixture_dirs; do
+  _readers="$(_inlang_readers "$_fdir")"
+  for _if in $_readers; do
     case " $inlang_run " in *" $_if "*) ;; *) inlang_run="$inlang_run $_if" ;; esac
   done
-fi
+  case "$_gateless_dirs" in *" $_fdir "*) ;; *) continue ;; esac
+  if [ -n "$_readers" ]; then
+    echo "preflight: $_fdir → no gate; make test's $(printf '%s ' $_readers)"
+    continue
+  fi
+  echo "preflight: WARNING — '$_fdir' has NO discoverable consumer: no gate's row names it, no gate script (every .sh not in test/CI-COVERAGE-TOOLS.txt, and one hop through a helper it runs) refers to it, and no test \`make test\` runs does. Either it is a DEAD fixture directory or a gate's \`corpus\` in test/gates.toml is missing it. Falling back to the FULL suite for safety."
+  mark_full "no-consumer:$_fdir"
+done
 
 # The interpreter's extern tables are graded by in-language tests no gate runs
 # (the catalog's interpreter column, #3913; the engine matrix's drift guard): a
@@ -1093,15 +1126,7 @@ if [ -n "${PREFLIGHT_DRY:-}" ]; then
     # SURFACED IN DRY ON PURPOSE: a step the real run will perform must appear in the
     # dry-run's account of the real run.
     printf '── would also run the IN-LANGUAGE suite (`make test`; the `inlang` check) ─────\n'
-    for _if in $inlang_run; do
-      _configs=$(_inlang_configs "$_if")
-      [ -n "$_configs" ] || { echo "preflight: no in-language profile for $_if" >&2; exit 1; }
-      while IFS='|' read -r _env _flags; do
-        printf '  INLANG    %s./medaka test %s%s\n' "${_env:+$_env }" "${_flags:+$_flags }" "$_if"
-      done <<EOF
-$_configs
-EOF
-    done
+    _print_inlang
   fi
   if [ -n "$unmapped" ]; then
     printf '── %s path(s) no gate names in test/gates.toml ─────\n' \
@@ -1263,6 +1288,14 @@ if [ "$full_suite" -eq 1 ]; then
     echo "  This is NOT a pass and NOT a coverage statement: zero gates ran here."
     echo "  Nothing about this diff has been verified locally. Push and let CI answer —"
     echo "  CI is the authority regardless (preflight is a filter, never an authority)."
+    # The in-language tests of the changed files are cheap, and no gate runs them, so
+    # declining the gate suite does not decline these too without being asked.
+    if [ -n "$inlang_run" ] && [ "${PREFLIGHT_SKIP_INLANG:-}" != 1 ]; then
+      echo "  NOT RUN: inlang ($(printf '%s\n' $inlang_run | grep -c .) entries)"
+      _print_inlang
+      echo "  Run them, or set PREFLIGHT_SKIP_INLANG=1 to decline them as well."
+      exit 1
+    fi
     exit 0
   fi
 fi

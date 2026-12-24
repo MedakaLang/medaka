@@ -87,7 +87,8 @@ spending the box, and prints the exact `run_gates.sh` line it's about to become.
 
 `PREFLIGHT_NO_FULL=1 sh test/preflight.sh` declines the widening and runs NOTHING — deliberately
 not a narrower subset, because a green that tested less than it appears to is exactly the hazard
-this whole suite exists to prevent.
+this whole suite exists to prevent. When the diff has in-language tests, it lists them and exits
+1, unless `PREFLIGHT_SKIP_INLANG=1` declines those too (#4988).
 
 ## [L-NO-FULL-NOT-FIXPOINT] PREFLIGHT_NO_FULL doesn't reach the fixpoint case
 
