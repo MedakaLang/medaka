@@ -1,5 +1,5 @@
 # META
-source_lines=3168
+source_lines=3188
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -160,7 +160,8 @@ import types.target_profile.{selectedProfile}
 import tools.fmt.{formatSourceChecked}
 import support.pinned_paths.{pinnedRefusal}
 import tools.lint_scope.{
-  Binder(..), FileScopes, binderOf, buildScopes, isLocalBinder
+  Binder(..), BinderKind(..), FileScopes, bindersNamed, binderOf, buildScopes,
+  isLocalBinder
 }
 import tools.source_tokens.{Tok(..), identifierTokens}
 import tools.refindex.{
@@ -172,6 +173,7 @@ import frontend.ast.{
   ifaceMethodName,
   implMethodName,
   letBindName,
+  locLine,
   Decl(..),
   ExternDecl(..),
   Ty(..),
@@ -923,20 +925,23 @@ localSchemes = map ((n, s, _) => (n, s))
 -- An identifier under a cursor: its text and place, and as the source writes it,
 -- with the qualifier in front when it has one.  [wnField] marks a name after a
 -- `.` that no qualifier is before: a record's field, which no scheme here is for.
+-- [wnHead] marks the first name of a line, outside braces: where a clause of a
+-- `where` or `let` helper is named.
 data WrittenName = WrittenName {
   wnText : String,
   wnLoc : Loc,
   wnQualified : Option String,
   wnField : Bool,
+  wnHead : Bool,
 }
 
 -- The name that covers the (0-based) line and column, or None on a string's
 -- text, a comment, an operator or a blank.
 writtenNameAt : List Tok -> (Int, Int) -> Option WrittenName
-writtenNameAt tokens (line, col) = go None tokens
+writtenNameAt tokens (line, col) = go None 0 tokens
   where
-    go _ [] = None
-    go before (tok :: rest) = match tok.tkLoc
+    go _ _ [] = None
+    go before above (tok :: rest) = match tok.tkLoc
       Loc _ l c _ ec if l == line + 1 && c <= col && col < ec =>
         let qualifier =
           if tok.tkAfterDot && not tok.tkPath then before else None
@@ -945,8 +950,10 @@ writtenNameAt tokens (line, col) = go None tokens
           wnLoc = tok.tkLoc,
           wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
           wnField = tok.tkAfterDot && not tok.tkPath && isNone qualifier,
+          wnHead = above < l && not tok.tkInBrace,
         }
-      _ => go (if tok.tkQualifier then Some tok.tkText else None) rest
+      Loc _ l _ _ _ =>
+        go (if tok.tkQualifier then Some tok.tkText else None) l rest
 
 -- The lexical scopes of a buffer that parses.
 scopesOf : String -> Option FileScopes
@@ -972,12 +979,25 @@ globalScheme name env =
     None => map SeedHit (lookupSchemeL name env.heSeed)
 
 localBinderAt : WrittenName -> FileScopes -> Option Binder
-localBinderAt name scopes = do
-  binder <- binderOf scopes name.wnLoc
-  if isLocalBinder binder && binder.binderName == name.wnText then
-    Some binder
-  else
-    None
+localBinderAt name scopes = match binderOf scopes name.wnLoc
+  Some binder =>
+    if isLocalBinder binder && binder.binderName == name.wnText then
+      Some binder
+    else
+      None
+  None => if name.wnHead then clauseBinder name scopes else None
+
+-- The helper whose later clause [name] heads, a place the scope model holds no
+-- site for: layout puts it under the first clause, so it is the last binder of the
+-- name above it in its own column.
+clauseBinder : WrittenName -> FileScopes -> Option Binder
+clauseBinder name scopes =
+  let (Loc _ line col _ _) = name.wnLoc
+  let above b = match b.binderSpan
+    Loc _ l c _ _ => b.binderKind == BWhere && c == col && l < line
+  maximumBy
+    (a b => compare (locLine a.binderSpan) (locLine b.binderSpan))
+    (filter above (bindersNamed scopes name.wnText))
 
 -- The scheme the drive captured where [binder] stands.
 binderScheme : Binder ->
@@ -3216,11 +3236,11 @@ unit = ()
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
-(DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "buildScopes" false) (mem "isLocalBinder" false))))
+(DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "bindersNamed" false) (mem "binderOf" false) (mem "buildScopes" false) (mem "isLocalBinder" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "RefIndex" false) (mem "buildRefIndexProjectWithParsed" false) (mem "binderAt" false) (mem "usesOf" false) (mem "defsOf" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false) (mem "maximumBy" false) (mem "partition" false) (mem "findMap" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "fieldName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "Loc" true) (mem "Variant" true) (mem "ConPayload" true) (mem "LetBind" true) (mem "UsePath" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "fieldName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "locLine" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "Loc" true) (mem "Variant" true) (mem "ConPayload" true) (mem "LetBind" true) (mem "UsePath" true))))
 (DData Public "Docs" () ((variant "Docs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kept"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int") (TyCon "EditorCache")))) ())
 (DData Abstract "EditorCache" () ((variant "EditorCache" (ConNamed (field "ecSyntax" (TyCon "SyntaxCache")) (field "ecFiles" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "FactReceipt")))))))) ())
 (DData Abstract "Kept" () ((variant "KeptOne" (ConPos (TyCon "String") (TyCon "HoverEnv"))) (variant "KeptGraph" (ConPos (TyCon "String") (TyCon "GraphId") (TyCon "PartialAnalysis")))) ())
@@ -3353,9 +3373,9 @@ unit = ()
 (DData Private "HoverHit" () ((variant "EnvHit" (ConPos (TyCon "PubScheme"))) (variant "LocalHit" (ConPos (TyCon "PubScheme"))) (variant "SeedHit" (ConPos (TyCon "PubScheme")))) ())
 (DTypeSig false "localSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))
 (DFunDef false "localSchemes" () (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "s") PWild)) (ETuple (EVar "n") (EVar "s")))))
-(DData Private "WrittenName" () ((variant "WrittenName" (ConNamed (field "wnText" (TyCon "String")) (field "wnLoc" (TyCon "Loc")) (field "wnQualified" (TyApp (TyCon "Option") (TyCon "String"))) (field "wnField" (TyCon "Bool"))))) ())
+(DData Private "WrittenName" () ((variant "WrittenName" (ConNamed (field "wnText" (TyCon "String")) (field "wnLoc" (TyCon "Loc")) (field "wnQualified" (TyApp (TyCon "Option") (TyCon "String"))) (field "wnField" (TyCon "Bool")) (field "wnHead" (TyCon "Bool"))))) ())
 (DTypeSig false "writtenNameAt" (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "WrittenName")))))
-(DFunDef false "writtenNameAt" ((PVar "tokens") (PTuple (PVar "line") (PVar "col"))) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "None")) (clause ((PVar "before") (PCons (PVar "tok") (PVar "rest"))) (EMatch (EFieldAccess (EVar "tok") "tkLoc") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild (PVar "ec")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "l") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EBinOp "<=" (EVar "c") (EVar "col"))) (EBinOp "<" (EVar "col") (EVar "ec"))))) (EBlock (DoLet false false (PVar "qualifier") (EIf (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EVar "before") (EVar "None"))) (DoExpr (EApp (EVar "Some") (ERecordCreate "WrittenName" ((fa "wnText" (EFieldAccess (EVar "tok") "tkText")) (fa "wnLoc" (EFieldAccess (EVar "tok") "tkLoc")) (fa "wnQualified" (EApp (EApp (EVar "map") (ELam ((PVar "q")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString ""))))) (EVar "qualifier"))) (fa "wnField" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EApp (EVar "isNone") (EVar "qualifier")))))))))) (arm PWild () (EApp (EApp (EVar "go") (EIf (EFieldAccess (EVar "tok") "tkQualifier") (EApp (EVar "Some") (EFieldAccess (EVar "tok") "tkText")) (EVar "None"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "tokens"))))
+(DFunDef false "writtenNameAt" ((PVar "tokens") (PTuple (PVar "line") (PVar "col"))) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EVar "None")) (clause ((PVar "before") (PVar "above") (PCons (PVar "tok") (PVar "rest"))) (EMatch (EFieldAccess (EVar "tok") "tkLoc") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild (PVar "ec")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "l") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EBinOp "<=" (EVar "c") (EVar "col"))) (EBinOp "<" (EVar "col") (EVar "ec"))))) (EBlock (DoLet false false (PVar "qualifier") (EIf (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EVar "before") (EVar "None"))) (DoExpr (EApp (EVar "Some") (ERecordCreate "WrittenName" ((fa "wnText" (EFieldAccess (EVar "tok") "tkText")) (fa "wnLoc" (EFieldAccess (EVar "tok") "tkLoc")) (fa "wnQualified" (EApp (EApp (EVar "map") (ELam ((PVar "q")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString ""))))) (EVar "qualifier"))) (fa "wnField" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EApp (EVar "isNone") (EVar "qualifier")))) (fa "wnHead" (EBinOp "&&" (EBinOp "<" (EVar "above") (EVar "l")) (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkInBrace")))))))))) (arm (PCon "Loc" PWild (PVar "l") PWild PWild PWild) () (EApp (EApp (EApp (EVar "go") (EIf (EFieldAccess (EVar "tok") "tkQualifier") (EApp (EVar "Some") (EFieldAccess (EVar "tok") "tkText")) (EVar "None"))) (EVar "l")) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (EVar "None")) (ELit (LInt 0))) (EVar "tokens"))))
 (DTypeSig false "scopesOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "FileScopes"))))
 (DFunDef false "scopesOf" ((PVar "src")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "decls") PWild)) (EApp (EVar "buildScopes") (EVar "decls")))) (EApp (EVar "parseWithPositionsOpt") (EVar "src"))))
 (DTypeSig false "hoverSchemeAt" (TyFun (TyApp (TyCon "Option") (TyCon "FileScopes")) (TyFun (TyCon "HoverEnv") (TyFun (TyCon "WrittenName") (TyApp (TyCon "Option") (TyCon "HoverHit"))))))
@@ -3363,7 +3383,9 @@ unit = ()
 (DTypeSig false "globalScheme" (TyFun (TyCon "String") (TyFun (TyCon "HoverEnv") (TyApp (TyCon "Option") (TyCon "HoverHit")))))
 (DFunDef false "globalScheme" ((PVar "name") (PVar "env")) (EMatch (EApp (EApp (EVar "lookupSchemeL") (EVar "name")) (EBinOp "++" (EFieldAccess (EVar "env") "heSchemes") (EFieldAccess (EVar "env") "hePrelude"))) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "Some") (EApp (EVar "EnvHit") (EVar "p")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EVar "SeedHit")) (EApp (EApp (EVar "lookupSchemeL") (EVar "name")) (EFieldAccess (EVar "env") "heSeed"))))))
 (DTypeSig false "localBinderAt" (TyFun (TyCon "WrittenName") (TyFun (TyCon "FileScopes") (TyApp (TyCon "Option") (TyCon "Binder")))))
-(DFunDef false "localBinderAt" ((PVar "name") (PVar "scopes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EFieldAccess (EVar "name") "wnLoc"))) (ELam ((PVar "binder")) (EIf (EBinOp "&&" (EApp (EVar "isLocalBinder") (EVar "binder")) (EBinOp "==" (EFieldAccess (EVar "binder") "binderName") (EFieldAccess (EVar "name") "wnText"))) (EApp (EVar "Some") (EVar "binder")) (EVar "None")))))
+(DFunDef false "localBinderAt" ((PVar "name") (PVar "scopes")) (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EFieldAccess (EVar "name") "wnLoc")) (arm (PCon "Some" (PVar "binder")) () (EIf (EBinOp "&&" (EApp (EVar "isLocalBinder") (EVar "binder")) (EBinOp "==" (EFieldAccess (EVar "binder") "binderName") (EFieldAccess (EVar "name") "wnText"))) (EApp (EVar "Some") (EVar "binder")) (EVar "None"))) (arm (PCon "None") () (EIf (EFieldAccess (EVar "name") "wnHead") (EApp (EApp (EVar "clauseBinder") (EVar "name")) (EVar "scopes")) (EVar "None")))))
+(DTypeSig false "clauseBinder" (TyFun (TyCon "WrittenName") (TyFun (TyCon "FileScopes") (TyApp (TyCon "Option") (TyCon "Binder")))))
+(DFunDef false "clauseBinder" ((PVar "name") (PVar "scopes")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild) (EFieldAccess (EVar "name") "wnLoc")) (DoLet false true (PVar "above") (ELam ((PVar "b")) (EMatch (EFieldAccess (EVar "b") "binderSpan") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BWhere")) (EBinOp "==" (EVar "c") (EVar "col"))) (EBinOp "<" (EVar "l") (EVar "line"))))))) (DoExpr (EApp (EApp (EVar "maximumBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "locLine") (EFieldAccess (EVar "a") "binderSpan"))) (EApp (EVar "locLine") (EFieldAccess (EVar "b") "binderSpan"))))) (EApp (EApp (EVar "filter") (EVar "above")) (EApp (EApp (EVar "bindersNamed") (EVar "scopes")) (EFieldAccess (EVar "name") "wnText")))))))
 (DTypeSig false "binderScheme" (TyFun (TyCon "Binder") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyCon "PubScheme")))))
 (DFunDef false "binderScheme" ((PVar "binder") (PVar "locals")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "name") (PVar "scheme") (PVar "loc"))) (EMatch (EVar "loc") (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "name") (EFieldAccess (EVar "binder") "binderName")) (EApp (EApp (EVar "sameStart") (EVar "at")) (EFieldAccess (EVar "binder") "binderSpan"))))) (EApp (EVar "Some") (EVar "scheme"))) (arm PWild () (EVar "None"))))) (EVar "locals")))
 (DTypeSig false "sameStart" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
@@ -3786,11 +3808,11 @@ unit = ()
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "fmt") ((mem "formatSourceChecked" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
-(DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "buildScopes" false) (mem "isLocalBinder" false))))
+(DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "bindersNamed" false) (mem "binderOf" false) (mem "buildScopes" false) (mem "isLocalBinder" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "RefIndex" false) (mem "buildRefIndexProjectWithParsed" false) (mem "binderAt" false) (mem "usesOf" false) (mem "defsOf" false))))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false) (mem "maximumBy" false) (mem "partition" false) (mem "findMap" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "fieldName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "Loc" true) (mem "Variant" true) (mem "ConPayload" true) (mem "LetBind" true) (mem "UsePath" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "fieldName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "letBindName" false) (mem "locLine" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "Loc" true) (mem "Variant" true) (mem "ConPayload" true) (mem "LetBind" true) (mem "UsePath" true))))
 (DData Public "Docs" () ((variant "Docs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Ledger") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kept"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "Int") (TyCon "EditorCache")))) ())
 (DData Abstract "EditorCache" () ((variant "EditorCache" (ConNamed (field "ecSyntax" (TyCon "SyntaxCache")) (field "ecFiles" (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "FactReceipt")))))))) ())
 (DData Abstract "Kept" () ((variant "KeptOne" (ConPos (TyCon "String") (TyCon "HoverEnv"))) (variant "KeptGraph" (ConPos (TyCon "String") (TyCon "GraphId") (TyCon "PartialAnalysis")))) ())
@@ -3923,9 +3945,9 @@ unit = ()
 (DData Private "HoverHit" () ((variant "EnvHit" (ConPos (TyCon "PubScheme"))) (variant "LocalHit" (ConPos (TyCon "PubScheme"))) (variant "SeedHit" (ConPos (TyCon "PubScheme")))) ())
 (DTypeSig false "localSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))
 (DFunDef false "localSchemes" () (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "s") PWild)) (ETuple (EVar "n") (EVar "s")))))
-(DData Private "WrittenName" () ((variant "WrittenName" (ConNamed (field "wnText" (TyCon "String")) (field "wnLoc" (TyCon "Loc")) (field "wnQualified" (TyApp (TyCon "Option") (TyCon "String"))) (field "wnField" (TyCon "Bool"))))) ())
+(DData Private "WrittenName" () ((variant "WrittenName" (ConNamed (field "wnText" (TyCon "String")) (field "wnLoc" (TyCon "Loc")) (field "wnQualified" (TyApp (TyCon "Option") (TyCon "String"))) (field "wnField" (TyCon "Bool")) (field "wnHead" (TyCon "Bool"))))) ())
 (DTypeSig false "writtenNameAt" (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "WrittenName")))))
-(DFunDef false "writtenNameAt" ((PVar "tokens") (PTuple (PVar "line") (PVar "col"))) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "None")) (clause ((PVar "before") (PCons (PVar "tok") (PVar "rest"))) (EMatch (EFieldAccess (EVar "tok") "tkLoc") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild (PVar "ec")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "l") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EBinOp "<=" (EVar "c") (EVar "col"))) (EBinOp "<" (EVar "col") (EVar "ec"))))) (EBlock (DoLet false false (PVar "qualifier") (EIf (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EVar "before") (EVar "None"))) (DoExpr (EApp (EVar "Some") (ERecordCreate "WrittenName" ((fa "wnText" (EFieldAccess (EVar "tok") "tkText")) (fa "wnLoc" (EFieldAccess (EVar "tok") "tkLoc")) (fa "wnQualified" (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString ""))))) (EVar "qualifier"))) (fa "wnField" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EApp (EVar "isNone") (EVar "qualifier")))))))))) (arm PWild () (EApp (EApp (EVar "go") (EIf (EFieldAccess (EVar "tok") "tkQualifier") (EApp (EVar "Some") (EFieldAccess (EVar "tok") "tkText")) (EVar "None"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "tokens"))))
+(DFunDef false "writtenNameAt" ((PVar "tokens") (PTuple (PVar "line") (PVar "col"))) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EVar "None")) (clause ((PVar "before") (PVar "above") (PCons (PVar "tok") (PVar "rest"))) (EMatch (EFieldAccess (EVar "tok") "tkLoc") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild (PVar "ec")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "l") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EBinOp "<=" (EVar "c") (EVar "col"))) (EBinOp "<" (EVar "col") (EVar "ec"))))) (EBlock (DoLet false false (PVar "qualifier") (EIf (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EVar "before") (EVar "None"))) (DoExpr (EApp (EVar "Some") (ERecordCreate "WrittenName" ((fa "wnText" (EFieldAccess (EVar "tok") "tkText")) (fa "wnLoc" (EFieldAccess (EVar "tok") "tkLoc")) (fa "wnQualified" (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "q"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString ""))))) (EVar "qualifier"))) (fa "wnField" (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkPath"))) (EApp (EVar "isNone") (EVar "qualifier")))) (fa "wnHead" (EBinOp "&&" (EBinOp "<" (EVar "above") (EVar "l")) (EApp (EVar "not") (EFieldAccess (EVar "tok") "tkInBrace")))))))))) (arm (PCon "Loc" PWild (PVar "l") PWild PWild PWild) () (EApp (EApp (EApp (EVar "go") (EIf (EFieldAccess (EVar "tok") "tkQualifier") (EApp (EVar "Some") (EFieldAccess (EVar "tok") "tkText")) (EVar "None"))) (EVar "l")) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (EVar "None")) (ELit (LInt 0))) (EVar "tokens"))))
 (DTypeSig false "scopesOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "FileScopes"))))
 (DFunDef false "scopesOf" ((PVar "src")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "decls") PWild)) (EApp (EVar "buildScopes") (EVar "decls")))) (EApp (EVar "parseWithPositionsOpt") (EVar "src"))))
 (DTypeSig false "hoverSchemeAt" (TyFun (TyApp (TyCon "Option") (TyCon "FileScopes")) (TyFun (TyCon "HoverEnv") (TyFun (TyCon "WrittenName") (TyApp (TyCon "Option") (TyCon "HoverHit"))))))
@@ -3933,7 +3955,9 @@ unit = ()
 (DTypeSig false "globalScheme" (TyFun (TyCon "String") (TyFun (TyCon "HoverEnv") (TyApp (TyCon "Option") (TyCon "HoverHit")))))
 (DFunDef false "globalScheme" ((PVar "name") (PVar "env")) (EMatch (EApp (EApp (EVar "lookupSchemeL") (EVar "name")) (EBinOp "++" (EFieldAccess (EVar "env") "heSchemes") (EFieldAccess (EVar "env") "hePrelude"))) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "Some") (EApp (EVar "EnvHit") (EVar "p")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EVar "SeedHit")) (EApp (EApp (EVar "lookupSchemeL") (EVar "name")) (EFieldAccess (EVar "env") "heSeed"))))))
 (DTypeSig false "localBinderAt" (TyFun (TyCon "WrittenName") (TyFun (TyCon "FileScopes") (TyApp (TyCon "Option") (TyCon "Binder")))))
-(DFunDef false "localBinderAt" ((PVar "name") (PVar "scopes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EFieldAccess (EVar "name") "wnLoc"))) (ELam ((PVar "binder")) (EIf (EBinOp "&&" (EApp (EVar "isLocalBinder") (EVar "binder")) (EBinOp "==" (EFieldAccess (EVar "binder") "binderName") (EFieldAccess (EVar "name") "wnText"))) (EApp (EVar "Some") (EVar "binder")) (EVar "None")))))
+(DFunDef false "localBinderAt" ((PVar "name") (PVar "scopes")) (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EFieldAccess (EVar "name") "wnLoc")) (arm (PCon "Some" (PVar "binder")) () (EIf (EBinOp "&&" (EApp (EVar "isLocalBinder") (EVar "binder")) (EBinOp "==" (EFieldAccess (EVar "binder") "binderName") (EFieldAccess (EVar "name") "wnText"))) (EApp (EVar "Some") (EVar "binder")) (EVar "None"))) (arm (PCon "None") () (EIf (EFieldAccess (EVar "name") "wnHead") (EApp (EApp (EVar "clauseBinder") (EVar "name")) (EVar "scopes")) (EVar "None")))))
+(DTypeSig false "clauseBinder" (TyFun (TyCon "WrittenName") (TyFun (TyCon "FileScopes") (TyApp (TyCon "Option") (TyCon "Binder")))))
+(DFunDef false "clauseBinder" ((PVar "name") (PVar "scopes")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild) (EFieldAccess (EVar "name") "wnLoc")) (DoLet false true (PVar "above") (ELam ((PVar "b")) (EMatch (EFieldAccess (EVar "b") "binderSpan") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BWhere")) (EBinOp "==" (EVar "c") (EVar "col"))) (EBinOp "<" (EVar "l") (EVar "line"))))))) (DoExpr (EApp (EApp (EVar "maximumBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "locLine") (EFieldAccess (EVar "a") "binderSpan"))) (EApp (EVar "locLine") (EFieldAccess (EVar "b") "binderSpan"))))) (EApp (EApp (EMethodRef "filter") (EVar "above")) (EApp (EApp (EVar "bindersNamed") (EVar "scopes")) (EFieldAccess (EVar "name") "wnText")))))))
 (DTypeSig false "binderScheme" (TyFun (TyCon "Binder") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyCon "PubScheme")))))
 (DFunDef false "binderScheme" ((PVar "binder") (PVar "locals")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "name") (PVar "scheme") (PVar "loc"))) (EMatch (EVar "loc") (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "name") (EFieldAccess (EVar "binder") "binderName")) (EApp (EApp (EVar "sameStart") (EVar "at")) (EFieldAccess (EVar "binder") "binderSpan"))))) (EApp (EVar "Some") (EVar "scheme"))) (arm PWild () (EVar "None"))))) (EVar "locals")))
 (DTypeSig false "sameStart" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
