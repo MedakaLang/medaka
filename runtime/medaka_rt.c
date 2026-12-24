@@ -8954,7 +8954,15 @@ static void mdk_record_stack_bounds(void) {
  * medakaUnitJoin: waits until every process this one made has ended, or one
  * has failed; answers as medakaUnitFailed does.
  * medakaUnitExit: ends the calling process at once, running no exit handler,
- * so a child flushes and removes nothing the parent owns. */
+ * so a child flushes and removes nothing the parent owns.
+ *
+ * medakaUnitTry and medakaUnitTried are for an attempt the maker can go on
+ * without (the driver's emit of a part of the program): the child is not
+ * counted among the lowering processes, and its standard output and error go
+ * to /dev/null, so whatever it would have said, the maker says, or does not,
+ * from its own run.  medakaUnitTry answers as medakaUnitFork does;
+ * medakaUnitTried waits for the child [pid] and answers 0 when it ended by
+ * exit 0, 1 otherwise. */
 static int mdk_unit_live = 0;
 static int mdk_unit_failed = 0;
 static pid_t mdk_unit_maker = 0;
@@ -8975,6 +8983,35 @@ int64_t medakaUnitFork(void) {
     else mdk_unit_failed = 1;
   }
   return (int64_t)pid;
+}
+
+int64_t medakaUnitTry(void) {
+  fflush(NULL);
+  GC_atfork_prepare();
+  pid_t pid = fork();
+  if (pid == 0) {
+    GC_atfork_child();
+    mdk_unit_live = 0;
+    mdk_unit_failed = 0;
+    int sink = open("/dev/null", O_WRONLY);
+    if (sink < 0) _exit(1);
+    if (dup2(sink, 1) < 0 || dup2(sink, 2) < 0) _exit(1);
+    if (sink > 2) close(sink);
+  } else {
+    GC_atfork_parent();
+  }
+  return (int64_t)pid;
+}
+
+int64_t medakaUnitTried(int64_t pid) {
+  int status = 0;
+  for (;;) {
+    pid_t got = waitpid((pid_t)pid, &status, 0);
+    if (got < 0 && errno == EINTR) continue;
+    if (got < 0) return 1;
+    break;
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 }
 
 static void mdk_unit_reap(int flags) {

@@ -1939,7 +1939,7 @@ builder_emit() {
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
-    0) grep '^module store: ' "$3" >&2
+    0) grep '^module store: \|^units: ' "$3" >&2
        abi_matches "$2" && return 0
        echo "the builder's IR does not match runtime ABI $ABI_VERSION" >> "$3"
        return 4 ;;

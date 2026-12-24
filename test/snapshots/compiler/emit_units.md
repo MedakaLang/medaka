@@ -1,5 +1,5 @@
 # META
-source_lines=1044
+source_lines=1681
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit emission: each module of a program lowered on its own, against what the
@@ -86,8 +86,8 @@ import backend.llvm_emit.{
   withUnit,
 }
 import hash_map.{HashMap, new, get, insertInPlace}
-import list.{range, reverse, sort, sortOn}
-import string.{join, startsWith}
+import list.{range, reverse, sort, sortOn, zip}
+import string.{contains, join, lines, split, startsWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
@@ -96,6 +96,7 @@ import support.stage_count.{stageExit}
 import support.util.{joinNl, listLen}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.dispatch_keys.{buildCtorToType}
+import types.extern_source.{ExternSource}
 import types.interface_frame.{sha256Hex}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
@@ -539,25 +540,34 @@ data UnitRun = UnitRun {
   runKeyConfig : String,
   runFiles : OrdMap String,
   runBodyLimit : Option Int,
+  -- What `runIdentity` was planned over: the program's type names, and each
+  -- module's file.
+  runTypeNames : List String,
+  runFileList : List (String, String),
+  -- Each module as the loader parsed it, for the record's surface digests.
+  runParsed : List (String, List Decl),
 }
 
 -- Where a run stands: what each unit lowered or read back hands on, the key of
--- each unit the store served, the interface digest of each unit the store
--- holds, the program's facts with the binder rows of the units read back, and
--- the IR file of each unit but the entry's, last first.
+-- each unit the store holds, served or lowered here, the interface digest of
+-- each of them, the program's facts with the binder rows of the units read
+-- back, and the IR file of each unit but the entry's, last first.
 data UnitState = UnitState {
   stOuts : OrdMap UnitOut,
   stStored : OrdMap String,
   stIfaces : OrdMap String,
   stFacts : ProgramFacts,
   stFiles : List String,
+  -- the entry's IR, once lowered
+  stEntry : String,
 }
 
 -- Emit the program [units] a unit at a time: the entry's unit, the last, on
 -- stdout, and every other as a file that `<dir>/manifest` lists, a path a
 -- line, in the order given.  Without a [store] the files are `<dir>/u<n>.ll`.
--- [requirement] is the entry's manifest requirement, [srcName] its source path
--- and [files] the path the trap sites of each module carry.
+-- [requirement] is the entry's manifest requirement, [srcName] its source path,
+-- [files] the path the trap sites of each module carry and [parsed] each
+-- module as the loader parsed it.
 export
 emitUnits : String ->
   Option UnitStore ->
@@ -568,8 +578,9 @@ emitUnits : String ->
   String ->
   List (String, String) ->
   List (String, List Decl) ->
+  List (String, List Decl) ->
   <IO, FFI "c"> Unit
-emitUnits dir store requirement config domain facts srcName files units =
+emitUnits dir store requirement config domain facts srcName files parsed units =
   let entry = match reverse units
     (mid, _) :: _ => mid
     [] => ""
@@ -602,6 +613,9 @@ emitUnits dir store requirement config domain facts srcName files units =
         runFiles =
           fold (acc (mid, file) => omInsert mid file acc) omEmpty files,
         runBodyLimit = bodyLimit,
+        runTypeNames = typeNames,
+        runFileList = files,
+        runParsed = parsed,
       }
       let start = UnitState {
         stOuts = omEmpty,
@@ -609,6 +623,7 @@ emitUnits dir store requirement config domain facts srcName files units =
         stIfaces = omEmpty,
         stFacts = facts,
         stFiles = [],
+        stEntry = "",
       }
       let jobs = unitJobs ()
       let filled =
@@ -628,6 +643,10 @@ extern medakaUnitFork : Unit -> <FFI "c"> Int
 extern medakaUnitFailed : Unit -> <FFI "c"> Int
 extern medakaUnitJoin : Unit -> <FFI "c"> Int
 extern medakaUnitExit : Int -> <FFI "c"> Unit
+-- A fork for an attempt the maker can go on without, whose output goes
+-- nowhere, and the wait for it: 0 when it ended with status 0.
+extern medakaUnitTry : Unit -> <FFI "c"> Int
+extern medakaUnitTried : Int -> <FFI "c"> Int
 
 -- How many processes lower units at once: `MEDAKA_UNIT_JOBS`, one unless set.
 unitJobs : Unit -> <IO> Int
@@ -790,7 +809,7 @@ emitFrom run _ [] state =
   let listed = joinNl (reverse state.stFiles) ++ "\n"
   match writeFile "\{run.runDir}/manifest" listed
     Err reason => refuse "units: no manifest written: \{debug reason}"
-    Ok _ => ()
+    Ok _ => saveRecord run state
 emitFrom run n ((mid, decls) :: rest) state =
   let key = unitKey run state mid decls
   match (storedUnit run key, key)
@@ -851,6 +870,24 @@ withOut mid out state =
     },
   }
 
+-- [facts] with the extern declarations of the modules of [visible] and of no
+-- other unit of the run.  A unit names no extern of a module it does not see,
+-- and its IR declares every foreign function its facts hold: with the facts of
+-- the whole program, a unit's IR would be a function of modules its key does
+-- not hold.
+seenFacts : UnitRun -> List (String, List Decl) -> ProgramFacts -> ProgramFacts
+seenFacts run visible facts =
+  let seen = omFromNames (map fst visible) omEmpty
+  let units = omFromNames (map fst run.runUnits) omEmpty
+  { facts |
+    pfExternSources =
+      map
+        (filter ((source : ExternSource) =>
+          omHasKey source.sourceModule seen
+            || not (omHasKey source.sourceModule units)))
+        facts.pfExternSources,
+  }
+
 -- Lower and emit the unit [mid], which sees [visible], and go on with [next]
 -- from the state that holds what it hands on.
 -- lint-disable-next-line rule-threaded-invariant
@@ -879,7 +916,7 @@ lowerOne run n (mid, decls) visible key next state =
     lowerUnit
       (unitRows mid (rowsOver imported))
       run.runConfig
-      state.stFacts
+      (seenFacts run visible state.stFacts)
       declarations
   let (CProgram binds ctorArities ctorTypes impls contexts declFacts) = lowered
   let program =
@@ -969,11 +1006,15 @@ lowerOne run n (mid, decls) visible key next state =
                   let after = withOut mid out state
                   next { after |
                     stFiles = file ++ after.stFiles,
+                    stStored = match key
+                      Some k => omInsert mid k after.stStored
+                      None => after.stStored,
                     stIfaces =
                       if isSome key then
                         omInsert mid digest after.stIfaces
                       else
                         after.stIfaces,
+                    stEntry = if isEntry then text else after.stEntry,
                   }
 
 -- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
@@ -1046,6 +1087,602 @@ strangers run plan = match plan.identity
     else
       filter (name => not (omHasKey name known.types)) (omKeys found.types)
         ++ filter (name => not (omHasKey name known.files)) (omKeys found.files)
+
+-- ── the program record, and the emission of a part ───────────────────────────
+--
+-- A finished emission leaves a record in the store: every unit's source
+-- digest, key and interface digest, the digest of each thing besides those
+-- that its key and its closure are computed from (its imports, the ids of its
+-- types and its file), the names the program-wide identity was planned over,
+-- and the entry's IR.
+--
+-- A later run of the same modules, of which a few have another source, need
+-- not see the program to know what it would emit.  When each of those few
+-- still declares what it did (its surface, below), the run lowers them
+-- against the record (`emitPart`), each from a front end run over that
+-- module's import closure alone.  When each of them imports what it did,
+-- declares the types it did and hands on what it did, every other unit's key
+-- is the one recorded, because nothing a key holds has moved; and the entry's
+-- IR is the one recorded, because the entry is lowered from its own source
+-- and from what the units hand on.  When one of them does not, the attempt
+-- ends and the run emits the program as a run with no record does, finding
+-- the units the attempt lowered in the store.
+
+-- One unit of a program record.
+data UnitRecord = UnitRecord {
+  recMid : String,
+  recSource : String,
+  recKey : String,
+  recIface : String,
+  recImports : String,
+  recIdentity : String,
+  -- The digest of the module's surface (`surfaceDigest`); empty for the
+  -- prelude's unit, which the loader does not hand over.
+  recSurface : String,
+}
+
+-- A program record: the type names and the files the identity was planned
+-- over, every unit but the entry in the program's order, and the entry's
+-- module, source digest and the digest of its IR.
+data ProgramRecord = ProgramRecord {
+  prTypes : List String,
+  prFiles : List (String, String),
+  prUnits : List UnitRecord,
+  prEntry : String,
+  prEntrySource : String,
+  prEntryIr : String,
+}
+
+recordMagic : String
+recordMagic = "mdk-prog-1"
+
+-- The record file and the entry's IR file of the program whose units are
+-- [mids], in order, under the configuration [keyConfig], whose entry the
+-- emitter was handed as [srcName] and whose modules' trap sites carry [files].
+-- One program has one record: the latest emission's.
+recordFiles : UnitStore ->
+  String ->
+  String ->
+  List (String, String) ->
+  List String ->
+  (String, String)
+recordFiles store keyConfig srcName files mids =
+  let id =
+    sha256Hex
+      (joinNl
+        ([recordMagic, store.storeCompiler, keyConfig, srcName]
+          ++ map ((mid, file) => "\{mid}=\{file}") files
+          ++ mids))
+  ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
+
+-- The digest of what another module reads of the declarations [decls] of
+-- [mid] as the loader parsed them (`frontend.observed_decls`): every
+-- declaration but the body of a function that has a signature.  A module
+-- whose surface changed hands on something else, so a run that finds one
+-- emits the whole program without first trying a part.
+surfaceDigest : String -> List Decl -> String
+surfaceDigest mid decls = sha256Hex (observedDecls mid decls)
+
+-- The digest of the modules [decls] imports.
+importsDigest : List Decl -> String
+importsDigest decls = sha256Hex (joinNl (useModuleIds decls))
+
+-- The digest of the ids [identity] gives the types and the file of [mid], and
+-- of the type names [mid] adds to the names the identity is planned over.
+identityDigest : PackageIdentity ->
+  OrdMap String ->
+  String ->
+  List Decl ->
+  String
+identityDigest identity files mid decls =
+  sha256Hex
+    (joinNl
+      (identityRows identity files mid decls
+        ++ [""]
+        ++ map snd (buildCtorToType decls)))
+
+-- A record as text, a row a line and a tab between fields; none when a field
+-- holds a tab or a line break.
+encodeRecord : ProgramRecord -> Option String
+encodeRecord record =
+  let rows =
+    [[recordMagic]]
+      ++ [["E", record.prEntry, record.prEntrySource, record.prEntryIr]]
+      ++ map (name => ["T", name]) record.prTypes
+      ++ map ((mid, file) => ["F", mid, file]) record.prFiles
+      ++ map
+        (u => [
+          "U",
+          u.recMid,
+          u.recSource,
+          u.recKey,
+          u.recIface,
+          u.recImports,
+          u.recIdentity,
+          u.recSurface,
+        ])
+        record.prUnits
+  if all (all plainField) rows then
+    Some (joinNl (map (join "\t") rows) ++ "\n")
+  else
+    None
+
+plainField : String -> Bool
+plainField field = not (contains "\t" field) && not (contains "\n" field)
+
+decodeRecord : String -> Option ProgramRecord
+decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
+  [magic] :: ["E", entry, source, ir] :: rest if magic == recordMagic =>
+    let types =
+      flatMap
+        (row => match row
+          ["T", name] => [name]
+          _ => [])
+        rest
+    let files =
+      flatMap
+        (row => match row
+          ["F", mid, file] => [(mid, file)]
+          _ => [])
+        rest
+    let units =
+      flatMap
+        (row => match row
+          ["U", mid, src, key, iface, imports, identity, surface] => [
+            UnitRecord {
+              recMid = mid,
+              recSource = src,
+              recKey = key,
+              recIface = iface,
+              recImports = imports,
+              recIdentity = identity,
+              recSurface = surface,
+            },
+          ]
+          _ => [])
+        rest
+    if length types + length files + length units == length rest then
+      Some ProgramRecord {
+        prTypes = types,
+        prFiles = files,
+        prUnits = units,
+        prEntry = entry,
+        prEntrySource = source,
+        prEntryIr = ir,
+      }
+    else
+      None
+  _ => None
+
+-- Leave the record of the emission [state] ends, when the store holds every
+-- unit but the entry's.  The record is a shortcut for a later run and its
+-- absence costs that run its time, so nothing here fails the emission.
+saveRecord : UnitRun -> UnitState -> <IO> Unit
+saveRecord run state = match run.runStore
+  None => ()
+  Some store =>
+    let others = filter ((mid, _) => mid /= run.runEntry) run.runUnits
+    let (recPath, _) =
+      recordFiles
+        store
+        run.runKeyConfig
+        run.runSource
+        run.runFileList
+        (map fst run.runUnits)
+    -- The surface of a module whose source is the one last recorded is the
+    -- one recorded with it.
+    let known = match map decodeRecord (readFile recPath)
+      Ok (Some earlier) =>
+        fold
+          (acc (u : UnitRecord) =>
+            omInsert "\{u.recMid}=\{u.recSource}" u.recSurface acc)
+          omEmpty
+          earlier.prUnits
+      _ => omEmpty
+    let parsed =
+      fold (acc (mid, decls) => omInsert mid decls acc) omEmpty run.runParsed
+    let rows = filterMap (unitRecordOf run store state known parsed) others
+    match omLookup run.runEntry store.storeSources
+      Some source if state.stEntry /= "" && length rows == length others =>
+        writeRecord
+          store
+          run.runKeyConfig
+          run.runSource
+          ProgramRecord {
+            prTypes = run.runTypeNames,
+            prFiles = run.runFileList,
+            prUnits = rows,
+            prEntry = run.runEntry,
+            prEntrySource = source,
+            prEntryIr = sha256Hex state.stEntry,
+          }
+          (Some state.stEntry)
+      _ => ()
+
+unitRecordOf : UnitRun ->
+  UnitStore ->
+  UnitState ->
+  OrdMap String ->
+  OrdMap (List Decl) ->
+  (String, List Decl) ->
+  Option UnitRecord
+unitRecordOf run store state known parsed (mid, decls) = match (
+  omLookup mid store.storeSources,
+  omLookup mid state.stStored,
+  omLookup mid state.stIfaces,
+)
+  (Some source, Some key, Some iface) => Some UnitRecord {
+    recMid = mid,
+    recSource = source,
+    recKey = key,
+    recIface = iface,
+    recImports = importsDigest decls,
+    recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
+    recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
+      (Some surface, _) => surface
+      (None, Some written) => surfaceDigest mid written
+      (None, None) => "",
+  }
+  _ => None
+
+-- Write [record], with the entry's IR when it is [entryIr] and not the file
+-- already there.
+writeRecord : UnitStore ->
+  String ->
+  String ->
+  ProgramRecord ->
+  Option String ->
+  <IO> Unit
+writeRecord store keyConfig srcName record entryIr =
+  let (recPath, llPath) =
+    recordFiles
+      store
+      keyConfig
+      srcName
+      record.prFiles
+      (map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry])
+  match encodeRecord record
+    None => ()
+    Some body =>
+      attempted
+        (writeAllAtomically
+          ((match entryIr
+              Some text => [(llPath, text)]
+              None => [])
+            ++ [(recPath, body)]))
+
+-- What a run can emit from the record of an earlier emission of its modules:
+-- the store, the record, the entry's recorded IR, the configuration the record
+-- is filed under and the units whose source is not the recorded one.
+export data PartPlan = PartPlan {
+  ppStore : UnitStore,
+  ppRecord : ProgramRecord,
+  ppEntryText : String,
+  ppKeyConfig : String,
+  ppSource : String,
+  ppChanged : List String,
+}
+
+-- Whether no unit of the program of [plan] changed since its record.
+export
+nothingChanged : PartPlan -> Bool
+nothingChanged plan = isEmpty plan.ppChanged
+
+-- The most units a part may hold.  Each one's front end runs over its import
+-- closure, and past a few the closures together are most of the program.
+partLimit : Int
+partLimit = 6
+
+-- The plan for the modules [mods] the loader handed over, entry last, under
+-- [config] and the prelude texts [prelude], for the entry path [srcName] and
+-- the trap-site [files] an emission of them is given: none unless the store
+-- holds a record of these modules whose entry and prelude are the ones loaded,
+-- the entry's IR beside it and every recorded unit whose source did not
+-- change.  `MEDAKA_UNIT_PART=0` turns the shortcut off.
+export
+partPlanOf : PassConfig ->
+  Option (String, String) ->
+  String ->
+  List (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> Option PartPlan
+partPlanOf config prelude srcName files mods =
+  if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
+    || getEnv "MEDAKA_UNIT_PART" == Some "0"
+    || isRoundTrip () then
+    None
+  else do
+    store <- unitStoreOfEnv prelude mods
+    planIn store (configText config) srcName files mods
+
+-- `partPlanOf` over the store [store], for the configuration text [keyConfig].
+planIn : UnitStore ->
+  String ->
+  String ->
+  List (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> Option PartPlan
+planIn store keyConfig srcName files mods =
+  let mids = "core" :: map ((mid, _, _) => mid) mods
+  let (recPath, llPath) = recordFiles store keyConfig srcName files mids
+  match (map decodeRecord (readFile recPath), readFile llPath)
+    (Ok (Some record), Ok entryText) if record.prFiles == files =>
+      planAgainst store keyConfig srcName mods mids record entryText
+    _ => None
+
+planAgainst : UnitStore ->
+  String ->
+  String ->
+  List (String, String, List Decl) ->
+  List String ->
+  ProgramRecord ->
+  String ->
+  <IO> Option PartPlan
+planAgainst store keyConfig srcName mods mids record entryText =
+  let recorded = map (u => (u : UnitRecord).recMid) record.prUnits
+  let changed =
+    filterMap
+      ((u : UnitRecord) =>
+        if omLookup u.recMid store.storeSources == Some u.recSource then
+          None
+        else
+          Some u.recMid)
+      record.prUnits
+  let kept =
+    filter ((u : UnitRecord) => not (any (== u.recMid) changed)) record.prUnits
+  let sameSurface =
+    (u : UnitRecord) =>
+      not (any (== u.recMid) changed)
+        || any
+          ((mid, _, decls) =>
+            mid == u.recMid && surfaceDigest mid decls == u.recSurface)
+          mods
+  if recorded ++ [record.prEntry] == mids
+    && all sameSurface record.prUnits
+    && omLookup record.prEntry store.storeSources == Some record.prEntrySource
+    && sha256Hex entryText == record.prEntryIr
+    && not (any (== "core") changed)
+    && length changed <= partLimit
+    && all
+      ((u : UnitRecord) =>
+        let (ll, _, _, _) = storedFiles store u.recKey
+        fileExists ll)
+      kept then
+    Some PartPlan {
+      ppStore = store,
+      ppRecord = record,
+      ppEntryText = entryText,
+      ppKeyConfig = keyConfig,
+      ppSource = srcName,
+      ppChanged = changed,
+    }
+  else
+    None
+
+-- The text of an entry whose import closure is that of the units of [plan]
+-- that changed, and which does nothing: the program `emitPart` is handed is
+-- loaded from it.
+export
+partEntryText : PartPlan -> String
+partEntryText plan =
+  joinNl
+      (map
+        ((n, mid) => "import \{mid} as Part\{debug n}")
+        (zip (range 0 (length plan.ppChanged)) plan.ppChanged))
+    ++ "\n\nmain = ()\n"
+
+-- Emit the program of [plan], none of whose units changed, into [dir]: the
+-- recorded units' files in the manifest, and the recorded IR of the entry on
+-- stdout.
+export
+emitRecorded : String -> PartPlan -> <IO> Unit
+emitRecorded dir plan = match writePartManifest dir plan omEmpty
+  Err why => refuse "units: no manifest written: \{why}"
+  Ok _ =>
+    ePutStrLn "units: no module changed since the last emission"
+    putStr plan.ppEntryText
+
+-- The manifest of [plan] with the units of [keys] under their new keys.
+writePartManifest : String ->
+  PartPlan ->
+  OrdMap String ->
+  <IO> Result String Unit
+writePartManifest dir plan keys =
+  let listed =
+    map
+      ((u : UnitRecord) =>
+        let (ll, _, _, _) =
+          storedFiles plan.ppStore (optionOr u.recKey (omLookup u.recMid keys))
+        ll)
+      plan.ppRecord.prUnits
+  match writeFile "\{dir}/manifest" (joinNl listed ++ "\n")
+    Err reason => Err (debug reason)
+    Ok _ => Ok ()
+
+-- Lower the changed units of [plan] from [units], the elaborated program
+-- loaded from `partEntryText`, its made-up entry last, and leave the manifest
+-- and the new record in place when each of them imports what it did, declares
+-- the types it did and hands on what it did.  [sources] is the source digest
+-- of each module as this load read it and [files] the trap-site file of each:
+-- a changed unit that is not what the plan was made from, or not where the
+-- record has it, ends the attempt.  The process ends here: with 0 when the
+-- manifest is written, and otherwise with another status and nothing written
+-- but units in the store, each under the key of what it was lowered from.
+export
+emitPart : String ->
+  PartPlan ->
+  PassConfig ->
+  RuntimeExternDomain ->
+  ProgramFacts ->
+  OrdMap String ->
+  List (String, String) ->
+  List (String, List Decl) ->
+  <IO> Unit
+emitPart dir plan config domain facts sources files units =
+  let record = plan.ppRecord
+  let srcName = plan.ppSource
+  let part = match reverse units
+    _ :: others => reverse others
+    [] => []
+  let asPlanned =
+    all
+      (mid =>
+        isSome (omLookup mid sources)
+          && omLookup mid sources == omLookup mid plan.ppStore.storeSources
+          && find ((m, _) => m == mid) files
+            == find ((m, _) => m == mid) record.prFiles)
+      plan.ppChanged
+  match planNamedIdentity record.prTypes (map snd record.prFiles)
+    Some identity if asPlanned =>
+      let closures = importClosures "" part
+      let run = UnitRun {
+        runDir = dir,
+        runRequirement = RawUnchecked,
+        runConfig = { config | wholeProgram = False, lint = LintNever },
+        runDomain = domain,
+        runSource = srcName,
+        runUnits = part,
+        runEntry = "",
+        runIdentity = identity,
+        runClosures = closures,
+        runSorted =
+          sortOn
+            ((mid, _) =>
+              (omSize (optionOr omEmpty (omLookup mid closures)), mid))
+            part,
+        runStore = Some plan.ppStore,
+        runKeyConfig = plan.ppKeyConfig,
+        runFiles =
+          fold
+            (acc (mid, file) => omInsert mid file acc)
+            omEmpty
+            record.prFiles,
+        runBodyLimit = bodyLimitOfEnv (),
+        runTypeNames = record.prTypes,
+        runFileList = record.prFiles,
+        runParsed = [],
+      }
+      let kept =
+        filter
+          ((u : UnitRecord) => not (any (== u.recMid) plan.ppChanged))
+          record.prUnits
+      let start = UnitState {
+        stOuts = omEmpty,
+        stStored =
+          fold
+            (acc (u : UnitRecord) => omInsert u.recMid u.recKey acc)
+            omEmpty
+            kept,
+        stIfaces =
+          fold
+            (acc (u : UnitRecord) => omInsert u.recMid u.recIface acc)
+            omEmpty
+            kept,
+        stFacts = facts,
+        stFiles = [],
+        stEntry = "",
+      }
+      partFrom
+        run
+        plan
+        (filter ((mid, _) => any (== mid) plan.ppChanged) run.runSorted)
+        start
+    _ => stageExit 1
+
+-- The source digest of each of [mods] and of the prelude, as this process
+-- loaded them; empty with no store.
+export
+loadedDigests : Option (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> OrdMap String
+loadedDigests prelude mods = match unitStoreOfEnv prelude mods
+  Some store => store.storeSources
+  None => omEmpty
+
+-- Run [attempt], which ends its process with 0 when it emitted the changed
+-- units of [plan], in a process of its own whose output nobody reads, and
+-- print the entry's recorded IR when it did.  Whether it did: when not,
+-- nothing was printed and the caller emits the program.
+export
+attemptPart : PartPlan -> (Unit -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Bool
+attemptPart plan attempt =
+  let pid = medakaUnitTry ()
+  if pid == 0 then
+    attempt ()
+    medakaUnitExit 1
+    False
+  else if pid > 0 && medakaUnitTried pid == 0 then
+    ePutStrLn
+      "units: \{join ", " plan.ppChanged} changed since the last emission, and no other unit is lowered again"
+    putStr plan.ppEntryText
+    True
+  else
+    False
+
+-- Lower the changed units left, each after the changed units it sees, and
+-- finish the part when none is left.
+partFrom : UnitRun ->
+  PartPlan ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO> Unit
+partFrom run plan pending start = go pending start
+  where
+    go [] state =
+      if all (mid => omHasKey mid state.stStored) plan.ppChanged then
+        finishPart run plan state
+      else
+        stageExit 1
+    go ((mid, decls) :: rest) state =
+      match find ((u : UnitRecord) => u.recMid == mid) plan.ppRecord.prUnits
+        Some recorded if importsDigest decls == recorded.recImports
+          && identityDigest run.runIdentity run.runFiles mid decls
+            == recorded.recIdentity =>
+          let key = unitKey run state mid decls
+          let next =
+            after => match omLookup mid after.stIfaces
+              Some digest if digest == recorded.recIface => go rest after
+              _ => stageExit 1
+          match (storedUnit run key, key)
+            (Some (_, digest), Some k) => next { state |
+              stStored = omInsert mid k state.stStored,
+              stIfaces = omInsert mid digest state.stIfaces,
+            }
+            (None, Some _) =>
+              let visible = visibleTo run mid
+              match readBack run (filter (/= mid) (map fst visible)) state
+                Err _ => stageExit 1
+                Ok ready => lowerOne run 0 (mid, decls) visible key next ready
+            _ => stageExit 1
+        _ => stageExit 1
+
+-- Write the manifest and the record of the program of [plan] with its changed
+-- units as [state] holds them.
+finishPart : UnitRun -> PartPlan -> UnitState -> <IO> Unit
+finishPart run plan state =
+  let record = plan.ppRecord
+  let units =
+    map
+      ((u : UnitRecord) => match (
+        omLookup u.recMid plan.ppStore.storeSources,
+        omLookup u.recMid state.stStored,
+      )
+        (Some source, Some key) if any (== u.recMid) plan.ppChanged => { u |
+          recSource = source,
+          recKey = key,
+        }
+        _ => u)
+      record.prUnits
+  match writePartManifest run.runDir plan state.stStored
+    Err _ => stageExit 1
+    Ok _ =>
+      writeRecord
+        plan.ppStore
+        plan.ppKeyConfig
+        plan.ppSource
+        { record | prUnits = units }
+        None
+      stageExit 0
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("map") "BM"))
@@ -1073,14 +1710,15 @@ strangers run plan = match plan.identity
 (DUse false (UseGroup ("ir" "unit_rows") ((mem "UnitRows" true) (mem "bodyBinderIds" false) (mem "decodeUnitRows" false) (mem "encodeUnitRows" false) (mem "renumberUnitRows" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "UnitFacts" false) (mem "addUnitFacts" false) (mem "decodeUnitFacts" false) (mem "emitUnit" false) (mem "encodeUnitFacts" false) (mem "makeEmitInput" false) (mem "noUnitFacts" false) (mem "unitImplHeads" false) (mem "withNoInlineFns" false) (mem "withSelfChecks" false) (mem "withUnit" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false))))
-(DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "zip" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
+(DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "addBinderRows" false) (mem "binderRowIn" false))))
@@ -1137,14 +1775,16 @@ strangers run plan = match plan.identity
 (DFunDef false "storedUnit" ((PVar "run") (PVar "key")) (EMatch (ETuple (EFieldAccess (EVar "run") "runStore") (EVar "key")) (arm (PTuple (PCon "Some" (PVar "store")) (PCon "Some" (PVar "k"))) () (EBlock (DoLet false false (PTuple (PVar "ll") (PVar "rows") (PVar "facts") (PVar "iface")) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EVar "k"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "fileExists") (EVar "ll")) (EApp (EVar "fileExists") (EVar "rows"))) (EApp (EVar "fileExists") (EVar "facts"))) (EMatch (EApp (EVar "readFile") (EVar "iface")) (arm (PCon "Ok" (PVar "digest")) () (EApp (EVar "Some") (ETuple (EVar "ll") (EVar "digest")))) (arm (PCon "Err" PWild) () (EVar "None"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "readStored" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "UnitOut"))))))
 (DFunDef false "readStored" ((PVar "store") (PVar "key")) (EBlock (DoLet false false (PTuple PWild (PVar "rowsPath") (PVar "factsPath") PWild) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EVar "key"))) (DoExpr (EMatch (ETuple (EApp (EVar "readFile") (EVar "rowsPath")) (EApp (EVar "readFile") (EVar "factsPath"))) (arm (PTuple (PCon "Ok" (PVar "rowsText")) (PCon "Ok" (PVar "factsText"))) () (EMatch (ETuple (EApp (EVar "decodeUnitRows") (EVar "rowsText")) (EApp (EVar "decodeUnitFacts") (EVar "factsText"))) (arm (PTuple (PCon "Ok" (PVar "rows")) (PCon "Ok" (PVar "facts"))) () (EApp (EVar "Ok") (ERecordCreate "UnitOut" ((fa "outRows" (EApp (EVar "freshened") (EVar "rows"))) (fa "outFacts" (EVar "facts")))))) (arm (PTuple (PCon "Err" (PVar "why")) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rowsPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "factsPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rowsPath"))) (ELit (LString ": unreadable")))))))))
-(DData Private "UnitRun" () ((variant "UnitRun" (ConNamed (field "runDir" (TyCon "String")) (field "runRequirement" (TyCon "ManifestRequirement")) (field "runConfig" (TyCon "PassConfig")) (field "runDomain" (TyCon "RuntimeExternDomain")) (field "runSource" (TyCon "String")) (field "runUnits" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runEntry" (TyCon "String")) (field "runIdentity" (TyCon "PackageIdentity")) (field "runClosures" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "runSorted" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runStore" (TyApp (TyCon "Option") (TyCon "UnitStore"))) (field "runKeyConfig" (TyCon "String")) (field "runFiles" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "runBodyLimit" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
-(DData Private "UnitState" () ((variant "UnitState" (ConNamed (field "stOuts" (TyApp (TyCon "OrdMap") (TyCon "UnitOut"))) (field "stStored" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stIfaces" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stFacts" (TyCon "ProgramFacts")) (field "stFiles" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig true "emitUnits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "UnitStore")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "PassConfig") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))))
-(DFunDef false "emitUnits" ((PVar "dir") (PVar "store") (PVar "requirement") (PVar "config") (PVar "domain") (PVar "facts") (PVar "srcName") (PVar "files") (PVar "units")) (EBlock (DoLet false false (PVar "entry") (EMatch (EApp (EVar "reverse") (EVar "units")) (arm (PCons (PTuple (PVar "mid") PWild) PWild) () (EVar "mid")) (arm (PList) () (ELit (LString ""))))) (DoLet false false (PVar "typeNames") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "buildCtorToType") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "units"))))) (DoLet false false (PVar "keyConfig") (EApp (EVar "configText") (EVar "config"))) (DoLet false false (PVar "bodyLimit") (EApp (EVar "bodyLimitOfEnv") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "planNamedIdentity") (EVar "typeNames")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "files"))) (arm (PCon "None") () (EApp (EVar "refuse") (ELit (LString "units: the program has more types or files than ids")))) (arm (PCon "Some" (PVar "identity")) () (EBlock (DoLet false false (PVar "closures") (EApp (EApp (EVar "importClosures") (EVar "entry")) (EVar "units"))) (DoLet false false (PVar "run") (ERecordCreate "UnitRun" ((fa "runDir" (EVar "dir")) (fa "runRequirement" (EVar "requirement")) (fa "runConfig" (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False")) (fa "lint" (EVar "LintNever"))))) (fa "runDomain" (EVar "domain")) (fa "runSource" (EVar "srcName")) (fa "runUnits" (EVar "units")) (fa "runEntry" (EVar "entry")) (fa "runIdentity" (EVar "identity")) (fa "runClosures" (EVar "closures")) (fa "runSorted" (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EApp (EVar "omSize") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "closures")))) (EVar "mid")))) (EVar "units"))) (fa "runStore" (EVar "store")) (fa "runKeyConfig" (EVar "keyConfig")) (fa "runFiles" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "file"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "file")) (EVar "acc")))) (EVar "omEmpty")) (EVar "files"))) (fa "runBodyLimit" (EVar "bodyLimit"))))) (DoLet false false (PVar "start") (ERecordCreate "UnitState" ((fa "stOuts" (EVar "omEmpty")) (fa "stStored" (EVar "omEmpty")) (fa "stIfaces" (EVar "omEmpty")) (fa "stFacts" (EVar "facts")) (fa "stFiles" (EListLit))))) (DoLet false false (PVar "jobs") (EApp (EVar "unitJobs") (ELit LUnit))) (DoLet false false (PVar "filled") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "jobs") (ELit (LInt 1))) (EApp (EVar "isSome") (EVar "store"))) (EApp (EVar "not") (EApp (EVar "isRoundTrip") (ELit LUnit)))) (EApp (EApp (EApp (EApp (EVar "fillStore") (EVar "run")) (EVar "jobs")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EVar "entry")))) (EVar "units"))) (EVar "start")) (EVar "start"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (ELit (LInt 0))) (EVar "units")) (EVar "filled")))))))))
+(DData Private "UnitRun" () ((variant "UnitRun" (ConNamed (field "runDir" (TyCon "String")) (field "runRequirement" (TyCon "ManifestRequirement")) (field "runConfig" (TyCon "PassConfig")) (field "runDomain" (TyCon "RuntimeExternDomain")) (field "runSource" (TyCon "String")) (field "runUnits" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runEntry" (TyCon "String")) (field "runIdentity" (TyCon "PackageIdentity")) (field "runClosures" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "runSorted" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runStore" (TyApp (TyCon "Option") (TyCon "UnitStore"))) (field "runKeyConfig" (TyCon "String")) (field "runFiles" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "runBodyLimit" (TyApp (TyCon "Option") (TyCon "Int"))) (field "runTypeNames" (TyApp (TyCon "List") (TyCon "String"))) (field "runFileList" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "runParsed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
+(DData Private "UnitState" () ((variant "UnitState" (ConNamed (field "stOuts" (TyApp (TyCon "OrdMap") (TyCon "UnitOut"))) (field "stStored" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stIfaces" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stFacts" (TyCon "ProgramFacts")) (field "stFiles" (TyApp (TyCon "List") (TyCon "String"))) (field "stEntry" (TyCon "String"))))) ())
+(DTypeSig true "emitUnits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "UnitStore")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "PassConfig") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))))))))))))
+(DFunDef false "emitUnits" ((PVar "dir") (PVar "store") (PVar "requirement") (PVar "config") (PVar "domain") (PVar "facts") (PVar "srcName") (PVar "files") (PVar "parsed") (PVar "units")) (EBlock (DoLet false false (PVar "entry") (EMatch (EApp (EVar "reverse") (EVar "units")) (arm (PCons (PTuple (PVar "mid") PWild) PWild) () (EVar "mid")) (arm (PList) () (ELit (LString ""))))) (DoLet false false (PVar "typeNames") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "buildCtorToType") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "units"))))) (DoLet false false (PVar "keyConfig") (EApp (EVar "configText") (EVar "config"))) (DoLet false false (PVar "bodyLimit") (EApp (EVar "bodyLimitOfEnv") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "planNamedIdentity") (EVar "typeNames")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "files"))) (arm (PCon "None") () (EApp (EVar "refuse") (ELit (LString "units: the program has more types or files than ids")))) (arm (PCon "Some" (PVar "identity")) () (EBlock (DoLet false false (PVar "closures") (EApp (EApp (EVar "importClosures") (EVar "entry")) (EVar "units"))) (DoLet false false (PVar "run") (ERecordCreate "UnitRun" ((fa "runDir" (EVar "dir")) (fa "runRequirement" (EVar "requirement")) (fa "runConfig" (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False")) (fa "lint" (EVar "LintNever"))))) (fa "runDomain" (EVar "domain")) (fa "runSource" (EVar "srcName")) (fa "runUnits" (EVar "units")) (fa "runEntry" (EVar "entry")) (fa "runIdentity" (EVar "identity")) (fa "runClosures" (EVar "closures")) (fa "runSorted" (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EApp (EVar "omSize") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "closures")))) (EVar "mid")))) (EVar "units"))) (fa "runStore" (EVar "store")) (fa "runKeyConfig" (EVar "keyConfig")) (fa "runFiles" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "file"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "file")) (EVar "acc")))) (EVar "omEmpty")) (EVar "files"))) (fa "runBodyLimit" (EVar "bodyLimit")) (fa "runTypeNames" (EVar "typeNames")) (fa "runFileList" (EVar "files")) (fa "runParsed" (EVar "parsed"))))) (DoLet false false (PVar "start") (ERecordCreate "UnitState" ((fa "stOuts" (EVar "omEmpty")) (fa "stStored" (EVar "omEmpty")) (fa "stIfaces" (EVar "omEmpty")) (fa "stFacts" (EVar "facts")) (fa "stFiles" (EListLit)) (fa "stEntry" (ELit (LString "")))))) (DoLet false false (PVar "jobs") (EApp (EVar "unitJobs") (ELit LUnit))) (DoLet false false (PVar "filled") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "jobs") (ELit (LInt 1))) (EApp (EVar "isSome") (EVar "store"))) (EApp (EVar "not") (EApp (EVar "isRoundTrip") (ELit LUnit)))) (EApp (EApp (EApp (EApp (EVar "fillStore") (EVar "run")) (EVar "jobs")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EVar "entry")))) (EVar "units"))) (EVar "start")) (EVar "start"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (ELit (LInt 0))) (EVar "units")) (EVar "filled")))))))))
 (DExtern false "medakaUnitFork" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DExtern false "medakaUnitFailed" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DExtern false "medakaUnitJoin" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DExtern false "medakaUnitExit" (TyFun (TyCon "Int") (TyEffect ((atom "FFI" "c")) None (TyCon "Unit"))))
+(DExtern false "medakaUnitTry" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
+(DExtern false "medakaUnitTried" (TyFun (TyCon "Int") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DTypeSig false "unitJobs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "unitJobs" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_JOBS"))) (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "optionOr") (ELit (LInt 1))) (EApp (EVar "stringToInt") (EVar "text"))))) (arm (PCon "None") () (ELit (LInt 1)))))
 (DTypeSig false "fillStore" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "UnitState") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "UnitState")))))))
@@ -1163,7 +1803,7 @@ strangers run plan = match plan.identity
 (DTypeSig false "refuse" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "refuse" ((PVar "message")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "message"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 2))))))
 (DTypeSig false "emitFrom" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "emitFrom" ((PVar "run") PWild (PList) (PVar "state")) (EBlock (DoLet false false (PVar "listed") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EVar "reverse") (EFieldAccess (EVar "state") "stFiles"))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "runDir"))) (ELit (LString "/manifest")))) (EVar "listed")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (ELit (LString "units: no manifest written: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (ELit LUnit))))))
+(DFunDef false "emitFrom" ((PVar "run") PWild (PList) (PVar "state")) (EBlock (DoLet false false (PVar "listed") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EVar "reverse") (EFieldAccess (EVar "state") "stFiles"))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "runDir"))) (ELit (LString "/manifest")))) (EVar "listed")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (ELit (LString "units: no manifest written: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "saveRecord") (EVar "run")) (EVar "state")))))))
 (DFunDef false "emitFrom" ((PVar "run") (PVar "n") (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) (PVar "state")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "unitKey") (EVar "run")) (EVar "state")) (EVar "mid")) (EVar "decls"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "storedUnit") (EVar "run")) (EVar "key")) (EVar "key")) (arm (PTuple (PCon "Some" (PTuple (PVar "file") (PVar "digest"))) (PCon "Some" (PVar "k"))) () (EApp (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (ERecordUpdate (EVar "state") ((fa "stStored" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "k")) (EFieldAccess (EVar "state") "stStored"))) (fa "stIfaces" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "state") "stIfaces"))) (fa "stFiles" (EBinOp "::" (EVar "file") (EFieldAccess (EVar "state") "stFiles"))))))) (arm PWild () (EBlock (DoLet false false (PVar "visible") (EApp (EApp (EVar "visibleTo") (EVar "run")) (EVar "mid"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "mid")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "visible")))) (EVar "state")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "ready")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerOne") (EVar "run")) (EVar "n")) (ETuple (EVar "mid") (EVar "decls"))) (EVar "visible")) (EVar "key")) (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EVar "ready")))))))))))
 (DTypeSig false "visibleTo" (TyFun (TyCon "UnitRun") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "visibleTo" ((PVar "run") (PVar "mid")) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "run") "runClosures")))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "other") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "other")) (EVar "seen")))) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "run") "runEntry")) (EFieldAccess (EVar "run") "runUnits") (EFieldAccess (EVar "run") "runSorted"))))))
@@ -1172,8 +1812,10 @@ strangers run plan = match plan.identity
 (DFunDef false "readBack" ((PVar "run") (PCons (PVar "mid") (PVar "rest")) (PVar "state")) (EMatch (ETuple (EFieldAccess (EVar "run") "runStore") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "state") "stStored"))) (arm (PTuple (PCon "Some" (PVar "store")) (PCon "Some" (PVar "key"))) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "state") "stOuts"))))) (EMatch (EApp (EApp (EVar "readStored") (EVar "store")) (EVar "key")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "Ok" (PVar "out")) () (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EVar "rest")) (EApp (EApp (EApp (EVar "withOut") (EVar "mid")) (EVar "out")) (EVar "state")))))) (arm PWild () (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EVar "rest")) (EVar "state")))))
 (DTypeSig false "withOut" (TyFun (TyCon "String") (TyFun (TyCon "UnitOut") (TyFun (TyCon "UnitState") (TyCon "UnitState")))))
 (DFunDef false "withOut" ((PVar "mid") (PVar "out") (PVar "state")) (EBlock (DoLet false false (PVar "facts") (EFieldAccess (EVar "state") "stFacts")) (DoExpr (ERecordUpdate (EVar "state") ((fa "stOuts" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "out")) (EFieldAccess (EVar "state") "stOuts"))) (fa "stFacts" (ERecordUpdate (EVar "facts") ((fa "pfBinders" (EApp (EApp (EVar "map") (EApp (EVar "addBinderRows") (EFieldAccess (EFieldAccess (EVar "out") "outRows") "urBinders"))) (EFieldAccess (EVar "facts") "pfBinders")))))))))))
+(DTypeSig false "seenFacts" (TyFun (TyCon "UnitRun") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyCon "ProgramFacts")))))
+(DFunDef false "seenFacts" ((PVar "run") (PVar "visible") (PVar "facts")) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "visible"))) (EVar "omEmpty"))) (DoLet false false (PVar "units") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "run") "runUnits"))) (EVar "omEmpty"))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfExternSources" (EApp (EApp (EVar "map") (EApp (EVar "filter") (ELam ((PVar "source")) (ELet false PWild (EAnnot (EVar "source") (TyCon "ExternSource")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "source") "sourceModule")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "source") "sourceModule")) (EVar "units")))))))) (EFieldAccess (EVar "facts") "pfExternSources"))))))))
 (DTypeSig false "lowerOne" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit"))))))))))
-(DFunDef false "lowerOne" ((PVar "run") (PVar "n") (PTuple (PVar "mid") (PVar "decls")) (PVar "visible") (PVar "key") (PVar "next") (PVar "state")) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "other") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "other")) (EFieldAccess (EVar "state") "stOuts")) (arm (PCon "Some" (PVar "out")) ((GBool (EBinOp "/=" (EVar "other") (EVar "mid")))) (EListLit (EVar "out"))) (arm PWild () (EListLit))))) (EVar "visible"))) (DoLet false false (PVar "foreign") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "out")) (ELet false PWild (EAnnot (EVar "out") (TyCon "UnitOut")) (EApp (EApp (EVar "addUnitFacts") (EVar "acc")) (EFieldAccess (EVar "out") "outFacts"))))) (EVar "noUnitFacts")) (EVar "imported"))) (DoLet false false (PVar "declarations") (EApp (EApp (EVar "unitDeclarations") (EVar "mid")) (EVar "visible"))) (DoLet false false (PTuple (PVar "lowered") (PVar "optimised")) (EApp (EApp (EApp (EApp (EVar "lowerUnit") (EApp (EApp (EVar "unitRows") (EVar "mid")) (EApp (EVar "rowsOver") (EVar "imported")))) (EFieldAccess (EVar "run") "runConfig")) (EFieldAccess (EVar "state") "stFacts")) (EVar "declarations"))) (DoLet false false (PCon "CProgram" (PVar "binds") (PVar "ctorArities") (PVar "ctorTypes") (PVar "impls") (PVar "contexts") (PVar "declFacts")) (EVar "lowered")) (DoLet false false (PVar "program") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "binds")) (EVar "ctorArities")) (EVar "ctorTypes")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))) (EVar "contexts")) (EVar "declFacts"))) (DoLet false false (PVar "isEntry") (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "run") "runEntry"))) (DoLet false false (PTuple (PVar "exposedBinds") (PVar "exposedEntries")) (EApp (EApp (EApp (EVar "exposed") (EVar "run")) (EVar "declarations")) (EVar "optimised"))) (DoLet false false (PVar "handed") (EApp (EApp (EApp (EApp (EVar "sited") (EVar "mid")) (EVar "exposedBinds")) (EVar "exposedEntries")) (EApp (EApp (EVar "unfoldingRows") (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "declarations")) (EFieldAccess (EFieldAccess (EVar "run") "runConfig") "noInline"))) (EVar "lowered")))) (DoLet false false (PVar "input") (EApp (EApp (EApp (EApp (EVar "withUnit") (EVar "isEntry")) (EVar "foreign")) (EFieldAccess (EVar "handed") "sitedTables")) (EApp (EApp (EVar "withSelfChecks") (EVar "False")) (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "declarations"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EIf (EVar "isEntry") (EFieldAccess (EVar "run") "runRequirement") (EVar "RawUnchecked"))) (EFieldAccess (EVar "run") "runDomain")) (EApp (EVar "ctorFieldTypeNames") (EVar "declarations"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EFieldAccess (EVar "run") "runSource")))))) (DoLet false false (PVar "plan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "program"))) (DoLet false false (PVar "clash") (EApp (EVar "numTestClash") (EApp (EApp (EVar "map") (EVar "entryKey")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))))) (DoExpr (EMatch (ETuple (EVar "clash") (EApp (EApp (EVar "strangers") (EVar "run")) (EVar "plan"))) (arm (PTuple (PCon "Some" (PVar "instance")) PWild) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": the instance "))) (EApp (EVar "$core.display") (EVar "instance"))) (ELit (LString " has the dictionary header of `Num Int`, which units tell apart by it; build the program whole"))))) (arm (PTuple PWild (PAs "names" (PCons PWild PWild))) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": no program-wide id for "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "names")))) (ELit (LString ""))))) (arm PWild () (EMatch (EApp (EApp (EApp (EVar "emitUnit") (EVar "input")) (EVar "plan")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects"))) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "told"))) () (EBlock (DoLet false false (PVar "ownPlan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "lowered"))) (DoExpr (EMatch (EApp (EApp (EVar "planPackage") (EVar "ownPlan")) (EVar "lowered")) (arm (PCon "Err" (PVar "defects")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "described")) () (EBlock (DoLet false false (PVar "rows") (ERecordCreate "UnitRows" ((fa "urBindings" (EApp (EVar "planBindings") (EVar "described"))) (fa "urInstances" (EApp (EApp (EVar "linkedInstancesOf") (EFieldAccess (EVar "described") "instances")) (EFieldAccess (EVar "described") "methods"))) (fa "urUnfoldings" (EFieldAccess (EVar "handed") "sitedUnfoldings")) (fa "urBinds" (EFieldAccess (EVar "handed") "sitedBinds")) (fa "urEntries" (EFieldAccess (EVar "handed") "sitedEntries")) (fa "urBinders" (EApp (EApp (EVar "filterMap") (EApp (EVar "binderRowIn") (EFieldAccess (EFieldAccess (EVar "state") "stFacts") "pfBinders"))) (EApp (EApp (EVar "bodyBinderIds") (EVar "exposedBinds")) (EVar "exposedEntries"))))))) (DoLet false false (PVar "isStored") (EBinOp "||" (EApp (EVar "isSome") (EVar "key")) (EApp (EVar "isRoundTrip") (ELit LUnit)))) (DoLet false false (PVar "rowsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitRows") (EApp (EVar "canonical") (EVar "rows"))) (ELit (LString "")))) (DoLet false false (PVar "factsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitFacts") (EVar "told")) (ELit (LString "")))) (DoLet false false (PVar "digest") (EApp (EApp (EApp (EApp (EApp (EVar "interfaceDigest") (EVar "run")) (EVar "mid")) (EVar "decls")) (EVar "rowsText")) (EVar "factsText"))) (DoLet false false (PVar "files") (EIf (EVar "isEntry") (EBlock (DoExpr (EApp (EVar "putStr") (EVar "text"))) (DoExpr (EApp (EVar "Ok") (EListLit)))) (EApp (EApp (EApp (EApp (EVar "written") (EVar "run")) (EVar "n")) (EVar "key")) (EListLit (EVar "text") (EVar "rowsText") (EVar "factsText") (EVar "digest"))))) (DoExpr (EMatch (EVar "files") (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "file")) () (EMatch (EApp (EApp (EApp (EApp (EVar "handedOn") (EVar "rows")) (EVar "told")) (EVar "rowsText")) (EVar "factsText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "out")) () (EBlock (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "withOut") (EVar "mid")) (EVar "out")) (EVar "state"))) (DoExpr (EApp (EVar "next") (ERecordUpdate (EVar "after") ((fa "stFiles" (EBinOp "++" (EVar "file") (EFieldAccess (EVar "after") "stFiles"))) (fa "stIfaces" (EIf (EApp (EVar "isSome") (EVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "after") "stIfaces")) (EFieldAccess (EVar "after") "stIfaces")))))))))))))))))))))))))
+(DFunDef false "lowerOne" ((PVar "run") (PVar "n") (PTuple (PVar "mid") (PVar "decls")) (PVar "visible") (PVar "key") (PVar "next") (PVar "state")) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "other") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "other")) (EFieldAccess (EVar "state") "stOuts")) (arm (PCon "Some" (PVar "out")) ((GBool (EBinOp "/=" (EVar "other") (EVar "mid")))) (EListLit (EVar "out"))) (arm PWild () (EListLit))))) (EVar "visible"))) (DoLet false false (PVar "foreign") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "out")) (ELet false PWild (EAnnot (EVar "out") (TyCon "UnitOut")) (EApp (EApp (EVar "addUnitFacts") (EVar "acc")) (EFieldAccess (EVar "out") "outFacts"))))) (EVar "noUnitFacts")) (EVar "imported"))) (DoLet false false (PVar "declarations") (EApp (EApp (EVar "unitDeclarations") (EVar "mid")) (EVar "visible"))) (DoLet false false (PTuple (PVar "lowered") (PVar "optimised")) (EApp (EApp (EApp (EApp (EVar "lowerUnit") (EApp (EApp (EVar "unitRows") (EVar "mid")) (EApp (EVar "rowsOver") (EVar "imported")))) (EFieldAccess (EVar "run") "runConfig")) (EApp (EApp (EApp (EVar "seenFacts") (EVar "run")) (EVar "visible")) (EFieldAccess (EVar "state") "stFacts"))) (EVar "declarations"))) (DoLet false false (PCon "CProgram" (PVar "binds") (PVar "ctorArities") (PVar "ctorTypes") (PVar "impls") (PVar "contexts") (PVar "declFacts")) (EVar "lowered")) (DoLet false false (PVar "program") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "binds")) (EVar "ctorArities")) (EVar "ctorTypes")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))) (EVar "contexts")) (EVar "declFacts"))) (DoLet false false (PVar "isEntry") (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "run") "runEntry"))) (DoLet false false (PTuple (PVar "exposedBinds") (PVar "exposedEntries")) (EApp (EApp (EApp (EVar "exposed") (EVar "run")) (EVar "declarations")) (EVar "optimised"))) (DoLet false false (PVar "handed") (EApp (EApp (EApp (EApp (EVar "sited") (EVar "mid")) (EVar "exposedBinds")) (EVar "exposedEntries")) (EApp (EApp (EVar "unfoldingRows") (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "declarations")) (EFieldAccess (EFieldAccess (EVar "run") "runConfig") "noInline"))) (EVar "lowered")))) (DoLet false false (PVar "input") (EApp (EApp (EApp (EApp (EVar "withUnit") (EVar "isEntry")) (EVar "foreign")) (EFieldAccess (EVar "handed") "sitedTables")) (EApp (EApp (EVar "withSelfChecks") (EVar "False")) (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "declarations"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EIf (EVar "isEntry") (EFieldAccess (EVar "run") "runRequirement") (EVar "RawUnchecked"))) (EFieldAccess (EVar "run") "runDomain")) (EApp (EVar "ctorFieldTypeNames") (EVar "declarations"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EFieldAccess (EVar "run") "runSource")))))) (DoLet false false (PVar "plan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "program"))) (DoLet false false (PVar "clash") (EApp (EVar "numTestClash") (EApp (EApp (EVar "map") (EVar "entryKey")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))))) (DoExpr (EMatch (ETuple (EVar "clash") (EApp (EApp (EVar "strangers") (EVar "run")) (EVar "plan"))) (arm (PTuple (PCon "Some" (PVar "instance")) PWild) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": the instance "))) (EApp (EVar "$core.display") (EVar "instance"))) (ELit (LString " has the dictionary header of `Num Int`, which units tell apart by it; build the program whole"))))) (arm (PTuple PWild (PAs "names" (PCons PWild PWild))) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": no program-wide id for "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "names")))) (ELit (LString ""))))) (arm PWild () (EMatch (EApp (EApp (EApp (EVar "emitUnit") (EVar "input")) (EVar "plan")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects"))) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "told"))) () (EBlock (DoLet false false (PVar "ownPlan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "lowered"))) (DoExpr (EMatch (EApp (EApp (EVar "planPackage") (EVar "ownPlan")) (EVar "lowered")) (arm (PCon "Err" (PVar "defects")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "described")) () (EBlock (DoLet false false (PVar "rows") (ERecordCreate "UnitRows" ((fa "urBindings" (EApp (EVar "planBindings") (EVar "described"))) (fa "urInstances" (EApp (EApp (EVar "linkedInstancesOf") (EFieldAccess (EVar "described") "instances")) (EFieldAccess (EVar "described") "methods"))) (fa "urUnfoldings" (EFieldAccess (EVar "handed") "sitedUnfoldings")) (fa "urBinds" (EFieldAccess (EVar "handed") "sitedBinds")) (fa "urEntries" (EFieldAccess (EVar "handed") "sitedEntries")) (fa "urBinders" (EApp (EApp (EVar "filterMap") (EApp (EVar "binderRowIn") (EFieldAccess (EFieldAccess (EVar "state") "stFacts") "pfBinders"))) (EApp (EApp (EVar "bodyBinderIds") (EVar "exposedBinds")) (EVar "exposedEntries"))))))) (DoLet false false (PVar "isStored") (EBinOp "||" (EApp (EVar "isSome") (EVar "key")) (EApp (EVar "isRoundTrip") (ELit LUnit)))) (DoLet false false (PVar "rowsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitRows") (EApp (EVar "canonical") (EVar "rows"))) (ELit (LString "")))) (DoLet false false (PVar "factsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitFacts") (EVar "told")) (ELit (LString "")))) (DoLet false false (PVar "digest") (EApp (EApp (EApp (EApp (EApp (EVar "interfaceDigest") (EVar "run")) (EVar "mid")) (EVar "decls")) (EVar "rowsText")) (EVar "factsText"))) (DoLet false false (PVar "files") (EIf (EVar "isEntry") (EBlock (DoExpr (EApp (EVar "putStr") (EVar "text"))) (DoExpr (EApp (EVar "Ok") (EListLit)))) (EApp (EApp (EApp (EApp (EVar "written") (EVar "run")) (EVar "n")) (EVar "key")) (EListLit (EVar "text") (EVar "rowsText") (EVar "factsText") (EVar "digest"))))) (DoExpr (EMatch (EVar "files") (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "file")) () (EMatch (EApp (EApp (EApp (EApp (EVar "handedOn") (EVar "rows")) (EVar "told")) (EVar "rowsText")) (EVar "factsText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "out")) () (EBlock (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "withOut") (EVar "mid")) (EVar "out")) (EVar "state"))) (DoExpr (EApp (EVar "next") (ERecordUpdate (EVar "after") ((fa "stFiles" (EBinOp "++" (EVar "file") (EFieldAccess (EVar "after") "stFiles"))) (fa "stStored" (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "k")) (EFieldAccess (EVar "after") "stStored"))) (arm (PCon "None") () (EFieldAccess (EVar "after") "stStored")))) (fa "stIfaces" (EIf (EApp (EVar "isSome") (EVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "after") "stIfaces")) (EFieldAccess (EVar "after") "stIfaces"))) (fa "stEntry" (EIf (EVar "isEntry") (EVar "text") (EFieldAccess (EVar "after") "stEntry")))))))))))))))))))))))))
 (DTypeSig false "written" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "written" ((PVar "run") (PVar "n") (PVar "key") (PVar "texts")) (EMatch (ETuple (EFieldAccess (EVar "run") "runStore") (EVar "key") (EVar "texts")) (arm (PTuple (PCon "Some" (PVar "store")) (PCon "Some" (PVar "k")) (PList (PVar "text") (PVar "rowsText") (PVar "factsText") (PVar "digest"))) () (EBlock (DoLet false false (PTuple (PVar "ll") (PVar "rowsPath") (PVar "factsPath") (PVar "ifacePath")) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EVar "k"))) (DoExpr (EApp (EApp (EVar "map") (ELam (PWild) (EListLit (EVar "ll")))) (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EVar "ll") (EVar "text")) (ETuple (EVar "rowsPath") (EVar "rowsText")) (ETuple (EVar "factsPath") (EVar "factsText")) (ETuple (EVar "ifacePath") (EVar "digest")))))))) (arm (PTuple PWild PWild (PCons (PVar "text") PWild)) () (EBlock (DoLet false false (PVar "file") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "runDir"))) (ELit (LString "/u"))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "n")))) (ELit (LString ".ll")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "text")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EVar "file")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "not written: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "reason")))) (ELit (LString ""))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "not written: no text"))))))
 (DTypeSig false "isRoundTrip" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -1182,6 +1824,57 @@ strangers run plan = match plan.identity
 (DFunDef false "handedOn" ((PVar "rows") (PVar "told") (PVar "rowsText") (PVar "factsText")) (EIf (EApp (EVar "isRoundTrip") (ELit LUnit)) (EMatch (ETuple (EApp (EVar "decodeUnitRows") (EVar "rowsText")) (EApp (EVar "decodeUnitFacts") (EVar "factsText"))) (arm (PTuple (PCon "Ok" (PVar "back")) (PCon "Ok" (PVar "facts"))) () (EApp (EVar "Ok") (ERecordCreate "UnitOut" ((fa "outRows" (EApp (EVar "freshened") (EVar "back"))) (fa "outFacts" (EVar "facts")))))) (arm (PTuple (PCon "Err" (PVar "why")) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "rows do not read back: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "facts do not read back: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))) (EApp (EVar "Ok") (ERecordCreate "UnitOut" ((fa "outRows" (EApp (EVar "freshened") (EVar "rows"))) (fa "outFacts" (EVar "told")))))))
 (DTypeSig false "strangers" (TyFun (TyCon "UnitRun") (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "strangers" ((PVar "run") (PVar "plan")) (EMatch (EFieldAccess (EVar "plan") "identity") (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "planned")) () (EBlock (DoLet false false (PVar "found") (EAnnot (EVar "planned") (TyCon "IdentityPlan"))) (DoLet false false (PVar "known") (EFieldAccess (EVar "run") "runIdentity")) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "found") "types")) (EApp (EVar "omSize") (EFieldAccess (EVar "known") "types"))) (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "found") "files")) (EApp (EVar "omSize") (EFieldAccess (EVar "known") "files")))) (EListLit) (EBinOp "++" (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "known") "types"))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "found") "types"))) (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "known") "files"))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "found") "files"))))))))))
+(DData Private "UnitRecord" () ((variant "UnitRecord" (ConNamed (field "recMid" (TyCon "String")) (field "recSource" (TyCon "String")) (field "recKey" (TyCon "String")) (field "recIface" (TyCon "String")) (field "recImports" (TyCon "String")) (field "recIdentity" (TyCon "String")) (field "recSurface" (TyCon "String"))))) ())
+(DData Private "ProgramRecord" () ((variant "ProgramRecord" (ConNamed (field "prTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "prFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "prUnits" (TyApp (TyCon "List") (TyCon "UnitRecord"))) (field "prEntry" (TyCon "String")) (field "prEntrySource" (TyCon "String")) (field "prEntryIr" (TyCon "String"))))) ())
+(DTypeSig false "recordMagic" (TyCon "String"))
+(DFunDef false "recordMagic" () (ELit (LString "mdk-prog-1")))
+(DTypeSig false "recordFiles" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "recordFiles" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "files") (PVar "mids")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "recordMagic") (EFieldAccess (EVar "store") "storeCompiler") (EVar "keyConfig") (EVar "srcName")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ""))))) (EVar "files"))) (EVar "mids"))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".rec"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".ll")))))))
+(DTypeSig false "surfaceDigest" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "surfaceDigest" ((PVar "mid") (PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EApp (EVar "observedDecls") (EVar "mid")) (EVar "decls"))))
+(DTypeSig false "importsDigest" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
+(DFunDef false "importsDigest" ((PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EApp (EVar "useModuleIds") (EVar "decls")))))
+(DTypeSig false "identityDigest" (TyFun (TyCon "PackageIdentity") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
+(DFunDef false "identityDigest" ((PVar "identity") (PVar "files") (PVar "mid") (PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "identityRows") (EVar "identity")) (EVar "files")) (EVar "mid")) (EVar "decls")) (EListLit (ELit (LString "")))) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "buildCtorToType") (EVar "decls")))))))
+(DTypeSig false "encodeRecord" (TyFun (TyCon "ProgramRecord") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "encodeRecord" ((PVar "record")) (EBlock (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EListLit (EVar "recordMagic"))) (EListLit (EListLit (ELit (LString "E")) (EFieldAccess (EVar "record") "prEntry") (EFieldAccess (EVar "record") "prEntrySource") (EFieldAccess (EVar "record") "prEntryIr")))) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EListLit (ELit (LString "T")) (EVar "name")))) (EFieldAccess (EVar "record") "prTypes"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "file"))) (EListLit (ELit (LString "F")) (EVar "mid") (EVar "file")))) (EFieldAccess (EVar "record") "prFiles"))) (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EListLit (ELit (LString "U")) (EFieldAccess (EVar "u") "recMid") (EFieldAccess (EVar "u") "recSource") (EFieldAccess (EVar "u") "recKey") (EFieldAccess (EVar "u") "recIface") (EFieldAccess (EVar "u") "recImports") (EFieldAccess (EVar "u") "recIdentity") (EFieldAccess (EVar "u") "recSurface")))) (EFieldAccess (EVar "record") "prUnits")))) (DoExpr (EIf (EApp (EApp (EVar "all") (EApp (EVar "all") (EVar "plainField"))) (EVar "rows")) (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EVar "join") (ELit (LString "\t")))) (EVar "rows"))) (ELit (LString "\n")))) (EVar "None")))))
+(DTypeSig false "plainField" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "plainField" ((PVar "field")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "\t"))) (EVar "field"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "field")))))
+(DTypeSig false "decodeRecord" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ProgramRecord"))))
+(DFunDef false "decodeRecord" ((PVar "text")) (EMatch (EApp (EApp (EVar "map") (EApp (EVar "split") (ELit (LString "\t")))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "lines") (EVar "text")))) (arm (PCons (PList (PVar "magic")) (PCons (PList (PLit (LString "E")) (PVar "entry") (PVar "source") (PVar "ir")) (PVar "rest"))) ((GBool (EBinOp "==" (EVar "magic") (EVar "recordMagic")))) (EBlock (DoLet false false (PVar "types") (EApp (EApp (EVar "flatMap") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PList (PLit (LString "T")) (PVar "name")) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))) (EVar "rest"))) (DoLet false false (PVar "files") (EApp (EApp (EVar "flatMap") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PList (PLit (LString "F")) (PVar "mid") (PVar "file")) () (EListLit (ETuple (EVar "mid") (EVar "file")))) (arm PWild () (EListLit))))) (EVar "rest"))) (DoLet false false (PVar "units") (EApp (EApp (EVar "flatMap") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PList (PLit (LString "U")) (PVar "mid") (PVar "src") (PVar "key") (PVar "iface") (PVar "imports") (PVar "identity") (PVar "surface")) () (EListLit (ERecordCreate "UnitRecord" ((fa "recMid" (EVar "mid")) (fa "recSource" (EVar "src")) (fa "recKey" (EVar "key")) (fa "recIface" (EVar "iface")) (fa "recImports" (EVar "imports")) (fa "recIdentity" (EVar "identity")) (fa "recSurface" (EVar "surface")))))) (arm PWild () (EListLit))))) (EVar "rest"))) (DoExpr (EIf (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EVar "length") (EVar "types")) (EApp (EVar "length") (EVar "files"))) (EApp (EVar "length") (EVar "units"))) (EApp (EVar "length") (EVar "rest"))) (EApp (EVar "Some") (ERecordCreate "ProgramRecord" ((fa "prTypes" (EVar "types")) (fa "prFiles" (EVar "files")) (fa "prUnits" (EVar "units")) (fa "prEntry" (EVar "entry")) (fa "prEntrySource" (EVar "source")) (fa "prEntryIr" (EVar "ir"))))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "saveRecord" (TyFun (TyCon "UnitRun") (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "saveRecord" ((PVar "run") (PVar "state")) (EMatch (EFieldAccess (EVar "run") "runStore") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "store")) () (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EFieldAccess (EVar "run") "runEntry")))) (EFieldAccess (EVar "run") "runUnits"))) (DoLet false false (PTuple (PVar "recPath") PWild) (EApp (EApp (EApp (EApp (EApp (EVar "recordFiles") (EVar "store")) (EFieldAccess (EVar "run") "runKeyConfig")) (EFieldAccess (EVar "run") "runSource")) (EFieldAccess (EVar "run") "runFileList")) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "run") "runUnits")))) (DoLet false false (PVar "known") (EMatch (EApp (EApp (EVar "map") (EVar "decodeRecord")) (EApp (EVar "readFile") (EVar "recPath"))) (arm (PCon "Ok" (PCon "Some" (PVar "earlier"))) () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "recMid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "recSource"))) (ELit (LString "")))) (EFieldAccess (EVar "u") "recSurface")) (EVar "acc"))))) (EVar "omEmpty")) (EFieldAccess (EVar "earlier") "prUnits"))) (arm PWild () (EVar "omEmpty")))) (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "decls")) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EVar "run") "runParsed"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EApp (EApp (EVar "unitRecordOf") (EVar "run")) (EVar "store")) (EVar "state")) (EVar "known")) (EVar "parsed"))) (EVar "others"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "run") "runEntry")) (EFieldAccess (EVar "store") "storeSources")) (arm (PCon "Some" (PVar "source")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "state") "stEntry") (ELit (LString ""))) (EBinOp "==" (EApp (EVar "length") (EVar "rows")) (EApp (EVar "length") (EVar "others")))))) (EApp (EApp (EApp (EApp (EApp (EVar "writeRecord") (EVar "store")) (EFieldAccess (EVar "run") "runKeyConfig")) (EFieldAccess (EVar "run") "runSource")) (ERecordCreate "ProgramRecord" ((fa "prTypes" (EFieldAccess (EVar "run") "runTypeNames")) (fa "prFiles" (EFieldAccess (EVar "run") "runFileList")) (fa "prUnits" (EVar "rows")) (fa "prEntry" (EFieldAccess (EVar "run") "runEntry")) (fa "prEntrySource" (EVar "source")) (fa "prEntryIr" (EApp (EVar "sha256Hex") (EFieldAccess (EVar "state") "stEntry")))))) (EApp (EVar "Some") (EFieldAccess (EVar "state") "stEntry")))) (arm PWild () (ELit LUnit))))))))
+(DTypeSig false "unitRecordOf" (TyFun (TyCon "UnitRun") (TyFun (TyCon "UnitStore") (TyFun (TyCon "UnitState") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "Option") (TyCon "UnitRecord")))))))))
+(DFunDef false "unitRecordOf" ((PVar "run") (PVar "store") (PVar "state") (PVar "known") (PVar "parsed") (PTuple (PVar "mid") (PVar "decls"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "store") "storeSources")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "state") "stStored")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "state") "stIfaces"))) (arm (PTuple (PCon "Some" (PVar "source")) (PCon "Some" (PVar "key")) (PCon "Some" (PVar "iface"))) () (EApp (EVar "Some") (ERecordCreate "UnitRecord" ((fa "recMid" (EVar "mid")) (fa "recSource" (EVar "source")) (fa "recKey" (EVar "key")) (fa "recIface" (EVar "iface")) (fa "recImports" (EApp (EVar "importsDigest") (EVar "decls"))) (fa "recIdentity" (EApp (EApp (EApp (EApp (EVar "identityDigest") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls"))) (fa "recSurface" (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "")))) (EVar "known")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "parsed"))) (arm (PTuple (PCon "Some" (PVar "surface")) PWild) () (EVar "surface")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "written"))) () (EApp (EApp (EVar "surfaceDigest") (EVar "mid")) (EVar "written"))) (arm (PTuple (PCon "None") (PCon "None")) () (ELit (LString ""))))))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "writeRecord" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ProgramRecord") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "writeRecord" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "record") (PVar "entryIr")) (EBlock (DoLet false false (PTuple (PVar "recPath") (PVar "llPath")) (EApp (EApp (EApp (EApp (EApp (EVar "recordFiles") (EVar "store")) (EVar "keyConfig")) (EVar "srcName")) (EFieldAccess (EVar "record") "prFiles")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EAnnot (EVar "u") (TyCon "UnitRecord")) "recMid"))) (EFieldAccess (EVar "record") "prUnits")) (EListLit (EFieldAccess (EVar "record") "prEntry"))))) (DoExpr (EMatch (EApp (EVar "encodeRecord") (EVar "record")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "body")) () (EApp (EVar "attempted") (EApp (EVar "writeAllAtomically") (EBinOp "++" (EMatch (EVar "entryIr") (arm (PCon "Some" (PVar "text")) () (EListLit (ETuple (EVar "llPath") (EVar "text")))) (arm (PCon "None") () (EListLit))) (EListLit (ETuple (EVar "recPath") (EVar "body")))))))))))
+(DData Abstract "PartPlan" () ((variant "PartPlan" (ConNamed (field "ppStore" (TyCon "UnitStore")) (field "ppRecord" (TyCon "ProgramRecord")) (field "ppEntryText" (TyCon "String")) (field "ppKeyConfig" (TyCon "String")) (field "ppSource" (TyCon "String")) (field "ppChanged" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "nothingChanged" (TyFun (TyCon "PartPlan") (TyCon "Bool")))
+(DFunDef false "nothingChanged" ((PVar "plan")) (EApp (EVar "isEmpty") (EFieldAccess (EVar "plan") "ppChanged")))
+(DTypeSig false "partLimit" (TyCon "Int"))
+(DFunDef false "partLimit" () (ELit (LInt 6)))
+(DTypeSig true "partPlanOf" (TyFun (TyCon "PassConfig") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))
+(DFunDef false "partPlanOf" ((PVar "config") (PVar "prelude") (PVar "srcName") (PVar "files") (PVar "mods")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_UNITS"))) (EApp (EVar "Some") (ELit (LString "1")))) (EBinOp "==" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_PART"))) (EApp (EVar "Some") (ELit (LString "0"))))) (EApp (EVar "isRoundTrip") (ELit LUnit))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "unitStoreOfEnv") (EVar "prelude")) (EVar "mods"))) (ELam ((PVar "store")) (EApp (EApp (EApp (EApp (EApp (EVar "planIn") (EVar "store")) (EApp (EVar "configText") (EVar "config"))) (EVar "srcName")) (EVar "files")) (EVar "mods"))))))
+(DTypeSig false "planIn" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))
+(DFunDef false "planIn" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "files") (PVar "mods")) (EBlock (DoLet false false (PVar "mids") (EBinOp "::" (ELit (LString "core")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoLet false false (PTuple (PVar "recPath") (PVar "llPath")) (EApp (EApp (EApp (EApp (EApp (EVar "recordFiles") (EVar "store")) (EVar "keyConfig")) (EVar "srcName")) (EVar "files")) (EVar "mids"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "map") (EVar "decodeRecord")) (EApp (EVar "readFile") (EVar "recPath"))) (EApp (EVar "readFile") (EVar "llPath"))) (arm (PTuple (PCon "Ok" (PCon "Some" (PVar "record"))) (PCon "Ok" (PVar "entryText"))) ((GBool (EBinOp "==" (EFieldAccess (EVar "record") "prFiles") (EVar "files")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planAgainst") (EVar "store")) (EVar "keyConfig")) (EVar "srcName")) (EVar "mods")) (EVar "mids")) (EVar "record")) (EVar "entryText"))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "planAgainst" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ProgramRecord") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))))
+(DFunDef false "planAgainst" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "mods") (PVar "mids") (PVar "record") (PVar "entryText")) (EBlock (DoLet false false (PVar "recorded") (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EAnnot (EVar "u") (TyCon "UnitRecord")) "recMid"))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "changed") (EApp (EApp (EVar "filterMap") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EIf (EBinOp "==" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "store") "storeSources")) (EApp (EVar "Some") (EFieldAccess (EVar "u") "recSource"))) (EVar "None") (EApp (EVar "Some") (EFieldAccess (EVar "u") "recMid")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EVar "changed")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "sameSurface") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EVar "changed"))) (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (EBinOp "&&" (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "u") "recMid")) (EBinOp "==" (EApp (EApp (EVar "surfaceDigest") (EVar "mid")) (EVar "decls")) (EFieldAccess (EVar "u") "recSurface"))))) (EVar "mods")))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EBinOp "++" (EVar "recorded") (EListLit (EFieldAccess (EVar "record") "prEntry"))) (EVar "mids")) (EApp (EApp (EVar "all") (EVar "sameSurface")) (EFieldAccess (EVar "record") "prUnits"))) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "record") "prEntry")) (EFieldAccess (EVar "store") "storeSources")) (EApp (EVar "Some") (EFieldAccess (EVar "record") "prEntrySource")))) (EBinOp "==" (EApp (EVar "sha256Hex") (EVar "entryText")) (EFieldAccess (EVar "record") "prEntryIr"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "changed")))) (EBinOp "<=" (EApp (EVar "length") (EVar "changed")) (EVar "partLimit"))) (EApp (EApp (EVar "all") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBlock (DoLet false false (PTuple (PVar "ll") PWild PWild PWild) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EFieldAccess (EVar "u") "recKey"))) (DoExpr (EApp (EVar "fileExists") (EVar "ll"))))))) (EVar "kept"))) (EApp (EVar "Some") (ERecordCreate "PartPlan" ((fa "ppStore" (EVar "store")) (fa "ppRecord" (EVar "record")) (fa "ppEntryText" (EVar "entryText")) (fa "ppKeyConfig" (EVar "keyConfig")) (fa "ppSource" (EVar "srcName")) (fa "ppChanged" (EVar "changed"))))) (EVar "None")))))
+(DTypeSig true "partEntryText" (TyFun (TyCon "PartPlan") (TyCon "String")))
+(DFunDef false "partEntryText" ((PVar "plan")) (EBinOp "++" (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "mid"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " as Part"))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "n")))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "length") (EFieldAccess (EVar "plan") "ppChanged")))) (EFieldAccess (EVar "plan") "ppChanged")))) (ELit (LString "\n\nmain = ()\n"))))
+(DTypeSig true "emitRecorded" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "emitRecorded" ((PVar "dir") (PVar "plan")) (EMatch (EApp (EApp (EApp (EVar "writePartManifest") (EVar "dir")) (EVar "plan")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (ELit (LString "units: no manifest written: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "units: no module changed since the last emission")))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "plan") "ppEntryText")))))))
+(DTypeSig false "writePartManifest" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "writePartManifest" ((PVar "dir") (PVar "plan") (PVar "keys")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "map") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBlock (DoLet false false (PTuple (PVar "ll") PWild PWild PWild) (EApp (EApp (EVar "storedFiles") (EFieldAccess (EVar "plan") "ppStore")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "u") "recKey")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EVar "keys"))))) (DoExpr (EVar "ll")))))) (EFieldAccess (EFieldAccess (EVar "plan") "ppRecord") "prUnits"))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/manifest")))) (EBinOp "++" (EApp (EVar "joinNl") (EVar "listed")) (ELit (LString "\n")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EApp (EVar "debug") (EVar "reason")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))))
+(DTypeSig true "emitPart" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyCon "PassConfig") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "Unit")))))))))))
+(DFunDef false "emitPart" ((PVar "dir") (PVar "plan") (PVar "config") (PVar "domain") (PVar "facts") (PVar "sources") (PVar "files") (PVar "units")) (EBlock (DoLet false false (PVar "record") (EFieldAccess (EVar "plan") "ppRecord")) (DoLet false false (PVar "srcName") (EFieldAccess (EVar "plan") "ppSource")) (DoLet false false (PVar "part") (EMatch (EApp (EVar "reverse") (EVar "units")) (arm (PCons PWild (PVar "others")) () (EApp (EVar "reverse") (EVar "others"))) (arm (PList) () (EListLit)))) (DoLet false false (PVar "asPlanned") (EApp (EApp (EVar "all") (ELam ((PVar "mid")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "sources"))) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "sources")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EVar "plan") "ppStore") "storeSources")))) (EBinOp "==" (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "mid")))) (EVar "files")) (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "mid")))) (EFieldAccess (EVar "record") "prFiles")))))) (EFieldAccess (EVar "plan") "ppChanged"))) (DoExpr (EMatch (EApp (EApp (EVar "planNamedIdentity") (EFieldAccess (EVar "record") "prTypes")) (EApp (EApp (EVar "map") (EVar "snd")) (EFieldAccess (EVar "record") "prFiles"))) (arm (PCon "Some" (PVar "identity")) ((GBool (EVar "asPlanned"))) (EBlock (DoLet false false (PVar "closures") (EApp (EApp (EVar "importClosures") (ELit (LString ""))) (EVar "part"))) (DoLet false false (PVar "run") (ERecordCreate "UnitRun" ((fa "runDir" (EVar "dir")) (fa "runRequirement" (EVar "RawUnchecked")) (fa "runConfig" (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False")) (fa "lint" (EVar "LintNever"))))) (fa "runDomain" (EVar "domain")) (fa "runSource" (EVar "srcName")) (fa "runUnits" (EVar "part")) (fa "runEntry" (ELit (LString ""))) (fa "runIdentity" (EVar "identity")) (fa "runClosures" (EVar "closures")) (fa "runSorted" (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EApp (EVar "omSize") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "closures")))) (EVar "mid")))) (EVar "part"))) (fa "runStore" (EApp (EVar "Some") (EFieldAccess (EVar "plan") "ppStore"))) (fa "runKeyConfig" (EFieldAccess (EVar "plan") "ppKeyConfig")) (fa "runFiles" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "file"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "file")) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EVar "record") "prFiles"))) (fa "runBodyLimit" (EApp (EVar "bodyLimitOfEnv") (ELit LUnit))) (fa "runTypeNames" (EFieldAccess (EVar "record") "prTypes")) (fa "runFileList" (EFieldAccess (EVar "record") "prFiles")) (fa "runParsed" (EListLit))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EFieldAccess (EVar "plan") "ppChanged")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "start") (ERecordCreate "UnitState" ((fa "stOuts" (EVar "omEmpty")) (fa "stStored" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "u") "recKey")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "kept"))) (fa "stIfaces" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "u") "recIface")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "kept"))) (fa "stFacts" (EVar "facts")) (fa "stFiles" (EListLit)) (fa "stEntry" (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "partFrom") (EVar "run")) (EVar "plan")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EFieldAccess (EVar "plan") "ppChanged")))) (EFieldAccess (EVar "run") "runSorted"))) (EVar "start"))))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1))))))))
+(DTypeSig true "loadedDigests" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "String"))))))
+(DFunDef false "loadedDigests" ((PVar "prelude") (PVar "mods")) (EMatch (EApp (EApp (EVar "unitStoreOfEnv") (EVar "prelude")) (EVar "mods")) (arm (PCon "Some" (PVar "store")) () (EFieldAccess (EVar "store") "storeSources")) (arm (PCon "None") () (EVar "omEmpty"))))
+(DTypeSig true "attemptPart" (TyFun (TyCon "PartPlan") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Bool")))))
+(DFunDef false "attemptPart" ((PVar "plan") (PVar "attempt")) (EBlock (DoLet false false (PVar "pid") (EApp (EVar "medakaUnitTry") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "pid") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EVar "attempt") (ELit LUnit))) (DoExpr (EApp (EVar "medakaUnitExit") (ELit (LInt 1)))) (DoExpr (EVar "False"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pid") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "medakaUnitTried") (EVar "pid")) (ELit (LInt 0)))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "units: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EFieldAccess (EVar "plan") "ppChanged")))) (ELit (LString " changed since the last emission, and no other unit is lowered again"))))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "plan") "ppEntryText"))) (DoExpr (EVar "True"))) (EVar "False"))))))
+(DTypeSig false "partFrom" (TyFun (TyCon "UnitRun") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "partFrom" ((PVar "run") (PVar "plan") (PVar "pending") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "state")) (EIf (EApp (EApp (EVar "all") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "state") "stStored")))) (EFieldAccess (EVar "plan") "ppChanged")) (EApp (EApp (EApp (EVar "finishPart") (EVar "run")) (EVar "plan")) (EVar "state")) (EApp (EVar "stageExit") (ELit (LInt 1))))) (clause ((PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) (PVar "state")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBinOp "==" (EFieldAccess (EVar "u") "recMid") (EVar "mid"))))) (EFieldAccess (EFieldAccess (EVar "plan") "ppRecord") "prUnits")) (arm (PCon "Some" (PVar "recorded")) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "importsDigest") (EVar "decls")) (EFieldAccess (EVar "recorded") "recImports")) (EBinOp "==" (EApp (EApp (EApp (EApp (EVar "identityDigest") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls")) (EFieldAccess (EVar "recorded") "recIdentity"))))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "unitKey") (EVar "run")) (EVar "state")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "next") (ELam ((PVar "after")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "after") "stIfaces")) (arm (PCon "Some" (PVar "digest")) ((GBool (EBinOp "==" (EVar "digest") (EFieldAccess (EVar "recorded") "recIface")))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "after"))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1))))))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "storedUnit") (EVar "run")) (EVar "key")) (EVar "key")) (arm (PTuple (PCon "Some" (PTuple PWild (PVar "digest"))) (PCon "Some" (PVar "k"))) () (EApp (EVar "next") (ERecordUpdate (EVar "state") ((fa "stStored" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "k")) (EFieldAccess (EVar "state") "stStored"))) (fa "stIfaces" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "state") "stIfaces"))))))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EBlock (DoLet false false (PVar "visible") (EApp (EApp (EVar "visibleTo") (EVar "run")) (EVar "mid"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "mid")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "visible")))) (EVar "state")) (arm (PCon "Err" PWild) () (EApp (EVar "stageExit") (ELit (LInt 1)))) (arm (PCon "Ok" (PVar "ready")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerOne") (EVar "run")) (ELit (LInt 0))) (ETuple (EVar "mid") (EVar "decls"))) (EVar "visible")) (EVar "key")) (EVar "next")) (EVar "ready"))))))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1)))))))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (EVar "pending")) (EVar "start"))))
+(DTypeSig false "finishPart" (TyFun (TyCon "UnitRun") (TyFun (TyCon "PartPlan") (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "finishPart" ((PVar "run") (PVar "plan") (PVar "state")) (EBlock (DoLet false false (PVar "record") (EFieldAccess (EVar "plan") "ppRecord")) (DoLet false false (PVar "units") (EApp (EApp (EVar "map") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EFieldAccess (EVar "plan") "ppStore") "storeSources")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "state") "stStored"))) (arm (PTuple (PCon "Some" (PVar "source")) (PCon "Some" (PVar "key"))) ((GBool (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EFieldAccess (EVar "plan") "ppChanged")))) (ERecordUpdate (EVar "u") ((fa "recSource" (EVar "source")) (fa "recKey" (EVar "key"))))) (arm PWild () (EVar "u")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writePartManifest") (EFieldAccess (EVar "run") "runDir")) (EVar "plan")) (EFieldAccess (EVar "state") "stStored")) (arm (PCon "Err" PWild) () (EApp (EVar "stageExit") (ELit (LInt 1)))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "writeRecord") (EFieldAccess (EVar "plan") "ppStore")) (EFieldAccess (EVar "plan") "ppKeyConfig")) (EFieldAccess (EVar "plan") "ppSource")) (ERecordUpdate (EVar "record") ((fa "prUnits" (EVar "units"))))) (EVar "None"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("map") "BM"))
@@ -1209,14 +1902,15 @@ strangers run plan = match plan.identity
 (DUse false (UseGroup ("ir" "unit_rows") ((mem "UnitRows" true) (mem "bodyBinderIds" false) (mem "decodeUnitRows" false) (mem "encodeUnitRows" false) (mem "renumberUnitRows" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "UnitFacts" false) (mem "addUnitFacts" false) (mem "decodeUnitFacts" false) (mem "emitUnit" false) (mem "encodeUnitFacts" false) (mem "makeEmitInput" false) (mem "noUnitFacts" false) (mem "unitImplHeads" false) (mem "withNoInlineFns" false) (mem "withSelfChecks" false) (mem "withUnit" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false))))
-(DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "zip" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
+(DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "addBinderRows" false) (mem "binderRowIn" false))))
@@ -1273,14 +1967,16 @@ strangers run plan = match plan.identity
 (DFunDef false "storedUnit" ((PVar "run") (PVar "key")) (EMatch (ETuple (EFieldAccess (EVar "run") "runStore") (EVar "key")) (arm (PTuple (PCon "Some" (PVar "store")) (PCon "Some" (PVar "k"))) () (EBlock (DoLet false false (PTuple (PVar "ll") (PVar "rows") (PVar "facts") (PVar "iface")) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EVar "k"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "fileExists") (EVar "ll")) (EApp (EVar "fileExists") (EVar "rows"))) (EApp (EVar "fileExists") (EVar "facts"))) (EMatch (EApp (EVar "readFile") (EVar "iface")) (arm (PCon "Ok" (PVar "digest")) () (EApp (EVar "Some") (ETuple (EVar "ll") (EVar "digest")))) (arm (PCon "Err" PWild) () (EVar "None"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "readStored" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "UnitOut"))))))
 (DFunDef false "readStored" ((PVar "store") (PVar "key")) (EBlock (DoLet false false (PTuple PWild (PVar "rowsPath") (PVar "factsPath") PWild) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EVar "key"))) (DoExpr (EMatch (ETuple (EApp (EVar "readFile") (EVar "rowsPath")) (EApp (EVar "readFile") (EVar "factsPath"))) (arm (PTuple (PCon "Ok" (PVar "rowsText")) (PCon "Ok" (PVar "factsText"))) () (EMatch (ETuple (EApp (EVar "decodeUnitRows") (EVar "rowsText")) (EApp (EVar "decodeUnitFacts") (EVar "factsText"))) (arm (PTuple (PCon "Ok" (PVar "rows")) (PCon "Ok" (PVar "facts"))) () (EApp (EVar "Ok") (ERecordCreate "UnitOut" ((fa "outRows" (EApp (EVar "freshened") (EVar "rows"))) (fa "outFacts" (EVar "facts")))))) (arm (PTuple (PCon "Err" (PVar "why")) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rowsPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "factsPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "rowsPath"))) (ELit (LString ": unreadable")))))))))
-(DData Private "UnitRun" () ((variant "UnitRun" (ConNamed (field "runDir" (TyCon "String")) (field "runRequirement" (TyCon "ManifestRequirement")) (field "runConfig" (TyCon "PassConfig")) (field "runDomain" (TyCon "RuntimeExternDomain")) (field "runSource" (TyCon "String")) (field "runUnits" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runEntry" (TyCon "String")) (field "runIdentity" (TyCon "PackageIdentity")) (field "runClosures" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "runSorted" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runStore" (TyApp (TyCon "Option") (TyCon "UnitStore"))) (field "runKeyConfig" (TyCon "String")) (field "runFiles" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "runBodyLimit" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
-(DData Private "UnitState" () ((variant "UnitState" (ConNamed (field "stOuts" (TyApp (TyCon "OrdMap") (TyCon "UnitOut"))) (field "stStored" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stIfaces" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stFacts" (TyCon "ProgramFacts")) (field "stFiles" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig true "emitUnits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "UnitStore")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "PassConfig") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))))
-(DFunDef false "emitUnits" ((PVar "dir") (PVar "store") (PVar "requirement") (PVar "config") (PVar "domain") (PVar "facts") (PVar "srcName") (PVar "files") (PVar "units")) (EBlock (DoLet false false (PVar "entry") (EMatch (EApp (EVar "reverse") (EVar "units")) (arm (PCons (PTuple (PVar "mid") PWild) PWild) () (EVar "mid")) (arm (PList) () (ELit (LString ""))))) (DoLet false false (PVar "typeNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "buildCtorToType") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "units"))))) (DoLet false false (PVar "keyConfig") (EApp (EVar "configText") (EVar "config"))) (DoLet false false (PVar "bodyLimit") (EApp (EVar "bodyLimitOfEnv") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "planNamedIdentity") (EVar "typeNames")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "files"))) (arm (PCon "None") () (EApp (EVar "refuse") (ELit (LString "units: the program has more types or files than ids")))) (arm (PCon "Some" (PVar "identity")) () (EBlock (DoLet false false (PVar "closures") (EApp (EApp (EVar "importClosures") (EVar "entry")) (EVar "units"))) (DoLet false false (PVar "run") (ERecordCreate "UnitRun" ((fa "runDir" (EVar "dir")) (fa "runRequirement" (EVar "requirement")) (fa "runConfig" (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False")) (fa "lint" (EVar "LintNever"))))) (fa "runDomain" (EVar "domain")) (fa "runSource" (EVar "srcName")) (fa "runUnits" (EVar "units")) (fa "runEntry" (EVar "entry")) (fa "runIdentity" (EVar "identity")) (fa "runClosures" (EVar "closures")) (fa "runSorted" (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EApp (EVar "omSize") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "closures")))) (EVar "mid")))) (EVar "units"))) (fa "runStore" (EVar "store")) (fa "runKeyConfig" (EVar "keyConfig")) (fa "runFiles" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "file"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "file")) (EVar "acc")))) (EVar "omEmpty")) (EVar "files"))) (fa "runBodyLimit" (EVar "bodyLimit"))))) (DoLet false false (PVar "start") (ERecordCreate "UnitState" ((fa "stOuts" (EVar "omEmpty")) (fa "stStored" (EVar "omEmpty")) (fa "stIfaces" (EVar "omEmpty")) (fa "stFacts" (EVar "facts")) (fa "stFiles" (EListLit))))) (DoLet false false (PVar "jobs") (EApp (EVar "unitJobs") (ELit LUnit))) (DoLet false false (PVar "filled") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "jobs") (ELit (LInt 1))) (EApp (EVar "isSome") (EVar "store"))) (EApp (EVar "not") (EApp (EVar "isRoundTrip") (ELit LUnit)))) (EApp (EApp (EApp (EApp (EVar "fillStore") (EVar "run")) (EVar "jobs")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EVar "entry")))) (EVar "units"))) (EVar "start")) (EVar "start"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (ELit (LInt 0))) (EVar "units")) (EVar "filled")))))))))
+(DData Private "UnitRun" () ((variant "UnitRun" (ConNamed (field "runDir" (TyCon "String")) (field "runRequirement" (TyCon "ManifestRequirement")) (field "runConfig" (TyCon "PassConfig")) (field "runDomain" (TyCon "RuntimeExternDomain")) (field "runSource" (TyCon "String")) (field "runUnits" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runEntry" (TyCon "String")) (field "runIdentity" (TyCon "PackageIdentity")) (field "runClosures" (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "runSorted" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "runStore" (TyApp (TyCon "Option") (TyCon "UnitStore"))) (field "runKeyConfig" (TyCon "String")) (field "runFiles" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "runBodyLimit" (TyApp (TyCon "Option") (TyCon "Int"))) (field "runTypeNames" (TyApp (TyCon "List") (TyCon "String"))) (field "runFileList" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "runParsed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
+(DData Private "UnitState" () ((variant "UnitState" (ConNamed (field "stOuts" (TyApp (TyCon "OrdMap") (TyCon "UnitOut"))) (field "stStored" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stIfaces" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "stFacts" (TyCon "ProgramFacts")) (field "stFiles" (TyApp (TyCon "List") (TyCon "String"))) (field "stEntry" (TyCon "String"))))) ())
+(DTypeSig true "emitUnits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "UnitStore")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "PassConfig") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))))))))))))
+(DFunDef false "emitUnits" ((PVar "dir") (PVar "store") (PVar "requirement") (PVar "config") (PVar "domain") (PVar "facts") (PVar "srcName") (PVar "files") (PVar "parsed") (PVar "units")) (EBlock (DoLet false false (PVar "entry") (EMatch (EApp (EVar "reverse") (EVar "units")) (arm (PCons (PTuple (PVar "mid") PWild) PWild) () (EVar "mid")) (arm (PList) () (ELit (LString ""))))) (DoLet false false (PVar "typeNames") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "buildCtorToType") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "units"))))) (DoLet false false (PVar "keyConfig") (EApp (EVar "configText") (EVar "config"))) (DoLet false false (PVar "bodyLimit") (EApp (EVar "bodyLimitOfEnv") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "planNamedIdentity") (EVar "typeNames")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "files"))) (arm (PCon "None") () (EApp (EVar "refuse") (ELit (LString "units: the program has more types or files than ids")))) (arm (PCon "Some" (PVar "identity")) () (EBlock (DoLet false false (PVar "closures") (EApp (EApp (EVar "importClosures") (EVar "entry")) (EVar "units"))) (DoLet false false (PVar "run") (ERecordCreate "UnitRun" ((fa "runDir" (EVar "dir")) (fa "runRequirement" (EVar "requirement")) (fa "runConfig" (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False")) (fa "lint" (EVar "LintNever"))))) (fa "runDomain" (EVar "domain")) (fa "runSource" (EVar "srcName")) (fa "runUnits" (EVar "units")) (fa "runEntry" (EVar "entry")) (fa "runIdentity" (EVar "identity")) (fa "runClosures" (EVar "closures")) (fa "runSorted" (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EApp (EVar "omSize") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "closures")))) (EVar "mid")))) (EVar "units"))) (fa "runStore" (EVar "store")) (fa "runKeyConfig" (EVar "keyConfig")) (fa "runFiles" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "file"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "file")) (EVar "acc")))) (EVar "omEmpty")) (EVar "files"))) (fa "runBodyLimit" (EVar "bodyLimit")) (fa "runTypeNames" (EVar "typeNames")) (fa "runFileList" (EVar "files")) (fa "runParsed" (EVar "parsed"))))) (DoLet false false (PVar "start") (ERecordCreate "UnitState" ((fa "stOuts" (EVar "omEmpty")) (fa "stStored" (EVar "omEmpty")) (fa "stIfaces" (EVar "omEmpty")) (fa "stFacts" (EVar "facts")) (fa "stFiles" (EListLit)) (fa "stEntry" (ELit (LString "")))))) (DoLet false false (PVar "jobs") (EApp (EVar "unitJobs") (ELit LUnit))) (DoLet false false (PVar "filled") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "jobs") (ELit (LInt 1))) (EApp (EVar "isSome") (EVar "store"))) (EApp (EVar "not") (EApp (EVar "isRoundTrip") (ELit LUnit)))) (EApp (EApp (EApp (EApp (EVar "fillStore") (EVar "run")) (EVar "jobs")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EVar "entry")))) (EVar "units"))) (EVar "start")) (EVar "start"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (ELit (LInt 0))) (EVar "units")) (EVar "filled")))))))))
 (DExtern false "medakaUnitFork" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DExtern false "medakaUnitFailed" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DExtern false "medakaUnitJoin" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DExtern false "medakaUnitExit" (TyFun (TyCon "Int") (TyEffect ((atom "FFI" "c")) None (TyCon "Unit"))))
+(DExtern false "medakaUnitTry" (TyFun (TyCon "Unit") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
+(DExtern false "medakaUnitTried" (TyFun (TyCon "Int") (TyEffect ((atom "FFI" "c")) None (TyCon "Int"))))
 (DTypeSig false "unitJobs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "unitJobs" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_JOBS"))) (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EVar "optionOr") (ELit (LInt 1))) (EApp (EVar "stringToInt") (EVar "text"))))) (arm (PCon "None") () (ELit (LInt 1)))))
 (DTypeSig false "fillStore" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "UnitState") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "UnitState")))))))
@@ -1299,7 +1995,7 @@ strangers run plan = match plan.identity
 (DTypeSig false "refuse" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "refuse" ((PVar "message")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "message"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 2))))))
 (DTypeSig false "emitFrom" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "emitFrom" ((PVar "run") PWild (PList) (PVar "state")) (EBlock (DoLet false false (PVar "listed") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EVar "reverse") (EFieldAccess (EVar "state") "stFiles"))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "runDir"))) (ELit (LString "/manifest")))) (EVar "listed")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (ELit (LString "units: no manifest written: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (ELit LUnit))))))
+(DFunDef false "emitFrom" ((PVar "run") PWild (PList) (PVar "state")) (EBlock (DoLet false false (PVar "listed") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EVar "reverse") (EFieldAccess (EVar "state") "stFiles"))) (ELit (LString "\n")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "runDir"))) (ELit (LString "/manifest")))) (EVar "listed")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (ELit (LString "units: no manifest written: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "saveRecord") (EVar "run")) (EVar "state")))))))
 (DFunDef false "emitFrom" ((PVar "run") (PVar "n") (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) (PVar "state")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "unitKey") (EVar "run")) (EVar "state")) (EVar "mid")) (EVar "decls"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "storedUnit") (EVar "run")) (EVar "key")) (EVar "key")) (arm (PTuple (PCon "Some" (PTuple (PVar "file") (PVar "digest"))) (PCon "Some" (PVar "k"))) () (EApp (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest")) (ERecordUpdate (EVar "state") ((fa "stStored" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "k")) (EFieldAccess (EVar "state") "stStored"))) (fa "stIfaces" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "state") "stIfaces"))) (fa "stFiles" (EBinOp "::" (EVar "file") (EFieldAccess (EVar "state") "stFiles"))))))) (arm PWild () (EBlock (DoLet false false (PVar "visible") (EApp (EApp (EVar "visibleTo") (EVar "run")) (EVar "mid"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "mid")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "visible")))) (EVar "state")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "ready")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerOne") (EVar "run")) (EVar "n")) (ETuple (EVar "mid") (EVar "decls"))) (EVar "visible")) (EVar "key")) (EApp (EApp (EApp (EVar "emitFrom") (EVar "run")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EVar "ready")))))))))))
 (DTypeSig false "visibleTo" (TyFun (TyCon "UnitRun") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "visibleTo" ((PVar "run") (PVar "mid")) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "run") "runClosures")))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "other") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "other")) (EVar "seen")))) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "run") "runEntry")) (EFieldAccess (EVar "run") "runUnits") (EFieldAccess (EVar "run") "runSorted"))))))
@@ -1308,8 +2004,10 @@ strangers run plan = match plan.identity
 (DFunDef false "readBack" ((PVar "run") (PCons (PVar "mid") (PVar "rest")) (PVar "state")) (EMatch (ETuple (EFieldAccess (EVar "run") "runStore") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "state") "stStored"))) (arm (PTuple (PCon "Some" (PVar "store")) (PCon "Some" (PVar "key"))) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "state") "stOuts"))))) (EMatch (EApp (EApp (EVar "readStored") (EVar "store")) (EVar "key")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EVar "why"))) (arm (PCon "Ok" (PVar "out")) () (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EVar "rest")) (EApp (EApp (EApp (EVar "withOut") (EVar "mid")) (EVar "out")) (EVar "state")))))) (arm PWild () (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EVar "rest")) (EVar "state")))))
 (DTypeSig false "withOut" (TyFun (TyCon "String") (TyFun (TyCon "UnitOut") (TyFun (TyCon "UnitState") (TyCon "UnitState")))))
 (DFunDef false "withOut" ((PVar "mid") (PVar "out") (PVar "state")) (EBlock (DoLet false false (PVar "facts") (EFieldAccess (EVar "state") "stFacts")) (DoExpr (ERecordUpdate (EVar "state") ((fa "stOuts" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "out")) (EFieldAccess (EVar "state") "stOuts"))) (fa "stFacts" (ERecordUpdate (EVar "facts") ((fa "pfBinders" (EApp (EApp (EMethodRef "map") (EApp (EVar "addBinderRows") (EFieldAccess (EFieldAccess (EVar "out") "outRows") "urBinders"))) (EFieldAccess (EVar "facts") "pfBinders")))))))))))
+(DTypeSig false "seenFacts" (TyFun (TyCon "UnitRun") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyCon "ProgramFacts")))))
+(DFunDef false "seenFacts" ((PVar "run") (PVar "visible") (PVar "facts")) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "visible"))) (EVar "omEmpty"))) (DoLet false false (PVar "units") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "run") "runUnits"))) (EVar "omEmpty"))) (DoExpr (ERecordUpdate (EVar "facts") ((fa "pfExternSources" (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "filter") (ELam ((PVar "source")) (ELet false PWild (EAnnot (EVar "source") (TyCon "ExternSource")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "source") "sourceModule")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "source") "sourceModule")) (EVar "units")))))))) (EFieldAccess (EVar "facts") "pfExternSources"))))))))
 (DTypeSig false "lowerOne" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit"))))))))))
-(DFunDef false "lowerOne" ((PVar "run") (PVar "n") (PTuple (PVar "mid") (PVar "decls")) (PVar "visible") (PVar "key") (PVar "next") (PVar "state")) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "other") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "other")) (EFieldAccess (EVar "state") "stOuts")) (arm (PCon "Some" (PVar "out")) ((GBool (EBinOp "/=" (EVar "other") (EVar "mid")))) (EListLit (EVar "out"))) (arm PWild () (EListLit))))) (EVar "visible"))) (DoLet false false (PVar "foreign") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "out")) (ELet false PWild (EAnnot (EVar "out") (TyCon "UnitOut")) (EApp (EApp (EVar "addUnitFacts") (EVar "acc")) (EFieldAccess (EVar "out") "outFacts"))))) (EVar "noUnitFacts")) (EVar "imported"))) (DoLet false false (PVar "declarations") (EApp (EApp (EVar "unitDeclarations") (EVar "mid")) (EVar "visible"))) (DoLet false false (PTuple (PVar "lowered") (PVar "optimised")) (EApp (EApp (EApp (EApp (EVar "lowerUnit") (EApp (EApp (EVar "unitRows") (EVar "mid")) (EApp (EVar "rowsOver") (EVar "imported")))) (EFieldAccess (EVar "run") "runConfig")) (EFieldAccess (EVar "state") "stFacts")) (EVar "declarations"))) (DoLet false false (PCon "CProgram" (PVar "binds") (PVar "ctorArities") (PVar "ctorTypes") (PVar "impls") (PVar "contexts") (PVar "declFacts")) (EVar "lowered")) (DoLet false false (PVar "program") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "binds")) (EVar "ctorArities")) (EVar "ctorTypes")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))) (EVar "contexts")) (EVar "declFacts"))) (DoLet false false (PVar "isEntry") (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "run") "runEntry"))) (DoLet false false (PTuple (PVar "exposedBinds") (PVar "exposedEntries")) (EApp (EApp (EApp (EVar "exposed") (EVar "run")) (EVar "declarations")) (EVar "optimised"))) (DoLet false false (PVar "handed") (EApp (EApp (EApp (EApp (EVar "sited") (EVar "mid")) (EVar "exposedBinds")) (EVar "exposedEntries")) (EApp (EApp (EVar "unfoldingRows") (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "declarations")) (EFieldAccess (EFieldAccess (EVar "run") "runConfig") "noInline"))) (EVar "lowered")))) (DoLet false false (PVar "input") (EApp (EApp (EApp (EApp (EVar "withUnit") (EVar "isEntry")) (EVar "foreign")) (EFieldAccess (EVar "handed") "sitedTables")) (EApp (EApp (EVar "withSelfChecks") (EVar "False")) (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "declarations"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EIf (EVar "isEntry") (EFieldAccess (EVar "run") "runRequirement") (EVar "RawUnchecked"))) (EFieldAccess (EVar "run") "runDomain")) (EApp (EVar "ctorFieldTypeNames") (EVar "declarations"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EFieldAccess (EVar "run") "runSource")))))) (DoLet false false (PVar "plan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "program"))) (DoLet false false (PVar "clash") (EApp (EVar "numTestClash") (EApp (EApp (EMethodRef "map") (EVar "entryKey")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))))) (DoExpr (EMatch (ETuple (EVar "clash") (EApp (EApp (EVar "strangers") (EVar "run")) (EVar "plan"))) (arm (PTuple (PCon "Some" (PVar "instance")) PWild) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": the instance "))) (EApp (EVar "$core.display") (EVar "instance"))) (ELit (LString " has the dictionary header of `Num Int`, which units tell apart by it; build the program whole"))))) (arm (PTuple PWild (PAs "names" (PCons PWild PWild))) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": no program-wide id for "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "names")))) (ELit (LString ""))))) (arm PWild () (EMatch (EApp (EApp (EApp (EVar "emitUnit") (EVar "input")) (EVar "plan")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects"))) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "told"))) () (EBlock (DoLet false false (PVar "ownPlan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "lowered"))) (DoExpr (EMatch (EApp (EApp (EVar "planPackage") (EVar "ownPlan")) (EVar "lowered")) (arm (PCon "Err" (PVar "defects")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "described")) () (EBlock (DoLet false false (PVar "rows") (ERecordCreate "UnitRows" ((fa "urBindings" (EApp (EVar "planBindings") (EVar "described"))) (fa "urInstances" (EApp (EApp (EVar "linkedInstancesOf") (EFieldAccess (EVar "described") "instances")) (EFieldAccess (EVar "described") "methods"))) (fa "urUnfoldings" (EFieldAccess (EVar "handed") "sitedUnfoldings")) (fa "urBinds" (EFieldAccess (EVar "handed") "sitedBinds")) (fa "urEntries" (EFieldAccess (EVar "handed") "sitedEntries")) (fa "urBinders" (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "binderRowIn") (EFieldAccess (EFieldAccess (EVar "state") "stFacts") "pfBinders"))) (EApp (EApp (EVar "bodyBinderIds") (EVar "exposedBinds")) (EVar "exposedEntries"))))))) (DoLet false false (PVar "isStored") (EBinOp "||" (EApp (EVar "isSome") (EVar "key")) (EApp (EVar "isRoundTrip") (ELit LUnit)))) (DoLet false false (PVar "rowsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitRows") (EApp (EVar "canonical") (EVar "rows"))) (ELit (LString "")))) (DoLet false false (PVar "factsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitFacts") (EVar "told")) (ELit (LString "")))) (DoLet false false (PVar "digest") (EApp (EApp (EApp (EApp (EApp (EVar "interfaceDigest") (EVar "run")) (EVar "mid")) (EVar "decls")) (EVar "rowsText")) (EVar "factsText"))) (DoLet false false (PVar "files") (EIf (EVar "isEntry") (EBlock (DoExpr (EApp (EVar "putStr") (EVar "text"))) (DoExpr (EApp (EVar "Ok") (EListLit)))) (EApp (EApp (EApp (EApp (EVar "written") (EVar "run")) (EVar "n")) (EVar "key")) (EListLit (EVar "text") (EVar "rowsText") (EVar "factsText") (EVar "digest"))))) (DoExpr (EMatch (EVar "files") (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "file")) () (EMatch (EApp (EApp (EApp (EApp (EVar "handedOn") (EVar "rows")) (EVar "told")) (EVar "rowsText")) (EVar "factsText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "out")) () (EBlock (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "withOut") (EVar "mid")) (EVar "out")) (EVar "state"))) (DoExpr (EApp (EVar "next") (ERecordUpdate (EVar "after") ((fa "stFiles" (EBinOp "++" (EVar "file") (EFieldAccess (EVar "after") "stFiles"))) (fa "stIfaces" (EIf (EApp (EVar "isSome") (EVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "after") "stIfaces")) (EFieldAccess (EVar "after") "stIfaces")))))))))))))))))))))))))
+(DFunDef false "lowerOne" ((PVar "run") (PVar "n") (PTuple (PVar "mid") (PVar "decls")) (PVar "visible") (PVar "key") (PVar "next") (PVar "state")) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "other") PWild)) (EMatch (EApp (EApp (EVar "omLookup") (EVar "other")) (EFieldAccess (EVar "state") "stOuts")) (arm (PCon "Some" (PVar "out")) ((GBool (EBinOp "/=" (EVar "other") (EVar "mid")))) (EListLit (EVar "out"))) (arm PWild () (EListLit))))) (EVar "visible"))) (DoLet false false (PVar "foreign") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "out")) (ELet false PWild (EAnnot (EVar "out") (TyCon "UnitOut")) (EApp (EApp (EVar "addUnitFacts") (EVar "acc")) (EFieldAccess (EVar "out") "outFacts"))))) (EVar "noUnitFacts")) (EVar "imported"))) (DoLet false false (PVar "declarations") (EApp (EApp (EVar "unitDeclarations") (EVar "mid")) (EVar "visible"))) (DoLet false false (PTuple (PVar "lowered") (PVar "optimised")) (EApp (EApp (EApp (EApp (EVar "lowerUnit") (EApp (EApp (EVar "unitRows") (EVar "mid")) (EApp (EVar "rowsOver") (EVar "imported")))) (EFieldAccess (EVar "run") "runConfig")) (EApp (EApp (EApp (EVar "seenFacts") (EVar "run")) (EVar "visible")) (EFieldAccess (EVar "state") "stFacts"))) (EVar "declarations"))) (DoLet false false (PCon "CProgram" (PVar "binds") (PVar "ctorArities") (PVar "ctorTypes") (PVar "impls") (PVar "contexts") (PVar "declFacts")) (EVar "lowered")) (DoLet false false (PVar "program") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "binds")) (EVar "ctorArities")) (EVar "ctorTypes")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))) (EVar "contexts")) (EVar "declFacts"))) (DoLet false false (PVar "isEntry") (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "run") "runEntry"))) (DoLet false false (PTuple (PVar "exposedBinds") (PVar "exposedEntries")) (EApp (EApp (EApp (EVar "exposed") (EVar "run")) (EVar "declarations")) (EVar "optimised"))) (DoLet false false (PVar "handed") (EApp (EApp (EApp (EApp (EVar "sited") (EVar "mid")) (EVar "exposedBinds")) (EVar "exposedEntries")) (EApp (EApp (EVar "unfoldingRows") (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "declarations")) (EFieldAccess (EFieldAccess (EVar "run") "runConfig") "noInline"))) (EVar "lowered")))) (DoLet false false (PVar "input") (EApp (EApp (EApp (EApp (EVar "withUnit") (EVar "isEntry")) (EVar "foreign")) (EFieldAccess (EVar "handed") "sitedTables")) (EApp (EApp (EVar "withSelfChecks") (EVar "False")) (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "declarations"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EIf (EVar "isEntry") (EFieldAccess (EVar "run") "runRequirement") (EVar "RawUnchecked"))) (EFieldAccess (EVar "run") "runDomain")) (EApp (EVar "ctorFieldTypeNames") (EVar "declarations"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EFieldAccess (EVar "run") "runSource")))))) (DoLet false false (PVar "plan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "program"))) (DoLet false false (PVar "clash") (EApp (EVar "numTestClash") (EApp (EApp (EMethodRef "map") (EVar "entryKey")) (EBinOp "++" (EVar "impls") (EApp (EVar "unitImplHeads") (EVar "foreign")))))) (DoExpr (EMatch (ETuple (EVar "clash") (EApp (EApp (EVar "strangers") (EVar "run")) (EVar "plan"))) (arm (PTuple (PCon "Some" (PVar "instance")) PWild) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": the instance "))) (EApp (EVar "$core.display") (EVar "instance"))) (ELit (LString " has the dictionary header of `Num Int`, which units tell apart by it; build the program whole"))))) (arm (PTuple PWild (PAs "names" (PCons PWild PWild))) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": no program-wide id for "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "names")))) (ELit (LString ""))))) (arm PWild () (EMatch (EApp (EApp (EApp (EVar "emitUnit") (EVar "input")) (EVar "plan")) (EVar "program")) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects"))) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "told"))) () (EBlock (DoLet false false (PVar "ownPlan") (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EFieldAccess (EVar "run") "runDomain")) (EFieldAccess (EVar "run") "runIdentity")) (EVar "lowered"))) (DoExpr (EMatch (EApp (EApp (EVar "planPackage") (EVar "ownPlan")) (EVar "lowered")) (arm (PCon "Err" (PVar "defects")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "; "))) (EVar "defects")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "described")) () (EBlock (DoLet false false (PVar "rows") (ERecordCreate "UnitRows" ((fa "urBindings" (EApp (EVar "planBindings") (EVar "described"))) (fa "urInstances" (EApp (EApp (EVar "linkedInstancesOf") (EFieldAccess (EVar "described") "instances")) (EFieldAccess (EVar "described") "methods"))) (fa "urUnfoldings" (EFieldAccess (EVar "handed") "sitedUnfoldings")) (fa "urBinds" (EFieldAccess (EVar "handed") "sitedBinds")) (fa "urEntries" (EFieldAccess (EVar "handed") "sitedEntries")) (fa "urBinders" (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "binderRowIn") (EFieldAccess (EFieldAccess (EVar "state") "stFacts") "pfBinders"))) (EApp (EApp (EVar "bodyBinderIds") (EVar "exposedBinds")) (EVar "exposedEntries"))))))) (DoLet false false (PVar "isStored") (EBinOp "||" (EApp (EVar "isSome") (EVar "key")) (EApp (EVar "isRoundTrip") (ELit LUnit)))) (DoLet false false (PVar "rowsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitRows") (EApp (EVar "canonical") (EVar "rows"))) (ELit (LString "")))) (DoLet false false (PVar "factsText") (EIf (EVar "isStored") (EApp (EVar "encodeUnitFacts") (EVar "told")) (ELit (LString "")))) (DoLet false false (PVar "digest") (EApp (EApp (EApp (EApp (EApp (EVar "interfaceDigest") (EVar "run")) (EVar "mid")) (EVar "decls")) (EVar "rowsText")) (EVar "factsText"))) (DoLet false false (PVar "files") (EIf (EVar "isEntry") (EBlock (DoExpr (EApp (EVar "putStr") (EVar "text"))) (DoExpr (EApp (EVar "Ok") (EListLit)))) (EApp (EApp (EApp (EApp (EVar "written") (EVar "run")) (EVar "n")) (EVar "key")) (EListLit (EVar "text") (EVar "rowsText") (EVar "factsText") (EVar "digest"))))) (DoExpr (EMatch (EVar "files") (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "file")) () (EMatch (EApp (EApp (EApp (EApp (EVar "handedOn") (EVar "rows")) (EVar "told")) (EVar "rowsText")) (EVar "factsText")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unit ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "out")) () (EBlock (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "withOut") (EVar "mid")) (EVar "out")) (EVar "state"))) (DoExpr (EApp (EVar "next") (ERecordUpdate (EVar "after") ((fa "stFiles" (EBinOp "++" (EVar "file") (EFieldAccess (EVar "after") "stFiles"))) (fa "stStored" (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "k")) (EFieldAccess (EVar "after") "stStored"))) (arm (PCon "None") () (EFieldAccess (EVar "after") "stStored")))) (fa "stIfaces" (EIf (EApp (EVar "isSome") (EVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "after") "stIfaces")) (EFieldAccess (EVar "after") "stIfaces"))) (fa "stEntry" (EIf (EVar "isEntry") (EVar "text") (EFieldAccess (EVar "after") "stEntry")))))))))))))))))))))))))
 (DTypeSig false "written" (TyFun (TyCon "UnitRun") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "written" ((PVar "run") (PVar "n") (PVar "key") (PVar "texts")) (EMatch (ETuple (EFieldAccess (EVar "run") "runStore") (EVar "key") (EVar "texts")) (arm (PTuple (PCon "Some" (PVar "store")) (PCon "Some" (PVar "k")) (PList (PVar "text") (PVar "rowsText") (PVar "factsText") (PVar "digest"))) () (EBlock (DoLet false false (PTuple (PVar "ll") (PVar "rowsPath") (PVar "factsPath") (PVar "ifacePath")) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EVar "k"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam (PWild) (EListLit (EVar "ll")))) (EApp (EVar "writeAllAtomically") (EListLit (ETuple (EVar "ll") (EVar "text")) (ETuple (EVar "rowsPath") (EVar "rowsText")) (ETuple (EVar "factsPath") (EVar "factsText")) (ETuple (EVar "ifacePath") (EVar "digest")))))))) (arm (PTuple PWild PWild (PCons (PVar "text") PWild)) () (EBlock (DoLet false false (PVar "file") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "run") "runDir"))) (ELit (LString "/u"))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "n")))) (ELit (LString ".ll")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "file")) (EVar "text")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EListLit (EVar "file")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "not written: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "reason")))) (ELit (LString ""))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "not written: no text"))))))
 (DTypeSig false "isRoundTrip" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -1318,3 +2016,54 @@ strangers run plan = match plan.identity
 (DFunDef false "handedOn" ((PVar "rows") (PVar "told") (PVar "rowsText") (PVar "factsText")) (EIf (EApp (EVar "isRoundTrip") (ELit LUnit)) (EMatch (ETuple (EApp (EVar "decodeUnitRows") (EVar "rowsText")) (EApp (EVar "decodeUnitFacts") (EVar "factsText"))) (arm (PTuple (PCon "Ok" (PVar "back")) (PCon "Ok" (PVar "facts"))) () (EApp (EVar "Ok") (ERecordCreate "UnitOut" ((fa "outRows" (EApp (EVar "freshened") (EVar "back"))) (fa "outFacts" (EVar "facts")))))) (arm (PTuple (PCon "Err" (PVar "why")) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "rows do not read back: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "facts do not read back: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))) (EApp (EVar "Ok") (ERecordCreate "UnitOut" ((fa "outRows" (EApp (EVar "freshened") (EVar "rows"))) (fa "outFacts" (EVar "told")))))))
 (DTypeSig false "strangers" (TyFun (TyCon "UnitRun") (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "strangers" ((PVar "run") (PVar "plan")) (EMatch (EFieldAccess (EVar "plan") "identity") (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "planned")) () (EBlock (DoLet false false (PVar "found") (EAnnot (EVar "planned") (TyCon "IdentityPlan"))) (DoLet false false (PVar "known") (EFieldAccess (EVar "run") "runIdentity")) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "found") "types")) (EApp (EVar "omSize") (EFieldAccess (EVar "known") "types"))) (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EVar "found") "files")) (EApp (EVar "omSize") (EFieldAccess (EVar "known") "files")))) (EListLit) (EBinOp "++" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "known") "types"))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "found") "types"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "known") "files"))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "found") "files"))))))))))
+(DData Private "UnitRecord" () ((variant "UnitRecord" (ConNamed (field "recMid" (TyCon "String")) (field "recSource" (TyCon "String")) (field "recKey" (TyCon "String")) (field "recIface" (TyCon "String")) (field "recImports" (TyCon "String")) (field "recIdentity" (TyCon "String")) (field "recSurface" (TyCon "String"))))) ())
+(DData Private "ProgramRecord" () ((variant "ProgramRecord" (ConNamed (field "prTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "prFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "prUnits" (TyApp (TyCon "List") (TyCon "UnitRecord"))) (field "prEntry" (TyCon "String")) (field "prEntrySource" (TyCon "String")) (field "prEntryIr" (TyCon "String"))))) ())
+(DTypeSig false "recordMagic" (TyCon "String"))
+(DFunDef false "recordMagic" () (ELit (LString "mdk-prog-1")))
+(DTypeSig false "recordFiles" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))))
+(DFunDef false "recordFiles" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "files") (PVar "mids")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "recordMagic") (EFieldAccess (EVar "store") "storeCompiler") (EVar "keyConfig") (EVar "srcName")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ""))))) (EVar "files"))) (EVar "mids"))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".rec"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".ll")))))))
+(DTypeSig false "surfaceDigest" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
+(DFunDef false "surfaceDigest" ((PVar "mid") (PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EApp (EVar "observedDecls") (EVar "mid")) (EVar "decls"))))
+(DTypeSig false "importsDigest" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
+(DFunDef false "importsDigest" ((PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EApp (EVar "useModuleIds") (EVar "decls")))))
+(DTypeSig false "identityDigest" (TyFun (TyCon "PackageIdentity") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
+(DFunDef false "identityDigest" ((PVar "identity") (PVar "files") (PVar "mid") (PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "identityRows") (EVar "identity")) (EVar "files")) (EVar "mid")) (EVar "decls")) (EListLit (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "buildCtorToType") (EVar "decls")))))))
+(DTypeSig false "encodeRecord" (TyFun (TyCon "ProgramRecord") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "encodeRecord" ((PVar "record")) (EBlock (DoLet false false (PVar "rows") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (EListLit (EVar "recordMagic"))) (EListLit (EListLit (ELit (LString "E")) (EFieldAccess (EVar "record") "prEntry") (EFieldAccess (EVar "record") "prEntrySource") (EFieldAccess (EVar "record") "prEntryIr")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EListLit (ELit (LString "T")) (EVar "name")))) (EFieldAccess (EVar "record") "prTypes"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "file"))) (EListLit (ELit (LString "F")) (EVar "mid") (EVar "file")))) (EFieldAccess (EVar "record") "prFiles"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EListLit (ELit (LString "U")) (EFieldAccess (EVar "u") "recMid") (EFieldAccess (EVar "u") "recSource") (EFieldAccess (EVar "u") "recKey") (EFieldAccess (EVar "u") "recIface") (EFieldAccess (EVar "u") "recImports") (EFieldAccess (EVar "u") "recIdentity") (EFieldAccess (EVar "u") "recSurface")))) (EFieldAccess (EVar "record") "prUnits")))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (EApp (EDictApp "all") (EVar "plainField"))) (EVar "rows")) (EApp (EVar "Some") (EBinOp "++" (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (ELit (LString "\t")))) (EVar "rows"))) (ELit (LString "\n")))) (EVar "None")))))
+(DTypeSig false "plainField" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "plainField" ((PVar "field")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "\t"))) (EVar "field"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "field")))))
+(DTypeSig false "decodeRecord" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ProgramRecord"))))
+(DFunDef false "decodeRecord" ((PVar "text")) (EMatch (EApp (EApp (EMethodRef "map") (EApp (EVar "split") (ELit (LString "\t")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "lines") (EVar "text")))) (arm (PCons (PList (PVar "magic")) (PCons (PList (PLit (LString "E")) (PVar "entry") (PVar "source") (PVar "ir")) (PVar "rest"))) ((GBool (EBinOp "==" (EVar "magic") (EVar "recordMagic")))) (EBlock (DoLet false false (PVar "types") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PList (PLit (LString "T")) (PVar "name")) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))) (EVar "rest"))) (DoLet false false (PVar "files") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PList (PLit (LString "F")) (PVar "mid") (PVar "file")) () (EListLit (ETuple (EVar "mid") (EVar "file")))) (arm PWild () (EListLit))))) (EVar "rest"))) (DoLet false false (PVar "units") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PList (PLit (LString "U")) (PVar "mid") (PVar "src") (PVar "key") (PVar "iface") (PVar "imports") (PVar "identity") (PVar "surface")) () (EListLit (ERecordCreate "UnitRecord" ((fa "recMid" (EVar "mid")) (fa "recSource" (EVar "src")) (fa "recKey" (EVar "key")) (fa "recIface" (EVar "iface")) (fa "recImports" (EVar "imports")) (fa "recIdentity" (EVar "identity")) (fa "recSurface" (EVar "surface")))))) (arm PWild () (EListLit))))) (EVar "rest"))) (DoExpr (EIf (EBinOp "==" (EBinOp "+" (EBinOp "+" (EApp (EMethodRef "length") (EVar "types")) (EApp (EMethodRef "length") (EVar "files"))) (EApp (EMethodRef "length") (EVar "units"))) (EApp (EMethodRef "length") (EVar "rest"))) (EApp (EVar "Some") (ERecordCreate "ProgramRecord" ((fa "prTypes" (EVar "types")) (fa "prFiles" (EVar "files")) (fa "prUnits" (EVar "units")) (fa "prEntry" (EVar "entry")) (fa "prEntrySource" (EVar "source")) (fa "prEntryIr" (EVar "ir"))))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "saveRecord" (TyFun (TyCon "UnitRun") (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "saveRecord" ((PVar "run") (PVar "state")) (EMatch (EFieldAccess (EVar "run") "runStore") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "store")) () (EBlock (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EVar "mid") (EFieldAccess (EVar "run") "runEntry")))) (EFieldAccess (EVar "run") "runUnits"))) (DoLet false false (PTuple (PVar "recPath") PWild) (EApp (EApp (EApp (EApp (EApp (EVar "recordFiles") (EVar "store")) (EFieldAccess (EVar "run") "runKeyConfig")) (EFieldAccess (EVar "run") "runSource")) (EFieldAccess (EVar "run") "runFileList")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "run") "runUnits")))) (DoLet false false (PVar "known") (EMatch (EApp (EApp (EMethodRef "map") (EVar "decodeRecord")) (EApp (EVar "readFile") (EVar "recPath"))) (arm (PCon "Ok" (PCon "Some" (PVar "earlier"))) () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "recMid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "recSource"))) (ELit (LString "")))) (EFieldAccess (EVar "u") "recSurface")) (EVar "acc"))))) (EVar "omEmpty")) (EFieldAccess (EVar "earlier") "prUnits"))) (arm PWild () (EVar "omEmpty")))) (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "decls")) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EVar "run") "runParsed"))) (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EApp (EApp (EVar "unitRecordOf") (EVar "run")) (EVar "store")) (EVar "state")) (EVar "known")) (EVar "parsed"))) (EVar "others"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "run") "runEntry")) (EFieldAccess (EVar "store") "storeSources")) (arm (PCon "Some" (PVar "source")) ((GBool (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "state") "stEntry") (ELit (LString ""))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "rows")) (EApp (EMethodRef "length") (EVar "others")))))) (EApp (EApp (EApp (EApp (EApp (EVar "writeRecord") (EVar "store")) (EFieldAccess (EVar "run") "runKeyConfig")) (EFieldAccess (EVar "run") "runSource")) (ERecordCreate "ProgramRecord" ((fa "prTypes" (EFieldAccess (EVar "run") "runTypeNames")) (fa "prFiles" (EFieldAccess (EVar "run") "runFileList")) (fa "prUnits" (EVar "rows")) (fa "prEntry" (EFieldAccess (EVar "run") "runEntry")) (fa "prEntrySource" (EVar "source")) (fa "prEntryIr" (EApp (EVar "sha256Hex") (EFieldAccess (EVar "state") "stEntry")))))) (EApp (EVar "Some") (EFieldAccess (EVar "state") "stEntry")))) (arm PWild () (ELit LUnit))))))))
+(DTypeSig false "unitRecordOf" (TyFun (TyCon "UnitRun") (TyFun (TyCon "UnitStore") (TyFun (TyCon "UnitState") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "Option") (TyCon "UnitRecord")))))))))
+(DFunDef false "unitRecordOf" ((PVar "run") (PVar "store") (PVar "state") (PVar "known") (PVar "parsed") (PTuple (PVar "mid") (PVar "decls"))) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "store") "storeSources")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "state") "stStored")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "state") "stIfaces"))) (arm (PTuple (PCon "Some" (PVar "source")) (PCon "Some" (PVar "key")) (PCon "Some" (PVar "iface"))) () (EApp (EVar "Some") (ERecordCreate "UnitRecord" ((fa "recMid" (EVar "mid")) (fa "recSource" (EVar "source")) (fa "recKey" (EVar "key")) (fa "recIface" (EVar "iface")) (fa "recImports" (EApp (EVar "importsDigest") (EVar "decls"))) (fa "recIdentity" (EApp (EApp (EApp (EApp (EVar "identityDigest") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls"))) (fa "recSurface" (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "")))) (EVar "known")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "parsed"))) (arm (PTuple (PCon "Some" (PVar "surface")) PWild) () (EVar "surface")) (arm (PTuple (PCon "None") (PCon "Some" (PVar "written"))) () (EApp (EApp (EVar "surfaceDigest") (EVar "mid")) (EVar "written"))) (arm (PTuple (PCon "None") (PCon "None")) () (ELit (LString ""))))))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "writeRecord" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ProgramRecord") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "writeRecord" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "record") (PVar "entryIr")) (EBlock (DoLet false false (PTuple (PVar "recPath") (PVar "llPath")) (EApp (EApp (EApp (EApp (EApp (EVar "recordFiles") (EVar "store")) (EVar "keyConfig")) (EVar "srcName")) (EFieldAccess (EVar "record") "prFiles")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EAnnot (EVar "u") (TyCon "UnitRecord")) "recMid"))) (EFieldAccess (EVar "record") "prUnits")) (EListLit (EFieldAccess (EVar "record") "prEntry"))))) (DoExpr (EMatch (EApp (EVar "encodeRecord") (EVar "record")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "body")) () (EApp (EVar "attempted") (EApp (EVar "writeAllAtomically") (EBinOp "++" (EMatch (EVar "entryIr") (arm (PCon "Some" (PVar "text")) () (EListLit (ETuple (EVar "llPath") (EVar "text")))) (arm (PCon "None") () (EListLit))) (EListLit (ETuple (EVar "recPath") (EVar "body")))))))))))
+(DData Abstract "PartPlan" () ((variant "PartPlan" (ConNamed (field "ppStore" (TyCon "UnitStore")) (field "ppRecord" (TyCon "ProgramRecord")) (field "ppEntryText" (TyCon "String")) (field "ppKeyConfig" (TyCon "String")) (field "ppSource" (TyCon "String")) (field "ppChanged" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig true "nothingChanged" (TyFun (TyCon "PartPlan") (TyCon "Bool")))
+(DFunDef false "nothingChanged" ((PVar "plan")) (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "plan") "ppChanged")))
+(DTypeSig false "partLimit" (TyCon "Int"))
+(DFunDef false "partLimit" () (ELit (LInt 6)))
+(DTypeSig true "partPlanOf" (TyFun (TyCon "PassConfig") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))
+(DFunDef false "partPlanOf" ((PVar "config") (PVar "prelude") (PVar "srcName") (PVar "files") (PVar "mods")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_UNITS"))) (EApp (EVar "Some") (ELit (LString "1")))) (EBinOp "==" (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_PART"))) (EApp (EVar "Some") (ELit (LString "0"))))) (EApp (EVar "isRoundTrip") (ELit LUnit))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "unitStoreOfEnv") (EVar "prelude")) (EVar "mods"))) (ELam ((PVar "store")) (EApp (EApp (EApp (EApp (EApp (EVar "planIn") (EVar "store")) (EApp (EVar "configText") (EVar "config"))) (EVar "srcName")) (EVar "files")) (EVar "mods"))))))
+(DTypeSig false "planIn" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))
+(DFunDef false "planIn" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "files") (PVar "mods")) (EBlock (DoLet false false (PVar "mids") (EBinOp "::" (ELit (LString "core")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoLet false false (PTuple (PVar "recPath") (PVar "llPath")) (EApp (EApp (EApp (EApp (EApp (EVar "recordFiles") (EVar "store")) (EVar "keyConfig")) (EVar "srcName")) (EVar "files")) (EVar "mids"))) (DoExpr (EMatch (ETuple (EApp (EApp (EMethodRef "map") (EVar "decodeRecord")) (EApp (EVar "readFile") (EVar "recPath"))) (EApp (EVar "readFile") (EVar "llPath"))) (arm (PTuple (PCon "Ok" (PCon "Some" (PVar "record"))) (PCon "Ok" (PVar "entryText"))) ((GBool (EBinOp "==" (EFieldAccess (EVar "record") "prFiles") (EVar "files")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "planAgainst") (EVar "store")) (EVar "keyConfig")) (EVar "srcName")) (EVar "mods")) (EVar "mids")) (EVar "record")) (EVar "entryText"))) (arm PWild () (EVar "None"))))))
+(DTypeSig false "planAgainst" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ProgramRecord") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "PartPlan")))))))))))
+(DFunDef false "planAgainst" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "mods") (PVar "mids") (PVar "record") (PVar "entryText")) (EBlock (DoLet false false (PVar "recorded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EAnnot (EVar "u") (TyCon "UnitRecord")) "recMid"))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "changed") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EIf (EBinOp "==" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "store") "storeSources")) (EApp (EVar "Some") (EFieldAccess (EVar "u") "recSource"))) (EVar "None") (EApp (EVar "Some") (EFieldAccess (EVar "u") "recMid")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EVar "changed")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "sameSurface") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EVar "changed"))) (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (EBinOp "&&" (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "u") "recMid")) (EBinOp "==" (EApp (EApp (EVar "surfaceDigest") (EVar "mid")) (EVar "decls")) (EFieldAccess (EVar "u") "recSurface"))))) (EVar "mods")))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EBinOp "++" (EVar "recorded") (EListLit (EFieldAccess (EVar "record") "prEntry"))) (EVar "mids")) (EApp (EApp (EDictApp "all") (EVar "sameSurface")) (EFieldAccess (EVar "record") "prUnits"))) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "record") "prEntry")) (EFieldAccess (EVar "store") "storeSources")) (EApp (EVar "Some") (EFieldAccess (EVar "record") "prEntrySource")))) (EBinOp "==" (EApp (EVar "sha256Hex") (EVar "entryText")) (EFieldAccess (EVar "record") "prEntryIr"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "changed")))) (EBinOp "<=" (EApp (EMethodRef "length") (EVar "changed")) (EVar "partLimit"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBlock (DoLet false false (PTuple (PVar "ll") PWild PWild PWild) (EApp (EApp (EVar "storedFiles") (EVar "store")) (EFieldAccess (EVar "u") "recKey"))) (DoExpr (EApp (EVar "fileExists") (EVar "ll"))))))) (EVar "kept"))) (EApp (EVar "Some") (ERecordCreate "PartPlan" ((fa "ppStore" (EVar "store")) (fa "ppRecord" (EVar "record")) (fa "ppEntryText" (EVar "entryText")) (fa "ppKeyConfig" (EVar "keyConfig")) (fa "ppSource" (EVar "srcName")) (fa "ppChanged" (EVar "changed"))))) (EVar "None")))))
+(DTypeSig true "partEntryText" (TyFun (TyCon "PartPlan") (TyCon "String")))
+(DFunDef false "partEntryText" ((PVar "plan")) (EBinOp "++" (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "mid"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " as Part"))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "n")))) (ELit (LString ""))))) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EMethodRef "length") (EFieldAccess (EVar "plan") "ppChanged")))) (EFieldAccess (EVar "plan") "ppChanged")))) (ELit (LString "\n\nmain = ()\n"))))
+(DTypeSig true "emitRecorded" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "emitRecorded" ((PVar "dir") (PVar "plan")) (EMatch (EApp (EApp (EApp (EVar "writePartManifest") (EVar "dir")) (EVar "plan")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "refuse") (EBinOp "++" (EBinOp "++" (ELit (LString "units: no manifest written: ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (ELit (LString "units: no module changed since the last emission")))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "plan") "ppEntryText")))))))
+(DTypeSig false "writePartManifest" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
+(DFunDef false "writePartManifest" ((PVar "dir") (PVar "plan") (PVar "keys")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBlock (DoLet false false (PTuple (PVar "ll") PWild PWild PWild) (EApp (EApp (EVar "storedFiles") (EFieldAccess (EVar "plan") "ppStore")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "u") "recKey")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EVar "keys"))))) (DoExpr (EVar "ll")))))) (EFieldAccess (EFieldAccess (EVar "plan") "ppRecord") "prUnits"))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/manifest")))) (EBinOp "++" (EApp (EVar "joinNl") (EVar "listed")) (ELit (LString "\n")))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EApp (EMethodRef "debug") (EVar "reason")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))))
+(DTypeSig true "emitPart" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyCon "PassConfig") (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "Unit")))))))))))
+(DFunDef false "emitPart" ((PVar "dir") (PVar "plan") (PVar "config") (PVar "domain") (PVar "facts") (PVar "sources") (PVar "files") (PVar "units")) (EBlock (DoLet false false (PVar "record") (EFieldAccess (EVar "plan") "ppRecord")) (DoLet false false (PVar "srcName") (EFieldAccess (EVar "plan") "ppSource")) (DoLet false false (PVar "part") (EMatch (EApp (EVar "reverse") (EVar "units")) (arm (PCons PWild (PVar "others")) () (EApp (EVar "reverse") (EVar "others"))) (arm (PList) () (EListLit)))) (DoLet false false (PVar "asPlanned") (EApp (EApp (EDictApp "all") (ELam ((PVar "mid")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "sources"))) (EBinOp "==" (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "sources")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EVar "plan") "ppStore") "storeSources")))) (EBinOp "==" (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "mid")))) (EVar "files")) (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "m") PWild)) (EBinOp "==" (EVar "m") (EVar "mid")))) (EFieldAccess (EVar "record") "prFiles")))))) (EFieldAccess (EVar "plan") "ppChanged"))) (DoExpr (EMatch (EApp (EApp (EVar "planNamedIdentity") (EFieldAccess (EVar "record") "prTypes")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EFieldAccess (EVar "record") "prFiles"))) (arm (PCon "Some" (PVar "identity")) ((GBool (EVar "asPlanned"))) (EBlock (DoLet false false (PVar "closures") (EApp (EApp (EVar "importClosures") (ELit (LString ""))) (EVar "part"))) (DoLet false false (PVar "run") (ERecordCreate "UnitRun" ((fa "runDir" (EVar "dir")) (fa "runRequirement" (EVar "RawUnchecked")) (fa "runConfig" (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False")) (fa "lint" (EVar "LintNever"))))) (fa "runDomain" (EVar "domain")) (fa "runSource" (EVar "srcName")) (fa "runUnits" (EVar "part")) (fa "runEntry" (ELit (LString ""))) (fa "runIdentity" (EVar "identity")) (fa "runClosures" (EVar "closures")) (fa "runSorted" (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EApp (EVar "omSize") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "closures")))) (EVar "mid")))) (EVar "part"))) (fa "runStore" (EApp (EVar "Some") (EFieldAccess (EVar "plan") "ppStore"))) (fa "runKeyConfig" (EFieldAccess (EVar "plan") "ppKeyConfig")) (fa "runFiles" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "mid") (PVar "file"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "file")) (EVar "acc")))) (EVar "omEmpty")) (EFieldAccess (EVar "record") "prFiles"))) (fa "runBodyLimit" (EApp (EVar "bodyLimitOfEnv") (ELit LUnit))) (fa "runTypeNames" (EFieldAccess (EVar "record") "prTypes")) (fa "runFileList" (EFieldAccess (EVar "record") "prFiles")) (fa "runParsed" (EListLit))))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EFieldAccess (EVar "plan") "ppChanged")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoLet false false (PVar "start") (ERecordCreate "UnitState" ((fa "stOuts" (EVar "omEmpty")) (fa "stStored" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "u") "recKey")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "kept"))) (fa "stIfaces" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "u") "recIface")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "kept"))) (fa "stFacts" (EVar "facts")) (fa "stFiles" (EListLit)) (fa "stEntry" (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "partFrom") (EVar "run")) (EVar "plan")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EFieldAccess (EVar "plan") "ppChanged")))) (EFieldAccess (EVar "run") "runSorted"))) (EVar "start"))))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1))))))))
+(DTypeSig true "loadedDigests" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "String"))))))
+(DFunDef false "loadedDigests" ((PVar "prelude") (PVar "mods")) (EMatch (EApp (EApp (EVar "unitStoreOfEnv") (EVar "prelude")) (EVar "mods")) (arm (PCon "Some" (PVar "store")) () (EFieldAccess (EVar "store") "storeSources")) (arm (PCon "None") () (EVar "omEmpty"))))
+(DTypeSig true "attemptPart" (TyFun (TyCon "PartPlan") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Bool")))))
+(DFunDef false "attemptPart" ((PVar "plan") (PVar "attempt")) (EBlock (DoLet false false (PVar "pid") (EApp (EVar "medakaUnitTry") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "pid") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EVar "attempt") (ELit LUnit))) (DoExpr (EApp (EVar "medakaUnitExit") (ELit (LInt 1)))) (DoExpr (EVar "False"))) (EIf (EBinOp "&&" (EBinOp ">" (EVar "pid") (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "medakaUnitTried") (EVar "pid")) (ELit (LInt 0)))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "units: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EFieldAccess (EVar "plan") "ppChanged")))) (ELit (LString " changed since the last emission, and no other unit is lowered again"))))) (DoExpr (EApp (EVar "putStr") (EFieldAccess (EVar "plan") "ppEntryText"))) (DoExpr (EVar "True"))) (EVar "False"))))))
+(DTypeSig false "partFrom" (TyFun (TyCon "UnitRun") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "partFrom" ((PVar "run") (PVar "plan") (PVar "pending") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "state")) (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "mid")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "state") "stStored")))) (EFieldAccess (EVar "plan") "ppChanged")) (EApp (EApp (EApp (EVar "finishPart") (EVar "run")) (EVar "plan")) (EVar "state")) (EApp (EVar "stageExit") (ELit (LInt 1))))) (clause ((PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) (PVar "state")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EBinOp "==" (EFieldAccess (EVar "u") "recMid") (EVar "mid"))))) (EFieldAccess (EFieldAccess (EVar "plan") "ppRecord") "prUnits")) (arm (PCon "Some" (PVar "recorded")) ((GBool (EBinOp "&&" (EBinOp "==" (EApp (EVar "importsDigest") (EVar "decls")) (EFieldAccess (EVar "recorded") "recImports")) (EBinOp "==" (EApp (EApp (EApp (EApp (EVar "identityDigest") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls")) (EFieldAccess (EVar "recorded") "recIdentity"))))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "unitKey") (EVar "run")) (EVar "state")) (EVar "mid")) (EVar "decls"))) (DoLet false false (PVar "next") (ELam ((PVar "after")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "after") "stIfaces")) (arm (PCon "Some" (PVar "digest")) ((GBool (EBinOp "==" (EVar "digest") (EFieldAccess (EVar "recorded") "recIface")))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "after"))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1))))))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "storedUnit") (EVar "run")) (EVar "key")) (EVar "key")) (arm (PTuple (PCon "Some" (PTuple PWild (PVar "digest"))) (PCon "Some" (PVar "k"))) () (EApp (EVar "next") (ERecordUpdate (EVar "state") ((fa "stStored" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "k")) (EFieldAccess (EVar "state") "stStored"))) (fa "stIfaces" (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EVar "digest")) (EFieldAccess (EVar "state") "stIfaces"))))))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EBlock (DoLet false false (PVar "visible") (EApp (EApp (EVar "visibleTo") (EVar "run")) (EVar "mid"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "readBack") (EVar "run")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "mid")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "visible")))) (EVar "state")) (arm (PCon "Err" PWild) () (EApp (EVar "stageExit") (ELit (LInt 1)))) (arm (PCon "Ok" (PVar "ready")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerOne") (EVar "run")) (ELit (LInt 0))) (ETuple (EVar "mid") (EVar "decls"))) (EVar "visible")) (EVar "key")) (EVar "next")) (EVar "ready"))))))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1)))))))) (arm PWild () (EApp (EVar "stageExit") (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (EVar "pending")) (EVar "start"))))
+(DTypeSig false "finishPart" (TyFun (TyCon "UnitRun") (TyFun (TyCon "PartPlan") (TyFun (TyCon "UnitState") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "finishPart" ((PVar "run") (PVar "plan") (PVar "state")) (EBlock (DoLet false false (PVar "record") (EFieldAccess (EVar "plan") "ppRecord")) (DoLet false false (PVar "units") (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (ELet false PWild (EAnnot (EVar "u") (TyCon "UnitRecord")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EFieldAccess (EVar "plan") "ppStore") "storeSources")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "u") "recMid")) (EFieldAccess (EVar "state") "stStored"))) (arm (PTuple (PCon "Some" (PVar "source")) (PCon "Some" (PVar "key"))) ((GBool (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "u") "recMid")))) (EFieldAccess (EVar "plan") "ppChanged")))) (ERecordUpdate (EVar "u") ((fa "recSource" (EVar "source")) (fa "recKey" (EVar "key"))))) (arm PWild () (EVar "u")))))) (EFieldAccess (EVar "record") "prUnits"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "writePartManifest") (EFieldAccess (EVar "run") "runDir")) (EVar "plan")) (EFieldAccess (EVar "state") "stStored")) (arm (PCon "Err" PWild) () (EApp (EVar "stageExit") (ELit (LInt 1)))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "writeRecord") (EFieldAccess (EVar "plan") "ppStore")) (EFieldAccess (EVar "plan") "ppKeyConfig")) (EFieldAccess (EVar "plan") "ppSource")) (ERecordUpdate (EVar "record") ((fa "prUnits" (EVar "units"))))) (EVar "None"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))))))
