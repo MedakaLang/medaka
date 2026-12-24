@@ -120,10 +120,13 @@ RULES="$LINT_BASELINED"
 ONLY="$LINT_ONLY"
 [ -n "$LINT_DENY" ] || { echo "could not list the gated lint rules from $MEDAKA"; exit 2; }
 
-# Every top-level directory with a tracked .mdk outside test/: the projects the
-# hook can lint.
-targets="$(git ls-files -- '*.mdk' ':(exclude)test/**' | sed -n 's,/.*,,p' | sort -u | tr '\n' ' ')"
-[ -n "$targets" ] || { echo "no lint roots found under $ROOT"; exit 2; }
+# Every .mdk outside test/, by name and not by directory: `medaka lint <dir>` walks
+# what is on disk, build output under playground/dist/ included (#4941). An untracked
+# file is linted, an ignored one is not.
+targets="$(git ls-files -co --exclude-standard -- '*.mdk' ':(exclude)test/**' | LC_ALL=C sort -u |
+  while IFS= read -r t; do [ ! -f "$t" ] || printf '%s ' "$t"; done)"
+roots="$(printf '%s' "$targets" | tr ' ' '\n' | sed -n 's,/.*,,p' | sort -u | tr '\n' ' ')"
+[ -n "$targets" ] || { echo "no lint targets found under $ROOT"; exit 2; }
 
 if [ "${1:-}" = "--write" ]; then
   # shellcheck disable=SC2086
@@ -492,5 +495,5 @@ if git cat-file -e "HEAD:$live" 2>/dev/null; then
 fi
 
 rows="$(grep -c '^\[\[entry\]\]' "$BASELINE")"
-echo "-- lint enforcement floor: ok ($rows pinned baseline row(s), $exempt_entries exempt file(s), cross-file clean, roots: $targets)"
+echo "-- lint enforcement floor: ok ($rows pinned baseline row(s), $exempt_entries exempt file(s), cross-file clean, roots: $roots)"
 exit 0
