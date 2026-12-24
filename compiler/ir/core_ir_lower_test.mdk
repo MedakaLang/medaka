@@ -6,7 +6,10 @@ import frontend.ast.{BinderId(..)}
 -- `withNoInlineFns`.  A name it misses is a helper LLVM may inline away, which is
 -- invisible until a check that disassembles that helper finds no symbol.
 
-import test.{expectAll, expectEqual, expectTrue, fail}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectSatisfies, expectTrue,
+  fail
+}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import ir.core_ir_lower.{
@@ -556,27 +559,59 @@ methodConstraintIfaceEntry ifaceWord (IfaceMethod mname mty _ _) =
 -- A record pattern of a declared type reaches no engine: lowering rewrites it to
 -- a positional constructor pattern, so the bytecode emitter refuses `PRec`.
 
-recordShapes : String
-recordShapes =
-  """
-data P = P { px : Int, py : Int }
-f P { px = a } = a
-g r = match r
-  P { py = b, ... } => b
-"""
+-- A program for each position a pattern takes, its one record pattern there.
+recordShapes : List (String, String)
+recordShapes = [
+  ("clause parameter", "f P { px = a } = a"),
+  (
+    "match arm",
+    """
+    f r = match r
+      P { py = b, ... } => b
+    """,
+  ),
+  (
+    "let",
+    """
+    f r =
+      let P { px = a, ... } = r
+      a
+    """,
+  ),
+  ("lambda parameter", "f = (P { px = a, ... }) => a"),
+  (
+    "pattern guard",
+    """
+    f r
+      | P { py = b, ... } <- r = b
+      | otherwise = 0
+    """,
+  ),
+  ("constructor argument", "f (Some P { px = a, ... }) = a"),
+  (
+    "do bind",
+    """
+    f r = do
+      P { px = a, ... } <- r
+      Some a
+    """,
+  ),
+]
+
+recordShapeLowers : String -> Expectation
+recordShapeLowers source =
+  let program = orLowered "data P = P { px : Int, py : Int }\n\{source}\n"
+  let text = cprogramToSexp program
+  expectAll [
+    expectSatisfies "holds no record pattern" (not << contains "(PRec") text,
+    expectSatisfies "matches P by position" (contains "(PCon \"P\" ") text,
+  ]
 
 test "lowering rewrites a record pattern of a declared type to a positional constructor pattern" =
-  let program = orLowered recordShapes
-  let params = flatMap clauseParams (orClauses "f" program)
-  let arms =
-    map
-      armPatText
-      (flatMap (b => decisionArms (clauseBody b)) (orClauses "g" program))
-  expectAll [
-    expectEqual 1 (length params),
-    expectTrue (all (t => not (contains "PRec" t)) (params ++ arms)),
-    expectTrue (all (t => contains "(PCon \"P\"" t) (params ++ arms)),
-  ]
+  expectEach
+    (map
+      ((position, source) => (position, recordShapeLowers source))
+      recordShapes)
 
 -- Two linked instances share the method `m` at different value arities, and the
 -- program binds `shared` itself.
