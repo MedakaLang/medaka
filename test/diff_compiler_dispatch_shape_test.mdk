@@ -46,9 +46,39 @@ import map as M
 colorLine : String
 colorLine = "data Color = Red | Green | Blue deriving (Eq, Ord, Debug)\n"
 
+-- Calls of the prelude's dispatching functions over several types, so that both
+-- probes hold a large part of the prelude: a build keeps only what it can reach.
+-- They stand in a function of the probe's module, since what `main` generates is
+-- numbered alike in both probes and would differ between them.
 mainText : String
 mainText =
-  "\nmain =\n  let xs = [1, 2, 3]\n  let ys = [1, 2, 3]\n  println (xs == ys)\n"
+  """
+
+shared : Unit -> <IO> Unit
+shared () =
+  let xs = [1, 2, 3]
+  let ys = [1, 2, 3]
+  println (xs == ys)
+  println (debug [Some (Red, 'c'), None])
+  println (compare (Ok "a" : Result Int String) (Err 1))
+  println (compare [Some Green] [Some Blue] == Lt)
+  println (fold (+) 0 (Some 2) + length xs + sum ys)
+  println (foldMap debug [Red, Green])
+  println (maximum xs, minimum [Blue, Red] == Some Red)
+  println (traverse (x => if x > 0 then Some (x * 2) else None) xs)
+  println (any (== Red) [Blue], all (/= Red) [Blue], elem Green [Red])
+  println (map debug (Some 1.5), [Some 1, None] == [None])
+  println (max "a" "b" ++ min "c" "d", clamp 1 5 9, append [1] [2])
+
+main =
+  shared ()
+"""
+
+-- Each `D` type of the second probe is used, so its instances are in the build
+-- when a prelude body could name them.
+useOf : Int -> String
+useOf i =
+  "  println (A\{i} == B\{i}, A\{i} < B\{i}, debug [A\{i}], compare (Some A\{i}) None)\n"
 
 dataDecl : Int -> String
 dataDecl i = "data D\{i} = A\{i} | B\{i} deriving (Eq, Ord, Debug)\n"
@@ -57,7 +87,11 @@ p1Text : String
 p1Text = colorLine ++ mainText
 
 p2Text : String
-p2Text = colorLine ++ join "" (map dataDecl [1..=12]) ++ mainText
+p2Text =
+  colorLine
+    ++ join "" (map dataDecl [1..=12])
+    ++ mainText
+    ++ join "" (map useOf [1..=12])
 
 probeText : String -> String
 probeText "p1" = p1Text

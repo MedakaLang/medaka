@@ -1412,6 +1412,7 @@ passConfigFor ownPasses =
     noInline = [],
     interpreted = False,
     jitted = jittedOn,
+    closedRoots = None,
   }
 
 -- `MEDAKA_EMIT_AUDIT` (`1` on, `0` off; unset is on): whether the LLVM emitter

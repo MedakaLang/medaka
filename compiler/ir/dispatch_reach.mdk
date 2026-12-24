@@ -1,0 +1,132 @@
+import support.symbol_encoding.{encodePair}
+
+-- Callers supply strict value-initializer roots and build emission plans over
+-- the filtered program. Constructor facts remain intact for stable identities.
+
+import frontend.ast.{Route(..)}
+import ir.core_ir.{
+  CProgram(..),
+  CClause(..),
+  CExpr(..),
+  MethodEvidence(..),
+  CBind(..),
+  CImplEntry(..),
+  CImplBody(..),
+  entryKey,
+}
+import ir.core_walk.{foldExpr, clauseBody}
+import support.util.{filterList}
+import hash_map.{
+  HashMap, new, insertInPlace, has, getOr, getOrInsertWithInPlace
+}
+
+-- What a body can make a run use: a top-level binding or an instance.  Neither
+-- case is a failure, so `Result` would misname both.
+-- lint-disable-next-line rule-clone-type
+data Reached = Function String | Instance String
+
+-- [functions] and [instances] hold each one's bodies, [resolved] the binding a
+-- name of the Core reads, and the marks what is on the worklist or walked.
+data Reach = Reach {
+  functions : HashMap String (List CExpr),
+  instances : HashMap String (List CExpr),
+  resolved : HashMap String (Option String),
+  markedFunctions : HashMap String Unit,
+  markedInstances : HashMap String Unit,
+}
+
+-- A closed program (the VM's, or a whole native or Wasm module's) constructs
+-- every dictionary from an RKey in this artifact.
+-- Reaching an instance retains all its slots, including unused defaults, and
+-- their dependencies. Imported or host-created dictionaries are not supported.
+-- Only reached bodies are walked, each once.
+export
+reachProgram : List String -> CProgram -> CProgram
+reachProgram valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let reach = Reach {
+    functions = new (),
+    instances = new (),
+    resolved = new (),
+    markedFunctions = new (),
+    markedInstances = new (),
+  }
+  each
+    ((CBind name clauses _ _) =>
+      addBodies name (map clauseBody clauses) reach.functions)
+    groups
+  each
+    (entry => addBodies (entryKey entry) [entryBody entry] reach.instances)
+    impls
+  walkReached reach (fold (markFunction reach) [] valueRoots)
+  CProgram
+    (filterList ((CBind name _ _ _) => has name reach.markedFunctions) groups)
+    ctorArs
+    ctorTypes
+    (filterList (entry => has (entryKey entry) reach.markedInstances) impls)
+    mctx
+    facts
+
+addBodies : String -> List CExpr -> HashMap String (List CExpr) -> Unit
+addBodies key bodies table =
+  insertInPlace key (bodies ++ getOr [] key table) table
+
+entryBody : CImplEntry -> CExpr
+entryBody (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) = body
+entryBody (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) = body
+
+walkReached : Reach -> List Reached -> Unit
+walkReached _ [] = ()
+walkReached reach ((Function name) :: work) =
+  walkReached reach (markBodies reach work (getOr [] name reach.functions))
+walkReached reach ((Instance key) :: work) =
+  walkReached reach (markBodies reach work (getOr [] key reach.instances))
+
+markBodies : Reach -> List Reached -> List CExpr -> List Reached
+markBodies reach = fold (foldExpr (markRefs reach))
+
+markRefs : Reach -> List Reached -> CExpr -> List Reached
+markRefs reach work (CVar name _) = markFunction reach work name
+markRefs reach work (CDict name routes) =
+  fold (markRoute reach) (markFunction reach work name) routes
+markRefs reach work (CMethod _ evidence) =
+  fold
+    (markRoute reach)
+    work
+    (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
+markRefs _ work _ = work
+
+-- [work] with the binding [name] reads, when it is one not marked before.
+markFunction : Reach -> List Reached -> String -> List Reached
+markFunction reach work name =
+  match getOrInsertWithInPlace (bindingOf reach.functions) name reach.resolved
+    Some binding if not (has binding reach.markedFunctions) =>
+      insertInPlace binding () reach.markedFunctions
+      Function binding :: work
+    _ => work
+
+markRoute : Reach -> List Reached -> Route -> List Reached
+markRoute reach = go
+  where
+    go work (RKey key reqs supers) =
+      fold go (markInstance reach work key) (reqs ++ supers)
+    go work (RProj route _) = go work route
+    go work RNone = work
+    go work (RDict _) = work
+    go work (RDictFwd _) = work
+    go work (RScalar _) = work
+
+markInstance : Reach -> List Reached -> String -> List Reached
+markInstance reach work key
+  | has key reach.markedInstances = work
+  | otherwise =
+    insertInPlace key () reach.markedInstances
+    Instance key :: work
+
+-- The top-level binding a name in the Core reads: its own spelling, or its
+-- spelling as a `core` export.  A local's name reads none.
+bindingOf : HashMap String (List CExpr) -> String -> Option String
+bindingOf functions name
+  | has name functions = Some name
+  | otherwise =
+    let exported = encodePair "core" name
+    if has exported functions then Some exported else None

@@ -918,7 +918,7 @@ test "arch_boundaries: native extern adapters derive their C table" =
   closurePin "backend.bc_extern_table"
 
 test "arch_boundaries: dispatch reachability is shared by VM and Wasm" =
-  closurePin "backend.dispatch_reach"
+  closurePin "ir.dispatch_reach"
 
 test "arch_boundaries: the VM archive cache owns native VM compilation" =
   closurePin "driver.build_vm_runtime"

@@ -17,6 +17,7 @@ import types.symbol_origins.{
 
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders}
+import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
@@ -1148,7 +1149,9 @@ lowerProgramWithFactsConfigured config facts prog =
       pcWholeProgram = False,
       pcInterpreted = False,
       pcJitted = False,
+      pcClosedRoots = None,
       pcLinked = noLinkedRows,
+      pcEntries = [],
     }
     interpPasses
     (lowerProgramWith facts None [] noLinkedRows prog)
@@ -1180,7 +1183,9 @@ lowerTypedProgramConfigured config facts prog =
       pcWholeProgram = False,
       pcInterpreted = False,
       pcJitted = False,
+      pcClosedRoots = None,
       pcLinked = noLinkedRows,
+      pcEntries = [],
     }
     interpPasses
     (lowerProgramWith facts (Some dispositions) [] noLinkedRows prog)
@@ -1507,19 +1512,21 @@ lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassRun
 lowerProgramEmitPasses passes config linked facts pins prog =
   let sited = siteTrapCalls facts linked prog
+  let lowered = lowerProgramWith facts facts.pfDispositions pins linked sited
   runPasses
     config
-    (emitPassCtx config linked facts sited prog)
+    (emitPassCtx config linked facts sited prog lowered)
     passes
-    (lowerProgramWith facts facts.pfDispositions pins linked sited)
+    lowered
 
 emitPassCtx : PassConfig ->
   LinkedRows ->
   ProgramFacts ->
   List Decl ->
   List Decl ->
+  CProgram ->
   PassCtx
-emitPassCtx config linked facts sited prog = PassCtx {
+emitPassCtx config linked facts sited prog (CProgram _ _ _ entries _ _) = PassCtx {
   pcFacts = facts,
   pcDecls = prog,
   pcSited = sited,
@@ -1533,7 +1540,9 @@ emitPassCtx config linked facts sited prog = PassCtx {
   pcWholeProgram = config.wholeProgram,
   pcInterpreted = config.interpreted,
   pcJitted = config.jitted,
+  pcClosedRoots = config.closedRoots,
   pcLinked = linked,
+  pcEntries = entries,
 }
 
 -- The emitting lowering of one unit of a program emitted a unit at a time,
@@ -1550,15 +1559,10 @@ lowerUnit : LinkedRows ->
 lowerUnit linked config facts prog =
   let unitConfig = { config | wholeProgram = False }
   let sited = siteTrapCalls facts linked prog
-  let ctx = emitPassCtx unitConfig linked facts sited prog
+  let lowered = lowerProgramWith facts facts.pfDispositions [] linked sited
+  let ctx = emitPassCtx unitConfig linked facts sited prog lowered
   let (optimising, preparing) = passesUpTo "direct-sole-impl" emitPasses []
-  let optimised =
-    programOrPanic
-      (runPasses
-        unitConfig
-        ctx
-        optimising
-        (lowerProgramWith facts facts.pfDispositions [] linked sited))
+  let optimised = programOrPanic (runPasses unitConfig ctx optimising lowered)
   (programOrPanic (runPasses unitConfig ctx preparing optimised), optimised)
 
 -- [passes] split before the pass named [name].
@@ -1825,7 +1829,10 @@ data PassCtx = PassCtx {
   pcWholeProgram : Bool,
   pcInterpreted : Bool,
   pcJitted : Bool,
+  pcClosedRoots : Option (List String),
   pcLinked : LinkedRows,
+  -- the impl entries of the program as lowered, before any pass
+  pcEntries : List CImplEntry,
 }
 
 namedPass : String -> (PassCtx -> CProgram -> CProgram) -> CorePass PassCtx
@@ -1856,15 +1863,20 @@ emitPassesWith specialize =
   [
       -- the facts are the program's from here on, so its constructor plan
       -- goes in with them
-      namedPass "decl-facts" (c p =>
-        withConstructorPlan
-          (withDeclFacts
-            (emitDeclFacts
-              c.pcFacts
-              c.pcSited
-              (cprogramSymbolOrigins p)
-              c.pcLinked)
-            p)),
+      namedPass
+        "decl-facts"
+        (c p =>
+          withConstructorPlan
+            (withDeclFacts
+              (emitDeclFacts
+                c.pcFacts
+                c.pcSited
+                (cprogramSymbolOrigins p)
+                c.pcLinked)
+              p)),
+      -- after the declaration facts, which are the whole program's, and before
+      -- every pass that rewrites a body
+      namedPass "reach" (c p => closedReach c p),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
       namedPass
@@ -1931,7 +1943,7 @@ emitPassesWith specialize =
       namedPass "direct-sole-impl" (c p =>
         typedOnly
           c.pcLowering
-          (wholeProgramOnly c.pcWholeProgram directSoleImpl)
+          (wholeProgramOnly c.pcWholeProgram (directSoleImpl c.pcEntries))
           p),
       namedPass
         "lift-local-functions"
@@ -1947,6 +1959,13 @@ emitPassesWith specialize =
     ]
     ++ finishPasses
     ++ [namedPass "lower-externs" (c p => lowerExterns c.pcFacts c.pcDecls p)]
+
+-- Keep what a run of a closed program can use; a program with no closed roots is
+-- left whole.
+closedReach : PassCtx -> CProgram -> CProgram
+closedReach c p = match c.pcClosedRoots
+  Some roots => reachProgram roots p
+  None => p
 
 -- A pass whose result depends on the program being all of it.
 wholeProgramOnly : Bool -> (CProgram -> CProgram) -> CProgram -> CProgram
