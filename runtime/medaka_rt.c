@@ -4566,8 +4566,11 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * none of the profile's code, and a program that holds itself does not link
  * with a runtime object that has no mdk_program_confine. */
 #ifdef __APPLE__
-extern const char mdk_program_profile[] __attribute__((weak_import));
-extern void (*const mdk_program_confine_hook)(void) __attribute__((weak_import));
+/* Mach-O links no reference to a name that nothing defines.  There the
+ * runtime defines both weakly, as no profile, and a program's own definitions
+ * take their place. */
+__attribute__((weak)) const char mdk_program_profile[1] = "";
+__attribute__((weak)) void (*const mdk_program_confine_hook)(void) = 0;
 #else
 extern const char mdk_program_profile[] __attribute__((weak));
 extern void (*const mdk_program_confine_hook)(void) __attribute__((weak));
