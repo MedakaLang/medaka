@@ -1311,7 +1311,6 @@ strict priority.
 | OCaml oracle removed (2026-06-26) — prelude no longer typechecks under OCaml (`sequence` default body) | ✅ DONE | see top status entry |
 | Phase 149 (proposed) — record rest-capture + construction spread sugar | Compiler / language | this file → [Compiler / language](#compiler--language) |
 | D7 (latent, verified), foldMap RNone emit-site (latent, verified), helper dedup, deferred GC/TRMC seams | Self-host internals | this file → [Self-host … open items](#self-host-typecheck--dispatch--runtime--known-open-items) |
-| Leading-`|` `data` decls (native-only by design; now the sole ground truth since `lib/` removed) | Parser | this file → [Known parser gaps](#known-parser-gaps-compiler-parsermdk) |
 | `<>` Semigroup operator (not lexed); JSON pretty-printer + `ToJson`/`FromJson`; single-codepoint string indexing; effect-label refinement | Stdlib | [`STDLIB.md`](docs/stdlib/STDLIB.md) §"Remaining work" / §"Label refinement roadmap" |
 | Diagnostic-position follow-ups (parse-error column accuracy; pattern-position spans; guard-exhaustiveness + multi-module match warnings still `None`) | Tooling / diagnostics | this file → [Stage 4](#stage-4--full-tooling-port--native-medaka-retire-ocaml-decided-2026-06-10); [`archive/design/DIAGNOSTICS-SURFACING-PLAN.md`](archive/design/DIAGNOSTICS-SURFACING-PLAN.md) |
 | Auxiliary port: `coverage.ml` + `bench_runner.ml` (port last) | Tooling | this file → [Stage 4](#stage-4--full-tooling-port--native-medaka-retire-ocaml-decided-2026-06-10) |
@@ -1515,117 +1514,6 @@ Current native-backend state + residual gaps: `compiler/BOOTSTRAP.md`,
 [Stage 3](#stage-3--make-the-llvm-backend-canonical-retire-ocaml).
 
 ### Self-host (Stage 1 tail)
-
-#### Known parser gaps (compiler `parser.mdk`)
-
-Constructs the **language intends to parse but `compiler/frontend/parser.mdk` rejects** — check
-here before assuming `compiler/` can parse a construct (AGENTS.md points here).
-The differential `test/diff_compiler_parse*` / `diff_compiler_check*` gates only
-cover the corpus; these are known holes outside it.
-
-- **Leading-`|` `data` declarations.** Native parser accepts `data T =⏎ | A | B`;
-  the OCaml parser (now removed) rejected them. **Native-only — now the sole ground truth.** See
-  `LAYOUT-SEMANTICS.md` §9 (AUDIT P-DATAPIPE). Design note: own-line `in` (the `in`
-  keyword leading a less/equally-indented line after a `let`) is **rejected by both
-  parsers by design** — no `parse-error(t)` feedback loop; see `LAYOUT-SEMANTICS.md`
-  §9/§11 and `no-parser-layout-feedback` decision memory.
-
-- **Scientific-notation float literals (`1e12`, `1.5e-3`) rejected (lexer gap, native).**
-  The lexer's `scanNumber` (`compiler/frontend/lexer.mdk`) does not recognize an exponent
-  marker, so `1e12` lexes as `1` followed by the identifier `e12` ("Unbound variable: e12")
-  and `1.5e-3` becomes a type error. **Radix/separator literals already work** — hex/bin/oct
-  (`0x0D`/`0b1010`/`0o17`) and `_` digit separators (`1_000`) all parse and eval today; the
-  exponent form is the one remaining numeric-literal representation still missing. Cross-ref
-  the `float-literal-native-gaps` memory (gap B). Low priority (workaround: write the expanded
-  decimal, e.g. `1000000000000.0`); fix is contained to the lexer's number scanner +
-  parser/AST float construction. Verified open 2026-06-26.
-
-- **SQLite-dogfood findings (2026-06-23, minor — DEFERRED, workarounds exist; affect BOTH
-  compilers, so not compiler-only gaps).** Surfaced building the pure-Medaka SQLite reader;
-  also documented in `SQLITE-DESIGN.md`:
-  1. ✅ **`record` is a reserved keyword**, so a module file `record.mdk` couldn't be imported.
-     **FIXED (2026-06-24, `ff658b2`, native).** `parser.mdk`'s `importIdentFor` now accepts `TRecord`
-     (and the obviously-safe `TData`/`TType`) as module-path segments. `import record.*` resolves
-     (`test/native_fixtures/keyword_import_record/`); fixpoint C3a/C3b YES.
-  2. ~~**`/=` mis-lexes** as `/` then `=`, producing a *misleading, locationless* "Parse error".~~
-     ✅ **FIXED** (re-verified on `e34e2b46`, 2026-07-14). It now emits exactly the located hint this
-     item asked for: ``ne.mdk:1:25: unexpected `/=`. (Did you mean `!=`?)``
-  3. **Layout parse error**: a leading `let x = e` followed by a multi-line `if/then/else`
-     whose `else` branch has further `let`s. Workaround: inline the leading `let`. Worth a
-     focused layout repro.
-  4. ✅ **Multi-line `->` type signatures** — a type sig split across lines.
-     **FIXED (2026-06-24, `ff658b2`, native).** `parser.mdk`'s `tyArrowTail` is now layout-aware:
-     after `->` it consumes the trailing `TIndent`/`TNewline` (and unwinds the matching
-     `TNewline TDedent`), so `f : Int ->⏎  Int -> Int` parses (`test/native_fixtures/multiline_ty_arrow.mdk`);
-     fixpoint C3a/C3b YES. (A bare `skipNewlines` was insufficient — the indented continuation emits
-     `TIndent`, not `TNewline`.)
-  5. ✅ **Spurious non-exhaustive-match warning on a partial record pattern** (`RowType { width = w }`).
-     **FIXED (2026-06-24, `b0cfb71`, native).** `exhaust.mdk`'s `desugarPat` lowered a partial record
-     pattern `PRec name _ False` to a sentinel literal the Maranget matrix never recognized as a ctor;
-     now lowers to `PCon name [PWild for unmentioned fields]` (declared field order from the ctor's
-     field table), mirroring the logic in OCaml `lib/exhaust.ml` [now removed]. Soundness preserved (genuine non-exhaustive
-     matches still warn — negative fixture `test/native_fixtures/real_gap_still_warns.mdk`); fixpoint
-     C3a/C3b YES.
-  6. **In-module doctests + an UNANNOTATED cross-module function → `unbound constrained fn`.**
-     ⚠️ *Original description ("single-file-path parse error") is STALE — that parse error was fixed
-     in `e2846d0`; the multi-module doctest path now resolves sibling imports.* What remains
-     (reproduce-verified 2026-06-24, native): a doctest expression that calls a function **imported
-     from a sibling module** succeeds **iff that imported function has an explicit type signature**;
-     without one, `medaka test` fails with `unbound constrained fn: <name>`. **Repro:** sibling
-     `lib/user.mdk` exporting `myDouble x = x * 2` (no sig), doctested elsewhere → `unbound
-     constrained fn: myDouble`; add `myDouble : Int -> Int` → passes. **Workaround (low-friction,
-     already the project style):** give exported functions used in doctests an explicit signature.
-     **Root cause — NOT doctest-specific:** the cross-module **bare-name dict-arity collision** (see
-     the standing item in [Self-host typecheck / dispatch / runtime — known open items](#self-host-typecheck--dispatch--runtime--known-open-items)
-     below). The doctest path synthesizes `__dt_i__ = debug (expr)` bindings and runs them through the
-     *joint* multi-module typecheck + dict-pass; `collect_arities` keys arity by bare name (AGENTS.md
-     Phase 134 gotcha), so an unannotated cross-module fn gets spurious leading dict params forced on
-     and is treated as a constrained fn whose dict is never bound. A signature pins the arity and
-     sidesteps it. **DEFERRED by decision (2026-06-24):** the fix means touching dict-passing internals
-     during the soak (high-risk/low-reward, clean workaround exists); fix it via the *general* bare-name
-     re-key, not a doctest-path patch.
-     **UPDATE (2026-06-27):** the general fn-level re-key LANDED — `inferDictAtFound` now keys a
-     cross-module constrained callee's dict arity by import-source module (the `(definer,name)` qual
-     tables) instead of bare first-match. The same root also produced a sharper, separately-reproduced
-     symptom: a direct cross-module import of two same-named different-`=>`-arity constrained fns
-     **crashes `medaka run`** (`applied non-function`), not just the doctest `unbound constrained fn`.
-     Both are addressed for DIRECT/explicit imports; a doctest that imports the fn via wildcard
-     `import sibling.*` still falls back to bare (annotate, or use an explicit-name import). See the
-     standing item below + `archive/design/WS2-REKEY-DIAGNOSIS.md`.
-  7. **OCaml-oracle-only false-reject (resolved — oracle removed 2026-06-26):** `let w = rtWidth ra` inside a
-     `RowType a -> RowType b` body made the frozen OCaml oracle reject ("signature more general
-     than body"); native always accepted + ran correctly. Non-issue now that native is the sole compiler.
-  8. ✅ **Large integer literal (|n| ≥ 2^61) mis-tagged in `medaka build`.**
-     **FIXED (2026-06-24, `9a7ace0`, native, emitter — out of self-compile graph so no fixpoint/seed).**
-     `llvm_emit.mdk`'s `emitLit` computed the tagged immediate `n*2+1` in the emitter's own 63-bit
-     Medaka Int, which overflowed for |n| ≥ 2^61 (e.g. the IEEE-754 bits for `1.0`,
-     `4607182418800017408`, built to `-inf`). Now, for |n| ≥ 2^61 it emits a full-width LLVM
-     `shl i64 n, 1` + `or i64 …, 1` (via the existing `tagInt` helper); small literals keep the direct
-     immediate path unchanged. Fixture `test/llvm_fixtures/lit_int_large_tag.mdk`; `diff_compiler_llvm`
-     182→183, build 35/35.
-  9. ✅ **`else let x = e` + indented body — BY-DESIGN, not a bug (2026-06-24, SQLite Phase-2 dogfood).**
-     `… else let x = e` with the body on the NEXT line parse-errors **in both compilers** — they
-     correctly implement `LAYOUT-SEMANTICS.md` (§11 + §7.1/§7.2). With `else let x = 1` on one line,
-     `1` is the last token (`canEndExpr`), so the next line `x + 1` (`canStartAtom`) is absorbed as a
-     continuation, not a new block; and the inline `let` form requires `in`. The spec gives the
-     analogous failing example (`x = id⏎ let …`). **Valid forms:** `else let x = e in body` (one-liner)
-     or `else` on its own line + an indented `let … ⏎ body` block. Documented in SYNTAX.md +
-     LAYOUT-SEMANTICS.md §9. (The native parse error was *mislocated* (`2:0`) — IMPROVED `8686e26`: a
-     token pre-scan now emits a located, hinted error at the `let` (`inline 'let' requires 'in' …; or
-     put 'else' on its own line and indent the block`).)
-
-- ✅ **`let … in` as an indented clause body. CLOSED (both compilers, 2026-06-21).**
-  Previously compiler-only; now both accept e.g. `f x =⏎  let go n = … in go x`.
-
-- ✅ **Lexical-addressing perf hook — eval-consumption half. CLOSED (non-win on
-  the tree-walker; 2026-06-05).** Wired `annotateProgram` into the single-file eval
-  path and measured: correct (18/18 EVAL goldens byte-identical with `EVarAt`
-  consume active; the slot/name assert never fires) but **~2.5% slower** than the
-  by-name baseline (`fib 25`), independently re-confirming the earlier finding
-  (list-indexed neutral, array frames −14%). Reverted the wiring; the `EVarAt` arm
-  stays dormant. The lever's payoff is captured by the native LLVM backend; the
-  bytecode VM (§2.2) that previously held this note was removed 2026-06-10. Do not
-  re-attempt on the tree-walker. See `archive/design/PERF-NOTES.md`.
 
 #### Self-host typecheck / dispatch / runtime — known open items
 
