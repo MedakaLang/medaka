@@ -475,29 +475,38 @@ storeModule use =
   "export effect Store Prefix\nexport\n\{use} : (s : String) -> <Store s> Unit\n\{use} _ = ()\n"
 
 -- [check] on the path of [entry], [files] written beside it, and on `run --policy`
--- of it under some grants.
+-- of it under some grants (`runUnder`).
 withEntry : List (String, String) ->
   String ->
-  (String -> (String -> <Exec, IO> Result String (Int, String, String)) -> <Exec, IO> Expectation) ->
+  (String -> (String -> List String -> <Exec, IO> Expectation) -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
 withEntry files entry check = withScratchDir (dir => match writeTree dir files
   Err e => fail e
   Ok () =>
-    let policy = "\{dir}/policy.toml"
-    let path = "\{dir}/\{entry}"
-    check
-      path
-      (grants => match writeFile policy "[agent.capabilities]\n\{grants}"
-        Err e => Err e
-        Ok () =>
-          boundedInTree 90 (medakaBin ()) ["run", "--policy", policy, path]))
+    check "\{dir}/\{entry}" (runUnder "\{dir}/policy.toml" "\{dir}/\{entry}"))
 
-refusal : List String -> Result String (Int, String, String) -> Expectation
-refusal needles (Ok (code, out, err)) = expectAll [
-  expectEqual (1, "") (code, out),
-  expectTextContainsAll needles err,
-]
-refusal _ (Err e) = fail e
+-- `run --policy` of [path] under [grants], written to [policy]: a clean run when
+-- [needles] is empty, else a refusal that prints each of them.
+runUnder : String -> String -> String -> List String -> <Exec, IO> Expectation
+runUnder policy path grants needles =
+  match writeFile policy "[agent.capabilities]\n\{grants}"
+    Err e => fail e
+    Ok () => match boundedInTree 90 (medakaBin ()) [
+      "run",
+      "--policy",
+      policy,
+      path,
+    ]
+      Err e => fail e
+      Ok (code, out, err) if needles == [] => expectAll [
+        expectEqual 0 code,
+        expectEqual ("", "") (out, err),
+      ]
+      Ok (code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectEqual "" out,
+        expectTextContainsAll needles err,
+      ]
 
 -- `fs` is also a module of the stdlib.
 fsProgram : List (String, String)
@@ -519,13 +528,11 @@ test "manifest_emit: a module named like the stdlib's is keyed by its name" = wi
       expectEqual
         (Ok (0, "[package.capabilities]\n\{grants}"))
         (spawnBoth ["manifest", entry]),
-      expectEqual (Ok (0, "", "")) (run grants),
-      refusal
-        [
-          "performs <Store \"r\"> via `main → others`",
-          "`\"other.Store\" = \"r\"`"
-        ]
-        (run "\"fs.Store\" = true\n"),
+      run grants [],
+      run "\"fs.Store\" = true\n" [
+        "performs <Store \"r\"> via `main → others`",
+        "`\"other.Store\" = \"r\"`"
+      ],
     ])
 
 -- No import spells a file whose name holds a dot, so its spelling stays the one of
@@ -547,10 +554,10 @@ test "manifest_emit: a file no import can name is keyed by its path in the proje
         expectEqual
           (Ok (0, "[package.capabilities]\n\{grants}"))
           (spawnBoth ["manifest", entry]),
-        expectEqual (Ok (0, "", "")) (run grants),
-        refusal
-          ["performs <Store \"out\">", "`\"./prog.x.mdk.Store\" = \"out\"`"]
-          (run "\"prog.x.Store\" = [\"in\", \"out\"]\n"),
+        run grants [],
+        run "\"prog.x.Store\" = [\"in\", \"out\"]\n" [
+          "performs <Store \"out\">", "`\"./prog.x.mdk.Store\" = \"out\"`"
+        ],
       ])
 
 -- The project's `x` and the dependency's `x` declare one label each.
@@ -571,25 +578,19 @@ test "manifest_emit: a dependency's label is keyed by the dependency's name" =
     ]
     "app/main.mdk"
     (_ run => expectAll [
-      expectEqual
-        (Ok (0, "", ""))
-        (run "\"dep.x.Store\" = \"t\"\n\"x.Store\" = \"o\"\n"),
-      refusal
-        ["performs <Store \"t\"> via `main → theirs`"]
-        (run "\"x.Store\" = true\n"),
+      run "\"dep.x.Store\" = \"t\"\n\"x.Store\" = \"o\"\n" [],
+      run "\"x.Store\" = true\n" ["performs <Store \"t\"> via `main → theirs`"],
     ])
 
 test "manifest_emit: a module's key for a built-in label is refused, not ignored" =
   withEntry
     [("main.mdk", "main = println (fileExists \"no-such-file\")\n")]
     "main.mdk"
-    (_ run =>
-      refusal
-        [
-          "has the key `\"nomod.FileRead\"`, and no module of this program declares that label; `FileRead` is the language's own",
-        ]
-        (run
-          "\"nomod.FileRead\" = \"in/*\"\nFileRead = \"no-such-file\"\nStdout = true\n"))
+    (_ run => run
+      "\"nomod.FileRead\" = \"in/*\"\nFileRead = \"no-such-file\"\nStdout = true\n"
+      [
+        "has the key `\"nomod.FileRead\"`, and no module of this program declares that label; `FileRead` is the language's own",
+      ])
 
 -- A project's module may take a stdlib module's name in front of a label
 -- (`driver.loader.projectName`), so no stdlib module may declare one.

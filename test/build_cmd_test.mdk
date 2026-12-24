@@ -1358,7 +1358,8 @@ emitOver : String ->
 emitOver work store tag sets =
   emitUnder (underRoot "stdlib/runtime.mdk") work store tag sets
 
--- `emitOver` with the extern catalog at [runtime].
+-- `emitOver` with the extern catalog at [runtime].  An emitter that fails prints
+-- no IR.
 emitUnder : String ->
   String ->
   String ->
@@ -1392,7 +1393,10 @@ emitUnder runtime work store tag sets = do
   let listed = match readFile "\{dir}/manifest"
     Ok text => map baseOf (filter (/= "") (split "\n" text))
     Err _ => []
-  Ok (Emitted code out err listed)
+  if code /= 0 && out /= "" then
+    Err "the emitter exited \{intToString code} after printing IR: \{err}"
+  else
+    Ok (Emitted code out err listed)
 
 baseOf : String -> String
 baseOf path = match reverse (split "/" path)

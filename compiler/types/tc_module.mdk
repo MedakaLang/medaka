@@ -96,9 +96,7 @@ import support.util.{
   allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
   listLen, orElseOpt, reverseL, zipL
 }
-import types.tc_occurrence.{
-  argDispatchIndicesById, binopDispatchMethod, unopMethod
-}
+import types.tc_occurrence.{argDispatchIndicesById}
 import types.tc_init.{
   InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
   initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
