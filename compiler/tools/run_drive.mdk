@@ -119,7 +119,9 @@ elaborateRun stop drive seeded d executionDriver =
       (valueMainCandidate (resolvedCore resolved) modsD)
       (Some executionDriver.binding)
       resolved
+  -- A program with errors is refused with its diagnostics, the shape of an
+  -- `Async` main among them.
   let _ = match asyncMainShapeError outputs.doEntryOutcome modsD
-    Some msg => stop msg
-    None => ()
+    Some msg if isSome report.trChecked => stop msg
+    _ => ()
   (analysis, report, outputs)

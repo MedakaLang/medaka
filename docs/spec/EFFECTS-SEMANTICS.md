@@ -378,6 +378,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
   outside it is refused.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again.
+- A program written with a trailing `/` is judged as the path it is and then
+  starts nothing, as it starts nothing under no bound: the system takes such
+  a name for a directory, and the canonical form, which has lost the `/`,
+  would name a program.
 - A name that `PATH` gives no program for has no file to judge. It is judged by
   its text: an exact name admits itself, a name pattern the names it begins, and
   `*` every name. When every authority admits it the call has the result it has

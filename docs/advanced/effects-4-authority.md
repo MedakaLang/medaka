@@ -94,11 +94,15 @@ accepted. countNotes requires only <FileRead "notes.txt">
    no sample run: 'countNotes' is not a String -> String entry
 ```
 
-`--allow` reads a comma between entries and one element in each, so an element
-that holds a comma goes in quotes (`--allow 'FileRead="a,b"'`), and a list of
-the manifest is an entry for each element (`FileRead=a,FileRead=b`). It does
-not read the manifest's list brackets or its escapes; a policy file for
-`medaka run --policy` takes a manifest's text as it is.
+`--allow` reads a comma between entries. A value in quotes or in brackets is
+read as the manifest writes it, a string with its escapes, a list of them or
+a Product label's table of axes, so a line of a manifest is a legal entry
+(`--allow 'Stdout,FileRead = ["a", "b"]'`), and an element that holds a comma
+goes in quotes (`--allow 'FileRead="a,b"'`). A value with neither is the
+element as typed. A label granted whole is its bare name: the manifest's
+`Exec = true` is `--allow Exec`, and `--allow Exec=true` grants the program
+named `true`. A policy file for `medaka run --policy` takes a manifest's text
+as it is.
 
 ## Named arguments
 
