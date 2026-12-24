@@ -168,6 +168,19 @@ f x = used x
     [["base"], ["other"], ["used"]]
     (filter (r => not (isEmpty r)) (map declRefNames decls))
 
+test "references are listed in source order through every nested form" =
+  expectEqual
+    ["a", "b", "c", "d", "e", "g", "h", "i", "k", "l"]
+    (refsOf
+      """
+f x =
+  let y = a x
+  let z = if b then c else d y
+  match e
+    Some w if g w => h [i, w]
+    _ => k { l | fld = z }
+""")
+
 test "a clause, impl method, interface default or prop parameter is no reference" = expectAll
   [
     expectEqual [] (refsOf "f g = g + 1"),

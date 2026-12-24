@@ -2,6 +2,7 @@
 -- stamped tree is broken by a hand-built tree and held by its matching right
 -- tree.
 
+import list.{reverse}
 import test.{expectEach, expectEqual}
 import frontend.ast.{
   ImplSource(..),
@@ -479,3 +480,59 @@ test "a module resolve rejected reports no head left with no origin" =
         "Main"
         False
         (clauseRefFaults [PCon "C" OriginUnresolved []] zero)))
+
+-- `x0` to `x<n-1>` bound by nested lambdas under a parameter `x`, around [body].
+underMany : Int -> Expr -> Decl
+underMany n body =
+  fn
+    [px b1]
+    (fold
+      (inner k =>
+        ELam
+          [PVar "x\{intToString k}" noDeclLoc (BinderId "m" (100 + k))]
+          inner)
+      body
+      (reverse [0..n]))
+
+-- [body] under forty more binders, none of them `x`.
+underY : Expr -> Expr
+underY body =
+  fold
+    (inner k =>
+      ELam [PVar "y\{intToString k}" noDeclLoc (BinderId "m" (200 + k))] inner)
+    body
+    [0..40]
+
+test "a reference is judged alike under few binders and under many" =
+  let shadowed = body => underMany 40 (ELam [px b2] (underY body))
+  expectEach
+    (flatMap
+        (n => [
+          (
+            "the outermost of \{debug n}",
+            expectEqual [] (messages (underMany n (local "x" b1))),
+          ),
+          (
+            "another id under \{debug n}",
+            expectEqual 1 (length (messages (underMany n (local "x" b2)))),
+          ),
+          (
+            "unstamped under \{debug n}",
+            expectEqual [unstampedText] (messages (underMany n (EVar "x"))),
+          ),
+          (
+            "unbound under \{debug n}",
+            expectEqual [unresolvedText] (messages (underMany n (EVar "g"))),
+          ),
+        ])
+        [0, 30, 31, 32, 33, 100]
+      ++ [
+        (
+          "the inner of two far apart",
+          expectEqual [] (messages (shadowed (local "x" b2))),
+        ),
+        (
+          "the outer of two far apart",
+          expectEqual [danglingText] (messages (shadowed (local "x" b1))),
+        ),
+      ])
