@@ -282,7 +282,9 @@ refuses a path unless some granted element admits the path's canonical form:
   reaches none; a link a program makes with text of that shape is an ordinary one.
   A file whose name was removed while one of the process's own descriptors
   holds it is named the same way: its link's text is the path it had and
-  ` (deleted)`, which leads nowhere or to a file made there since. A path that
+  ` (deleted)`, which leads nowhere or to a file made there since. Under the
+  kernel's hold only an exact element that names the descriptor admits it: a
+  pattern over the descriptor directory is given no rule. A path that
   ends at such a descriptor (`/dev/stdin` with a shell's here-document on it)
   has the canonical form of the descriptor's link, so the grant that admits
   the file is one that names the descriptor. No other link of `/proc` has this
