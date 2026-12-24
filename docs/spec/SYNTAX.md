@@ -1560,7 +1560,7 @@ JavaScript function for a JavaScript host. With no clause at all the declaration
 is bound to `c` under its own name; a `js` binding is never implied, and a
 declaration with only a `js` clause has no C binding, so the native target emits
 no `declare` or call for it. Two Medaka names may bind one C symbol when their
-signatures agree; when they disagree, the build is refused naming the symbol and
+signatures agree; when they disagree, the program is refused naming the symbol and
 both Medaka names.
 
 Each `FFI` atom in the extern's own row must have a binding for its host
@@ -1583,13 +1583,15 @@ Rules, each a located error when broken:
 - A **nullary** `extern k : Int` is refused (`T-FFI-NULLARY`) — an effect row lives
   on an arrow's result, so a signature with no arrow has nowhere to write `FFI`.
   Write `extern k : Unit -> <FFI "c"> Int` and call it as `k ()`.
-- C symbols beginning `mdk_` are reserved for the runtime's own symbols
+- C symbols beginning `mdk_` or `__mdk_`, and `main`, are the runtime's own
   (`T-FFI-RESERVED-NAME`); the rule judges the bound symbol, so an extern named
   `mdk_shim` may bind `shim_word`, and one named `nilWord` may not bind `mdk_nil`.
 - `__setRef__` and `__fallthrough__` are the runtime's own names, and no program
   may declare them (`T-FFI-RESERVED-NAME`).
 - One C symbol has one signature program-wide; two declarations binding the same
-  symbol (by name or by a `bind c` clause) with different shapes is refused.
+  symbol (by name or by a `bind c` clause) with different shapes is refused
+  (`T-FFI-SYMBOL-SIGNATURE`).
+- A module declares an extern name once (`R-DUPLICATE-DEF`).
 
 `<FFI "c*">` is **not** an `<IO>` alias member, deliberately: an `<IO>` bound does not
 admit `<FFI "c*">`, so a boundary has to say `FFI` literally to let a foreign call

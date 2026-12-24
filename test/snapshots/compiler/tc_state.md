@@ -1,5 +1,5 @@
 # META
-source_lines=1132
+source_lines=1131
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -42,7 +42,7 @@ import types.scopes.{
 }
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
-import support.ordmap.{omEmpty, omInsert, omKeys, OrdMap}
+import support.ordmap.{omEmpty, omInsert, omKeys}
 import support.util.{joinWith}
 import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
@@ -235,6 +235,7 @@ plainModuleSeed schemes = ModuleSeed {
   msImportedNames = omEmpty,
   msImportedExterns = omEmpty,
   msImportedDictNames = [],
+  msSuppliers = None,
 }
 
 -- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
@@ -354,7 +355,6 @@ initialGraphCtx ctors run = GraphCtx {
   config = Ref emptyTcConfig,
   trace = None,
   graphRejected = [],
-  graphAdmittedMethodsRef = Ref omEmpty,
   declEnvsRef = Ref emptyDeclEnvs,
   abstractRecordTypesRef = Ref omEmpty,
   argDispatchIdxByIdRef = Ref [],
@@ -663,6 +663,7 @@ freshCrossRun ctors = CrossRun {
   coreSchemeObligationsRef = Ref omEmpty,
   crossModuleSchemeOblsQualRef = Ref [],
   initOrdersRef = Ref [],
+  foreignSymbolsRef = Ref omEmpty,
 }
 
 -- Source-location attribution: the span of the innermost construct around a check
@@ -1112,24 +1113,22 @@ builtinCtors =
     ["True", "False"]
 
 -- Mint the drive's graph record, once, at the head of `graphPreamble`, from the
--- drive's [inputs], the [admitted] map its driver computed (`renameAliasedMethods`;
--- empty on the projections) and the interners, and nothing else of an earlier
+-- drive's [inputs] and the interners, and nothing else of an earlier
 -- drive: a long-lived process (LSP, playground, snapshot runner, `medaka test`)
 -- drives repeatedly, and drive K+1 must not start from drive K's residue.  Every
--- field is fresh (`initialGraphCtx`) except the trace sink and the admitted map,
--- which are this drive's, the extern catalog, which is the interners' (a union over
+-- field is fresh (`initialGraphCtx`) except the trace sink,
+-- which is this drive's, the extern catalog, which is the interners' (a union over
 -- the process; see `noteBuiltinExternNames`), and `graphRun`, a new lineage from
 -- the interners' (`graphLineageRun`).  The record is returned, and the
 -- drive continues from it; the interners take its lineage and catalog.
 export
-mintGraphCtx : DriveInputs -> OrdMap (List (String, String)) -> GraphCtx
-mintGraphCtx inputs admitted =
+mintGraphCtx : DriveInputs -> GraphCtx
+mintGraphCtx inputs =
   let carried = interners.value
   let base = initialGraphCtx builtinCtors (graphLineageRun carried.lineage)
   let gctx = GraphCtx { base |
     trace = inputs.diTrace,
     graphRejected = inputs.diRejected,
-    graphAdmittedMethodsRef = Ref admitted,
     builtinExternNamesRef = carried.externCatalog,
   }
   noteInterners gctx
@@ -1148,7 +1147,7 @@ mintGraphCtx inputs admitted =
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "SpellingPop" false) (mem "spInsert" false))))
@@ -1170,7 +1169,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
 (DFunDef false "emptyDeclEnvSeedAcc" () (ERecordCreate "DeclEnvSeedAcc" ((fa "dsKAcc" (EListLit)) (fa "dsOAcc" (EVar "omEmpty")) (fa "dsNAcc" (EVar "omEmpty")) (fa "dsKinds" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EListLit)) (EVar "omEmpty"))) (fa "dsOwners" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))) (fa "dsNames" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))))))
 (DTypeSig true "plainModuleSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleSeed")))
-(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")) (fa "msImportedDictNames" (EListLit)))))
+(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")) (fa "msImportedDictNames" (EListLit)) (fa "msSuppliers" (EVar "None")))))
 (DTypeSig true "emptyDataEnv" (TyCon "DataEnv"))
 (DFunDef false "emptyDataEnv" () (ERecordCreate "DataEnv" ((fa "deTypes" (EListLit)) (fa "deCtorIdents" (EVar "omEmpty")) (fa "deRecordIdents" (EVar "omEmpty")) (fa "deFieldOwnerIdents" (EVar "omEmpty")) (fa "deAliases" (EListLit)))))
 (DTypeSig true "emptyImplEnv" (TyCon "ImplEnv"))
@@ -1184,7 +1183,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "tcConfigOf" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "DriveInputs") (TyCon "TcConfig"))))
 (DFunDef false "tcConfigOf" ((PVar "ioJoin") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EVar "ioJoin")) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcIncrements" (EFieldAccess (EVar "inputs") "diIncrements")) (fa "tcCompiled" (EFieldAccess (EVar "inputs") "diCompiled")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
-(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "interners" (TyApp (TyCon "Ref") (TyCon "Interners")))
 (DFunDef false "interners" () (EApp (EVar "Ref") (EApp (EVar "internersOf") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig true "internersOf" (TyFun (TyCon "GraphCtx") (TyCon "Interners")))
@@ -1225,7 +1224,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -1288,8 +1287,8 @@ mintGraphCtx inputs admitted =
 (DFunDef false "emptyImplUniverse" () (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EVar "mregEmpty")) (EVar "mregEmpty")))
 (DTypeSig true "builtinCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))
 (DFunDef false "builtinCtors" () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "pop") (PVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "OriginBuiltin")) (EVar "n"))) (EVar "n")) (ELit (LString "Bool"))) (EApp (EVar "monoScheme") (EApp (EVar "tconBuiltin") (ELit (LString "Bool"))))) (EVar "pop")))) (EVar "spEmpty")) (EListLit (ELit (LString "True")) (ELit (LString "False")))))
-(DTypeSig true "mintGraphCtx" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "GraphCtx"))))
-(DFunDef false "mintGraphCtx" ((PVar "inputs") (PVar "admitted")) (EBlock (DoLet false false (PVar "carried") (EFieldAccess (EVar "interners") "value")) (DoLet false false (PVar "base") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "graphLineageRun") (EFieldAccess (EVar "carried") "lineage")))) (DoLet false false (PVar "gctx") (EVariantUpdate "GraphCtx" (EVar "base") ((fa "trace" (EFieldAccess (EVar "inputs") "diTrace")) (fa "graphRejected" (EFieldAccess (EVar "inputs") "diRejected")) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "admitted"))) (fa "builtinExternNamesRef" (EFieldAccess (EVar "carried") "externCatalog"))))) (DoExpr (EApp (EVar "noteInterners") (EVar "gctx"))) (DoExpr (EVar "gctx"))))
+(DTypeSig true "mintGraphCtx" (TyFun (TyCon "DriveInputs") (TyCon "GraphCtx")))
+(DFunDef false "mintGraphCtx" ((PVar "inputs")) (EBlock (DoLet false false (PVar "carried") (EFieldAccess (EVar "interners") "value")) (DoLet false false (PVar "base") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "graphLineageRun") (EFieldAccess (EVar "carried") "lineage")))) (DoLet false false (PVar "gctx") (EVariantUpdate "GraphCtx" (EVar "base") ((fa "trace" (EFieldAccess (EVar "inputs") "diTrace")) (fa "graphRejected" (EFieldAccess (EVar "inputs") "diRejected")) (fa "builtinExternNamesRef" (EFieldAccess (EVar "carried") "externCatalog"))))) (DoExpr (EApp (EVar "noteInterners") (EVar "gctx"))) (DoExpr (EVar "gctx"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locEq" false) (mem "monoScheme" false) (mem "tconBuiltin" false))))
@@ -1304,7 +1303,7 @@ mintGraphCtx inputs admitted =
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omInsert" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "mregEmpty" false) (mem "regEmpty" false) (mem "spEmpty" false) (mem "SpellingPop" false) (mem "spInsert" false))))
@@ -1326,7 +1325,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
 (DFunDef false "emptyDeclEnvSeedAcc" () (ERecordCreate "DeclEnvSeedAcc" ((fa "dsKAcc" (EListLit)) (fa "dsOAcc" (EVar "omEmpty")) (fa "dsNAcc" (EVar "omEmpty")) (fa "dsKinds" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EListLit)) (EVar "omEmpty"))) (fa "dsOwners" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))) (fa "dsNames" (EApp (EApp (EApp (EVar "omInsert") (ELit (LString ""))) (EVar "omEmpty")) (EVar "omEmpty"))))))
 (DTypeSig true "plainModuleSeed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "ModuleSeed")))
-(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")) (fa "msImportedDictNames" (EListLit)))))
+(DFunDef false "plainModuleSeed" ((PVar "schemes")) (ERecordCreate "ModuleSeed" ((fa "msSchemes" (EVar "schemes")) (fa "msImportedValues" (EVar "omEmpty")) (fa "msImportedNames" (EVar "omEmpty")) (fa "msImportedExterns" (EVar "omEmpty")) (fa "msImportedDictNames" (EListLit)) (fa "msSuppliers" (EVar "None")))))
 (DTypeSig true "emptyDataEnv" (TyCon "DataEnv"))
 (DFunDef false "emptyDataEnv" () (ERecordCreate "DataEnv" ((fa "deTypes" (EListLit)) (fa "deCtorIdents" (EVar "omEmpty")) (fa "deRecordIdents" (EVar "omEmpty")) (fa "deFieldOwnerIdents" (EVar "omEmpty")) (fa "deAliases" (EListLit)))))
 (DTypeSig true "emptyImplEnv" (TyCon "ImplEnv"))
@@ -1340,7 +1339,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "tcConfigOf" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "DriveInputs") (TyCon "TcConfig"))))
 (DFunDef false "tcConfigOf" ((PVar "ioJoin") (PVar "inputs")) (ERecordCreate "TcConfig" ((fa "tcIoJoin" (EVar "ioJoin")) (fa "tcIoJoinProfile" (EFieldAccess (EVar "inputs") "diProfileName")) (fa "tcStdlibOwned" (EFieldAccess (EVar "inputs") "diStdlibOwned")) (fa "tcIncrements" (EFieldAccess (EVar "inputs") "diIncrements")) (fa "tcCompiled" (EFieldAccess (EVar "inputs") "diCompiled")) (fa "tcFlatEntryIsStdlib" (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib")) (fa "tcKey" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diProfileName"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "inputs") "diFlatEntryIsStdlib"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "omKeys") (EFieldAccess (EVar "inputs") "diStdlibOwned"))))) (ELit (LString "")))) (fa "tcSibling" (EFieldAccess (EVar "inputs") "diSibling")))))
 (DTypeSig true "initialGraphCtx" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyFun (TyCon "GraphRun") (TyCon "GraphCtx"))))
-(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "initialGraphCtx" ((PVar "ctors") (PVar "run")) (ERecordCreate "GraphCtx" ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "ctors"))) (fa "graphRun" (EVar "run")) (fa "effectDomains" (EApp (EVar "Ref") (EListLit))) (fa "config" (EApp (EVar "Ref") (EVar "emptyTcConfig"))) (fa "trace" (EVar "None")) (fa "graphRejected" (EListLit)) (fa "declEnvsRef" (EApp (EVar "Ref") (EVar "emptyDeclEnvs"))) (fa "abstractRecordTypesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "argDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleRef" (EApp (EVar "Ref") (EListLit))) (fa "dictEligibleSetRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "promotionHarvestRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "mainSchemeRef" (EApp (EVar "Ref") (EVar "None"))) (fa "markSetsRef" (EApp (EVar "Ref") (EVar "None"))) (fa "typeErrorsSticky" (EApp (EVar "Ref") (EVar "False"))) (fa "typeErrorsStickyDiags" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "interners" (TyApp (TyCon "Ref") (TyCon "Interners")))
 (DFunDef false "interners" () (EApp (EVar "Ref") (EApp (EVar "internersOf") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig true "internersOf" (TyFun (TyCon "GraphCtx") (TyCon "Interners")))
@@ -1381,7 +1380,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
 (DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
-(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))))))
+(DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EListLit))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAt" ((PVar "loc") (PVar "mctx")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "mctx") (ERecordUpdate (EVar "mctx") ((fa "mcLoc" (EVar "loc"))))))
 (DTypeSig false "sameSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -1444,5 +1443,5 @@ mintGraphCtx inputs admitted =
 (DFunDef false "emptyImplUniverse" () (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EVar "mregEmpty")) (EVar "mregEmpty")))
 (DTypeSig true "builtinCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))
 (DFunDef false "builtinCtors" () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "pop") (PVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "OriginBuiltin")) (EVar "n"))) (EVar "n")) (ELit (LString "Bool"))) (EApp (EVar "monoScheme") (EApp (EVar "tconBuiltin") (ELit (LString "Bool"))))) (EVar "pop")))) (EVar "spEmpty")) (EListLit (ELit (LString "True")) (ELit (LString "False")))))
-(DTypeSig true "mintGraphCtx" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "GraphCtx"))))
-(DFunDef false "mintGraphCtx" ((PVar "inputs") (PVar "admitted")) (EBlock (DoLet false false (PVar "carried") (EFieldAccess (EVar "interners") "value")) (DoLet false false (PVar "base") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "graphLineageRun") (EFieldAccess (EVar "carried") "lineage")))) (DoLet false false (PVar "gctx") (EVariantUpdate "GraphCtx" (EVar "base") ((fa "trace" (EFieldAccess (EVar "inputs") "diTrace")) (fa "graphRejected" (EFieldAccess (EVar "inputs") "diRejected")) (fa "graphAdmittedMethodsRef" (EApp (EVar "Ref") (EVar "admitted"))) (fa "builtinExternNamesRef" (EFieldAccess (EVar "carried") "externCatalog"))))) (DoExpr (EApp (EVar "noteInterners") (EVar "gctx"))) (DoExpr (EVar "gctx"))))
+(DTypeSig true "mintGraphCtx" (TyFun (TyCon "DriveInputs") (TyCon "GraphCtx")))
+(DFunDef false "mintGraphCtx" ((PVar "inputs")) (EBlock (DoLet false false (PVar "carried") (EFieldAccess (EVar "interners") "value")) (DoLet false false (PVar "base") (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "graphLineageRun") (EFieldAccess (EVar "carried") "lineage")))) (DoLet false false (PVar "gctx") (EVariantUpdate "GraphCtx" (EVar "base") ((fa "trace" (EFieldAccess (EVar "inputs") "diTrace")) (fa "graphRejected" (EFieldAccess (EVar "inputs") "diRejected")) (fa "builtinExternNamesRef" (EFieldAccess (EVar "carried") "externCatalog"))))) (DoExpr (EApp (EVar "noteInterners") (EVar "gctx"))) (DoExpr (EVar "gctx"))))

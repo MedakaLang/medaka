@@ -14,7 +14,7 @@ import frontend.ast.{
   noDeclLoc,
 }
 import types.ffi_bindings.{
-  FfiDiag(..), ffiDeclarationDiags, ffiGeneratedNameMsg
+  FfiDiag(..), ffiDeclarationDiags, ffiGeneratedNameMsg, ffiSymbolSignatureMsg
 }
 
 ffiAtom : TyConOrigin -> EffParamTy -> EffAtomTy
@@ -81,6 +81,32 @@ test "the C symbol, not the Medaka name, meets the C rules" = expectAll [
   expectEqual
     ["T-FFI-RESERVED-NAME"]
     (codes (decl "f" [("c", "mdk_f")]) (Some [hostAtom "c"])),
+  expectEqual
+    ["T-FFI-RESERVED-NAME"]
+    (codes (decl "f" [("c", "__mdk_apply")]) (Some [hostAtom "c"])),
+  expectEqual
+    ["T-FFI-RESERVED-NAME"]
+    (codes (decl "f" [("c", "main")]) (Some [hostAtom "c"])),
+  expectEqual [] (codes (decl "f" [("c", "_mdk_f")]) (Some [hostAtom "c"])),
+  expectEqual [] (codes (decl "f" [("c", "main_loop")]) (Some [hostAtom "c"])),
+  expectEqual [] (codes (decl "f" [("js", "main")]) (Some [hostAtom "js"])),
+]
+
+test "two signatures of one C symbol are both quoted" = expectAll [
+  expectEqual
+    "foreign declaration `b` binds the C symbol `labs` as `Float -> Int`, but `a` binds it as `Int -> Int`; one C symbol is one C function, so give both declarations the same signature, or bind one of them to another symbol"
+    (ffiSymbolSignatureMsg
+      ("b", (["Float"], "Int"))
+      "labs"
+      ("a", (["Int"], "Int"))
+      None),
+  expectEqual
+    "foreign declaration `b` binds the C symbol `labs` as `Int -> Int -> Int`, but `a` in module `m` binds it as `Int -> Int`; one C symbol is one C function, so give both declarations the same signature, or bind one of them to another symbol"
+    (ffiSymbolSignatureMsg
+      ("b", (["Int", "Int"], "Int"))
+      "labs"
+      ("a", (["Int"], "Int"))
+      (Some "m")),
 ]
 
 test "a js-only declaration binds no C symbol" =

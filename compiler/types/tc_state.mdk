@@ -38,7 +38,7 @@ import types.scopes.{
 }
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
-import support.ordmap.{omEmpty, omInsert, omKeys, OrdMap}
+import support.ordmap.{omEmpty, omInsert, omKeys}
 import support.util.{joinWith}
 import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
@@ -231,6 +231,7 @@ plainModuleSeed schemes = ModuleSeed {
   msImportedNames = omEmpty,
   msImportedExterns = omEmpty,
   msImportedDictNames = [],
+  msSuppliers = None,
 }
 
 -- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
@@ -350,7 +351,6 @@ initialGraphCtx ctors run = GraphCtx {
   config = Ref emptyTcConfig,
   trace = None,
   graphRejected = [],
-  graphAdmittedMethodsRef = Ref omEmpty,
   declEnvsRef = Ref emptyDeclEnvs,
   abstractRecordTypesRef = Ref omEmpty,
   argDispatchIdxByIdRef = Ref [],
@@ -659,6 +659,7 @@ freshCrossRun ctors = CrossRun {
   coreSchemeObligationsRef = Ref omEmpty,
   crossModuleSchemeOblsQualRef = Ref [],
   initOrdersRef = Ref [],
+  foreignSymbolsRef = Ref omEmpty,
 }
 
 -- Source-location attribution: the span of the innermost construct around a check
@@ -1108,24 +1109,22 @@ builtinCtors =
     ["True", "False"]
 
 -- Mint the drive's graph record, once, at the head of `graphPreamble`, from the
--- drive's [inputs], the [admitted] map its driver computed (`renameAliasedMethods`;
--- empty on the projections) and the interners, and nothing else of an earlier
+-- drive's [inputs] and the interners, and nothing else of an earlier
 -- drive: a long-lived process (LSP, playground, snapshot runner, `medaka test`)
 -- drives repeatedly, and drive K+1 must not start from drive K's residue.  Every
--- field is fresh (`initialGraphCtx`) except the trace sink and the admitted map,
--- which are this drive's, the extern catalog, which is the interners' (a union over
+-- field is fresh (`initialGraphCtx`) except the trace sink,
+-- which is this drive's, the extern catalog, which is the interners' (a union over
 -- the process; see `noteBuiltinExternNames`), and `graphRun`, a new lineage from
 -- the interners' (`graphLineageRun`).  The record is returned, and the
 -- drive continues from it; the interners take its lineage and catalog.
 export
-mintGraphCtx : DriveInputs -> OrdMap (List (String, String)) -> GraphCtx
-mintGraphCtx inputs admitted =
+mintGraphCtx : DriveInputs -> GraphCtx
+mintGraphCtx inputs =
   let carried = interners.value
   let base = initialGraphCtx builtinCtors (graphLineageRun carried.lineage)
   let gctx = GraphCtx { base |
     trace = inputs.diTrace,
     graphRejected = inputs.diRejected,
-    graphAdmittedMethodsRef = Ref admitted,
     builtinExternNamesRef = carried.externCatalog,
   }
   noteInterners gctx

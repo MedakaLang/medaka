@@ -177,6 +177,7 @@ public export data DiagCode =
   | TFfiNoncrossable
   | TFfiNullary
   | TFfiReservedName
+  | TFfiSymbolSignature
   | TFfiUnboundHost
   | TFfiUnknownHost
   | TFfiUnlabelled
@@ -394,6 +395,7 @@ codeText TFfiNoHost = "T-FFI-NO-HOST"
 codeText TFfiNoncrossable = "T-FFI-NONCROSSABLE"
 codeText TFfiNullary = "T-FFI-NULLARY"
 codeText TFfiReservedName = "T-FFI-RESERVED-NAME"
+codeText TFfiSymbolSignature = "T-FFI-SYMBOL-SIGNATURE"
 codeText TFfiUnboundHost = "T-FFI-UNBOUND-HOST"
 codeText TFfiUnknownHost = "T-FFI-UNKNOWN-HOST"
 codeText TFfiUnlabelled = "T-FFI-UNLABELLED"
@@ -521,22 +523,22 @@ allDiagCodes = [
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
   TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
   TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost,
-  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
-  TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
-  TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
-  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
-  TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
-  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
-  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
-  TOrPatternTooMany, TOrphanImpl, TPatternArity, TPhantomMethod,
-  TRecursiveAlias, TRepeatedField, TRequiresCycle, TRequiresDepth, TResidual,
-  TRunPolicy, TSigOverExpansive, TTargetCapability, TTargetNoBinding,
-  TTargetNotProvided, TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound,
-  TUnknownCtor, TUnknownField, TUnknownRecord, TUnroutedDispatch,
-  TUpdateMultiCtor, TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
-  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
-  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WUnreachableAlt, WUnreachableArm, WUnreachableClause
+  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiSymbolSignature,
+  TFfiUnboundHost, TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors,
+  TFieldPositionDiffers, TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch,
+  TImplMissingRequires, TImplTooSpecific, TIncompleteImpl, TInfiniteType,
+  TInternalOrdinal, TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid,
+  TManifestWrapper, TMethodMismatch, TMissingConstraint, TMissingField,
+  TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
+  TOrPatternBinderTypes, TOrPatternTooMany, TOrphanImpl, TPatternArity,
+  TPhantomMethod, TRecursiveAlias, TRepeatedField, TRequiresCycle,
+  TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive, TTargetCapability,
+  TTargetNoBinding, TTargetNotProvided, TToplevelEffect, TTypeMismatch,
+  TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField, TUnknownRecord,
+  TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch, WFfiLibDirUnused,
+  WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed, WMainMissing,
+  WMainShape, WNonexhaustive, WNonexhaustiveClauses, WPackageOverride,
+  WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm, WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

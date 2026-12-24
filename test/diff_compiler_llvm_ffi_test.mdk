@@ -258,23 +258,17 @@ ffiWriteProject dir files = do
   _ <- mapErr display (makeDirAll dir)
   ffiWriteAll dir files
 
-ffiHasLine : String -> String -> Bool
-ffiHasLine text want = length (filter (== want) (lines text)) > 0
-
-ffiLineExpect : String -> String -> Expectation
-ffiLineExpect text want =
-  if ffiHasLine text want then pass else fail "missing line: \{want}"
-
 ffiCollisionDiagnostic : Int -> String -> Expectation
 ffiCollisionDiagnostic code log =
   if code == 0 then
     fail "built despite two contradictory declarations of one C symbol"
   else
     expectAll [
-      expectTextContainsAll ["foreign declaration collision"] log,
-      ffiLineExpect log "colliding symbol: cDouble",
-      ffiLineExpect log "declaration 1: Int -> Int",
-      ffiLineExpect log "declaration 2: Float -> Int",
+      expectTextContainsAll
+        [
+          "liby.mdk:2:7: foreign declaration `cDouble` binds the C symbol `cDouble` as `Float -> Int`, but `cDouble` in module `libx` binds it as `Int -> Int`",
+        ]
+        log,
     ]
 
 dupFiles : List (String, String)
@@ -1115,9 +1109,11 @@ cell18Modules w =
       Err e => fail "could not spawn build: \{e}"
       Ok (code, out, err) => expectAll [
         expectEqual 1 code,
-        ffiLineExpect
-          (out ++ err)
-          "Medaka names: ffi_half_a.stub_half, ffi_half_b.stub_half",
+        expectTextContainsAll
+          [
+            "ffi_half_b.mdk:2:7: foreign declaration `stub_half` binds the C symbol `stub_half` as `Int -> Float`, but `stub_half` in module `ffi_half_a` binds it as `Int -> Int`",
+          ]
+          (out ++ err),
       ])))
 
 bindCollisionExpect : Result String (Int, String, String) -> Expectation
@@ -1126,10 +1122,11 @@ bindCollisionExpect (Ok (code, out, err)) =
   if code == 0 then
     fail "built despite two signatures bound to one C symbol"
   else
-    expectAll [
-      ffiLineExpect (out ++ err) "colliding symbol: stub_add",
-      ffiLineExpect (out ++ err) "Medaka names: cAdd, cSum",
-    ]
+    expectTextContainsAll
+      [
+        "foreign declaration `cSum` binds the C symbol `stub_add` as `Int -> Int`, but `cAdd` binds it as `Int -> Int -> Int`",
+      ]
+      (out ++ err)
 
 -- # Cell 19: an extern spelled like a constrained prelude function takes the bare
 -- name in its own module, so its call passes the C function no dictionary.
