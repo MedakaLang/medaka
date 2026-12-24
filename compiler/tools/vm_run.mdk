@@ -42,7 +42,7 @@ import backend.package_plan.{
   planPackage, PackagePlan(..), PackageInstance(..), instanceRows, methodRows
 }
 import backend.emit_target.{Backend(..)}
-import backend.dispatch_reach.{reachClosedProgram}
+import backend.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Expr(..), Lit(..), externDecls, declBinderNames}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
@@ -182,7 +182,7 @@ reachedFrom owner declarations program =
     filter
       (name => not (isModuleMain sourceFacts name))
       (valueRoots declarations)
-  reachClosedProgram (entries ++ initializers) program
+  reachProgram (entries ++ initializers) program
 
 -- Whether a library unit's declaration is lowered with the user modules: a
 -- declaration with no body, or a clause or signature of a driver pin in [pins].

@@ -386,7 +386,7 @@ intSteps : List String -> List SymbolDefect
 intSteps ints =
   let blocks = [
     "ioRuntimeLines", "valueAddRuntimeLines", "siteRuntimeLines",
-    "trapIntRuntimeLines", "intRuntimeLines"
+    "stderrWordLines", "trapIntRuntimeLines", "intRuntimeLines"
   ]
   verdict
     ([

@@ -32,7 +32,7 @@ loader module graph
        -> core_ir_lower.lowerProgramEmitWith   (target-neutral: it takes no backend)
        -> CProgram
             -> llvm_emit.emitProgram -> LLVM text -> clang -> native binary
-            -> emit_plan.buildEmitPlanReached -> wasm_reach (Wasm modules paths only, post-lower)
+            -> wasm_reach.buildEmitPlanReached (Wasm modules paths only, post-lower)
                -> wasm_emit.emitProgram -> WAT -> wasm-tools -> WasmGC module
 ```
 
@@ -72,7 +72,7 @@ Fixed by the 2026-09-03 parity change; the shape remains a trap.
 
 `backend/wasm_reach.mdk` (#2359/#2377) is a second, dispatch-rooted
 reachability pass over the lowered `CProgram`, on both Wasm product paths and
-on neither native path. It runs inside `emit_plan.buildEmitPlanReached`, and
+on neither native path. `buildEmitPlanReached` runs it, and
 the plan names it as the Wasm physical choice `wasmOnlyReach`
 (`EMITTER-TARGET-ARCHITECTURE.md` R5). Lowering takes no target. The one
 backend-specific width check, dict-witness tag injectivity, runs in each

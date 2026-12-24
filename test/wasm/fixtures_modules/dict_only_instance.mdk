@@ -1,0 +1,13 @@
+-- The instance is named only by the dictionary `main` passes: no call selects one of
+-- its methods, and the module still declares its table's slot types.
+interface Mk a where
+  mk : Int -> a
+  un : a -> Int
+data Widget = Widget Int
+impl Mk Widget where
+  mk n = Widget (n + 1)
+  un (Widget n) = n
+roundtrip : Mk a => Int -> Int
+roundtrip n = un (mk n)
+main : <IO> Unit
+main = putStrLn (intToString (roundtrip 10))

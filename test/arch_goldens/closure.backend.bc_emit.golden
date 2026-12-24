@@ -18,7 +18,6 @@ backend.bc_native_exports
 backend.bc_object
 backend.bc_validate
 backend.core_validate
-backend.dispatch_reach
 backend.emit_plan
 backend.emit_support
 backend.emit_target
@@ -34,7 +33,6 @@ backend.trmc_analysis
 backend.wasm_demand
 backend.wasm_fn_values
 backend.wasm_names
-backend.wasm_reach
 backend.wasm_symbol_names
 backend.wasm_symbols
 frontend.ast
@@ -71,7 +69,6 @@ ir.occurrence_work
 ir.sexp
 support.content_digest
 support.diag_codes
-support.graph
 support.opcount
 support.ordmap
 support.path

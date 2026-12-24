@@ -1,4 +1,3 @@
-backend.dispatch_reach
 backend.emit_support
 backend.emit_target
 backend.extern_catalog
@@ -11,7 +10,6 @@ backend.trmc_analysis
 backend.wasm_demand
 backend.wasm_fn_values
 backend.wasm_names
-backend.wasm_reach
 backend.wasm_symbol_names
 backend.wasm_symbols
 frontend.ast
@@ -26,7 +24,6 @@ ir.extern_types
 ir.extern_uses
 ir.let_group
 support.diag_codes
-support.graph
 support.opcount
 support.ordmap
 support.path
