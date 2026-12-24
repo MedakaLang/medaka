@@ -1,5 +1,5 @@
 # META
-source_lines=2792
+source_lines=2816
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -29,7 +29,7 @@ stages=DESUGAR,MARK
 -- the emitter's own diagnostic surfaced.
 
 import support.path.{hostTextAt}
-import fs.{makeDirAll}
+import fs.{findProgram, makeDirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar}
 import string.{
@@ -38,9 +38,9 @@ import string.{
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
-  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive
+  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive, touchEach
 }
-import driver.cc_version.{ccVersion, ccVersionText}
+import driver.cc_version.{ccVersion, ccVersionText, installedDir}
 import driver.interface_files.{
   PreludeInputs(..),
   preludeCompilerEnv,
@@ -398,24 +398,34 @@ firstScratchDir (root :: rest) = match makeScratchIn root
 rootedDir : String -> <IO> String
 rootedDir dir = if startsWith "/" dir then dir else canonicalOrSelf dir
 
+-- A root that exists and can be written to takes the directory at once; any
+-- other is made first, or refused by name.
+makeScratchIn : String -> <IO> Result String String
+makeScratchIn root = match scratchDirIn root
+  Ok dir => Ok dir
+  Err _ => makeRootedScratch root
+
 -- `mkdir -p` alone succeeds on a directory the user cannot write to, so the
 -- write test is part of the same probe.
-makeScratchIn : String -> <IO> Result String String
-makeScratchIn root = match runCommand "sh" [
+makeRootedScratch : String -> <IO> Result String String
+makeRootedScratch root = match runCommand "sh" [
   "-c",
   "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }",
   "sh",
   root,
 ]
   Err e => Err e
-  Ok (0, _, _) => do
-    (out, _) <- runCommandOk "mktemp" [
-      "-d",
-      joinPath root "medaka_build_XXXXXX",
-    ]
-    let dir = trimAscii out
-    if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
+  Ok (0, _, _) => scratchDirIn root
   Ok (_, _, err) => Err (trimAscii err)
+
+scratchDirIn : String -> <IO> Result String String
+scratchDirIn root = do
+  (out, _) <- runCommandOk "mktemp" [
+    "-d",
+    joinPath root "medaka_build_XXXXXX",
+  ]
+  let dir = trimAscii out
+  if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
 
 -- `mktemp -d` ignores TMPDIR once its template names a directory, so the root
 -- is spelled into the template.  Mirrors test/lib_scratch.sh's routing.
@@ -899,22 +909,36 @@ detectLto cc =
   if envOr "MEDAKA_NO_LTO" "" /= "" then
     None
   else match ccVersion cc
-    Ok (0, out, _) => if contains "clang" out then ltoLinker cc else None
+    Ok (0, out, _) => if contains "clang" out then ltoLinker cc out else None
     -- fail-open-by-design: a compiler that cannot report its version gets the
     -- plain link, which is what it got before ThinLTO existed.
     _ => None
 
-ltoLinker : String -> <IO> Option (List String)
-ltoLinker cc = if onDarwin () then Some [] else lldFlags cc
+ltoLinker : String -> String -> <IO> Option (List String)
+ltoLinker cc version =
+  if onDarwin () then
+    Some []
+  else if lldBeside version then
+    Some lldLinkFlags
+  else
+    lldFlags cc
+
+lldLinkFlags : List String
+lldLinkFlags = ["-fuse-ld=lld"]
+
+-- Whether an `ld.lld` stands in the directory the clang of [version] is
+-- installed in.  Clang always searches that directory, so it then resolves some
+-- `ld.lld`, and `-print-prog-name`, a clang start of about 20 ms, need not ask.
+lldBeside : String -> <IO> Bool
+lldBeside version = match installedDir version
+  Some dir if startsWith "/" dir => isSome (findProgram (joinPath dir "ld.lld"))
+  _ => False
 
 lldFlags : String -> <IO> Option (List String)
 lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
   Ok (0, out, _) =>
     let path = trimAscii out
-    if startsWith "/" path && fileExists path then
-      Some ["-fuse-ld=lld"]
-    else
-      None
+    if startsWith "/" path && fileExists path then Some lldLinkFlags else None
   -- fail-open-by-design: no lld is the plain link, not an error.
   _ => None
 
@@ -2214,7 +2238,7 @@ cachedRtObj cc rtC optFlag rtCflags =
         -- every build.
         bestEffort
           "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
-          (runCommand "touch" [objPath, rtObjDigestPath objPath])
+          (touchEach [objPath, rtObjDigestPath objPath])
         objPath
       else
         populateRtObj cc rtC optFlag rtCflags dir objPath
@@ -2797,14 +2821,14 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
-(DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
+(DUse false (UseGroup ("fs") ((mem "findProgram" false) (mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false))))
-(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false))))
+(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
@@ -2873,7 +2897,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rootedDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "rootedDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EVar "dir") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))
 (DTypeSig false "makeScratchIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir")))))))))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EVar "scratchDirIn") (EVar "root")) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" PWild) () (EApp (EVar "makeRootedScratch") (EVar "root")))))
+(DTypeSig false "makeRootedScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "makeRootedScratch" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "scratchDirIn") (EVar "root"))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DTypeSig false "scratchDirIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "scratchDirIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir"))))))))))
 (DTypeSig true "defaultScratchRoot" (TyCon "String"))
 (DFunDef false "defaultScratchRoot" () (ELit (LString "/var/tmp/medaka-scratch")))
 (DTypeSig false "isTmpRoot" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2964,11 +2992,15 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig false "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "None"))) (arm PWild () (EVar "None")))))
-(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "ltoLinker" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc"))))
+(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
+(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "ltoLinker" ((PVar "cc") (PVar "version")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EIf (EApp (EVar "lldBeside") (EVar "version")) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EApp (EVar "lldFlags") (EVar "cc")))))
+(DTypeSig false "lldLinkFlags" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "lldLinkFlags" () (EListLit (ELit (LString "-fuse-ld=lld"))))
+(DTypeSig false "lldBeside" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "lldBeside" ((PVar "version")) (EMatch (EApp (EVar "installedDir") (EVar "version")) (arm (PCon "Some" (PVar "dir")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")))) (EApp (EVar "isSome") (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ld.lld")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "lldFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EListLit (ELit (LString "-fuse-ld=lld")))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ltoCflags" ((PCon "None")) (EListLit))
 (DFunDef false "ltoCflags" ((PCon "Some" PWild)) (EListLit (ELit (LString "-flto=thin"))))
@@ -3117,7 +3149,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC")) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EApp (EVar "runCommand") (ELit (LString "touch"))) (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
+(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EVar "touchEach") (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
 (DTypeSig false "rtObjUsable" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "rtObjUsable" ((PVar "objPath")) (EMatch (ETuple (EApp (EVar "fileDigest") (EVar "objPath")) (EApp (EVar "readFile") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))) (arm (PTuple (PCon "Ok" (PVar "actual")) (PCon "Ok" (PVar "recorded"))) () (EBinOp "==" (EVar "actual") (EApp (EVar "trimAscii") (EVar "recorded")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "rtObjDigestPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -3163,14 +3195,14 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
-(DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
+(DUse false (UseGroup ("fs") ((mem "findProgram" false) (mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false))))
-(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false))))
+(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
@@ -3239,7 +3271,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rootedDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "rootedDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EVar "dir") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))
 (DTypeSig false "makeScratchIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir")))))))))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EVar "scratchDirIn") (EVar "root")) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" PWild) () (EApp (EVar "makeRootedScratch") (EVar "root")))))
+(DTypeSig false "makeRootedScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "makeRootedScratch" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "scratchDirIn") (EVar "root"))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DTypeSig false "scratchDirIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "scratchDirIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir"))))))))))
 (DTypeSig true "defaultScratchRoot" (TyCon "String"))
 (DFunDef false "defaultScratchRoot" () (ELit (LString "/var/tmp/medaka-scratch")))
 (DTypeSig false "isTmpRoot" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3330,11 +3366,15 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig false "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "None"))) (arm PWild () (EVar "None")))))
-(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "ltoLinker" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc"))))
+(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
+(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "ltoLinker" ((PVar "cc") (PVar "version")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EIf (EApp (EVar "lldBeside") (EVar "version")) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EApp (EVar "lldFlags") (EVar "cc")))))
+(DTypeSig false "lldLinkFlags" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "lldLinkFlags" () (EListLit (ELit (LString "-fuse-ld=lld"))))
+(DTypeSig false "lldBeside" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "lldBeside" ((PVar "version")) (EMatch (EApp (EVar "installedDir") (EVar "version")) (arm (PCon "Some" (PVar "dir")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")))) (EApp (EVar "isSome") (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ld.lld")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "lldFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EListLit (ELit (LString "-fuse-ld=lld")))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ltoCflags" ((PCon "None")) (EListLit))
 (DFunDef false "ltoCflags" ((PCon "Some" PWild)) (EListLit (ELit (LString "-flto=thin"))))
@@ -3483,7 +3523,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC")) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EApp (EVar "runCommand") (ELit (LString "touch"))) (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
+(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EVar "touchEach") (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
 (DTypeSig false "rtObjUsable" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "rtObjUsable" ((PVar "objPath")) (EMatch (ETuple (EApp (EVar "fileDigest") (EVar "objPath")) (EApp (EVar "readFile") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))) (arm (PTuple (PCon "Ok" (PVar "actual")) (PCon "Ok" (PVar "recorded"))) () (EBinOp "==" (EVar "actual") (EApp (EVar "trimAscii") (EVar "recorded")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "rtObjDigestPath" (TyFun (TyCon "String") (TyCon "String")))

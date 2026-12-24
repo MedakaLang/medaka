@@ -19,7 +19,8 @@ AST S-expression dump (`sexp.mdk`), kept here with the Core IR dumpers.
 | `core_ir_sexp.mdk` | Structural S-expression dump of the Core IR, the frozen serialization contract | `cprogramToSexp` |
 | `core_ir_sexp_parse.mdk` | Round-trip deserializer for that format back into a `CProgram` | `parseCProgram` |
 | `core_ir_eval.mdk` | Core IR interpreter that reuses the AST evaluator's runtime, diffed against it as the equivalence oracle | `cevalModules` |
-| `dce.mdk` | Conservative dead-code elimination for the native emit path; every impl body stays a root | `dceFilter` |
+| `dce.mdk` | Conservative dead-code elimination over declarations, before lowering; every impl body stays a root | `dceFilter` |
+| `dispatch_reach.mdk` | Dispatch-rooted Core reachability of a closed program, for native, Wasm and VM; retains complete the instances reachable dictionary routes construct | `reachProgram` |
 | `sexp.mdk` | Structural S-expression dump of the surface AST | `programToSexp` |
 
 ## Laws that bind it

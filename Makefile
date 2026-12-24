@@ -329,7 +329,7 @@ inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_isa_test.mdk compiler/backend/bc_object_test.mdk compiler/backend/bc_listing_test.mdk compiler/backend/bc_asm_test.mdk compiler/backend/bc_validate_test.mdk compiler/backend/bc_extern_test.mdk compiler/backend/bc_emit_test.mdk compiler/backend/bc_emit_prim_test.mdk compiler/backend/bc_emit_data_test.mdk compiler/backend/bc_emit_pattern_test.mdk compiler/backend/bc_emit_match_test.mdk compiler/backend/bc_emit_bindings_test.mdk compiler/backend/bc_emit_globals_test.mdk compiler/backend/bc_emit_extern_test.mdk compiler/backend/native_call_plan_test.mdk compiler/backend/bc_extern_table_test.mdk compiler/backend/bc_native_exports_test.mdk compiler/backend/bc_vm_test.mdk
 
 inlang-backend-bytecode-frames-test:
-	./medaka test compiler/backend/dispatch_reach_test.mdk compiler/backend/bc_frames_test.mdk
+	./medaka test compiler/ir/dispatch_reach_test.mdk compiler/backend/bc_frames_test.mdk
 
 ## Char comparisons inline as tagged-word compares (RScalar "Char", #2356 family).
 ## Native-only: the claim is about the emitted icmp.

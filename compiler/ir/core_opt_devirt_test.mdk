@@ -1,4 +1,5 @@
 import test.{Expectation, expectAll, expectEqual, labelFail}
+import ir.core_ir.{CBind(..), CImplEntry(..), CProgram(..), entryKey}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_ir_lower.{lowerProgramEmitChecked}
 import ir.core_opt_unfold_test.{
@@ -64,15 +65,18 @@ impl Single Sq where
   one (Sq n) = n
 """
 
+directSole : CProgram -> CProgram
+directSole (p@(CProgram _ _ _ impls _ _)) = directSoleImpl impls p
+
 devirtCase : String -> String -> (String, String, String, String)
-devirtCase = passCaseWith prelude (_ _ p => p) (_ _ p => directSoleImpl p)
+devirtCase = passCaseWith prelude (_ _ p => p) (_ _ p => directSole p)
 
 -- The body before and after, without the interpreter, for the programs it
 -- cannot run here (an instance that requires, a default two instances share).
 bodiesCase : String -> String -> (String, String)
 bodiesCase target src =
   let before = loweredWith prelude src
-  (bodyOf target before, bodyOf target (directSoleImpl before))
+  (bodyOf target before, bodyOf target (directSole before))
 
 expectBodies : String -> String -> (String, String) -> Expectation
 expectBodies before after (gotBefore, gotAfter) = expectAll [
@@ -198,3 +202,54 @@ test "the emitting lowering of a whole program calls the sole implementation" =
   expectEqual
     "(CApp (CMethod \"area\" \"core::Shape\" 1 (RKey \"core::Shape|Sq|\") () ()) ((CVar \"x\" AGlobal)) CallExact true)"
     (emittedTotal wholeProgram)
+
+closedAt : List String -> PassConfig
+closedAt roots = { wholeProgram | closedRoots = Some roots }
+
+-- `Named` has instances for `Int` and `Bool`; only `Int`'s is used.
+namedOnceSrc : String
+namedOnceSrc =
+  """
+named : Named a => a -> Int
+named x = nm x
+unused : Int -> Int
+unused n = n
+main = named 3
+"""
+
+-- Which of the source's functions and `Named` instances the lowering kept.
+keptBy : PassConfig -> String -> (List String, List String)
+keptBy config src =
+  let (decls, facts) = elaboratedWith prelude "passcase" src
+  let (CProgram binds _ _ impls _ _) =
+    lowerProgramEmitChecked config facts [] decls
+  let names = map ((CBind name _ _ _) => name) binds
+  let keys = map entryKey impls
+  (
+    filter (name => elem name names) ["main", "named", "unSq", "unused"],
+    filter (key => elem key keys) ["core::Named|Bool|", "core::Named|Int|"],
+  )
+
+test "a closed program lowers to what its roots reach, an open one to all of it" = expectAll
+  [
+    expectEqual
+      (["main", "named"], ["core::Named|Int|"])
+      (keptBy (closedAt ["main"]) namedOnceSrc),
+    expectEqual
+      (["main", "named", "unused"], ["core::Named|Int|"])
+      (keptBy (closedAt ["main", "unused"]) namedOnceSrc),
+    expectEqual
+      (
+        ["main", "named", "unSq", "unused"],
+        ["core::Named|Bool|", "core::Named|Int|"],
+      )
+      (keptBy wholeProgram namedOnceSrc),
+  ]
+
+test "an interface with an unused second instance keeps its dictionary" =
+  let (decls, facts) = elaboratedWith prelude "passcase" namedOnceSrc
+  expectEqual
+    "(CApp (CMethod \"nm\" \"core::Named\" 1 (RDict \"$dict_named_0\") () ()) ((CVar \"x\" AGlobal)) CallDynamic true)"
+    (bodyOf
+      "named"
+      (lowerProgramEmitChecked (closedAt ["main"]) facts [] decls))

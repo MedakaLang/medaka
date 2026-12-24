@@ -3069,3 +3069,102 @@ test "a directory run says a package's fault once and runs the other projects" =
           expectTextContainsAll ["its 2 test file(s) were not run"] err,
           expectFalse (contains "test runner died" err),
         ])
+
+pinnedErrorsSrc : String
+pinnedErrorsSrc =
+  """
+import test.{expectEqual}
+
+test "one" = expectEqual (panic "boom one") 1
+
+test "fine" = expectEqual 2 2
+
+test "two" = expectEqual (panic "boom two") 1
+
+test "three" = expectEqual (panic "boom three") 1
+"""
+
+pinnedErrorRow : String -> String
+pinnedErrorRow name =
+  """
+[[pin]]
+file = "a_test.mdk"
+kind = "test"
+name = "\{name}"
+engine = "native"
+issue = 1
+detail_lines = ["boom"]
+failure = "error"
+"""
+
+-- An emitter that notes each of its runs in `runs` beside itself.
+countingEmitter : String -> <Exec, IO, FileWrite> Result String Unit
+countingEmitter dir = do
+  _ <- writeFile
+    "\{dir}/emitter"
+    "#!/bin/sh\necho run >> '\{dir}/runs'\nexec '\{underRoot "medaka_emitter"}' \"$@\"\n"
+  match runCommand "chmod" ["755", "\{dir}/emitter"]
+    Ok (0, _, _) => Ok ()
+    Ok (_, _, err) => Err err
+    Err e => Err e
+
+test "tests pinned as native errors share the file's one probe build" = withScratchDir
+  (dir =>
+    let staged = do
+      _ <- countingEmitter dir
+      _ <- writeFile "\{dir}/medaka.toml" "[project]\nname = \"pinned\"\n"
+      _ <- writeFile
+        "\{dir}/medaka-test-pins.toml"
+        ("version = 1\n"
+          ++ join "\n" (map pinnedErrorRow ["one", "two", "three"]))
+      writeFile "\{dir}/a_test.mdk" pinnedErrorsSrc
+    match staged
+      Err e => fail e
+      Ok _ => match runVerb "env" [
+        "MEDAKA_EMITTER=\{dir}/emitter",
+        medakaBin (),
+        "test",
+        "--native",
+        "\{dir}/a_test.mdk",
+      ]
+        Err e => fail e
+        Ok (_, out, _) => expectAll [
+          expectEqual (Ok "run\n") (readFile "\{dir}/runs"),
+          expectTrue (contains "ok   \{dir}/a_test.mdk:5: fine [native]" out),
+          expectTrue (contains "boom one" out),
+          expectTrue (contains "boom two" out),
+          expectTrue (contains "boom three" out),
+        ])
+
+-- A test sibling with a test and a property, both reading a name its subject
+-- does not export.
+stageSiblingArms : String -> <FileWrite> Result String Unit
+stageSiblingArms dir = do
+  _ <- writeFile "\{dir}/medaka.toml" "[project]\nname = \"arms\"\n"
+  _ <- writeFile
+    "\{dir}/subject.mdk"
+    "secret : Int -> Int\nsecret n = n + 1\n\nexport\nshown : Int -> Int\nshown = secret\n"
+  writeFile
+    "\{dir}/subject_test.mdk"
+    "import test.{expectEqual}\nimport subject.{secret}\n\ntest \"one\" = expectEqual 2 (secret 1)\n\nprop \"next\" (n : Int) = secret n == n + 1\n"
+
+test "a test sibling's tests and properties share one probe build" = withScratchDir
+  (dir =>
+    let staged = do
+      _ <- countingEmitter dir
+      stageSiblingArms dir
+    match staged
+      Err e => fail e
+      Ok _ => match runVerb "env" [
+        "MEDAKA_EMITTER=\{dir}/emitter",
+        medakaBin (),
+        "test",
+        "--native",
+        "\{dir}/subject_test.mdk",
+      ]
+        Err e => fail e
+        Ok (code, out, err) => expectAll [
+          labelFail (out ++ err) (expectEqual 0 code),
+          expectEqual (Ok "run\n") (readFile "\{dir}/runs"),
+          expectTrue (contains "total 2/2 passed" out),
+        ])

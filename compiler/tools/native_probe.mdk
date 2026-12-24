@@ -194,11 +194,13 @@ testArms : Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   List Arm
 testArms None = []
 testArms (Some (ordinary, pinned)) =
-  TestArm 0 ordinary :: pinnedArms (listLen ordinary) pinned
+  TestArm 0 ordinary :: pinnedArms (listLen ordinary + 1) pinned
 
+-- An arm takes one number for each of its tests and one for the runner that
+-- ends its section, so no two arms bind the same runner.
 pinnedArms : Int -> List (String, Int, Expr) -> List Arm
 pinnedArms _ [] = []
-pinnedArms i (t :: rest) = TestArm i [t] :: pinnedArms (i + 1) rest
+pinnedArms i (t :: rest) = TestArm i [t] :: pinnedArms (i + 2) rest
 
 -- A single arm gains nothing from merging, so it runs on its own probe.
 runArms : ProbeBackend ->

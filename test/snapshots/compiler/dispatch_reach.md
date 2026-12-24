@@ -1,5 +1,5 @@
 # META
-source_lines=95
+source_lines=132
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -10,6 +10,7 @@ import support.symbol_encoding.{encodePair}
 import frontend.ast.{Route(..)}
 import ir.core_ir.{
   CProgram(..),
+  CClause(..),
   CExpr(..),
   MethodEvidence(..),
   CBind(..),
@@ -19,147 +20,187 @@ import ir.core_ir.{
 }
 import ir.core_walk.{foldExpr, clauseBody}
 import support.util.{filterList}
-import support.graph.{markReachable}
-import backend.emit_support.{forEachU}
-import hash_map.{HashMap, new, insertInPlace, has, getOr}
+import hash_map.{
+  HashMap, new, insertInPlace, has, getOr, getOrInsertWithInPlace
+}
 
--- A closed program (the VM's, or a whole Wasm module's) constructs every dictionary
--- from an RKey in this artifact.
+-- What a body can make a run use: a top-level binding or an instance.  Neither
+-- case is a failure, so `Result` would misname both.
+-- lint-disable-next-line rule-clone-type
+data Reached = Function String | Instance String
+
+-- [functions] and [instances] hold each one's bodies, [resolved] the binding a
+-- name of the Core reads, and the marks what is on the worklist or walked.
+data Reach = Reach {
+  functions : HashMap String (List CExpr),
+  instances : HashMap String (List CExpr),
+  resolved : HashMap String (Option String),
+  markedFunctions : HashMap String Unit,
+  markedInstances : HashMap String Unit,
+}
+
+-- A closed program (the VM's, or a whole native or Wasm module's) constructs
+-- every dictionary from an RKey in this artifact.
 -- Reaching an instance retains all its slots, including unused defaults, and
 -- their dependencies. Imported or host-created dictionaries are not supported.
+-- Only reached bodies are walked, each once.
 export
 reachProgram : List String -> CProgram -> CProgram
 reachProgram valueRoots (CProgram groups ctorArs ctorTypes impls mctx facts) =
-  let defined = definedKeys groups
-  let graph = new ()
-  let add key refs = insertInPlace key (refs ++ getOr [] key graph) graph
-  forEachU
+  let reach = Reach {
+    functions = new (),
+    instances = new (),
+    resolved = new (),
+    markedFunctions = new (),
+    markedInstances = new (),
+  }
+  each
     ((CBind name clauses _ _) =>
-      add
-        (valueKey defined name)
-        (flatMap
-          (clause => foldExpr (closedRefs defined) [] (clauseBody clause))
-          clauses))
+      addBodies name (map clauseBody clauses) reach.functions)
     groups
-  forEachU
-    (entry =>
-      let body = match entry
-        CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ expr) => expr
-        CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ expr) => expr
-      add (routeKey (entryKey entry)) (foldExpr (closedRefs defined) [] body))
+  each
+    (entry => addBodies (entryKey entry) [entryBody entry] reach.instances)
     impls
-  let seen = new ()
-  markReachable graph seen (map (valueKey defined) valueRoots)
+  walkReached reach (fold (markFunction reach) [] valueRoots)
   CProgram
-    (filterList (b => has (valueKey defined (bindKey b)) seen) groups)
+    (filterList ((CBind name _ _ _) => has name reach.markedFunctions) groups)
     ctorArs
     ctorTypes
-    (filterList (e => has (routeKey (entryKey e)) seen) impls)
+    (filterList (entry => has (entryKey entry) reach.markedInstances) impls)
     mctx
     facts
 
-bindKey : CBind -> String
-bindKey (CBind name _ _ _) = name
+addBodies : String -> List CExpr -> HashMap String (List CExpr) -> Unit
+addBodies key bodies table =
+  insertInPlace key (bodies ++ getOr [] key table) table
 
-valueKey : HashMap String Unit -> String -> String
-valueKey defined name = encodePair "value" (canonKey defined name)
+entryBody : CImplEntry -> CExpr
+entryBody (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) = body
+entryBody (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) = body
 
-routeKey : String -> String
-routeKey key = encodePair "instance" key
+walkReached : Reach -> List Reached -> Unit
+walkReached _ [] = ()
+walkReached reach ((Function name) :: work) =
+  walkReached reach (markBodies reach work (getOr [] name reach.functions))
+walkReached reach ((Instance key) :: work) =
+  walkReached reach (markBodies reach work (getOr [] key reach.instances))
 
-routeRefs : Route -> List String
-routeRefs (RKey key reqs supers) =
-  routeKey key :: flatMap routeRefs (reqs ++ supers)
-routeRefs (RProj route _) = routeRefs route
-routeRefs RNone = []
-routeRefs (RDict _) = []
-routeRefs (RDictFwd _) = []
-routeRefs (RScalar _) = []
+markBodies : Reach -> List Reached -> List CExpr -> List Reached
+markBodies reach = fold (foldExpr (markRefs reach))
 
-closedRefs : HashMap String Unit -> List String -> CExpr -> List String
-closedRefs defined acc (CVar name _) = valueKey defined name :: acc
-closedRefs defined acc (CDict name routes) =
-  valueKey defined name :: flatMap routeRefs routes ++ acc
-closedRefs _ acc (CMethod _ evidence) =
-  flatMap
-      routeRefs
-      (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
-    ++ acc
-closedRefs _ acc _ = acc
+markRefs : Reach -> List Reached -> CExpr -> List Reached
+markRefs reach work (CVar name _) = markFunction reach work name
+markRefs reach work (CDict name routes) =
+  fold (markRoute reach) (markFunction reach work name) routes
+markRefs reach work (CMethod _ evidence) =
+  fold
+    (markRoute reach)
+    work
+    (evidence.meDispatch :: evidence.mePrereqs ++ evidence.meContext)
+markRefs _ work _ = work
 
-definedKeys : List CBind -> HashMap String Unit
-definedKeys groups =
-  let s = new ()
-  forEachU (b => insertInPlace (bindKey b) () s) groups
-  s
+-- [work] with the binding [name] reads, when it is one not marked before.
+markFunction : Reach -> List Reached -> String -> List Reached
+markFunction reach work name =
+  match getOrInsertWithInPlace (bindingOf reach.functions) name reach.resolved
+    Some binding if not (has binding reach.markedFunctions) =>
+      insertInPlace binding () reach.markedFunctions
+      Function binding :: work
+    _ => work
 
-canonKey : HashMap String Unit -> String -> String
-canonKey defined n =
-  let mangled = encodePair "core" n
-  if has n defined then n else if has mangled defined then mangled else n
+markRoute : Reach -> List Reached -> Route -> List Reached
+markRoute reach = go
+  where
+    go work (RKey key reqs supers) =
+      fold go (markInstance reach work key) (reqs ++ supers)
+    go work (RProj route _) = go work route
+    go work RNone = work
+    go work (RDict _) = work
+    go work (RDictFwd _) = work
+    go work (RScalar _) = work
+
+markInstance : Reach -> List Reached -> String -> List Reached
+markInstance reach work key
+  | has key reach.markedInstances = work
+  | otherwise =
+    insertInPlace key () reach.markedInstances
+    Instance key :: work
+
+-- The top-level binding a name in the Core reads: its own spelling, or its
+-- spelling as a `core` export.  A local's name reads none.
+bindingOf : HashMap String (List CExpr) -> String -> Option String
+bindingOf functions name
+  | has name functions = Some name
+  | otherwise =
+    let exported = encodePair "core" name
+    if has exported functions then Some exported else None
 # DESUGAR
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "clauseBody" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
-(DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false) (mem "getOrInsertWithInPlace" false))))
+(DData Private "Reached" () ((variant "Function" (ConPos (TyCon "String"))) (variant "Instance" (ConPos (TyCon "String")))) ())
+(DData Private "Reach" () ((variant "Reach" (ConNamed (field "functions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr")))) (field "instances" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr")))) (field "resolved" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))) (field "markedFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "markedInstances" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))) ())
 (DTypeSig true "reachProgram" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "reachProgram" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedKeys") (EVar "groups"))) (DoLet false false (PVar "graph") (EApp (EVar "new") (ELit LUnit))) (DoLet false true (PVar "add") (ELam ((PVar "key")) (ELam ((PVar "refs")) (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EBinOp "++" (EVar "refs") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EVar "graph")))) (EVar "graph"))))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "add") (EApp (EApp (EVar "valueKey") (EVar "defined")) (EVar "name"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "clause")) (EApp (EApp (EApp (EVar "foldExpr") (EApp (EVar "closedRefs") (EVar "defined"))) (EListLit)) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "clauses"))))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "entry")) (EBlock (DoLet false false (PVar "body") (EMatch (EVar "entry") (arm (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "expr"))) () (EVar "expr")) (arm (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "expr"))) () (EVar "expr")))) (DoExpr (EApp (EApp (EVar "add") (EApp (EVar "routeKey") (EApp (EVar "entryKey") (EVar "entry")))) (EApp (EApp (EApp (EVar "foldExpr") (EApp (EVar "closedRefs") (EVar "defined"))) (EListLit)) (EVar "body"))))))) (EVar "impls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EVar "graph")) (EVar "seen")) (EApp (EApp (EVar "map") (EApp (EVar "valueKey") (EVar "defined"))) (EVar "valueRoots")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EApp (EVar "valueKey") (EVar "defined")) (EApp (EVar "bindKey") (EVar "b")))) (EVar "seen")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "routeKey") (EApp (EVar "entryKey") (EVar "e")))) (EVar "seen")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
-(DTypeSig false "bindKey" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "bindKey" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
-(DTypeSig false "valueKey" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "valueKey" ((PVar "defined") (PVar "name")) (EApp (EApp (EVar "encodePair") (ELit (LString "value"))) (EApp (EApp (EVar "canonKey") (EVar "defined")) (EVar "name"))))
-(DTypeSig false "routeKey" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "routeKey" ((PVar "key")) (EApp (EApp (EVar "encodePair") (ELit (LString "instance"))) (EVar "key")))
-(DTypeSig false "routeRefs" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "routeRefs" ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "supers"))) (EBinOp "::" (EApp (EVar "routeKey") (EVar "key")) (EApp (EApp (EVar "flatMap") (EVar "routeRefs")) (EBinOp "++" (EVar "reqs") (EVar "supers")))))
-(DFunDef false "routeRefs" ((PCon "RProj" (PVar "route") PWild)) (EApp (EVar "routeRefs") (EVar "route")))
-(DFunDef false "routeRefs" ((PCon "RNone")) (EListLit))
-(DFunDef false "routeRefs" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "routeRefs" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "routeRefs" ((PCon "RScalar" PWild)) (EListLit))
-(DTypeSig false "closedRefs" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "closedRefs" ((PVar "defined") (PVar "acc") (PCon "CVar" (PVar "name") PWild)) (EBinOp "::" (EApp (EApp (EVar "valueKey") (EVar "defined")) (EVar "name")) (EVar "acc")))
-(DFunDef false "closedRefs" ((PVar "defined") (PVar "acc") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EApp (EApp (EVar "valueKey") (EVar "defined")) (EVar "name")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "routeRefs")) (EVar "routes")) (EVar "acc"))))
-(DFunDef false "closedRefs" (PWild (PVar "acc") (PCon "CMethod" PWild (PVar "evidence"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "routeRefs")) (EBinOp "::" (EFieldAccess (EVar "evidence") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "evidence") "mePrereqs") (EFieldAccess (EVar "evidence") "meContext")))) (EVar "acc")))
-(DFunDef false "closedRefs" (PWild (PVar "acc") PWild) (EVar "acc"))
-(DTypeSig false "definedKeys" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "definedKeys" ((PVar "groups")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "insertInPlace") (EApp (EVar "bindKey") (EVar "b"))) (ELit LUnit)) (EVar "s")))) (EVar "groups"))) (DoExpr (EVar "s"))))
-(DTypeSig false "canonKey" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "canonKey" ((PVar "defined") (PVar "n")) (EBlock (DoLet false false (PVar "mangled") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "n"))) (DoExpr (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "defined")) (EVar "n") (EIf (EApp (EApp (EVar "has") (EVar "mangled")) (EVar "defined")) (EVar "mangled") (EVar "n"))))))
+(DFunDef false "reachProgram" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (ERecordCreate "Reach" ((fa "functions" (EApp (EVar "new") (ELit LUnit))) (fa "instances" (EApp (EVar "new") (ELit LUnit))) (fa "resolved" (EApp (EVar "new") (ELit LUnit))) (fa "markedFunctions" (EApp (EVar "new") (ELit LUnit))) (fa "markedInstances" (EApp (EVar "new") (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "addBodies") (EVar "name")) (EApp (EApp (EVar "map") (EVar "clauseBody")) (EVar "clauses"))) (EFieldAccess (EVar "reach") "functions")))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "entry")) (EApp (EApp (EApp (EVar "addBodies") (EApp (EVar "entryKey") (EVar "entry"))) (EListLit (EApp (EVar "entryBody") (EVar "entry")))) (EFieldAccess (EVar "reach") "instances")))) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "walkReached") (EVar "reach")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "markFunction") (EVar "reach"))) (EListLit)) (EVar "valueRoots")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EApp (EApp (EVar "has") (EVar "name")) (EFieldAccess (EVar "reach") "markedFunctions")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EApp (EApp (EVar "has") (EApp (EVar "entryKey") (EVar "entry"))) (EFieldAccess (EVar "reach") "markedInstances")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
+(DTypeSig false "addBodies" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr"))) (TyCon "Unit")))))
+(DFunDef false "addBodies" ((PVar "key") (PVar "bodies") (PVar "table")) (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EBinOp "++" (EVar "bodies") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EVar "table")))) (EVar "table")))
+(DTypeSig false "entryBody" (TyFun (TyCon "CImplEntry") (TyCon "CExpr")))
+(DFunDef false "entryBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
+(DFunDef false "entryBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
+(DTypeSig false "walkReached" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyCon "Unit"))))
+(DFunDef false "walkReached" (PWild (PList)) (ELit LUnit))
+(DFunDef false "walkReached" ((PVar "reach") (PCons (PCon "Function" (PVar "name")) (PVar "work"))) (EApp (EApp (EVar "walkReached") (EVar "reach")) (EApp (EApp (EApp (EVar "markBodies") (EVar "reach")) (EVar "work")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "name")) (EFieldAccess (EVar "reach") "functions")))))
+(DFunDef false "walkReached" ((PVar "reach") (PCons (PCon "Instance" (PVar "key")) (PVar "work"))) (EApp (EApp (EVar "walkReached") (EVar "reach")) (EApp (EApp (EApp (EVar "markBodies") (EVar "reach")) (EVar "work")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EFieldAccess (EVar "reach") "instances")))))
+(DTypeSig false "markBodies" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markBodies" ((PVar "reach")) (EApp (EVar "fold") (EApp (EVar "foldExpr") (EApp (EVar "markRefs") (EVar "reach")))))
+(DTypeSig false "markRefs" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markRefs" ((PVar "reach") (PVar "work") (PCon "CVar" (PVar "name") PWild)) (EApp (EApp (EApp (EVar "markFunction") (EVar "reach")) (EVar "work")) (EVar "name")))
+(DFunDef false "markRefs" ((PVar "reach") (PVar "work") (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "markRoute") (EVar "reach"))) (EApp (EApp (EApp (EVar "markFunction") (EVar "reach")) (EVar "work")) (EVar "name"))) (EVar "routes")))
+(DFunDef false "markRefs" ((PVar "reach") (PVar "work") (PCon "CMethod" PWild (PVar "evidence"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "markRoute") (EVar "reach"))) (EVar "work")) (EBinOp "::" (EFieldAccess (EVar "evidence") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "evidence") "mePrereqs") (EFieldAccess (EVar "evidence") "meContext")))))
+(DFunDef false "markRefs" (PWild (PVar "work") PWild) (EVar "work"))
+(DTypeSig false "markFunction" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markFunction" ((PVar "reach") (PVar "work") (PVar "name")) (EMatch (EApp (EApp (EApp (EVar "getOrInsertWithInPlace") (EApp (EVar "bindingOf") (EFieldAccess (EVar "reach") "functions"))) (EVar "name")) (EFieldAccess (EVar "reach") "resolved")) (arm (PCon "Some" (PVar "binding")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "binding")) (EFieldAccess (EVar "reach") "markedFunctions"))))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "binding")) (ELit LUnit)) (EFieldAccess (EVar "reach") "markedFunctions"))) (DoExpr (EBinOp "::" (EApp (EVar "Function") (EVar "binding")) (EVar "work"))))) (arm PWild () (EVar "work"))))
+(DTypeSig false "markRoute" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markRoute" ((PVar "reach")) (ELetGroup ((lgb "go" (clause ((PVar "work") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "supers"))) (EApp (EApp (EApp (EVar "fold") (EVar "go")) (EApp (EApp (EApp (EVar "markInstance") (EVar "reach")) (EVar "work")) (EVar "key"))) (EBinOp "++" (EVar "reqs") (EVar "supers")))) (clause ((PVar "work") (PCon "RProj" (PVar "route") PWild)) (EApp (EApp (EVar "go") (EVar "work")) (EVar "route"))) (clause ((PVar "work") (PCon "RNone")) (EVar "work")) (clause ((PVar "work") (PCon "RDict" PWild)) (EVar "work")) (clause ((PVar "work") (PCon "RDictFwd" PWild)) (EVar "work")) (clause ((PVar "work") (PCon "RScalar" PWild)) (EVar "work")))) (EVar "go")))
+(DTypeSig false "markInstance" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markInstance" ((PVar "reach") (PVar "work") (PVar "key")) (EIf (EApp (EApp (EVar "has") (EVar "key")) (EFieldAccess (EVar "reach") "markedInstances")) (EVar "work") (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (ELit LUnit)) (EFieldAccess (EVar "reach") "markedInstances"))) (DoExpr (EBinOp "::" (EApp (EVar "Instance") (EVar "key")) (EVar "work")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "bindingOf" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "bindingOf" ((PVar "functions") (PVar "name")) (EIf (EApp (EApp (EVar "has") (EVar "name")) (EVar "functions")) (EApp (EVar "Some") (EVar "name")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "name"))) (DoExpr (EIf (EApp (EApp (EVar "has") (EVar "exported")) (EVar "functions")) (EApp (EVar "Some") (EVar "exported")) (EVar "None")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Route" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CClause" true) (mem "CExpr" true) (mem "MethodEvidence" true) (mem "CBind" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "clauseBody" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
-(DUse false (UseGroup ("support" "graph") ((mem "markReachable" false))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false) (mem "getOrInsertWithInPlace" false))))
+(DData Private "Reached" () ((variant "Function" (ConPos (TyCon "String"))) (variant "Instance" (ConPos (TyCon "String")))) ())
+(DData Private "Reach" () ((variant "Reach" (ConNamed (field "functions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr")))) (field "instances" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr")))) (field "resolved" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))) (field "markedFunctions" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "markedInstances" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")))))) ())
 (DTypeSig true "reachProgram" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "reachProgram" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "defined") (EApp (EVar "definedKeys") (EVar "groups"))) (DoLet false false (PVar "graph") (EApp (EVar "new") (ELit LUnit))) (DoLet false true (PVar "add") (ELam ((PVar "key")) (ELam ((PVar "refs")) (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EBinOp "++" (EVar "refs") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EVar "graph")))) (EVar "graph"))))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EMethodRef "add") (EApp (EApp (EVar "valueKey") (EVar "defined")) (EVar "name"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "clause")) (EApp (EApp (EApp (EVar "foldExpr") (EApp (EVar "closedRefs") (EVar "defined"))) (EListLit)) (EApp (EVar "clauseBody") (EVar "clause"))))) (EVar "clauses"))))) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "entry")) (EBlock (DoLet false false (PVar "body") (EMatch (EVar "entry") (arm (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "expr"))) () (EVar "expr")) (arm (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "expr"))) () (EVar "expr")))) (DoExpr (EApp (EApp (EMethodRef "add") (EApp (EVar "routeKey") (EApp (EVar "entryKey") (EVar "entry")))) (EApp (EApp (EApp (EVar "foldExpr") (EApp (EVar "closedRefs") (EVar "defined"))) (EListLit)) (EVar "body"))))))) (EVar "impls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EVar "graph")) (EVar "seen")) (EApp (EApp (EMethodRef "map") (EApp (EVar "valueKey") (EVar "defined"))) (EVar "valueRoots")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EApp (EVar "has") (EApp (EApp (EVar "valueKey") (EVar "defined")) (EApp (EVar "bindKey") (EVar "b")))) (EVar "seen")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EApp (EVar "has") (EApp (EVar "routeKey") (EApp (EVar "entryKey") (EVar "e")))) (EVar "seen")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
-(DTypeSig false "bindKey" (TyFun (TyCon "CBind") (TyCon "String")))
-(DFunDef false "bindKey" ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EVar "name"))
-(DTypeSig false "valueKey" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "valueKey" ((PVar "defined") (PVar "name")) (EApp (EApp (EVar "encodePair") (ELit (LString "value"))) (EApp (EApp (EVar "canonKey") (EVar "defined")) (EVar "name"))))
-(DTypeSig false "routeKey" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "routeKey" ((PVar "key")) (EApp (EApp (EVar "encodePair") (ELit (LString "instance"))) (EVar "key")))
-(DTypeSig false "routeRefs" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "routeRefs" ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "supers"))) (EBinOp "::" (EApp (EVar "routeKey") (EVar "key")) (EApp (EApp (EDictApp "flatMap") (EVar "routeRefs")) (EBinOp "++" (EVar "reqs") (EVar "supers")))))
-(DFunDef false "routeRefs" ((PCon "RProj" (PVar "route") PWild)) (EApp (EVar "routeRefs") (EVar "route")))
-(DFunDef false "routeRefs" ((PCon "RNone")) (EListLit))
-(DFunDef false "routeRefs" ((PCon "RDict" PWild)) (EListLit))
-(DFunDef false "routeRefs" ((PCon "RDictFwd" PWild)) (EListLit))
-(DFunDef false "routeRefs" ((PCon "RScalar" PWild)) (EListLit))
-(DTypeSig false "closedRefs" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "closedRefs" ((PVar "defined") (PVar "acc") (PCon "CVar" (PVar "name") PWild)) (EBinOp "::" (EApp (EApp (EVar "valueKey") (EVar "defined")) (EVar "name")) (EVar "acc")))
-(DFunDef false "closedRefs" ((PVar "defined") (PVar "acc") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "::" (EApp (EApp (EVar "valueKey") (EVar "defined")) (EVar "name")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "routeRefs")) (EVar "routes")) (EVar "acc"))))
-(DFunDef false "closedRefs" (PWild (PVar "acc") (PCon "CMethod" PWild (PVar "evidence"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "routeRefs")) (EBinOp "::" (EFieldAccess (EVar "evidence") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "evidence") "mePrereqs") (EFieldAccess (EVar "evidence") "meContext")))) (EVar "acc")))
-(DFunDef false "closedRefs" (PWild (PVar "acc") PWild) (EVar "acc"))
-(DTypeSig false "definedKeys" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "definedKeys" ((PVar "groups")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "b")) (EApp (EApp (EApp (EVar "insertInPlace") (EApp (EVar "bindKey") (EVar "b"))) (ELit LUnit)) (EVar "s")))) (EVar "groups"))) (DoExpr (EVar "s"))))
-(DTypeSig false "canonKey" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "canonKey" ((PVar "defined") (PVar "n")) (EBlock (DoLet false false (PVar "mangled") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "n"))) (DoExpr (EIf (EApp (EApp (EVar "has") (EVar "n")) (EVar "defined")) (EVar "n") (EIf (EApp (EApp (EVar "has") (EVar "mangled")) (EVar "defined")) (EVar "mangled") (EVar "n"))))))
+(DFunDef false "reachProgram" ((PVar "valueRoots") (PCon "CProgram" (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts"))) (EBlock (DoLet false false (PVar "reach") (ERecordCreate "Reach" ((fa "functions" (EApp (EVar "new") (ELit LUnit))) (fa "instances" (EApp (EVar "new") (ELit LUnit))) (fa "resolved" (EApp (EVar "new") (ELit LUnit))) (fa "markedFunctions" (EApp (EVar "new") (ELit LUnit))) (fa "markedInstances" (EApp (EVar "new") (ELit LUnit)))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EApp (EVar "addBodies") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "clauseBody")) (EVar "clauses"))) (EFieldAccess (EVar "reach") "functions")))) (EVar "groups"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "entry")) (EApp (EApp (EApp (EVar "addBodies") (EApp (EVar "entryKey") (EVar "entry"))) (EListLit (EApp (EVar "entryBody") (EVar "entry")))) (EFieldAccess (EVar "reach") "instances")))) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "walkReached") (EVar "reach")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "markFunction") (EVar "reach"))) (EListLit)) (EVar "valueRoots")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "filterList") (ELam ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EApp (EApp (EVar "has") (EVar "name")) (EFieldAccess (EVar "reach") "markedFunctions")))) (EVar "groups"))) (EVar "ctorArs")) (EVar "ctorTypes")) (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EApp (EApp (EVar "has") (EApp (EVar "entryKey") (EVar "entry"))) (EFieldAccess (EVar "reach") "markedInstances")))) (EVar "impls"))) (EVar "mctx")) (EVar "facts")))))
+(DTypeSig false "addBodies" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr"))) (TyCon "Unit")))))
+(DFunDef false "addBodies" ((PVar "key") (PVar "bodies") (PVar "table")) (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EBinOp "++" (EVar "bodies") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EVar "table")))) (EVar "table")))
+(DTypeSig false "entryBody" (TyFun (TyCon "CImplEntry") (TyCon "CExpr")))
+(DFunDef false "entryBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
+(DFunDef false "entryBody" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EVar "body"))
+(DTypeSig false "walkReached" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyCon "Unit"))))
+(DFunDef false "walkReached" (PWild (PList)) (ELit LUnit))
+(DFunDef false "walkReached" ((PVar "reach") (PCons (PCon "Function" (PVar "name")) (PVar "work"))) (EApp (EApp (EVar "walkReached") (EVar "reach")) (EApp (EApp (EApp (EVar "markBodies") (EVar "reach")) (EVar "work")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "name")) (EFieldAccess (EVar "reach") "functions")))))
+(DFunDef false "walkReached" ((PVar "reach") (PCons (PCon "Instance" (PVar "key")) (PVar "work"))) (EApp (EApp (EVar "walkReached") (EVar "reach")) (EApp (EApp (EApp (EVar "markBodies") (EVar "reach")) (EVar "work")) (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EVar "key")) (EFieldAccess (EVar "reach") "instances")))))
+(DTypeSig false "markBodies" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markBodies" ((PVar "reach")) (EApp (EMethodRef "fold") (EApp (EVar "foldExpr") (EApp (EVar "markRefs") (EVar "reach")))))
+(DTypeSig false "markRefs" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markRefs" ((PVar "reach") (PVar "work") (PCon "CVar" (PVar "name") PWild)) (EApp (EApp (EApp (EVar "markFunction") (EVar "reach")) (EVar "work")) (EVar "name")))
+(DFunDef false "markRefs" ((PVar "reach") (PVar "work") (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "markRoute") (EVar "reach"))) (EApp (EApp (EApp (EVar "markFunction") (EVar "reach")) (EVar "work")) (EVar "name"))) (EVar "routes")))
+(DFunDef false "markRefs" ((PVar "reach") (PVar "work") (PCon "CMethod" PWild (PVar "evidence"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "markRoute") (EVar "reach"))) (EVar "work")) (EBinOp "::" (EFieldAccess (EVar "evidence") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "evidence") "mePrereqs") (EFieldAccess (EVar "evidence") "meContext")))))
+(DFunDef false "markRefs" (PWild (PVar "work") PWild) (EVar "work"))
+(DTypeSig false "markFunction" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markFunction" ((PVar "reach") (PVar "work") (PVar "name")) (EMatch (EApp (EApp (EApp (EVar "getOrInsertWithInPlace") (EApp (EVar "bindingOf") (EFieldAccess (EVar "reach") "functions"))) (EVar "name")) (EFieldAccess (EVar "reach") "resolved")) (arm (PCon "Some" (PVar "binding")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "binding")) (EFieldAccess (EVar "reach") "markedFunctions"))))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "binding")) (ELit LUnit)) (EFieldAccess (EVar "reach") "markedFunctions"))) (DoExpr (EBinOp "::" (EApp (EVar "Function") (EVar "binding")) (EVar "work"))))) (arm PWild () (EVar "work"))))
+(DTypeSig false "markRoute" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markRoute" ((PVar "reach")) (ELetGroup ((lgb "go" (clause ((PVar "work") (PCon "RKey" (PVar "key") (PVar "reqs") (PVar "supers"))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "go")) (EApp (EApp (EApp (EVar "markInstance") (EVar "reach")) (EVar "work")) (EVar "key"))) (EBinOp "++" (EVar "reqs") (EVar "supers")))) (clause ((PVar "work") (PCon "RProj" (PVar "route") PWild)) (EApp (EApp (EVar "go") (EVar "work")) (EVar "route"))) (clause ((PVar "work") (PCon "RNone")) (EVar "work")) (clause ((PVar "work") (PCon "RDict" PWild)) (EVar "work")) (clause ((PVar "work") (PCon "RDictFwd" PWild)) (EVar "work")) (clause ((PVar "work") (PCon "RScalar" PWild)) (EVar "work")))) (EVar "go")))
+(DTypeSig false "markInstance" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "Reached")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Reached"))))))
+(DFunDef false "markInstance" ((PVar "reach") (PVar "work") (PVar "key")) (EIf (EApp (EApp (EVar "has") (EVar "key")) (EFieldAccess (EVar "reach") "markedInstances")) (EVar "work") (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (ELit LUnit)) (EFieldAccess (EVar "reach") "markedInstances"))) (DoExpr (EBinOp "::" (EApp (EVar "Instance") (EVar "key")) (EVar "work")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "bindingOf" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CExpr"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "bindingOf" ((PVar "functions") (PVar "name")) (EIf (EApp (EApp (EVar "has") (EVar "name")) (EVar "functions")) (EApp (EVar "Some") (EVar "name")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "name"))) (DoExpr (EIf (EApp (EApp (EVar "has") (EVar "exported")) (EVar "functions")) (EApp (EVar "Some") (EVar "exported")) (EVar "None")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

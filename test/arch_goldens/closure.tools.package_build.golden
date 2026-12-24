@@ -84,6 +84,7 @@ ir.core_pass
 ir.core_specialize
 ir.core_specialize_report
 ir.core_walk
+ir.dispatch_reach
 ir.extern_lower
 ir.extern_types
 ir.extern_uses
