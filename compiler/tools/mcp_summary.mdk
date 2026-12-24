@@ -363,8 +363,13 @@ referencesLines : Json -> List String
 referencesLines doc =
   let locations = items "locations" doc
   let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
+  let elsewhere = match intField "otherRecordsUses" doc
+    None => []
+    Some n => [
+      "A check of the project decided which places name this field. Not listed, as they name another record's field of the same name or read a `Ref`: \{n}.",
+    ]
   "\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts."
-    :: flatMap referenceLines runs
+    :: flatMap referenceLines runs ++ elsewhere
 
 implementationsLines : Json -> List String
 implementationsLines doc = match textField "note" doc
@@ -460,7 +465,7 @@ possibleReason why = match intField "possibleFieldUses" why
     let places =
       if n == 1 then "1 more place reads" else "\{n} more places read"
     [
-      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and they are:",
+      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and a check of the project could not tell them apart, which it does when the project has no errors of its own. They are:",
     ]
 
 {- | A medaka_find search: each symbol with its place, handle, signature, doc

@@ -235,11 +235,21 @@ are on disk at the call. What a name means is the reference index's answer
   | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
   | `fileLimitReached` | files past the number one call reads |
   | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
-  | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines |
+  | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines. Given only where a check could not decide them (below) |
   | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
   | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
+- **The uses of a record field are decided by a check.** Where a file reaches two
+  fields of one name, the index cannot say which a `r.name` reads. `medaka_find`
+  then asks the compiler, as `medaka_rename` does: it checks the project with the
+  field under another name, in memory, and the places that become errors are the
+  field's. They are listed with the others, and `otherRecordsUses` counts the places
+  that were another record's. Nothing is written. The first such call of a session
+  checks the project (tens of seconds on a large one), a later one takes a few
+  seconds, and the same question of unchanged sources is answered from memory.
+  While the project has errors of its own the check decides nothing, and the
+  answer is the `possibleUses` one above.
 - **Every identifier of the project is accounted for** (`compiler/tools/token_account.mdk`).
   Each one is matched to what the index recorded; one that is left over is an
   `unresolvedNames` entry when it is spelled as the symbol asked about. `compiler/tools/token_account_test.mdk`
@@ -396,7 +406,7 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
-| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "incomplete"?}`; the misses and ambiguities of a definition |
+| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has neither other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
 | `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |

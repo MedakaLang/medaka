@@ -95,6 +95,25 @@ refuse : String -> String -> List Site -> Result Refusal a
 refuse code why places =
   Err Refusal { rfCode = code, rfWhy = why, rfPlaces = places }
 
+{- | The uses of a field's name that read the field of [target], among those the index
+   cannot tell from another record's: what [check] says of the project with the field
+   renamed, as a rename of it decides them.  Nothing is written. -}
+export
+readersOf : (List FileEdit -> <IO> FieldCheck) ->
+  Snapshot ->
+  Target ->
+  <IO> Result Refusal (List Site)
+readersOf check snap target =
+  let targets = withTwin snap target
+  let old = nameOf target
+  -- A name no record is likely to have: one a reached record has is refused.
+  let new = "\{old}Zq7"
+  do
+    undecided <- checkFields snap targets new
+    match undecided
+      [] => Ok []
+      _ => decided check (editsOf snap targets old new) (old, new) undecided
+
 -- The rename of [target] to [new] over the project of [snap], whose standard library is
 -- at [stdlibDir].  [check] is the compiler's word on the project with edits made, which
 -- decides the uses of a field that the index cannot (`tools.field_uses`).

@@ -62,7 +62,9 @@ import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
 import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
 import tools.change_check.{Toolchain(..)}
-import tools.mcp_edits.{renameDescription, renameReply, renameSchema}
+import tools.mcp_edits.{
+  fieldReaders, renameDescription, renameReply, renameSchema
+}
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
 import tools.mcp_changed.{
@@ -513,7 +515,7 @@ callTool state runtimeSrc coreSrc stdlibDir name given =
   let args = lineFromZero given
   match lookupTool name mcpTools
     Some (McpTool _ _ _ handler) => Some (if name == "medaka_find" then
-      findReply state stdlibDir args
+      findReply state toolchain args
     else if name == "medaka_rename" then
       renameReply session toolchain args
     else if name == "medaka_check" then
@@ -539,8 +541,9 @@ lineFromZero args = match (asObject args, fieldInt "line" args)
 
 -- medaka_find: a name's declaration and uses, declarations by a part of their name,
 -- or a file's outline.
-findReply : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
-findReply state stdlibDir args =
+findReply : Ref McpSyntaxState -> Toolchain -> Json -> <IO> ToolReply
+findReply state toolchain args =
+  let stdlibDir = toolchain.tcStdlibDir
   let (McpSyntaxState _ _ _ session) = !state
   let isGiven key = match get key args
     None | Some JNull | Some (JString "") => False
@@ -553,7 +556,9 @@ findReply state stdlibDir args =
         "medaka_find: give a `name`, a `query`, or a `file` to outline"
   else match optionOr "uses" (fieldStr "what" args)
     "uses" =>
-      navigated ReferencesAnswer (referencesReply session stdlibDir args)
+      navigated
+        ReferencesAnswer
+        (referencesReply (fieldReaders toolchain) session stdlibDir args)
     "definition" =>
       navigated DefinitionAnswer (definitionReply session stdlibDir args)
     "impls" =>
@@ -565,8 +570,15 @@ findReply state stdlibDir args =
         "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
 
 runFindTool : String -> String -> String -> Json -> <IO> ToolReply
-runFindTool _runtimeSrc _coreSrc stdlibDir args =
-  findReply (Ref (emptyMcpSyntaxState ())) stdlibDir args
+runFindTool runtimeSrc coreSrc stdlibDir args =
+  findReply
+    (Ref (emptyMcpSyntaxState ()))
+    Toolchain {
+      tcStdlibDir = stdlibDir,
+      tcRuntimeSrc = runtimeSrc,
+      tcCoreSrc = coreSrc,
+    }
+    args
 
 lookupTool : String -> List McpTool -> Option McpTool
 lookupTool _ [] = None

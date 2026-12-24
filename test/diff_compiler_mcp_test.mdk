@@ -3125,6 +3125,61 @@ changeCheckRun dir =
 
 test "tool against shell: checking a change" = withScratchDir changeCheckRun
 
+-- `grep -w name` gives the six lines of both records' field; the tool gives the
+-- three places of the one asked for, and counts the other's two that a check told
+-- from them.
+usesOfEqualNamesRun : String -> <Exec, IO, FileRead> Expectation
+usesOfEqualNamesRun dir =
+  let staged = do
+    _ <- shellProjectIn dir
+    answers <- sessionAnswers dir [
+      ("medaka_find", jObject [("name", JString "Person.name")]),
+      ("medaka_find", jObject [("name", JString "Town.name")]),
+    ]
+    grepped <- shellIn dir "grep -cw name lib.mdk main.mdk"
+    Ok (answers, grepped)
+  match staged
+    Err e => fail e
+    Ok ([person, town], (grepped, _)) =>
+      let text = resultText person
+      expectEach [
+        (
+          "the field's own places",
+          expectTextContainsAll
+            [
+              "3 references in 2 files",
+              "data Person = { name : String }",
+              "greet p = \"hi \" ++ p.name",
+              "println (greet Person { name = \"Ada\" })",
+            ]
+            text,
+        ),
+        (
+          "none of the other record's",
+          expectAll [
+            expectFalse (contains "label t = t.name" text),
+            expectFalse (contains "INCOMPLETE" text),
+            expectTextContainsAll
+              ["another record's field of the same name or read a `Ref`: 2."]
+              text,
+          ],
+        ),
+        (
+          "the other record's are its own",
+          expectAll [
+            expectTextContainsAll
+              ["3 references in 2 files", "label t = t.name"]
+              (resultText town),
+            expectFalse (contains "p.name" (resultText town)),
+          ],
+        ),
+        ("grep counts both", expectEqual "lib.mdk:3\nmain.mdk:3\n" grepped),
+      ]
+    Ok _ => fail "expected two answers"
+
+test "tool against shell: the uses of one of two equal field names" =
+  withScratchDir usesOfEqualNamesRun
+
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String
 sedRename =
