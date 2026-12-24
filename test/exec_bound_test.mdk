@@ -542,6 +542,18 @@ heldReachTree dir = do
 test "a built program's own manifest admits what the program does" =
   expectBuilt reachTree "reach" [] [] (reached "done" "done" "done")
 
+-- The tree of `handed.mdk`: the file the test opens before the program starts.
+handedTree : String -> <FileWrite> Result String Unit
+handedTree dir = writeFile "\{dir}/kept.txt" "kept\n"
+
+test "a program runCommand starts is handed no descriptor its caller was started with" =
+  expectBuilt
+    handedTree
+    "handed"
+    []
+    ["sh", "-c", "exec 7<kept.txt; exec \"$0\""]
+    "the child read: 2 []\n"
+
 test "the system call filter holds what a built program starts" =
   expectBuilt probeTree "probed" [] [] (probed "EACCES" "EPERM")
 

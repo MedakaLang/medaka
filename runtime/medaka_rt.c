@@ -7349,6 +7349,30 @@ static void mdk_cmd_sigchld_restore(const struct sigaction *old) {
 
 extern char **environ;
 
+/* A program `runCommand` starts gets the three standard streams and no other
+ * descriptor.  One this process was started with, a log or a lock its host
+ * left open, is a file no label of the run names, and neither the runtime nor
+ * the kernel's profile judges a descriptor that is already open.  Every
+ * descriptor from 3 up is marked to close when a program is executed; the two
+ * the child's output goes to lose the mark where they are copied onto its
+ * standard streams. */
+static void mdk_cmd_keep_standard(void) {
+#ifdef __linux__
+#ifdef SYS_close_range
+  if (syscall(SYS_close_range, 3U, ~0U, 4U /* CLOSE_RANGE_CLOEXEC */) == 0) return;
+#endif
+  DIR *open_now = opendir("/proc/self/fd");
+  if (!open_now) return;
+  struct dirent *entry;
+  while ((entry = readdir(open_now))) {
+    int fd = atoi(entry->d_name);
+    int flags = fd > STDERR_FILENO ? fcntl(fd, F_GETFD) : -1;
+    if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+  }
+  closedir(open_now);
+#endif
+}
+
 /* Starts prog as posix_spawnp does, with its stdout and stderr on the two
  * descriptors: the child borrows this process's address space until it execs,
  * so a start costs the same from a large heap as from a small one, where fork
@@ -7439,6 +7463,7 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     return -1;
   }
 
+  mdk_cmd_keep_standard();
   pid_t pid = mdk_cmd_spawn(prog, argv, out_fd, err_fd);
   if (pid < 0) pid = fork();
   if (pid < 0) {

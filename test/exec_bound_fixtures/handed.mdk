@@ -1,0 +1,8 @@
+import string.{trim}
+
+-- Starts a shell that reads descriptor 7, which the test opened on a file
+-- before it started this program.  The row names no file, and the file is
+-- not the child's to read.
+main = match runCommand "/bin/sh" ["-c", "cat <&7"]
+  Ok (code, out, _) => println "the child read: \{code} [\{trim out}]"
+  Err e => println e
