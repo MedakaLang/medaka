@@ -37,7 +37,7 @@
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
 import string.{join, split}
 import char.{isDigit}
-import list.{findMap, head, init, last, reverse, unique}
+import list.{findMap, head, init, last, reverse, take, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
 import types.capability_policy.{
@@ -695,6 +695,41 @@ sourceRemarks absolute (Some source) policy
   ]
   | otherwise = []
 sourceRemarks _ None _ = []
+
+-- The next run of any program of the project reads these again: the modules
+-- this one imports and the manifests that say how they are read.  [paths]
+-- are those files, without the program's own source file.  A manifest is
+-- more than a source: `allow-internal` in it lifts a check from every later
+-- run.
+export
+loadedRemarks : (String -> String) -> List String -> RunPolicy -> List String
+loadedRemarks absolute paths policy =
+  match filter (writeAdmits absolute policy) paths
+    [] => []
+    admitted =>
+      let named = join ", " (map (path => "`\{path}`") (take 3 admitted))
+      let rest = length admitted - 3
+      let more = if rest > 0 then " and \{intToString rest} more" else ""
+      [
+        "`FileWrite` admits files the program is made of (\{named}\{more}): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
+      ]
+
+-- The warnings `medaka test --policy` prints.  The kernel holds a test run
+-- to nothing, so the remarks about how wide its rules are for a started
+-- program do not apply; what applies is that such a program is not held at
+-- all.  [absolute] is as for `policyRemarks`.
+export
+testRemarks : (String -> String) -> RunPolicy -> List String
+testRemarks absolute policy =
+  let started = match lookupAssoc "Exec" policy.grants
+    Some _ => [
+      "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux",
+    ]
+    None => []
+  execWriteRemarks absolute policy
+    ++ policyFileRemarks absolute policy
+    ++ hostRemarks policy
+    ++ started
 
 -- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
 grantedHosts : RunPolicy -> List String

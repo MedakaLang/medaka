@@ -1,7 +1,7 @@
 import tools.run_policy.{
   RunPolicy(..), Grant(..), decidingEntries, entryCount, readPolicy,
   policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn,
-  manifestRemarks
+  manifestRemarks, loadedRemarks, testRemarks
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
@@ -307,6 +307,56 @@ remarksOn file entry grants = policyRemarks (absoluteIn
   grants = grants,
   declared = [],
 }
+
+-- What `loadedRemarks` says of [paths] under a `FileWrite` grant of [written].
+loadedUnder : List String -> List String -> List String
+loadedUnder written paths = loadedRemarks (absoluteIn
+  "/home/u/proj") paths RunPolicy {
+  file = "pol.toml",
+  grants = [("FileWrite", Elements written)],
+  declared = [],
+}
+
+test "a write grant that admits an imported module or a manifest is remarked" = expectAll
+  [
+    expectEqual
+      [
+        "`FileWrite` admits files the program is made of (`lib/x.mdk`, `medaka.toml`): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
+      ]
+      (loadedUnder
+        ["lib/*", "medaka.toml"]
+        ["lib/x.mdk", "/opt/medaka/stdlib/list.mdk", "medaka.toml"]),
+    expectEqual
+      [
+        "`FileWrite` admits files the program is made of (`a/1.mdk`, `a/2.mdk`, `a/3.mdk` and 2 more): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
+      ]
+      (loadedUnder
+        ["a/*"]
+        ["a/1.mdk", "a/2.mdk", "a/3.mdk", "a/4.mdk", "a/5.mdk"]),
+    expectEqual [] (loadedUnder ["out/*"] ["lib/x.mdk", "medaka.toml"]),
+  ]
+
+-- What `testRemarks` says of [grants] in the policy file `pol.toml`.
+testRemarksOf : List (String, Grant) -> List String
+testRemarksOf grants = testRemarks (absoluteIn "/home/u/proj") RunPolicy {
+  file = "pol.toml",
+  grants = grants,
+  declared = [],
+}
+
+test "a test run is told that the kernel does not hold what a test starts" = expectAll
+  [
+    expectEqual
+      [
+        "`FileWrite` admits this policy file (`pol.toml`): a run can change what the next run is granted; keep the policy outside every write grant",
+        "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux",
+      ]
+      (testRemarksOf [
+        ("Exec", Elements ["/bin/cat"]),
+        ("FileWrite", Elements ["pol.toml"]),
+      ]),
+    expectEqual [] (testRemarksOf [("FileRead", Elements ["in/*"])]),
+  ]
 
 remarksOf : List (String, Grant) -> List String
 remarksOf grants = remarksOn "pol.toml" (Some "main.mdk") grants

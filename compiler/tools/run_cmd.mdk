@@ -32,7 +32,7 @@ import support.timer.{
   perfEnabled, now, emitPhase, emitPhaseAO, allocSnap, emitTotal, perfArm,
   emitAbortTotal, perfSinkOn
 }
-import list.{last, take}
+import list.{last, take, unique}
 import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{
@@ -40,10 +40,10 @@ import tools.target_check.{
 }
 import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{
-  RunPolicy, readPolicy, policyFileBounds, policyRemarks, absoluteIn,
-  policyProfile
+  RunPolicy, readPolicy, policyFileBounds, policyRemarks, loadedRemarks,
+  absoluteIn, policyProfile
 }
-import support.path.{hostTextAt}
+import support.path.{hostTextAt, joinPath}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..), programIsCore}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -430,6 +430,23 @@ remarkPolicy entry policy =
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
     (policyRemarks absolute entry policy)
 
+-- Prints what `loadedRemarks` says about [paths], the files the program was
+-- loaded from, without its [entry], which `policyRemarks` speaks of.
+remarkLoaded : String -> List String -> RunPolicy -> <IO> Unit
+remarkLoaded entry paths policy =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  let others = filter (path => absolute path /= absolute entry) paths
+  each
+    (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
+    (loadedRemarks absolute others policy)
+
+-- The manifests of the directories [roots] that have one.
+manifestsOf : List String -> <IO> List String
+manifestsOf roots =
+  filter fileExists (unique (map (root => joinPath root "medaka.toml") roots))
+
 -- The runtime's entry that hands a profile to the kernel
 -- (runtime/medaka_rt.c): "" when the profile holds the process, "elsewhere"
 -- on a system with no such mechanism, "none" on a Linux kernel without
@@ -599,6 +616,10 @@ prepareInvocation invocation sourcesMatch argv =
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
+      match (invocation, terms.policy)
+        (UserRun, Some held) if not jsonMode =>
+          remarkLoaded target (map snd pathMap ++ manifestsOf roots) held
+        _ => ()
       -- A prelude-shaped entry meets the prelude it is run over in the check, so
       -- one with no `main` to run is refused for that first, as `build` does.
       if any (entry => programIsCore (snd entry)) (last mods) then

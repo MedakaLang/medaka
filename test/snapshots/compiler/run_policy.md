@@ -1,5 +1,5 @@
 # META
-source_lines=722
+source_lines=757
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -41,7 +41,7 @@ stages=DESUGAR,MARK
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
 import string.{join, split}
 import char.{isDigit}
-import list.{findMap, head, init, last, reverse, unique}
+import list.{findMap, head, init, last, reverse, take, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
 import types.capability_policy.{
@@ -700,6 +700,41 @@ sourceRemarks absolute (Some source) policy
   | otherwise = []
 sourceRemarks _ None _ = []
 
+-- The next run of any program of the project reads these again: the modules
+-- this one imports and the manifests that say how they are read.  [paths]
+-- are those files, without the program's own source file.  A manifest is
+-- more than a source: `allow-internal` in it lifts a check from every later
+-- run.
+export
+loadedRemarks : (String -> String) -> List String -> RunPolicy -> List String
+loadedRemarks absolute paths policy =
+  match filter (writeAdmits absolute policy) paths
+    [] => []
+    admitted =>
+      let named = join ", " (map (path => "`\{path}`") (take 3 admitted))
+      let rest = length admitted - 3
+      let more = if rest > 0 then " and \{intToString rest} more" else ""
+      [
+        "`FileWrite` admits files the program is made of (\{named}\{more}): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
+      ]
+
+-- The warnings `medaka test --policy` prints.  The kernel holds a test run
+-- to nothing, so the remarks about how wide its rules are for a started
+-- program do not apply; what applies is that such a program is not held at
+-- all.  [absolute] is as for `policyRemarks`.
+export
+testRemarks : (String -> String) -> RunPolicy -> List String
+testRemarks absolute policy =
+  let started = match lookupAssoc "Exec" policy.grants
+    Some _ => [
+      "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux",
+    ]
+    None => []
+  execWriteRemarks absolute policy
+    ++ policyFileRemarks absolute policy
+    ++ hostRemarks policy
+    ++ started
+
 -- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
 grantedHosts : RunPolicy -> List String
 grantedHosts policy =
@@ -729,7 +764,7 @@ hostRemark pattern =
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("char") ((mem "isDigit" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true) (mem "FrozenAuthority" true))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "Permit" true) (mem "ioNotGranted" false) (mem "permitAmong" false) (mem "qualifiedLabel" false))))
@@ -871,6 +906,10 @@ hostRemark pattern =
 (DTypeSig false "sourceRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sourceRemarks" ((PVar "absolute") (PCon "Some" (PVar "source")) (PVar "policy")) (EIf (EApp (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy")) (EVar "source")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits the program's source file (`")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "`): a run can change the program the next run starts; keep the source outside every write grant")))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "sourceRemarks" (PWild (PCon "None") PWild) (EListLit))
+(DTypeSig true "loadedRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "loadedRemarks" ((PVar "absolute") (PVar "paths") (PVar "policy")) (EMatch (EApp (EApp (EVar "filter") (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy"))) (EVar "paths")) (arm (PList) () (EListLit)) (arm (PVar "admitted") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EVar "admitted"))))) (DoLet false false (PVar "rest") (EBinOp "-" (EApp (EVar "length") (EVar "admitted")) (ELit (LInt 3)))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "rest") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "rest")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits files the program is made of (")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant")))))))))
+(DTypeSig true "testRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "testRemarks" ((PVar "absolute") (PVar "policy")) (EBlock (DoLet false false (PVar "started") (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" PWild) () (EListLit (ELit (LString "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))) (EVar "started")))))
 (DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "grantedHosts" ((PVar "policy")) (EBlock (DoLet false true (PVar "onAxis") (ELam ((PVar "axes")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Host"))) (EVar "axes")) (arm (PCon "Some" (PCon "Some" (PVar "hosts"))) () (EVar "hosts")) (arm PWild () (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Net"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "hosts"))) () (EVar "hosts")) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "onAxis") (EVar "axes"))) (arm (PCon "Some" (PCon "Tables" (PVar "tables"))) () (EApp (EApp (EVar "flatMap") (EVar "onAxis")) (EApp (EVar "M.values") (EVar "tables")))) (arm PWild () (EListLit))))))
 (DTypeSig false "hostRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
@@ -882,7 +921,7 @@ hostRemark pattern =
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("char") ((mem "isDigit" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true) (mem "FrozenAuthority" true))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "Permit" true) (mem "ioNotGranted" false) (mem "permitAmong" false) (mem "qualifiedLabel" false))))
@@ -1024,6 +1063,10 @@ hostRemark pattern =
 (DTypeSig false "sourceRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sourceRemarks" ((PVar "absolute") (PCon "Some" (PVar "source")) (PVar "policy")) (EIf (EApp (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy")) (EVar "source")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits the program's source file (`")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "`): a run can change the program the next run starts; keep the source outside every write grant")))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "sourceRemarks" (PWild (PCon "None") PWild) (EListLit))
+(DTypeSig true "loadedRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "loadedRemarks" ((PVar "absolute") (PVar "paths") (PVar "policy")) (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy"))) (EVar "paths")) (arm (PList) () (EListLit)) (arm (PVar "admitted") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EVar "admitted"))))) (DoLet false false (PVar "rest") (EBinOp "-" (EApp (EMethodRef "length") (EVar "admitted")) (ELit (LInt 3)))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "rest") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "rest")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits files the program is made of (")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant")))))))))
+(DTypeSig true "testRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "testRemarks" ((PVar "absolute") (PVar "policy")) (EBlock (DoLet false false (PVar "started") (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" PWild) () (EListLit (ELit (LString "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))) (EVar "started")))))
 (DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "grantedHosts" ((PVar "policy")) (EBlock (DoLet false true (PVar "onAxis") (ELam ((PVar "axes")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Host"))) (EVar "axes")) (arm (PCon "Some" (PCon "Some" (PVar "hosts"))) () (EVar "hosts")) (arm PWild () (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Net"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "hosts"))) () (EVar "hosts")) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "onAxis") (EVar "axes"))) (arm (PCon "Some" (PCon "Tables" (PVar "tables"))) () (EApp (EApp (EDictApp "flatMap") (EVar "onAxis")) (EApp (EVar "M.values") (EVar "tables")))) (arm PWild () (EListLit))))))
 (DTypeSig false "hostRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
