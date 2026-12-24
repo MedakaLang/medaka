@@ -1,5 +1,5 @@
 # META
-source_lines=1907
+source_lines=1921
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -73,6 +73,7 @@ stages=DESUGAR,MARK
 --   (seat <name> <origin> <sparam> <bool>)    label, origin, parameter, pattern
 --   stop | (slit <str>) | (sname <name>)      `EffParamTy`
 --   (sset (<str> ...)) | (sproduct ((<name> <sparam>) ...))
+--   (sin <name> <origin> <str>)               a literal in a label's domain
 --   (constraint <name> (<ty> ...) <origin>)   a surface predicate
 --   (variant <name> <payload>)                `Variant`
 --   (pos (<ty> ...)) | (named ((field <name> <ty>) ...) <bool>)
@@ -386,6 +387,8 @@ effParamNode (EPName s) = tagged "sname" [SAtom s]
 effParamNode (EPSet members) = tagged "sset" [listSExp SAtom members]
 effParamNode (EPProduct axes) =
   tagged "sproduct" [listSExp (pairSExp SAtom effParamNode) axes]
+effParamNode (EPIn label origin s) =
+  tagged "sin" [SAtom label, originNode origin, SAtom s]
 
 constraintNode : Constraint -> SExp
 constraintNode c = tagged "constraint" [
@@ -1177,8 +1180,14 @@ decEffAtom path (SList [SAtom "seat", l, o, p, pat]) = do
 decEffAtom path node = misfit path [("seat", 4)] node
 
 effParamHeads : List (String, Int)
-effParamHeads =
-  [("stop", 0), ("slit", 1), ("sname", 1), ("sset", 1), ("sproduct", 1)]
+effParamHeads = [
+  ("stop", 0),
+  ("slit", 1),
+  ("sname", 1),
+  ("sset", 1),
+  ("sproduct", 1),
+  ("sin", 3),
+]
 
 decEffParam : Reader EffParamTy
 decEffParam _ (SAtom "stop") = Ok EPTop
@@ -1192,6 +1201,11 @@ decEffParam path (SList [SAtom "sproduct", axes]) =
   map
     EPProduct
     (decList (pairOfSExp expectAtom decEffParam) (at path "sproduct" 1) axes)
+decEffParam path (SList [SAtom "sin", l, o, s]) = do
+  label <- expectAtom (at path "sin" 1) l
+  origin <- decOrigin (at path "sin" 2) o
+  lit <- expectAtom (at path "sin" 3) s
+  Ok (EPIn label origin lit)
 decEffParam path node = misfit path effParamHeads node
 
 decConstraint : Reader Constraint
@@ -2050,6 +2064,7 @@ decodeParsed _ _ top =
 (DFunDef false "effParamNode" ((PCon "EPName" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "sname"))) (EListLit (EApp (EVar "SAtom") (EVar "s")))))
 (DFunDef false "effParamNode" ((PCon "EPSet" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "sset"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EVar "members")))))
 (DFunDef false "effParamNode" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "sproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "effParamNode"))) (EVar "axes")))))
+(DFunDef false "effParamNode" ((PCon "EPIn" (PVar "label") (PVar "origin") (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "sin"))) (EListLit (EApp (EVar "SAtom") (EVar "label")) (EApp (EVar "originNode") (EVar "origin")) (EApp (EVar "SAtom") (EVar "s")))))
 (DTypeSig false "constraintNode" (TyFun (TyCon "Constraint") (TyCon "SExp")))
 (DFunDef false "constraintNode" ((PVar "c")) (EApp (EApp (EVar "tagged") (ELit (LString "constraint"))) (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "c") "constraintHead")) (EApp (EApp (EVar "listSExp") (EVar "surfaceNode")) (EFieldAccess (EVar "c") "constraintArgs")) (EApp (EVar "originNode") (EFieldAccess (EVar "c") "constraintOrigin")))))
 (DTypeSig false "variantNode" (TyFun (TyCon "Variant") (TyCon "SExp")))
@@ -2342,13 +2357,14 @@ decodeParsed _ _ top =
 (DFunDef false "decEffAtom" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "seat"))) (PVar "l") (PVar "o") (PVar "p") (PVar "pat")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 1)))) (EVar "l"))) (ELam ((PVar "label")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 2)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decEffParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 3)))) (EVar "p"))) (ELam ((PVar "param")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 4)))) (EVar "pat"))) (ELam ((PVar "patterned")) (EApp (EVar "Ok") (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "label")) (fa "eatOrigin" (EVar "origin")) (fa "eatParam" (EVar "param")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "patterned"))))))))))))))
 (DFunDef false "decEffAtom" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "seat")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig false "effParamHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "effParamHeads" () (EListLit (ETuple (ELit (LString "stop")) (ELit (LInt 0))) (ETuple (ELit (LString "slit")) (ELit (LInt 1))) (ETuple (ELit (LString "sname")) (ELit (LInt 1))) (ETuple (ELit (LString "sset")) (ELit (LInt 1))) (ETuple (ELit (LString "sproduct")) (ELit (LInt 1)))))
+(DFunDef false "effParamHeads" () (EListLit (ETuple (ELit (LString "stop")) (ELit (LInt 0))) (ETuple (ELit (LString "slit")) (ELit (LInt 1))) (ETuple (ELit (LString "sname")) (ELit (LInt 1))) (ETuple (ELit (LString "sset")) (ELit (LInt 1))) (ETuple (ELit (LString "sproduct")) (ELit (LInt 1))) (ETuple (ELit (LString "sin")) (ELit (LInt 3)))))
 (DTypeSig false "decEffParam" (TyApp (TyCon "Reader") (TyCon "EffParamTy")))
 (DFunDef false "decEffParam" (PWild (PCon "SAtom" (PLit (LString "stop")))) (EApp (EVar "Ok") (EVar "EPTop")))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "slit"))) (PVar "s")))) (EApp (EApp (EVar "map") (EVar "EPLit")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slit"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sname"))) (PVar "s")))) (EApp (EApp (EVar "map") (EVar "EPName")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sname"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sset"))) (PVar "members")))) (EApp (EApp (EVar "map") (EVar "EPSet")) (EApp (EApp (EApp (EVar "decList") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sset"))) (ELit (LInt 1)))) (EVar "members"))))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sproduct"))) (PVar "axes")))) (EApp (EApp (EVar "map") (EVar "EPProduct")) (EApp (EApp (EApp (EVar "decList") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "decEffParam"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sproduct"))) (ELit (LInt 1)))) (EVar "axes"))))
+(DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sin"))) (PVar "l") (PVar "o") (PVar "s")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sin"))) (ELit (LInt 1)))) (EVar "l"))) (ELam ((PVar "label")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sin"))) (ELit (LInt 2)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sin"))) (ELit (LInt 3)))) (EVar "s"))) (ELam ((PVar "lit")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "EPIn") (EVar "label")) (EVar "origin")) (EVar "lit"))))))))))
 (DFunDef false "decEffParam" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "effParamHeads")) (EVar "node")))
 (DTypeSig false "decConstraint" (TyApp (TyCon "Reader") (TyCon "Constraint")))
 (DFunDef false "decConstraint" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "constraint"))) (PVar "h") (PVar "args") (PVar "o")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "constraint"))) (ELit (LInt 1)))) (EVar "h"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "decSurface")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "constraint"))) (ELit (LInt 2)))) (EVar "args"))) (ELam ((PVar "args1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "constraint"))) (ELit (LInt 3)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EVar "Ok") (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args1")) (fa "constraintOrigin" (EVar "origin")) (fa "constraintLoc" (EVar "None"))))))))))))
@@ -2720,6 +2736,7 @@ decodeParsed _ _ top =
 (DFunDef false "effParamNode" ((PCon "EPName" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "sname"))) (EListLit (EApp (EVar "SAtom") (EVar "s")))))
 (DFunDef false "effParamNode" ((PCon "EPSet" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "sset"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EVar "members")))))
 (DFunDef false "effParamNode" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "sproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "effParamNode"))) (EVar "axes")))))
+(DFunDef false "effParamNode" ((PCon "EPIn" (PVar "label") (PVar "origin") (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "sin"))) (EListLit (EApp (EVar "SAtom") (EVar "label")) (EApp (EVar "originNode") (EVar "origin")) (EApp (EVar "SAtom") (EVar "s")))))
 (DTypeSig false "constraintNode" (TyFun (TyCon "Constraint") (TyCon "SExp")))
 (DFunDef false "constraintNode" ((PVar "c")) (EApp (EApp (EVar "tagged") (ELit (LString "constraint"))) (EListLit (EApp (EVar "SAtom") (EFieldAccess (EVar "c") "constraintHead")) (EApp (EApp (EVar "listSExp") (EVar "surfaceNode")) (EFieldAccess (EVar "c") "constraintArgs")) (EApp (EVar "originNode") (EFieldAccess (EVar "c") "constraintOrigin")))))
 (DTypeSig false "variantNode" (TyFun (TyCon "Variant") (TyCon "SExp")))
@@ -3012,13 +3029,14 @@ decodeParsed _ _ top =
 (DFunDef false "decEffAtom" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "seat"))) (PVar "l") (PVar "o") (PVar "p") (PVar "pat")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 1)))) (EVar "l"))) (ELam ((PVar "label")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 2)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decEffParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 3)))) (EVar "p"))) (ELam ((PVar "param")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "seat"))) (ELit (LInt 4)))) (EVar "pat"))) (ELam ((PVar "patterned")) (EApp (EVar "Ok") (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "label")) (fa "eatOrigin" (EVar "origin")) (fa "eatParam" (EVar "param")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "patterned"))))))))))))))
 (DFunDef false "decEffAtom" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "seat")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig false "effParamHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "effParamHeads" () (EListLit (ETuple (ELit (LString "stop")) (ELit (LInt 0))) (ETuple (ELit (LString "slit")) (ELit (LInt 1))) (ETuple (ELit (LString "sname")) (ELit (LInt 1))) (ETuple (ELit (LString "sset")) (ELit (LInt 1))) (ETuple (ELit (LString "sproduct")) (ELit (LInt 1)))))
+(DFunDef false "effParamHeads" () (EListLit (ETuple (ELit (LString "stop")) (ELit (LInt 0))) (ETuple (ELit (LString "slit")) (ELit (LInt 1))) (ETuple (ELit (LString "sname")) (ELit (LInt 1))) (ETuple (ELit (LString "sset")) (ELit (LInt 1))) (ETuple (ELit (LString "sproduct")) (ELit (LInt 1))) (ETuple (ELit (LString "sin")) (ELit (LInt 3)))))
 (DTypeSig false "decEffParam" (TyApp (TyCon "Reader") (TyCon "EffParamTy")))
 (DFunDef false "decEffParam" (PWild (PCon "SAtom" (PLit (LString "stop")))) (EApp (EVar "Ok") (EVar "EPTop")))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "slit"))) (PVar "s")))) (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slit"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sname"))) (PVar "s")))) (EApp (EApp (EMethodRef "map") (EVar "EPName")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sname"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sset"))) (PVar "members")))) (EApp (EApp (EMethodRef "map") (EVar "EPSet")) (EApp (EApp (EApp (EVar "decList") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sset"))) (ELit (LInt 1)))) (EVar "members"))))
 (DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sproduct"))) (PVar "axes")))) (EApp (EApp (EMethodRef "map") (EVar "EPProduct")) (EApp (EApp (EApp (EVar "decList") (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "decEffParam"))) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sproduct"))) (ELit (LInt 1)))) (EVar "axes"))))
+(DFunDef false "decEffParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "sin"))) (PVar "l") (PVar "o") (PVar "s")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sin"))) (ELit (LInt 1)))) (EVar "l"))) (ELam ((PVar "label")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sin"))) (ELit (LInt 2)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "sin"))) (ELit (LInt 3)))) (EVar "s"))) (ELam ((PVar "lit")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "EPIn") (EVar "label")) (EVar "origin")) (EVar "lit"))))))))))
 (DFunDef false "decEffParam" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "effParamHeads")) (EVar "node")))
 (DTypeSig false "decConstraint" (TyApp (TyCon "Reader") (TyCon "Constraint")))
 (DFunDef false "decConstraint" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "constraint"))) (PVar "h") (PVar "args") (PVar "o")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "constraint"))) (ELit (LInt 1)))) (EVar "h"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "decSurface")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "constraint"))) (ELit (LInt 2)))) (EVar "args"))) (ELam ((PVar "args1")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOrigin") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "constraint"))) (ELit (LInt 3)))) (EVar "o"))) (ELam ((PVar "origin")) (EApp (EVar "Ok") (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args1")) (fa "constraintOrigin" (EVar "origin")) (fa "constraintLoc" (EVar "None"))))))))))))

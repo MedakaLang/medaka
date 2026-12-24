@@ -137,6 +137,7 @@ preludeAlias : String
 preludeQualified : String -> String
 programIsCore : List Decl -> Bool
 propParamName : PropParam -> String
+qualTermLabels : List EffParamTy -> List String
 qualifiedLocal : String -> String -> String
 qualifierSource : (String -> String) -> List EffParamTy -> String
 recBindersOnto : List RecPatField -> List (String, BinderId) -> List (String, BinderId)
@@ -169,6 +170,7 @@ tyConIdsConflict : TyConOrigin -> TyConOrigin -> Bool
 tyConUnresolved : String -> Option Loc -> Ty
 tyParamSource : String -> Option KindAnn -> String
 tyParamSources : List String -> List (Option KindAnn) -> List String
+unlabelledTerm : EffParamTy -> EffParamTy
 unminted : EvId
 unwrittenOp : OpPlace
 useMemberAlias : UseMember -> Option String

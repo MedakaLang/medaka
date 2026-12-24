@@ -30,6 +30,7 @@ authorityAsTypeMsg : String -> String
 authorityAtomicLabelMsg : String -> String
 authorityCoverMsg : Authority -> Authority -> String
 authorityIndexMsg : Authority -> Authority -> String
+authorityOrderMsg : Authority -> Authority -> (String, String) -> String
 authorityParamAsRowMsg : String -> String -> String
 authorityParamAsTypeMsg : String -> String -> String
 authorityPathRefusal : Authority -> Authority -> Option PathRefusal
@@ -173,6 +174,8 @@ notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
 optionOfOtherHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
+orderRefusal : Authority -> Authority -> Option Param
+orderRefusalMsg : String -> String -> Param -> Param -> String
 orderWord : String -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String
@@ -197,6 +200,7 @@ prependConflict : Option String -> List TcDiag -> List TcDiag
 prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
 prependIncomparable : Option String -> List TcDiag -> List TcDiag
 qualifierBinderTypeMsg : String -> String -> String
+qualifierLabelOrderMsg : String -> Param -> Param -> String
 qualifierShapeMsg : String -> String -> String
 quotedNames : List String -> String
 renderAtomsOrEmpty : List Atom -> String

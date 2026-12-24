@@ -1,5 +1,5 @@
 # META
-source_lines=3357
+source_lines=3358
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -1241,6 +1241,7 @@ walkEffect w (EffAtomTy { eatLabel, eatLoc, eatParam, ... }) =
 -- The names an effect's parameter is written with: an argument's label, or an axis.
 walkTerm : W -> EffParamTy -> Unit
 walkTerm _ (EPTop | EPLit _ | EPSet _) = ()
+walkTerm w (EPIn l _ _) = recordLoose w (resolveIn w nsEffect l) l
 walkTerm w (EPName n) = recordInert w n
 walkTerm w (EPProduct axes) =
   each
@@ -3653,6 +3654,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "walkEffect" ((PVar "w") (PRec "EffAtomTy" ((rf "eatLabel" None) (rf "eatLoc" None) (rf "eatParam" None)) true)) (EBlock (DoExpr (EMatch (EVar "eatLoc") (arm (PCon "None") () (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsEffect")) (EVar "eatLabel"))) (EVar "eatLabel"))) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EApp (EApp (EVar "recordUse") (EVar "w")) (EVar "nsEffect")) (EVar "eatLabel")) (EApp (EApp (EVar "headToken") (EVar "eatLabel")) (EApp (EApp (EVar "locWithUriOf") (EVar "w")) (EVar "l"))))))) (DoExpr (EApp (EApp (EVar "walkTerm") (EVar "w")) (EVar "eatParam")))))
 (DTypeSig false "walkTerm" (TyFun (TyCon "W") (TyFun (TyCon "EffParamTy") (TyCon "Unit"))))
 (DFunDef false "walkTerm" (PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild))) (ELit LUnit))
+(DFunDef false "walkTerm" ((PVar "w") (PCon "EPIn" (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsEffect")) (EVar "l"))) (EVar "l")))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "n")))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "axis") (PVar "value"))) (EBlock (DoExpr (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "axis"))) (DoExpr (EApp (EApp (EVar "walkTerm") (EVar "w")) (EVar "value")))))) (EVar "axes")))
 (DTypeSig false "walkTyParams" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyCon "Unit")))))
@@ -4385,6 +4387,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "walkEffect" ((PVar "w") (PRec "EffAtomTy" ((rf "eatLabel" None) (rf "eatLoc" None) (rf "eatParam" None)) true)) (EBlock (DoExpr (EMatch (EVar "eatLoc") (arm (PCon "None") () (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsEffect")) (EVar "eatLabel"))) (EVar "eatLabel"))) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EApp (EApp (EVar "recordUse") (EVar "w")) (EVar "nsEffect")) (EVar "eatLabel")) (EApp (EApp (EVar "headToken") (EVar "eatLabel")) (EApp (EApp (EVar "locWithUriOf") (EVar "w")) (EVar "l"))))))) (DoExpr (EApp (EApp (EVar "walkTerm") (EVar "w")) (EVar "eatParam")))))
 (DTypeSig false "walkTerm" (TyFun (TyCon "W") (TyFun (TyCon "EffParamTy") (TyCon "Unit"))))
 (DFunDef false "walkTerm" (PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild))) (ELit LUnit))
+(DFunDef false "walkTerm" ((PVar "w") (PCon "EPIn" (PVar "l") PWild PWild)) (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsEffect")) (EVar "l"))) (EVar "l")))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "n")))
 (DFunDef false "walkTerm" ((PVar "w") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "axis") (PVar "value"))) (EBlock (DoExpr (EApp (EApp (EVar "recordInert") (EVar "w")) (EVar "axis"))) (DoExpr (EApp (EApp (EVar "walkTerm") (EVar "w")) (EVar "value")))))) (EVar "axes")))
 (DTypeSig false "walkTyParams" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyCon "Unit")))))
