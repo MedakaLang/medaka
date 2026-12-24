@@ -351,9 +351,10 @@ the program is checked. Only the name is judged, never the address it leads to.
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
 
-- The runtime checks the path, and the operating system then opens it. A
-  symlink swapped inside `cfg/` between those two steps can reach a file
-  outside it.
+- On macOS, and under the tree evaluator, the runtime checks the path and the
+  operating system then opens it. A symlink swapped inside `cfg/` between
+  those two steps can reach a file outside it. On Linux a built binary and
+  `medaka run` judge the file the call opened.
 - A function called again reads its bound again. If it put a link under its
   own bound on one call, its next call is bounded by what the link then names,
   and by the bounds around it, `main`'s included. Making or moving a link

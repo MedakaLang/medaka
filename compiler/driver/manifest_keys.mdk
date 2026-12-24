@@ -30,7 +30,7 @@ import support.manifest.{
   targetLine,
   targetProfile,
 }
-import toml.{TomlValue(..)}
+import toml.{TomlValue(..), keySegments}
 import types.target_profile.{TargetProfile, selectProfile}
 import driver.version.{medakaVersion}
 
@@ -227,16 +227,26 @@ librariesDeclared (_ :: rest) = librariesDeclared rest
 -- The library line [n] declares: the name is judged before the value, since
 -- the value's fault prints the name.
 declaredAs : Int -> String -> TomlValue -> Result KeyFault Declared
-declaredAs n k v = match (controlIn k, v)
-  (Some code, _) => Err (faultAt n (controlNameText k code))
-  (None, TString dir) =>
-    map
-      (path => Declared { dcName = k, dcValue = path, dcLine = n })
-      (pathValue n k dir)
-  (None, _) =>
-    Err
-      (faultAt
-        n
-        (notAString
-          k
-          "a search directory, such as `\{keyValueLine k "vendor/lib"}`, or `\"\"` for none"))
+declaredAs n written v =
+  -- A key that holds a `.` arrives in its quotes (`toml.keySegments`).
+  let k = match keySegments written
+    [name] => name
+    _ => written
+  match (controlIn k, v)
+    (Some code, _) => Err (faultAt n (controlNameText k code))
+    (None, _) if isSome (stringIndexOf "/" k) =>
+      Err
+        (faultAt
+          n
+          "the library name `\{k}` holds a `/`: a name is what the linker searches for, and the directory that holds the library is the value")
+    (None, TString dir) =>
+      map
+        (path => Declared { dcName = k, dcValue = path, dcLine = n })
+        (pathValue n k dir)
+    (None, _) =>
+      Err
+        (faultAt
+          n
+          (notAString
+            k
+            "a search directory, such as `\{keyValueLine k "vendor/lib"}`, or `\"\"` for none"))

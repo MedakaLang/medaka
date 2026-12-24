@@ -1,0 +1,139 @@
+== a comment in compiler/ir/core_ir.mdk (first version of the rule)
+onestage2: build 19.3 s
+
+== the emitter prints other IR; the package compared after it was compiled (first version)
+onestage3: build 208.7 s (slot wait 0.1 s) load 8.98 10.60 10.10
+   2.0 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree, and its code generator is
+   9.9 units: ir.core_ir, backend.llvm_emit changed since the last emission, and no other unit is lowered again
+  10.6 stage B: package: linking the last build's; the new binary emits this tree's below.
+  23.1   codegen: 460 units and the entry; 1 lowered, 1 compiled, the entry hit, in 3s; ThinLTO link 9s.
+  58.3 stage B: package: compiled (20895985 bytes of IR; emit 8s, compiled 28s).
+  58.3 stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again wi
+  59.9 stage A: <tree>/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at a time ...
+  60.8 units: no module changed since the last emission
+  63.0   codegen: 460 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.
+  63.2 stage A: <tree>/medaka_emitter is this tree's source as the builder compiled it (thinlto-mod-auto-hot, 4
+  63.2 stage B: package: emitting the stdlib package beside the CLI emit ...
+ 125.7 stage B: package: hit (20895985 bytes of IR; emit 7s, hit 1s).
+ 201.0   codegen: 460 units and the entry; 460 lowered, 336 compiled, the entry compiled, in 27s; ThinLTO link 48s.
+ 201.1 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 137s for emit + link).
+ 208.8 BUILT <tree>/medaka
+ 09:53:30 up 68 days,  9:42,  7 users,  load average: 8.98, 10.60, 10.10
+
+[exited with code 0]
+
+== the same kind of edit; the package compared before it is compiled (the version filed)
+onestage5: build 174.1 s (slot wait 0.0 s) load 14.08 11.16 10.32
+   1.2 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree, and its code generator is
+   7.3 units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+   8.1 stage B: package: linking the last build's; the new binary emits this tree's below.
+  19.0   codegen: 460 units and the entry; 1 lowered, 1 compiled, the entry hit, in 2s; ThinLTO link 9s.
+  25.1 stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again wi
+  29.0 stage A: <tree>/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at a time ...
+  29.8 units: no module changed since the last emission
+  31.8   codegen: 460 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.
+  31.9 stage A: <tree>/medaka_emitter is this tree's source as the builder compiled it (thinlto-mod-auto-hot, 3
+  31.9 stage B: package: emitting the stdlib package beside the CLI emit ...
+  85.4 stage B: package: compiled (20896202 bytes of IR; emit 6s, compiled 24s).
+ 163.0   codegen: 460 units and the entry; 460 lowered, 336 compiled, the entry compiled, in 25s; ThinLTO link 53s.
+ 163.1 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 131s for emit + link).
+ 174.1 BUILT <tree>/medaka
+ 09:57:47 up 68 days,  9:46,  7 users,  load average: 14.08, 11.16, 10.32
+
+[exited with code 0]
+
+== the same kind of edit under MEDAKA_TWO_STAGE=1
+twostage-direct: build 192.1 s (slot wait 0.0 s) load 15.35 13.56 11.41
+   1.6 stage A: <tree>/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at a time ...
+  21.5 units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+  32.5   codegen: 460 units and the entry; 1 lowered, 1 compiled, the entry hit, in 3s; ThinLTO link 8s.
+  32.6 stage A: <tree>/medaka_emitter is this tree's source as the builder compiled it (thinlto-mod-auto-hot, 3
+  32.7 stage B: package: emitting the stdlib package beside the CLI emit ...
+  89.7 stage B: package: compiled (20896419 bytes of IR; emit 6s, compiled 32s).
+ 182.4   codegen: 460 units and the entry; 460 lowered, 336 compiled, the entry compiled, in 35s; ThinLTO link 58s.
+ 182.5 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 150s for emit + link).
+ 192.0 BUILT <tree>/medaka
+ 10:01:09 up 68 days,  9:49,  7 users,  load average: 15.35, 13.56, 11.41
+
+[exited with code 0]
+
+== the other paths, in order
+== 0 sources at main
+os-c0: build 2.7 s (slot wait 0.1 s) load 14.54 13.50 11.44
+   1.7 stage A: emitter restored from build cache (emitter-8a6f67375067a4bdef6710c4fe106abe13729318fa948a9ecc09dbde2be2bbd0--O2-thinlto-mod-auto-hot-gcstatic
+   2.0 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STA
+   2.8 BUILT <tree>/medaka
+== 1 runtime comment
+os-c1: build 23.2 s (slot wait 0.0 s) load 15.48 13.84 11.61
+   1.7 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STA
+   6.3 units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+   7.1 stage B: package: linking the last build's; the new binary emits this tree's below.
+  14.4   codegen: 460 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 7s.
+  21.1 stage B: package: hit (20895768 bytes of IR; emit 6s, hit 1s).
+  21.1 stage B: package: the builder, whose code generator is not this tree's, prints the same IR for it as this tree's emitter, so one stage stands.
+  21.1 stage B: package: the same object as the one linked.
+  21.2 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 20s for emit + link).
+  23.2 BUILT <tree>/medaka
+== 2 compiler comment after it
+os-c2: build 14.1 s (slot wait 0.1 s) load 13.76 13.54 11.55
+   1.4 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STA
+   2.7 units: support.util changed since the last emission, and no other unit is lowered again
+   3.2 stage B: package: linking the last build's; the new binary emits this tree's below.
+   5.2   codegen: 460 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  11.9 stage B: package: hit (20895768 bytes of IR; emit 7s, hit 0s).
+  11.9 stage B: package: the same object as the one linked.
+  12.0 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 11s for emit + link).
+  14.2 BUILT <tree>/medaka
+== 3 ir comment after that
+os-c3: build 14.3 s (slot wait 0.0 s) load 13.58 13.50 11.56
+   1.3 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree, and its code generator is
+   2.6 units: ir.core_ir changed since the last emission, and no other unit is lowered again
+   3.3 stage B: package: linking the last build's; the new binary emits this tree's below.
+   5.1   codegen: 460 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  12.2 stage B: package: hit (20895768 bytes of IR; emit 7s, hit 0s).
+  12.2 stage B: package: the builder, whose code generator is not this tree's, prints the same IR for it as this tree's emitter, so one stage stands.
+  12.2 stage B: package: the same object as the one linked.
+  12.3 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 11s for emit + link).
+  14.3 BUILT <tree>/medaka
+== 4 compiler comment with the ir comment standing
+os-c4: build 14.1 s (slot wait 0.1 s) load 13.99 13.61 11.62
+   1.7 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree, and its code generator is
+   3.0 units: support.util changed since the last emission, and no other unit is lowered again
+   3.8 stage B: package: linking the last build's; the new binary emits this tree's below.
+   5.6   codegen: 460 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  12.2 stage B: package: hit (20895768 bytes of IR; emit 6s, hit 1s).
+  12.2 stage B: package: the builder, whose code generator is not this tree's, prints the same IR for it as this tree's emitter, so one stage stands.
+  12.2 stage B: package: the same object as the one linked.
+  12.3 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 11s for emit + link).
+  14.2 BUILT <tree>/medaka
+== 5 restored
+os-c5: build 2.2 s (slot wait 0.0 s) load 13.75 13.56 11.62
+   1.4 stage A: emitter restored from build cache (emitter-8a6f67375067a4bdef6710c4fe106abe13729318fa948a9ecc09dbde2be2bbd0--O2-thinlto-mod-auto-hot-gcstatic
+   1.4 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STA
+   2.2 BUILT <tree>/medaka
+ M .claude/dossier/build.md
+ M AGENTS.md
+ M test/build_native_medaka.sh
+
+== a comment in compiler/ir/core_ir.mdk under MEDAKA_TWO_STAGE=1 (what the rule before this did), then the sources restored
+twostage-ircomment: build 67.0 s (slot wait 30.1 s) load 11.39 12.58 11.48
+  31.4 stage A: <tree>/.medaka/builder/medaka_emitter compiles this tree's emitter, a unit at a time ...
+  33.1 units: support.util, ir.core_ir changed since the last emission, and no other unit is lowered again
+  35.1   codegen: 460 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  35.2 stage A: <tree>/medaka_emitter is this tree's source as the builder compiled it (thinlto-mod-auto-hot, 4
+  35.2 stage B: package: emitting the stdlib package beside the CLI emit ...
+  86.5 stage B: package: hit (20895768 bytes of IR; emit 6s, hit 1s).
+  88.6   codegen: 460 units and the entry; 460 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+  88.7 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 53s for emit + link).
+  97.1 BUILT <tree>/medaka
+restored: build 2.6 s (slot wait 0.0 s) load 11.28 12.54 11.48
+   1.5 stage A: emitter restored from build cache (emitter-8a6f67375067a4bdef6710c4fe106abe13729318fa948a9ecc09dbde2be2bbd0--O2-thinlto-mod-auto-hot-gcstatic
+   1.7 stage A: not taken — <tree>/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STA
+   2.6 BUILT <tree>/medaka
+ M .claude/dossier/build.md
+ M AGENTS.md
+ M test/build_native_medaka.sh
+?? archive/perf/2026-12-24-one-stage-codegen.F5xGjf/
+ 10:04:43 up 68 days,  9:53,  7 users,  load average: 11.28, 12.54, 11.48
+
+[exited with code 0]

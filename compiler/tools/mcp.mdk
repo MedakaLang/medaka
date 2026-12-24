@@ -59,7 +59,7 @@ import list.{head, sortOn, unique}
 import string.{stripCR, stripPrefix, byteLength}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
-import tools.agent_symbols.{Session, newSession}
+import tools.agent_symbols.{Session, flushStores, newSession}
 import tools.mcp_dispatch.{
   explainDescription, explainReply, explainSchema, saysWhere
 }
@@ -2346,6 +2346,9 @@ serveLoop trace session runtimeSrc coreSrc stdlibDir staleCheck serverVer = go (
           raw
           staleCheck
           serverVer
+        -- after the answer, so that no caller waits for the store
+        let (McpSyntaxState _ _ _ symbols) = !session.syntaxState
+        flushStores symbols
         go ()
 
 -- Public entry point for the driver (`runMcpCmd` in medaka_cli.mdk).  The prelude

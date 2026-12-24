@@ -1,5 +1,5 @@
 # META
-source_lines=242
+source_lines=252
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/manifest_keys.mdk — the value of each key the compiler reads
@@ -34,7 +34,7 @@ import support.manifest.{
   targetLine,
   targetProfile,
 }
-import toml.{TomlValue(..)}
+import toml.{TomlValue(..), keySegments}
 import types.target_profile.{TargetProfile, selectProfile}
 import driver.version.{medakaVersion}
 
@@ -231,24 +231,34 @@ librariesDeclared (_ :: rest) = librariesDeclared rest
 -- The library line [n] declares: the name is judged before the value, since
 -- the value's fault prints the name.
 declaredAs : Int -> String -> TomlValue -> Result KeyFault Declared
-declaredAs n k v = match (controlIn k, v)
-  (Some code, _) => Err (faultAt n (controlNameText k code))
-  (None, TString dir) =>
-    map
-      (path => Declared { dcName = k, dcValue = path, dcLine = n })
-      (pathValue n k dir)
-  (None, _) =>
-    Err
-      (faultAt
-        n
-        (notAString
-          k
-          "a search directory, such as `\{keyValueLine k "vendor/lib"}`, or `\"\"` for none"))
+declaredAs n written v =
+  -- A key that holds a `.` arrives in its quotes (`toml.keySegments`).
+  let k = match keySegments written
+    [name] => name
+    _ => written
+  match (controlIn k, v)
+    (Some code, _) => Err (faultAt n (controlNameText k code))
+    (None, _) if isSome (stringIndexOf "/" k) =>
+      Err
+        (faultAt
+          n
+          "the library name `\{k}` holds a `/`: a name is what the linker searches for, and the directory that holds the library is the value")
+    (None, TString dir) =>
+      map
+        (path => Declared { dcName = k, dcValue = path, dcLine = n })
+        (pathValue n k dir)
+    (None, _) =>
+      Err
+        (faultAt
+          n
+          (notAString
+            k
+            "a search directory, such as `\{keyValueLine k "vendor/lib"}`, or `\"\"` for none"))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "errs" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "holdsNames" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
-(DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
+(DUse false (UseGroup ("toml") ((mem "TomlValue" true) (mem "keySegments" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false))))
 (DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DData Public "KeyFault" () ((variant "KeyFault" (ConNamed (field "kfLine" (TyApp (TyCon "Option") (TyCon "Int"))) (field "kfReason" (TyCon "String"))))) ())
@@ -304,12 +314,12 @@ declaredAs n k v = match (controlIn k, v)
 (DFunDef false "librariesDeclared" ((PCons (PCon "KeyLine" (PVar "n") (PLit (LString "foreign-libraries")) (PVar "k") (PVar "v") PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "declaredAs") (EVar "n")) (EVar "k")) (EVar "v")) (EApp (EVar "librariesDeclared") (EVar "rest"))))
 (DFunDef false "librariesDeclared" ((PCons PWild (PVar "rest"))) (EApp (EVar "librariesDeclared") (EVar "rest")))
 (DTypeSig false "declaredAs" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "TomlValue") (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Declared"))))))
-(DFunDef false "declaredAs" ((PVar "n") (PVar "k") (PVar "v")) (EMatch (ETuple (EApp (EVar "controlIn") (EVar "k")) (EVar "v")) (arm (PTuple (PCon "Some" (PVar "code")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlNameText") (EVar "k")) (EVar "code"))))) (arm (PTuple (PCon "None") (PCon "TString" (PVar "dir"))) () (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ERecordCreate "Declared" ((fa "dcName" (EVar "k")) (fa "dcValue" (EVar "path")) (fa "dcLine" (EVar "n")))))) (EApp (EApp (EApp (EVar "pathValue") (EVar "n")) (EVar "k")) (EVar "dir")))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (EVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "a search directory, such as `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "keyValueLine") (EVar "k")) (ELit (LString "vendor/lib"))))) (ELit (LString "`, or `\"\"` for none")))))))))
+(DFunDef false "declaredAs" ((PVar "n") (PVar "written") (PVar "v")) (EBlock (DoLet false false (PVar "k") (EMatch (EApp (EVar "keySegments") (EVar "written")) (arm (PList (PVar "name")) () (EVar "name")) (arm PWild () (EVar "written")))) (DoExpr (EMatch (ETuple (EApp (EVar "controlIn") (EVar "k")) (EVar "v")) (arm (PTuple (PCon "Some" (PVar "code")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlNameText") (EVar "k")) (EVar "code"))))) (arm (PTuple (PCon "None") PWild) ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "k"))))) (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "the library name `")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "` holds a `/`: a name is what the linker searches for, and the directory that holds the library is the value")))))) (arm (PTuple (PCon "None") (PCon "TString" (PVar "dir"))) () (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ERecordCreate "Declared" ((fa "dcName" (EVar "k")) (fa "dcValue" (EVar "path")) (fa "dcLine" (EVar "n")))))) (EApp (EApp (EApp (EVar "pathValue") (EVar "n")) (EVar "k")) (EVar "dir")))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (EVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "a search directory, such as `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "keyValueLine") (EVar "k")) (ELit (LString "vendor/lib"))))) (ELit (LString "`, or `\"\"` for none")))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "errs" false) (mem "sortOn" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "codePointText" false) (mem "controlCharText" false) (mem "controlIn" false) (mem "controlNameText" false) (mem "holdsNames" false) (mem "keyValueLine" false) (mem "linesOfKey" false) (mem "notAString" false) (mem "targetLine" false) (mem "targetProfile" false))))
-(DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
+(DUse false (UseGroup ("toml") ((mem "TomlValue" true) (mem "keySegments" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectProfile" false))))
 (DUse false (UseGroup ("driver" "version") ((mem "medakaVersion" false))))
 (DData Public "KeyFault" () ((variant "KeyFault" (ConNamed (field "kfLine" (TyApp (TyCon "Option") (TyCon "Int"))) (field "kfReason" (TyCon "String"))))) ())
@@ -365,4 +375,4 @@ declaredAs n k v = match (controlIn k, v)
 (DFunDef false "librariesDeclared" ((PCons (PCon "KeyLine" (PVar "n") (PLit (LString "foreign-libraries")) (PVar "k") (PVar "v") PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "declaredAs") (EVar "n")) (EVar "k")) (EVar "v")) (EApp (EVar "librariesDeclared") (EVar "rest"))))
 (DFunDef false "librariesDeclared" ((PCons PWild (PVar "rest"))) (EApp (EVar "librariesDeclared") (EVar "rest")))
 (DTypeSig false "declaredAs" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "TomlValue") (TyApp (TyApp (TyCon "Result") (TyCon "KeyFault")) (TyCon "Declared"))))))
-(DFunDef false "declaredAs" ((PVar "n") (PVar "k") (PVar "v")) (EMatch (ETuple (EApp (EVar "controlIn") (EVar "k")) (EVar "v")) (arm (PTuple (PCon "Some" (PVar "code")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlNameText") (EVar "k")) (EVar "code"))))) (arm (PTuple (PCon "None") (PCon "TString" (PVar "dir"))) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ERecordCreate "Declared" ((fa "dcName" (EVar "k")) (fa "dcValue" (EVar "path")) (fa "dcLine" (EVar "n")))))) (EApp (EApp (EApp (EVar "pathValue") (EVar "n")) (EVar "k")) (EVar "dir")))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (EVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "a search directory, such as `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "keyValueLine") (EVar "k")) (ELit (LString "vendor/lib"))))) (ELit (LString "`, or `\"\"` for none")))))))))
+(DFunDef false "declaredAs" ((PVar "n") (PVar "written") (PVar "v")) (EBlock (DoLet false false (PVar "k") (EMatch (EApp (EVar "keySegments") (EVar "written")) (arm (PList (PVar "name")) () (EVar "name")) (arm PWild () (EVar "written")))) (DoExpr (EMatch (ETuple (EApp (EVar "controlIn") (EVar "k")) (EVar "v")) (arm (PTuple (PCon "Some" (PVar "code")) PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "controlNameText") (EVar "k")) (EVar "code"))))) (arm (PTuple (PCon "None") PWild) ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "k"))))) (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "the library name `")) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "` holds a `/`: a name is what the linker searches for, and the directory that holds the library is the value")))))) (arm (PTuple (PCon "None") (PCon "TString" (PVar "dir"))) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ERecordCreate "Declared" ((fa "dcName" (EVar "k")) (fa "dcValue" (EVar "path")) (fa "dcLine" (EVar "n")))))) (EApp (EApp (EApp (EVar "pathValue") (EVar "n")) (EVar "k")) (EVar "dir")))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "faultAt") (EVar "n")) (EApp (EApp (EVar "notAString") (EVar "k")) (EBinOp "++" (EBinOp "++" (ELit (LString "a search directory, such as `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "keyValueLine") (EVar "k")) (ELit (LString "vendor/lib"))))) (ELit (LString "`, or `\"\"` for none")))))))))))
