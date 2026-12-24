@@ -1259,7 +1259,7 @@ numLitFromIntAnchorRef W -- one Option row, not a table
 numlitCtxTags W -- list; not keyed
 numlitOpLocs W -- list; not keyed
 numlitRanges W -- list; not keyed
-numlitUntainted W -- list; not keyed
+numlitOpen W -- Map keyed by the root type-variable id of a class of open literals; ids are unique in a graph run
 numlitVarLocs W -- list; not keyed
 obls - -- windowed list of call obligations; not keyed
 occursCheckFailed W -- one Bool; not a table

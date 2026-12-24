@@ -1,7 +1,6 @@
 admittedSetOccurrence : TcEnv -> String -> Scheme -> Bool
 allInRange : List Int -> Int -> Bool
 anyIdPinned : List Int -> List (Int, Mono) -> Bool
-anyRootMatch : Int -> List (Mono, Loc) -> Bool
 argDispatchIndices : List Decl -> List (String, Int)
 argDispatchIndicesById : List Decl -> List ((IfaceRef, String), Int)
 argDispatchOfDecl : Decl -> List (String, Int)
@@ -15,7 +14,6 @@ binopMethod : String -> Option String
 calleeIsGeneralized : ModuleCtx -> String -> Option (List CSlot) -> List (Int, Mono) -> Bool
 ctorHeadShaped : String -> Bool
 declaredConstraintIds : ModuleCtx -> String -> List Int
-dropResolvedNumlits : ModuleCtx -> Unit
 evIdModule : EvId -> String
 exactReturnRow : TcEnv -> String -> Scheme -> Option MethodSchemeRow
 firstDispatchIdx : List String -> Int -> List Ty -> Option Int
@@ -104,7 +102,6 @@ siteHeadCell : GraphCtx -> EvId -> Ref String
 siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
 spineArguments : Expr -> List Expr -> List Expr
-taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
 unboundVarFresh : ModuleCtx -> String -> Mono
 unopMethod : String -> Option String
 valueReferences : Expr -> List Expr

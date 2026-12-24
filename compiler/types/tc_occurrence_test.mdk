@@ -5,7 +5,8 @@
 -- (`argDispatchIndices`, `argDispatchIndicesById`, `methodConstraintNames`), the operator
 -- method tables and the goals an operator occurrence
 -- records (`recordBinopGoals`, `recordUnopSite`, `recordIfaceObligation`,
--- `recordNegatedLitRange`), literal inference (`inferNumLit`), the method-occurrence
+-- `recordNegatedLitRange`), literal inference (`inferNumLit`) and the classes of open
+-- literals (`recordNumlitLoc`, `markNumlitOpTaint`), the method-occurrence
 -- obligation (`mkMethodOccObl`), variable instantiation
 -- (`instantiateVarTrackedId`) and the ordinary-return probes
 -- (`methodReturnResolutionMutationProbe`, `methodReturnTemplatePresenceProbe`).  Each test
@@ -27,6 +28,7 @@ import frontend.ast.{
   EvId(..),
   Expr(..),
   IfaceMethod(..),
+  Loc(..),
   Pat(..),
   Route(..),
   Ty(..),
@@ -53,6 +55,7 @@ import types.evidence_complete.{
 import support.ordmap.{
   omFromNames,
 }
+import map.{size}
 import types.repr.{
   Mono(..),
   Scheme(..),
@@ -85,6 +88,7 @@ import types.tc_occurrence.{
   inferNumLit,
   instantiateVarTrackedId,
   isGrantOnlyEv,
+  markNumlitOpTaint,
   methodConstraintNames,
   methodReturnProbeIface,
   methodReturnProbeRequest,
@@ -95,6 +99,7 @@ import types.tc_occurrence.{
   recordBinopGoals,
   recordIfaceObligation,
   recordNegatedLitRange,
+  recordNumlitLoc,
   recordUnopSite,
   siteCellLookup,
   siteRouteCell,
@@ -128,6 +133,9 @@ import types.tc_test_support.{
   varM,
 }
 import types.tc_unify.{
+  freshVar,
+  noteNumlitCtx,
+  unify,
   unifyIn,
 }
 import types.tc_types.{
@@ -136,6 +144,7 @@ import types.tc_types.{
   EvCell(..),
   EvDest(..),
   GraphCtx(..),
+  JoinContext(..),
   MethodReturnResolution(..),
   MarkCtx(..),
   ModuleCtx(..),
@@ -530,6 +539,50 @@ test "a literal without the prelude is a fresh variable recorded for the range c
           routeWord (siteRouteCell m.mcGraph ev).value,
         )
     nodes => expectEqual 1 (listLen nodes)
+
+-- A module's literals [names], each at a line of its own, and their variables.
+litsAt : ModuleCtx -> List Int -> List Mono
+litsAt m rows =
+  map
+    (row =>
+      let v = freshVar m ()
+      recordNumlitLoc { m | mcLoc = Some (Loc "t.mdk" row 0 row 1) } v
+      v)
+    rows
+
+test "a join tags every literal its variables have been unified with, and no other" =
+  let m = scoped ()
+  match litsAt m [1, 2, 3, 4]
+    [a, b, c, d] =>
+      unify m a b
+      unify m b c
+      noteNumlitCtx m a boolM JoinList
+      let tagged = size m.mcCells.numlitCtxTags.value
+      unify m c intM
+      noteNumlitCtx m d boolM JoinIf
+      expectEqual
+        (3, 4, 1)
+        (
+          tagged,
+          size m.mcCells.numlitCtxTags.value,
+          size m.mcCells.numlitOpen.value,
+        )
+    vs => expectEqual 4 (listLen vs)
+
+test "an operator reaches every literal unified with its operand, once" =
+  let m = scoped ()
+  match litsAt m [1, 2, 3]
+    [a, b, _] =>
+      unify m a b
+      markNumlitOpTaint m a
+      markNumlitOpTaint m b
+      expectEqual
+        (2, 1)
+        (
+          listLen m.mcCells.numlitOpLocs.value,
+          size m.mcCells.numlitOpen.value,
+        )
+    vs => expectEqual 3 (listLen vs)
 
 -- ── the method-occurrence obligation ──────────────────────────────────────
 

@@ -2106,6 +2106,10 @@ public export data Interners = Interners {
 public export data PendingBinder =
   PendingBinder BinderId String Mono (Option Int) Bool
 
+-- The places of the literals of one type variable, joined in constant time as
+-- variables are.
+public export data LitLocs = LitAt Loc | LitJoin LitLocs LitLocs
+
 -- A produced-value join recorded before any alternative had a shape: the
 -- variable standing for its result, the alternatives, the inference level it
 -- was recorded at, and the construct and row collector its services are built
@@ -2259,14 +2263,14 @@ public export data ModuleCells = ModuleCells {
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance each determination commit chose, with the committed goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
-  numlitVarLocs : Ref (List (Mono, Loc)),  -- keeps every literal: `numlitReframeLoc` and `tagLitLocsWithRoot` need the complete list, and only the `numlitUntainted` worklist drops tainted ones
+  numlitVarLocs : Ref (List (Mono, Loc)),  -- keeps every literal: `numlitReframeLoc` needs the complete list
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
-  numlitUntainted : Ref (List (Mono, Loc)),
+  numlitOpen : Ref (Map Int LitLocs),  -- the literals whose type is still an unbound variable and that no arithmetic operator has reached, filed under that variable's root id; `bindVar` moves or drops a class as it binds its root (`moveOpenLits`)
   numlitOpLocs : Ref (List Loc),
   numlitCtxTags : Ref (Map (List Int) JoinContext),  -- by `locSpanKey`, the last join to reach the literal
   localBindRefs : Ref (List LocalBinder),
