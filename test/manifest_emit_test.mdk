@@ -201,15 +201,15 @@ test "manifest_emit: golden TOML renderings" = expectEach [
 -- line for each grant that hands authority on, and to no other stream.
 test "manifest_emit: a grant that hands authority on is noted on stderr" =
   let notes rel fn =
-    map
-      ((code, out, err) => (code, S.contains "note:" out, trim err))
-      (boundedInTree 90 (medakaBin ()) ["manifest", fixture rel, "--fn", fn])
+    match boundedInTree 90 (medakaBin ()) ["manifest", fixture rel, "--fn", fn]
+      Ok (0, out, err) => Ok (S.contains "note:" out, trim err)
+      Ok (code, out, err) => Err "exit \{code}: \{out}\{err}"
+      Err e => Err e
   expectEach [
     (
       "FFI",
       expectEqual
         (Ok (
-          0,
           False,
           "note: `FFI` is not a bound: foreign code is not checked and can do what the process can; the kernel holds it to the files and the network of this manifest only in a built binary or a run under a policy, on Linux",
         ))
@@ -217,7 +217,7 @@ test "manifest_emit: a grant that hands authority on is noted on stderr" =
     ),
     (
       "labels that hand nothing on",
-      expectEqual (Ok (0, False, "")) (notes "manifest_mixed.mdk" "entry"),
+      expectEqual (Ok (False, "")) (notes "manifest_mixed.mdk" "entry"),
     ),
   ]
 
