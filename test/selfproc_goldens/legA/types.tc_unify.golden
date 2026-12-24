@@ -119,6 +119,7 @@ lowerRowLevels : Int -> EffRow -> Unit
 lowerToCurrent : ModuleCtx -> Mono -> Unit
 lowerTyvarLevel : Int -> Mono -> Unit
 mentionsOpened : ModuleCtx -> Authority -> Bool
+mismatchHere : ModuleCtx -> Mono -> Mono -> String
 monoHasNonCovariantSlot : ModuleCtx -> Mono -> Bool
 monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
 monoUnboundVarLevels : Mono -> List (Int, Int)

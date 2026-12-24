@@ -1,5 +1,5 @@
 # META
-source_lines=3217
+source_lines=3206
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -1984,9 +1984,8 @@ checkModulesEntryFromDiags ((_, (_, e, _)) :: rest) =
   let (eS, eE, eW) = checkModulesEntryFromDiags rest
   (eS, e ++ eE, eW)
 
--- `checkModulesEntryReport`'s renderer, over per-module diagnostics a driver already
--- produced.  Both must render identically or `check`'s multi-module report changes
--- shape, which is why the match below is `checkModulesEntryReport`'s verbatim.
+-- The one renderer of an entry report: the entry's schemes and warnings, or the type
+-- errors of every module.
 export
 entryReportFromDiags : TcReport -> String
 entryReportFromDiags r = match checkModulesEntryFromDiags r.trDiagnostics
@@ -2861,14 +2860,7 @@ checkModulesEntryReportOut : DriveInputs ->
   (String, DriveOutputs)
 checkModulesEntryReportOut inputs resolved =
   let (report, outputs) = entryReportOut inputs False None resolved
-  let (_, schemes, errs, warns) = entrySplit report
-  match errs
-    [] => (
-      joinNl
-        (schemeLines report.trPartial.paTypeScope schemes ++ map tcMsg warns),
-      outputs,
-    )
-    _ => (joinNl (typeErrorLines (map tcMsg errs)), outputs)
+  (entryReportFromDiags report, outputs)
 
 -- exit-code predicate analog of checkHasErrors: any type error in ANY module of
 -- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
@@ -2990,11 +2982,8 @@ checkOneToLinesWithRuntime inputs resolved =
 export
 checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
 checkOneToLinesWithRuntimeK inputs resolved =
-  let (schemes, errs, warns) =
-    checkModulesEntryFullK inputs (resolvedPreludeKey resolved) resolved
-  match errs
-    [] => joinNl (schemeLines anyScope schemes ++ map tcMsg warns)
-    _ => joinNl (typeErrorLines (map tcMsg errs))
+  entryReportFromDiags
+    (entryReport inputs False (resolvedPreludeKey resolved) resolved)
 
 export
 checkOneToLines : DriveInputs -> ResolvedProgram -> String
@@ -3538,7 +3527,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "checkModulesEntryFullReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
-(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (ETuple (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EVar "schemeLines") (EFieldAccess (EFieldAccess (EVar "report") "trPartial") "paTypeScope")) (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns")))) (EVar "outputs"))) (arm PWild () (ETuple (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))) (EVar "outputs")))))))
+(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoExpr (ETuple (EApp (EVar "entryReportFromDiags") (EVar "report")) (EVar "outputs")))))
 (DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
 (DFunDef false "checkModulesEntryHasErrors" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "errs") PWild) (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "isNonEmptyL") (EVar "errs")))))
 (DTypeSig true "checkOneScheme" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
@@ -3556,7 +3545,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig true "checkOneToLinesWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
 (DFunDef false "checkOneToLinesWithRuntime" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EVar "checkModulesEntryReportOut") (EVar "inputs")) (EVar "resolved")))
 (DTypeSig true "checkOneToLinesWithRuntimeK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
-(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EVar "schemeLines") (EVar "anyScope")) (EVar "schemes")) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "warns"))))) (arm PWild () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errs")))))))))
+(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "entryReportFromDiags") (EApp (EApp (EApp (EApp (EVar "entryReport") (EVar "inputs")) (EVar "False")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved"))))
 (DTypeSig true "checkOneToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
 (DFunDef false "checkOneToLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EVar "inputs")) (EVar "resolved"))))
 (DTypeSig true "checkOneErrorsWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
@@ -3914,7 +3903,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "checkModulesEntryFullReportKGraph" (TyFun (TyCon "DriveArgs") (TyTuple (TyTuple (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "checkModulesEntryFullReportKGraph" ((PCon "DriveArgs" (PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "preludeKey") (PVar "keyed") (PVar "runtimeDecls") (PVar "coreDecls0") (PVar "modules0"))) (EBlock (DoLet false false (PTuple (PVar "effectivePreludeKey") (PVar "effectiveCoreDecls0") (PVar "effectiveModules0")) (EMatch (EVar "modules0") (arm (PList (PTuple PWild (PVar "prog"))) () (EIf (EApp (EVar "programIsCore") (EVar "prog")) (ETuple (EVar "None") (EListLit) (EListLit (ETuple (ELit (LString "core")) (EVar "prog")))) (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0")))) (arm PWild () (ETuple (EVar "preludeKey") (EVar "coreDecls0") (EVar "modules0"))))) (DoLet false false (PVar "g") (EApp (EApp (EVar "driveGraphK") (EVar "GOutDiags")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DriveArgs") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "effectivePreludeKey")) (EVar "keyed")) (EVar "runtimeDecls")) (EVar "effectiveCoreDecls0")) (EVar "effectiveModules0")))) (DoExpr (ETuple (ETuple (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))))
 (DTypeSig false "checkModulesEntryReportOut" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
-(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoLet false false (PTuple PWild (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EVar "entrySplit") (EVar "report"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (ETuple (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EVar "schemeLines") (EFieldAccess (EFieldAccess (EVar "report") "trPartial") "paTypeScope")) (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns")))) (EVar "outputs"))) (arm PWild () (ETuple (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))) (EVar "outputs")))))))
+(DFunDef false "checkModulesEntryReportOut" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "entryReportOut") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved"))) (DoExpr (ETuple (EApp (EVar "entryReportFromDiags") (EVar "report")) (EVar "outputs")))))
 (DTypeSig false "checkModulesEntryHasErrors" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))
 (DFunDef false "checkModulesEntryHasErrors" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple PWild (PVar "errs") PWild) (EApp (EApp (EVar "checkModulesEntryFull") (EVar "inputs")) (EVar "resolved"))) (DoExpr (EApp (EVar "isNonEmptyL") (EVar "errs")))))
 (DTypeSig true "checkOneScheme" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
@@ -3932,7 +3921,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig true "checkOneToLinesWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyCon "String") (TyCon "DriveOutputs")))))
 (DFunDef false "checkOneToLinesWithRuntime" ((PVar "inputs") (PVar "resolved")) (EApp (EApp (EVar "checkModulesEntryReportOut") (EVar "inputs")) (EVar "resolved")))
 (DTypeSig true "checkOneToLinesWithRuntimeK" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
-(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "schemes") (PVar "errs") (PVar "warns")) (EApp (EApp (EApp (EVar "checkModulesEntryFullK") (EVar "inputs")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved"))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EVar "schemeLines") (EVar "anyScope")) (EVar "schemes")) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "warns"))))) (arm PWild () (EApp (EVar "joinNl") (EApp (EVar "typeErrorLines") (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errs")))))))))
+(DFunDef false "checkOneToLinesWithRuntimeK" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "entryReportFromDiags") (EApp (EApp (EApp (EApp (EVar "entryReport") (EVar "inputs")) (EVar "False")) (EApp (EVar "resolvedPreludeKey") (EVar "resolved"))) (EVar "resolved"))))
 (DTypeSig true "checkOneToLines" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "String"))))
 (DFunDef false "checkOneToLines" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "checkOneToLinesWithRuntime") (EVar "inputs")) (EVar "resolved"))))
 (DTypeSig true "checkOneErrorsWithRuntime" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "Bool"))))

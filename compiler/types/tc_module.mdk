@@ -1113,7 +1113,7 @@ inferPropBodies env prog = each go prog
 -- authorities are solved where it ends as a top-level binding's are.
 inferClosedBody : TcEnv -> ScopeOwner -> List PropParam -> Expr -> Mono -> Unit
 inferClosedBody outer owner params body bodyTy =
-  -- The body's checks are located at the body (the declaration has no span),
+  -- The body's checks are located at the body (the declaration's span is its keyword),
   -- and its type at the value it returns.
   let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
   let mctx = env.teDyn.dcModule

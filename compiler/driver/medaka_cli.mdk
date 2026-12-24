@@ -1032,8 +1032,7 @@ checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front
       (None, projWarns, hiddenCount) =>
         -- The schemes go to stdout and every warning to stderr, located in its
         -- own module's file, as the single-file arm does.
-        let report =
-          stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
+        let report = stripWarningLines (checkModulesReport front.foReport)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
         putStrLn report
         putStrLn (checkOkLine target report)

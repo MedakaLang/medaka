@@ -51,3 +51,4 @@ types.tc_scope
 types.tc_state
 types.tc_types
 types.tc_unify
+types.type_spelling

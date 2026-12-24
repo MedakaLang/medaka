@@ -53,7 +53,9 @@ import types.tc_diag_text.{
   updateMultiCtorMsg,
 }
 import types.tc_env.{lookupRecordByName, recordCandInfo}
-import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt}
+import types.tc_diag.{
+  ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt
+}
 import types.tc_unify.{
   freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
   poisonMismatchVars, producedSlotCovariants, unifyIn
@@ -81,7 +83,7 @@ import types.registry.{
   spCandsOf,
   spRows,
 }
-import types.repr.{Mono(..), normalize, ppMono}
+import types.repr.{Mono(..), normalize}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map}
@@ -795,21 +797,25 @@ resolveFieldByOwners mctx te fname =
     Some pair => Some pair
     None => match owners
       [] =>
-        pushTypeError mctx TUnknownField (noOwnerFieldMsg fname (normalize te))
+        pushTypeError
+          mctx
+          TUnknownField
+          (noOwnerFieldMsg mctx fname (normalize te))
         None
       _ => match normalize te
         TVar _ => resolveFieldUnknownReceiver mctx fname owners
         _ => resolveFieldOwnersNarrowed mctx te fname owners
 
-noOwnerFieldMsg : String -> Mono -> String
-noOwnerFieldMsg fname (te@(TFun _ _ _)) = fieldOfFunctionMsg fname (ppMono te)
-noOwnerFieldMsg fname te = undeclaredFieldMsg fname (knownReceiver te)
+noOwnerFieldMsg : ModuleCtx -> String -> Mono -> String
+noOwnerFieldMsg mctx fname (te@(TFun _ _ _)) =
+  fieldOfFunctionMsg fname (ppTypeHere mctx te)
+noOwnerFieldMsg mctx fname te = undeclaredFieldMsg fname (knownReceiver mctx te)
 
 -- The receiver's type as a diagnostic names it, or None while it is still a
 -- variable and so says nothing a reader can use.
-knownReceiver : Mono -> Option String
-knownReceiver (TVar _) = None
-knownReceiver te = Some (ppMono te)
+knownReceiver : ModuleCtx -> Mono -> Option String
+knownReceiver _ (TVar _) = None
+knownReceiver mctx te = Some (ppTypeHere mctx te)
 
 -- Whether `.fname` on a receiver of type [te] waits for that type: the receiver
 -- is still a variable and more than one record type declares the field, which
@@ -1057,10 +1063,11 @@ resolveFieldOwnersNarrowed mctx te fname owners =
     [pair] => Some pair
     _ => match te
       TFun _ _ _ =>
-        refuseUnknownField mctx (fieldOfFunctionMsg fname (ppMono te))
+        refuseUnknownField mctx (fieldOfFunctionMsg fname (ppTypeHere mctx te))
       _ if isSome rk => match find (sameSpelledRecord te) declaring
         Some pair => Some pair
-        None => refuseUnknownField mctx (unknownFieldMsg fname (ppMono te))
+        None =>
+          refuseUnknownField mctx (unknownFieldMsg fname (ppTypeHere mctx te))
       _ => pairRecordByName mctx (optionOr "" (head owners))
 
 -- Whether the record's type is another type of [te]'s spelling.  Selecting it

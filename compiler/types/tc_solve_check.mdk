@@ -122,6 +122,8 @@ import types.tc_mono.{
 import types.tc_diag_text.{
   ambiguousImplMsg,
   elselessIfHelp,
+  appendsNumber,
+  interpolateHelp,
   ordinalWord,
   requiresUnroutedMsg,
   sigVarGoalMsg,
@@ -147,6 +149,7 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
+  typesHere,
   ifaceLabelHere,
   malformedImplAnswers,
   noteMalformedImplAnswer,
@@ -154,6 +157,7 @@ import types.tc_diag.{
   pushBoundaryAmbiguity,
   pushNamingIface,
   pushNoImplError,
+  pushTypeErrorHelpFixAt,
   pushTypeErrorHelpOnceAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
@@ -354,7 +358,11 @@ reqWalkReported mctx loc (ReqCycle parentIface parentArgs iface args) =
     (requiresCycleMsg mctx parentIface parentArgs iface args)
   None
 reqWalkReported mctx loc (ReqDeep iface args) =
-  pushTypeErrorOncePerSite mctx TRequiresDepth loc (requiresDepthMsg iface args)
+  pushTypeErrorOncePerSite
+    mctx
+    TRequiresDepth
+    loc
+    (requiresDepthMsg iface (typesHere mctx args))
   None
 reqWalkReported _mctx _ ReqStopped = None
 
@@ -1830,7 +1838,10 @@ undeterminedNoImpl mctx iface args loc
       mctx
       TNoImpl
       loc
-      (undeterminedNoImplMsg mctx.mcGraph (ifaceLabelHere mctx iface) args)
+      (undeterminedNoImplMsg
+        mctx.mcGraph
+        (ifaceLabelHere mctx iface)
+        (typesHere mctx args))
 
 -- The verdict on a boundary's goals that determination left open, once the
 -- group's schemes are registered.  A goal is this boundary's to judge when it has a
@@ -2545,7 +2556,7 @@ unroutedGroundReqs sx univ iface args
       sx.sxModule
       TRequiresUnrouted
       sx.sxSite
-      (requiresUnroutedMsg iface args)
+      (requiresUnroutedMsg iface (typesHere sx.sxModule args))
     []
   | otherwise = []
 
@@ -2639,6 +2650,8 @@ numlitMismatchPush mctx args loc =
   let msg = numlitMismatchMsg mctx loc args
   match numlitCtxKind mctx loc
     None => pushTypeErrorOncePerSite mctx TTypeMismatch loc msg
+    Some JoinAppend =>
+      pushTypeErrorHelpFixAt mctx TTypeMismatch loc msg hint None
     Some _ => pushTypeErrorHelpOnceAt mctx TTypeMismatch loc msg hint
 
 -- True iff [loc] is a literal-sourced Num obligation eligible for reframe: some
@@ -2652,20 +2665,24 @@ numlitReframeLoc _mctx None = False
 -- site-specific reframe wording (if / list / cons) when the context is known, else
 -- a bare literal-vs-type mismatch.  `Int` is the numeric default the literal takes.
 numlitMismatchMsg : ModuleCtx -> Option Loc -> List Mono -> String
-numlitMismatchMsg mctx loc args = match numlitCtxKind mctx loc
-  Some JoinIf =>
-    "`if` branches have different types: Int vs \{ppMonosShared args}"
-  Some JoinList =>
-    "list elements have different types: Int vs \{ppMonosShared args}"
-  Some JoinCons => "`::` head is Int but the list holds \{ppMonosShared args}"
-  _ => "type mismatch: Int literal vs \{ppMonosShared args}"
+numlitMismatchMsg mctx loc args0 =
+  let args = typesHere mctx args0
+  match numlitCtxKind mctx loc
+    Some JoinIf =>
+      "`if` branches have different types: Int vs \{ppMonosShared args}"
+    Some JoinList =>
+      "list elements have different types: Int vs \{ppMonosShared args}"
+    Some JoinCons => "`::` head is Int but the list holds \{ppMonosShared args}"
+    _ => "type mismatch: Int literal vs \{ppMonosShared args}"
 
 -- Help for `numlitMismatchMsg`.  Only the else-less `if` has a remedy
 -- the message itself does not already state; the if/list/cons joins name both
 -- types, so a "make them the same" hint would only repeat the fault.
 numlitMismatchHint : ModuleCtx -> Option Loc -> List Mono -> String
-numlitMismatchHint mctx loc _ = match numlitCtxKind mctx loc
+numlitMismatchHint mctx loc args = match numlitCtxKind mctx loc
   Some JoinElselessIf => elselessIfHelp
+  Some JoinAppend if any (appendsNumber (tconBuiltin "Int")) args =>
+    interpolateHelp
   _ => ""
 
 numlitCtxKind : ModuleCtx -> Option Loc -> Option JoinContext
@@ -3308,7 +3325,7 @@ unroutedResidual sx iface args
       sx.sxModule
       TRequiresUnrouted
       sx.sxSite
-      (requiresUnroutedMsg iface args)
+      (requiresUnroutedMsg iface (typesHere sx.sxModule args))
     []
   | residualRefutableNow sx.sxModule iface args =
     pushNoImplError sx.sxModule iface sx.sxSite args
@@ -3387,7 +3404,8 @@ requiresCycleMsg : ModuleCtx ->
   IfaceRef ->
   List Mono ->
   String
-requiresCycleMsg mctx parentIface parentArgs iface args =
+requiresCycleMsg mctx parentIface parentArgs iface repeated =
+  let args = typesHere mctx repeated
   "cannot resolve this constraint: the `requires` of \{requiringImplLabel mctx parentIface parentArgs} asks for `\{iface.irName} \{ppPredArgsShared args}`, which this chain of `requires` is already resolving, so it never ends; change that `requires` clause so it does not lead back to a goal it resolves"
 
 -- The impl the selector picks for [iface] at [args], as written in its declaration.

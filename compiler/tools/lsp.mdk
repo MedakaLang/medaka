@@ -141,11 +141,13 @@ import frontend.desugar.{desugar}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
 import types.repr.{Scheme(..)}
+import types.type_spelling.{TypeScope}
 import types.publish.{
   PubScheme(..),
   PartialAnalysis(..),
   TcReport(..),
   ppPubScheme,
+  pubSchemeIn,
   publishedEntrySchemes,
 }
 import tools.target_gate.{withTargetRefusal}
@@ -666,6 +668,7 @@ data HoverEnv = HoverEnv {
   heLocals : List (String, PubScheme, Option Loc),
   heSeed : List (String, PubScheme),
   heImported : OrdMap Unit,
+  heTypeScope : TypeScope,
 }
 
 hoverEnvOf : List (String, PubScheme) ->
@@ -678,6 +681,7 @@ hoverEnvOf schemes prelude pa = HoverEnv {
   heLocals = pa.paLocals,
   heSeed = pa.paSeed,
   heImported = pa.paImported,
+  heTypeScope = pa.paTypeScope,
 }
 
 -- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
@@ -718,7 +722,7 @@ hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
         None => JNull
         Some env => match hoverSchemeAt (scopesOf src) env name
           None => JNull
-          Some hit => jHover name.wnText (ppHoverScheme hit)
+          Some hit => jHover name.wnText (ppHoverScheme env.heTypeScope hit)
     _ => JNull
 
 -- Stateless type-at-point for the `medaka mcp` medaka_explain tool (#251) — and
@@ -803,7 +807,7 @@ typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols 
         map
           (flatMap (name =>
             map
-              (hit => "\{name.wnText} : \{ppHoverScheme hit}")
+              (hit => "\{name.wnText} : \{ppHoverScheme env.heTypeScope hit}")
               (hoverSchemeAt scopes env name)))
           names
 
@@ -988,10 +992,10 @@ sameStart (Loc _ l1 c1 _ _) (Loc _ l2 c2 _ _) = l1 == l2 && c1 == c2
 
 -- Render a hit with the context it was published with: an own binding never
 -- takes the prelude's context, and a prelude binding takes its own.
-ppHoverScheme : HoverHit -> String
-ppHoverScheme (EnvHit p) = ppPubScheme p
-ppHoverScheme (LocalHit p) = ppPubScheme p
-ppHoverScheme (SeedHit p) = ppPubScheme p
+ppHoverScheme : TypeScope -> HoverHit -> String
+ppHoverScheme scope (EnvHit p) = ppPubScheme (pubSchemeIn scope p)
+ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
+ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
 
 -- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
 jHover : String -> String -> Json
@@ -1055,16 +1059,19 @@ prefixStart arr lineStart i0 = go i0
 -- Each entry carries the tier tag `completionEnvFor` stamped on its slice before
 -- concatenating them (see `HoverHit`).  Tagging happens at the slice, not here,
 -- because by the time the slices are one flat list the tiers are indistinguishable.
-filterCompletions : String ->
+filterCompletions : TypeScope ->
+  String ->
   OrdMap Unit ->
   List (String, HoverHit) ->
   List Json
-filterCompletions _ _ [] = []
-filterCompletions prefix seen ((n, hit) :: rest)
-  | startsWith prefix n && not (omHasKey n seen) =
-    jCompletionItem n (ppHoverScheme hit)
-      :: filterCompletions prefix (omInsert n () seen) rest
-  | otherwise = filterCompletions prefix seen rest
+filterCompletions scope prefix = go
+  where
+    go _ [] = []
+    go seen ((n, hit) :: rest)
+      | startsWith prefix n && not (omHasKey n seen) =
+        jCompletionItem n (ppHoverScheme scope hit)
+          :: go (omInsert n () seen) rest
+      | otherwise = go seen rest
 
 -- One CompletionItem { label, kind, detail }.  kind 3 = Function (LSP spec).
 jCompletionItem : String -> String -> Json
@@ -1087,9 +1094,9 @@ completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
     Some (line, col) =>
       match completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
         None => JNull
-        Some env =>
+        Some (scope, env) =>
           let prefix = prefixBefore src line col
-          jArray (filterCompletions prefix omEmpty env)
+          jArray (filterCompletions scope prefix omEmpty env)
     _ => JNull
 
 -- Completion suggests names from the env directly, so for a project buffer the
@@ -1105,20 +1112,24 @@ completionEnvFor : String ->
   String ->
   String ->
   Docs ->
-  <IO> Option (List (String, HoverHit))
+  <IO> Option (TypeScope, List (String, HoverHit))
 completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
   | bufferHasImports src =
     map
-      (env =>
+      (env => (
+        env.heTypeScope,
         tagTier EnvHit env.heSchemes
           ++ tagTier LocalHit (localSchemes env.heLocals)
-          ++ tagTier SeedHit (offered env.heImported env.heSeed))
+          ++ tagTier SeedHit (offered env.heImported env.heSeed),
+      ))
       (projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs)
   | otherwise =
     map
-      (env =>
+      (env => (
+        env.heTypeScope,
         tagTier EnvHit env.heSchemes
-          ++ tagTier EnvHit (offered omEmpty env.hePrelude))
+          ++ tagTier EnvHit (offered omEmpty env.hePrelude),
+      ))
       (docEnvFor runtimeSrc coreSrc uri src docs)
   where
     private = corePrivateNames (desugaredPrelude coreSrc)
@@ -1219,7 +1230,7 @@ inlayHints runtimeSrc coreSrc stdlibDir uri src docs =
           decls
           decls
           (positionsDecls positions)
-          env.heSchemes
+          (map ((n, p) => (n, pubSchemeIn env.heTypeScope p)) env.heSchemes)
 
 -- The (0-based line, col) right after a decl's name: the real name `Loc`'s end
 -- position (#331) when there is one, else the old `columnAfterName` heuristic

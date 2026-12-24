@@ -123,7 +123,7 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
-  pushTypeErrorHelpFixAt, recordTypeError, wholeExprOf
+  pushTypeErrorHelpFixAt, ppTypeHere, recordTypeError, wholeExprOf
 }
 import types.tc_unify.{
   openScope,
@@ -755,7 +755,7 @@ pushDiscardedValueError mctx nt e =
     mctx
     TDiscardedValue
     (exprSpanLoc e)
-    (discardedValueMsg "`\{ppMono nt}`")
+    (discardedValueMsg "`\{ppTypeHere mctx nt}`")
     help
     fix
 
@@ -1327,7 +1327,9 @@ inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
 -- is the abstraction's business (`alphaOf`), never inherited from an operand.
 appendOp : DynCtx -> Mono -> Mono -> Mono
 appendOp dyn lt rt =
-  let slot = operandSlot dyn (peelQual lt) rt
+  noteNumlitCtx dyn.dcModule lt rt JoinAppend
+  let operands = { dyn | dcJoin = Some JoinAppend }
+  let slot = operandSlot operands (peelQual lt) rt
   recordIfaceObligation dyn.dcModule BSemigroup slot
   slot
 
@@ -1852,7 +1854,10 @@ inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
 inferLamWhereValue env pats body want =
   let mctx = env.teDyn.dcModule
   let msg =
-    lambdaWhereValueMsg (plainParameters pats) (listLen pats) (ppMono want)
+    lambdaWhereValueMsg
+      (plainParameters pats)
+      (listLen pats)
+      (ppTypeHere mctx want)
   match callMeantHelp env pats
     Some help =>
       pushTypeErrorHelpFixAt mctx TTypeMismatch mctx.mcLoc msg help None
@@ -2370,7 +2375,7 @@ inferAppNotFunction mctx appExpr ft r =
           mctx
           TNotAFunction
           loc
-          (notAFunctionMsgFor (Some name) (ppMono (normalize ft)))
+          (notAFunctionMsgFor (Some name) (ppTypeHere mctx ft))
           (notAFunctionHint (Some name))
           None
     None =>
@@ -2378,7 +2383,7 @@ inferAppNotFunction mctx appExpr ft r =
         mctx
         TNotAFunction
         loc
-        (notAFunctionMsg (ppMono (normalize ft)))
+        (notAFunctionMsg (ppTypeHere mctx ft))
         (notAFunctionHint None)
         None
   poisonMismatchVars mctx r r

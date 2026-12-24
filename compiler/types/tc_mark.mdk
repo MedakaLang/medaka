@@ -279,6 +279,7 @@ prePassDeclScoped mctx rw x20 = go x20
         pub
         name
         params
+        loc
         (rewriteArgScoped mctx rw (boundOfList (propParamNamesTc params)) body)
     go (DTest pub name loc body) =
       markingDecl mctx.mcGraph "test.\{name}"

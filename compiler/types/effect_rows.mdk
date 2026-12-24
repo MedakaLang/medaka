@@ -57,6 +57,12 @@ export
 atomAuth : Atom -> Authority
 atomAuth (Atom _ a) = a
 
+-- An atom as one atom per term of its authority.
+export
+atomTerms : Atom -> List Atom
+atomTerms (Atom l (AJoin (ms@(_ :: _)))) = map (Atom l) ms
+atomTerms a = [a]
+
 -- The labels whose calls the runtime holds to the bounds in force. A comment or
 -- name that says "file bound" means a bound on any of them.
 export

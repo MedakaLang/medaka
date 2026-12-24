@@ -16,6 +16,7 @@
 -- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.type_spelling.{TypeScope, qualifyTypes}
 import types.tc_mono.{
   cohPpPair,
   dedupI,
@@ -29,7 +30,6 @@ import types.tc_mono.{
   isUnboundTvar,
   recordOwnerModule,
   recordResultMono,
-  tconFrom,
 }
 import frontend.ast.{
   authTermsSurface,
@@ -65,7 +65,6 @@ import types.repr.{
   ppPredArgsShared,
   ppTy,
   ppTyAtom,
-  qualifiedLabel,
   tupleHeadTagTc,
 }
 import types.registry.{headKeyOfCon}
@@ -198,8 +197,16 @@ authorityAtomicLabelMsg l =
   "`Authority \{l}` needs a domain, but `\{l}` is an atomic label and declares none; declare it `effect \{l} Prefix`"
 
 export
-phantomExportMsg : String -> String -> String -> String
-phantomExportMsg tyName ctor p =
+qualifierShapeMsg : String -> String -> String
+qualifierShapeMsg n shape = "`\{n}` ranges over \{shape}"
+
+-- [joined]: a field names the parameter, but only as one term of a join, whose value may
+-- come from any other term.
+export
+phantomExportMsg : String -> String -> String -> Bool -> String
+phantomExportMsg tyName ctor p True =
+  "constructor `\{ctor}` of public type `\{tyName}` names its authority parameter `\{p}` only inside a join, which carries none of its terms, so another module could invent an authority; export `\{tyName}` abstractly with `export data`, or give `\{ctor}` a field that carries `\{p}` alone"
+phantomExportMsg tyName ctor p False =
   "constructor `\{ctor}` of public type `\{tyName}` carries its authority parameter `\{p}` in no field, so another module could invent an authority; export `\{tyName}` abstractly with `export data`, or give `\{ctor}` a field that carries `\{p}`"
 
 export
@@ -538,11 +545,26 @@ elselessIfHelp : String
 elselessIfHelp =
   "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit"
 
+-- One side of a `++` is a String and the other a number.
 export
-constrainedApplicationText : Mono -> Mono -> List String -> String
+appendsNumber : Mono -> Mono -> Bool
+appendsNumber a b =
+  builtinHeadIs "String" a && isNumber b
+    || isNumber a && builtinHeadIs "String" b
+
+isNumber : Mono -> Bool
+isNumber t = builtinHeadIs "Int" t || builtinHeadIs "Float" t
+
+export
+interpolateHelp : String
+interpolateHelp =
+  "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`"
+
+export
+constrainedApplicationText : String -> String -> List String -> String
 constrainedApplicationText app plain ifaces =
   let names = joinWith " and " (map (i => "`\{i}`") ifaces)
-  "`\{ppMono app}` is a value whose type implements \{names}, and `\{ppMono plain}` is not"
+  "`\{app}` is a value whose type implements \{names}, and `\{plain}` is not"
 
 -- ── same-spelling mismatch hint ─────────────────────────────
 -- Fires ONLY when the two sides RENDER identically and some head inside them
@@ -562,8 +584,8 @@ constrainedApplicationText app plain ifaces =
 -- heads share a spelling but not an identity can also differ in shape
 -- (`Result vs Result a b`): their heads are compared as well.
 export
-sameSpellingHint : Mono -> Mono -> Option String
-sameSpellingHint a b = map idConflictHelp (sameSpelledTypes a b)
+sameSpellingHint : String -> Mono -> Mono -> Option String
+sameSpellingHint here a b = map (idConflictHelp here) (sameSpelledTypes a b)
 
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpelledTypes a b
@@ -571,27 +593,17 @@ sameSpelledTypes a b
   | otherwise = firstIdConflict a b
 
 export
-typeMismatchMsg : Mono -> Mono -> String
-typeMismatchMsg a b =
-  let (left, right) = mismatchSides a b
+typeMismatchMsg : TypeScope -> Mono -> Mono -> String
+typeMismatchMsg scope a b =
+  let (left, right) = mismatchSides scope a b
   "type mismatch: \{left} vs \{right}"
 
--- The two sides of a mismatch as a message prints them.  A type name that means
--- a different declaration on each side is qualified by its module (`a.R`).
+-- The two sides of a mismatch as a message prints them (`qualifyTypes`).
 export
-mismatchSides : Mono -> Mono -> (String, String)
-mismatchSides a b = match sameSpelledTypes a b
-  None => (ppMono a, ppMono b)
-  Some (name, _, _) =>
-    (ppMono (withQualifiedHead name a), ppMono (withQualifiedHead name b))
-
-withQualifiedHead : String -> Mono -> Mono
-withQualifiedHead name t = match normalize t
-  TApp f x => TApp (withQualifiedHead name f) (withQualifiedHead name x)
-  TFun d row r => TFun (withQualifiedHead name d) row (withQualifiedHead name r)
-  TQual inner q => TQual (withQualifiedHead name inner) q
-  TCon n o => if n == name then tconFrom o (qualifiedLabel o n) else t
-  TVar _ | TRigid _ | TEff _ | TAuth _ => t
+mismatchSides : TypeScope -> Mono -> Mono -> (String, String)
+mismatchSides scope a b = match qualifyTypes scope [a, b]
+  [left, right] => (ppMono left, ppMono right)
+  _ => (ppMono a, ppMono b)
 
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual
@@ -636,14 +648,18 @@ isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"
 isPreludeOrUnstamped _ = True
 
-idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
-idConflictHelp (name, o1, o2) =
+-- [here] is the module being checked.
+idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
+idConflictHelp here (name, o1, o2) =
+  let phrase origin = match origin
+    OriginModule m if m == here => "this module"
+    _ => originPhrase origin
   let remedy =
     if isPreludeOrigin o1 || isPreludeOrigin o2 then
-      "build this value with the constructors of the type this position expects"
+      "build this value with a constructor or function of the type this position expects"
     else
       "import the one you mean instead of declaring a second type with that name"
-  "two different types share the name `\{name}`: one comes from \{originPhrase o1}, the other from \{originPhrase o2}; \{remedy}"
+  "two different types share the name `\{name}`: one comes from \{phrase o1}, the other from \{phrase o2}; \{remedy}"
 
 -- What tells apart two effect labels of one spelling in a message that prints both
 -- rows: where each is declared.  [one] and [other] say which row is which.
@@ -1693,9 +1709,9 @@ sigTooGeneralMsg name ty =
   "the signature of `\{name}` is more general than its body: `\{ppTy ty}` claims type variables that inference makes the same type"
 
 export
-groundedSigVarMsg : String -> String -> Mono -> String
+groundedSigVarMsg : String -> String -> String -> String
 groundedSigVarMsg vname name actual =
-  "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{ppMono actual}`; write that type in the signature or make the body work for every `\{vname}`"
+  "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{actual}`; write that type in the signature or make the body work for every `\{vname}`"
 
 export
 siblingSharedSigVarMsg : String -> String -> String -> String

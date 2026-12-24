@@ -2777,6 +2777,15 @@ checkRequire env implIface headVars (Require { requireHead = iface, requireArgs 
 checkImplMethod : Env -> ImplMethod -> List ResError
 checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 
+-- One module's interfaces with their methods, each name's being those of every
+-- declaration of it, so that an impl of a name declared twice, which
+-- `DuplicateDefinition` reports, is held to neither declaration's place.
+unionSameName : List (String, List String) -> List (String, List String)
+unionSameName ifaces =
+  let addTo acc (n, ms) = omInsert n (optionOr [] (omLookup n acc) ++ ms) acc
+  let union = fold addTo omEmpty ifaces
+  map ((n, ms) => (n, optionOr ms (omLookup n union))) ifaces
+
 checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
 checkImplIface env iface loc methods
   | not (contains iface env.interfaces) = [UnknownInterface iface loc]
@@ -2946,7 +2955,7 @@ buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
     preludeCtors = omEmpty,
     fieldOwnersIdx = buildFieldOwnerIndex owners,
     interfaces = map fst pIfaces ++ map fst uIfaces,
-    ifaceMethods = pIfaces ++ uIfaces,
+    ifaceMethods = pIfaces ++ unionSameName uIfaces,
     effects = effectNames prog,
     imported = importedM,
     importedModuleValues = [],
@@ -4695,7 +4704,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     fieldOwnersIdx =
       fieldOwnerIndexOver (if seed then ps.psFieldOwners else omEmpty) owners,
     interfaces = baseIfaces,
-    ifaceMethods = pIfaces ++ uIfaces ++ impIfaceMethods,
+    ifaceMethods = pIfaces ++ unionSameName uIfaces ++ impIfaceMethods,
     effects = effectNames prog ++ impEffects,
     imported = importedM,
     importedModuleValues = impModValues,
@@ -5646,6 +5655,7 @@ stampDecl top (DProp p n params loc body) =
     p
     n
     params
+    loc
     (stampExpr (insertBinders (map propParamBinder params) top) body)
 stampDecl top (DTest p n loc body) = DTest p n loc (stampExpr top body)
 stampDecl top (DLetGroup p binds) = DLetGroup p (map (stampLetBind top) binds)
