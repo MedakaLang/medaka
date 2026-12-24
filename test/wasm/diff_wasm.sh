@@ -381,4 +381,10 @@ if [ "$fail" -eq 0 ]; then
   fi
 fi
 
-[ "$fail" -eq 0 ] && [ "$tco_fail" -eq 0 ] && [ "$disp_fail" -eq 0 ] && [ "$strip_fail" -eq 0 ] && [ "$entry_fail" -eq 0 ]
+# ── One emission reads nothing an earlier one left ─────────────────────────────
+# The emitter's state belongs to one call. The driver emits the whole corpus and then
+# the whole corpus again in one process, and each module must come out the same twice.
+reemit_fail=0
+"$EMITBIN" --reemit "${fixtures[@]}" || { echo "FAIL REEMIT"; reemit_fail=1; }
+
+[ "$fail" -eq 0 ] && [ "$reemit_fail" -eq 0 ] && [ "$tco_fail" -eq 0 ] && [ "$disp_fail" -eq 0 ] && [ "$strip_fail" -eq 0 ] && [ "$entry_fail" -eq 0 ]
