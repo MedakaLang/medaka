@@ -205,7 +205,16 @@ Notes on the load-bearing fields:
 - **`sources` + `corpus` are the selection**: "changed path → gate set" is a registry
   query, `medaka gate explain <path>`, and `test/preflight.sh` answers it from the same
   rows. A gate a diff should have selected and did not is a row to correct. `gate verify`
-  refuses a merge-tier row with both lists empty: no changed path could select it.
+  refuses a merge-tier row with both lists empty: no changed path could select it. It
+  also refuses a row that leaves out a file its gate can be seen to read: a file the
+  `run` file opens by a path from the tree's root (`$ROOT/test/x.txt`,
+  `underRoot "test/gates.toml"`), a module of the tree a native gate imports, and
+  `compiler/driver/{loader,package_graph}.mdk` for a native gate that names a
+  `medaka.toml`. A merge-tier row with `oracles` must name at least one module those
+  probes are built from. It does not ask for all of them: a probe is built from some
+  two hundred modules, so 34 of the 36 rows with a probe would run on every compiler
+  change. A fixture directory is not compared, since `test/preflight.sh` finds its
+  readers from their text.
   The existing fail-open rules transfer verbatim: unmatched non-prose path → FULL;
   blast-radius paths (`stdlib/`, `runtime/`, `compiler/support/`, `compiler/entries/`)
   → FULL, expressed as registry-level policy, not per-gate.
@@ -314,7 +323,8 @@ in `compiler/tools/gate_cmd.mdk` beside `compiler/tools/test_cmd.mdk`:
   `stdlib/runtime.mdk` today, so a worker pool is future work, not this sprint's.
 - ✅ `medaka gate verify` — the drift gate: every tracked `*.sh` under the gate roots
   is enrolled or explicitly listed as a non-gate tool; every entry's
-  `run`/`oracles`/`corpus` targets exist; selectors resolve to ≥1 gate. Red on any
+  `run`/`oracles`/`corpus` targets exist; its row names the files it is seen to read;
+  selectors resolve to ≥1 gate. Red on any
   divergence. Text-only, no build — runs everywhere, cheap. LANDED (S-4), wrapped in
   `test/diff_compiler_gate_registry.sh`.
 - ✅ `medaka gate explain <path>` — the reverse lookup that didn't exist before this
