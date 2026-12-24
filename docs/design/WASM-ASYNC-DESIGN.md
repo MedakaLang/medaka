@@ -365,7 +365,7 @@ what it names as observable differences that are not meaning changes:
   `medaka run` installs the real-clock table (`ioExternBindings`,
   `pMonotonicSecIO`/`pSleepMsIO`; **read**; the sleep probe ran correctly
   under `run`, **measured**). The engines gate's eval arm is the pure table
-  (`compiler/entries/eval_autoprint_main.mdk` → `evalModulesOutput`, **read**),
+  (`compiler/entries/eval_autoprint_main.mdk` → `evalModulesOutputFacts`, **read**),
   so a sleep-bearing fixture cannot live in `test/engine_fixtures/`; it goes
   in `test/async_fixtures/`, whose gate gains a wasm arm (§6.3). This is a
   consequence of the interpreter-purity ruling, stated, not a request to
