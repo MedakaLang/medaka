@@ -1,5 +1,5 @@
 # META
-source_lines=175
+source_lines=177
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_store.mdk — the symbol index's entries, kept in a directory
@@ -15,8 +15,8 @@ stages=DESUGAR,MARK
 --
 -- A store is for one scope: the compiler that wrote the entries and the set of
 -- files they were made over (`tools/agent_symbols.mdk`, `filesKey`).  The compiler is
--- named by the sources it was built from, so one built again from the same
--- sources reads what its predecessor wrote.
+-- named by the sources its index code was built from, so one built again after an
+-- edit to other code reads what its predecessor wrote.
 --
 -- It is a directory of the project, `<root>/.medaka/mcp-index/<view>/<scope>`, with
 -- one file for each source, and a project of fewer than `storeFloor` files has
@@ -34,6 +34,7 @@ import support.char.{isHexDigit}
 import support.path.{canonicalOrSelf}
 import support.util.{envOr}
 import tools.index_entry.{Extra, decodeEntry, encodeEntry}
+import tools.index_maker.{makerOf}
 import tools.refindex.{Held}
 import tools.run_cache.{binaryIdentity}
 
@@ -77,7 +78,7 @@ openStore stdlibDir root files own =
       None
   do
     path <- dir
-    maker <- makerOf ()
+    maker <- writerOf ()
     Some (storeIn path "\{maker} \{files}")
 
 -- The store for the scope [scope] under the directory [view].
@@ -95,12 +96,13 @@ storeIn view scope = Store {
 scopeName : String -> String
 scopeName scope = hashStringHex scope
 
--- What says which compiler wrote an entry: the fingerprint of the sources it was
--- built from, or for a compiler that has none its file as it stands.
-makerOf : Unit -> <IO> Option String
-makerOf _ = match buildFingerprint ()
+-- What says which compiler wrote an entry: the sources its index code was built
+-- from (`tools/index_maker.mdk`), or for a compiler that says nothing of its sources
+-- its file as it stands.
+writerOf : Unit -> <IO> Option String
+writerOf _ = match buildFingerprint ()
   "" => binaryIdentity ()
-  fingerprint => Some "sources \{fingerprint}"
+  baked => Some (makerOf baked)
 
 -- The file of the entry of [path].  A name is the hash of the path, which the entry
 -- repeats: two paths of one name cost each other a miss.
@@ -187,6 +189,7 @@ removeEntries dir gone =
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("tools" "index_entry") ((mem "Extra" false) (mem "decodeEntry" false) (mem "encodeEntry" false))))
+(DUse false (UseGroup ("tools" "index_maker") ((mem "makerOf" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "Held" false))))
 (DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false))))
 (DData Abstract "Store" () ((variant "Store" (ConNamed (field "stView" (TyCon "String")) (field "stDir" (TyCon "String")) (field "stScope" (TyCon "String")) (field "stMade" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
@@ -197,13 +200,13 @@ removeEntries dir gone =
 (DTypeSig false "stageSuffix" (TyCon "String"))
 (DFunDef false "stageSuffix" () (ELit (LString ".new")))
 (DTypeSig true "openStore" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Store"))))))))
-(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "files") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "files"))) (ELit (LString ""))))))))))))
+(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "files") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "files"))) (ELit (LString ""))))))))))))
 (DTypeSig true "storeIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Store"))))
 (DFunDef false "storeIn" ((PVar "view") (PVar "scope")) (ERecordCreate "Store" ((fa "stView" (EVar "view")) (fa "stDir" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "scopeName") (EVar "scope")))) (ELit (LString "")))) (fa "stScope" (EVar "scope")) (fa "stMade" (EApp (EVar "Ref") (EVar "False"))))))
 (DTypeSig false "scopeName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "scopeName" ((PVar "scope")) (EApp (EVar "hashStringHex") (EVar "scope")))
-(DTypeSig false "makerOf" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "makerOf" (PWild) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (EApp (EVar "binaryIdentity") (ELit LUnit))) (arm (PVar "fingerprint") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "sources ")) (EApp (EVar "$core.display") (EVar "fingerprint"))) (ELit (LString "")))))))
+(DTypeSig false "writerOf" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "writerOf" (PWild) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (EApp (EVar "binaryIdentity") (ELit LUnit))) (arm (PVar "baked") () (EApp (EVar "Some") (EApp (EVar "makerOf") (EVar "baked"))))))
 (DTypeSig false "entryFile" (TyFun (TyCon "Store") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "entryFile" ((PVar "store") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "stDir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "path")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "entrySuffix"))) (ELit (LString ""))))
 (DTypeSig true "loadEntry" (TyFun (TyCon "Store") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "Held") (TyCon "Extra"))))))))
@@ -226,6 +229,7 @@ removeEntries dir gone =
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("tools" "index_entry") ((mem "Extra" false) (mem "decodeEntry" false) (mem "encodeEntry" false))))
+(DUse false (UseGroup ("tools" "index_maker") ((mem "makerOf" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "Held" false))))
 (DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false))))
 (DData Abstract "Store" () ((variant "Store" (ConNamed (field "stView" (TyCon "String")) (field "stDir" (TyCon "String")) (field "stScope" (TyCon "String")) (field "stMade" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
@@ -236,13 +240,13 @@ removeEntries dir gone =
 (DTypeSig false "stageSuffix" (TyCon "String"))
 (DFunDef false "stageSuffix" () (ELit (LString ".new")))
 (DTypeSig true "openStore" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Store"))))))))
-(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "files") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "makerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "files"))) (ELit (LString ""))))))))))))
+(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "files") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "files"))) (ELit (LString ""))))))))))))
 (DTypeSig true "storeIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Store"))))
 (DFunDef false "storeIn" ((PVar "view") (PVar "scope")) (ERecordCreate "Store" ((fa "stView" (EVar "view")) (fa "stDir" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "scopeName") (EVar "scope")))) (ELit (LString "")))) (fa "stScope" (EVar "scope")) (fa "stMade" (EApp (EVar "Ref") (EVar "False"))))))
 (DTypeSig false "scopeName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "scopeName" ((PVar "scope")) (EApp (EVar "hashStringHex") (EVar "scope")))
-(DTypeSig false "makerOf" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "makerOf" (PWild) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (EApp (EVar "binaryIdentity") (ELit LUnit))) (arm (PVar "fingerprint") () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "sources ")) (EApp (EVar "$core.display") (EVar "fingerprint"))) (ELit (LString "")))))))
+(DTypeSig false "writerOf" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "writerOf" (PWild) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (EApp (EVar "binaryIdentity") (ELit LUnit))) (arm (PVar "baked") () (EApp (EVar "Some") (EApp (EVar "makerOf") (EVar "baked"))))))
 (DTypeSig false "entryFile" (TyFun (TyCon "Store") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "entryFile" ((PVar "store") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "stDir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "path")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "entrySuffix"))) (ELit (LString ""))))
 (DTypeSig true "loadEntry" (TyFun (TyCon "Store") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyCon "Held") (TyCon "Extra"))))))))

@@ -32,11 +32,13 @@ data Rows = Rows { gathered : List String, newest : Float }
 
 -- A directory nested deeper than this ends the walk. Neither tree is this
 -- deep; the bound stops a symbolic-link loop.
+export
 maxDepth : Int
 maxDepth = 16
 
 -- The sources the fingerprint covers: `find -name '*.mdk' -not -name
 -- '*_test.mdk'`.
+export
 isSource : String -> Bool
 isSource name = endsWith ".mdk" name && not (endsWith "_test.mdk" name)
 

@@ -111,6 +111,7 @@ import frontend.parser.{
   declPosEndLine,
 }
 import driver.loader.{
+  siblingPairsOf,
   loadProgramFilesLocatedCached,
   canonicalPathId,
 }
@@ -123,7 +124,6 @@ import frontend.visibility.{
   isSubjectIn,
   ExportView(..),
 }
-import driver.diagnostics.{siblingPairsOf}
 import support.util.{zipL, startsWith, endsWith, splitOnChar}
 import support.path.{joinPath}
 import support.ordmap.{omEmpty}

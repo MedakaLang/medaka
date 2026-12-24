@@ -15,7 +15,7 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
-import frontend.ast.{Decl, Loc(..), Route(..)}
+import frontend.ast.{Decl, Loc(..), Route(..), binopDispatchMethod, unopMethod}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.parser.{parse, parseWithPositionsLocated}
@@ -48,7 +48,6 @@ import types.tc_init.{
 import types.tc_mark_test.{installMarkSets, stampedUnits}
 import types.tc_module.{checkModuleFullDiags}
 import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
-import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import types.tc_scope.{seedFromBindings}
 import types.tc_mark.{constrainedSigNames}
 import types.tc_test_support.{fresh}

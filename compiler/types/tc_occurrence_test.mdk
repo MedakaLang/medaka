@@ -22,6 +22,9 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{
+  arithDispatchMethod,
+  binopMethod,
+  unopMethod,
   OpPlace(..),
   Decl(..),
   EvId(..),
@@ -75,8 +78,6 @@ import types.tc_mark.{
 import types.tc_occurrence.{
   argDispatchIndices,
   argDispatchIndicesById,
-  arithDispatchMethod,
-  binopMethod,
   ctorHeadShaped,
   evIdModule,
   firstMethodRow,
@@ -98,7 +99,6 @@ import types.tc_occurrence.{
   recordUnopSite,
   siteCellLookup,
   siteRouteCell,
-  unopMethod,
 }
 import types.tc_shadow.{
   methodCellLookup,

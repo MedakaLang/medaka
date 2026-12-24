@@ -8,10 +8,7 @@ argDispatchOfDecl : Decl -> List (String, Int)
 argDispatchOfDeclById : Decl -> List ((IfaceRef, String), Int)
 argDispatchOfMethod : List String -> IfaceMethod -> List (String, Int)
 argDispatchOfMethodById : IfaceRef -> List String -> IfaceMethod -> List ((IfaceRef, String), Int)
-arithDispatchMethod : String -> Option String
 bindingDeclaredAt : TcEnv -> String -> MethodTrackedInstantiation -> Option CDeclared
-binopDispatchMethod : String -> Option String
-binopMethod : String -> Option String
 calleeIsGeneralized : ModuleCtx -> String -> Option (List CSlot) -> List (Int, Mono) -> Bool
 ctorHeadShaped : String -> Bool
 declaredConstraintIds : ModuleCtx -> String -> List Int
@@ -106,6 +103,5 @@ siteRouteCell : GraphCtx -> EvId -> Ref Route
 spineArguments : Expr -> List Expr -> List Expr
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
 unboundVarFresh : ModuleCtx -> String -> Mono
-unopMethod : String -> Option String
 valueReferences : Expr -> List Expr
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)

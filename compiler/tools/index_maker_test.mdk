@@ -1,0 +1,227 @@
+-- Sibling test module for `compiler/tools/index_maker.mdk` ([P-TEST-SIBLING]).
+
+import driver.loader.{loadProgramFilesE}
+import fs.{makeDirAll}
+import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{sort}
+import string.{contains, startsWith, stripPrefix, trim}
+import test.{
+  Expectation, expectEach, expectEqual, expectNotEqual, expectTrue, fail
+}
+import test_process.{boundedVerbSeconds, medakaRoot, withScratchDir}
+import tools.index_maker.{
+  closureOf, fingerprintOf, indexDigest, makerIn, recordPath, sourcesUnder
+}
+
+-- The pipeline `test/build_native_medaka.sh` hashes a compiler's sources with.
+bakedScript : String
+bakedScript =
+  "cd \"$1\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print; find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' | sha256sum | cut -d' ' -f1"
+
+test "the fingerprint taken of the sources here is the one a build bakes" =
+  let root = medakaRoot ()
+  match (
+    sourcesUnder root,
+    boundedVerbSeconds 60 "sh" ["-c", bakedScript, "sh", root],
+  )
+    (Some texts, Ok (0, out, _)) => expectEach [
+      ("there are sources", expectTrue (length texts > 100)),
+      ("the two agree", expectEqual (trim out) (fingerprintOf texts)),
+    ]
+    (None, _) => fail "the sources could not be read"
+    (_, other) => fail "the build's pipeline did not run: \{debug other}"
+
+closureHere : String -> List (String, String) -> List String
+closureHere _ texts =
+  let byPath = hmNew ()
+  each ((path, text) => hmSet path text byPath) texts
+  closureOf byPath
+
+test "what an entry is made by holds every file the loader reads for the index, and no checker" =
+  let root = medakaRoot ()
+  let entry = "\{root}/compiler/tools/agent_symbols.mdk"
+  let loaded =
+    loadProgramFilesE (_ => None) entry ["\{root}/compiler", "\{root}/stdlib"]
+  match (sourcesUnder root, loaded)
+    (Some texts, Ok mods) =>
+      let closure = closureHere root texts
+      let held = hmNew ()
+      each (path => hmSet path () held) closure
+      let read = filterMap ((_, path, _) => stripPrefix "\{root}/" path) mods
+      expectEach [
+        ("the loader read the index's modules", expectTrue (length read > 40)),
+        (
+          "each is in the closure",
+          expectEqual [] (filter (path => isNone (hmGet path held)) read),
+        ),
+        (
+          "the closure has no checker, driver of checks or code generator",
+          expectEqual
+            []
+            (filter
+              (path =>
+                contains "/types/tc_" path
+                  || contains "/backend/" path
+                  || contains "/ir/" path
+                  || path == "compiler/types/typecheck.mdk"
+                  || path == "compiler/driver/diagnostics.mdk"
+                  || path == "compiler/tools/doc.mdk")
+              closure),
+        ),
+        (
+          "and is a small part of the compiler",
+          expectTrue (length closure < 120),
+        ),
+      ]
+    (None, _) => fail "the sources could not be read"
+    (_, Err _) => fail "the loader could not read the index's modules"
+
+writeOk : String -> String -> <IO> Result String String
+writeOk path text = map (_ => path) (writeFile path text)
+
+-- The fingerprint a compiler built from the sources under [dir] now would say.
+bakedNow : String -> <IO> String
+bakedNow dir = optionOr "" (map fingerprintOf (sourcesUnder dir))
+
+makerRun : String -> <IO> Expectation
+makerRun dir =
+  let staged = do
+    _ <- mapErr debug (makeDirAll "\{dir}/compiler/tools")
+    _ <- mapErr debug (makeDirAll "\{dir}/stdlib/deep")
+    _ <- writeOk
+      "\{dir}/compiler/tools/agent_symbols.mdk"
+      "import parts.{one}\nimport deep.text as T\nimport parts.one\n\nmain = one\n"
+    _ <- writeOk "\{dir}/compiler/parts.mdk" "export one : Int\none = 1\n"
+    _ <- writeOk "\{dir}/compiler/other.mdk" "export two : Int\ntwo = 2\n"
+    _ <- writeOk "\{dir}/compiler/other_test.mdk" "import other.{two}\n"
+    _ <- writeOk "\{dir}/stdlib/core.mdk" "-- the prelude\n"
+    _ <- writeOk "\{dir}/stdlib/runtime.mdk" "-- the externs\n"
+    _ <- writeOk "\{dir}/stdlib/deep/text.mdk" "export t : Int\nt = 3\n"
+    _ <- writeOk "\{dir}/stdlib/unused.mdk" "export u : Int\nu = 4\n"
+    let closure = map (closureHere dir) (sourcesUnder dir)
+    let first = bakedNow dir
+    let made = makerIn first dir
+    let kept = readFile (recordPath dir)
+    _ <- writeOk "\{dir}/compiler/other.mdk" "export two : Int\ntwo = 22\n"
+    let elsewhere = bakedNow dir
+    let afterElsewhere = makerIn elsewhere dir
+    _ <- writeOk "\{dir}/compiler/other_test.mdk" "import other.{two}\n\n"
+    let afterTest = bakedNow dir
+    _ <- writeOk "\{dir}/compiler/parts.mdk" "export one : Int\none = 11\n"
+    let imported = bakedNow dir
+    let afterImported = makerIn imported dir
+    _ <- writeOk "\{dir}/stdlib/deep/text.mdk" "export t : Int\nt = 33\n"
+    let library = bakedNow dir
+    let afterLibrary = makerIn library dir
+    let stale = makerIn imported dir
+    _ <- writeOk "\{dir}/compiler/other.mdk" "export two : Int\ntwo = 222\n"
+    let fromRecord = makerIn library dir
+    _ <- writeOk (recordPath dir) "v1 \{library} short \n"
+    let damaged = makerIn library dir
+    _ <- writeOk
+      "\{dir}/compiler/medaka.toml"
+      "[project]\nname = \"c\"\n\n[dependencies]\nx = \"../x\"\n"
+    let withDeps = makerIn (bakedNow dir) dir
+    Ok (
+      (closure, first, made, kept),
+      (elsewhere, afterElsewhere, afterTest),
+      (afterImported, afterLibrary, library),
+      (stale, imported, fromRecord),
+      (damaged, withDeps),
+    )
+  match staged
+    Err e => fail e
+    Ok ((closure, first, made, kept), (elsewhere, afterElsewhere, afterTest), (afterImported, afterLibrary, library), (stale, imported, fromRecord), (damaged, withDeps)) => expectEach
+      [
+        (
+          "the closure is the index's module, what it imports, and the prelude",
+          expectEqual
+            (Some [
+              "compiler/parts.mdk",
+              "compiler/tools/agent_symbols.mdk",
+              "stdlib/core.mdk",
+              "stdlib/deep/text.mdk",
+              "stdlib/runtime.mdk",
+            ])
+            closure,
+        ),
+        (
+          "a compiler is named by its index code",
+          expectTrue (startsWith "index " made),
+        ),
+        (
+          "and the name is recorded for its fingerprint",
+          expectEqual
+            (Ok "v1 \{first} \{optionOr "" (stripPrefix "index " made)} \n")
+            kept,
+        ),
+        (
+          "an edit elsewhere changes the fingerprint",
+          expectNotEqual first elsewhere,
+        ),
+        ("and not the name", expectEqual made afterElsewhere),
+        ("a test sibling is no source", expectEqual elsewhere afterTest),
+        (
+          "an edit to a module the index imports changes the name",
+          expectTrue
+            (startsWith "index " afterImported && afterImported /= made),
+        ),
+        (
+          "and so does one to a library module it imports",
+          expectTrue
+            (startsWith "index " afterLibrary && afterLibrary /= afterImported),
+        ),
+        (
+          "a compiler whose sources were edited, with no record, is named by all of them",
+          expectEqual "sources \{imported}" stale,
+        ),
+        (
+          "one with a record is named by it",
+          expectEqual afterLibrary fromRecord,
+        ),
+        (
+          "a record that is not one is none",
+          expectEqual "sources \{library}" damaged,
+        ),
+        (
+          "a project with dependencies is named by all its sources",
+          expectTrue (startsWith "sources " withDeps),
+        ),
+      ]
+
+test "a compiler is named by the sources of its index code" =
+  withScratchDir makerRun
+
+test "the digest of the index code is of the closure alone" =
+  let base = [
+    ("compiler/tools/agent_symbols.mdk", "import a\n"),
+    ("compiler/a.mdk", "export import b.{x}\n"),
+    ("compiler/b.mdk", "x = 1\n"),
+    ("stdlib/core.mdk", ""),
+    ("stdlib/runtime.mdk", ""),
+  ]
+  expectEach [
+    (
+      "a file outside changes nothing",
+      expectEqual
+        (indexDigest base)
+        (indexDigest (base ++ [("compiler/c.mdk", "y = 2\n")])),
+    ),
+    (
+      "the order the sources come in changes nothing",
+      expectEqual (indexDigest base) (indexDigest (sort base)),
+    ),
+    (
+      "a file a re-export reaches is inside",
+      expectNotEqual
+        (indexDigest base)
+        (indexDigest
+          (map
+            ((path, text) =>
+              if path == "compiler/b.mdk" then
+                (path, "x = 2\n")
+              else
+                (path, text))
+            base)),
+    ),
+  ]

@@ -88,14 +88,11 @@ import types.tc_grants.{
   methodGrantOf,
   moduleValueBounds,
 }
-import types.tc_occurrence.{
-  binopDispatchMethod,
-  isGrantOnlyEv,
-  mintMethodCellRaw,
-  unopMethod,
-}
+import types.tc_occurrence.{isGrantOnlyEv, mintMethodCellRaw}
 import types.tc_groups.{sigConstraints}
 import frontend.ast.{
+  binopDispatchMethod,
+  unopMethod,
   methodLevelConstraints,
   OpPlace(..),
   Arm(..),
