@@ -224,10 +224,11 @@ A program the run starts, and whatever that program starts:
   message queue and no kernel key ring, which every process of the same user
   shares and no label names; each call answers as on a kernel built without
   it;
-- puts no watch on a file or a directory (`inotify`, `fanotify`) unless the
-  policy grants `FileRead` or `Exec` whole: a watch reports the names used in
-  a directory the run cannot list. `tail -f` falls back to reading again, and
-  a file watcher does not start;
+- makes no `inotify` or `fanotify` watch, and adds none to a watch it was
+  handed, unless the policy grants `FileRead` whole: a watch reports the names
+  used in a directory the run cannot list. `tail -f` falls back to reading
+  again, and a file watcher does not start;
+- sets the priority of no process group and of no user's processes at once;
 - traces no process and reads or writes the memory of none, the run's own
   included, so a debugger or `strace` does not work under a policy;
 - reads and sets the resource limits of no process but itself;
@@ -390,9 +391,13 @@ What the kernel does not hold:
   not run under a policy: the system-call filter reads one calling convention
   and refuses the others. `io_uring` is refused as well.
 - **The other ways two processes of one user meet.** The filter names the
-  calls above. A futex in memory both map, a file lock on a file both may
-  open, and the load a process puts on the machine are seen from inside a
-  run.
+  calls above. A started program can still lower the priority of one process
+  of the same user by its number, or move it to another processor, which
+  slows that process and does not stop it. It sees that System V objects and
+  keys exist (`/proc/sysvipc`, `/proc/keys`) though it reaches none, a futex
+  in memory both map, a file lock on a file both may open, and the load a
+  process puts on the machine. Where the kernel log is open to every user
+  (`kernel.dmesg_restrict = 0`), it reads that too.
 
 The threads the runtime makes before the program starts, which are the
 collector's and the one that waits for the program, are in the process and

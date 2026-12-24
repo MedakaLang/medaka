@@ -304,6 +304,8 @@ probed datagram others shared watch = unlines [
   "trace: \{others}",
   "its own limits: done",
   "another process's limits: \{others}",
+  "its own priority: done",
+  "a group's priority: \{others}",
   "shared memory: \{shared}",
   "a message queue: \{shared}",
   "a watch on a directory: \{watch}",

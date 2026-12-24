@@ -31,6 +31,12 @@ int main(void) {
   struct rlimit files;
   printf("its own limits: %s\n", said(prlimit(0, RLIMIT_NOFILE, NULL, &files)));
   printf("another process's limits: %s\n", said(prlimit(getppid(), RLIMIT_NOFILE, NULL, &files)));
+  /* The priority it has already, so nothing changes where the call is
+   * allowed; and a process group of this process alone. */
+  int priority = getpriority(PRIO_PROCESS, 0);
+  printf("its own priority: %s\n", said(setpriority(PRIO_PROCESS, 0, priority)));
+  setpgid(0, 0);
+  printf("a group's priority: %s\n", said(setpriority(PRIO_PGRP, 0, priority)));
   /* A segment and a queue of this process's own, removed at once: the filter
    * answers before the kernel looks at whose they are. */
   int segment = shmget(IPC_PRIVATE, 4096, IPC_CREAT | 0600);
