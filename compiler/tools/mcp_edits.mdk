@@ -14,10 +14,10 @@ import list.{groupBy, lookup, take}
 import string.{join}
 import support.path.{hostTextAt}
 import support.source_index.{SourceIndex, indexSource}
-import tools.agent_rename.{Refusal(..), Rename(..), planRename}
+import tools.agent_rename.{Refusal(..), Rename(..), planRename, readersOf}
 import tools.agent_symbols.{
-  Coverage(..), Session, Snapshot, coverageOf, isCurrent, snapshotRoot,
-  sourceText
+  Coverage(..), Session, Site, Snapshot, Target, coverageOf, isCurrent,
+  snapshotRoot, sourceText
 }
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkChange}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
@@ -437,6 +437,16 @@ renameReply session toolchain args =
             (boolField "dryRun" False args)
             plan
             (check plan.rnEdits)
+
+{- | The uses that read the field of [target], among those of its name that the index
+   cannot tell from another record's, by the checks a rename of the field makes.
+   `None` where they decide nothing: the project has errors, or a use is in a file no
+   check reads. -}
+export
+fieldReaders : Toolchain -> Snapshot -> Target -> <IO> Option (List Site)
+fieldReaders toolchain snap target =
+  let check = renameCheck toolchain snap defaultLimit (Ref None)
+  readersOf (fieldCheck << check) snap target
 
 -- The check of a rename's edits.  A rename of a field asks for the check of several
 -- sets of edits, and the answer needs that of the last, which [last] keeps.

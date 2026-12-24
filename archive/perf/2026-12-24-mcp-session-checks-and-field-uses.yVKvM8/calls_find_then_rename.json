@@ -1,0 +1,4 @@
+[["medaka_find", {"file": "tools/gate_registry.mdk", "name": "field Gate.name"}],
+ ["medaka_rename", {"file": "tools/gate_registry.mdk", "name": "field Gate.name", "newName": "gateId", "dryRun": true}],
+ ["medaka_rename", {"file": "tools/gate_registry.mdk", "name": "field Gate.name", "newName": "gateId"}],
+ ["medaka_check", {}]]

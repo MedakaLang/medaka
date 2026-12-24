@@ -1,0 +1,6 @@
+[["medaka_find", {"file": "tools/gate_registry.mdk", "name": "field Gate.name"}],
+ ["medaka_find", {"file": "tools/gate_registry.mdk", "name": "field Gate.name"}],
+ ["!sh", "printf '\\n-- a note\\n' >> tools/gate_cmd.mdk"],
+ ["medaka_find", {"file": "tools/gate_registry.mdk", "name": "field Gate.name"}],
+ ["!sh", "printf '\\nbroken : Int\\nbroken = nowhere\\n' >> tools/gate_cmd.mdk"],
+ ["medaka_find", {"file": "tools/gate_registry.mdk", "name": "field Gate.name"}]]

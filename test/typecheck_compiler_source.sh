@@ -860,6 +860,10 @@ echo "checking #1110 Mono.TCon mint set ..."
 #   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
 #     origin to look up how many arguments the type takes, for the words of a
 #     T-IMPL-TOO-SPECIFIC already raised.
+#   `TCon name (OriginModule m) => [(name, m)]`  — `declaredTypes`
+#     (`compiler/types/tc_dispatch_evidence.mdk`): which module declares each type a
+#     recorded goal names, for the words of `medaka_explain`. It READS the origin of
+#     a goal whose dispatch is already decided, and decides nothing.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -870,6 +874,7 @@ mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
 TCon n o => if n == name then tconFrom o (qualifiedLabel o n) else t
 TCon n o =>
+TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True

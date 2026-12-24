@@ -1,0 +1,11 @@
+[["medaka_check", {"paths": ["tools/gate_registry.mdk"], "dependents": true}],
+ ["!sh", "printf '\\nprobeBad : Int\\nprobeBad = \"x\"\\n' >> tools/gate_cmd.mdk"],
+ ["medaka_check", {"paths": ["tools/gate_registry.mdk"], "dependents": true}],
+ ["!sh", "printf '\\n-- y\\n' >> tools/gate_cmd.mdk"],
+ ["medaka_check", {"paths": ["tools/gate_registry.mdk"], "dependents": true}],
+ ["!sh", "sed -i 's/^probeBad = \"x\"/probeBad = 1/' tools/gate_cmd.mdk"],
+ ["medaka_check", {"paths": ["tools/gate_registry.mdk"], "dependents": true}],
+ ["!sh", "printf '\\nprobeUn : Int\\nprobeUn = nosuchname\\n' >> tools/gate_cmd.mdk"],
+ ["medaka_check", {"paths": ["tools/gate_registry.mdk"], "dependents": true}],
+ ["!sh", "sed -i 's/^probeUn = nosuchname/probeUn = 2/' tools/gate_cmd.mdk"],
+ ["medaka_check", {"paths": ["tools/gate_registry.mdk"], "dependents": true}]]

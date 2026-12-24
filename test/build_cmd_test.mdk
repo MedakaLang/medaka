@@ -757,6 +757,27 @@ edits = [
     "+ 41"
     "circle square n=2 box-name/box-tag/6/821/2"
     (Some 1),
+  -- a function the module keeps to itself is no part of what it hands on,
+  -- whether or not a body the importer cannot read calls it
+  Edit
+    "a new private function"
+    "export\nscale"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\nscale"
+    baseOutput
+    (Some 1),
+  Edit
+    "a new private function that a body too big to be exposed calls"
+    "export\nbig : Int -> Int\nbig n = n +"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\nbig : Int -> Int\nbig n = spare n +"
+    "circle square n=2 box-name/box-tag/6/822/2"
+    (Some 1),
+  -- a small body is handed on, and with it the private function it calls
+  Edit
+    "a new private function that a small body calls"
+    "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString (spare n)"
+    "circle square n=4 box-name/box-tag/6/820/2"
+    (Some 2),
   -- `later` is small, so `shapes` hands on its body, which names its local
   -- function: the edit must not rename that one
   Edit
@@ -819,6 +840,125 @@ test "unit build: a stored unit is reused exactly when what it reads is unchange
             expectEach
               (("the empty store", expectEqual "\{baseOutput}\n" out)
                 :: editRows work edits))
+
+-- # A unit and its module's test sibling
+
+-- A unit hands on nothing of a function its module keeps to itself, unless the
+-- program holds the module's test sibling, which may call it.  `shown` is too
+-- big to be exposed, so nothing a unit reads mentions `inner`.
+keepSrc : String
+keepSrc =
+  """
+export
+shown : Int -> Int
+shown n = n + \{sumTerms ()}
+
+inner : Int -> Int
+inner n = n * 7
+"""
+
+keepMainSrc : String
+keepMainSrc =
+  """
+import keep.{shown}
+
+main : <IO> Unit
+main = println (intToString (shown 0))
+"""
+
+keepSiblingSrc : String
+keepSiblingSrc =
+  """
+import keep.{shown, inner}
+
+main : <IO> Unit
+main = println (intToString (inner 3 + shown 0))
+"""
+
+-- What the binary at [bin] prints.
+printed : String -> <Exec> Result String String
+printed bin = match runWith [] bin
+  Ok (0, out, "") => Ok out
+  Ok (code, out, err) => Err "\{bin} exited \{intToString code}: \{out}\{err}"
+  Err e => Err "could not run \{bin}: \{e}"
+
+test "unit build: a test sibling is handed the functions its subject keeps to itself" = withScratchDir
+  (work => match writeTree work [
+    ("keep.mdk", keepSrc),
+    ("main.mdk", keepMainSrc),
+    ("keep_test.mdk", keepSiblingSrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      let store = "\{work}/store"
+      let built = do
+        _ <- unitBuild store "\{work}/main.mdk" "\{work}/main.bin"
+        first <- storedUnits store
+        _ <- unitBuild store "\{work}/keep_test.mdk" "\{work}/sibling.bin"
+        second <- storedUnits store
+        _ <- unitBuild store "\{work}/main.mdk" "\{work}/again.bin"
+        third <- storedUnits store
+        program <- printed "\{work}/main.bin"
+        sibling <- printed "\{work}/sibling.bin"
+        again <- printed "\{work}/again.bin"
+        Ok ((first, second, third), (program, sibling, again))
+      match built
+        Err e => fail e
+        Ok ((first, second, third), (program, sibling, again)) => expectAll [
+          labelFail "the program" (expectEqual "820\n" program),
+          labelFail "the sibling" (expectEqual "841\n" sibling),
+          labelFail "the program again" (expectEqual "820\n" again),
+          labelFail
+            "the sibling's build lowers its subject again, whole"
+            (expectEqual True (second > first)),
+          labelFail
+            "the program's units are the ones stored first"
+            (expectEqual second third),
+        ])
+
+-- An impl that omits a method is given the interface's default, and the unit
+-- that holds the impl lowers that default: it calls `fallback`, which `sized`
+-- does not export.
+sizedSrc : String
+sizedSrc =
+  """
+export interface Sized a where
+  nameOf : a -> String
+  sizeOf : a -> Int
+  sizeOf _ = fallback 3
+
+fallback : Int -> Int
+fallback n = n + \{sumTerms ()}
+"""
+
+sizedMainSrc : String
+sizedMainSrc =
+  """
+import sized.{Sized, nameOf, sizeOf}
+
+data Box = Box
+
+impl Sized Box where
+  nameOf _ = "box"
+
+main : <IO> Unit
+main = println "\\{nameOf Box} \\{intToString (sizeOf Box)}"
+"""
+
+test "unit build: an interface's default calls a function its module keeps to itself" = withScratchDir
+  (work => match writeTree work [
+    ("sized.mdk", sizedSrc),
+    ("main.mdk", sizedMainSrc),
+  ]
+    Err e => fail e
+    Ok () => match bothBuilds work "\{work}/main.mdk"
+      Err e => fail e
+      Ok (whole, units) => expectAll [
+        sameRun [] 0 [] whole units,
+        labelFail
+          "what it prints"
+          (expectEqual (Ok "box 823\n") (printed units)),
+      ])
 
 -- # Emitting from the record of the last emission
 
@@ -904,8 +1044,24 @@ recordEdits = [
     "public export data"
     "-- shapes\npublic export data"
     FromPart,
+  -- a name the module keeps to itself is no part of what it hands on
+  RecordEdit
+    "a new function the module keeps to itself"
+    "export\nscale"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "a new private function that a body too big to be exposed calls"
+    "export\nbig : Int -> Int\nbig n = n +"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\nbig : Int -> Int\nbig n = spare n +"
+    FromPart,
   -- the importer holds this body, so the part is given up for the whole
   RecordEdit "the body of a small signed function" "\"n=\"" "\"m=\"" FromWhole,
+  RecordEdit
+    "a new private function that a small body calls"
+    "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString (spare n)"
+    FromWhole,
   -- from here the module declares something else, and no part is tried
   RecordEdit "a value changed" "scale = 3" "scale = 4" FromWhole,
   RecordEdit

@@ -1,0 +1,34 @@
+load average: 9.97, 11.28, 12.26
+  base rc=0 whole 73.65 s 3002924 KB ll=39291681f8 manifest=ba78e102a6
+  base2 rc=0 PART (units: no module changed since the last emission) 0.94 s 493424 KB ll=39291681f8 manifest=ba78e102a6
+case privatetop
+ 1 file changed, 3 insertions(+)
+  privatetop.inc rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 3.07 s 1142744 KB ll=39291681f8 manifest=5bbdbb04de
+  privatetop.fresh rc=0 whole 70.03 s 3002344 KB ll=39291681f8 manifest=a3e05f1dfd
+  => SAME (453 units compared, 1 with a new key)
+  privatetop.restore rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 2.45 s 1128180 KB ll=39291681f8 manifest=ba78e102a6
+case privatecall
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+  privatecall.inc rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 3.14 s 1142492 KB ll=39291681f8 manifest=6061859585
+  privatecall.fresh rc=0 whole 71.82 s 3002384 KB ll=39291681f8 manifest=2bf46f54b1
+  => SAME (453 units compared, 1 with a new key)
+  privatecall.restore rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 2.50 s 1128712 KB ll=39291681f8 manifest=ba78e102a6
+case privatehub
+ 1 file changed, 3 insertions(+)
+  privatehub.inc rc=0 PART (units: support.util changed since the last emission, and no other unit) 1.40 s 812336 KB ll=39291681f8 manifest=890024ae88
+  privatehub.fresh rc=0 whole 74.58 s 2994700 KB ll=39291681f8 manifest=e03212de43
+  => SAME (453 units compared, 1 with a new key)
+  privatehub.restore rc=0 PART (units: support.util changed since the last emission, and no other unit) 1.36 s 710920 KB ll=39291681f8 manifest=ba78e102a6
+case privatesig
+ 1 file changed, 3 insertions(+)
+  privatesig.inc rc=0 PART (units: tools.fmt changed since the last emission, and no other unit is) 2.21 s 1127900 KB ll=39291681f8 manifest=8085cc135d
+  privatesig.fresh rc=0 whole 71.20 s 3002400 KB ll=39291681f8 manifest=b2a22cd154
+  => SAME (453 units compared, 1 with a new key)
+  privatesig.restore rc=0 PART (units: tools.fmt changed since the last emission, and no other unit is) 2.16 s 1125732 KB ll=39291681f8 manifest=ba78e102a6
+case binder
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+  binder.inc rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 2.97 s 1533340 KB ll=39291681f8 manifest=32441ec587
+  binder.fresh rc=0 whole 67.51 s 3002576 KB ll=39291681f8 manifest=38354be080
+  => SAME (453 units compared, 1 with a new key)
+  binder.restore rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 2.72 s 1127464 KB ll=39291681f8 manifest=ba78e102a6
+load average: 8.79, 9.70, 11.12

@@ -1,0 +1,46 @@
+== before1 (main at 698257ee9)
+base: build 1.6 s; ; 0 record line(s)
+hub-private: build 60.2 s;   codegen: 453 units and the entry; 158 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 3s.; 0 record line(s)
+base2: build 1.8 s; ; 0 record line(s)
+leaf-private: build 34.3 s;   codegen: 453 units and the entry; 8 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 3s.; 0 record line(s)
+base3: build 2.2 s; ; 0 record line(s)
+hub-private-called: build 52.4 s;   codegen: 453 units and the entry; 158 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 0 record line(s)
+base4: build 1.9 s; ; 0 record line(s)
+== after1 (this change)
+base: build 13.5 s;   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.; 1 record line(s)
+hub-private: build 23.9 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 2s.; 1 record line(s)
+base2: build 13.8 s;   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 1s.; 1 record line(s)
+leaf-private: build 15.0 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 2s.; 1 record line(s)
+base3: build 1.9 s; ; 0 record line(s)
+hub-private-called: build 15.3 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 2s.; 1 record line(s)
+base4: build 2.0 s; ; 0 record line(s)
+== before2 (main at 698257ee9)
+base: build 2.1 s; ; 0 record line(s)
+hub-private: build 55.5 s;   codegen: 453 units and the entry; 158 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 0 record line(s)
+base2: build 2.3 s; ; 0 record line(s)
+leaf-private: build 31.8 s;   codegen: 453 units and the entry; 8 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.; 0 record line(s)
+base3: build 2.9 s; ; 0 record line(s)
+hub-private-called: build 62.0 s;   codegen: 453 units and the entry; 158 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 7s.; 0 record line(s)
+base4: build 2.3 s; ; 0 record line(s)
+== after2 (this change)
+base: build 1.8 s; ; 0 record line(s)
+hub-private: build 16.7 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 2s.; 1 record line(s)
+base2: build 1.9 s; ; 0 record line(s)
+leaf-private: build 15.1 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 2s.; 1 record line(s)
+base3: build 2.0 s; ; 0 record line(s)
+hub-private-called: build 18.6 s;   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 2s.; 1 record line(s)
+base4: build 2.3 s; ; 0 record line(s)
+
+== where the time went (seconds from leaving the slot queue; setup = to the emitter's start, package = the new binary's emit of the stdlib package, rest = interface files and the build cache)
+before1 hub-private: setup 1.3, emitter 47.3, link 3.7, package 6.0, rest 1.9, total 60.2
+before1 leaf-private: setup 1.4, emitter 21.1, link 3.3, package 5.9, rest 2.6, total 34.3
+before1 hub-private-called: setup 1.4, emitter 38.1, link 4.1, package 6.2, rest 2.6, total 52.4
+after1 hub-private: setup 1.1, emitter 11.1, link 3.3, package 5.6, rest 2.8, total 23.9
+after1 leaf-private: setup 1.2, emitter 3.6, link 2.8, package 0.0, rest 7.4, total 15.0
+after1 hub-private-called: setup 1.3, emitter 3.9, link 3.2, package 5.3, rest 1.6, total 15.3
+before2 hub-private: setup 1.8, emitter 39.7, link 4.4, package 6.0, rest 3.6, total 55.5
+before2 leaf-private: setup 1.6, emitter 16.9, link 3.5, package 6.8, rest 3.0, total 31.8
+before2 hub-private-called: setup 1.4, emitter 42.3, link 8.7, package 7.0, rest 2.6, total 62.0
+after2 hub-private: setup 1.4, emitter 4.0, link 3.1, package 5.5, rest 2.7, total 16.7
+after2 leaf-private: setup 1.1, emitter 3.2, link 2.6, package 5.9, rest 2.3, total 15.1
+after2 hub-private-called: setup 1.4, emitter 5.0, link 3.3, package 5.9, rest 3.0, total 18.6

@@ -1,0 +1,9 @@
+load average: 9.61, 7.58, 8.26
+  hide rc=0 78.73 s 3055892 KB ll=0356080ecc units=453
+  all rc=0 82.62 s 3046944 KB ll=0356080ecc units=453
+entry IR: same
+unit IR: 453 compared; 349 differ in the site tables they define and in nothing else; 0 differ otherwise
+site tables defined: 11531 with hiding, 23750 without
+rows bytes: hidden 7453741, all 16159579
+facts bytes: hidden 3218775, all 6881445
+load average: 8.49, 8.50, 8.54

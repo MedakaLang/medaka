@@ -1,0 +1,31 @@
+#!/bin/sh
+# ppair.sh <tree> <label> <number>: `make medaka` in <tree> after adding a function the module keeps to itself:
+# before every declaration of compiler/types/tc_unify.mdk (158 units see that module), at the end of
+# compiler/tools/fmt.mdk (8 units), and in tc_unify with a call from a function too big to be exposed.  Each from the
+# unedited tree's state.  <number> goes into the new function's body, so that no earlier build is the same sources.
+# Each line of a build's output is stamped; the first stamp is when the build left the slot queue.
+R=$1
+S=<scratch>
+L=$S/ppair.$2; rm -rf $L; mkdir -p $L
+M=$3
+run() {
+  label=$1; shift
+  /usr/bin/time -f "%e" -o "$L/$label.time" env "$@" python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  rc=$?
+  first=$(head -1 "$L/$label.log" | awk '{print $1}'); last=$(grep "BUILT\|FAIL" "$L/$label.log" | tail -1 | awk '{print $1}')
+  echo "$label rc=$rc: build $(echo "$last - $first" | bc) s (waited $first s for a slot); $(grep "codegen:" "$L/$label.log" | tail -1 | cut -c8-110); $(grep -c " units: " "$L/$label.log") record line(s)"
+}
+top_of() { awk '/^export$/ || /^public export/ || /^[a-z][A-Za-z0-9]* :/ {print NR; exit}' "$1"; }
+hubtop() { f=$R/compiler/types/tc_unify.mdk; n=$(top_of $f); sed -i "${n}s|^|zzTopProbe : Int -> Int\nzzTopProbe n = n + $1\n\n|" $f; }
+leafend() { printf '\nzzPartProbe : Int -> Int\nzzPartProbe n = n + %s\n' "$1" >> $R/compiler/tools/fmt.mdk; }
+hubcall() { hubtop "$1"; sed -i "0,/^  let ma = snd fa\$/s||  let ma = snd (if zzTopProbe 1 == $1 then fa else fa)|" $R/compiler/types/tc_unify.mdk; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk compiler/tools/fmt.mdk ); }
+( cd "$R" && git diff --quiet -- ':(glob)compiler/**/*.mdk' ':(glob)stdlib/**/*.mdk' ) || { echo "tree has source edits"; exit 1; }
+trap revert EXIT INT TERM
+uptime | sed 's/.*load/load/'
+run base A=1
+hubtop "${M}1"; run hub-private A=1; revert; run base2 A=1
+leafend "${M}2"; run leaf-private A=1; revert; run base3 A=1
+hubcall "${M}3"; run hub-private-called A=1; revert; run base4 A=1
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )
