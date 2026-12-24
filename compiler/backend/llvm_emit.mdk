@@ -753,6 +753,9 @@ data EmitInputData = EmitInputData {
   -- the unit this emission is, when the program is emitted a module at a time
   -- (`withUnit`)
   unitInput : Option UnitInput,
+  -- the profile the program hands to the kernel before `main`
+  -- (`withProgramProfile`)
+  programProfile : Option String,
 }
 
 -- The constructor is intentionally private: callers supply raw declaration facts
@@ -780,6 +783,7 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
   noMain = False,
   selfChecks = True,
   unitInput = None,
+  programProfile = None,
 }
 
 -- With [on] False the emitter skips the two checks that only a compiler defect
@@ -788,6 +792,12 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
 export
 withSelfChecks : Bool -> EmitInput -> EmitInput
 withSelfChecks on input = { input | selfChecks = on }
+
+-- The input of a program that holds itself to [profile] before its `main`
+-- runs (`driver.confine_profile`), or holds itself to none.
+export
+withProgramProfile : Option String -> EmitInput -> EmitInput
+withProgramProfile profile input = { input | programProfile = profile }
 
 -- The input with the top-level functions a `@noinline` attribute marks, by bind
 -- name (`ir.core_ir_lower.noInlineFnNames`).
@@ -15131,6 +15141,7 @@ noteUnprovidedExterns e (f :: rest) =
 emitProgramMain : Emit -> EmitPlan -> List CBind -> CExpr -> Unit
 emitProgramMain e plan groups mainRhs =
   setScope e scopeProgram
+  emitProgramProfile e
   let bindMap = bindNameMap groups
   e.symOrigin := match omLookup "main" bindMap
     Some (CBind name _ site _) => bindingOrigin name site
@@ -15177,6 +15188,18 @@ emitProgramMain e plan groups mainRhs =
   let _ = if mainIsUnit plan e mty2 then () else emitPrint e mv mty2
   emit e "  ret i32 0"
   closeDefine e
+
+-- `@mdk_program_profile`, which the runtime reads before it calls
+-- `@mdk_program_main` and defines weakly as no profile (runtime/medaka_rt.c).
+-- It stands beside `main`, so one unit of a program defines it.
+emitProgramProfile : Emit -> Unit
+emitProgramProfile e = match e.input.programProfile
+  None => ()
+  Some profile =>
+    let text = emitCString e profile
+    let sym = LN.llvmName LN.LProgramProfile
+    registerGlobal e False sym "ptr"
+    emitGlobal e "@\{sym} = constant ptr \{text}"
 
 emitPreamble : Emit -> Unit
 emitPreamble e =

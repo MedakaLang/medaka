@@ -37,6 +37,7 @@ public export data LlvmName =
   | LVmBridge String
   | LRuntimeAbi
   | LProgramAbi
+  | LProgramProfile
   | LPreludeAbi
   | LSuperCount String
   | LConstructor String
@@ -85,6 +86,7 @@ llvmName (LNativeCallBridge signature) =
 llvmName (LVmBridge name) = "mdk.vmbridge." ++ encodeComponent name
 llvmName LRuntimeAbi = "mdk_runtime_abi_" ++ intToString abiVersion
 llvmName LProgramAbi = "mdk_program_abi_" ++ intToString abiVersion
+llvmName LProgramProfile = "mdk_program_profile"
 llvmName LPreludeAbi = "mdk.prelude.abi." ++ intToString abiVersion
 llvmName (LSuperCount iface) = "mdk.supers." ++ encodeComponent iface
 llvmName (LConstructor name) = "mdk.ctor." ++ encodeComponent name

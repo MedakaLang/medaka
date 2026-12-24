@@ -67,6 +67,7 @@ import types.target_profile.{
 import backend.wasm_loader.{edgeLoader, edgeBytesLoader}
 import backend.runtime_layout.{abiVersion}
 import driver.emitter_stamp.{hearingEmitter}
+import driver.confine_profile.{confineEmitEnv}
 import driver.front_gate.{
   GateAsk,
   gateAssignments,
@@ -1036,6 +1037,9 @@ public export data BuildPaths = BuildPaths {
 --   boStandIns = the file of stand-in rows of a group build
 --              (`driver/diagnostics.standInText`), handed to the emitter child
 --              the same way; every other build hands it none.
+--   boConfine = the binary holds itself to the manifest of its `main` before
+--              `main` runs (`driver.confine_profile`); the build verb alone
+--              sets it, and `--no-confine` unsets it.  Native only.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -1045,6 +1049,7 @@ public export data BuildOptions = BuildOptions {
   boProfile : BuildProfile,
   boRealTarget : Option String,
   boStandIns : Option String,
+  boConfine : Bool,
 }
 
 -- Every switch off; a caller overrides only what it needs.
@@ -1059,6 +1064,7 @@ defaultBuildOptions = BuildOptions {
   boProfile = BuildNormal,
   boRealTarget = None,
   boStandIns = None,
+  boConfine = False,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
@@ -1085,8 +1091,8 @@ probeBuildOptions = { defaultBuildOptions |
 }
 
 -- target = TNative (LLVM/clang) | TWasm (WasmGC + wasm-tools)
--- options = this verb path honours only `boKeepIr`, `boQuietEmit` and `boStamp`
---           (wasm: `boKeepIr` and `boQuietEmit`); every other field is ignored
+-- options = this verb path honours only `boKeepIr`, `boQuietEmit`, `boStamp`
+--           and `boConfine` (wasm: `boKeepIr` and `boQuietEmit`); every other field is ignored
 --           and exists for the engine entries `runBuildNativeRoots` and
 --           `runBuildWasmRoots`.  Both verb paths pass `boRealTarget = None` to
 --           `runEmitterFor`: the sibling target stays unset there.
@@ -1147,6 +1153,7 @@ runBuildNativeIn paths tmpDir options frontGate =
       boKeepIr = options.boKeepIr,
       boQuietEmit = options.boQuietEmit,
       boStamp = options.boStamp,
+      boConfine = options.boConfine,
     }
     frontGate
 
@@ -2556,6 +2563,10 @@ runEmitterFor frontGate options diagPath prog args =
   -- Always an assignment, the empty one for none: `env` reads no option after
   -- its first assignment, and the sibling's may be one.
   let standInSet = ["\{siblingStandInsEnv}=\{optionOr "" options.boStandIns}"]
+  -- An assignment either way, so that a build which does not ask for a binary
+  -- that holds itself inherits no request for one.
+  let confineSet =
+    ["\{confineEmitEnv}=\{if options.boConfine then "1" else ""}"]
   let ackPath = joinPath (dirOf diagPath) "gate.ack"
   let gateSet = match frontGate
     Some ask => gateAssignments ask diagPath ackPath
@@ -2565,6 +2576,7 @@ runEmitterFor frontGate options diagPath prog args =
       "env"
       (siblingSet
         ++ standInSet
+        ++ confineSet
         ++ profileSet
         ++ gateSet
         ++ [stampSet, prog]

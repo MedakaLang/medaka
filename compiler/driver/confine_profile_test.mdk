@@ -1,0 +1,161 @@
+import driver.confine_profile.{manifestProfile}
+import frontend.ast.{TyConOrigin(..)}
+import types.capability_manifest.{
+  CapabilityManifest(..),
+  EntryKey(..),
+  FrozenAtom(..),
+  FrozenAuthority(..),
+  FrozenVariable(..),
+  InvocationProtocol(..),
+  ManifestRequest(..),
+}
+import types.effect_domain.{Param(..)}
+import test.{expectEach, expectEqual}
+
+manifestOf : List FrozenAtom -> CapabilityManifest
+manifestOf atoms = CapabilityManifest {
+  request = ManifestRequest {
+    entry = EntryKey { moduleId = "m", binding = "main" },
+    protocol = ExecutedMain,
+  },
+  atoms = atoms,
+}
+
+atom : TyConOrigin -> String -> Param -> FrozenAuthority -> FrozenAtom
+atom origin label top authority = FrozenAtom {
+  label = label,
+  origin = origin,
+  domainTop = top,
+  authority = authority,
+}
+
+host : String -> Param -> FrozenAuthority -> FrozenAtom
+host = atom OriginBuiltin
+
+paths : List String -> FrozenAuthority
+paths elements = FrozenJoin (map (e => FrozenConst (PPath (Some e))) elements)
+
+profileOf : List FrozenAtom -> String
+profileOf atoms = manifestProfile (manifestOf atoms)
+
+test "a program's profile has a line for each element of a file label, and one letter for a label performed whole" = expectEach
+  [
+    ("nothing performed", expectEqual "" (profileOf [])),
+    (
+      "labels the kernel holds nothing of",
+      expectEqual
+        ""
+        (profileOf [
+          host "Stdout" PUnit (FrozenConst PUnit),
+          host "Clock" PUnit (FrozenConst PUnit),
+        ]),
+    ),
+    (
+      "one element",
+      expectEqual
+        "rcfg/*"
+        (profileOf [
+          host "FileRead" (PPath None) (FrozenConst (PPath (Some "cfg/*"))),
+        ]),
+    ),
+    (
+      "elements of each file label, in the order read, written, started",
+      expectEqual
+        "rin/a\nrin/b\nwout/log\nxgit\nx./bin/tool"
+        (profileOf [
+          host
+            "Exec"
+            (PProgram None)
+            (FrozenJoin [
+              FrozenConst (PProgram (Some "git")),
+              FrozenConst (PProgram (Some "./bin/tool")),
+            ]),
+          host "FileRead" (PPath None) (paths ["in/a", "in/b"]),
+          host "FileWrite" (PPath None) (paths ["out/log"]),
+        ]),
+    ),
+    (
+      "labels performed whole",
+      expectEqual
+        "R\nW\nX"
+        (profileOf [
+          host "Exec" (PProgram None) (FrozenConst (PProgram None)),
+          host "FileRead" (PPath None) (FrozenConst (PPath None)),
+          host "FileWrite" (PPath None) (FrozenConst (PPath None)),
+        ]),
+    ),
+    (
+      "the labels with no elements",
+      expectEqual
+        "N\nL\nF"
+        (profileOf [
+          host "FFI" (PSet None) (FrozenConst (PSet (Some ["c"]))),
+          host "FileLink" PUnit (FrozenConst PUnit),
+          host
+            "Net"
+            (PProduct [("Host", PPrefix None)])
+            (FrozenConst (PProduct [("Host", PPrefix (Some "example.org"))])),
+        ]),
+    ),
+  ]
+
+test "a program's profile is never narrower than its manifest" = expectEach [
+  (
+    "the empty element is the whole label",
+    expectEqual
+      "R"
+      (profileOf [host "FileRead" (PPath None) (FrozenConst (PPath (Some "")))]),
+  ),
+  (
+    "a join with the whole label in it is the whole label",
+    expectEqual
+      "W"
+      (profileOf [
+        host
+          "FileWrite"
+          (PPath None)
+          (FrozenJoin [
+            FrozenConst (PPath (Some "out/*")),
+            FrozenConst (PPath None),
+          ]),
+      ]),
+  ),
+  (
+    "an authority that still names a variable is the whole label",
+    expectEqual
+      "X"
+      (profileOf [
+        host
+          "Exec"
+          (PProgram None)
+          (FrozenJoin [
+            FrozenConst (PProgram (Some "git")),
+            FrozenVar FrozenVariable {
+              localId = 0,
+              domainTop = PProgram None,
+              patternOnly = False,
+              sourceName = None,
+            },
+          ]),
+      ]),
+  ),
+  (
+    "an element no line can carry is the whole label",
+    expectEqual
+      "R"
+      (profileOf [host "FileRead" (PPath None) (paths ["in/a", "odd\nname"])]),
+  ),
+  (
+    "an authority that admits nothing has no line",
+    expectEqual "" (profileOf [host "FileRead" (PPath None) (FrozenJoin [])]),
+  ),
+]
+
+test "a label of the program's own is no host label, whatever it is called" =
+  expectEqual
+    "rcfg/*"
+    (profileOf [
+      atom (OriginModule "app") "Exec" PUnit (FrozenConst PUnit),
+      atom (OriginModule "app") "Net" PUnit (FrozenConst PUnit),
+      host "FileRead" (PPath None) (FrozenConst (PPath (Some "cfg/*"))),
+    ])

@@ -1,0 +1,87 @@
+-- The profile a built program hands to the kernel before its `main` runs
+-- (`mdk_program_profile`, runtime/medaka_rt.c): what `main` is checked to
+-- perform, in the lines `medakaConfineRun` reads.  `medaka build` bakes it
+-- into the binary, so the kernel holds the program, the programs it starts
+-- and its foreign code to the manifest `medaka manifest` prints
+-- (docs/design/HOST-AUTHORITY-DESIGN.md, rule 2).
+import frontend.ast.{TyConOrigin(..)}
+import types.capability_manifest.{
+  CapabilityManifest(..),
+  FrozenAtom(..),
+  FrozenAuthority(..),
+  InvocationProtocol(..),
+  ManifestLookup(..),
+  ManifestRequest(..),
+  ManifestRequirement(..),
+  lookupManifest,
+}
+import types.effect_domain.{Param(..), canonParam}
+import types.tc_types.{DriveOutputs}
+import string.{contains, join}
+
+-- The variable `medaka build` sets for its emitter child when the binary is
+-- to hold itself.  Every other emission bakes no profile.
+export
+confineEmitEnv : String
+confineEmitEnv = "MEDAKA_EMIT_CONFINE"
+
+-- The profile of the entry [requirement] names, when the drive published its
+-- executed manifest.
+export
+programProfile : ManifestRequirement -> DriveOutputs -> Option String
+programProfile RawUnchecked _ = None
+programProfile (CheckedEntry entry protocol) outputs =
+  let request = ManifestRequest { entry = entry, protocol = protocol }
+  match (
+    protocol,
+    lookupManifest request outputs.doManifestRequests outputs.doManifests,
+  )
+    (ExecutedMain, Published manifest) => Some (manifestProfile manifest)
+    _ => None
+
+-- One line for each thing [manifest] performs that the kernel can hold: `R`,
+-- `W`, `X` for `FileRead`, `FileWrite`, `Exec` performed at any element and
+-- `r`, `w`, `x` before one element, as the runtime's own bound receives it;
+-- `N` for `Net`, `L` for `FileLink`, `F` for `FFI`.  An authority with no
+-- element spelling counts as the whole label, and so does one whose element
+-- holds a line break: the profile may be wider than the manifest and never
+-- narrower.  A label of the program's own is no host label, whatever it is
+-- called.
+export
+manifestProfile : CapabilityManifest -> String
+manifestProfile manifest =
+  let host = filter (atom => isBuiltin atom.origin) manifest.atoms
+  let performs label = any (atom => atom.label == label) host
+  let fileLines whole one label =
+    flatMap (labelLines whole one) (filter (atom => atom.label == label) host)
+  let flag line label = if performs label then [line] else []
+  join
+    "\n"
+    (fileLines "R" "r" "FileRead"
+      ++ fileLines "W" "w" "FileWrite"
+      ++ fileLines "X" "x" "Exec"
+      ++ flag "N" "Net"
+      ++ flag "L" "FileLink"
+      ++ flag "F" "FFI")
+
+isBuiltin : TyConOrigin -> Bool
+isBuiltin OriginBuiltin = True
+isBuiltin _ = False
+
+labelLines : String -> String -> FrozenAtom -> List String
+labelLines whole one atom = match authorityElements atom.authority
+  Some elements if not (any (contains "\n") elements) => map (one ++ _) elements
+  _ => [whole]
+
+-- The elements an authority admits, or `None` when it admits the whole label
+-- or has no element spelling.
+authorityElements : FrozenAuthority -> Option (List String)
+authorityElements (FrozenConst p) = match canonParam p
+  PPath (Some s) => Some [s]
+  PPrefix (Some s) => Some [s]
+  PProgram (Some s) => Some [s]
+  _ => None
+authorityElements (FrozenJoin parts) =
+  map (flatMap identity) (traverse authorityElements parts)
+authorityElements (FrozenVar _) = None
+authorityElements (FrozenProduct _) = None
