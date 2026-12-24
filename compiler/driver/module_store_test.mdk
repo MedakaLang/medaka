@@ -296,6 +296,18 @@ test "with the cutoff, an edit no importer observes leaves the importers' files 
     labelFail
       "a comment"
       (expectAfterEdit 3 "export\nscale" "-- doubles\nexport\nscale"),
+    labelFail
+      "a new private function"
+      (expectAfterEdit
+        3
+        "export\nscale"
+        "spare : Int -> Int\nspare n = n + 2\n\nexport\nscale"),
+    labelFail
+      "a new private function that a signed function's body calls"
+      (expectAfterEdit
+        3
+        "export\nscale : Int -> Int\nscale n = n * 2"
+        "spare : Int -> Int\nspare n = n + 2\n\nexport\nscale : Int -> Int\nscale n = spare (n * 2)"),
   ]
 
 -- `hub` and `mid`, then a second version of each.

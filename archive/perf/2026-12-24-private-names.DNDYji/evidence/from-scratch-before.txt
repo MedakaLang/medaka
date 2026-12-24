@@ -1,0 +1,16 @@
+load average: 14.33, 12.91, 12.58
+  base rc=0 whole 87.09 s 2680604 KB ll=39291681f8 manifest=6b8e02ca68
+  base2 rc=0 PART (units: no module changed since the last emission) 1.33 s 490740 KB ll=39291681f8 manifest=6b8e02ca68
+case binder
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+  binder.inc rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 3.82 s 1597732 KB ll=39291681f8 manifest=14332c3b97
+  binder.fresh rc=0 whole 88.33 s 2658144 KB ll=39291681f8 manifest=33a3df8ce9
+  => SAME (453 units compared, 1 with a new key)
+  binder.restore rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 3.06 s 1144536 KB ll=39291681f8 manifest=6b8e02ca68
+case body
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+  body.inc rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 3.47 s 1598908 KB ll=39291681f8 manifest=e2b0f7291c
+  body.fresh rc=0 whole 90.76 s 2681664 KB ll=39291681f8 manifest=88ccd37ded
+  => SAME (453 units compared, 1 with a new key)
+  body.restore rc=0 PART (units: types.tc_unify changed since the last emission, and no other un) 3.08 s 1144628 KB ll=39291681f8 manifest=6b8e02ca68
+load average: 12.75, 14.09, 13.28

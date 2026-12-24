@@ -19,7 +19,7 @@ over stdio — one newline-delimited JSON object per message, exactly the shape
 checks/queries to coding agents: think of it as an LSP, but shaped for an
 agent's tool-call loop instead of an editor's request/notification loop. It
 negotiates the client's requested protocol version (falling back to the
-newest it knows) and advertises six tools via `tools/list`. Its `initialize`
+newest it knows) and advertises five tools via `tools/list`. Its `initialize`
 answer has `instructions`: a paragraph on when a tool does better than the shell,
 which a client shows its model before any tool is called (and alone, when the
 client holds tools back until they are searched for).
@@ -35,7 +35,7 @@ and #847).
 A client that has to know which compiler answered can ask for it: see the
 [worker boundary](../design/MCP-WORKER-PROTOCOL.md).
 
-## 2. The six tools
+## 2. The five tools
 
 Each appears to an agent as `mcp__medaka__<tool>` once the server is wired in.
 Full argument schemas are self-described over `tools/list`; this is the short version.
@@ -48,8 +48,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
 | `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
-| `medaka_preview_edit` | `file`, `edits`, `digest?`; or `action`, `text?` with `handle` or `file`, `line`, `col` \| `symbol`; `limit?` | Say what a change of one file does before it is made: the diagnostics that appear and go in the file and in what imports it, and the edits |
-| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests and property tests. It leaves the file's `test` blocks out: `summary.skipped` counts them, and while there are any `summary.ok` is `null` unless something failed |
+| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does. `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
 symbol up, and `what` is `"uses"`, `"definition"` or `"impls"`. Otherwise it
@@ -72,7 +71,7 @@ instead, such as ``medaka_fmt is medaka_check, with `fix` in this server``:
 **Positions.** In arguments, `line` counts from 1 and `col` from 0 in UTF-16 code
 units, the default LSP encoding. A text answer prints a place as `line:col` the same
 way, as `medaka check` does. A document keeps language-server ranges, both numbers
-from 0; the `edits` of `medaka_preview_edit` are such ranges. The `symbol` argument
+from 0; the `edits` of a rename are such ranges. The `symbol` argument
 avoids counting columns. LF, CRLF and lone CR end lines; positions must be valid
 boundaries through EOF, and a column inside an astral character's UTF-16 surrogate
 pair is invalid. Parse errors and formatter errors follow the same rule.
@@ -125,7 +124,8 @@ a tool error. The server continues handling subsequent requests.
 - **Changed** means the `.mdk` files under the server's working directory that differ
   from the commit `since` (default `HEAD`; `origin/main` covers a branch's whole
   change), and those git neither tracks nor ignores. A deleted file is not one.
-  Outside a git repository the call is an argument error that says to pass `paths`.
+  Outside a git repository the call is an argument error that says to pass `paths`,
+  the files edited, which are checked with their dependents.
   With nothing changed the answer starts `Nothing to check:`.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
@@ -167,8 +167,12 @@ a tool error. The server continues handling subsequent requests.
   nothing is written.
 - **`lint: true`** adds the style findings of the files after `Style: `.
 
-`dependents: true` with `file` or `paths` checks those files the same way, without the
-`Changed:` line. A change of `area` that one caller no longer fits answers like this:
+`file` or `paths` checks those files the same way, without the `Changed:` line, when
+they are in a project: `dependents` is then true unless the call says `false`, which
+checks each file alone with what it imports. A file under no manifest is checked
+alone. The check of a project is the one a session repeats cheaply: it serves the
+modules whose source and imports did not change from the check before, where a
+check of a file alone starts over. A change of `area` that one caller no longer fits answers like this:
 
 ```
 Changed: shapes.mdk
@@ -183,16 +187,21 @@ prints the same text and exits 1 when the text holds an error. It takes no file 
 no other flag.
 
 **Position addressing (#849).** Where a tool takes a position, give `line` plus
-exactly one of `col` or `symbol` (a name to locate on that line, so a caller that
+`col` or `symbol` (a name to locate on that line, so a caller that
 can't count characters reliably doesn't have to). `symbol` is resolved server-side
 against the identifier tokens of the queried line, so a word in a comment or a string
 is not one; a name matching more than one identifier on the line reports each match
-rather than guessing. A miss (an off-identifier `col`, a `symbol` absent from the
+rather than guessing. With both, the name decides and `col` chooses among its places
+on the line, the nearest, so a column counted from 1 still finds the name.
+
+**Names.** A `name` may be written with its module, its owner or a kind before it
+(`map.get`, `Gate.name`, `field Gate.name`). With `file`, it may also be written as
+that file writes it: under `import map as M`, `M.get` is `map.get`, and so is the
+qualifier any import binds, `HashMap.get` for `hash_map`. A miss (an off-identifier `col`, a `symbol` absent from the
 line, or a `line` past EOF) is an actionable result naming the identifiers on that
 line, never an empty or `null` result.
 
-**Addressing by name.** `medaka_find`, `medaka_rename` and a `medaka_preview_edit`
-action take a `name` in place of a position: a declared name, exactly as written.
+**Addressing by name.** `medaka_find` and `medaka_rename` take a `name` in place of a position: a declared name, exactly as written.
 The project searched is the one holding `file`, a path, when it is given beside
 `name`, else the server's. A name of the project is preferred to one of the library.
 To narrow a name several declarations have, write before it the dotted path of its
@@ -226,11 +235,21 @@ are on disk at the call. What a name means is the reference index's answer
   | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
   | `fileLimitReached` | files past the number one call reads |
   | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
-  | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines |
+  | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines. Given only where a check could not decide them (below) |
   | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
   | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
+- **The uses of a record field are decided by a check.** Where a file reaches two
+  fields of one name, the index cannot say which a `r.name` reads. `medaka_find`
+  then asks the compiler, as `medaka_rename` does: it checks the project with the
+  field under another name, in memory, and the places that become errors are the
+  field's. They are listed with the others, and `otherRecordsUses` counts the places
+  that were another record's. Nothing is written. The first such call of a session
+  checks the project (tens of seconds on a large one), a later one takes a few
+  seconds, and the same question of unchanged sources is answered from memory.
+  While the project has errors of its own the check decides nothing, and the
+  answer is the `possibleUses` one above.
 - **Every identifier of the project is accounted for** (`compiler/tools/token_account.mdk`).
   Each one is matched to what the index recorded; one that is left over is an
   `unresolvedNames` entry when it is spelled as the symbol asked about. `compiler/tools/token_account_test.mdk`
@@ -278,7 +297,10 @@ A row's `status` is `impl` (with the impl's `requires` and what answered each), 
 caller supplies the impl; `constraint` is its index among those of the declaration `of`
 names, the index a call's `call_constraint` rows have), `builtin`, `not_decided` (with
 `unmet`: the goal, the reason and the candidate impls), or `withheld`. Type variables have
-the names the declaration around the use writes. In a program with errors only `not_decided`
+the names the declaration around the use writes. A goal writes a type by its name alone,
+and two modules may declare a type of one name, so `goalTypes` gives the module of each
+type a module declares, and the text says it after the goal, the prelude's left out:
+``goal `Eq Entry` (`Entry` of module `stock`)``. In a program with errors only `not_decided`
 rows say more than `withheld`, which shows no goal either, since an error can change what
 the compiler chose anywhere; `errorCount` and `withheldBecause` say so. A `superinterfaces`
 entry can be `not_carried`: the call does not read it, which says nothing about whether it
@@ -288,12 +310,11 @@ an impl of the prelude has a `uri` and no `range`, because the prelude is parsed
 positions.
 
 **Changes (#852, #254, #4775).** `medaka_rename`, and `medaka_check` with `fix`, write.
-`medaka_preview_edit`, and `medaka_rename` with `dryRun: true`, write nothing and
-return `files`, one entry for a changed file: `file`, `digest` (the SHA-256 of the text
-the edits are for) and `edits` (`range`, `replacement`), which do not overlap and are
-all in the coordinates of that text. The caller applies them, last first, and only if
-the file still has the digest. A handle or `digest` of other text, an `expected` text
-that is not in the range, and a file that changes during the call refuse the whole
+`medaka_rename` with `dryRun: true` writes nothing and returns `files`, one entry for a
+changed file: `file`, `digest` (the SHA-256 of the text the edits are for) and `edits`
+(`range`, `replacement`), which do not overlap and are all in the coordinates of that
+text. The caller applies them, last first, and only if the file still has the digest. A
+handle of other sources, and a file that changes during the call, refuse the whole
 answer.
 
 - **A rename is written only when it is whole**: the plan was made, the renamed
@@ -307,30 +328,23 @@ answer.
   A byte-pinned file, and formatted text that would not parse, are left as they are
   and make the result an error; the other files are formatted all the same.
 
-- **An edit by range** gives in `expected` the text it replaces, or the call gives the
-  file's `digest`. **An edit by declaration** has an `action`: `replace` writes `text`
-  over the signature and all clauses, `insertAfter` writes it below them, `remove` also
-  takes the comment that touches the declaration. A declaration goes to the end of a
-  string or comment that starts on its last line. `replace` refuses `text` that leaves
-  out an attribute the declaration starts with.
-- **The delta** comes from two checks by this compiler, under one profile: the sources on disk, and
-  the same with the edits. `new`, `gone` and `unchangedCount` compare diagnostics by
-  file, code, severity, message and place, the place moved by the edits. Where the text under a
-  diagnostic was itself edited and the same message stands there afterwards, the pair is
-  in `unclear`, and the first line of the text says how many errors among them may be
-  new. A rename changes names inside messages, so there code and place decide.
-- **What was checked** is `checked`: the changed file and every file of the project that
+- **The delta** of a rename comes from two checks by this compiler, under one profile: the
+  sources on disk, and the same with the edits. `new`, `gone` and `unchangedCount` compare
+  diagnostics by file, code, severity and place, the place moved by the edits; messages are
+  not compared, since a rename changes names inside them. Where the text under a diagnostic
+  was itself edited and a diagnostic with the same file, code and severity stands there
+  afterwards, the pair is in `unclear`, and the first line of the text says how many errors
+  among them may be new.
+- **What was checked** is `checked`: each changed file and every file of the project that
   imports it, directly or not, loaded through the programs and tests in `entries` (the
   first 50 of `entryCount`), together where one load can hold them, as `medaka_check`
   does. A load looks for an import in its entry's directory first, so a file that reads
   other files on its own than below a program is an entry too. A program checked only
   as a module of that load is in `incomplete.programsCheckedAsModules`.
-  `limit` (5000 files) bounds one call; the changed file is always checked, and each
-  dependent the bound leaves out is in `incomplete.uncheckedDependents`, with the
-  number of further checks that would reach them in the text. After a rename such a
-  dependent is in `checked.notLoaded` instead and is no gap: the index places the
-  rename in every file of the project and compares what every name means, so only
-  the types of those files went unchecked, which `medaka_check` with them as `paths`
+  `limit` (5000 files) bounds one call; the changed files are always checked, and each
+  dependent the bound leaves out is in `checked.notLoaded`. That is no gap: the index
+  places the rename in every file of the project and compares what every name means, so
+  only the types of those files went unchecked, which `medaka_check` with them as `paths`
   checks. Read `incomplete` before relying on an empty `new`. It also has
   `typesNotCheckedAfter` (a name does not resolve there or in something it imports, so
   its types were not looked at), `notSeenAfter` (diagnostics of before that such a file can no longer
@@ -391,14 +405,14 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_check` of a change, or with `dependents` | `{"files": [{"file", "diagnostics"}], "projects": [{"root", "files", "dependentCount", "entries", "unchecked", "untyped", "tests", "warningsLeftOut", "profile"}]}`, with the same `"format"` and `"lint"` |
 | `"format"` | `{"clean", "written", "files": [{"file", "changed"?, "runs"?, "failed"?}]}`: `runs` counts the runs of lines that changed, `failed` says why a file was left as it was |
 | `"lint"` | `{"files": [{"file", "diagnostics"}]}` |
-| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `doctests`, `properties`, `tests` (`{"name", "line", "status"}`, with `expected`, `actual`, `detail`, `issue` and `pin` where it did not pass), `summary` (the text form's `note` is left out) |
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
-| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "incomplete"?}`; the misses and ambiguities of a definition |
+| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has neither other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
-| `medaka_preview_edit`, `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and for a rename `renamed`, `written`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
+| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
 The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).
@@ -672,7 +686,7 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   `medaka test` defaults to, so the two agree on a file (#3441); it costs one
   clang build per call. Pass `engine: "eval"` for the interpreter, whose
   results must be reported as "passes under eval," never an unqualified
-  "passes" (#81). The engine runs the doctests and the property tests alike. The
+  "passes" (#81). The engine runs the doctests, the property tests and the `test` blocks alike. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
 - **The ranges of a `medaka_find` outline are line-granular**: `character` is

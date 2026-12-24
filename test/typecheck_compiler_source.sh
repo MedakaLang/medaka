@@ -865,6 +865,10 @@ echo "checking #1110 Mono.TCon mint set ..."
 #   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The
 #     decoder's `Ok (z, TCon name origin)` does construct: it carries the origin the
 #     file holds, and the module sits below `tc_mono`, so it cannot call `tconFrom`.
+#   `TCon name (OriginModule m) => [(name, m)]`  — `declaredTypes`
+#     (`compiler/types/tc_dispatch_evidence.mdk`): which module declares each type a
+#     recorded goal names, for the words of `medaka_explain`. It READS the origin of
+#     a goal whose dispatch is already decided, and decides nothing.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -881,6 +885,7 @@ runtimeTypeOf isCell (TCon n o) = headRuntimeType isCell n o
 appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
 monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
 TCon n o =>
+TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True

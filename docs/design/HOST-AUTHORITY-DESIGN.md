@@ -4,7 +4,7 @@
 on them at policy time now, then a Linux prototype of Rule 2, then Rule 1.
 Rule 2 is in `medaka run --policy` on Linux, on by default (§6, decision 2);
 Rule 1 holds on Linux for the primitives that open a file, act on an entry
-or ask what a file is; program start is left. Epic #5690 (EPIC: checkable
+or ask what a file is; the program a run starts is not held (§11). Epic #5690 (EPIC: checkable
 agents), after milestone C1.
 
 ## 1. The problem, stated once
@@ -154,7 +154,7 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
 |---|---|---|---|---|
 | Link or `..` out of a bound | closed | | | closed again by the kernel |
 | #3585 (check-then-use race), files | open | | closed at every bound | closed at the manifest |
-| #3585, the program that starts | open | | closed | closed at the manifest |
+| #3585, the program that starts | open | | not built (§11) | closed at the manifest |
 | #3644 (existence oracle) | open | | closed (strong form) | |
 | A started program reads or writes anything | open, named | flagged | | **closed to the manifest plus the system baseline** |
 | A started program uses the network | open, named | flagged | | closed when the row has no `Net` |
@@ -426,5 +426,33 @@ What this slice does not change:
 - Every held call needs a free descriptor (`rename` two), where the calls by
   name needed none.
 
-Left for Rule 1: the program a run starts, which is judged by its real file
-and then started by that file's path.
+## 11. The program a run starts is not held
+
+Rule 1 as first written also covered the program a run starts: judged by its
+real file, then started by that file's path, which the system walks again. On
+2026-12-23 the slice was sized and set aside. Holding the file and starting
+it from the descriptor closes less than it costs:
+
+- **What it would close.** An `Exec` grant names a path, and its forms are
+  canonical paths, not files. Whoever can change a name on the way to a
+  granted program can put a file of their own at the granted path, and the
+  judgment admits it: that is the limit §2 states, "a write grant over anything
+  that is later run or obeyed". A swap between the judgment and the start adds one
+  thing to that: starting a file elsewhere that the writer could not copy
+  to the granted path, an unreadable or a set-user-id program. Under the
+  kernel profile no start gains privilege (`no_new_privs`), and the manifest
+  bounds what can start at all.
+- **What it would cost.** A script started from a descriptor is named
+  `/dev/fd/N` to its interpreter: `$0` changes, the descriptor has to stay
+  open in the child, and a script that finds its neighbours by its own path
+  stops working. The same holds for any format the system hands to another
+  program by path. Holding only native programs would leave the rule with an
+  exception for exactly the programs whose text is easiest to replace.
+
+So a started program stays judged by its real file and started by that
+path. Reopen this if an `Exec` grant ever comes to name a file (a digest or
+an inode) and not a path: then the swap is the only way round the grant,
+and holding the descriptor is what makes the grant mean anything.
+
+Left for Rule 1: macOS, which has no open without the right to read and no
+`/proc`; its holds would be `O_SEARCH` directories and `F_GETPATH`.

@@ -28,7 +28,7 @@ import tools.agent_symbols.{
 import tools.agent_symbols_test.{placeOf, shown, utf16Column}
 import tools.change_check.{Toolchain(..)}
 import tools.field_uses.{FieldCheck(..)}
-import tools.mcp_edits.{renameReply}
+import tools.mcp_edits.{fieldReaders, renameReply}
 import tools.mcp_edits_test.{writeIn}
 import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
 import tools.text_edits.{FileEdit(..)}
@@ -872,13 +872,18 @@ askNamed more dir name new =
 
 ask : List (String, Json) -> <IO> Json
 ask args =
+  toolResult
+    Structured
+    (renameReply (newSession ()) (toolchainHere ()) (jObject args))
+
+toolchainHere : Unit -> <IO> Toolchain
+toolchainHere () =
   let stdlibDir = library ()
-  let toolchain = Toolchain {
+  Toolchain {
     tcStdlibDir = stdlibDir,
     tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
     tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
   }
-  toolResult Structured (renameReply (newSession ()) toolchain (jObject args))
 
 field : String -> Json -> Json
 field key j = optionOr JNull (member key j)
@@ -1123,6 +1128,43 @@ test "a field that shares its name is renamed where its record is the one read" 
             (field "written" (field "structuredContent" boxed)),
         ),
       ])
+
+test "the uses of a field decided for a search are not decided again for its rename" =
+  inProject
+    [("pins.mdk", pinsSource)]
+    (dir =>
+      let snap = snapshotOf dir
+      let place = "lib.mdk: public export data Point = { ^px : Int, py : Int }"
+      match targetIn snap dir place
+        None => [("the place", fail "names nothing: \{place}")]
+        Some target =>
+          let read = fieldReaders (toolchainHere ()) snap target
+          -- `unasked` decides nothing, so a plan that asks it is refused.
+          let plan = planRename unasked (library ()) snap target "x"
+          [
+            (
+              "the search decides them",
+              expectEqual
+                (Some [
+                  "pins.mdk: across a b = a.^px + b.px",
+                  "pins.mdk: lifted pin = Point { ^px = pin.px, py = 0 }",
+                  "pins.mdk: left (Point { ^px, py }) = px - py",
+                  "pins.mdk: shifted p pin = { p | ^px = pin.px }",
+                  "pins.mdk: lefts points pins = map (p => p.^px) points ++ map (q => q.px) pins",
+                  "pins.mdk:   Point { ^px = 0, py } =>",
+                  "pins.mdk:   Point { ^px, py = _ } =>",
+                ])
+                (map (map (shown snap)) read),
+            ),
+            (
+              "and the rename edits those without a check of its own",
+              expectEqual
+                (Ok ["extra.mdk", "lib.mdk", "main.mdk", "pins.mdk"])
+                (map
+                  (r => sort (map (e => baseName e.fePath) r.rnEdits))
+                  (mapErr (r => r.rfWhy) plan)),
+            ),
+          ])
 
 test "a field the types decide is not renamed in a project that has an error" =
   inProject

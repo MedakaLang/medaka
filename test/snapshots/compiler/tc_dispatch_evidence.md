@@ -1,5 +1,5 @@
 # META
-source_lines=730
+source_lines=741
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatch`): it
@@ -17,7 +17,9 @@ import frontend.ast.{
   EvId(..), ImplSource(..), Loc, Require(..), Route(..), Ty, TyConOrigin(..),
   preludeQualified
 }
-import list.{drop, findMap, get, indexed, reverse, sortBy, uniqueBy, zip}
+import list.{
+  drop, findMap, get, indexed, reverse, sortBy, unique, uniqueBy, zip
+}
 import map as IntMap
 import map.{Map}
 import string.{join, stripPrefix}
@@ -677,7 +679,16 @@ renderGoal (VarNames seen count) (PosedGoal iface args) = Goal {
   -- the precedence at which a compound argument takes its parentheses
   goalArgs = map (ppGo seen count 3) args,
   goalOpen = any (arg => isNonEmptyL (monoUnboundIds arg)) args,
+  goalTypes = unique (flatMap declaredTypes args),
 }
+
+-- The types of [t] that a module declares, each with the module.
+declaredTypes : Mono -> List (String, String)
+declaredTypes t = match normalize t
+  TCon name (OriginModule m) => [(name, m)]
+  TApp a b | TFun a _ b => declaredTypes a ++ declaredTypes b
+  TQual a _ => declaredTypes a
+  TCon _ _ | TVar _ | TRigid _ | TEff _ | TAuth _ => []
 
 interfaceId : IfaceRef -> InterfaceId
 interfaceId iface = InterfaceId {
@@ -735,7 +746,7 @@ implHeadAt rc scope iface =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "ImplSource" true) (mem "Loc" false) (mem "Require" true) (mem "Route" true) (mem "Ty" false) (mem "TyConOrigin" true) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "uniqueBy" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "unique" false) (mem "uniqueBy" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "IntMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "stripPrefix" false))))
@@ -877,7 +888,9 @@ implHeadAt rc scope iface =
 (DTypeSig false "requireInterface" (TyFun (TyCon "Require") (TyCon "IfaceRef")))
 (DFunDef false "requireInterface" ((PRec "Require" ((rf "requireHead" (PVar "name")) (rf "requireOrigin" (PVar "origin"))) true)) (ERecordCreate "IfaceRef" ((fa "irName" (EVar "name")) (fa "irOrigin" (EVar "origin")))))
 (DTypeSig false "renderGoal" (TyFun (TyCon "VarNames") (TyFun (TyCon "PosedGoal") (TyCon "Goal"))))
-(DFunDef false "renderGoal" ((PCon "VarNames" (PVar "seen") (PVar "count")) (PCon "PosedGoal" (PVar "iface") (PVar "args"))) (ERecordCreate "Goal" ((fa "goalInterface" (EApp (EVar "interfaceId") (EVar "iface"))) (fa "goalArgs" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "seen")) (EVar "count")) (ELit (LInt 3)))) (EVar "args"))) (fa "goalOpen" (EApp (EApp (EVar "any") (ELam ((PVar "arg")) (EApp (EVar "isNonEmptyL") (EApp (EVar "monoUnboundIds") (EVar "arg"))))) (EVar "args"))))))
+(DFunDef false "renderGoal" ((PCon "VarNames" (PVar "seen") (PVar "count")) (PCon "PosedGoal" (PVar "iface") (PVar "args"))) (ERecordCreate "Goal" ((fa "goalInterface" (EApp (EVar "interfaceId") (EVar "iface"))) (fa "goalArgs" (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "seen")) (EVar "count")) (ELit (LInt 3)))) (EVar "args"))) (fa "goalOpen" (EApp (EApp (EVar "any") (ELam ((PVar "arg")) (EApp (EVar "isNonEmptyL") (EApp (EVar "monoUnboundIds") (EVar "arg"))))) (EVar "args"))) (fa "goalTypes" (EApp (EVar "unique") (EApp (EApp (EVar "flatMap") (EVar "declaredTypes")) (EVar "args")))))))
+(DTypeSig false "declaredTypes" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "declaredTypes" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PVar "name") (PCon "OriginModule" (PVar "m"))) () (EListLit (ETuple (EVar "name") (EVar "m")))) (arm (POr (PCon "TApp" (PVar "a") (PVar "b")) (PCon "TFun" (PVar "a") PWild (PVar "b"))) () (EBinOp "++" (EApp (EVar "declaredTypes") (EVar "a")) (EApp (EVar "declaredTypes") (EVar "b")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "declaredTypes") (EVar "a"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TVar" PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EListLit))))
 (DTypeSig false "interfaceId" (TyFun (TyCon "IfaceRef") (TyCon "InterfaceId")))
 (DFunDef false "interfaceId" ((PVar "iface")) (ERecordCreate "InterfaceId" ((fa "interfaceModule" (EMatch (EFieldAccess (EVar "iface") "irOrigin") (arm (PCon "OriginModule" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (POr (PCon "OriginBuiltin") (PCon "OriginUnresolved")) () (EVar "None")))) (fa "interfaceName" (EFieldAccess (EVar "iface") "irName")))))
 (DTypeSig false "implFacts" (TyFun (TyCon "ImplRow") (TyCon "ImplFacts")))
@@ -893,7 +906,7 @@ implHeadAt rc scope iface =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "ImplSource" true) (mem "Loc" false) (mem "Require" true) (mem "Route" true) (mem "Ty" false) (mem "TyConOrigin" true) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "uniqueBy" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "unique" false) (mem "uniqueBy" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "IntMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "stripPrefix" false))))
@@ -1035,7 +1048,9 @@ implHeadAt rc scope iface =
 (DTypeSig false "requireInterface" (TyFun (TyCon "Require") (TyCon "IfaceRef")))
 (DFunDef false "requireInterface" ((PRec "Require" ((rf "requireHead" (PVar "name")) (rf "requireOrigin" (PVar "origin"))) true)) (ERecordCreate "IfaceRef" ((fa "irName" (EVar "name")) (fa "irOrigin" (EVar "origin")))))
 (DTypeSig false "renderGoal" (TyFun (TyCon "VarNames") (TyFun (TyCon "PosedGoal") (TyCon "Goal"))))
-(DFunDef false "renderGoal" ((PCon "VarNames" (PVar "seen") (PVar "count")) (PCon "PosedGoal" (PVar "iface") (PVar "args"))) (ERecordCreate "Goal" ((fa "goalInterface" (EApp (EVar "interfaceId") (EVar "iface"))) (fa "goalArgs" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "seen")) (EDictApp "count")) (ELit (LInt 3)))) (EVar "args"))) (fa "goalOpen" (EApp (EApp (EDictApp "any") (ELam ((PVar "arg")) (EApp (EVar "isNonEmptyL") (EApp (EVar "monoUnboundIds") (EVar "arg"))))) (EVar "args"))))))
+(DFunDef false "renderGoal" ((PCon "VarNames" (PVar "seen") (PVar "count")) (PCon "PosedGoal" (PVar "iface") (PVar "args"))) (ERecordCreate "Goal" ((fa "goalInterface" (EApp (EVar "interfaceId") (EVar "iface"))) (fa "goalArgs" (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "seen")) (EDictApp "count")) (ELit (LInt 3)))) (EVar "args"))) (fa "goalOpen" (EApp (EApp (EDictApp "any") (ELam ((PVar "arg")) (EApp (EVar "isNonEmptyL") (EApp (EVar "monoUnboundIds") (EVar "arg"))))) (EVar "args"))) (fa "goalTypes" (EApp (EVar "unique") (EApp (EApp (EDictApp "flatMap") (EVar "declaredTypes")) (EVar "args")))))))
+(DTypeSig false "declaredTypes" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "declaredTypes" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PVar "name") (PCon "OriginModule" (PVar "m"))) () (EListLit (ETuple (EVar "name") (EVar "m")))) (arm (POr (PCon "TApp" (PVar "a") (PVar "b")) (PCon "TFun" (PVar "a") PWild (PVar "b"))) () (EBinOp "++" (EApp (EVar "declaredTypes") (EVar "a")) (EApp (EVar "declaredTypes") (EVar "b")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "declaredTypes") (EVar "a"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TVar" PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EListLit))))
 (DTypeSig false "interfaceId" (TyFun (TyCon "IfaceRef") (TyCon "InterfaceId")))
 (DFunDef false "interfaceId" ((PVar "iface")) (ERecordCreate "InterfaceId" ((fa "interfaceModule" (EMatch (EFieldAccess (EVar "iface") "irOrigin") (arm (PCon "OriginModule" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (POr (PCon "OriginBuiltin") (PCon "OriginUnresolved")) () (EVar "None")))) (fa "interfaceName" (EFieldAccess (EVar "iface") "irName")))))
 (DTypeSig false "implFacts" (TyFun (TyCon "ImplRow") (TyCon "ImplFacts")))

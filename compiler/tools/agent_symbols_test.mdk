@@ -58,6 +58,7 @@ import tools.agent_symbols.{
   leftOver,
   lineAt,
   named,
+  Session,
   newSession,
   openSnapshot,
   pathInSnapshot,
@@ -78,6 +79,10 @@ import tools.mcp_navigation.{
 import tools.mcp_reply.{
   ReplyBody(..), ReplyStyle(..), ToolReply(..), toolResult
 }
+
+-- The uses a name has by the index alone, with no check to decide a field's.
+undecidedReferences : Session -> String -> Json -> <IO> Result String Json
+undecidedReferences = referencesReply (_ _ => None)
 
 -- ── the project ──────────────────────────────────────────────────────────────
 
@@ -1421,12 +1426,13 @@ test "the projects around a project count for an answer" = inProject
       map (r => map ((Site _ loc) => locLine loc) r.rfOperators) (coreUses name)
     let atFirst = definitionShown first dir "own.mdk: shared = ^deep"
     let sharedUses =
-      ask ReferencesAnswer referencesReply (place "own.mdk" 2 "shared")
+      ask ReferencesAnswer undecidedReferences (place "own.mdk" 2 "shared")
     let kindImpls =
       ask ImplementationsAnswer implementationsReply (place "own.mdk" 8 "Kind")
     let hiddenUses =
-      ask ReferencesAnswer referencesReply (place "own.mdk" 5 "hidden")
-    let eqUses = ask ReferencesAnswer referencesReply (place "ops.mdk" 1 "eq")
+      ask ReferencesAnswer undecidedReferences (place "own.mdk" 5 "hidden")
+    let eqUses =
+      ask ReferencesAnswer undecidedReferences (place "ops.mdk" 1 "eq")
     -- the name an import calls the dependency by is its manifest's
     let renamed = map (writeIn dir) [
       ("medaka.toml", manifestOf "main" [("two", "dep")]),
@@ -1728,7 +1734,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
           ["\"limitReached\":1", "\"locations\""]
           (ask
             ReferencesAnswer
-            referencesReply
+            undecidedReferences
             (jObject [
               ("file", JString "\{dir}/alpha.mdk"),
               ("line", JInt 12),
@@ -1742,7 +1748,10 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
           []
           ["INCOMPLETE", "read a field of this name", "onlyBeta c = c.radius"]
           ["\"possibleFieldUses\"", "\"possibleUses\""]
-          (ask ReferencesAnswer referencesReply (place "beta.mdk" 3 "radius")),
+          (ask
+            ReferencesAnswer
+            undecidedReferences
+            (place "beta.mdk" 3 "radius")),
       ),
       (
         "uses by the name of what is declared, each with its line",
@@ -1750,7 +1759,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
           ["alpha.mdk", "onlyAlpha n = onlyAlpha (n - 1)"]
           ["references in", "each at the line:col it starts", "  14:14  "]
           ["\"text\""]
-          (ask ReferencesAnswer referencesReply (named "onlyAlpha")),
+          (ask ReferencesAnswer undecidedReferences (named "onlyAlpha")),
       ),
       (
         "a name of two declarations, and the name of each",
@@ -1758,7 +1767,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
           ["alpha.value", "beta.value"]
           ["AMBIGUOUS: 2 declarations are named `value`"]
           ["\"ambiguous\":true", "\"address\""]
-          (ask ReferencesAnswer referencesReply (named "value")),
+          (ask ReferencesAnswer undecidedReferences (named "value")),
       ),
       (
         "the definition of one of them, with its line",
@@ -1772,7 +1781,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "a name nothing declares",
         expectTextContainsAll
           ["error: medaka_find", "nothing is declared with the name `nowhere`"]
-          (fst (ask ReferencesAnswer referencesReply (named "nowhere"))),
+          (fst (ask ReferencesAnswer undecidedReferences (named "nowhere"))),
       ),
       (
         "implementations",

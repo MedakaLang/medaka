@@ -717,7 +717,7 @@ testGateControls dir =
 main = bad
 """,
     writeOk good "main = 1\n",
-    writeOk named "test \"panic\" = panic \"must not run\"\n",
+    writeOk named "test \"panic\" = panic \"it ran\"\n",
     writeOk multi """-- > 1
 -- 1
 x = 1 + "x"
@@ -743,9 +743,9 @@ main = x
             ("session survives", expectTextContainsAll ["\"ok\":true"] c),
             ("import parse", expectTextContainsAll [broken, "P-"] d),
             (
-              "a named test is not run",
+              "a named test is run",
               expectTextContainsAll
-                ["\"testDeclsSkipped\":true", "\"skipped\":1", "\"ok\":null"]
+                ["\"name\":\"panic\"", "\"status\":\"error\"", "\"ok\":false"]
                 e,
             ),
             (
@@ -756,7 +756,58 @@ main = x
         _ => fail "test gate control responses missing"
     _ => fail "test gate control fixture write failed"
 
-test "mcp test parse, validation, and skipped phase controls" =
+-- One test passes and one fails; `medaka test` says the same of the file.
+testBlocksRun : String -> <Exec, IO, FileRead> Expectation
+testBlocksRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/sums_test.mdk"
+      "import test.{expectEqual}\n\ntest \"two and two\" = expectEqual 4 (2 + 2)\n\ntest \"two and three\" = expectEqual 6 (2 + 3)\n"
+    answers <- sessionAnswers dir [
+      ("medaka_test", jObject [("file", JString "sums_test.mdk")]),
+      (
+        "medaka_test",
+        jObject [
+          ("file", JString "sums_test.mdk"),
+          ("filter", JString "two and two"),
+        ],
+      ),
+    ]
+    shell <- shellIn dir "\"$2\" test --quiet sums_test.mdk; echo \"exit $?\""
+    Ok (answers, shell)
+  match staged
+    Err e => fail e
+    Ok ([whole, one], (out, _)) => expectEach [
+      (
+        "the failure, with what it compared",
+        expectTextContainsAll
+          [
+            "FAILED, 1 passed, 1 failed",
+            "test \"two and three\" at line 5 fail", "expected 6 but got 5",
+            "tests passed: 1"
+          ]
+          (resultText whole),
+      ),
+      (
+        "a report is no error of the call",
+        expectEqual (Some (JBool False)) (answerIsError whole),
+      ),
+      (
+        "a filter runs the tests it names",
+        expectTextContainsAll ["ok, 1 passed, 0 failed"] (resultText one),
+      ),
+      (
+        "as `medaka test` says",
+        expectTextContainsAll ["1/2 passed", "exit 1"] out,
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_test runs a file's `test` blocks, as `medaka test` does" =
+  withScratchDir testBlocksRun
+
+test "mcp test parse, validation, and test phase controls" =
   withScratchDir testGateControls
 
 mixedGateDiagnostics : String -> <Exec, IO, FileRead> Expectation
@@ -2751,13 +2802,64 @@ outsideRepositoryRun dir =
     Ok [answer] => expectAll [
       expectEqual (Some (JBool True)) (answerIsError answer),
       expectTextContainsAll
-        ["not in a git repository", "Pass `paths`."]
+        ["not in a git repository", "Pass `paths`", "`dependents: true`"]
         (resultText answer),
     ]
     Ok _ => fail "expected one answer"
 
 test "mcp medaka_check with no argument outside a repository asks for paths" =
   withScratchDir outsideRepositoryRun
+
+namedFilesRun : String -> <Exec, IO, FileRead> Expectation
+namedFilesRun dir =
+  let lib = jArray [JString "lib.mdk"]
+  let definitionAt members =
+    ("medaka_find", jObject (("what", JString "definition") :: members))
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" "export count : String\ncount = \"one\"\n"
+    _ <- writeOk
+      "\{dir}/main.mdk"
+      "import lib as L\n\nmain = println (L.count + 1)\n"
+    sessionAnswers dir [
+      ("medaka_check", jObject [("paths", lib)]),
+      ("medaka_check", jObject [("paths", lib), ("dependents", JBool False)]),
+      definitionAt [("name", JString "L.count"), ("file", JString "main.mdk")],
+      definitionAt [
+        ("file", JString "main.mdk"),
+        ("line", JInt 3),
+        ("col", JInt 1),
+        ("symbol", JString "count"),
+      ],
+    ]
+  match staged
+    Err e => fail e
+    Ok [withDependents, alone, byAlias, byNameAndColumn] => expectEach [
+      (
+        "a file of a project is checked with the file that depends on it",
+        expectTextContainsAll
+          ["and the 1 file that depends on it", "main.mdk:3:"]
+          (resultText withDependents),
+      ),
+      (
+        "and alone when the caller says so",
+        expectFalse (contains "main.mdk" (resultText alone)),
+      ),
+      (
+        "a qualifier that an import of the file binds names its module",
+        expectTextContainsAll ["lib.mdk", "count : String"] (resultText byAlias),
+      ),
+      (
+        "a name with a column that is not its own is found by the name",
+        expectTextContainsAll
+          ["lib.mdk", "count : String"]
+          (resultText byNameAndColumn),
+      ),
+    ]
+    Ok _ => fail "expected four answers"
+
+test "mcp medaka_check of a project's file checks its dependents, and medaka_find takes an import's qualifier and a name with a column" =
+  withScratchDir namedFilesRun
 
 listedTools : String -> <Exec, IO, FileRead> Expectation
 listedTools dir =
@@ -2780,7 +2882,6 @@ listedTools dir =
             Some "medaka_find",
             Some "medaka_explain",
             Some "medaka_rename",
-            Some "medaka_preview_edit",
             Some "medaka_test",
           ])
           (toolNames out)
@@ -2794,7 +2895,7 @@ toolNames out = do
     JArray items => Some (map (symbolField "name") (toList items))
     _ => None
 
-test "mcp tools/list has six tools, in order" = withScratchDir listedTools
+test "mcp tools/list has five tools, in order" = withScratchDir listedTools
 
 -- An operator has a dispatch and is no name: the answer is the dispatch alone.
 operatorRun : String -> <Exec, IO, FileRead> Expectation
@@ -3075,6 +3176,61 @@ changeCheckRun dir =
 
 test "tool against shell: checking a change" = withScratchDir changeCheckRun
 
+-- `grep -w name` gives the six lines of both records' field; the tool gives the
+-- three places of the one asked for, and counts the other's two that a check told
+-- from them.
+usesOfEqualNamesRun : String -> <Exec, IO, FileRead> Expectation
+usesOfEqualNamesRun dir =
+  let staged = do
+    _ <- shellProjectIn dir
+    answers <- sessionAnswers dir [
+      ("medaka_find", jObject [("name", JString "Person.name")]),
+      ("medaka_find", jObject [("name", JString "Town.name")]),
+    ]
+    grepped <- shellIn dir "grep -cw name lib.mdk main.mdk"
+    Ok (answers, grepped)
+  match staged
+    Err e => fail e
+    Ok ([person, town], (grepped, _)) =>
+      let text = resultText person
+      expectEach [
+        (
+          "the field's own places",
+          expectTextContainsAll
+            [
+              "3 references in 2 files",
+              "data Person = { name : String }",
+              "greet p = \"hi \" ++ p.name",
+              "println (greet Person { name = \"Ada\" })",
+            ]
+            text,
+        ),
+        (
+          "none of the other record's",
+          expectAll [
+            expectFalse (contains "label t = t.name" text),
+            expectFalse (contains "INCOMPLETE" text),
+            expectTextContainsAll
+              ["another record's field of the same name or read a `Ref`: 2."]
+              text,
+          ],
+        ),
+        (
+          "the other record's are its own",
+          expectAll [
+            expectTextContainsAll
+              ["3 references in 2 files", "label t = t.name"]
+              (resultText town),
+            expectFalse (contains "p.name" (resultText town)),
+          ],
+        ),
+        ("grep counts both", expectEqual "lib.mdk:3\nmain.mdk:3\n" grepped),
+      ]
+    Ok _ => fail "expected two answers"
+
+test "tool against shell: the uses of one of two equal field names" =
+  withScratchDir usesOfEqualNamesRun
+
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String
 sedRename =
@@ -3132,7 +3288,9 @@ renameEqualNamesRun dir =
         ),
         (
           "every file still checks",
-          expectEqual "No diagnostics in 4 files.\n" (resultText checked),
+          expectTextContainsAll
+            ["Checked 4 files", "no errors."]
+            (resultText checked),
         ),
         (
           "the named field is renamed",
@@ -3187,7 +3345,7 @@ implChosen line owner head declared answer =
   let text = resultText answer
   expectAll [
     expectEqual
-      "area : a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}`\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
+      "area : a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}` (`\{head}` of module `shapes`)\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
       text,
     expectTrue (stringLength text < 600),
   ]

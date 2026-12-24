@@ -36,11 +36,14 @@ public export data SiteUse =
 -- site has the name its signature or impl head writes.  Any other has a letter, the same in
 -- every record of one declaration that it reaches through a given, and otherwise in one
 -- site's record alone.  [goalArgs] is empty where the arguments could not be read off
--- the site.  [goalOpen]: some argument mentions a type variable.
+-- the site.  [goalOpen]: some argument mentions a type variable.  [goalTypes] are the
+-- types a module declares that the arguments name, each with that module: two modules
+-- may declare a type of one name, and [goalArgs] writes the name alone.
 public export data Goal = Goal {
   goalInterface : InterfaceId,
   goalArgs : List String,
   goalOpen : Bool,
+  goalTypes : List (String, String),
 } deriving (Eq, Debug)
 
 -- A goal as a constraint is written: the interface, then its arguments.

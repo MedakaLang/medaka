@@ -202,8 +202,10 @@ commits older than the tree: what it refuses in an edited tree is reported as th
 tree's error, with `MEDAKA_TWO_STAGE=1` named as the way past it, and what it refuses in
 a tree whose sources are main's sends the build to two stages. A cold start outside CI
 takes the newest stored builder, of any code generator, as its first emitter in place of
-the seed's; stage A rebuilds the emitter from the tree's source either way, and falls
-back to the seed when that emitter is too old for it.
+the seed's; stage A rebuilds the emitter from the tree's source, and falls back to the
+seed when that emitter is too old for it. An emitter the seed bootstrap made is the
+tree's own emitter already, so it compiles `./medaka` and stage A is not taken
+(`FORCE_EMITTER_REBUILD=1` takes it).
 
 The ThinLTO link names the C runtime through a symbolic link in the partition directory.
 Bitcode carries the name its source was given, and a partition that imports from the
@@ -260,6 +262,12 @@ What to know when something looks off:
   where the whole emission takes 12 to 14. `MEDAKA_UNIT_PART=0 make medaka` is the build
   without that; a binary that differs between the two is a defect in the record path
   (`archive/perf/2026-12-24-emit-from-record.yAQYjq/REPORT.md` has the comparison script).
+- A unit hands on nothing of a function its module does not export, unless a body it
+  hands on, a forward or an interface default mentions the function
+  (`docs/design/SEPARATE-COMPILATION-DESIGN.md` §2.4). So a new private function lowers one
+  unit (15 to 19 s where it took 32 to 62; `archive/perf/2026-12-24-private-names.DNDYji/REPORT.md`).
+  A unit refused with "unbound variable" or an undefined reference for a name of another
+  module is this rule gone wrong: `MEDAKA_UNIT_HIDE=0 make medaka` builds without it.
 - The unit store is one directory for the box (`$MEDAKA_SCRATCH/medaka-unit-store`), swept
   of what no build read for two days. Deleting it costs the next build its time only.
 - A build that names another entry (`MEDAKA_LINK_ENTRY`, the oracles) is one module as

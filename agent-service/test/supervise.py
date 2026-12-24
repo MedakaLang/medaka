@@ -365,7 +365,7 @@ def unbuilt_checkout(bench):
     ready = time.monotonic() - client.started
     assert ready < 2, f'handshake and tool list took {ready:.2f} s'
     names = {tool['name'] for tool in tools}
-    assert names == {'medaka_check', 'medaka_find', 'medaka_explain', 'medaka_rename', 'medaka_preview_edit', 'medaka_test',
+    assert names == {'medaka_check', 'medaka_find', 'medaka_explain', 'medaka_rename', 'medaka_test',
                      'medaka_status', 'medaka_search', 'medaka_docs', 'medaka_test_job'}, names
     routed = next(tool for tool in tools if tool['name'] == 'medaka_check')['inputSchema']['properties']
     assert {'workspace', 'toolchain', 'file', 'source'} <= set(routed), routed
@@ -589,7 +589,7 @@ def navigation(bench):
 
 
 def proposed_edits(bench):
-    """A rename and a preview: routed to their checkout, written nowhere, applied by the client, refused once stale."""
+    """A rename: routed to its checkout, a dry run written nowhere and applied by the client, refused once stale."""
     def app(name):
         root = bench.tmp / name
         root.mkdir()
@@ -620,9 +620,6 @@ def proposed_edits(bench):
     # A handle alone is about the client's own checkout, which is not where this one is from.
     lost = client.tool('medaka_rename', handle=handle, newName='double')
     assert lost['isError'] and 'belongs to other sources' in text(lost), lost
-    broken = client.tool('medaka_preview_edit', workspace=str(b), handle=handle, action='remove')
-    errors = [Path(entry['file']).name for entry in broken['structuredContent']['new']]
-    assert errors == ['main.mdk'] and 'NEW ERROR' in text(broken), broken
     clash = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='println')
     assert clash['isError'] and clash['structuredContent']['code'] == 'capture' and 'REFUSED' in text(clash), clash
     # A file under b is enough to say which checkout is meant.
@@ -634,9 +631,10 @@ def proposed_edits(bench):
     apply(renamed)
     assert (b / 'main.mdk').read_text() == 'import shapes.{double}\n\nmain = println "\U0001F600 \\{double 2}"\n'
     checked = client.tool('medaka_check', workspace=str(b), paths=[str(b / 'main.mdk'), str(b / 'shapes.mdk')])
-    entries = checked['structuredContent']['files']
-    assert sorted(Path(entry['file']).name for entry in entries) == ['main.mdk', 'shapes.mdk'], checked
-    assert all(entry['diagnostics'] == [] for entry in entries), checked
+    # Files of a project are checked as the project: its files, and the ones with a diagnostic.
+    reached = checked['structuredContent']['projects'][0]['files']
+    assert sorted(Path(file).name for file in reached) == ['main.mdk', 'shapes.mdk'], checked
+    assert checked['structuredContent']['files'] == [] and 'no errors' in text(checked), checked
     stale = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='triple')
     assert stale['isError'] and 'belongs to other sources' in text(stale), stale
     client.finish()

@@ -1,9 +1,9 @@
 import test.{expectEqual, expectTrue}
 
--- A fixture for the medaka_test MCP tool (#2339): `test` decls ONLY, and both
--- of them fail.  The skipped decls are the file's entire content, so the report
--- may not say that the file passed: `summary.skipped` is 2 and `summary.ok` is
--- `null`.
+-- A fixture for the medaka_test MCP tool (#2339): `test` decls only, and both
+-- of them fail.  They are the file's entire content, so a report that left them
+-- out would say the file passed: `summary.failed` is 2 and `summary.ok` is
+-- `false`.
 --
 -- Deterministic and prelude-only apart from `test` itself: no timings, no
 -- paths, no RNG.

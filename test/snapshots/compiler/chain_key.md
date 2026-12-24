@@ -1,5 +1,5 @@
 # META
-source_lines=61
+source_lines=68
 stages=DESUGAR,MARK
 # SOURCE
 -- The parts of the module-chain memo key that cover what a recorded step reads
@@ -16,8 +16,15 @@ import types.route_key.{implRouteKeyWord}
 
 export
 chainGraphKey : List (String, List Decl) -> String
-chainGraphKey modules = joinWith "\n" (flatMap moduleRows modules)
+chainGraphKey modules = graphKeyOfRows (map moduleRows modules)
 
+-- The graph key of modules whose rows are [rows], in drive order.
+export
+graphKeyOfRows : List (List String) -> String
+graphKeyOfRows rows = joinWith "\n" (flatMap (r => r) rows)
+
+-- What one module adds to the graph key: a row for each impl it declares.
+export
 moduleRows : (String, List Decl) -> List String
 moduleRows (mid, decls) = flatMap (declRow mid) decls
 
@@ -69,8 +76,10 @@ isConstrainedTy _ = False
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DTypeSig true "chainGraphKey" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))
-(DFunDef false "chainGraphKey" ((PVar "modules")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "flatMap") (EVar "moduleRows")) (EVar "modules"))))
-(DTypeSig false "moduleRows" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "chainGraphKey" ((PVar "modules")) (EApp (EVar "graphKeyOfRows") (EApp (EApp (EVar "map") (EVar "moduleRows")) (EVar "modules"))))
+(DTypeSig true "graphKeyOfRows" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "graphKeyOfRows" ((PVar "rows")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EVar "r"))) (EVar "rows"))))
+(DTypeSig true "moduleRows" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleRows" ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "declRow") (EVar "mid"))) (EVar "decls")))
 (DTypeSig false "declRow" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declRow" ((PVar "mid") (PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "methods" None) (rf "implOrigin" None)) false)) (EBlock (DoLet false false (PVar "reqWords") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EFieldAccess (EVar "r") "requireOrigin")) (EFieldAccess (EVar "r") "requireHead")) (EFieldAccess (EVar "r") "requireArgs")) (EVar "None")))) (EVar "reqs"))) (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "ImplMethod" (PVar "n") PWild PWild) () (EVar "n"))))) (EVar "methods"))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " impl "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "implOrigin")) (EVar "iface")) (EVar "tys")) (EVar "None")))) (ELit (LString " requires "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "reqWords")))) (ELit (LString " with "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "names")))) (ELit (LString "")))))))
@@ -95,8 +104,10 @@ isConstrainedTy _ = False
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DTypeSig true "chainGraphKey" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "String")))
-(DFunDef false "chainGraphKey" ((PVar "modules")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EDictApp "flatMap") (EVar "moduleRows")) (EVar "modules"))))
-(DTypeSig false "moduleRows" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "chainGraphKey" ((PVar "modules")) (EApp (EVar "graphKeyOfRows") (EApp (EApp (EMethodRef "map") (EVar "moduleRows")) (EVar "modules"))))
+(DTypeSig true "graphKeyOfRows" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
+(DFunDef false "graphKeyOfRows" ((PVar "rows")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EVar "r"))) (EVar "rows"))))
+(DTypeSig true "moduleRows" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleRows" ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declRow") (EVar "mid"))) (EVar "decls")))
 (DTypeSig false "declRow" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declRow" ((PVar "mid") (PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "methods" None) (rf "implOrigin" None)) false)) (EBlock (DoLet false false (PVar "reqWords") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EFieldAccess (EVar "r") "requireOrigin")) (EFieldAccess (EVar "r") "requireHead")) (EFieldAccess (EVar "r") "requireArgs")) (EVar "None")))) (EVar "reqs"))) (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "ImplMethod" (PVar "n") PWild PWild) () (EVar "n"))))) (EVar "methods"))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " impl "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "implOrigin")) (EVar "iface")) (EVar "tys")) (EVar "None")))) (ELit (LString " requires "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "reqWords")))) (ELit (LString " with "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "names")))) (ELit (LString "")))))))

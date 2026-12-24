@@ -100,7 +100,8 @@ public export data Source = Source {
 -- project files that nothing in the index accounts for, by name.  The last three keep
 -- one file each, the last one asked about.  [snFiles] is what was read, for `withTexts`.
 -- [snWritten] are the imports of each project file, as `importSpellings` gives them, and
--- [snChecks] the results of checks of these sources, by what was checked.
+-- [snChecks] the results of checks of these sources, by what was checked, and
+-- [snReaders] what such checks decided of the uses of a field, by its ordinal.
 export data Snapshot = Snapshot {
   snId : String,
   snRoot : String,
@@ -121,6 +122,7 @@ export data Snapshot = Snapshot {
   snFiles : Files,
   snWritten : HashMap String (List (List String)),
   snChecks : HashMap String Checked,
+  snReaders : HashMap Int (Option (List Site)),
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
@@ -628,6 +630,7 @@ buildSnapshot stdlibDir root id files kept =
     snFiles = files,
     snWritten = written,
     snChecks = hmNew (),
+    snReaders = hmNew (),
     snLines = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
@@ -1191,6 +1194,20 @@ noReferences = References {
   rfUnaccounted = [],
   rfSpellings = [],
 }
+
+{- | What [decide] says of the uses of the field [s] that the index cannot tell from
+   another record's, asked once for these sources. -}
+export
+readersOnce : Snapshot ->
+  Symbol ->
+  (Unit -> <e> Option (List Site)) ->
+  <e> Option (List Site)
+readersOnce snap s decide = match hmGet s.syOrdinal snap.snReaders
+  Some known => known
+  None =>
+    let found = decide ()
+    hmSet s.syOrdinal found snap.snReaders
+    found
 
 -- Every use of [target] in the project, with its declaration sites and the clause heads
 -- of its `impl`s when [withDefinition].  Library files are not searched.

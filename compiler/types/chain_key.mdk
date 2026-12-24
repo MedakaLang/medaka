@@ -12,8 +12,15 @@ import types.route_key.{implRouteKeyWord}
 
 export
 chainGraphKey : List (String, List Decl) -> String
-chainGraphKey modules = joinWith "\n" (flatMap moduleRows modules)
+chainGraphKey modules = graphKeyOfRows (map moduleRows modules)
 
+-- The graph key of modules whose rows are [rows], in drive order.
+export
+graphKeyOfRows : List (List String) -> String
+graphKeyOfRows rows = joinWith "\n" (flatMap (r => r) rows)
+
+-- What one module adds to the graph key: a row for each impl it declares.
+export
 moduleRows : (String, List Decl) -> List String
 moduleRows (mid, decls) = flatMap (declRow mid) decls
 

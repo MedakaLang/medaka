@@ -3,16 +3,16 @@
 --
 -- The policy reaches the drive's drain and its open-variable test through
 -- `ServeOps`, which `typecheck.mdk` builds once; this module imports nothing from it.
-import list.{drop, take}
+import list.{drop, span, take}
 import string.{lines}
 import frontend.visibility.{isSubjectIn, useModuleIds}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omInsert, omLookup, omHasKey
+  OrdMap, omEmpty, omFromNames, omFromPairs, omInsert, omLookup, omHasKey
 }
 import support.util.{
   allList, anyList, dedup, initList, filterList, joinNl, listLen, zipL
 }
-import types.chain_key.{chainGraphKey, interfaceRows}
+import types.chain_key.{graphKeyOfRows, interfaceRows, moduleRows}
 import types.invocation_basis.{readInvocationView}
 import types.module_interface_sexp.{observedIdentity, observedInterfaceText}
 import types.module_interface.{
@@ -26,6 +26,8 @@ import types.module_interface.{
   freezeModuleTrees,
   freshModuleSerial,
   moduleCacheHit,
+  graphRowsOf,
+  noteGraphRows,
   moduleInterfaceIdentity,
   privateBindingsOf,
   recordModuleInterface,
@@ -95,12 +97,16 @@ diagsPayload marked schemes errs warns view = DiagsPayload {
 -- The serve policy's state: whether the drive serves trees, whether it records,
 -- the source keys of the modules still to come, the graph key, the interface rows
 -- of the modules so far, the identity of each module so far, the modules checked
--- and not recorded, and the counts `ModuleServe` reports.
+-- and not recorded, and the counts `ModuleServe` reports.  [ssKeeps] is whether a
+-- module checked is recorded, and [ssWithin] the modules still to come of the graph
+-- a `ServingWithin` drive is part of, each one it leaves out with its interface rows.
 export data ServeState = ServeState {
   ssOps : ServeOps,
   ssTrees : Bool,
   ssRecords : Bool,
   ssForFiles : Bool,
+  ssKeeps : Bool,
+  ssWithin : List (String, List String),
   ssReplayTrees : Bool,
   ssSeeded : OrdMap String,
   ssContent : OrdMap String,
@@ -133,6 +139,7 @@ serveStateOf : ServeOps ->
 serveStateOf ops capture gctx modules (chain, keys) =
   let (records, replayTrees, seeded, steps) = match keys
     Recording ks => (True, True, omEmpty, ks)
+    ServingWithin ks files _ => (True, False, files, ks)
     RecordingWithFiles ks files => (True, False, files, ks)
     RecordingWithValues ks _ => (True, False, omEmpty, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
@@ -145,11 +152,37 @@ serveStateOf ops capture gctx modules (chain, keys) =
   let content = match keys
     RecordingForFiles _ _ ids => ids
     _ => omEmpty
+  let whole = match keys
+    ServingWithin _ _ order => Some order
+    _ => None
+  let keyed = records && anyList isSome steps
+  let own =
+    if keyed then
+      map (m => (fst m, (moduleRows m, interfaceRows (fst m) (snd m)))) modules
+    else
+      []
+  let driven = omFromPairs own omEmpty
+  let rowsOf mid = match omLookup mid driven
+    Some rows => rows
+    None => graphRowsOf mid
+  -- A drive that records leaves each module's rows for a later drive of part of
+  -- its graph.
+  if keyed && isNone whole then noteGraphRows own
+  let graphRows = match whole
+    Some order => map (mid => fst (rowsOf mid)) order
+    None => map (m => fst (snd m)) own
   ServeState {
     ssOps = ops,
     ssTrees = False,
     ssRecords = records,
     ssForFiles = forFiles,
+    ssKeeps = isNone whole,
+    ssWithin = match whole
+      Some order =>
+        map
+          (mid => (mid, if omHasKey mid driven then [] else snd (rowsOf mid)))
+          order
+      None => [],
     ssReplayTrees = replayTrees,
     ssSeeded = seeded,
     ssContent = content,
@@ -159,8 +192,8 @@ serveStateOf ops capture gctx modules (chain, keys) =
     ssCapture = capture,
     ssKeys = steps,
     ssGraph =
-      if records && anyList isSome steps then
-        "\{gctx.config.value.tcKey}\n\{generationLine chain}\n\{chainGraphKey modules}"
+      if keyed then
+        "\{gctx.config.value.tcKey}\n\{generationLine chain}\n\{graphKeyOfRows graphRows}"
       else
         "",
     ssIfaces = [],
@@ -210,7 +243,8 @@ serveStep : ServeState ->
   List Decl ->
   ModuleCtx ->
   ServeStep DiagsPayload
-serveStep st mid prog prev =
+serveStep reached mid prog prev =
+  let st = withinAt reached mid
   let next = { st |
     ssKeys = drop 1 st.ssKeys,
     ssIfaces =
@@ -227,6 +261,19 @@ serveStep st mid prog prev =
         payload
         (diagsServe (servedState next mid ("value " ++ mid)))
     None => serveChecked st mid prog prev next
+
+-- The state at [mid] of a drive over part of a graph: the interface rows of the
+-- modules left out before [mid] are among those so far, where a drive of the whole
+-- graph has them.
+withinAt : ServeState -> String -> ServeState
+withinAt st mid = match st.ssWithin
+  [] => st
+  coming =>
+    let (before, rest) = span ((m, _) => m /= mid) coming
+    { st |
+      ssIfaces = st.ssIfaces ++ flatMap snd before,
+      ssWithin = drop 1 rest,
+    }
 
 serveChecked : ServeState ->
   String ->
@@ -266,6 +313,7 @@ serveChecked st mid prog prev next =
             prog
             (ServeCheck (mctx own private done =>
               if not st.ssRecords
+                || not st.ssKeeps
                 || anyList
                   (m => omHasKey m st.ssUnrecorded)
                   (map fst key.mkImports)

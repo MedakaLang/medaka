@@ -1,0 +1,76 @@
+#!/bin/sh
+# scratchbat.sh [case ...]: is a unit the store serves the unit a fresh lowering gives?  Over a copy of the tree, emit
+# the CLI graph into a store of its own; then for each edit emit again (the record and the store decide what is
+# lowered), and emit once more into an empty unit store and an empty module store with MEDAKA_UNIT_PART=0, which
+# lowers every unit from a front end run over the whole program.  The two manifests must list the same keys, and
+# every file of every unit must be the same bytes in both stores, as must the entry's IR.
+S=<scratch>
+R=${R:-$S/vt}
+B=${B:-$S/scratchbat/bin/medaka_emitter}
+W=$S/scratchbat; mkdir -p $W
+US1=$W/units; MS1=$W/modules
+FILES="compiler/types/tc_unify.mdk compiler/support/util.mdk compiler/tools/fmt.mdk"
+revert() { ( cd "$R" && git checkout -q -- $FILES ); }
+trap revert EXIT INT TERM
+( cd "$R" && git diff --quiet -- $FILES ) || { echo "the files the battery edits are already edited"; exit 1; }
+
+# one LABEL UNITSTORE MODULESTORE [VAR=value ...]
+one() {
+  label=$1; us=$2; ms=$3; shift 3
+  rm -rf $W/$label.u; mkdir -p $W/$label.u $us $ms
+  /usr/bin/time -f "%e s %M KB" -o $W/$label.time systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
+    env GC_INITIAL_HEAP_SIZE=1073741824 "$@" MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$W/$label.u MEDAKA_UNIT_STORE=$us MEDAKA_MODULE_STORE=$ms \
+    MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=${JOBS:-3} MEDAKA_STORE_CUTOFF=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    $B $R/stdlib/runtime.mdk $R/stdlib/core.mdk $R/compiler/driver/medaka_cli.mdk $R/compiler $R/stdlib > $W/$label.ll 2> $W/$label.err
+  echo $? > $W/$label.rc
+  how=whole; grep -q '^units: ' $W/$label.err && how="PART ($(grep '^units: ' $W/$label.err | cut -c1-70))"
+  echo "  $label rc=$(cat $W/$label.rc) $how $(tail -1 $W/$label.time) ll=$(sha256sum < $W/$label.ll | cut -c1-10) manifest=$(sha256sum < $W/$label.u/manifest 2>/dev/null | cut -c1-10)"
+}
+keys() { sed 's|.*/||; s|\.ll$||' "$1"; }
+
+ed_body()   { sed -i '0,/; \\{note}"/s|; \\{note}"|; zz \\{note}"|' $R/compiler/types/tc_unify.mdk; }
+ed_binder() { sed -i '0,/^  let ma = snd fa$/s||  let ma = (zz => snd zz) fa|' $R/compiler/types/tc_unify.mdk; }
+ed_hubcomment() { printf '\n-- zz battery\n' >> $R/compiler/support/util.mdk; }
+ed_private() { printf '\nzzPartProbe : Int -> Int\nzzPartProbe n = n + 41\n' >> $R/compiler/tools/fmt.mdk; }
+# a private function before every other declaration of a module many import
+top_of() { awk '/^export$/ || /^public export/ || /^[a-z][A-Za-z0-9]* :/ {print NR; exit}' "$1"; }
+ed_privatetop() { f=$R/compiler/types/tc_unify.mdk; n=$(top_of $f); sed -i "${n}s|^|zzTopProbe : Int -> Int\nzzTopProbe n = n + 41\n\n|" $f; }
+ed_privatehub() { f=$R/compiler/support/util.mdk; n=$(top_of $f); sed -i "${n}s|^|zzTopProbe : Int -> Int\nzzTopProbe n = n + 41\n\n|" $f; }
+# a private function that an existing private function comes to call
+ed_privatecall() { ed_privatetop; sed -i '0,/^  let ma = snd fa$/s||  let ma = snd (if zzTopProbe 1 == 42 then fa else fa)|' $R/compiler/types/tc_unify.mdk; }
+# a private function's signature and body change
+ed_privatesig() { f=$R/compiler/tools/fmt.mdk; printf '\nzzPartProbe : Int -> Int -> Int\nzzPartProbe n m = n + m\n' >> $f; }
+
+battery() {
+  c=$1
+  echo "case $c"
+  ed_$c
+  ( cd "$R" && git diff --stat -- $FILES | tail -1 )
+  one $c.inc $US1 $MS1
+  rm -rf $W/fresh.units $W/fresh.modules
+  one $c.fresh $W/fresh.units $W/fresh.modules MEDAKA_UNIT_PART=0
+  verdict=SAME; n=0; bad=0
+  cmp -s $W/$c.inc.ll $W/$c.fresh.ll || verdict="DIFFERENT entry IR"
+  [ "$(cat $W/$c.inc.rc)" = "$(cat $W/$c.fresh.rc)" ] || verdict="DIFFERENT exit status"
+  keys $W/$c.inc.u/manifest > $W/$c.inc.keys; keys $W/$c.fresh.u/manifest > $W/$c.fresh.keys
+  cmp -s $W/$c.inc.keys $W/$c.fresh.keys || verdict="DIFFERENT manifest ($(diff $W/$c.inc.keys $W/$c.fresh.keys | grep -c '^[<>]') lines)"
+  for k in $(cat $W/$c.fresh.keys); do
+    n=$((n+1))
+    for x in ll rows facts iface; do
+      cmp -s $US1/$k.$x $W/fresh.units/$k.$x || { bad=$((bad+1)); echo "    differs: $k.$x"; }
+    done
+  done
+  [ "$bad" = 0 ] || verdict="DIFFERENT: $bad unit files"
+  echo "  => $verdict ($n units compared, $(sort $W/$c.inc.keys > $W/$c.inc.keys.sorted; comm -13 $W/base.keys.sorted $W/$c.inc.keys.sorted | wc -l) with a new key)"
+  revert
+  one $c.restore $US1 $MS1
+  cmp -s $W/$c.restore.u/manifest $W/base.u/manifest || echo "  => restore: DIFFERENT manifest"
+}
+
+uptime | sed 's/.*load/load/'
+one base $US1 $MS1
+one base2 $US1 $MS1
+keys $W/base.u/manifest | sort > $W/base.keys.sorted
+for c in ${@:-binder body}; do battery $c; done
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

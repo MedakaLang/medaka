@@ -18,6 +18,7 @@ goal arg = Goal {
   goalInterface = InterfaceId { interfaceModule = None, interfaceName = "Tag" },
   goalArgs = [arg],
   goalOpen = False,
+  goalTypes = [],
 }
 
 -- A use of [name] at the token from column [from] to [to] of the second line.

@@ -2,34 +2,108 @@
 -- module that a change must reach for its importers to be checked or lowered
 -- again.
 
-import frontend.ast.{Decl(..), bareDecl}
+import frontend.ast.{Decl(..), LetBind(..), bareDecl}
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
-import support.ordmap.{OrdMap, omFromNames, omEmpty, omHasKey}
+import frontend.marker.{declRefs}
+import frontend.visibility.{directIn, nsValues}
+import support.ordmap.{
+  OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omLookup
+}
 import support.sexp_value.{SExp(..), renderSExp}
 
--- The declarations of module [mid] that another module is checked and lowered
--- against, as text that holds no location and no binder id: two sources with
--- equal text give every importer the same check.  An importer reads a type,
--- interface, effect and extern declaration whole, and the types of the
--- module's names, which the checker decides from its signatures, from the
--- body of a function that has no signature, and from any definition that
--- takes no parameter, whose being a value or not it reads
--- (`types/tc_groups.clausesDenoteValue`, which also reads a `let rec` group
--- and a signature whose context is under an effect row).  So the one body left
--- out is that of a function with a signature and parameters, of an impl method
--- with parameters, of a `test` and of a `prop`.
+-- The declarations of module [mid] that another module of a program of the
+-- modules [among] is checked and lowered against, as text that holds no
+-- location and no binder id: two sources with equal text give every importer
+-- the same check.  An importer reads a type, interface, effect and extern
+-- declaration whole, and the types of the module's names, which the checker
+-- decides from its signatures, from the body of a function that has no
+-- signature, and from any definition that takes no parameter, whose being a
+-- value or not it reads (`types/tc_groups.clausesDenoteValue`, which also reads
+-- a `let rec` group and a signature whose context is under an effect row).  So
+-- the one body left out is that of a function with a signature and parameters,
+-- of an impl method with parameters, of a `test` and of a `prop`.  Of the names
+-- the module does not export it reads those a body it reads mentions
+-- (`readByImporters`), unless it is the module's test sibling, which reads
+-- them all (`readWhole`).
 export
-observedDecls : String -> List Decl -> String
-observedDecls mid decls =
+observedDecls : OrdMap Unit -> String -> List Decl -> String
+observedDecls among mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
+  let observed =
+    filterMap
+      (observedDecl signed)
+      (zipDecls decls (declHeads (_ => True) decls))
   renderSExp
     (unplaced
       mid
-      (declsSExp
-        (filterMap
-          (observedDecl signed)
-          (zipDecls decls (declHeads (_ => True) decls)))))
+      (declsSExp (if readWhole among mid then
+        observed
+      else
+        readByImporters observed)))
+
+-- Whether a module of a program of the modules [among] reads every name of
+-- module [mid], exported or not.  A test sibling does (`foo_test.mdk` beside
+-- `foo.mdk`), and its id is its subject's with `_test` after it; a module of
+-- that id that is not the sibling makes the text hold more, never less.
+export
+readWhole : OrdMap Unit -> String -> Bool
+readWhole among mid = omHasKey "\{mid}_test" among
+
+-- [observed] less each signature and definition of a name the module does not
+-- export, unless a body an importer reads mentions the name, or the body of a
+-- name so kept does.  Such a body is one `observedDecl` leaves: the type of an
+-- exported definition with no signature comes from the names in its body, and
+-- an impl that omits a method is given the interface's default, which may call
+-- a function the module keeps to itself.
+readByImporters : List Decl -> List Decl
+readByImporters observed =
+  let exported = omFromNames (directIn nsValues observed) omEmpty
+  let isPrivate =
+    decl => match valueNames decl
+      [] => False
+      names => not (any (name => omHasKey name exported) names)
+  let private =
+    fold
+      (acc decl =>
+        if isPrivate decl then
+          fold
+            (inner name =>
+              omInsert name (decl :: optionOr [] (omLookup name inner)) inner)
+            acc
+            (valueNames decl)
+        else
+          acc)
+      omEmpty
+      observed
+  let read =
+    mentioned
+      private
+      (flatMap declRefs (filter (decl => not (isPrivate decl)) observed))
+      omEmpty
+  filter
+    (decl =>
+      not (isPrivate decl)
+        || any (name => omHasKey name read) (valueNames decl))
+    observed
+
+-- [seen] with every name of [private] that [names] hold or that a declaration
+-- of a name so found mentions.
+mentioned : OrdMap (List Decl) -> List String -> OrdMap Unit -> OrdMap Unit
+mentioned _ [] seen = seen
+mentioned private (name :: rest) seen = match omLookup name private
+  Some decls if not (omHasKey name seen) =>
+    mentioned private (flatMap declRefs decls ++ rest) (omInsert name () seen)
+  _ => mentioned private rest seen
+
+-- The names a signature or a definition declares; none for any other
+-- declaration.
+valueNames : Decl -> List String
+valueNames decl = match bareDecl decl
+  DTypeSig _ name _ _ => [name]
+  DFunDef _ name _ _ _ _ => [name]
+  DLetGroup _ binds => map ((LetBind name _ _ _) => name) binds
+  _ => []
 
 zipDecls : List Decl -> List Decl -> List (Decl, Decl)
 zipDecls (whole :: wholes) (headed :: headeds) =
