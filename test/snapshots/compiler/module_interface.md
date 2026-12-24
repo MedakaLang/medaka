@@ -1,5 +1,5 @@
 # META
-source_lines=886
+source_lines=889
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -801,9 +801,12 @@ data ModuleCache = ModuleCache {
   mcSerial : Int,
 }
 
+emptyModuleCache : ModuleCache
+emptyModuleCache =
+  ModuleCache { mcEntries = omEmpty, mcRows = omEmpty, mcSerial = 0 }
+
 moduleCacheRef : Ref ModuleCache
-moduleCacheRef =
-  Ref ModuleCache { mcEntries = omEmpty, mcRows = omEmpty, mcSerial = 0 }
+moduleCacheRef = Ref emptyModuleCache
 
 -- Keeps the graph-key rows and interface rows of each module of a recording drive.
 export
@@ -989,8 +992,10 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DTypeSig true "privateBindingsOf" (TyFun (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))
 (DFunDef false "privateBindingsOf" ((PVar "mi")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "thawExport") (EApp (EVar "snd") (EVar "b")))))) (EFieldAccess (EVar "mi") "miPrivate")))
 (DData Private "ModuleCache" () ((variant "ModuleCache" (ConNamed (field "mcEntries" (TyApp (TyCon "OrdMap") (TyCon "ModuleInterface"))) (field "mcRows" (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) (field "mcSerial" (TyCon "Int"))))) ())
+(DTypeSig false "emptyModuleCache" (TyCon "ModuleCache"))
+(DFunDef false "emptyModuleCache" () (ERecordCreate "ModuleCache" ((fa "mcEntries" (EVar "omEmpty")) (fa "mcRows" (EVar "omEmpty")) (fa "mcSerial" (ELit (LInt 0))))))
 (DTypeSig false "moduleCacheRef" (TyApp (TyCon "Ref") (TyCon "ModuleCache")))
-(DFunDef false "moduleCacheRef" () (EApp (EVar "Ref") (ERecordCreate "ModuleCache" ((fa "mcEntries" (EVar "omEmpty")) (fa "mcRows" (EVar "omEmpty")) (fa "mcSerial" (ELit (LInt 0)))))))
+(DFunDef false "moduleCacheRef" () (EApp (EVar "Ref") (EVar "emptyModuleCache")))
 (DTypeSig true "noteGraphRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) (TyCon "Unit")))
 (DFunDef false "noteGraphRows" ((PVar "rows")) (EBlock (DoLet false false (PVar "cache") (EFieldAccess (EVar "moduleCacheRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleCacheRef")) (ERecordUpdate (EVar "cache") ((fa "mcRows" (EApp (EApp (EVar "omFromPairs") (EVar "rows")) (EFieldAccess (EVar "cache") "mcRows")))))))))
 (DTypeSig true "graphRowsOf" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -1115,8 +1120,10 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DTypeSig true "privateBindingsOf" (TyFun (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))
 (DFunDef false "privateBindingsOf" ((PVar "mi")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "thawExport") (EApp (EVar "snd") (EVar "b")))))) (EFieldAccess (EVar "mi") "miPrivate")))
 (DData Private "ModuleCache" () ((variant "ModuleCache" (ConNamed (field "mcEntries" (TyApp (TyCon "OrdMap") (TyCon "ModuleInterface"))) (field "mcRows" (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) (field "mcSerial" (TyCon "Int"))))) ())
+(DTypeSig false "emptyModuleCache" (TyCon "ModuleCache"))
+(DFunDef false "emptyModuleCache" () (ERecordCreate "ModuleCache" ((fa "mcEntries" (EVar "omEmpty")) (fa "mcRows" (EVar "omEmpty")) (fa "mcSerial" (ELit (LInt 0))))))
 (DTypeSig false "moduleCacheRef" (TyApp (TyCon "Ref") (TyCon "ModuleCache")))
-(DFunDef false "moduleCacheRef" () (EApp (EVar "Ref") (ERecordCreate "ModuleCache" ((fa "mcEntries" (EVar "omEmpty")) (fa "mcRows" (EVar "omEmpty")) (fa "mcSerial" (ELit (LInt 0)))))))
+(DFunDef false "moduleCacheRef" () (EApp (EVar "Ref") (EVar "emptyModuleCache")))
 (DTypeSig true "noteGraphRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) (TyCon "Unit")))
 (DFunDef false "noteGraphRows" ((PVar "rows")) (EBlock (DoLet false false (PVar "cache") (EFieldAccess (EVar "moduleCacheRef") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleCacheRef")) (ERecordUpdate (EVar "cache") ((fa "mcRows" (EApp (EApp (EVar "omFromPairs") (EVar "rows")) (EFieldAccess (EVar "cache") "mcRows")))))))))
 (DTypeSig true "graphRowsOf" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))

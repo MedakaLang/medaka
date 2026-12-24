@@ -631,9 +631,10 @@ def proposed_edits(bench):
     apply(renamed)
     assert (b / 'main.mdk').read_text() == 'import shapes.{double}\n\nmain = println "\U0001F600 \\{double 2}"\n'
     checked = client.tool('medaka_check', workspace=str(b), paths=[str(b / 'main.mdk'), str(b / 'shapes.mdk')])
-    entries = checked['structuredContent']['files']
-    assert sorted(Path(entry['file']).name for entry in entries) == ['main.mdk', 'shapes.mdk'], checked
-    assert all(entry['diagnostics'] == [] for entry in entries), checked
+    # Files of a project are checked as the project: its files, and the ones with a diagnostic.
+    reached = checked['structuredContent']['projects'][0]['files']
+    assert sorted(Path(file).name for file in reached) == ['main.mdk', 'shapes.mdk'], checked
+    assert checked['structuredContent']['files'] == [] and 'no errors' in text(checked), checked
     stale = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='triple')
     assert stale['isError'] and 'belongs to other sources' in text(stale), stale
     client.finish()

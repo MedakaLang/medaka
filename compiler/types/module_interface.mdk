@@ -797,9 +797,12 @@ data ModuleCache = ModuleCache {
   mcSerial : Int,
 }
 
+emptyModuleCache : ModuleCache
+emptyModuleCache =
+  ModuleCache { mcEntries = omEmpty, mcRows = omEmpty, mcSerial = 0 }
+
 moduleCacheRef : Ref ModuleCache
-moduleCacheRef =
-  Ref ModuleCache { mcEntries = omEmpty, mcRows = omEmpty, mcSerial = 0 }
+moduleCacheRef = Ref emptyModuleCache
 
 -- Keeps the graph-key rows and interface rows of each module of a recording drive.
 export
