@@ -1555,6 +1555,12 @@ test "a glob re-export of the subject carries the exported view and raises no er
         (rejectedWith ["T-EFFECT-LEAK", "T-EFFECT-LEAK"])
         (siblingFixture "pqual_test.mdk"),
     ),
+    (
+      "a private declaration of the subject hides the one its re-export carries",
+      expectEqual
+        (rejectedWith ["T-EFFECT-LEAK", "T-EFFECT-LEAK"])
+        (siblingFixture "phide_test.mdk"),
+    ),
   ]
 
 -- The codes `analyzeProjectKeyed` buckets for one fixture: the drive the LSP and

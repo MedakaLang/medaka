@@ -1,5 +1,5 @@
 # META
-source_lines=2985
+source_lines=2984
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -2914,21 +2914,20 @@ privateModuleExports dictionaries prog bindings own =
       prog
       bindings)
 
--- [envs]' export bindings, with the private bindings of [mid]'s test subject
--- beside its exports when [mid] is a test sibling.
+-- The export bindings of the modules so far, with [mid]'s test subject's under the
+-- full view when [mid] is a test sibling.
 export
 siblingDepEnv : ModuleCtx ->
   String ->
   (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
   List (String, List (String, ExportBinding))
-siblingDepEnv prev mid (depEnv, privEnv) =
-  match subjectOf prev.mcGraph.config.value.tcSibling mid
-    Some subject => match (
-      lookupAssoc subject depEnv,
-      lookupAssoc subject privEnv,
-    )
-      (Some own, Some priv) => (subject, own ++ priv) :: depEnv
-      _ => depEnv
+siblingDepEnv prev mid (depEnv, fullEnv) =
+  let full = do
+    subject <- subjectOf prev.mcGraph.config.value.tcSibling mid
+    rows <- lookupAssoc subject fullEnv
+    Some (subject, rows)
+  match full
+    Some row => row :: depEnv
     None => depEnv
 
 -- [prog]'s value bindings under [view], [fns] the functions among them whose
@@ -3468,7 +3467,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig true "privateModuleExports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleBindings") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))))
 (DFunDef false "privateModuleExports" ((PVar "dictionaries") (PVar "prog") (PVar "bindings") (PVar "own")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "b"))) (EVar "exported"))))) (EApp (EApp (EApp (EApp (EApp (EVar "moduleBindingsUnder") (EVar "dictionaries")) (EVar "FullView")) (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "prog")) (EVar "bindings"))))))
 (DTypeSig true "siblingDepEnv" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))))
-(DFunDef false "siblingDepEnv" ((PVar "prev") (PVar "mid") (PTuple (PVar "depEnv") (PVar "privEnv"))) (EMatch (EApp (EApp (EVar "subjectOf") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")) (arm (PCon "Some" (PVar "subject")) () (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (EVar "subject")) (EVar "depEnv")) (EApp (EApp (EVar "lookupAssoc") (EVar "subject")) (EVar "privEnv"))) (arm (PTuple (PCon "Some" (PVar "own")) (PCon "Some" (PVar "priv"))) () (EBinOp "::" (ETuple (EVar "subject") (EBinOp "++" (EVar "own") (EVar "priv"))) (EVar "depEnv"))) (arm PWild () (EVar "depEnv")))) (arm (PCon "None") () (EVar "depEnv"))))
+(DFunDef false "siblingDepEnv" ((PVar "prev") (PVar "mid") (PTuple (PVar "depEnv") (PVar "fullEnv"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "subjectOf") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid"))) (ELam ((PVar "subject")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "subject")) (EVar "fullEnv"))) (ELam ((PVar "rows")) (EApp (EVar "Some") (ETuple (EVar "subject") (EVar "rows")))))))) (DoExpr (EMatch (EVar "full") (arm (PCon "Some" (PVar "row")) () (EBinOp "::" (EVar "row") (EVar "depEnv"))) (arm (PCon "None") () (EVar "depEnv"))))))
 (DTypeSig false "moduleBindingsUnder" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))))
 (DFunDef false "moduleBindingsUnder" ((PVar "dictionaries") (PVar "view") (PVar "fns") (PVar "prog") (PVar "bindings")) (EBlock (DoLet false false (PVar "standalones") (EApp (EApp (EVar "omRestrict") (EVar "fns")) (EFieldAccess (EVar "bindings") "mbStandaloneSchemes"))) (DoLet false false (PVar "externs") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "edName"))) (EApp (EVar "externDecls") (EVar "prog")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EVariantUpdate "ExportBinding" (EVar "binding") ((fa "xbExtern" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "externs")))))))) (EApp (EApp (EApp (EVar "tagModuleExports") (EVar "dictionaries")) (EVar "standalones")) (EApp (EApp (EVar "restrictedPairs") (EApp (EApp (EVar "valueNamesUnder") (EVar "view")) (EVar "prog"))) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EFieldAccess (EVar "bindings") "mbSchemes"))) (EVar "omEmpty"))))))))
 (DTypeSig true "methodRowNumObservation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "NumAnchorTestObservation"))))))
@@ -3954,7 +3953,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig true "privateModuleExports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleBindings") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))))
 (DFunDef false "privateModuleExports" ((PVar "dictionaries") (PVar "prog") (PVar "bindings") (PVar "own")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "own"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "b"))) (EVar "exported"))))) (EApp (EApp (EApp (EApp (EApp (EVar "moduleBindingsUnder") (EVar "dictionaries")) (EVar "FullView")) (EApp (EVar "declTopFnNames") (EVar "prog"))) (EVar "prog")) (EVar "bindings"))))))
 (DTypeSig true "siblingDepEnv" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))))
-(DFunDef false "siblingDepEnv" ((PVar "prev") (PVar "mid") (PTuple (PVar "depEnv") (PVar "privEnv"))) (EMatch (EApp (EApp (EVar "subjectOf") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid")) (arm (PCon "Some" (PVar "subject")) () (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (EVar "subject")) (EVar "depEnv")) (EApp (EApp (EVar "lookupAssoc") (EVar "subject")) (EVar "privEnv"))) (arm (PTuple (PCon "Some" (PVar "own")) (PCon "Some" (PVar "priv"))) () (EBinOp "::" (ETuple (EVar "subject") (EBinOp "++" (EVar "own") (EVar "priv"))) (EVar "depEnv"))) (arm PWild () (EVar "depEnv")))) (arm (PCon "None") () (EVar "depEnv"))))
+(DFunDef false "siblingDepEnv" ((PVar "prev") (PVar "mid") (PTuple (PVar "depEnv") (PVar "fullEnv"))) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "subjectOf") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "prev") "mcGraph") "config") "value") "tcSibling")) (EVar "mid"))) (ELam ((PVar "subject")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "subject")) (EVar "fullEnv"))) (ELam ((PVar "rows")) (EApp (EVar "Some") (ETuple (EVar "subject") (EVar "rows")))))))) (DoExpr (EMatch (EVar "full") (arm (PCon "Some" (PVar "row")) () (EBinOp "::" (EVar "row") (EVar "depEnv"))) (arm (PCon "None") () (EVar "depEnv"))))))
 (DTypeSig false "moduleBindingsUnder" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))))
 (DFunDef false "moduleBindingsUnder" ((PVar "dictionaries") (PVar "view") (PVar "fns") (PVar "prog") (PVar "bindings")) (EBlock (DoLet false false (PVar "standalones") (EApp (EApp (EVar "omRestrict") (EVar "fns")) (EFieldAccess (EVar "bindings") "mbStandaloneSchemes"))) (DoLet false false (PVar "externs") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EFieldAccess (EVar "e") "edName"))) (EApp (EVar "externDecls") (EVar "prog")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "binding"))) (ETuple (EVar "name") (EVariantUpdate "ExportBinding" (EVar "binding") ((fa "xbExtern" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "externs")))))))) (EApp (EApp (EApp (EVar "tagModuleExports") (EVar "dictionaries")) (EVar "standalones")) (EApp (EApp (EVar "restrictedPairs") (EApp (EApp (EVar "valueNamesUnder") (EVar "view")) (EVar "prog"))) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EFieldAccess (EVar "bindings") "mbSchemes"))) (EVar "omEmpty"))))))))
 (DTypeSig true "methodRowNumObservation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "NumAnchorTestObservation"))))))
