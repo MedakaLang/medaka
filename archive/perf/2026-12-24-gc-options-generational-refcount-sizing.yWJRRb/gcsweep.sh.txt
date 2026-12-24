@@ -1,0 +1,39 @@
+#!/bin/sh
+# gcsweep.sh OUT WORKLOAD REPS: the real ./medaka under each collector setting.
+# One run with one marker thread (instructions, collections), REPS runs with the default markers
+# (CPU-seconds, wall, peak RSS), settings interleaved.  Appends rows to gc/OUT.txt:
+#   workload config kind rep instructions task_ms elapsed user sys maxrss_kb collections hash exit
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+OUT="$S/gc/$1.txt"; WL="$2"; REPS="$3"
+case "$WL" in
+  big) ARGS="check compiler/driver/medaka_cli.mdk" ;;
+  mid) ARGS="check compiler/types/tc_infer.mdk" ;;
+  small) ARGS="check stdlib/list.mdk" ;;
+esac
+cd "$W" || exit 2
+one() { # name kind rep env…
+  name="$1"; kind="$2"; rep="$3"; shift 3
+  T="$S/gc/t_${WL}_${name}_${kind}_$rep"
+  env "$@" systemd-run --quiet --scope -p MemoryMax=10G -p MemorySwapMax=0 \
+    timeout 900 /usr/bin/time -f "%e %U %S %M" -o "$T.time" \
+    perf stat -x, -e instructions:u,task-clock -o "$T.stat" \
+    ./medaka $ARGS > "$T.out" 2> "$T.err"
+  code=$?
+  h=$(sha256sum < "$T.out" | cut -c1-10); rm -f "$T.out"
+  i=$(grep instructions "$T.stat" | cut -d, -f1); k=$(grep task-clock "$T.stat" | cut -d, -f1)
+  n=$(grep -c "^Initiating full world-stop collection" "$T.err"); rm -f "$T.err"
+  echo "$WL $name $kind $rep $i $k $(tail -n 1 "$T.time") $n $h exit=$code" >> "$OUT"
+}
+while read -r name envs; do
+  [ -n "$name" ] || continue
+  one "$name" m1 1 GC_MARKERS=1 GC_PRINT_STATS=1 $envs
+done < "$S/gc/configs.txt"
+rep=1
+while [ "$rep" -le "$REPS" ]; do
+  while read -r name envs; do
+    [ -n "$name" ] || continue
+    one "$name" def "$rep" MEDAKA_SWEEP=1 $envs
+  done < "$S/gc/configs.txt"
+  rep=$((rep + 1))
+done

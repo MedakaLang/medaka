@@ -1,0 +1,8 @@
+#!/bin/sh
+# srcall.sh ARM: the three workloads on one arm's shadow compiler; results in cli/ARM_{list,check,emit}.*
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+A="$1"; B="$S/cli/medaka_src_$A"
+cd "$S"
+./srcrun.sh ${A}_list "$B" check stdlib/list.mdk | head -1
+./srcrun.sh ${A}_check "$B" check compiler/driver/medaka_cli.mdk | head -1
+SRC_ENV="MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1" SRC_TIMEOUT=3000 ./srcrun.sh ${A}_emit "$B" stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib | head -1

@@ -1,0 +1,218 @@
+/* Shadow reference counts, the timing build: a measurement, never shipped.
+ *
+ * The same operations as medaka_shadow_rc.c, with nothing kept but the counts,
+ * so that a program instrumented by scripts/shadow_rc/instrument.py --time can
+ * be timed against the same program without them.  Compiled to LLVM IR and
+ * linked into the program's module, so the short paths below are inlined where
+ * the instrumenter put the calls.
+ *
+ * Nothing is freed and no cell is written: a count lives in a table beside the
+ * heap, one 32-bit entry per 16 bytes of address space at a fixed address, so
+ * a wrong count costs a wrong timing and never a wrong program.  That table is
+ * what stands in for a count in the cell's header.  It differs from one in two
+ * ways the measurement cannot correct: an operation touches the table's cache
+ * line and not the cell's, and a cell whose count reaches zero is walked (its
+ * children released) but not handed back to an allocator.
+ *
+ * An entry of zero is a word that is not counted: a static cell, a block the
+ * runtime keeps for itself, a cell whose count has reached zero.
+ *
+ * -DMDK_SRC_TIME_NULL makes every operation empty: the baseline, which keeps
+ * the allocator wrappers of medaka_rt.c and nothing else. */
+
+#include "medaka_abi.h"
+#include "medaka_shadow_rc_time.h"
+#include <gc.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#define SRC_INLINE __attribute__((always_inline))
+#define SRC_COLD __attribute__((noinline, cold))
+
+#ifdef MDK_SRC_TIME_NULL
+
+void mdk_src_unmanage(void *p, long long n) { (void)p, (void)n; }
+void mdk_src_dup(uint64_t v) { (void)v; }
+void mdk_src_drop(uint64_t v) { (void)v; }
+
+#else
+
+static unsigned long long src_freed, src_wrapped;
+
+static uint64_t *src_stack;
+static size_t src_sp, src_cap;
+
+static void src_push(uint64_t v) {
+  if (src_sp == src_cap) {
+    src_cap = src_cap ? 2 * src_cap : 1024;
+    src_stack = realloc(src_stack, src_cap * sizeof *src_stack);
+    if (!src_stack) abort();
+  }
+  src_stack[src_sp++] = v;
+}
+
+/* `a`'s count has reached zero: release what it holds, except the fields in
+ * `skip` (bit i for word i), which the caller keeps. */
+SRC_COLD static void src_free(uint64_t a, uint64_t skip) {
+  int first = 1;
+  src_push(a);
+  while (src_sp) {
+    uint64_t v = src_stack[--src_sp];
+    uint32_t *e = src_entry(v);
+    uint32_t entry = *e;
+    *e = 0;
+#ifdef MDK_SRC_TIME_CHECK
+    src_freed++;
+#endif
+    if (!(entry & SRC_ATOMIC)) {
+      size_t n = (entry & SRC_WORDS) >> 1;
+      if (!n) n = GC_size((void *)v) / 8;
+      const uint64_t *words = (const uint64_t *)v;
+      for (size_t i = 1; i < n; i++) {
+        uint64_t w = words[i];
+        if ((w & 15) || !w) continue;
+        if (first && i < 64 && ((skip >> i) & 1)) continue;
+        uint32_t *c = src_entry(w);
+        uint32_t child = *c;
+        if (!child) continue;
+        if (child >= 2 * SRC_ONE) *c = child - SRC_ONE;
+        else src_push(w);
+      }
+    }
+    first = 0;
+  }
+}
+
+void mdk_src_unmanage(void *p, long long n) {
+  (void)n;
+  if (p) *src_entry((uint64_t)p) = 0;
+}
+
+SRC_INLINE void mdk_src_dup(uint64_t v) {
+  if (v & 1) return;
+  uint32_t *e = src_entry(v);
+  uint32_t entry = *e;
+  if (!entry) return;
+#ifdef MDK_SRC_TIME_CHECK
+  if (entry + SRC_ONE < entry) {
+    src_wrapped++;
+    return;
+  }
+#endif
+  *e = entry + SRC_ONE;
+}
+
+SRC_INLINE void mdk_src_drop(uint64_t v) {
+  if (v & 1) return;
+  uint32_t *e = src_entry(v);
+  uint32_t entry = *e;
+  if (!entry) return;
+  if (entry >= 2 * SRC_ONE) *e = entry - SRC_ONE;
+  else src_free(v, 0);
+}
+
+SRC_INLINE void mdk_src_dupf(uint64_t v) { mdk_src_dup(v); }
+SRC_INLINE void mdk_src_drop_old(uint64_t v) { mdk_src_drop(v); }
+
+/* A unique cell with fields the loader copied before it knew: give those
+ * copies back, then free the cell without them. */
+SRC_COLD static void src_take_unique(uint64_t v, uint64_t mask, uint64_t kept) {
+  uint32_t entry = *src_entry(v);
+  if (mask && !(entry & SRC_ATOMIC)) {
+    size_t n = (entry & SRC_WORDS) >> 1;
+    if (!n) n = GC_size((void *)v) / 8;
+    const uint64_t *words = (const uint64_t *)v;
+    for (size_t i = 1; i < n && i < 64; i++)
+      if ((mask >> i) & 1) mdk_src_drop(words[i]);
+  }
+  src_free(v, mask | kept | 1);
+}
+
+SRC_INLINE void mdk_src_take(uint64_t v, uint64_t mask, uint64_t *slot) {
+  (void)slot;
+  if (v & 1) return;
+  uint32_t *e = src_entry(v);
+  uint32_t entry = *e;
+  if (!entry) return;
+  if (entry >= 2 * SRC_ONE) *e = entry - SRC_ONE;
+  else src_take_unique(v, mask, 0);
+}
+
+/* The same, where the loader has not yet copied the fields in `kept`: it does
+ * so afterwards if this says the cell was shared (mdk_src_dup_if). */
+SRC_INLINE uint64_t mdk_src_take2(uint64_t v, uint64_t mask, uint64_t kept, uint64_t *slot) {
+  (void)slot;
+  if (v & 1) return 1;
+  uint32_t *e = src_entry(v);
+  uint32_t entry = *e;
+  if (!entry) return 1;
+  if (entry >= 2 * SRC_ONE) {
+    *e = entry - SRC_ONE;
+    return 1;
+  }
+  src_take_unique(v, mask, kept);
+  return 0;
+}
+
+SRC_INLINE void mdk_src_dup_if(uint64_t v, uint64_t shared) {
+  if (shared) mdk_src_dup(v);
+}
+
+SRC_INLINE void mdk_src_reuse(uint64_t *slot, uint64_t bytes) { (void)slot, (void)bytes; }
+SRC_INLINE void mdk_src_stick(uint64_t v, const char *cause) { (void)v, (void)cause; }
+SRC_INLINE void mdk_src_enter(uint64_t owned_copy) { (void)owned_copy; }
+
+SRC_INLINE void mdk_src_alias(uint64_t result, uint64_t arg) {
+  if (result == arg) mdk_src_dup(result);
+}
+
+SRC_INLINE uint64_t mdk_src_cload(uint64_t v, uint64_t parent, uint64_t parent_owned) {
+  if (!parent_owned) {
+    uint64_t header = *(const uint64_t *)parent;
+    if (header != (uint64_t)MDK_REF_TAG && header >= (uint64_t)MDK_TAG_SHIFT) return 0;
+  }
+  mdk_src_dup(v);
+  return 1;
+}
+
+SRC_INLINE void mdk_src_cdrop(uint64_t v, uint64_t owned) {
+  if (owned) mdk_src_drop(v);
+}
+
+SRC_INLINE void mdk_src_cmove(uint64_t v, uint64_t owned) {
+  if (!owned) mdk_src_dup(v);
+}
+
+SRC_INLINE void mdk_src_cdup1(uint64_t v, uint64_t owned) {
+  if (owned) mdk_src_dup(v);
+}
+
+static void src_report(void) {
+  const char *path = getenv("MEDAKA_SRC_REPORT");
+  FILE *f = path && *path ? fopen(path, "w") : NULL;
+  if (!f) return;
+  fprintf(f, "freed.cells %llu\nwrapped %llu\n", src_freed, src_wrapped);
+  fclose(f);
+}
+
+__attribute__((constructor)) static void src_init(void) {
+  void *m = mmap((void *)SRC_BASE, SRC_SPAN, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+  if (m != (void *)SRC_BASE) {
+    fprintf(stderr, "shadow-rc: cannot reserve the count table\n");
+    abort();
+  }
+#ifdef MDK_SRC_TIME_CHECK
+  atexit(src_report);
+#else
+  (void)src_report;
+#endif
+}
+
+#endif

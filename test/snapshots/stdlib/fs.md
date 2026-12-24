@@ -1,5 +1,5 @@
 # META
-source_lines=1478
+source_lines=1485
 stages=DESUGAR,MARK
 # SOURCE
 {- | Files and directories: reading, writing, listing, walking and removing
@@ -1128,7 +1128,8 @@ treeSorted keep ((_, full, item) :: rest) =
    A symbolic link is removed and never followed, so what it points at stays.
    A directory the owner cannot read or search is given owner access first, so
    a tree that holds one is still removed. `Ok ()` when the path does not
-   exist, as for `rm -rf`. An error is about the entry that failed, as for
+   exist, as for `rm -rf`, and an entry that another process removes during
+   the walk is removed. An error is about the entry that failed, as for
    `walkFiles`, and the entries not yet reached stay. An entry whose name is
    not UTF-8 has no path a `String` can spell, so it stays, and the error
    (`io_error.InvalidData`) is about the name as `listDir` reads it.
@@ -1166,10 +1167,16 @@ treeRefusal path =
   else
     None
 
--- A missing entry is already removed. A link is removed itself, whatever it
--- points at.
+-- A missing entry is already removed, at whichever step it is found missing:
+-- another process may remove it during the walk.
 removeEntry : String -> <FileRead, FileWrite> Result IoError Unit
-removeEntry path = match isSymlink path
+removeEntry path = match removeFound path
+  Err e if e.kind == NotFound => Ok ()
+  answer => answer
+
+-- A link is removed itself, whatever it points at.
+removeFound : String -> <FileRead, FileWrite> Result IoError Unit
+removeFound path = match isSymlink path
   Err e => if errCode e == "ENOENT" then Ok () else Err (fromHostTextAt path e)
   Ok True => removeFile path
   Ok False => match stat path
@@ -1661,7 +1668,9 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "treeRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "treeRefusal" ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString "the path is empty"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is not an absolute path")))) (EIf (EApp (EVar "isEmpty") (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (ELit (LString "refusing the root directory"))) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "part")) (EBinOp "||" (EBinOp "==" (EVar "part") (ELit (LString "."))) (EBinOp "==" (EVar "part") (ELit (LString "..")))))) (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " has a . or .. component")))) (EVar "None"))))))
 (DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
-(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "removeFile") (EVar "path"))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EVar "removeFile") (EVar "path"))))))))
+(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "removeFound") (EVar "path")) (arm (PCon "Err" (PVar "e")) ((GBool (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")))) (EApp (EVar "Ok") (ELit LUnit))) (arm (PVar "answer") () (EVar "answer"))))
+(DTypeSig false "removeFound" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeFound" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "removeFile") (EVar "path"))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EVar "removeFile") (EVar "path"))))))))
 (DTypeSig false "removeDirTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "removeDirTree" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantOwner") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "listDir") (EVar "path"))) (ELam ((PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "removeEntries") (EVar "path")) (EVar "names"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "leftBehind") (EVar "path")) (EVar "names"))) (EApp (EVar "Host.removeDirRaw") (EVar "path"))))))))))))))
 (DTypeSig false "leftBehind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "IoError")))))
@@ -1894,7 +1903,9 @@ prop "Debug FileStat separates records that Eq separates" (n : Int) (b : Bool) =
 (DTypeSig false "treeRefusal" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "treeRefusal" ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EVar "Some") (ELit (LString "the path is empty"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " is not an absolute path")))) (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (ELit (LString "refusing the root directory"))) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "part")) (EBinOp "||" (EBinOp "==" (EVar "part") (ELit (LString "."))) (EBinOp "==" (EVar "part") (ELit (LString "..")))))) (EApp (EVar "segments") (EVar "path"))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " has a . or .. component")))) (EVar "None"))))))
 (DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
-(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "removeFile") (EVar "path"))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EVar "removeFile") (EVar "path"))))))))
+(DFunDef false "removeEntry" ((PVar "path")) (EMatch (EApp (EVar "removeFound") (EVar "path")) (arm (PCon "Err" (PVar "e")) ((GBool (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")))) (EApp (EVar "Ok") (ELit LUnit))) (arm (PVar "answer") () (EVar "answer"))))
+(DTypeSig false "removeFound" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
+(DFunDef false "removeFound" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EApp (EVar "errCode") (EVar "e")) (ELit (LString "ENOENT"))) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "path")) (EVar "e"))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "removeFile") (EVar "path"))) (arm (PCon "Ok" (PCon "False")) () (EMatch (EApp (EVar "stat") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "NotFound")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "st")) () (EIf (EFieldAccess (EVar "st") "isDir") (EApp (EVar "removeDirTree") (EVar "path")) (EApp (EVar "removeFile") (EVar "path"))))))))
 (DTypeSig false "removeDirTree" (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "removeDirTree" ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantOwner") (EVar "path"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "listDir") (EVar "path"))) (ELam ((PVar "names")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "removeEntries") (EVar "path")) (EVar "names"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "mapErr") (EApp (EApp (EVar "leftBehind") (EVar "path")) (EVar "names"))) (EApp (EVar "Host.removeDirRaw") (EVar "path"))))))))))))))
 (DTypeSig false "leftBehind" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "IoError")))))

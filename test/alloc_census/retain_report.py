@@ -3,8 +3,9 @@
 
 Helper of test/retain_census.sh.  Reads <workdir>/{sites.tsv, appsites.tsv,
 retain.out, medaka_retain} and prints the live series, then for each selected
-census (default: the first, the middle and the last) live bytes by allocating
-function and by module, then the referrer table when the run had targets.
+census (default: the first, the middle, the last and the one with the most
+live) live bytes by allocating function and by module, then the referrer table
+when the run had targets.
 Live bytes include the census's own 8-byte header per object.
 """
 import os
@@ -150,7 +151,8 @@ for c in censuses:
 if not censuses:
     sys.exit(0)
 if not want:
-    want = sorted({censuses[0]['no'], censuses[len(censuses) // 2]['no'], censuses[-1]['no']})
+    peak = max(censuses, key=lambda c: sum(b for _, b in c['rows'].values()))
+    want = sorted({censuses[0]['no'], censuses[len(censuses) // 2]['no'], censuses[-1]['no'], peak['no']})
 
 for c in censuses:
     if c['no'] not in want:

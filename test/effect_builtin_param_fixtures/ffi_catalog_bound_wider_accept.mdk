@@ -1,0 +1,6 @@
+-- A redeclaration may widen the row beside the bound its argument names.
+extern readFile : (file : String) -> <FileRead file, Stdout> Result String String
+
+main = match readFile "no-such-dir/a.txt"
+  Ok _ => println "read"
+  Err _ => println "missing"

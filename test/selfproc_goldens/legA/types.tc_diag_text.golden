@@ -43,6 +43,7 @@ binderDomainMsg : String -> String
 binderDomainTypeMsg : String -> String -> String
 binderNoDomainMsg : String -> String
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
+binderOrderMsg : String -> (String, String) -> String
 binderTypeMsg : String -> String -> String
 boundaryAmbiguityMsg : String -> List Mono -> List Int -> List (List Ty) -> String
 boxedLitPatHelp : String -> String
@@ -95,6 +96,7 @@ exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
 existentialFieldReadMsg : String -> String -> String
 existentialScopeMsg : Option String -> String
+externGrantMsg : String -> String -> String
 ffiArrowNote : Int -> Int -> String
 fieldBinderMsg : String -> String
 fieldDeclDescr : (String, RecordInfo) -> String
@@ -173,6 +175,7 @@ notAFunctionMsgFor : Option String -> String -> String
 openRowHint : List Atom -> String
 optionOfOtherHint : Mono -> Mono -> Option String
 orTooManyMsg : Int -> Int -> String
+orderWord : String -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String
 ordinaryInPatternSlotMsg : String -> String -> String

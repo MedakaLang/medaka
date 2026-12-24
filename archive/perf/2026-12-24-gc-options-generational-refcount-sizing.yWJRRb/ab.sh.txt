@@ -1,0 +1,27 @@
+#!/bin/sh
+# ab.sh OUT REPS TARGET [ENV...]: base tree's ./medaka vs this tree's, interleaved.
+# Rows: arm rep instr task_ms elapsed user sys maxrss_kb collections load hash exit
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+A=/root/medaka/.claude/worktrees/gc-retention
+B=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+OUT="$S/ab/$1.txt"; REPS="$2"; TARGET="$3"; shift 3
+mkdir -p "$S/ab"
+rep=1
+while [ "$rep" -le "$REPS" ]; do
+  for arm in A B; do
+    if [ "$arm" = A ]; then T="$A"; else T="$B"; fi
+    cd "$T" || exit 2
+    P="$S/ab/tmp_$1_${arm}_$rep"
+    load=$(cut -d' ' -f1 /proc/loadavg)
+    env "$@" GC_PRINT_STATS=1 systemd-run --quiet --scope -p MemoryMax=10G -p MemorySwapMax=0 \
+      timeout 900 /usr/bin/time -f "%e %U %S %M" -o "$P.time" \
+      perf stat -x, -e instructions:u,task-clock -o "$P.stat" ./medaka check "$TARGET" > "$P.out" 2> "$P.err"
+    code=$?
+    h=$(sha256sum < "$P.out" | cut -c1-10)
+    i=$(grep instructions "$P.stat" | cut -d, -f1); k=$(grep task-clock "$P.stat" | cut -d, -f1)
+    gcs=$(grep -c "World-stopped marking took\|Complete collection took\|Finished marking" "$P.err")
+    echo "$arm $rep $i $k $(tail -n 1 "$P.time") $gcs $load $h exit=$code" >> "$OUT"
+    rm -f "$P.out" "$P.err"
+  done
+  rep=$((rep + 1))
+done

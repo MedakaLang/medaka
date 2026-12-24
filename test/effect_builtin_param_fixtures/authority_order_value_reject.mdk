@@ -1,0 +1,17 @@
+-- A value qualified by a path authority is charged at a text label's whole
+-- domain: nothing says its text lies within the pattern.
+effect Store Prefix
+
+st : (p : String) -> <Store p> String
+st p = p
+
+data H (p : Authority FileRead) = H (String @p)
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H ".//a/x"
+
+main : <Store "a/*", Stdout> Unit
+main = println (st (un h))

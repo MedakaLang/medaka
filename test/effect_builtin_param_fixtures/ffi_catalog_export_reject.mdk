@@ -1,0 +1,6 @@
+-- A built-in is found by its spelling, so a redeclaration of one is private
+-- to its module: an importer could give it another name.
+export
+extern readFile : (path : String) -> <FileRead path> Result String String
+
+main = println 1

@@ -6,17 +6,18 @@
    reference compiler lacks these effect-domain forms, so the current native
    compiler is the sole arm. -}
 
+import test_process.{medakaBin}
 import compiler_cli_test_support.{
+  boundedInTree,
   expectCheckAccept,
   expectCheckReject,
   expectCheckRejectLine,
   expectVerbExitStartsWith,
   expectVerbExitStartsWithAndContains,
   fixtureIn,
-  runMedaka,
 }
 import string.{stripSuffix}
-import test.{Expectation, expectAll, fail, pass}
+import test.{Expectation, expectAll, expectEach, fail, pass}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_builtin_param_fixtures" name
@@ -28,9 +29,11 @@ stripTrailingNewlines s = match stripSuffix "\n" s
 
 expectManifest : String -> String -> String -> <Exec, IO> Expectation
 expectManifest name fn expected =
-  match runMedaka ["manifest", fixture name, "--fn", fn]
+  match boundedInTree 90 (medakaBin ()) ["manifest", fixture name, "--fn", fn]
     Err e => fail "\{name}: could not run `medaka manifest`: \{e}"
-    Ok (code, out) =>
+    Ok (code, printed, err) =>
+      -- The manifest is standard output; a refusal's text is on standard error.
+      let out = if code == 0 then printed else printed ++ err
       if code /= 0 then
         fail
           "\{name}: `medaka manifest` exited \{intToString code}: \{debug out}"
@@ -390,6 +393,24 @@ test "writeFile cannot be redeclared with an empty effect row" = expectCheckReje
   [
     "foreign declaration `writeFile` redeclares a built-in with a narrower effect row",
   ]
+
+test "a builtin redeclaration is not exported" = expectCheckReject (fixture
+  "ffi_catalog_export_reject.mdk") [
+  "foreign declaration `readFile` redeclares a built-in and exports it",
+]
+
+test "a builtin redeclaration keeps the bound its argument names" = expectAll [
+  expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
+    "ffi_catalog_bound_reject.mdk:3:",
+    "foreign declaration `readFile` redeclares a built-in that is held to the bound of its argument",
+    "`(path : String) -> <FileRead path> Result String String`",
+  ],
+  expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
+    "ffi_catalog_bound_reject.mdk:5:",
+    "foreign declaration `rename` redeclares a built-in that is held to the bound of its argument",
+  ],
+  expectCheckAccept (fixture "ffi_catalog_bound_wider_accept.mdk"),
+]
 
 test "a builtin redeclaration may preserve the catalog effect row" =
   expectCheckAccept (fixture "ffi_catalog_honest_accept.mdk")
@@ -907,6 +928,46 @@ test "a declaration's authority parameter is used at its own domain" = expectAll
       "axis `Host` is written twice",
     ],
     expectCheckAccept (fixture "decl_authority_domain_accept.mdk"),
+  ]
+
+test "an authority has the order of its label, and is none at a label of another" = expectEach
+  [
+    (
+      "a path index at a text label",
+      expectCheckRejectLine (fixture "authority_order_index_reject.mdk") [
+        "authority_order_index_reject.mdk:10:",
+        "authority `p` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a text binder at a path label",
+      expectCheckRejectLine (fixture "authority_order_binder_reject.mdk") [
+        "authority_order_binder_reject.mdk:5:",
+        "authority `p` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a text parameter in a field's path row",
+      expectCheckRejectLine (fixture "authority_order_field_reject.mdk") [
+        "authority_order_field_reject.mdk:4:",
+        "authority `p` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a text axis and a path label",
+      expectCheckRejectLine (fixture "authority_order_axis_reject.mdk") [
+        "authority_order_axis_reject.mdk:7:",
+        "authority `host` is used at a label that compares text and at one that compares paths",
+      ],
+    ),
+    (
+      "a path-qualified value at a text label",
+      expectCheckRejectLine (fixture "authority_order_value_reject.mdk") [
+        "authority_order_value_reject.mdk:17:",
+        "performs <Store> where only <Stdout, Store \"a/*\"> is allowed",
+      ],
+    ),
+    ("one order", expectCheckAccept (fixture "authority_order_accept.mdk")),
   ]
 
 test "a catalog redeclaration at an index join covers every term" = expectAll [

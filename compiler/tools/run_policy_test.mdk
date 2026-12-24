@@ -1,6 +1,7 @@
 import tools.run_policy.{
   RunPolicy(..), Grant(..), decidingEntries, entryCount, readPolicy,
-  policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn
+  policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn,
+  manifestRemarks
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
@@ -76,6 +77,15 @@ test "a policy file that states what this reader does not apply is refused" = ex
     expectErrContains
       "`Exec = false` grants nothing"
       (grantsIn "[agent.capabilities]\nExec = false\n"),
+    expectErrContains
+      "`Exec` has two lines under `[agent.capabilities]`"
+      (grantsIn "[agent.capabilities]\nExec = \"echo\"\nExec = \"printf\"\n"),
+    expectErrContains
+      "`capabilities` under `[agent]` is a value"
+      (grantsIn "[agent]\ncapabilities = true\n"),
+    expectErrContains
+      "`[[agent.capabilities]]` is an array of tables"
+      (grantsIn "[[agent.capabilities]]\nStdout = true\n"),
     expectErrContains
       "`Exec` is granted a number"
       (grantsIn "[agent.capabilities]\nExec = 1\n"),
@@ -278,6 +288,11 @@ test "a policy's bounds are the elements of the file labels and Exec it narrows"
         ("FileWrite", Elements ["out/*"]),
       ]),
     expectEqual [] (fileBoundsOf [("FileRead", Whole), ("Stdout", Whole)]),
+    -- `in/lnk` may be a link that leads out of `in`, so the element that
+    -- names it is not one `in/*` stands for.
+    expectEqual
+      [("FileRead", ["in/*", "in/lnk/*"])]
+      (fileBoundsOf [("FileRead", Elements ["in/*", "in/lnk/*", "in/*"])]),
     expectEqual
       [("FileWrite", [""])]
       (fileBoundsOf [("FileWrite", Elements [])]),
@@ -661,3 +676,125 @@ test "a policy of long axes is decided without its combinations" =
     expectEqual (2, "permitted") (decided "v22/x"),
     expectEqual (1, "forbidden") (decided "v23/x"),
   ]
+
+-- Whether one of [remarks] opens with [text].
+opens : String -> List String -> Bool
+opens text remarks = any (startsWith text) remarks
+
+test "an exact read element the run may replace is remarked beside Exec" = expectEach
+  [
+    (
+      "a write pattern over the file",
+      expectEqual
+        [
+          "`FileRead` \"st/state\" names one file, and `FileWrite` \"st/*\" lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own",
+        ]
+        (remarksOf [
+          ("Exec", Elements ["git"]),
+          ("FileRead", Elements ["st/state"]),
+          ("FileWrite", Elements ["st/*"]),
+        ]),
+    ),
+    (
+      "nothing starts, so nothing reads the directory",
+      expectEqual
+        []
+        (remarksOf [
+          ("FileRead", Elements ["st/state"]),
+          ("FileWrite", Elements ["st/*"]),
+        ]),
+    ),
+    (
+      "a read pattern is the directory already",
+      expectEqual
+        []
+        (remarksOf [
+          ("Exec", Elements ["git"]),
+          ("FileRead", Elements ["st/*"]),
+          ("FileWrite", Elements ["st/*"]),
+        ]),
+    ),
+    (
+      "a write grant elsewhere",
+      expectEqual
+        []
+        (remarksOf [
+          ("Exec", Elements ["git"]),
+          ("FileRead", Elements ["st/state"]),
+          ("FileWrite", Elements ["out/*"]),
+        ]),
+    ),
+  ]
+
+-- What `medaka manifest` remarks on a manifest with the lines [body], printed
+-- for `main.mdk` in `/home/u/proj`.
+notesOn : String -> List String
+notesOn body =
+  manifestRemarks
+    (absoluteIn "/home/u/proj")
+    (Some "main.mdk")
+    ("[package.capabilities]\n" ++ body)
+
+test "a manifest is remarked on where a grant hands authority on" = expectEach [
+  ("a program that prints", expectEqual [] (notesOn "Stdout = true\n")),
+  (
+    "files by element, and nothing started",
+    expectEqual
+      []
+      (notesOn "FileRead = \"in/*\"\nFileWrite = \"out/*\"\nStdout = true\n"),
+  ),
+  (
+    "Exec",
+    expectEqual
+      [
+        "`Exec` hands this manifest on: a program it starts is not checked, and the kernel holds it to the files and the network of this manifest only in a built binary or a run under a policy, on Linux; anywhere else a started program is held by nothing",
+      ]
+      (notesOn "Exec = \"git\"\n"),
+  ),
+  (
+    "FFI",
+    expectSatisfies
+      "one remark, on FFI"
+      (remarks => length remarks == 1 && opens "`FFI` is not a bound" remarks)
+      (notesOn "FFI = \"c\"\n"),
+  ),
+  (
+    "FileWrite whole",
+    expectSatisfies
+      "one remark, on the whole write"
+      (remarks => length remarks == 1 && opens "`FileWrite` is whole" remarks)
+      (notesOn "FileWrite = true\n"),
+  ),
+  (
+    "FileLink",
+    expectSatisfies
+      "one remark, on links"
+      (remarks => length remarks == 1 && opens "`FileLink`: a link" remarks)
+      (notesOn "FileLink = true\nFileWrite = \"out/*\"\n"),
+  ),
+  (
+    "a write element that admits the source",
+    expectSatisfies
+      "one remark, on the source file"
+      (remarks =>
+        length remarks == 1
+          && opens
+            "`FileWrite` admits the program's source file (`main.mdk`)"
+            remarks)
+      (notesOn "FileWrite = \"main*\"\n"),
+  ),
+  (
+    "the remarks a policy of the same lines gets",
+    expectSatisfies
+      "the host pattern and the overlap, after Exec"
+      (remarks =>
+        length remarks == 3
+          && opens "`Exec` hands" remarks
+          && opens
+            "`Exec` \"work/*\" and `FileWrite` \"work/*\" overlap"
+            remarks
+          && opens "`Net` \"api.example.com*\" is a text prefix" remarks)
+      (notesOn
+        "Exec = \"work/*\"\nFileWrite = \"work/*\"\nNet = \"api.example.com*\"\n"),
+  ),
+]

@@ -787,7 +787,8 @@ Removes a file, a symbolic link, or a directory with everything under it.
 A symbolic link is removed and never followed, so what it points at stays.
 A directory the owner cannot read or search is given owner access first, so
 a tree that holds one is still removed. `Ok ()` when the path does not
-exist, as for `rm -rf`. An error is about the entry that failed, as for
+exist, as for `rm -rf`, and an entry that another process removes during
+the walk is removed. An error is about the entry that failed, as for
 `walkFiles`, and the entries not yet reached stay. An entry whose name is
 not UTF-8 has no path a `String` can spell, so it stays, and the error
 (`io_error.InvalidData`) is about the name as `listDir` reads it.

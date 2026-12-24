@@ -252,6 +252,7 @@ import tools.lint_cmd.{
 import support.cli_targets.{lintTargetExists, expandLintTarget}
 import test_process.{testJobs}
 import tools.probe_group.{runGroupBuildCmd}
+import tools.run_policy.{absoluteIn, manifestRemarks}
 import tools.check_policy.{
   runCheckPolicy,
   PolicyArgs(..),
@@ -2925,8 +2926,22 @@ runManifestArgs (ManifestArgs (Some target) fn) =
   match analyzeTarget "manifest" target fn
     Err diags => dieMsg diags
     Ok analysis => match runManifest analysis fn
-      Ok toml => putStr toml
+      Ok toml =>
+        putStr toml
+        remarkManifest target toml
       Err refusal => dieMsg refusal
+
+-- Prints what `manifestRemarks` says about the manifest [toml] of the program
+-- at [target].  The manifest is the answer and stays alone on standard output;
+-- a remark is for whoever reads it, and goes to standard error.
+remarkManifest : String -> String -> <IO> Unit
+remarkManifest target toml =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  each
+    (remark => ePutStrLn "note: \{remark}")
+    (manifestRemarks absolute (Some target) toml)
 
 -- ── lint ──────────────────────────────────────────────────────────────────
 -- Parse target file(s) and run lint rules over the raw pre-desugar AST.

@@ -598,6 +598,47 @@ test "a file made after the run starts is read and started by an exact element" 
     ),
   ]
 
+-- The tree of `through_link.mdk`: a link in `in` that leads to `out`.
+linkedTree : String -> <Exec, FileWrite> Result String Unit
+linkedTree dir = do
+  makeDir "\{dir}/in"
+  makeDir "\{dir}/out"
+  writeFile "\{dir}/out/b.txt" "outside\n"
+  match boundedVerb "ln" ["-s", "../out", "\{dir}/in/lnk"]
+    Ok (0, _, _) => Ok ()
+    _ => Err "could not make the link in/lnk"
+
+test "a policy element that names a link is kept beside the directory that holds the link" = expectEach
+  [
+    (
+      "the directory and the link",
+      expectHeld
+        linkedTree
+        "through_link"
+        (policyOf ["FileRead = [\"in/*\", \"in/lnk/*\"]"])
+        []
+        "through the link: outside\n",
+    ),
+    (
+      "the same, held by the runtime alone",
+      expectHeld
+        linkedTree
+        "through_link"
+        (policyOf ["FileRead = [\"in/*\", \"in/lnk/*\"]"])
+        ["--no-confine"]
+        "through the link: outside\n",
+    ),
+    (
+      "the directory alone",
+      expectHeld
+        linkedTree
+        "through_link"
+        (policyOf ["FileRead = \"in/*\""])
+        ["--no-confine"]
+        "through the link: ENOTCAPABLE\n",
+    ),
+  ]
+
 -- The tree of `remade.mdk`: the file it reads before it puts another in its
 -- place.  The directory it makes is not there.
 remadeTree : String -> <FileWrite> Result String Unit
@@ -716,6 +757,35 @@ test "a built program that starts another has a temporary directory of its own, 
         ]),
     ),
   ]
+
+-- valgrind runs a program on a machine of its own, which has no call that
+-- installs the system call filter.  `make test` in CI has no valgrind and
+-- passes this test unrun; the memcheck rows of the sqlite3 gates run built
+-- programs under it there.
+test "a built program where no call installs the filter runs with its own checks, and refuses where the kernel is required" =
+  match (boundedVerb "uname" ["-s"], boundedVerb "valgrind" ["--version"])
+    (Ok (0, "Linux\n", _), Ok (0, _, _)) => expectEach [
+      (
+        "run by valgrind",
+        expectBuilt
+          reachTree
+          "held"
+          []
+          ["valgrind", "-q"]
+          (reached "done" "done" "done"),
+      ),
+      (
+        "the kernel required",
+        withScratchDir (dir => match build "plain" "\{dir}/program"
+          Err e => fail e
+          Ok _ =>
+            expectSpawnFails
+              "env"
+              ["MEDAKA_CONFINE=require", "valgrind", "-q", "\{dir}/program"]
+              "nothing here installs a system call filter"),
+      ),
+    ]
+    _ => pass
 
 test "a built program refuses a MEDAKA_CONFINE it does not know" =
   match boundedVerb "uname" ["-s"]

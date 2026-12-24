@@ -4577,7 +4577,11 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * A label with no line is not granted.  The answer is "" when the profile
  * holds, "elsewhere" on a system with no such mechanism, "none" on a Linux
  * kernel that has no Landlock, "old" on one whose Landlock cannot keep a file
- * from being emptied (before Linux 6.2), and otherwise what failed.
+ * from being emptied (before Linux 6.2), "processor" where the system call
+ * filter is not written for the machine, "filter" where nothing installs one
+ * (valgrind is running the program, or the kernel has no seccomp filters),
+ * "deep" inside as many profiles as the kernel stacks, and otherwise what
+ * failed.
  *
  * The kernel reads a rule as a file or a whole directory, so the profile is
  * wider than the authority it comes from, never narrower where it can help it:
@@ -5220,10 +5224,66 @@ static const char *mdk_confine_temp_make(void) {
   return "";
 }
 
+/* Whether valgrind is running this program.  This is valgrind's own request
+ * for the question (RUNNING_ON_VALGRIND of its valgrind.h, request 0x1001):
+ * instructions that do nothing on a real processor, where the answer stays 0,
+ * and that valgrind's machine answers in the result register.  Asked this way
+ * because the answer is needed before any call valgrind would report. */
+static int mdk_on_valgrind(void) {
+  volatile unsigned long request[6] = {0x1001, 0, 0, 0, 0, 0};
+  volatile unsigned long answer = 0;
+#if defined(__x86_64__)
+  __asm__ volatile("rolq $3, %%rdi ; rolq $13, %%rdi\n\t"
+                   "rolq $61, %%rdi ; rolq $51, %%rdi\n\t"
+                   "xchgq %%rbx, %%rbx"
+                   : "=d"(answer)
+                   : "a"(&request[0]), "0"(0UL)
+                   : "cc", "memory");
+#elif defined(__aarch64__)
+  __asm__ volatile("mov x3, %1\n\t"
+                   "mov x4, %2\n\t"
+                   "ror x12, x12, #3 ; ror x12, x12, #13\n\t"
+                   "ror x12, x12, #51 ; ror x12, x12, #61\n\t"
+                   "orr x10, x10, x10\n\t"
+                   "mov %0, x3"
+                   : "=r"(answer)
+                   : "r"(0UL), "r"(&request[0])
+                   : "cc", "memory", "x3", "x4");
+#endif
+  return answer != 0;
+}
+
+/* Why this system cannot hold a run, or NULL when it can, with the Landlock
+ * version in `version`.  Asked before anything is installed: the system call
+ * filter is half of the hold and goes in after the file rules, so a system
+ * that takes the rules and not the filter is one that cannot hold the run. */
+static const char *mdk_confine_unable(int *version) {
+  /* valgrind runs the program on a machine of its own that passes on no call
+   * that installs a filter. */
+  if (mdk_on_valgrind()) return "filter";
+  int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION);
+  if (abi < 1) return "none";
+#if !defined(__x86_64__) && !defined(__aarch64__)
+  /* The system call filter is written for those two, and Landlock without it
+   * leaves a started program the calls the filter refuses. */
+  return "processor";
+#endif
+  /* Before version 3 a file outside every grant can be emptied. */
+  if (abi < 3) return "old";
+  /* A kernel that installs filters faults on the missing one; one built
+   * without them, or a sandbox that hides the call, says so. */
+  if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, NULL) != 0 &&
+      (errno == ENOSYS || errno == EINVAL))
+    return "filter";
+  *version = abi;
+  return NULL;
+}
+
 const char *medakaConfineTemp(void) {
-  /* A kernel that cannot hold the run gives it no directory: the profile
+  /* A system that cannot hold the run gives it no directory: the profile
    * says why when the driver asks for it. */
-  if (syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION) < 3) return "";
+  int abi = 0;
+  if (mdk_confine_unable(&abi)) return "";
   return mdk_confine_temp_make();
 }
 
@@ -5237,15 +5297,9 @@ extern int mdk_process_launch_thread_make(void) __attribute__((weak));
 /* `temp` is whether the process gets a temporary directory of its own: 0 for
  * none, 1 for one it does not run without, 2 for one when it can be made. */
 static const char *mdk_confine_install(const char *profile, int temp) {
-  int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION);
-  if (abi < 1) return "none";
-#if !defined(__x86_64__) && !defined(__aarch64__)
-  /* The system call filter is written for those two, and Landlock without it
-   * leaves a started program the calls the filter refuses. */
-  return "processor";
-#endif
-  /* Before version 3 a file outside every grant can be emptied. */
-  if (abi < 3) return "old";
+  int abi = 0;
+  const char *unable = mdk_confine_unable(&abi);
+  if (unable) return unable;
   long errata = syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_ERRATA);
   mdk_confine_profile = profile;
   struct mdk_ll_ruleset attr = {0};
@@ -9793,8 +9847,9 @@ void medakaUnitExit(int64_t code) {
  * leaves the profile out of one run; whoever starts the program sets it, and
  * by then the program has run nothing.  Where the system cannot hold the
  * program (not Linux, no Landlock, Landlock before Linux 6.2, a processor
- * the system call filter is not written for, sixteen profiles around the
- * program already, which is as many as the kernel stacks) it runs
+ * the system call filter is not written for, valgrind running the program or
+ * a kernel without seccomp filters, sixteen profiles around the program
+ * already, which is as many as the kernel stacks) it runs
  * without the profile, checked call by call alone, unless
  * `MEDAKA_CONFINE=require` asks for a refusal instead.  Any other failure
  * to install the profile refuses the run, and so does another value of the
@@ -9837,6 +9892,9 @@ void mdk_program_confine(void) {
   const char *why = !strcmp(answer, "elsewhere") ? "this system has no way to hold a program"
                     : !strcmp(answer, "none")    ? "this kernel has no Landlock"
                     : !strcmp(answer, "old")     ? "this kernel's Landlock is older than Linux 6.2"
+                    : !strcmp(answer, "filter")
+                        ? "nothing here installs a system call filter (valgrind is running the "
+                          "program, or the kernel has no seccomp)"
                     : !strcmp(answer, "processor")
                         ? "Medaka has no system call filter for this processor"
                     : !strcmp(answer, "deep")

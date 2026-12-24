@@ -1,0 +1,25 @@
+#!/bin/sh
+# srctlink.sh IN.ll OUT [VARIANT] [extra…]: link a program for timing.
+#   VARIANT time  (default) IN.ll is instrumented with --time; the counting operations are inlined
+#           check the same, and the runtime reports how many cells its counts freed
+#           null  IN.ll is not instrumented; the allocator wrappers stay, every operation is empty
+# clang ${SRC_OPT:--O2}.
+set -e
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+IN="$1"; OUT="$2"; V="${3:-time}"; shift 2; [ $# -gt 0 ] && shift
+INC="-I$W/runtime/bdwgc/prefix/include -I$W/runtime"
+RT="$W/runtime/medaka_rt.c $W/runtime/vm/*.c $W/runtime/medaka_process.c $W/runtime/medaka_stdio.c"
+OPT="${SRC_OPT:--O2}"
+case "$V" in
+  null)
+    clang $OPT -no-pie -pthread -DMDK_SHADOW_RC -DMDK_SRC_TIME_NULL -Wno-override-module $INC \
+      "$IN" $RT "$W/runtime/medaka_shadow_rc_time.c" "$@" "$W/runtime/bdwgc/prefix/lib/libgc.a" -lm -o "$OUT" ;;
+  time|check)
+    D=""; [ "$V" = check ] && D="-DMDK_SRC_TIME_CHECK"
+    clang -O2 -S -emit-llvm $D $INC "$W/runtime/medaka_shadow_rc_time.c" -o "$OUT.ops.ll"
+    llvm-link-21 "$IN" "$OUT.ops.ll" -o "$OUT.bc" 2>"$OUT.link.err" || { cat "$OUT.link.err"; exit 1; }
+    clang $OPT -no-pie -pthread -DMDK_SHADOW_RC -DMDK_SRC_TIME -Wno-override-module $INC \
+      "$OUT.bc" $RT "$@" "$W/runtime/bdwgc/prefix/lib/libgc.a" -lm -o "$OUT"
+    rm -f "$OUT.bc" ;;
+esac
+echo "linked $OUT ($V)"

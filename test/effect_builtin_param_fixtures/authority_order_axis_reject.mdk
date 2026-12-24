@@ -1,0 +1,10 @@
+-- An axis compares in its own domain's order, text here.
+effect Http Product (Host : Prefix, Method : Set)
+
+call : (h : String) -> <Http Host=h> String
+call h = h
+
+both : (host : String) -> <Http Host=host, FileRead host> String
+both host = call host
+
+main = println 1

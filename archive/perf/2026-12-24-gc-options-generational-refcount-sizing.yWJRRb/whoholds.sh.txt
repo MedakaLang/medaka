@@ -1,0 +1,16 @@
+#!/bin/sh
+# whoholds.sh TAG REGEX...: referrers (one hop) of the objects whose allocating
+# function matches a REGEX (over de-hexed site names), at the peak census.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+tag="$1"; shift
+D="$S/who_$tag"; mkdir -p "$D"
+for f in sites.tsv appsites.tsv medaka_retain; do ln -sf "$S/retain2/$f" "$D/$f"; done
+ids=$(python3 "$S/siteids.py" "$S/retain2/sites.tsv" "$@")
+echo "targets: $(echo "$ids" | tr ',' '\n' | wc -l) sites" 
+cd "$W" || exit 2
+MEDAKA_ROOT="$W" GC_MARKERS=1 RETAIN_REF_SITES="$ids" RETAIN_OUT="$D/retain.out" systemd-run --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 \
+  timeout 1200 "$S/retain2/medaka_retain" check compiler/driver/medaka_cli.mdk > "$D/out.txt" 2> "$D/err.txt"
+echo "exit=$?"
+python3 "$W/test/alloc_census/retain_report.py" "$D" --top 30 --census 8 > "$D/report.txt" 2>&1
+python3 "$S/dehex.py" < "$D/report.txt" | sed -n '/referrers into/,$p' | cut -c1-200 | head -45

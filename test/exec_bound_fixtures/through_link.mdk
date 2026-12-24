@@ -1,0 +1,12 @@
+import fs.{errCode}
+
+-- A file read through a link the host made, under a bound that names the
+-- link.  A policy that grants the directory and the link grants both.
+shown : Result String String -> String
+shown (Ok text) = text
+shown (Err e) = errCode e ++ "\n"
+
+viaLink : String -> <FileRead "in/lnk/*"> Result String String
+viaLink leaf = readFile ("in/lnk/" ++ leaf)
+
+main = putStr "through the link: \{shown (viaLink "b.txt")}"

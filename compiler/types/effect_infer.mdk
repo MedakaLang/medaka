@@ -2,7 +2,7 @@
 -- them; inference allowances and signature constraints belong to the checker.
 import types.effect_rows.{EffRow(..), Effvar, collectRows}
 import types.effect_domain.{
-  Param(..), canonParam, productPrimaryLift, domainKey
+  Param(..), canonParam, productPrimaryLift, domainKey, orderKey
 }
 import types.effect_authority.{
   Authority(..), authJoin, authTop, authExtend, authAppend, authWidenValue,
@@ -99,9 +99,12 @@ noOuterLets = OuterLets {
 public export data AlphaBinder = ALet Expr | AParam | AOpaque
 
 -- The qualifier a checked type carries, else the domain's top. A qualifier
--- of another domain (a Product of another schema, a Prefix read at a Set) is
--- no element of this one, so it too is the top. The empty authority has no
--- domain and is an element of every one.
+-- of another domain (a Product of another schema, a Prefix read at a Set, a
+-- path or a program name read at a label of another order) is no element of
+-- this one, so it too is the top. A text qualifier is read at a path or a
+-- program label in that label's order (`authRetag`): a literal written with no
+-- label was admitted in both orders. The empty authority has no domain and is
+-- an element of every one.
 export
 typeAuthority : Param -> Mono -> Authority
 typeAuthority top ty = match normalize ty
@@ -115,7 +118,9 @@ inDomain : Param -> Authority -> Bool
 inDomain PUnit _ = True
 inDomain top q = match authDomainTop q
   PUnit => True
-  d => domainKey d == domainKey top
+  d =>
+    domainKey d == domainKey top
+      && (orderKey d == orderKey top || orderKey d == "")
 
 alphaSyntax : Param ->
   AlphaEnv ->

@@ -1,0 +1,17 @@
+#!/bin/sh
+# srctarm.sh NAME [instrument flags…]: one arm for timing: instrument (--fuse --time), verify,
+# link cli/medaka_time_NAME with the operations inlined (clang ${SRC_OPT:--O2}).
+# NAME null: the uninstrumented IR with the same allocator wrappers and empty operations.
+set -e
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+N="$1"; shift
+V="${SRC_VARIANT:-time}"
+if [ "$N" = null ]; then
+  "$S/srctlink.sh" "$S/cli/o/m.ll" "$S/cli/medaka_time_null" null "$S/cli/prov.c"
+  exit 0
+fi
+python3 "$W/scripts/shadow_rc/instrument.py" rc "$S/cli/o/m.ll" "$S/cli/o/rct_$N.ll" -j 4 --fuse --time "$@"
+opt-21 -passes=verify -disable-output "$S/cli/o/rct_$N.ll"
+OUT="$S/cli/medaka_time_$N"; [ "$V" = check ] && OUT="$S/cli/medaka_timecheck_$N"
+"$S/srctlink.sh" "$S/cli/o/rct_$N.ll" "$OUT" "$V" "$S/cli/prov.c"

@@ -642,6 +642,7 @@ test "target_fixtures: a run under a policy starts what it grants and refuses th
       "data_only.toml"
       "reads_outside.mdk",
     policyCase "policy_nothing_refuses_stdout" [] "nothing.toml" "pure.mdk",
+    policyCase "policy_empty_list_is_named" [] "empty_exec.toml" "honest.mdk",
     policyCase
       "policy_manifest_table_grants_nothing"
       []
@@ -656,6 +657,17 @@ test "target_fixtures: a policy file that cannot be applied stops the run" = exp
     policyCase "policy_file_missing" [] "no_such.toml" "pure.mdk",
     policyCase "policy_file_unread_table" [] "unread_table.toml" "pure.mdk",
     policyCase "policy_file_false_grant" [] "false_grant.toml" "pure.mdk",
+    policyCase "policy_file_two_lines" [] "two_lines.toml" "pure.mdk",
+    policyCase
+      "policy_file_value_not_table"
+      []
+      "value_not_table.toml"
+      "pure.mdk",
+    policyCase
+      "policy_file_array_of_tables"
+      []
+      "array_of_tables.toml"
+      "pure.mdk",
   ]
 
 -- A refusal reached through an imported stdlib body: `runCommandOk` in

@@ -1,0 +1,56 @@
+# check compiler/driver/medaka_cli.mdk, GC_MARKERS=1 GC_PRINT_STATS=1; A = main 9c676fa72, B = with the stamp-context change
+== stats_A.err
+  #1   cum alloc      0 MB  heap     0 MB  live    0 +   0 MB
+  #2   cum alloc    127 MB  heap   128 MB  live   12 +   6 MB
+  #3   cum alloc    243 MB  heap   136 MB  live   22 +  12 MB
+  #4   cum alloc    391 MB  heap   184 MB  live   29 +  14 MB
+  #5   cum alloc    578 MB  heap   232 MB  live   41 +  18 MB
+  #6   cum alloc    845 MB  heap   328 MB  live   57 +  26 MB
+  #7   cum alloc   1214 MB  heap   456 MB  live   86 +  35 MB
+  #8   cum alloc   1767 MB  heap   680 MB  live  126 +  52 MB
+  #9   cum alloc   2544 MB  heap   984 MB  live  210 +  64 MB
+  #10  cum alloc   3493 MB  heap  1264 MB  live  307 +  67 MB
+  #11  cum alloc   4636 MB  heap  1536 MB  live  347 +  69 MB
+  #12  cum alloc   5860 MB  heap  1664 MB  live  389 +  72 MB
+  #13  cum alloc   7169 MB  heap  1808 MB  live  430 +  73 MB
+  #14  cum alloc   8560 MB  heap  1920 MB  live  472 +  76 MB
+  sum of pointer-bearing live over collections: 2529 MB; collections 14
+== stats_B.err
+  #1   cum alloc      0 MB  heap     0 MB  live    0 +   0 MB
+  #2   cum alloc    127 MB  heap   128 MB  live   12 +   6 MB
+  #3   cum alloc    243 MB  heap   136 MB  live   22 +  12 MB
+  #4   cum alloc    391 MB  heap   184 MB  live   29 +  14 MB
+  #5   cum alloc    578 MB  heap   232 MB  live   41 +  18 MB
+  #6   cum alloc    845 MB  heap   328 MB  live   57 +  26 MB
+  #7   cum alloc   1214 MB  heap   456 MB  live   86 +  35 MB
+  #8   cum alloc   1759 MB  heap   672 MB  live  124 +  52 MB
+  #9   cum alloc   2533 MB  heap   976 MB  live  210 +  64 MB
+  #10  cum alloc   3481 MB  heap  1256 MB  live  302 +  67 MB
+  #11  cum alloc   4615 MB  heap  1520 MB  live  331 +  69 MB
+  #12  cum alloc   5807 MB  heap  1624 MB  live  365 +  71 MB
+  #13  cum alloc   7067 MB  heap  1728 MB  live  400 +  73 MB
+  #14  cum alloc   8399 MB  heap  1824 MB  live  429 +  76 MB
+  #15  cum alloc   9789 MB  heap  1968 MB  live  270 +  70 MB
+  sum of pointer-bearing live over collections: 2679 MB; collections 15
+
+# check compiler/types/tc_infer.mdk
+== mid_A.err
+  #1   cum alloc      0 MB  heap     0 MB  live    0 +   0 MB
+  #2   cum alloc    127 MB  heap   128 MB  live   12 +   6 MB
+  #3   cum alloc    205 MB  heap   184 MB  live   18 +  10 MB
+  #4   cum alloc    368 MB  heap   192 MB  live   27 +  15 MB
+  #5   cum alloc    553 MB  heap   232 MB  live   47 +  20 MB
+  #6   cum alloc    852 MB  heap   376 MB  live   80 +  21 MB
+  #7   cum alloc   1352 MB  heap   608 MB  live  100 +  22 MB
+  #8   cum alloc   1970 MB  heap   752 MB  live  121 +  24 MB
+  sum of pointer-bearing live over collections: 405 MB; collections 8
+== mid_B.err
+  #1   cum alloc      0 MB  heap     0 MB  live    0 +   0 MB
+  #2   cum alloc    127 MB  heap   128 MB  live   12 +   6 MB
+  #3   cum alloc    205 MB  heap   184 MB  live   18 +  10 MB
+  #4   cum alloc    368 MB  heap   192 MB  live   27 +  13 MB
+  #5   cum alloc    547 MB  heap   224 MB  live   46 +  20 MB
+  #6   cum alloc    843 MB  heap   368 MB  live   79 +  21 MB
+  #7   cum alloc   1336 MB  heap   600 MB  live   94 +  22 MB
+  #8   cum alloc   1919 MB  heap   712 MB  live  109 +  23 MB
+  sum of pointer-bearing live over collections: 385 MB; collections 8
