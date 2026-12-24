@@ -165,7 +165,8 @@ import types.tc_diag.{
 }
 import types.tc_scope.{argDispatchOf}
 import types.tc_unify.{
-  freshVar, lowerOwnedRoot, monoUnboundVarLevels, recordOblAt, unifyIn
+  freshVar, isPoisoned, lowerOwnedRoot, monoUnboundVarLevels, poisonVars,
+  recordOblAt, unifyIn
 }
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{methodDictArityOf}
@@ -1614,9 +1615,7 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
   --     ALL rigid — S2-5's nested-rigid shape, which conjunct 3 now covers.)
   if goalDefersOpenWorld mctx scope iface args then
     ()
-  else if any
-    (i => elem i mctx.mcCells.poisonedVars.value)
-    (flatMap monoUnboundIds args) then
+  else if any (isPoisoned mctx) (flatMap monoUnboundIds args) then
     -- A variable of the goal is one an earlier diagnostic explained.
     ()
   else if goalIsAmbiguous mctx iface args scope then
@@ -1782,9 +1781,7 @@ goalJudgedElsewhere : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalJudgedElsewhere mctx iface args scope =
   iface.irName == "Num"
     || monoVectorClosed args
-    || any
-      (i => elem i mctx.mcCells.poisonedVars.value)
-      (flatMap monoUnboundIds args)
+    || any (isPoisoned mctx) (flatMap monoUnboundIds args)
     || goalGivenAt mctx.mcGraph iface args scope
 
 -- The verdict on an undetermined goal (DICT-SEMANTICS §3, §4.2 OD3).  No unifying
@@ -1834,8 +1831,7 @@ reportUndeterminedNoImpl mctx iface args loc =
   undeterminedNoImpl mctx iface args loc
   -- The report explains the goal's variables, so a later check of the same goal
   -- does not print it again with letters.
-  mctx.mcCells.poisonedVars :=
-    flatMap monoUnboundIds args ++ mctx.mcCells.poisonedVars.value
+  poisonVars mctx (flatMap monoUnboundIds args)
 
 undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 undeterminedNoImpl mctx iface [a] loc =
@@ -2324,7 +2320,7 @@ reportNeedsSpecificType mctx ctx iface args loc =
       (withHoles mctx.mcGraph isOther args))
   -- The goal's other variables are explained by this report, so no later
   -- verdict on a goal over them reports it again.
-  mctx.mcCells.poisonedVars := others ++ mctx.mcCells.poisonedVars.value
+  poisonVars mctx others
 
 -- [gateRefutes] for a goal over the variables of a written type.  The gate leaves such a goal
 -- to generalization while no context in scope claims them (`goalDefersOpenWorld`), and a

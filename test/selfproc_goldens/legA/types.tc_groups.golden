@@ -158,6 +158,7 @@ sigConstraintArgTys : Ty -> List (List Ty)
 sigConstraints : Ty -> List (IfaceRef, List String)
 sigTvMapUnboundIds : (String, Ty, List (String, Mono)) -> List Int
 sigVarFixedBy : List (Int, String) -> List (String, Mono) -> Option (String, String)
+signatureRecovers : ModuleCtx -> ScopedMember -> Bool
 slotConstraintsOf : Ty -> List Constraint
 takesEvidence : Expr -> Bool
 tyVarArgNames : List Ty -> List String

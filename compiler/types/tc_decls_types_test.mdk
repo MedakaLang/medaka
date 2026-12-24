@@ -9,14 +9,8 @@
 
 import types.tc_types.{StepKeys(..)}
 import test.{
-  Expectation,
-  expectAll,
-  expectEach,
-  expectEqual,
-  expectFalse,
-  expectTextContainsAll,
-  expectTrue,
-  fail,
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectTextContainsAll, expectTrue, fail, expectLessThan
 }
 import support.diag_codes.{codeText, DiagCode(..)}
 import frontend.desugar.{desugar}
@@ -31,7 +25,7 @@ import types.typecheck.{
 }
 import types.publish.{TcDiag, tcLoc}
 import frontend.ast.{Decl(..), Loc(..), Ty(..), TyConOrigin(..)}
-import support.util.{listLen}
+import support.util.{joinNl, listLen}
 import types.repr.{Mono(..), ppMono, ppTy}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
@@ -1275,6 +1269,222 @@ test "a rejected written type causes no second error at its uses" = expectEach [
         """,
   ),
 ]
+
+-- [src] is rejected with exactly the messages [expected], in report order.
+rejectsWith : List String -> String -> Expectation
+rejectsWith expected src = expectEqual expected (map snd (checkedErrors src))
+
+optionOverapplied : String
+optionOverapplied =
+  "`Option` expects 1 type argument, got 2; remove the extra argument"
+
+-- A type a declaration writes is read by every use of the declaration, and a type an impl
+-- head writes by every goal on the interface.
+test "a rejected type of a declaration or an impl head causes no second error" = expectEach
+  [
+    (
+      "a constructor's field",
+      rejectsWith
+        [optionOverapplied]
+        """
+        data D = D (Option Int Int)
+        f : D -> Int
+        f (D x) = x + 1
+        main = f (D (Some 1))
+        """,
+    ),
+    (
+      "a record's field",
+      rejectsWith
+        [optionUnapplied]
+        """
+        data R = R { a : Option, b : Int }
+        g : R -> Int
+        g r = r.a + r.b
+        main = g (R { a = [1], b = 2 })
+        """,
+    ),
+    (
+      "a newtype's field",
+      rejectsWith
+        [optionUnapplied]
+        """
+        newtype N = N Option
+        f : N -> Int
+        f (N x) = x + 1
+        main = f (N 3)
+        """,
+    ),
+    (
+      "an impl head",
+      rejectsWith
+        [optionOverapplied]
+        """
+        interface Shw a where
+          shw : a -> Int
+        impl Shw (Option Int Int) where
+          shw x = x
+        main = shw (Some 1)
+        """,
+    ),
+    (
+      "an impl's context",
+      rejectsWith
+        [optionOverapplied]
+        """
+        interface Shw a where
+          shw : a -> Int
+        impl Shw Bool requires Shw (Option Int Int) where
+          shw x = 0
+        main = shw True
+        """,
+    ),
+    (
+      "a refused result its own interface is asked at",
+      rejectsWith
+        [optionUnapplied]
+        """
+        interface Shw a where
+          shw : a -> Int
+        f : Int -> Option
+        f x = Some x
+        main = shw (f 1)
+        """,
+    ),
+    (
+      "an alias used at the wrong arity, at each place that writes it",
+      rejectsWith
+        [
+          "type alias `Pair` takes 1 argument but is applied to 2",
+          "type alias `Pair` takes 1 argument but is applied to 0",
+        ]
+        """
+        type Pair a = (a, a)
+        data D = D (Pair Int Int)
+        f : Pair -> Int
+        f p = p + 1
+        main = f (1, 2)
+        """,
+    ),
+  ]
+
+-- Only the variable a refused type left unknown is excused.
+test "a rejected written type excuses no error of a type beside it" = expectEach
+  [
+    (
+      "a constructor's other field",
+      rejectsWith
+        [optionUnapplied, "type mismatch: Int vs Bool"]
+        """
+        data D = D Option Int
+        main = D (Some 1) True
+        """,
+    ),
+    (
+      "a goal no refused type is in",
+      rejectsWith
+        [optionUnapplied, "no impl of Shw for Bool"]
+        """
+        interface Shw a where
+          shw : a -> Int
+        f : Option -> Bool
+        f _ = True
+        main = shw (f (Some 1))
+        """,
+    ),
+  ]
+
+-- The bytes the check of [n] functions that take a refused type allocates.
+refusedArgumentsAllocation : Int -> <IO> Float
+refusedArgumentsAllocation n =
+  let src =
+    joinNl
+      (map
+        (i => "f\{intToString i} : Option -> Int\nf\{intToString i} _ = 0")
+        [1..=n])
+  let before = allocBytes ()
+  let count = length (checkedErrors src)
+  let bytes = allocBytes () - before
+  if count == n then
+    bytes
+  else
+    panic "expected \{intToString n} errors, got \{intToString count}"
+
+-- A refused type's variable stays open in the type of the function that takes it, and no
+-- later group reads it again.
+test "a module's refused types are checked in linear allocation" =
+  let small = refusedArgumentsAllocation 200
+  let large = refusedArgumentsAllocation 800
+  expectLessThan (small * 6.0) large
+
+-- The instance of a scheme at a variable no refused type stands for is a goal of its own.
+test "a rejected written type leaves another scheme's open result ambiguous" =
+  expectEqual
+    ["T-WRITTEN-KIND-MISMATCH", "T-AMBIGUOUS-INSTANCE"]
+    (map
+      fst
+      (checkedErrors
+        """
+        interface Shw a where
+          shw : a -> Int
+        impl Shw (List Int) where
+          shw _ = 1
+        impl Shw (List Bool) where
+          shw _ = 2
+        f : Option -> Int
+        f _ = 0
+        open : Int -> List a
+        open _ = []
+        main = shw (open 1)
+        """))
+
+test "a type refused in one module causes no error in its importer" =
+  let errorsOf =
+    body => moduleErrors "public export data Option a = None | Some a\n" [
+      (
+        "lib",
+        """
+        export interface Shw a where
+          shw : a -> Int
+        export impl Shw Int where
+          shw n = n
+        export impl Shw Bool where
+          shw _ = 0
+        export
+        use : Shw a => a -> Int
+        use x = shw x
+        export
+        mk : Int -> Option
+        mk n = Some n
+        export
+        cell : Option
+        cell = mk 1
+        """,
+      ),
+      ("main", "import lib.{Shw, cell, mk, shw, use}\n\{body}\n"),
+    ]
+  let refusedSignature = ("lib", "T-WRITTEN-KIND-MISMATCH", optionUnapplied)
+  let refused = [refusedSignature, refusedSignature]
+  expectEach [
+    (
+      "a method at a value no scheme quantifies",
+      expectEqual refused (errorsOf "main = shw cell"),
+    ),
+    (
+      "a method at the result",
+      expectEqual refused (errorsOf "main = shw (mk 1)"),
+    ),
+    (
+      "a constrained function at the result",
+      expectEqual refused (errorsOf "main = use (mk 1)"),
+    ),
+    (
+      "an error of the importer's own",
+      expectEqual
+        (refused ++ [("main", "T-TYPE-MISMATCH", "type mismatch: Int vs Char")])
+        (errorsOf "main = mk 'c'"),
+    ),
+  ]
 
 -- The recovery judges each written type where it converts, so an imported
 -- alias at the span of a rejected occurrence of the importer converts as

@@ -379,7 +379,7 @@ public export data DeclEnvs = DeclEnvs {
   deKindsBefore : OrdMap (List (TabKey, List Kind)),
   deNameIndexBefore : OrdMap (OrdMap (List (TabKey, List Kind))),  -- #2158: `deKindsBefore`'s BARE-NAME twin, the SAME rows bucketed by `tabKeyName` (`tabNameIndex`) — see `declEnvSeedChain`
   dePolaritiesBefore : OrdMap PolarityTable,  -- #1119 D-2: `deKindsBefore`'s VARIANCE twin — see `declEnvPolarityChain`
-  deAtomsBefore : OrdMap (OrdMap (List (TabKey, List (List Atom)))),  -- #2110 S2-1: `deKindsBefore`'s ATOM-GUARANTEE twin, bucketed by `tabKeyName` as `deNameIndexBefore` is — see `declEnvRowAtomsChain`
+  deAtomsBefore : OrdMap (OrdMap (List (TabKey, List (Option (List Atom))))),  -- #2110 S2-1: `deKindsBefore`'s ATOM-GUARANTEE twin, bucketed by `tabKeyName` as `deNameIndexBefore` is — see `declEnvRowAtomsChain`
   deOwnersBefore : OrdMap (OrdMap (List String)),
   deOwnerModules : OrdMap (List String),  -- #1597: field-owner KEY → the module ids that declare it — see `declEnvOwnerModules`
   deReach : OrdMap (OrdMap Unit),  -- #1597: module id → its transitive `DUse` closure (itself + the prelude included) — see `declEnvReachIndex`
@@ -2239,16 +2239,17 @@ public export data ModuleCells = ModuleCells {
   dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design (#1111 A-2.3), not a stricter key.
   dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- dataParamPolarityRef's entries by bare type name, in table order; written only through the polarity table writers in types/invocation_basis.mdk
   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Written ONLY through the polarity table writers in types/invocation_basis.mdk; read through `paramPolaritiesOf` (which seeds the two write channels).
-  dataParamRowAtomsRef : Ref (OrdMap (List (TabKey, List (List Atom)))),  -- #2110: the ATOM-GUARANTEE twin of the two above — per KRow parameter, the atoms this declaration charges at EVERY occurrence of that parameter.  Bucketed by `tabKeyName`, each bucket newest first (`tabNameIndexOnto`).  Read ONLY through `paramRowAtomsOf`.
+  dataParamRowAtomsRef : Ref (OrdMap (List (TabKey, List (Option (List Atom))))),  -- #2110: the atom-guarantee twin of the two above: per KRow parameter, the atoms this declaration charges at every occurrence of that parameter a value performs, `None` when it performs it nowhere.  Bucketed by `tabKeyName`, each bucket newest first (`tabNameIndexOnto`).  Read ONLY through `paramRowAtomsOf`.
   aliasTableRef : Ref (List (TabKey, (List String, Ty))),
   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
   bodyImplEnvRef : Ref ImplEnv,
+  malformedHeadsRef : Ref (Option (List (IfaceRef, List Ty))),  -- the opened heads (`openedHead`) of the impls in scope whose own check rejects them, found at the first goal that asks (`malformedHeads`)
   methodAliasEntriesRef : Ref (OrdMap MethodEntry),  -- #1386: the alias method spellings (`A.mth`, a member alias's local) this module's imports supply, each to its declaration's entry — see `aliasQualifiedMethodEntries`
   methodScopeCtxRef : Ref (Option (List Decl, Int)),  -- #2563: this module's decls and ordinal, the inputs `methodScopeHere` reads at
   methodScopeMemoRef : Ref (Option (String, MethodScope), OrdMap MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
   aliasMethodOriginsRef : Ref (OrdMap String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
   implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
-  poisonedVars : Ref (List Int),
+  poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
   liveMemberMonosRef : Ref (List Mono),  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
@@ -3721,7 +3722,8 @@ public export data StampCtx = StampCtx {
   scGoals : List Obligation,
   scNumlits : List (Mono, Ref (Option Float), Int, Ref Route),
   -- the spans (`locKey`) of the goals and admitted-set occurrences whose types
-  -- mention a live root's variable when the module closed (`liveLocsOf`), and
+  -- mention a live root's variable or a poisoned one when the module closed
+  -- (`liveLocsOf`), and
   -- `ModuleCells.explainedSpans`
   scLiveLocs : List String,
   -- the module's initialisation rules and order (`types/tc_init`), run after its
@@ -3736,7 +3738,7 @@ public export data StampCtx = StampCtx {
 -- A live one rests on what quiescence left a live root's variable
 -- (`GraphRun.liveRoots`), which an importer's own error can leave unground or ground
 -- wrongly, or is the hole of a goal another diagnostic explains
--- (`ModuleCells.explainedSpans`).
+-- (`ModuleCells.explainedSpans`, `ModuleCells.poisonedVars`).
 public export data DrainFinding = DrainFinding {
   dfModule : String,
   dfDiag : TcDiag,

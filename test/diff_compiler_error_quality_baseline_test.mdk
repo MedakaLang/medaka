@@ -12,7 +12,8 @@ import list.{sort}
 import path.{basename, dirname, stem}
 import string.{endsWith, lines, replaceAll, startsWith, toLowerAscii, unlines}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqualText, fail
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqualText,
+  expectTextContainsAll, fail
 }
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, underRoot}
 
@@ -92,3 +93,37 @@ test "error-quality baseline: every fixture matches its committed .out record" =
       expectAtLeast 102 (length paths),
       expectEach (map (p => (p, row p)) paths),
     ]
+
+{- | `check` of [spelling] from inside the fixture directory [stage]: everything it
+   printed. -}
+checkedAs : String -> String -> <Exec, IO> Result String String
+checkedAs stage spelling = match boundedVerbSeconds 60 "sh" [
+  "-c",
+  "cd \"$1\" && shift && exec \"$@\"",
+  "medaka",
+  "\{corpus ()}/\{stage}",
+  medakaBin (),
+  "check",
+  spelling,
+]
+  Err e => Err "\{spelling}: could not spawn: \{e}"
+  Ok (_, out, err) => Ok (err ++ out)
+
+{- A file named `./f.mdk` and `f.mdk` is one file, so the diagnostics name it alike. -}
+sameUnderDot : String -> String -> <Exec, IO> Expectation
+sameUnderDot stage file = match (
+  checkedAs stage file,
+  checkedAs stage "./\{file}",
+)
+  (Ok bare, Ok dotted) => expectAll [
+    expectTextContainsAll ["error: "] bare,
+    expectEqualText bare dotted,
+  ]
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+
+test "error-quality baseline: a ./ on the target changes no diagnostic, alone or in a module graph" = expectEach
+  [
+    ("one file", sameUnderDot "typecheck" "if_branch_mismatch.mdk"),
+    ("a module graph", sameUnderDot "eval" "multimod_type_error.mdk"),
+  ]

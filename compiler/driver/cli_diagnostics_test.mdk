@@ -147,10 +147,13 @@ main = println (c \{arg})
       ),
     ]
   let arity =
-    "error: main.mdk:6:5: type alias `P` takes 2 arguments but is applied to 1"
+    map
+      (at =>
+        "error: main.mdk:\{at}: type alias `P` takes 2 arguments but is applied to 1")
+      ["6:8", "9:14"]
   expectEach [
-    ("inside a list", checks (program "[(1, 2)]") [arity]),
-    ("the whole head", checks (program "(1, 2)") [arity]),
+    ("inside a list", checks (program "[(1, 2)]") arity),
+    ("the whole head", checks (program "(1, 2)") arity),
   ]
 
 test "the bodies of an impl whose head misapplies an alias are not a second error" =
@@ -166,27 +169,27 @@ test "the bodies of an impl whose head misapplies an alias are not a second erro
     (
       "a tuple pattern",
       checks (program "impl C (P Int) where\n  c (x, y) = \"P\"") [
-        "error: main.mdk:6:5: \{arity}",
+        "error: main.mdk:6:8: \{arity}",
       ],
     ),
     (
       "a goal on the parameter",
       checks (program
         "impl C (List (P a)) requires C a where\n  c xs = display xs") [
-        "error: main.mdk:6:5: \{arity}",
+        "error: main.mdk:6:14: \{arity}",
       ],
     ),
     (
       "an interface the module may not implement for a tuple",
       checks (program
         "impl Mappable (P Int) where\n  map f (x, y) = (x, f y)") [
-        "error: main.mdk:6:5: \{arity}",
+        "error: main.mdk:6:15: \{arity}",
       ],
     ),
     (
       "a mistake of the body's own",
       checks (program "impl C (P Int) where\n  c _ = 'x'") [
-        "error: main.mdk:6:5: \{arity}",
+        "error: main.mdk:6:8: \{arity}",
         "error: main.mdk:7:9: type mismatch: String vs Char",
       ],
     ),
@@ -226,7 +229,7 @@ main = println (c (Z, 2))
       ),
     ]
     [
-      "error: imp.mdk:5:12: type alias `P` takes 2 arguments but is applied to 1",
+      "error: imp.mdk:5:18: type alias `P` takes 2 arguments but is applied to 1",
     ]
 
 boxedThing : String -> String

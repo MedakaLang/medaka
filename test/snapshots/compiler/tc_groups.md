@@ -1,5 +1,5 @@
 # META
-source_lines=2446
+source_lines=2455
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -122,7 +122,9 @@ import types.tc_unify.{
   unifyInto,
   wantAuthorityWith,
 }
-import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
+import types.tc_decls_types.{
+  fromAstTypeE, sigConstraintsOf, writtenTypeRecovers
+}
 import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{
   goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
@@ -1822,17 +1824,24 @@ sccSchemes env _sigs _isLetrec residuals index0 members =
           (memberForce member)
           member.smMono
       let published =
-        if isVal && isNonEmptyL (escapedSigVariables env member) then
+        if isVal && isNonEmptyL (escapedSigVariables env member)
+          || signatureRecovers env.teDyn.dcModule member then
           optionOr inferred (contractSchemeOf member)
         else
           inferred
       (m, published) :: go (index + 1) rest
 
 -- The scheme a signature states.  A member `checkSigsEscaped` rejects is
--- published at it, so its uses are not reported for the same mistake.
+-- published at it, so its uses are not reported for the same mistake; so is one whose
+-- signature writes a refused type (`signatureRecovers`), which its body may have fixed.
 contractSchemeOf : ScopedMember -> Option Scheme
 contractSchemeOf member =
   map (binding => binding.ebValue.vsScheme) member.smRecursive.value
+
+signatureRecovers : ModuleCtx -> ScopedMember -> Bool
+signatureRecovers mctx member =
+  member.smSigned.value
+    && any (writtenTypeRecovers mctx) (declaredTypeOf mctx member.smName)
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value
@@ -2460,7 +2469,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false) (mem "writtenTypeRecovers" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintNameMonos" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "goalGivenAt" false) (mem "lookupPredicateSlots" false) (mem "predicateSlotKnownArgs" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodIfaceHere" false))))
@@ -2874,9 +2883,11 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig true "constraintVarArgMonos" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
 (DFunDef false "constraintVarArgMonos" ((PVar "mctx") (PVar "argLists") (PVar "sigVars") (PVar "tvMap")) (EApp (EApp (EVar "map") (ELam ((PVar "tys")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "sigVars")) (EVar "tvMap"))) (EVar "tys")))) (EVar "argLists")))
 (DTypeSig true "sccSchemes" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "AuthResidual"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ScopedMember") (TyApp (TyCon "Option") (TyCon "Obstacle")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))))
-(DFunDef false "sccSchemes" ((PVar "env") (PVar "_sigs") (PVar "_isLetrec") (PVar "residuals") (PVar "index0") (PVar "members")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PTuple (PVar "member") (PVar "obstacle")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EVar "isNone") (EVar "obstacle"))) (DoLet false false (PVar "inferred") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EVar "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (DoLet false false (PVar "published") (EIf (EBinOp "&&" (EVar "isVal") (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "escapedSigVariables") (EVar "env")) (EVar "member")))) (EApp (EApp (EVar "optionOr") (EVar "inferred")) (EApp (EVar "contractSchemeOf") (EVar "member"))) (EVar "inferred"))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EVar "published")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")))))))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "member") (PVar "obstacle"))) (EIf (EApp (EVar "isSome") (EVar "obstacle")) (EApp (EApp (EApp (EVar "keepOneType") (EFieldAccess (EVar "env") "teDyn")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono")) (ELit LUnit)))) (EVar "members"))) (DoExpr (EApp (EApp (EVar "go") (EVar "index0")) (EVar "members"))))))
+(DFunDef false "sccSchemes" ((PVar "env") (PVar "_sigs") (PVar "_isLetrec") (PVar "residuals") (PVar "index0") (PVar "members")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PTuple (PVar "member") (PVar "obstacle")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EVar "isNone") (EVar "obstacle"))) (DoLet false false (PVar "inferred") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EVar "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (DoLet false false (PVar "published") (EIf (EBinOp "||" (EBinOp "&&" (EVar "isVal") (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "escapedSigVariables") (EVar "env")) (EVar "member")))) (EApp (EApp (EVar "signatureRecovers") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "member"))) (EApp (EApp (EVar "optionOr") (EVar "inferred")) (EApp (EVar "contractSchemeOf") (EVar "member"))) (EVar "inferred"))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EVar "published")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")))))))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "member") (PVar "obstacle"))) (EIf (EApp (EVar "isSome") (EVar "obstacle")) (EApp (EApp (EApp (EVar "keepOneType") (EFieldAccess (EVar "env") "teDyn")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono")) (ELit LUnit)))) (EVar "members"))) (DoExpr (EApp (EApp (EVar "go") (EVar "index0")) (EVar "members"))))))
 (DTypeSig false "contractSchemeOf" (TyFun (TyCon "ScopedMember") (TyApp (TyCon "Option") (TyCon "Scheme"))))
 (DFunDef false "contractSchemeOf" ((PVar "member")) (EApp (EApp (EVar "map") (ELam ((PVar "binding")) (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsScheme"))) (EFieldAccess (EFieldAccess (EVar "member") "smRecursive") "value")))
+(DTypeSig false "signatureRecovers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopedMember") (TyCon "Bool"))))
+(DFunDef false "signatureRecovers" ((PVar "mctx") (PVar "member")) (EBinOp "&&" (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EApp (EApp (EVar "any") (EApp (EVar "writtenTypeRecovers") (EVar "mctx"))) (EApp (EApp (EVar "declaredTypeOf") (EVar "mctx")) (EFieldAccess (EVar "member") "smName")))))
 (DTypeSig true "quantifiableAuthorities" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyCon "ScopeRoles")))))
 (DFunDef false "quantifiableAuthorities" ((PVar "env") (PVar "grouped") (PVar "members")) (EApp (EVar "scopeRolesOf") (EApp (EApp (EVar "map") (ELam ((PVar "member")) (ETuple (EApp (EApp (EVar "memberRole") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "member") "smName")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "sigNameSetRef") "value"))) (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EFieldAccess (EVar "member") "smName")) (EVar "grouped")))) (EFieldAccess (EVar "member") "smMono")))) (EVar "members"))))
 (DTypeSig false "memberRole" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyCon "BindingRole"))))
@@ -2993,7 +3004,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unify" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false) (mem "writtenTypeRecovers" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintNameMonos" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "goalGivenAt" false) (mem "lookupPredicateSlots" false) (mem "predicateSlotKnownArgs" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodIfaceHere" false))))
@@ -3407,9 +3418,11 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig true "constraintVarArgMonos" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
 (DFunDef false "constraintVarArgMonos" ((PVar "mctx") (PVar "argLists") (PVar "sigVars") (PVar "tvMap")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "tys")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "sigVars")) (EVar "tvMap"))) (EVar "tys")))) (EVar "argLists")))
 (DTypeSig true "sccSchemes" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "AuthResidual"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ScopedMember") (TyApp (TyCon "Option") (TyCon "Obstacle")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))))
-(DFunDef false "sccSchemes" ((PVar "env") (PVar "_sigs") (PVar "_isLetrec") (PVar "residuals") (PVar "index0") (PVar "members")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PTuple (PVar "member") (PVar "obstacle")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EVar "isNone") (EVar "obstacle"))) (DoLet false false (PVar "inferred") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EMethodRef "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (DoLet false false (PVar "published") (EIf (EBinOp "&&" (EVar "isVal") (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "escapedSigVariables") (EVar "env")) (EVar "member")))) (EApp (EApp (EVar "optionOr") (EVar "inferred")) (EApp (EVar "contractSchemeOf") (EVar "member"))) (EVar "inferred"))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EVar "published")) (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")))))))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "member") (PVar "obstacle"))) (EIf (EApp (EVar "isSome") (EVar "obstacle")) (EApp (EApp (EApp (EVar "keepOneType") (EFieldAccess (EVar "env") "teDyn")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono")) (ELit LUnit)))) (EVar "members"))) (DoExpr (EApp (EApp (EVar "go") (EVar "index0")) (EVar "members"))))))
+(DFunDef false "sccSchemes" ((PVar "env") (PVar "_sigs") (PVar "_isLetrec") (PVar "residuals") (PVar "index0") (PVar "members")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PTuple (PVar "member") (PVar "obstacle")) (PVar "rest"))) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "member") "smName")) (DoLet false false (PVar "isVal") (EApp (EVar "isNone") (EVar "obstacle"))) (DoLet false false (PVar "inferred") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "genBindingRestricted") (EFieldAccess (EVar "env") "teDyn")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredAuths") "value")) (EApp (EApp (EVar "residualsOf") (EMethodRef "index")) (EVar "residuals"))) (EVar "isVal")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono"))) (DoLet false false (PVar "published") (EIf (EBinOp "||" (EBinOp "&&" (EVar "isVal") (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "escapedSigVariables") (EVar "env")) (EVar "member")))) (EApp (EApp (EVar "signatureRecovers") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "member"))) (EApp (EApp (EVar "optionOr") (EVar "inferred")) (EApp (EVar "contractSchemeOf") (EVar "member"))) (EVar "inferred"))) (DoExpr (EBinOp "::" (ETuple (EVar "m") (EVar "published")) (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")))))))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "member") (PVar "obstacle"))) (EIf (EApp (EVar "isSome") (EVar "obstacle")) (EApp (EApp (EApp (EVar "keepOneType") (EFieldAccess (EVar "env") "teDyn")) (EApp (EVar "memberForce") (EVar "member"))) (EFieldAccess (EVar "member") "smMono")) (ELit LUnit)))) (EVar "members"))) (DoExpr (EApp (EApp (EVar "go") (EVar "index0")) (EVar "members"))))))
 (DTypeSig false "contractSchemeOf" (TyFun (TyCon "ScopedMember") (TyApp (TyCon "Option") (TyCon "Scheme"))))
 (DFunDef false "contractSchemeOf" ((PVar "member")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "binding")) (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsScheme"))) (EFieldAccess (EFieldAccess (EVar "member") "smRecursive") "value")))
+(DTypeSig false "signatureRecovers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopedMember") (TyCon "Bool"))))
+(DFunDef false "signatureRecovers" ((PVar "mctx") (PVar "member")) (EBinOp "&&" (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EApp (EApp (EDictApp "any") (EApp (EVar "writtenTypeRecovers") (EVar "mctx"))) (EApp (EApp (EVar "declaredTypeOf") (EVar "mctx")) (EFieldAccess (EVar "member") "smName")))))
 (DTypeSig true "quantifiableAuthorities" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyCon "ScopedMember")) (TyCon "ScopeRoles")))))
 (DFunDef false "quantifiableAuthorities" ((PVar "env") (PVar "grouped") (PVar "members")) (EApp (EVar "scopeRolesOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "member")) (ETuple (EApp (EApp (EVar "memberRole") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "member") "smName")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "sigNameSetRef") "value"))) (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EFieldAccess (EVar "member") "smName")) (EVar "grouped")))) (EFieldAccess (EVar "member") "smMono")))) (EVar "members"))))
 (DTypeSig false "memberRole" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyCon "BindingRole"))))

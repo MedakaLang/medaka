@@ -109,6 +109,29 @@ A good error is:
 6. **Categorized** — carries a stable code/category so it can be looked up,
    suppressed, tested, and matched by an agent across versions.
 
+### Report what you observed, not what you concluded
+
+A diagnostic never states a category or a cause it cannot verify. The question for each
+one: could it fire for a reason other than the one it names? If it could, it says what was
+observed (`unbound variable 'index' (not a local, global value, constructor, or known
+function)`) and leaves the cause to the reader.
+
+This is not "never state a category". An emitter match over the node shapes with no arm for
+one has verified that the lowering is unwritten, and says so.
+
+The case behind the rule: `wasm_emit.mdk` put the prefix `wasm_emit gap — ` on every
+failure, a name that resolved to nothing included. An interface method is a bare unbound
+name on a path that skips the typechecker, so correct programs run through such a probe
+were reported as gaps of the wasm backend. Seventeen rows of `test/engine_divergence.txt`
+were filed as wasm bugs on that wording, some stood for weeks, and each copy of the claim
+read like independent evidence for it. In `wasm_emit.mdk`, `gap` and its peers make the claim (the
+lowering is unwritten) and `missLP` and its peers the observation (a lookup found nothing, or an operand
+count or representation the emitter has no meaning for).
+
+The rule covers what is written about a failure as well as its text: a fixture header that
+says what it exercises, and a ledger row's category. Each is checked against the emitted
+code or a run of the shipping compiler before it is written down.
+
 ### The no-catchable-panics invariant, and what "recoverability" means here
 
 Medaka has **no catchable panics**: there is no `try`/`catch`/`recover` in the

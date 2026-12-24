@@ -1317,7 +1317,9 @@ judgeQuiescentGoals mctx _ =
 -- The variables a later group can still ground (§6.2 T2): those no scheme
 -- quantifies in the types of this group's members [monos] and of every earlier
 -- top-level member of the module.  The members that still carry one are kept for
--- the groups after this one; a member grounded since is dropped.
+-- the groups after this one; a member grounded since is dropped.  A variable that stands
+-- for a refused type (`refusedVar`) is no group's to ground: its error explains every goal
+-- on it, in this module and in an importer.
 liveMemberIds : ModuleCtx -> List Mono -> OrdMap Unit
 liveMemberIds mctx monos =
   let open =
@@ -1332,7 +1334,7 @@ liveMemberIds mctx monos =
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 liveVarIdsOf mctx m =
   filterList
-    (i => not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
+    (i => i >= 0 && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
     (monoUnboundIds m)
 
 -- The DECLARATION-site sibling of `externSchemes` (#2072).
