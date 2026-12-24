@@ -30,3 +30,4 @@ treeServe : ServeState -> ModuleServe DiagsPayload
 unrecordedState : ServeState -> String -> ServeState
 withMarked : ((String, DiagsPayload), (String, (List (String, PubScheme), List TcDiag, List TcDiag))) -> (String, DiagsPayload)
 withModDiags : (List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))) -> List (String, DiagsPayload) -> List (String, DiagsPayload)
+withinAt : ServeState -> String -> ServeState

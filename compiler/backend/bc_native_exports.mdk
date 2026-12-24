@@ -566,6 +566,7 @@ typeItems libs facts ctorTypes refs =
 
 -- ── references ───────────────────────────────────────────────────────────────
 
+export
 clausesRefs : List CClause -> List String
 clausesRefs clauses =
   flatMap

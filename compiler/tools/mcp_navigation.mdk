@@ -11,8 +11,9 @@
 
 import frontend.ast.{Loc(..)}
 import json.{Json(..), asInt, get, jArray, jObject}
-import list.{drop, lookup, span, take}
-import string.{join, split, trim}
+import list.{drop, last, lookup, sortOn, span, take}
+import char.{toUpperAscii}
+import string.{chars, fromChars, join, lines, split, stripSuffix, trim}
 import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
@@ -178,9 +179,12 @@ subjectOf tool session stdlibDir args = match textField "handle" args
     Ok (snap, symbol) => Ok (BySymbol snap symbol)
     Err e => Err "\{tool}: \{handleRefusal handle e}"
   None => match (textField "name" args, intField "line" args)
-    (Some name, None) =>
+    (Some written, None) =>
       let snap =
         openSnapshot session stdlibDir (optionOr "." (textField "file" args))
+      let name = match (named snap written, textField "file" args)
+        ([], Some file) => unqualified snap file written
+        _ => written
       match named snap name
         [] =>
           Err
@@ -188,6 +192,42 @@ subjectOf tool session stdlibDir args = match textField "handle" args
         [symbol] => Ok (BySymbol snap symbol)
         several => Ok (Undecided snap (trim name) several)
     _ => map ByPlace (placeOf tool session stdlibDir args)
+
+-- [name] with the qualifier that an import of [file] binds written as the module it
+-- stands for: under `import map as M`, `M.get` is `map.get`, and under any import of
+-- `hash_map`, so is `HashMap.get`.  A kind word before the name stays.
+unqualified : Snapshot -> String -> String -> <FileRead> String
+unqualified snap file name =
+  let (kind, dotted) = match split " " (trim name)
+    [word, rest] => ("\{word} ", rest)
+    _ => ("", trim name)
+  let text = optionOr "" (andThen (pathInSnapshot snap file) (sourceText snap))
+  match split "." dotted
+    qualifier :: rest@(_ :: _) =>
+      match filterMap (importedAs qualifier) (lines text)
+        m :: _ => "\{kind}\{m}.\{join "." rest}"
+        [] => name
+    _ => name
+
+-- The module an `import` line binds [qualifier] to, if it binds it: by `as`, or else
+-- by the module's last segment in camel case.
+importedAs : String -> String -> Option String
+importedAs qualifier line = match filter (/= "") (split " " (trim line))
+  ["import", path, "as", alias] =>
+    if alias == qualifier then Some path else None
+  "import" :: path :: _ =>
+    let m = match split ".{" path
+      before :: _ :: _ => before
+      _ => optionOr path (stripSuffix ".*" path)
+    let derived =
+      join "" (map capitalized (split "_" (optionOr m (last (split "." m)))))
+    if derived == qualifier then Some m else None
+  _ => None
+
+capitalized : String -> String
+capitalized word = match chars word
+  c :: rest => fromChars (toUpperAscii c :: rest)
+  [] => ""
 
 -- The answer that a name stands for several declarations: each with its place, and
 -- the `name` that means it alone.
@@ -258,29 +298,42 @@ placeOf tool session stdlibDir args = match (
         Err "\{tool}: '\{file}' is not a .mdk file of the project it is in"
       Some path =>
         let text = optionOr "" (sourceText snap path)
+        let tokens = identifierTokens text
         Ok Place {
           plSnap = snap,
           plFile = file,
           plPath = path,
           plText = text,
-          plTokens = identifierTokens text,
+          plTokens = tokens,
           plLine = line,
-          plAt = at,
+          plAt = settled text (tokensOnLine tokens line) at,
         }
   _ =>
     Err
       "\{tool}: missing or invalid argument — give a 'name' (string); or 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)"
 
-atOf : String -> Json -> Result String At
+-- Where on a line a call says.  With both a name and a column the name decides and
+-- the column chooses among its places on the line, so a column counted from 1 or in
+-- other units still finds the name.
+atOf : String -> Json -> Result String (At, Option Int)
 atOf tool args = match (intField "col" args, textField "symbol" args)
-  (Some _, Some _) =>
-    Err
-      "\{tool}: provide exactly one of 'col' (integer) or 'symbol' (string), not both"
+  (Some col, Some name) => Ok (AtName name, Some col)
   (None, None) =>
     Err
       "\{tool}: missing argument — provide 'col' (integer) or 'symbol' (string)"
-  (Some col, None) => Ok (AtColumn col)
-  (None, Some name) => Ok (AtName name)
+  (Some col, None) => Ok (AtColumn col, None)
+  (None, Some name) => Ok (AtName name, None)
+
+-- The place among [tokens], those of the line, that a name with a column means: the
+-- name's nearest to the column.  A name the line does not have stays a name, for the
+-- answer that says what the line has.
+settled : String -> List Tok -> (At, Option Int) -> At
+settled text tokens (AtName name, Some col) =
+  let columns = map snd (columnsOf text (filter (t => t.tkText == name) tokens))
+  match sortOn (c => abs (c - col)) columns
+    nearest :: _ => AtColumn nearest
+    [] => AtName name
+settled _ _ (at, _) = at
 
 -- The one binder a call is about, or a sentence saying why there is not one.
 export

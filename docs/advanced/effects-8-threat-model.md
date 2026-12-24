@@ -502,6 +502,12 @@ These are open, and each is the thing to search the tracker for.
     when the call is made. A bound keeps naming what they led to when it was
     entered, which is what holds when a directory on the grant's own path is
     swapped.
+  - A program is judged by its real file and then started by that file's
+    path, which the system walks again. An `Exec` grant names a path, so
+    whoever can change a name on that path can already put a program of
+    their own there; a swap between the check and the start adds only a
+    file they could not have copied there. Under `run --policy` the kernel
+    holds a start to the manifest either way.
 
   On macOS the entry calls hold nothing, and a link swapped in between the
   check and the call can take one outside the bound; the calls that open a
