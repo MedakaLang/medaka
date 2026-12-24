@@ -1,0 +1,82 @@
+load average: 5.36, 5.31, 5.79
+  base rc=0 PART 2.05 s 1156112 KB ll=2977018071 manifest=61028bed11
+  base2 rc=0 PART 1.93 s 1156792 KB ll=2977018071 manifest=61028bed11
+case none
+  none.part rc=0 PART 1.67 s 1155972 KB ll=2977018071 manifest=61028bed11
+  none.whole rc=0 whole 32.18 s 2757052 KB ll=2977018071 manifest=61028bed11
+  => SAME (0 units with a new key)
+  none.restore rc=0 PART 0.78 s 490780 KB ll=2977018071 manifest=61028bed11
+case body
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+  body.part rc=0 PART 2.59 s 1594976 KB ll=2977018071 manifest=ec5bbaecfc
+  body.whole rc=0 whole 10.28 s 2829264 KB ll=2977018071 manifest=ec5bbaecfc
+  => SAME (1 units with a new key)
+  body.restore rc=0 PART 2.46 s 1129600 KB ll=2977018071 manifest=61028bed11
+case hubcomment
+ 1 file changed, 2 insertions(+)
+  hubcomment.part rc=0 PART 1.43 s 817684 KB ll=2977018071 manifest=080fe5c28b
+  hubcomment.whole rc=0 whole 10.35 s 2751892 KB ll=2977018071 manifest=080fe5c28b
+  => SAME (1 units with a new key)
+  hubcomment.restore rc=0 PART 1.23 s 716480 KB ll=2977018071 manifest=61028bed11
+case private
+ 1 file changed, 3 insertions(+)
+  private.part rc=0 whole 13.77 s 2810016 KB ll=2977018071 manifest=0e70a98d83
+  private.whole rc=0 whole 14.28 s 2764984 KB ll=2977018071 manifest=0e70a98d83
+  => SAME (8 units with a new key)
+  private.restore rc=0 whole 11.39 s 2713676 KB ll=2977018071 manifest=61028bed11
+case exported
+ 1 file changed, 4 insertions(+)
+  exported.part rc=0 whole 61.28 s 2849880 KB ll=2977018071 manifest=4bd2ea2d2d
+  exported.whole rc=0 whole 47.91 s 2645788 KB ll=2977018071 manifest=4bd2ea2d2d
+  => SAME (361 units with a new key)
+  exported.restore rc=0 whole 10.85 s 2715500 KB ll=2977018071 manifest=61028bed11
+case datatype
+ 1 file changed, 2 insertions(+)
+  datatype.part rc=0 whole 45.02 s 2980708 KB ll=2977018071 manifest=4413f24a64
+  datatype.whole rc=0 whole 38.79 s 2765884 KB ll=2977018071 manifest=4413f24a64
+  => SAME (158 units with a new key)
+  datatype.restore rc=0 whole 10.45 s 2721276 KB ll=2977018071 manifest=61028bed11
+case import
+ 1 file changed, 1 insertion(+)
+  import.part rc=0 whole 13.84 s 2726372 KB ll=2977018071 manifest=e385de969a
+  import.whole rc=0 whole 15.33 s 2999560 KB ll=2977018071 manifest=e385de969a
+  => SAME (4 units with a new key)
+  import.restore rc=0 whole 11.61 s 2718644 KB ll=2977018071 manifest=61028bed11
+case typeerror
+ 1 file changed, 3 insertions(+)
+<scratch>/narrowbat.sh: 30: cannot open <scratch>/narrowbat/typeerror.part.u/manifest: No such file
+  typeerror.part rc=3 whole 8.68 s 2563508 KB ll=e3b0c44298 manifest=
+<scratch>/narrowbat.sh: 30: cannot open <scratch>/narrowbat/typeerror.whole.u/manifest: No such file
+  typeerror.whole rc=3 whole 7.61 s 2566072 KB ll=e3b0c44298 manifest=
+  => SAME (0 units with a new key)
+  typeerror.restore rc=0 PART 0.89 s 490816 KB ll=2977018071 manifest=61028bed11
+case two
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+  two.part rc=0 whole 10.20 s 2708928 KB ll=2977018071 manifest=76f5f2e92a
+  two.whole rc=0 whole 14.37 s 2772784 KB ll=2977018071 manifest=76f5f2e92a
+  => SAME (9 units with a new key)
+  two.restore rc=0 whole 12.83 s 2721024 KB ll=2977018071 manifest=61028bed11
+case lineshift
+ 1 file changed, 1 insertion(+)
+  lineshift.part rc=0 PART 3.38 s 1594944 KB ll=2977018071 manifest=52957b8f5e
+  lineshift.whole rc=0 whole 12.03 s 2733712 KB ll=2977018071 manifest=52957b8f5e
+  => SAME (1 units with a new key)
+  lineshift.restore rc=0 PART 2.42 s 1129236 KB ll=2977018071 manifest=61028bed11
+case bigclosure
+ 1 file changed, 3 insertions(+)
+  bigclosure.part rc=0 whole 17.87 s 3274452 KB ll=2977018071 manifest=d1b48fe604
+  bigclosure.whole rc=0 whole 16.62 s 2996492 KB ll=2977018071 manifest=d1b48fe604
+  => SAME (24 units with a new key)
+  bigclosure.restore rc=0 whole 10.83 s 2724468 KB ll=2977018071 manifest=61028bed11
+case trap
+ 1 file changed, 4 insertions(+)
+  trap.part rc=0 whole 13.67 s 2841628 KB ll=2977018071 manifest=495deba7d8
+  trap.whole rc=0 whole 14.35 s 2770276 KB ll=2977018071 manifest=495deba7d8
+  => SAME (8 units with a new key)
+  trap.restore rc=0 whole 10.69 s 2724148 KB ll=2977018071 manifest=61028bed11
+load average: 8.12, 6.95, 6.36
+ M compiler/entries/entry_support.mdk
+ M compiler/tools/emit_units.mdk
+ M compiler/tools/emitter_cmd.mdk
+ M runtime/medaka_rt.c
+ M test/build_cmd_test.mdk

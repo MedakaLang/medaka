@@ -1,0 +1,25 @@
+#!/bin/sh
+# gcfloor.sh: the builder as the emitter over the CLI graph, box stores warm and nothing to lower, under several
+# collector settings. Prints wall, CPU and peak RSS of each run, and checks that the entry's IR is the same.
+R=<tree>
+S=<scratch>
+B=$R/.medaka/builder/medaka_emitter
+SC=/var/tmp/medaka-scratch
+W=$S/gcfloor; rm -rf $W; mkdir -p $W
+one() {
+  label=$1; shift
+  rm -rf $W/u; mkdir -p $W/u
+  /usr/bin/time -f "%e wall %U user %S sys %M KB" -o $W/$label.time systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    env GC_INITIAL_HEAP_SIZE=1073741824 "$@" MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$W/u MEDAKA_UNIT_STORE=$SC/medaka-unit-store MEDAKA_MODULE_STORE=$SC/medaka-module-store \
+    MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=4 MEDAKA_STORE_CUTOFF=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    $B $R/stdlib/runtime.mdk $R/stdlib/core.mdk $R/compiler/driver/medaka_cli.mdk $R/compiler $R/stdlib > $W/$label.ll 2> $W/$label.err
+  echo "$label rc=$?: $(cat $W/$label.time); $(grep -c . $W/u/manifest 2>/dev/null) units; $(sha256sum < $W/$label.ll | cut -c1-12); $(grep -a 'lowered\|module store' $W/$label.err | tr '\n' ' ' | cut -c1-110)"
+}
+uptime | sed 's/.*load/load/'
+one base A=1
+one big4 MEDAKA_GC_HEADROOM=1 GC_INITIAL_HEAP_SIZE=4000000000
+one base2 A=1
+one big8 MEDAKA_GC_HEADROOM=1 GC_INITIAL_HEAP_SIZE=8000000000
+one big4b MEDAKA_GC_HEADROOM=1 GC_INITIAL_HEAP_SIZE=4000000000
+one base3 A=1
+uptime | sed 's/.*load/load/'

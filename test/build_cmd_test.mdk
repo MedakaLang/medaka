@@ -11,7 +11,7 @@
 
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{
-  boundedInTree, fixtureIn, fixtureStems, writeTree
+  boundedInTree, emitterBin, fixtureIn, fixtureStems, writeTree
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
@@ -19,7 +19,8 @@ import test.{
 }
 import fs.{makeDirAll}
 import env
-import string.{endsWith, join, replaceAll, split, trimRight}
+import string.{contains, endsWith, join, replaceAll, split, trimRight}
+import list.{reverse}
 
 fixtures : Unit -> <IO> String
 fixtures () = underRoot "test/build_cmd_fixtures"
@@ -818,6 +819,187 @@ test "unit build: a stored unit is reused exactly when what it reads is unchange
             expectEach
               (("the empty store", expectEqual "\{baseOutput}\n" out)
                 :: editRows work edits))
+
+-- # Emitting from the record of the last emission
+
+-- The compiler's own build drives the emitter with no front-end gate before
+-- it, and such an emitter may emit a program from the record its last emission
+-- of the same modules left in the store: nothing is lowered when no module
+-- changed, and a module whose body alone changed is lowered from a front end
+-- run over what it imports.  Each row below emits the same sources twice, over
+-- a store that holds the record of the row before and over one whose emitter
+-- is made to emit the whole program, and the two must leave the same units
+-- under the same keys and print the same IR for the entry.
+
+-- What an emission left: its exit status, the entry's IR, its stderr and the
+-- files its manifest lists, by name.
+data Emitted = Emitted Int String String (List String)
+
+-- Emit the sources at [work] over [store], the manifest into a directory of
+-- its own named by [tag].
+emitOver : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String Emitted
+emitOver work store tag sets = do
+  let dir = "\{store}.\{tag}"
+  _ <- mapErr display (makeDirAll store)
+  _ <- mapErr display (makeDirAll dir)
+  let argv =
+    flatMap
+        (name => ["-u", name])
+        (unitKnobs ++ ["MEDAKA_UNIT_PART", "MEDAKA_MODULE_STORE"])
+      ++ [
+        "MEDAKA_EMITTER_MODE=1",
+        "MEDAKA_EMIT_UNITS=1",
+        "MEDAKA_UNIT_DIR=\{dir}",
+        "MEDAKA_UNIT_STORE=\{store}",
+      ]
+      ++ sets
+      ++ [
+        emitterBin (),
+        underRoot "stdlib/runtime.mdk",
+        underRoot "stdlib/core.mdk",
+        "\{work}/main.mdk",
+        work,
+        underRoot "stdlib",
+      ]
+  (code, out, err) <- boundedInTree 600 "env" argv
+  let listed = match readFile "\{dir}/manifest"
+    Ok text => map baseOf (filter (/= "") (split "\n" text))
+    Err _ => []
+  Ok (Emitted code out err listed)
+
+baseOf : String -> String
+baseOf path = match reverse (split "/" path)
+  name :: _ => name
+  [] => path
+
+-- How an emission came by its units, as its stderr says.
+data Came = FromRecord | FromPart | FromWhole deriving (Eq, Debug)
+
+cameBy : String -> Came
+cameBy err =
+  if contains "units: no module changed" err then
+    FromRecord
+  else if contains "units: shapes changed" err then
+    FromPart
+  else
+    FromWhole
+
+-- One edit of `shapes.mdk` and how the emission after it comes by its units.
+data RecordEdit = RecordEdit String String String Came
+
+recordEdits : List RecordEdit
+recordEdits = [
+  RecordEdit "the same sources" "scale = 3" "scale = 3" FromRecord,
+  RecordEdit
+    "the body of a signed function too big to be exposed"
+    "+ 40"
+    "+ 41"
+    FromPart,
+  RecordEdit
+    "a comment, and the body as it was"
+    "public export data"
+    "-- shapes\npublic export data"
+    FromPart,
+  -- the importer holds this body, so the part is given up for the whole
+  RecordEdit "the body of a small signed function" "\"n=\"" "\"m=\"" FromWhole,
+  -- from here the module declares something else, and no part is tried
+  RecordEdit "a value changed" "scale = 3" "scale = 4" FromWhole,
+  RecordEdit
+    "constructors reordered"
+    "  | Circle\n  | Square\n"
+    "  | Square\n  | Circle\n"
+    FromWhole,
+  RecordEdit
+    "a new function"
+    "export\nscale"
+    "export\nextra : Int -> Int\nextra n = n\n\nexport\nscale"
+    FromWhole,
+  RecordEdit "a body that does not check" "+ 40" "+ \"x\"" FromWhole,
+]
+
+-- The unit files [names] of the stores [a] and [b] hold the same.
+sameUnits : String -> String -> List String -> <FileRead> Expectation
+sameUnits a b names =
+  expectEach
+    (flatMap
+      (name =>
+        let stem = replaceAll ".ll" "" name
+        map
+          (ext => (
+            "\{stem}.\{ext}",
+            match (
+              readFile "\{a}/\{stem}.\{ext}",
+              readFile "\{b}/\{stem}.\{ext}",
+            )
+              (Ok left, Ok right) => expectEqual left right
+              _ => fail "a store does not hold \{stem}.\{ext}",
+          ))
+          ["ll", "rows", "facts", "iface"])
+      names)
+
+recordRow : String ->
+  Int ->
+  RecordEdit ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+recordRow work n (RecordEdit _ from to came) =
+  let recorded = "\{work}/recorded"
+  let whole = "\{work}/whole"
+  let tag = "dir\{intToString n}"
+  let emitted = do
+    _ <- writeTree work [("shapes.mdk", replaceAll from to shapesSrc)]
+    a <- emitOver work recorded tag []
+    b <- emitOver work whole tag ["MEDAKA_UNIT_PART=0"]
+    Ok (a, b)
+  match emitted
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted wholeCode wholeOut wholeErr wholeListed) => expectAll
+      [
+        labelFail "the exit status" (expectEqual wholeCode code),
+        labelFail "the entry's IR" (expectEqual wholeOut out),
+        labelFail "the manifest" (expectEqual wholeListed listed),
+        labelFail "the units" (sameUnits recorded whole listed),
+        labelFail "how it came by its units" (expectEqual came (cameBy err)),
+        labelFail
+          "the emitter made to emit the whole"
+          (expectEqual FromWhole (cameBy wholeErr)),
+        if code == 0 then
+          pass
+        else
+          labelFail "the diagnostics" (expectEqual wholeErr err),
+      ]
+
+recordRows : String ->
+  Int ->
+  List RecordEdit ->
+  <Exec, IO, FileRead, FileWrite> List (String, Expectation)
+recordRows _ _ [] = []
+recordRows work n ((edit@(RecordEdit label _ _ _)) :: rest) =
+  let row = recordRow work n edit
+  (label, row) :: recordRows work (n + 1) rest
+
+test "unit emit: an emission from the record leaves what an emission of the whole leaves" = withScratchDir
+  (work => match writeTree work [
+    ("shapes.mdk", shapesSrc),
+    ("mid.mdk", midSrc),
+    ("main.mdk", entrySrc),
+  ]
+    Err e => fail e
+    Ok () => match emitOver work "\{work}/recorded" "base" []
+      Err e => fail e
+      Ok (Emitted code _ err listed) =>
+        expectEach
+          ((
+              "the empty store",
+              expectAll [
+                expectEqual (0, FromWhole) (code, cameBy err),
+                expectAtLeast 3 (length listed),
+              ],
+            )
+            :: recordRows work 0 recordEdits))
 
 -- # Lowering in several processes
 

@@ -259,8 +259,12 @@ usageModules = "usage: <runtime.mdk> <core.mdk> <entry.mdk> [root ...]"
 -- `driveModulesLocated` is the spawned emitter child's.
 export
 driveModules : (DriveInputs -> ResolvedProgram -> <IO> Unit) -> <IO> Unit
-driveModules runEmit = driveModulesFor OracleProbe (ask _ _ _ modsD =>
-  runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
+driveModules runEmit =
+  driveModulesFor
+    OracleProbe
+    (_ _ _ => False)
+    (ask _ _ _ modsD =>
+      runEmit (emitDriveInputs !selectedProfile ask) (askResolved ask modsD))
 
 -- The graph [ask]'s front end resolved.  An ask on the `--json` route carries no
 -- value (its front end resolves later), so it is resolved here as the ungated
@@ -345,19 +349,40 @@ holdShippedPrelude (Some inputs) =
 export
 driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
-driveModulesLocated runEmit = driveModulesFor EmitterChild runEmit
+driveModulesLocated runEmit =
+  driveModulesFor EmitterChild (_ _ _ => False) runEmit
+
+-- `driveModulesLocated` for an emitter that may be able to emit the program
+-- from a part of it.  [first] is asked once the program is loaded, with the
+-- prelude texts, the loaded modules and a drive: the drive loads the program
+-- of an entry text it is handed, a made-up entry over some of the same
+-- modules, and gives it to the emit it is handed as this drive gives the
+-- whole program to [runEmit].  When [first] answers that the program is
+-- emitted, nothing more is driven.  Only a load with no front-end gate asks.
+export
+driveModulesLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
+  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  <IO | e> Unit
+driveModulesLocatedFirst first runEmit =
+  driveModulesFor EmitterChild first runEmit
+
+-- The file name of the made-up entry of a part, beside the program's entry.
+partEntryFile : String
+partEntryFile = "zz_part_entry.mdk"
 
 -- Who is driving: the emitter a verb spawns, which owns the refusal of a
 -- program that does not resolve, or an oracle probe, which runs what it is given.
 data EmitRole = EmitterChild | OracleProbe
 
 driveModulesFor : EmitRole ->
+  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
-driveModulesFor role runEmit = match args ()
+driveModulesFor role first runEmit = match args ()
   runtimeP :: coreP :: entry :: roots =>
     driveModulesGo
       role
+      first
       runEmit
       runtimeP
       coreP
@@ -398,13 +423,14 @@ loadModulesLocated entry roots =
 -- `(module <mid>)` with no caret.  `ELoc` is transparent to every backend, so
 -- the emitted IR is unchanged by the swap.
 driveModulesGo : EmitRole ->
+  ((String, String) -> List (String, String, List Decl) -> (String -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
   (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   String ->
   String ->
   String ->
   List String ->
   <IO | e> Unit
-driveModulesGo role runEmit runtimeP coreP entry roots =
+driveModulesGo role first runEmit runtimeP coreP entry roots =
   let r = do
     rsrc <- readFile runtimeP
     csrc <- readFile coreP
@@ -475,25 +501,61 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
           -- The test supervisor owns file notices. Its probe forces strict
           -- emitter provenance even when the user allows source fallback.
           let parser = parserFor (_ => ())
+          -- The program of [from] as [text], or of its file, to [run].
+          let driven =
+            run from text =>
+              let loaded =
+                loadProgramFilesUsing
+                  parser
+                  (path => if path == from then Some text else None)
+                  from
+                  roots
+              match loaded
+                Err e => failWith (moduleLoadHint e)
+                Ok (mods, _) =>
+                  let modsD = desugaredWithoutPaths mods
+                  emitLoaded
+                    run
+                    (rsrc, csrc)
+                    shipped
+                    store
+                    (sibling =>
+                      let resolved =
+                        resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+                      refuseResolved role (dirOf coreP) from mods resolved
+                      EmitResolved resolved)
+                    coreP
+                    from
+                    roots
+                    mods
+                    (desugaredPrelude rsrc)
+                    (desugaredPrelude csrc)
+                    modsD
           match loadProgramFilesUsing parser (_ => None) entry roots
             Err e => failWith (moduleLoadHint e)
             Ok (mods, _) =>
-              let runtimeD = desugaredPrelude rsrc
-              let coreD = desugaredPrelude csrc
-              let modsD = desugaredWithoutPaths mods
-              emit
-                (sibling =>
-                  let resolved =
-                    resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
-                  refuseResolved role (dirOf coreP) entry mods resolved
-                  EmitResolved resolved)
-                coreP
-                entry
-                roots
-                mods
-                runtimeD
-                coreD
-                modsD
+              let partEntry = "\{dirOf entry}/\{partEntryFile}"
+              let emitted =
+                first (rsrc, csrc) mods (text run => driven run partEntry text)
+              if emitted then
+                ()
+              else
+                let runtimeD = desugaredPrelude rsrc
+                let coreD = desugaredPrelude csrc
+                let modsD = desugaredWithoutPaths mods
+                emit
+                  (sibling =>
+                    let resolved =
+                      resolveGraph (internalFrontWalk sibling rsrc csrc) modsD
+                    refuseResolved role (dirOf coreP) entry mods resolved
+                    EmitResolved resolved)
+                  coreP
+                  entry
+                  roots
+                  mods
+                  runtimeD
+                  coreD
+                  modsD
 
 -- The store `MEDAKA_MODULE_STORE` names, if it names one this binary can use.
 emitStoreOfEnv : Unit -> <IO> Option EmitStore
@@ -1083,15 +1145,30 @@ emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls cor
 export
 driveEmitLocated : (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
-driveEmitLocated emitTail = driveModulesLocated (ask mods =>
-  runEmitAsked
-    ask
-    (CheckedEntry
-      (mainEntryKey (map ((mid, _, decls) => (mid, decls)) mods))
-      ExecutedMain)
-    EntryKey { moduleId = "async", binding = "runMain" }
-    (emitTail mods)
-    mods)
+driveEmitLocated emitTail = driveEmitLocatedFirst (_ _ _ => False) emitTail
+
+-- `driveEmitLocated` for a backend that may emit the program from a part of
+-- it (`driveModulesLocatedFirst`): [first] is handed the prelude texts, the
+-- loaded modules and a drive of the part whose entry text it is given, to the
+-- emit tail it is given.
+export
+driveEmitLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> Bool) ->
+  (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  <IO | e> Unit
+driveEmitLocatedFirst first emitTail =
+  let driven =
+    tail ask mods =>
+      runEmitAsked
+        ask
+        (CheckedEntry
+          (mainEntryKey (map ((mid, _, decls) => (mid, decls)) mods))
+          ExecutedMain)
+        EntryKey { moduleId = "async", binding = "runMain" }
+        (tail mods)
+        mods
+  driveModulesLocatedFirst
+    (texts mods part => first texts mods (text tail => part text (driven tail)))
+    (driven emitTail)
 
 -- ── shared terminal computations ─────────────────────────────────────────────
 -- Identical across the _main and _batch variants of the same stage, so they live
