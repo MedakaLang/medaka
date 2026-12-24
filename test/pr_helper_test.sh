@@ -645,6 +645,61 @@ rm "$RS/clone/stale"
 resync "re-run after a partial run" 0 1 yes
 
 # ---------------------------------------------------------------------------
+# The two gate drivers do not grade a stale ./medaka, and the must-fail suite does
+# not call a pin its own branch wrote DRAINED.
+# ---------------------------------------------------------------------------
+
+# A throwaway tree holding the two drivers and a stub binary. The stub is stale
+# when the ignored file `stale` exists, and `run` prints one line.
+GD="$WORK/gates"
+mkdir -p "$GD/test/must_fail_fixtures/1-old"
+cp "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/gate_native_rows.sh" \
+  "$ROOT/test/diff_compiler_must_fail.sh" "$ROOT/test/gates.toml" "$GD/test/"
+cat >"$GD/medaka" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --version) [ -z "${MEDAKA_STRICT:-}" ] || [ ! -f "$(dirname "$0")/stale" ] || { echo "stub is stale" >&2; exit 1; } ;;
+  run) echo fixed ;;
+esac
+EOF
+chmod +x "$GD/medaka"
+printf '#!/bin/sh\nexit 0\n' >"$GD/test/diff_compiler_stub.sh"
+printf 'stale\n' >"$GD/.gitignore"
+printf 'issue: 1\nwhat: a stub pin\ncmd: run a.mdk\nexit: 0\nstdout: broken\ncontrol: none stub\n' \
+  >"$GD/test/must_fail_fixtures/1-old/claim.txt"
+(
+  set -e
+  cd "$GD"
+  git init -q -b main .
+  git config user.email t@example.invalid
+  git config user.name t
+  git add -A
+  git commit -qm base
+  git update-ref refs/remotes/origin/main HEAD
+) >/dev/null 2>&1 || echo "FAIL: gate-driver fixture tree" >&2
+mkdir "$GD/test/must_fail_fixtures/2-new"
+sed 's/^issue: 1/issue: 2/' "$GD/test/must_fail_fixtures/1-old/claim.txt" >"$GD/test/must_fail_fixtures/2-new/claim.txt"
+
+# driver <name> <expect_exit> <needle> <script> [args...]
+driver() {
+  name="$1"; expect="$2"; needle="$3"; shift 3
+  out="$(env -u MEDAKA -u MEDAKA_ROOT -u NO_STALE_CHECK -u MEDAKA_STRICT sh "$@" 2>&1)"
+  rc=$?
+  if [ "$rc" -eq "$expect" ] && printf '%s\n' "$out" | grep -q -e "$needle"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL: %s — want exit %s and "%s", got exit %s:\n%s\n' "$name" "$expect" "$needle" "$rc" "$out" >&2
+  fi
+}
+driver "an old pin drains" 1 '^DRAINED    1-old ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a pin this branch adds is suspect" 1 '^SUSPECT    2-new ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a fresh binary is graded" 0 '1 passed' "$GD/test/run_gates.sh" diff_compiler_stub
+touch "$GD/stale"
+driver "must-fail refuses a stale binary" 2 '^STALE BINARY' "$GD/test/diff_compiler_must_fail.sh"
+driver "run_gates refuses a stale binary" 1 '^STALE BINARY' "$GD/test/run_gates.sh" diff_compiler_stub
+
+# ---------------------------------------------------------------------------
 # The GitLab twin, scripts/mr.sh, has its own suite (mocked curl plus throwaway git repos). It runs here
 # so the two helpers share one gate and one shard.
 if sh "$ROOT/test/mr_helper_test.sh"; then

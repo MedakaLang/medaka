@@ -375,6 +375,23 @@ for pat in "$@"; do
 done
 [ -n "$gates" ] || { echo "no gates match: $*"; exit 1; }
 
+# ── STALE ./medaka: refuse to run. ───────────────────────────────────────────────
+#
+# A stale binary writes its warning to stderr on every call and adds a field to
+# every MCP reply, so a row that asserts an empty stderr or an exact reply fails
+# on build freshness alone and reads as a compiler regression. The binary
+# compares its baked source hash with the tree, so this holds in CI as well. A
+# caller that names another binary in MEDAKA chose it: its tree is not this one.
+if [ -z "${NO_STALE_CHECK:-}" ] && [ -x "$MEDAKA" ] && [ "$MEDAKA" = "$ROOT/medaka" ] &&
+  ! _stale_msg=$(MEDAKA_STRICT=1 "$MEDAKA" --version 2>&1)
+then
+  echo "STALE BINARY — REFUSING TO RUN."
+  echo "$_stale_msg"
+  echo "Rebuild it, then re-run:  make medaka"
+  echo "(Override with NO_STALE_CHECK=1 only if you know exactly why.)"
+  exit 1
+fi
+
 # ── STALE ORACLES: refuse to run. A stale oracle does not fail — it LIES. ────────
 #
 # test/bin/* are compiled probe binaries. If one predates the compiler source, every

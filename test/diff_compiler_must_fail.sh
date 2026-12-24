@@ -139,7 +139,8 @@
 #
 # Usage:  sh test/diff_compiler_must_fail.sh
 # Exit:   0 every pinned bug still reproduces; 1 a bug DRAINED (go close the issue),
-#         a control broke, or a claim is malformed.
+#         a changed pin does not hold (SUSPECT), a control broke, or a claim is
+#         malformed; 2 the binary is missing or stale, or a tool is missing.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -150,6 +151,13 @@ FIXDIR="$ROOT/test/must_fail_fixtures"
 export MEDAKA_ROOT="$ROOT"
 
 [ -x "$MEDAKA" ] || { echo "build native first: make medaka (missing $MEDAKA)"; exit 2; }
+# A stale binary answers for a compiler that is not this tree's, and its warning
+# lands inside the bytes the rows compare, so any row could read as DRAINED.
+_stale_msg=$(MEDAKA_STRICT=1 "$MEDAKA" --version 2>&1) || {
+  echo "STALE BINARY — nothing was graded, no pin drained: $_stale_msg"
+  echo "Rebuild it, then re-run:  make medaka"
+  exit 2
+}
 [ -d "$FIXDIR" ] || { echo "missing fixture dir: $FIXDIR"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not found (needed to render check --json)"; exit 2; }
 
@@ -485,7 +493,16 @@ for d in "$FIXDIR"/*/; do
   esac
 done
 
-checked=0; repro=0; drained=0; broke=0; malformed=0
+checked=0; repro=0; drained=0; broke=0; malformed=0; suspect=0
+
+# The fixture files this branch adds or edits, committed or not. A pin that does
+# not hold on the branch that wrote it is more likely wrong than fixed. PIN_BASE
+# is empty when there is no origin/main to compare with (a shallow clone).
+PIN_BASE=$(git -C "$ROOT" merge-base origin/main HEAD 2>/dev/null) || PIN_BASE=
+{
+  [ -z "$PIN_BASE" ] || git -C "$ROOT" diff --name-only "$PIN_BASE" -- test/must_fail_fixtures
+  git -C "$ROOT" ls-files --others --exclude-standard -- test/must_fail_fixtures
+} > "$TMP/changed-pins" 2>/dev/null
 
 for dir in "$FIXDIR"/*/; do
   [ -d "$dir" ] || continue
@@ -757,6 +774,13 @@ for dir in "$FIXDIR"/*/; do
     # merge gate would make it fail OPEN on an api.github.com outage and block every merge —
     # worse than no check, and the exact failure mode the rest of this suite refuses to have.
     printf 'REPRO      %-46s (#%s: pin still reproduces — issue OPEN/CLOSED not checked here; see must_fail_census.sh)\n' "$name" "$issue"
+  elif grep -q "^test/must_fail_fixtures/$name/" "$TMP/changed-pins"; then
+    suspect=$((suspect+1))
+    printf 'SUSPECT    %-46s (issue #%s)\n' "$name" "$issue"
+    printf '  This branch adds or edits the pin, and the pin does not hold:%b\n' "$fail"
+    printf '  Do NOT close #%s on this row. Run the program by hand: a wrong claim.txt (a\n' "$issue"
+    printf '  missing newline, a wrong exit code) fails exactly like a fix does.\n'
+    echo
   else
     drained=$((drained+1))
     printf 'DRAINED    %-46s (issue #%s)\n' "$name" "$issue"
@@ -768,6 +792,8 @@ for dir in "$FIXDIR"/*/; do
     printf '     ...and that behavior no longer holds:%b\n' "$fail"
     echo
     printf '     Its CONTROL still passes, so this is a real fix, not a broken environment.\n'
+    [ -n "$PIN_BASE" ] ||
+      printf '     (No origin/main here to compare with: check that your branch did not edit this pin.)\n'
     printf '     DO THIS, IN THIS PR:\n'
     printf '       1. gh issue close %s --comment "fixed by <sha>; must-fail fixture drained"\n' "$issue"
     printf '       2. git rm -r test/must_fail_fixtures/%s\n' "$name"
@@ -777,8 +803,8 @@ for dir in "$FIXDIR"/*/; do
 done
 
 echo
-printf 'checked %d fixtures: %d still reproduce, %d DRAINED, %d control-broke, %d malformed\n' \
-  "$checked" "$repro" "$drained" "$broke" "$malformed"
+printf 'checked %d fixtures: %d still reproduce, %d DRAINED, %d SUSPECT, %d control-broke, %d malformed\n' \
+  "$checked" "$repro" "$drained" "$suspect" "$broke" "$malformed"
 [ "$dup_fail" -eq 0 ] || echo "corpus is MALFORMED: see the one-fixture-per-issue findings above"
 
 # N == 0 must be a FAILURE, not a pass. A must-fail suite that graded nothing and
@@ -795,4 +821,4 @@ if [ "$drained" -gt 0 ]; then
   echo "   per-fixture instructions above, close the issue(s), and delete the fixture(s)."
 fi
 
-[ $((drained + broke + malformed + dup_fail)) -eq 0 ]
+[ $((drained + suspect + broke + malformed + dup_fail)) -eq 0 ]
