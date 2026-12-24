@@ -11,7 +11,9 @@ import map.{Map}
 import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
-import string.{contains as hasText, lines, replaceAll, stripPrefix, trim, trimLeft}
+import string.{
+  contains as hasText, lines, replaceAll, stripPrefix, trim, trimLeft
+}
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
