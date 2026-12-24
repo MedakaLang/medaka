@@ -24,7 +24,7 @@ import frontend.ast.{Loc(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), plainBinder, authBeyond, authSub, authJoin,
   renderAuthority, authSplit, authExtend, authAppend, authIsTop,
-  authPatternClose, authIsPattern
+  authPatternClose, authIsPattern, authNorm, authOrder, linkAuthvar
 }
 import types.effect_domain.{Param(..)}
 import support.util.{contains, lookupAssoc, anyList, listLen}
@@ -4199,3 +4199,23 @@ test "what a bound leaves uncovered is decided operand by operand" =
         (map renderAuthority [prefix "a/*"])
         (beyond (prefix "a/*") (prefix "a/x")),
     ]
+
+-- A term that kept a variable of another order would change its order once
+-- that variable was solved, and one cell would be read in two orders.
+test "a variable solved from a variable of another order is its own domain's top" =
+  let path = Ref (AUnbound 1 0 (PPath None) False None)
+  let program = Ref (AUnbound 2 0 (PProgram None) False None)
+  let text = Ref (AUnbound 3 0 (PPrefix None) False None)
+  let other = Ref (AUnbound 4 0 (PPrefix None) False None)
+  linkAuthvar path (AVar text)
+  linkAuthvar program (AJoin [AVar text, AConst (PPrefix (Some "git"))])
+  linkAuthvar other (AVar path)
+  linkAuthvar text (AConst (PPrefix (Some "a/*")))
+  expectAll [
+    labelFail "path" (expectTrue (authIsTop (authNorm (AVar path)))),
+    labelFail "program" (expectTrue (authIsTop (authNorm (AVar program)))),
+    labelFail "text" (expectTrue (authIsTop (authNorm (AVar other)))),
+    expectEqual (authOrder (AConst (PPath None))) (authOrder (AVar path)),
+    expectEqual (authOrder (AConst (PProgram None))) (authOrder (AVar program)),
+    expectEqual (authOrder (AConst (PPrefix None))) (authOrder (AVar other)),
+  ]

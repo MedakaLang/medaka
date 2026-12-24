@@ -361,6 +361,23 @@ unifyIndexInOrder mctx qa qb = match (qa, qb)
     wantAuthorityWith mctx True a b
     wantAuthorityWith mctx True b a
 
+-- Two qualifiers in an invariant slot are one authority: each lies within the
+-- other.  Two written bounds of different orders never are (`unifyIndex`),
+-- and that refusal names both, where the half that failed would name one as
+-- the bound of the other.  A variable is left to the solver, which gives each
+-- side of such an equation its own domain's top (`linkAuthvar`).
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
+unifyQualifiers mctx qa qb =
+  let a = authNorm qa
+  let b = authNorm qb
+  let written t = not (authHasVars t) && not (authIsTop t)
+  match indexOrders a b
+    Some orders if written a && written b =>
+      pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
+    _ =>
+      wantAuthority mctx qa qb
+      wantAuthority mctx qb qa
+
 -- The two orders of [a] and [b] when they differ.
 indexOrders : Authority -> Authority -> Option (String, String)
 indexOrders a b = match (authOrder a, authOrder b)
@@ -1260,8 +1277,7 @@ unifyN dyn (TEff r1) (TEff r2) = unifyIndexRow dyn r1 r2
 -- authorities must cover each other, in both directions, whatever the flow.
 unifyN dyn (TAuth qa) (TAuth qb) = unifyIndex dyn.dcModule qa qb
 unifyN dyn (TQual a qa) (TQual b qb) =
-  wantAuthority dyn.dcModule qa qb
-  wantAuthority dyn.dcModule qb qa
+  unifyQualifiers dyn.dcModule qa qb
   unifyIn dyn a b
 unifyN dyn (TQual a qa) b =
   wantAuthority dyn.dcModule (authTop (authDomainTop qa)) qa

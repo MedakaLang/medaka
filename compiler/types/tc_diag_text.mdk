@@ -107,7 +107,7 @@ import types.effect_rows.{
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
 import types.effect_domain.{
-  Param, PathRefusal(..), drender, pathRefusal, orderKey, orderLabel
+  Param, PathRefusal(..), drender, isSubTop, pathRefusal, orderKey, orderLabel
 }
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
@@ -726,13 +726,17 @@ authorityPathRefusal lower upper = do
 
 -- The element of [lower] that the bound [upper] cannot admit because the two
 -- compare in different orders (`dsubN`); None when the two compare one way,
--- or [upper] is a whole domain.
+-- or [upper] is a whole domain.  A whole domain in [lower] is no such
+-- element: it is outside any narrower bound in every order.
 export
 orderRefusal : Authority -> Authority -> Option Param
 orderRefusal lower upper = match (authConsts lower, authConsts upper)
   (Some los, Some (his@(_ :: _))) =>
     let foreign =
-      p => orderKey p /= "" && not (anyList (h => orderKey h == orderKey p) his)
+      p =>
+        orderKey p /= ""
+          && not (isSubTop p)
+          && not (anyList (h => orderKey h == orderKey p) his)
     findMap (p => if foreign p then Some p else None) los
   _ => None
 

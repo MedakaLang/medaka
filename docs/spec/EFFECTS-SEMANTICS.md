@@ -891,11 +891,17 @@ the two meet. An element of one order lies within no element of another, at
 the top of a type and under a type constructor alike, so a path authority is
 not within the text bound `String @"a/*"` and the bound that holds it names
 its label, `String @FileRead "a/*"`. A variable stands for an authority of its
-own domain's order: solved from a path or a program authority of another
-order it is its domain's top, and solved from a text authority in a path or a
-program domain it is that authority read in the domain's order. Two indices of
-different orders are never equal (`T-AUTHORITY-DOMAIN`), since an invariant
-slot such as a `Ref` would otherwise be written at one and read at the other.
+own domain's order. Solved from a written text bound in a path or a program
+domain, it is that bound read in the domain's order. Solved from anything else
+of another order it is its domain's top: a path or a program authority, and a
+variable of any other order, a text one included, since a term that kept the
+variable would change its order once the variable was solved. So a function
+that moves a value from a text-indexed type into a path-indexed one keeps a
+bound only where its signature writes the bound out
+(`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. Two
+indices of different orders are never equal (`T-AUTHORITY-DOMAIN`), and
+neither are two written qualifiers in an invariant slot, since a `Ref` would
+otherwise be written at one and read at the other.
 Ill-formed in the same way is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
