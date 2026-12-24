@@ -204,3 +204,38 @@ loads scratch stem =
       expectEqual (Ok (0, driven, "")) (drive scratch "\{stem}.mjs"),
       expectEqual (Ok (0, driven, "")) (drive scratch "\{stem}.bytes.mjs"),
     ]
+
+edgeBuild : String -> <Exec, IO> Result String (Int, String, String)
+edgeBuild scratch =
+  built "wasmgc/edge" "\{corpus ()}/hello.mdk" "\{scratch}/hello.wasm"
+
+test "edge build: a file no build wrote is not replaced by a loader" =
+  let refuses name =
+    inFreshDirOf
+      (scratch =>
+        let place = "\{scratch}/\{name}"
+        match writeFile place "kept\n"
+          Err e => fail e
+          Ok _ => match edgeBuild scratch
+            Err e => fail e
+            Ok (code, out, err) => expectAll [
+              expectEqual 1 code,
+              expectTextContainsAll
+                [
+                  "writes a loader to `\{place}`, which is a file no build wrote",
+                ]
+                (out ++ err),
+              expectEqual (Ok "kept\n") (readFile place),
+              expectEqual (Ok "\{name}\n") (listing scratch),
+            ])
+      (msg => fail msg)
+  expectAll (map refuses ["hello.mjs", "hello.bytes.mjs", "medaka_host.mjs"])
+
+test "edge build: a second build replaces the loaders of the first" =
+  inFreshDirOf
+    (scratch => match (edgeBuild scratch, edgeBuild scratch)
+      (Ok (first, _, _), Ok (second, _, err)) =>
+        expectEqual (0, 0, "") (first, second, err)
+      (Err e, _) => fail e
+      (_, Err e) => fail e)
+    (msg => fail msg)

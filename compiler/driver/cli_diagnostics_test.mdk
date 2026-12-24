@@ -1877,3 +1877,58 @@ test "an escaped excerpt keeps the caret under what it marks" =
         )
         (code, excerpt, caret)
   held source "" (dir => ["check", "\{dir}/main.mdk"]) marks
+
+-- ── a program `run` would not start ───────────────────────────────────────
+
+test "manifest refuses a `main` that is a function, as run does" =
+  let refused ran = match ran
+    Ok (1, "", err) =>
+      expectTrue
+        (contains
+          "main.mdk:1:10: `main` must be a value, not a function; write `main = ...`"
+          err)
+    other => fail (debug other)
+  let run args = held "main () = println \"x\"\n" "" args refused
+  expectEach [
+    ("manifest", run (dir => ["manifest", "\{dir}/main.mdk"])),
+    ("run", run (dir => ["run", "\{dir}/main.mdk"])),
+  ]
+
+test "a policy's unknown label is a warning, and the program runs" =
+  let policy = "[agent.capabilities]\nStdout = true\nFileRaed = \"in/*\"\n"
+  let warned ran = match ran
+    Ok (0, "1\n", err) =>
+      expectTrue
+        (contains
+          "p.toml: `FileRaed` is no effect label of the host's, and no module of this program declares it: the line grants nothing; did you mean `FileRead`?"
+          err)
+    other => fail (debug other)
+  held
+    "main = println 1\n"
+    policy
+    (dir => ["run", "--policy", "\{dir}/p.toml", "\{dir}/main.mdk"])
+    warned
+
+test "a reserved name declared twice is one error at each declaration" = expectEach
+  [
+    (
+      "effect IO",
+      checks (only "effect IO\neffect IO\nmain = println 1\n") [
+        "error: main.mdk:1:7: duplicate definition of `IO`; rename this built-in effect label",
+        "error: main.mdk:2:7: duplicate definition of `IO`; rename this built-in effect label",
+      ],
+    ),
+    (
+      "a built-in type",
+      checks (only "data Int = A\ndata Int = B\nmain = println 1\n") [
+        "error: main.mdk:1:5: `Int` is a built-in type; rename the declaration",
+        "error: main.mdk:2:5: `Int` is a built-in type; rename the declaration",
+      ],
+    ),
+    (
+      "a program's own",
+      checks (only "effect Foo\neffect Foo\nmain = println 1\n") [
+        "error: main.mdk:2:7: duplicate definition of `Foo`; rename this effect",
+      ],
+    ),
+  ]

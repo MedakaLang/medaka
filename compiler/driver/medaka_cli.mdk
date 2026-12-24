@@ -150,12 +150,13 @@ import driver.diagnostics.{
   CheckFiles(..), ppDiagOrBare, frontProgramOf, CheckDrive(..), CheckDump(..),
   frontEnd, checkFrontDrive, FrontProgram(..), FrontInput(..), FrontPolicy(..),
   FrontOutput(..), FrontDriveIn(..), ppDiagCliSrc, ppDiagCliLines,
-  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..),
-  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
-  sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
-  siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
-  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
-  residualOrGeneric, mainShapeWarnings
+  mainEntryError, ppMainEntryError, readFileSafe, ppDiagBuckets,
+  stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax,
+  Severity(..), Severity(..), cjAllToJson, pendingStaleNotice, sourceReadDiag,
+  pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
+  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
+  readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
+  mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -2943,11 +2944,20 @@ runManifestArgs (ManifestArgs None _) =
 runManifestArgs (ManifestArgs (Some target) fn) =
   match analyzeTarget "manifest" target fn
     Err diags => dieMsg diags
-    Ok analysis => match runManifest analysis fn
-      Ok toml =>
-        putStr toml
-        remarkManifest target toml
-      Err refusal => dieMsg refusal
+    -- `main` is judged as `run` judges it: one it would refuse to start has no
+    -- manifest to grant.
+    Ok analysis =>
+      let refused =
+        if fn == "main" then
+          mainEntryError analysis.eaTarget.tiEntryDecls
+        else
+          None
+      match (refused, runManifest analysis fn)
+        (Some d, _) => dieMsg (ppMainEntryError (readFileSafe target) target d)
+        (None, Ok toml) =>
+          putStr toml
+          remarkManifest target toml
+        (None, Err refusal) => dieMsg refusal
 
 -- Prints what `manifestRemarks` says about the manifest [toml] of the program
 -- at [target].  The manifest is the answer and stays alone on standard output;

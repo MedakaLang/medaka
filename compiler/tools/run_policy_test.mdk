@@ -1,12 +1,12 @@
 import tools.run_policy.{
-  RunPolicy(..), Grant(..), decidingEntries, entryCount, readPolicy,
-  policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn,
-  manifestRemarks, loadedRemarks, machineRemarks, testRemarks
+  labelRemarks, RunPolicy(..), Grant(..), decidingEntries, entryCount,
+  readPolicy, policyEntries, policyFileBounds, policyRemarks, policyProfile,
+  absoluteIn, manifestRemarks, loadedRemarks, machineRemarks, testRemarks
 }
-import frontend.ast.{TyConOrigin(..), effParamSurface}
+import frontend.ast.{Decl(..), TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
-import string.{contains, startsWith}
-import list.{mapWithIndex, unique}
+import string.{contains, split, startsWith}
+import list.{drop, mapWithIndex, take, unique}
 import types.capability_manifest.{
   FrozenAtom(..), FrozenAuthority(..), FrozenVariable(..)
 }
@@ -49,6 +49,37 @@ test "a policy file grants each label under [agent.capabilities] as written" = e
       ])
       (grantsIn
         "[agent.capabilities]\nStdout = true\n\n[agent.capabilities.Net]\nHost = \"api.github.com\"\nMethod = [\"GET\", \"POST\"]\nPort = true\n"),
+  ]
+
+test "a policy file that opens a table twice is refused" = expectAll [
+  expectErrContains
+    "table 'agent.capabilities' is opened twice"
+    (grantsIn
+      "[agent.capabilities]\nStdout = true\n[agent.capabilities]\nFileRead = \"in/*\"\n"),
+  expectErrContains
+    "opened twice"
+    (grantsIn "[package]\nname = \"p\"\n\n[package]\nversion = \"1\"\n"),
+]
+
+test "a key that is no label of the host's or the program's is remarked" =
+  let declares name = DEffect True name None [] OriginUnresolved None
+  let program =
+    [("main", [declares "Audit"]), ("log.store", [declares "Store"])]
+  let remarked keys =
+    map
+      (r => take 1 (drop 1 (split "`" r)))
+      (labelRemarks program RunPolicy {
+        file = "p.toml",
+        grants = map (key => (key, Whole)) keys,
+        declared = [],
+      })
+  expectAll [
+    expectEqual
+      []
+      (remarked ["Stdout", "FFI", "Audit", "Store", "log.store.Store"]),
+    expectEqual
+      [["Bogus"], ["FileRaed"], ["log.store.Audit"], ["zed.Audit"]]
+      (remarked ["Bogus", "FileRaed", "Stdout", "log.store.Audit", "zed.Audit"]),
   ]
 
 test "a policy file's other tables are not the policy" = expectAll [

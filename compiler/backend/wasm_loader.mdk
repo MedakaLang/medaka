@@ -9,6 +9,7 @@
 -- runtime compilation).  Both install exactly the edge slice set, never by user
 -- agent, and export `run` and a default `{ fetch }`.
 
+import string.{contains}
 import support.util.{escStr, escOneHex2}
 import types.target_profile.{TargetProfile, profileName}
 
@@ -45,11 +46,20 @@ isUrlSafe n =
     || n >= 97 && n <= 122
     || any (== n) [33, 39, 40, 41, 42, 45, 46, 47, 95, 126]
 
+hostImport : String
+hostImport =
+  "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n"
+
+-- Whether [text] is a loader this module wrote, for any wasm file: a rebuild
+-- replaces it, and a build replaces no other file of its name.
+export
+isEdgeLoader : String -> Bool
+isEdgeLoader text = contains hostImport text
+
 -- The part of the loader both forms share: the profile and the two exports.
 loaderBody : String
 loaderBody =
-  "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n"
-    ++ "const profile = \"\{edgeProfileName}\";\n"
+  "\{hostImport}const profile = \"\{edgeProfileName}\";\n"
     ++ "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"
     ++ "export default {\n"
     ++ "  async fetch(request) {\n"
