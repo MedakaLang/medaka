@@ -13,7 +13,9 @@ import frontend.ast.{
   EvId(..), ImplSource(..), Loc, Require(..), Route(..), Ty, TyConOrigin(..),
   preludeQualified
 }
-import list.{drop, findMap, get, indexed, reverse, sortBy, uniqueBy, zip}
+import list.{
+  drop, findMap, get, indexed, reverse, sortBy, unique, uniqueBy, zip
+}
 import map as IntMap
 import map.{Map}
 import string.{join, stripPrefix}
@@ -673,7 +675,16 @@ renderGoal (VarNames seen count) (PosedGoal iface args) = Goal {
   -- the precedence at which a compound argument takes its parentheses
   goalArgs = map (ppGo seen count 3) args,
   goalOpen = any (arg => isNonEmptyL (monoUnboundIds arg)) args,
+  goalTypes = unique (flatMap declaredTypes args),
 }
+
+-- The types of [t] that a module declares, each with the module.
+declaredTypes : Mono -> List (String, String)
+declaredTypes t = match normalize t
+  TCon name (OriginModule m) => [(name, m)]
+  TApp a b | TFun a _ b => declaredTypes a ++ declaredTypes b
+  TQual a _ => declaredTypes a
+  TCon _ _ | TVar _ | TRigid _ | TEff _ | TAuth _ => []
 
 interfaceId : IfaceRef -> InterfaceId
 interfaceId iface = InterfaceId {

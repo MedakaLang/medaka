@@ -3294,7 +3294,7 @@ implChosen line owner head declared answer =
   let text = resultText answer
   expectAll [
     expectEqual
-      "area : a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}`\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
+      "area : a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}` (`\{head}` of module `shapes`)\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
       text,
     expectTrue (stringLength text < 600),
   ]

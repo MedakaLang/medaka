@@ -297,7 +297,10 @@ A row's `status` is `impl` (with the impl's `requires` and what answered each), 
 caller supplies the impl; `constraint` is its index among those of the declaration `of`
 names, the index a call's `call_constraint` rows have), `builtin`, `not_decided` (with
 `unmet`: the goal, the reason and the candidate impls), or `withheld`. Type variables have
-the names the declaration around the use writes. In a program with errors only `not_decided`
+the names the declaration around the use writes. A goal writes a type by its name alone,
+and two modules may declare a type of one name, so `goalTypes` gives the module of each
+type a module declares, and the text says it after the goal, the prelude's left out:
+``goal `Eq Entry` (`Entry` of module `stock`)``. In a program with errors only `not_decided`
 rows say more than `withheld`, which shows no goal either, since an error can change what
 the compiler chose anywhere; `errorCount` and `withheldBecause` say so. A `superinterfaces`
 entry can be `not_carried`: the call does not read it, which says nothing about whether it

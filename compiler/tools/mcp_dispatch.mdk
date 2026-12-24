@@ -584,6 +584,14 @@ premiseLines sources (FromInstance ins) =
       ++ flatMap (lines "its superinterface") ins.insSupers)
 premiseLines _ (FromGiven _ _ | BuiltIn _ | NoEvidence _) = []
 
+-- Which module declares each type a goal names, the prelude's left out: a name
+-- alone does not say it where two modules declare a type of the name.
+typesText : Sources -> Goal -> String
+typesText sources goal = match filter ((_, m) => m /= "core") goal.goalTypes
+  [] => ""
+  types =>
+    " (\{join "; " (map ((name, m) => "`\{name}` of module `\{sources.scNames m}`") types)})"
+
 findingLines : SourceIndex -> Sources -> Finding -> List String
 findingLines index sources (Finding site verdict) =
   let range = andThen (spanOf site.dsPlace) (locToLspRange index)
@@ -591,7 +599,11 @@ findingLines index sources (Finding site verdict) =
     (Some at, InNotation _) => "(by \{rangeText at})"
     (Some at, _) => rangeText at
     (None, _) => "(no position)"
-  let goal = option "" (g => ", goal `\{goalText g}`") (shownGoal site verdict)
+  let goal =
+    option
+      ""
+      (g => ", goal `\{goalText g}`\{typesText sources g}")
+      (shownGoal site verdict)
   let body = match (verdict, site.dsBody)
     (Decided _, Some DefaultBody) => [
       "  the impl does not define the method: the interface's default body runs",
@@ -648,6 +660,16 @@ useFields use =
 goalFields : Sources -> Goal -> List (String, Json)
 goalFields sources goal =
   ("goal", JString (goalText goal))
+    :: (
+      "goalTypes",
+      jArray
+        (map
+          ((name, m) => jObject [
+            ("type", JString name),
+            ("module", JString (sources.scNames m)),
+          ])
+          goal.goalTypes),
+    )
     :: option
       []
       (m => [("interfaceModule", JString (sources.scNames m))])
