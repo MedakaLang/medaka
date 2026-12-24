@@ -10745,6 +10745,8 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
     go env (PLit (LFloat f)) =
       emitTestBranch e (emitFloatLitEq e v f) failL
       env
+    -- Unit has one value, so there is nothing to test.
+    go env (PLit LUnit) = env
     -- range pattern (G6): `lo <= v && v <= hi` (`..=`) or `lo <= v && v < hi` (`..`),
     -- on the tagged immediate words (the `n*2+1` transform is strictly monotonic for
     -- both Int and Char, so the tagged comparison matches the untagged one).  Mirrors
