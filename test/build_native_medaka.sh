@@ -128,8 +128,9 @@ BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # this tree's. A change that makes a compiler build faster therefore reaches a tree
 # only when its builder is replaced, which nothing does but a two-stage build, and a
 # tree whose builder prints this tree's IR never takes one. Such a change raises
-# BUILDER_GENERATION. A kept builder of another generation is replaced by the next
-# build that may leave one: the tree takes the box's builder of this generation
+# BUILDER_GENERATION. A kept builder of an earlier generation is replaced by the next
+# build that may leave one (a later one stays: a tree switched back to an older
+# branch builds with it as well): the tree takes the box's builder of this generation
 # (BUILDER_KEY), or goes two stages, of which the old builder still does the first
 # (see STAGE A BY THE BUILDER). One build pays for it; the builder's stores are
 # keyed on its identity, so the new one's start empty.
@@ -1089,11 +1090,15 @@ builder_same_passes() {
   [ "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" = "$FP_BACKEND" ]
 }
 
-# BUILDER_OLD: the kept builder is of another generation (see THE BUILDER'S
-# GENERATION), in a build that may leave a builder behind.
+# BUILDER_OLD: the kept builder is of an earlier generation, or of none (see THE
+# BUILDER'S GENERATION), in a build that may leave a builder behind.
 BUILDER_OLD=0
+BUILDER_KEPT_GENERATION="$(cat "$BUILDER_GENERATION_STAMP" 2>/dev/null)"
+case "$BUILDER_KEPT_GENERATION" in
+  ''|*[!0-9]*) BUILDER_KEPT_GENERATION=0 ;;
+esac
 if [ -x "$BUILDER" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
-   && [ "$(cat "$BUILDER_GENERATION_STAMP" 2>/dev/null)" != "$BUILDER_GENERATION" ]; then
+   && [ "$BUILDER_KEPT_GENERATION" -lt "$BUILDER_GENERATION" ]; then
   BUILDER_OLD=1
 fi
 
@@ -1126,7 +1131,7 @@ if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
    && [ -s "$PKG_KEEP_DIR/package.o" ] && [ -x "$BUILDER" ]; then
   if [ "$BUILDER_OLD" = "1" ]; then
-    echo "builder: the kept builder is of generation '$(cat "$BUILDER_GENERATION_STAMP" 2>/dev/null)' and this tree's builds want $BUILDER_GENERATION, so this build takes two stages and leaves a new one."
+    echo "builder: the kept builder is of generation $BUILDER_KEPT_GENERATION and this tree's builds want $BUILDER_GENERATION, so this build takes two stages and leaves a new one."
   else
     ONE_STAGE=1
   fi

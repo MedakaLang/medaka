@@ -104,7 +104,7 @@
 | `test/check_agent_doc_symbols.sh` | DOC-ROT | none | N | NO | NATIVE-KIND-RUNNER | — | 588 | REWRITE: probe/static text becomes library calls |
 | `test/check_doc_links.sh` | DOC-ROT | none | N | NO | NATIVE-KIND-RUNNER | — | 454 | REWRITE: probe/static text becomes library calls |
 | `test/check_keyword_sync.sh` | RATCHET/LEDGER | none | N | NO | NATIVE-KIND-RUNNER | — | 117 | REWRITE: probe/static text becomes library calls |
-| `test/check_removed_constructs.sh` | GOLDEN | native | N | NO | NATIVE-KIND-RUNNER | — | 273 | WRAP: spawns ./medaka + diffs, module does the same |
+| `test/check_removed_constructs_test.mdk` | GOLDEN | native | N | NO | NATIVE-KIND-RUNNER | — | 273 | WRAP: spawns ./medaka + diffs, module does the same |
 | `test/check_spec_clause_labels.sh` | DOC-ROT | none | N | NO | NATIVE-KIND-RUNNER | — | 372 | REWRITE: probe/static text becomes library calls |
 | `test/check_syntax_examples.sh` | GOLDEN | native (check + run, interpreter path) | N | NO | NATIVE-KIND-RUNNER, SECTION-SPLIT | 23273 | 662 | WRAP: spawns ./medaka + diffs, module does the same |
 | `test/cross_project_deps_test.mdk` | GOLDEN | native (check/run/build+exec) | N | YES | — | 1703 | 82 | DONE: was `cross_project_deps.sh` + `cross_project_twonames.sh`, folded into one native gate |

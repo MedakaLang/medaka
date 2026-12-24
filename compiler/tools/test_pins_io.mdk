@@ -7,10 +7,15 @@ import driver.loader.{findProjectRoot}
 import fs.{isFile}
 import support.util.{contains, filterList}
 import tools.test_pins.{TestPin, parsePins}
-import string.{drop, startsWith}
+import list.{unique}
+import string.{drop, startsWith, stripSuffix}
 
+-- `contextSpellings` is the root as a failure's text may write it before a file
+-- of the project, each with its final `/`: canonically, as the loader finds it
+-- from the target as typed, and as the target itself was typed.
 public export data PinContext = PinContext {
   contextRoot : String,
+  contextSpellings : List String,
   contextFile : String,
   contextPins : List TestPin,
 }
@@ -24,12 +29,25 @@ ledgerName = "medaka-test-pins.toml"
 -- error. contextFile is the canonical root-relative selector.
 export
 loadPinContext : String -> <IO> Result String PinContext
-loadPinContext target =
+loadPinContext target = do
   let targetPath = canonicalOrSelf target
   let targetDir = dirOf targetPath
-  match findProjectRoot targetDir
-    Some root => loadAtRoot (canonicalOrSelf root) targetPath
-    None => loadAtRoot (canonicalOrSelf targetDir) targetPath
+  context <- loadAtRoot
+    (canonicalOrSelf (optionOr targetDir (findProjectRoot targetDir)))
+    targetPath
+  Ok ({ context | contextSpellings = rootSpellings target context })
+
+rootSpellings : String -> PinContext -> <IO> List String
+rootSpellings target context =
+  let typedDir = dirOf target
+  let found = optionOr typedDir (findProjectRoot typedDir)
+  let typed = optionOr "" (stripSuffix context.contextFile target)
+  unique
+    (filterList (/= "") [
+      joinPath context.contextRoot "",
+      joinPath found "",
+      typed,
+    ])
 
 loadAtRoot : String -> String -> <IO> Result String PinContext
 loadAtRoot root target = do
@@ -37,8 +55,12 @@ loadAtRoot root target = do
   let ledger = joinPath root ledgerName
   match ledgerPresent root ledger
     Err err => Err err
-    Ok False =>
-      Ok PinContext { contextRoot = root, contextFile = file, contextPins = [] }
+    Ok False => Ok PinContext {
+      contextRoot = root,
+      contextSpellings = [],
+      contextFile = file,
+      contextPins = [],
+    }
     Ok True => do
       _ <- relativeToRoot root (canonicalOrSelf ledger)
       match readFile ledger
@@ -50,6 +72,7 @@ loadAtRoot root target = do
           _ <- validatePinFiles root pins
           Ok PinContext {
             contextRoot = root,
+            contextSpellings = [],
             contextFile = file,
             contextPins = filterList (pin => pin.pinFile == file) pins,
           }

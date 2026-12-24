@@ -10824,6 +10824,9 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
       emit e (rtLine e r "i64" "mdk_string_eq" (i64Ops [v, lit]))
       emitWordEqTest e r "3" failL
       env
+    go env (PLit (LFloat f)) =
+      emitTestBranch e (emitFloatLitEq e v f) failL
+      env
     -- range pattern (G6): `lo <= v && v <= hi` (`..=`) or `lo <= v && v < hi` (`..`),
     -- on the tagged immediate words (the `n*2+1` transform is strictly monotonic for
     -- both Int and Char, so the tagged comparison matches the untagged one).  Mirrors
@@ -10881,6 +10884,11 @@ emitWordEqTest : Emit -> String -> String -> String -> Unit
 emitWordEqTest e word k failL =
   let cmp = freshReg e
   emit e "  \{cmp} = icmp eq i64 \{word}, \{k}"
+  emitTestBranch e cmp failL
+
+-- go on where the `i1` [cmp] holds, else branch to failL
+emitTestBranch : Emit -> String -> String -> Unit
+emitTestBranch e cmp failL =
   let ok = "refok" ++ intToString (freshLocal e)
   emit e "  br i1 \{cmp}, label %\{ok}, label %\{failL}"
   emit e (ok ++ ":")
@@ -11378,7 +11386,26 @@ emitLitChain e env roots arms foc rest xs0 dft slot endL ftL rty = go xs0
       emitTree e env roots arms rest slot endL ftL rty sub
       emit e (next ++ ":")
       go more
-    go _ = gapU e "non-Int literal switch (no Float / Bool literal heads)"
+    go ((CTBranch (HLit (LFloat f)) sub) :: more) =
+      let cmp = emitFloatLitEq e foc f
+      let n = intToString (freshLocal e)
+      let yes = "lityes" ++ n
+      let next = "litnext" ++ n
+      emit e "  br i1 \{cmp}, label %\{yes}, label %\{next}"
+      emit e (yes ++ ":")
+      emitTree e env roots arms rest slot endL ftL rty sub
+      emit e (next ++ ":")
+      go more
+    go _ = gapU e "a literal switch head of an unexpected type"
+
+-- Whether the Float word [v] equals the literal [f], as an `i1`: IEEE equality,
+-- so a zero matches a zero of either sign and a NaN matches nothing.
+emitFloatLitEq : Emit -> String -> Float -> String
+emitFloatLitEq e v f =
+  let d = unboxFloat e v
+  let r = freshReg e
+  emit e "  \{r} = fcmp oeq double \{d}, \{ensureFloatDot (floatToString f)}"
+  r
 
 -- ── small list helpers ────────────────────────────────────────────
 takeS : Int -> List a -> List a
@@ -11739,7 +11766,7 @@ trmcRenameEnv ((PVar x _ _) :: ps) ((_, op) :: rest) =
 trmcRenameEnv (_ :: ps) (_ :: rest) = trmcRenameEnv ps rest
 trmcRenameEnv _ [] = omEmpty
 
--- single-clause TRMC body in TAIL position: descend CIf/CLet/CLetGroup wrappers,
+-- single-clause TRMC body in TAIL position: descend CIf/CLet/CLetGroup/CBlock wrappers,
 -- emit each leaf via the TRMC context (cons leaf or base leaf).  Mirrors
 -- emitFnBody's CIf descent but redirects the value leaves.  CLet/CLetGroup descend
 -- only their (self-free, verified by trmcBodyOk) simple value-binding shapes; any
@@ -11767,6 +11794,9 @@ emitTrmcBody e env (CLetGroup binds b) =
     emitTrmcBody e env2 b
   else
     emitTrmcLeaf e env (CLetGroup binds b)
+emitTrmcBody e env (CBlock [CSExpr ex]) = emitTrmcBody e env ex
+emitTrmcBody e env (CBlock (s :: rest@(_ :: _))) =
+  emitTrmcBody e (emitBlockLead e env s rest) (CBlock rest)
 -- B-match-descent (TRMC-DESIGN §"Phase 2 sub-part 3"): a TAIL-position decision
 -- tree.  Emit the scrutinee, then walk the SAME decision-tree machinery as
 -- emitDecision (emitTree) but keep `e.trmcCtx` LIVE — so each arm body is descended
@@ -12140,34 +12170,14 @@ emitGDispBody e env (CDecision scrut arms tree) =
   emit e "  unreachable"
 emitGDispBody e env ex = emitGDispLeaf e env ex
 
--- block TAIL descent: emit the prefix statements exactly as emitBlock does
--- (minus its float-let unboxing specialization — a boxed binding is the
--- universal rep, semantics unchanged), then descend the final CSExpr.  The
--- detection only sanctions blocks whose LAST statement is a CSExpr
--- (lastStmtExpr); any other tail form falls to the base leaf (member-free by
--- detection, so emitting it whole as a value is sound).
+-- block TAIL descent: emit the prefix statements exactly as emitBlock does, then
+-- descend the final CSExpr.  The detection only sanctions blocks whose LAST
+-- statement is a CSExpr (lastStmtExpr); any other tail form falls to the base
+-- leaf (member-free by detection, so emitting it whole as a value is sound).
 emitGDispBlock : Emit -> OrdMap (String, LTy) -> List CStmt -> Unit
 emitGDispBlock e env [CSExpr ex] = emitGDispBody e env ex
-emitGDispBlock e env ((CSExpr ex) :: rest) =
-  let _ = emitExpr e env ex
-  emitGDispBlock e env rest
-emitGDispBlock e env ((CSLet _ (PVar x _ _) ex) :: rest) =
-  let (v, ty) = emitExpr e env ex
-  emitGDispBlock e (omInsert x (v, ty) env) rest
-emitGDispBlock e env ((CSLet _ PWild ex) :: rest) =
-  let _ = emitExpr e env ex
-  emitGDispBlock e env rest
-emitGDispBlock e env ((CSLet _ pat ex) :: rest) =
-  let (v, _) = emitExpr e env ex
-  if refutableCsLet e pat then
-    let env2 = emitRefutableCsLet e env pat v
-    emitGDispBlock e env2 rest
-  else
-    let env2 = bindPattern e env pat v (CBlock rest)
-    emitGDispBlock e env2 rest
-emitGDispBlock e env ((CSAssign x ex) :: rest) =
-  let (v, ty) = emitExpr e env ex
-  emitGDispBlock e (omInsert x (v, ty) env) rest
+emitGDispBlock e env (s :: rest@(_ :: _)) =
+  emitGDispBlock e (emitBlockLead e env s rest) rest
 emitGDispBlock e env stmts = emitGDispLeaf e env (CBlock stmts)
 
 -- a group TAIL leaf.  Three classes, matching the detection's dispLeafOk:
@@ -12537,9 +12547,8 @@ workerRetTy : Bool -> String
 workerRetTy True = "double"
 workerRetTy False = "i64"
 
--- emit a worker-mode let-block: bind each leading CSLet (float RHS → unboxed double
--- LTFloatU, same as emitBlock; else normal), then emit the final CSExpr in tail
--- (double-return) mode. Gated by floatWorkerBlockOk, so the shape is guaranteed.
+-- emit a worker-mode let-block: bind each leading CSLet as emitBlock does, then
+-- emit the final CSExpr in tail (double-return) mode. Gated by floatWorkerBlockOk, so the shape is guaranteed.
 emitFnBodyDBlock : Emit ->
   OrdMap (String, LTy) ->
   String ->
@@ -12553,13 +12562,7 @@ emitFnBodyDBlock e env0 self worker fp arity floatRet xs0 = go env0 xs0
   where
     go env ((CSExpr ex) :: []) =
       emitFnBodyD e env self worker fp arity floatRet ex
-    go env ((CSLet _ (PVar x _ _) rhs) :: rest) =
-      if computesAsDouble env rhs then
-        let d = emitFloatD e env rhs
-        go (omInsert x (d, LTFloatU) env) rest
-      else
-        let (v, ty) = emitExpr e env rhs
-        go (omInsert x (v, ty) env) rest
+    go env (s :: rest@(_ :: _)) = go (emitBlockLead e env s rest) rest
     go _env _ =
       gapU
         e

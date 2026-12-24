@@ -4,7 +4,7 @@ name: Nightly
 # test/CI-COVERAGE-EXCEPTIONS.txt for the retired ledger entries this workflow
 # replaces — workstream item T-4, .claude/workstreams/TESTING.md).
 #
-#   check_removed_constructs  ~2-3 min tree-wide scan. Correct and cheap, just too
+#   check_removed_constructs  ~17 min tree-wide scan. Correct, just too
 #                              slow for every push. Here it is a NORMAL pass/fail
 #                              job — a red run is a genuine regression.
 #
@@ -94,15 +94,8 @@ jobs:
         with:
           binary: build
 
-      # check_removed_constructs.sh invokes ./medaka directly (no test/bin oracle
-      # needed) and derives its own root via `dirname "$0"`, but MEDAKA_ROOT is
-      # exported anyway per the documented footgun: some scripts in this suite
-      # silently misresolve stdlib without it when the binary isn't run from the
-      # exact directory it expects.
       - name: Tree-wide scan for stale removed-construct usage
-        env:
-          MEDAKA_ROOT: ${{ github.workspace }}
-        run: bash test/check_removed_constructs.sh
+        run: ./medaka test --native test/check_removed_constructs_test.mdk
 
       - name: File or update the known-red issue on failure
         if: failure() || cancelled()

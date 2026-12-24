@@ -1,0 +1,43 @@
+-- A block in tail position binds a local recursive function: in a function that
+-- returns a `Float`, in a loop over a `Float`, and in a constructor-tail group.
+-- `down` is not called in `unused`, so no pass removes or lifts it first.
+--
+-- By hand:
+--   unused is 7.0
+--   total 3 0.5 adds count 3 + count 2 + count 1 = 6 to 0.5: 6.5
+--   evens 5 is [5 * 2, odds 4 ...]: 10, then 4 + 100, then 6, then 2 + 100, then 2
+
+unused : Int -> Float
+unused n =
+  let rec down m = if m <= 0 then True else down (m - 1)
+  7.0
+
+total : Int -> Float -> Float
+total n acc =
+  if n <= 0 then
+    acc
+  else
+    let rec count m k = if m <= 0 then k else count (m - 1) (k + 1)
+    let c = intToFloat (count n 0)
+    total (n - 1) (acc + c)
+
+evens : Int -> List Int
+evens n =
+  if n <= 0 then
+    []
+  else
+    let rec twice m k = if m <= 0 then k else twice (m - 1) (k + 2)
+    twice n 0 :: odds (n - 1)
+
+odds : Int -> List Int
+odds n =
+  if n <= 0 then
+    []
+  else
+    let rec down m = if m <= 0 then True else down (m - 1)
+    n + 100 :: evens (n - 1)
+
+main =
+  println (unused 3)
+  println (total 3 0.5)
+  println (debug (evens 5))

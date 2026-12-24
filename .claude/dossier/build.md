@@ -230,8 +230,9 @@ stage, nothing replaced a tree's builder, and a one-stage build is as fast as it
 is, because the unit store's keys, the program record and the module store are the
 builder's code. A tree therefore built with the emitter logic of whatever commit last
 took two stages there. `BUILDER_GENERATION` in the build script is raised by a change
-that makes a compiler build faster; a kept builder with another generation in
-`.medaka/builder/generation` is replaced by the next build that may leave one: it takes
+that makes a compiler build faster; a kept builder with an earlier generation in
+`.medaka/builder/generation` is replaced by the next build that may leave one (a later
+one stays, so switching back to an older branch costs nothing): it takes
 the box's stored builder of this generation, or goes two stages with the old builder
 doing stage A. The generation is in the stored builder's key. Each new builder starts its stores empty, so raise it for a
 measured win only.

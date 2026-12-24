@@ -86,7 +86,7 @@
 #
 # `check_removed_constructs` and `fuzz_diff` (T-4) — COVERED by .github/workflows/nightly.yml,
 # on a schedule (+ workflow_dispatch). Neither belongs on the PR path: check_removed_constructs
-# is a correct but slow (~2-3 min) tree-wide scan, and fuzz_diff is a nondeterministic FUZZER
+# is a correct but slow (~17 min) tree-wide scan, and fuzz_diff is a nondeterministic FUZZER
 # (a green PR run would prove nothing; a red one might not reproduce), so it FILES findings
 # rather than failing. The coverage gate scans EVERY workflow under .github/workflows/, not
 # just ci.yml, so it sees both named literally in nightly.yml and classifies them as covered

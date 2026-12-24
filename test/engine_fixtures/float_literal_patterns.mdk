@@ -1,0 +1,77 @@
+-- A Float literal pattern matches by `==`: a zero of either sign matches `0.0`,
+-- and a NaN matches no literal.
+data P = P { a : Float, b : Int }
+
+arms : Float -> Int
+arms x = match x
+  1.5 => 1
+  0.0 => 2
+  1e+300 => 3
+  _ => 4
+
+-- the two-arm form, as a value and as the tail of a loop
+two : Float -> Float
+two x = match x
+  0.0 => 1.0
+  _ => 2.0
+
+count : Float -> Int -> Int
+count x n = match x
+  0.0 => n
+  _ => count (x - 0.5) (n + 1)
+
+nested : (Float, Option Float) -> Int
+nested x = match x
+  (1.5, Some 2.5) => 1
+  (1.5, Some y) if y > 3.0 => 2
+  (_, None) => 3
+  (z, Some 0.0) | (z, Some 1.0) => floatToInt z
+  _ => 5
+
+field : P -> Int
+field p = match p
+  P { a = 1.5, b } => b
+  P { a, b = 2 } => floatToInt a
+  _ => 3
+
+guarded : Option Float -> Int
+guarded x
+  | (Some 1.5) <- x = 1
+  | (Some (y@2.5)) <- x = floatToInt (y * 4.0)
+  | otherwise = 2
+
+inList : List Float -> Int
+inList xs = match xs
+  [1.0, 2.0] => 1
+  1.0 :: _ => 2
+  _ => 3
+
+clause : Float -> String -> Int
+clause 0.25 "a" = 1
+clause 0.25 _ = 2
+clause _ "a" = 3
+clause _ _ = 4
+
+main =
+  let zero = intToFloat (stringLength "")
+  println (map arms [1.5, zero, zero * -1.0, 1e+300, 1.25, zero / zero])
+  println (map two [zero, zero * -1.0, 0.5, zero / zero])
+  println (count 2.0 0)
+  println
+    (map nested [
+      (1.5, Some 2.5),
+      (1.5, Some 4.0),
+      (1.5, None),
+      (8.0, Some 0.0),
+      (9.0, Some 1.0),
+      (9.0, Some 2.0),
+    ])
+  println
+    (map field [
+      P { a = 1.5, b = 7 },
+      P { a = 4.0, b = 2 },
+      P { a = 4.0, b = 3 },
+    ])
+  println (map guarded [Some 1.5, Some 2.5, Some 3.5, None])
+  println (map inList [[1.0, 2.0], [1.0], [2.0]])
+  println [clause 0.25 "a", clause 0.25 "b", clause 0.5 "a", clause 0.5 "b"]

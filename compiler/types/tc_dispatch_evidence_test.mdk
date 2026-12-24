@@ -440,9 +440,10 @@ privateNameProviders = [
   ),
 ]
 
-test "a private interface's method takes no part in an importer's dispatch" = expectDispatchesAfter
-  privateNameProviders
-  """
+test "a private interface's method takes no part in an importer's dispatch" =
+  expectDispatchesAfter
+    privateNameProviders
+    """
     import left.*
     import right.*
     useLeft : Int -> Unit
@@ -450,23 +451,22 @@ test "a private interface's method takes no part in an importer's dispatch" = ex
     useRight : Bool -> Unit
     useRight b = mark b
     """
-  ["T-NO-IMPL"]
-  [
-    "useLeft: mark: Left Int <- impl Left Int",
-    "useRight: mark: Left Bool <- no impl",
-  ]
+    ["T-NO-IMPL"]
+    [
+      "useLeft: mark: Left Int <- impl Left Int",
+      "useRight: mark: Left Bool <- no impl",
+    ]
 
-test "a private interface with an impl at the receiver makes the name no more ambiguous" =
-  expectDispatchesAfter
-    privateNameProviders
-    """
+test "a private interface with an impl at the receiver makes the name no more ambiguous" = expectDispatchesAfter
+  privateNameProviders
+  """
     import left.*
     import right.*
     use : String -> Unit
     use s = mark s
     """
-    []
-    ["use: mark: Left String <- impl Left String"]
+  []
+  ["use: mark: Left String <- impl Left String"]
 
 pairDecls : String
 pairDecls =

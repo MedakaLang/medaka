@@ -1,5 +1,5 @@
 # META
-source_lines=534
+source_lines=573
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_pins.mdk -- the typed known-red ledger shared by test
@@ -25,6 +25,7 @@ import string.{
   trim,
   lines,
 }
+import char.{isAlphaNumAscii}
 import int as Int
 import list.{reverse}
 
@@ -53,8 +54,14 @@ public export data TestPin = Pin {
 export type PinIndex = OrdMap TestPin
 
 -- The known-red ledger as it applies to one target: its canonical path under the
--- project root, the selector a pin names it by, and the project's pins.
-public export data TargetPins = TargetPins { file : String, index : PinIndex }
+-- project root, the selector a pin names it by, the project's pins, and the
+-- spellings of the project root, each with its final `/`, that a path in a
+-- failure's detail may begin with.
+public export data TargetPins = TargetPins {
+  file : String,
+  index : PinIndex,
+  rootSpellings : List String,
+}
 
 public export data PinObservation =
   | PinPassed
@@ -470,6 +477,38 @@ uniqueDeclaredNames file kind xs0 seen0 = go xs0 seen0
 
 -- ── Observations and reporting ─────────────────────────────────────────────
 
+{- | [detail] with each path under the project root written relative to it, as
+   a pin's `file` is, so one pin holds however the target was named.
+
+   > underProjectRoot ["/w/app/", "app/"] "app/a.mdk:2:3 and /w/app/lib/b.mdk"
+   "a.mdk:2:3 and lib/b.mdk"
+   > underProjectRoot ["app/"] "myapp/a.mdk and x/app/b.mdk"
+   "myapp/a.mdk and x/app/b.mdk" -}
+export
+underProjectRoot : List String -> String -> String
+underProjectRoot roots detail = fold withoutRoot detail roots
+
+-- [detail] without [root] where it begins a path.
+withoutRoot : String -> String -> String
+withoutRoot detail root = match split root detail
+  [] => detail
+  first :: rest => stringConcat (first :: restored first rest)
+  where
+    restored _ [] = []
+    restored before (piece :: rest) =
+      (if endsInPath before then root ++ piece else piece)
+        :: restored (if piece == "" then root else piece) rest
+
+-- Whether a path could run on from the end of [text].
+endsInPath : String -> Bool
+endsInPath text =
+  let n = stringLength text
+  n > 0 && inPath (stringToChars (stringSlice (n - 1) n text))
+  where
+    inPath cs =
+      let c = arrayGetUnsafe 0 cs
+      isAlphaNumAscii c || charCode c > 127 || elem c ['/', '.', '-', '_', '~']
+
 export
 classifyPin : TestPin -> PinObservation -> PinVerdict
 classifyPin pin PinPassed = PinDrained pin.pinIssue
@@ -542,6 +581,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinNl" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "trim" false) (mem "lines" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "PinKind" () ((variant "PropPin" (ConPos)) (variant "TestPin" (ConPos))) ())
@@ -554,7 +594,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DImpl true "Eq" ((TyCon "TestPin")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Pin" ((rf "pinFile" (PVar "$der$a0")) (rf "pinKind" (PVar "$der$a1")) (rf "pinName" (PVar "$der$a2")) (rf "pinEngine" (PVar "$der$a3")) (rf "pinIssue" (PVar "$der$a4")) (rf "pinSeed" (PVar "$der$a5")) (rf "pinCases" (PVar "$der$a6")) (rf "pinDetail" (PVar "$der$a7")) (rf "pinExpected" (PVar "$der$a8"))) false) (PRec "Pin" ((rf "pinFile" (PVar "$der$b0")) (rf "pinKind" (PVar "$der$b1")) (rf "pinName" (PVar "$der$b2")) (rf "pinEngine" (PVar "$der$b3")) (rf "pinIssue" (PVar "$der$b4")) (rf "pinSeed" (PVar "$der$b5")) (rf "pinCases" (PVar "$der$b6")) (rf "pinDetail" (PVar "$der$b7")) (rf "pinExpected" (PVar "$der$b8"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a8")) (EVar "$der$b8"))))))))
 (DImpl true "Debug" ((TyCon "TestPin")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Pin" ((rf "pinFile" (PVar "$der$a0")) (rf "pinKind" (PVar "$der$a1")) (rf "pinName" (PVar "$der$a2")) (rf "pinEngine" (PVar "$der$a3")) (rf "pinIssue" (PVar "$der$a4")) (rf "pinSeed" (PVar "$der$a5")) (rf "pinCases" (PVar "$der$a6")) (rf "pinDetail" (PVar "$der$a7")) (rf "pinExpected" (PVar "$der$a8"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Pin {")) (ELit (LString " pinFile = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", pinKind = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", pinName = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", pinEngine = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", pinIssue = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", pinSeed = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", pinCases = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", pinDetail = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString ", pinExpected = "))) (EApp (EVar "$core.debug") (EVar "$der$a8"))) (ELit (LString " }"))))))))
 (DTypeAlias true "PinIndex" () (TyApp (TyCon "OrdMap") (TyCon "TestPin")))
-(DData Public "TargetPins" () ((variant "TargetPins" (ConNamed (field "file" (TyCon "String")) (field "index" (TyCon "PinIndex"))))) ())
+(DData Public "TargetPins" () ((variant "TargetPins" (ConNamed (field "file" (TyCon "String")) (field "index" (TyCon "PinIndex")) (field "rootSpellings" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "PinObservation" () ((variant "PinPassed" (ConPos)) (variant "PinLawFailure" (ConPos (TyCon "String"))) (variant "PinAssertionFailure" (ConPos (TyCon "String"))) (variant "PinRuntimeError" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "PinObservation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PinPassed") (PCon "PinPassed")) () (EVar "True")) (arm (PTuple (PCon "PinLawFailure" (PVar "$der$a0")) (PCon "PinLawFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "PinAssertionFailure" (PVar "$der$a0")) (PCon "PinAssertionFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "PinRuntimeError" (PVar "$der$a0")) (PCon "PinRuntimeError" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "PinObservation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PinPassed") () (ELit (LString "PinPassed"))) (arm (PCon "PinLawFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PinLawFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "PinAssertionFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PinAssertionFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "PinRuntimeError" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PinRuntimeError ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -672,6 +712,12 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "hasSelectedPin" ((PVar "pins0") (PVar "file") (PVar "kind")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "pin") (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "pin") "pinFile") (EVar "file")) (EBinOp "==" (EFieldAccess (EVar "pin") "pinKind") (EVar "kind"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "pins0"))))
 (DTypeSig false "uniqueDeclaredNames" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
 (DFunDef false "uniqueDeclaredNames" ((PVar "file") (PVar "kind") (PVar "xs0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "seen")) (EApp (EVar "Ok") (EVar "seen"))) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": ambiguous duplicate "))) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString " declaration '"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' in "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "seen0"))))
+(DTypeSig true "underProjectRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "underProjectRoot" ((PVar "roots") (PVar "detail")) (EApp (EApp (EApp (EVar "fold") (EVar "withoutRoot")) (EVar "detail")) (EVar "roots")))
+(DTypeSig false "withoutRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "withoutRoot" ((PVar "detail") (PVar "root")) (ELetGroup ((lgb "restored" (clause (PWild (PList)) (EListLit)) (clause ((PVar "before") (PCons (PVar "piece") (PVar "rest"))) (EBinOp "::" (EIf (EApp (EVar "endsInPath") (EVar "before")) (EBinOp "++" (EVar "root") (EVar "piece")) (EVar "piece")) (EApp (EApp (EVar "restored") (EIf (EBinOp "==" (EVar "piece") (ELit (LString ""))) (EVar "root") (EVar "piece"))) (EVar "rest")))))) (EMatch (EApp (EApp (EVar "split") (EVar "root")) (EVar "detail")) (arm (PList) () (EVar "detail")) (arm (PCons (PVar "first") (PVar "rest")) () (EApp (EVar "stringConcat") (EBinOp "::" (EVar "first") (EApp (EApp (EVar "restored") (EVar "first")) (EVar "rest"))))))))
+(DTypeSig false "endsInPath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "endsInPath" ((PVar "text")) (ELetGroup ((lgb "inPath" (clause ((PVar "cs")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EApp (EVar "elem") (EVar "c")) (EListLit (ELit (LChar "/")) (ELit (LChar ".")) (ELit (LChar "-")) (ELit (LChar "_")) (ELit (LChar "~")))))))))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "text"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EVar "inPath") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "text")))))))))
 (DTypeSig true "classifyPin" (TyFun (TyCon "TestPin") (TyFun (TyCon "PinObservation") (TyCon "PinVerdict"))))
 (DFunDef false "classifyPin" ((PVar "pin") (PCon "PinPassed")) (EApp (EVar "PinDrained") (EFieldAccess (EVar "pin") "pinIssue")))
 (DFunDef false "classifyPin" ((PVar "pin") (PCon "PinLawFailure" (PVar "counterexample"))) (EApp (EApp (EVar "classifyLawPin") (EVar "pin")) (EVar "counterexample")))
@@ -696,6 +742,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinNl" false) (mem "lenKey" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "stringContains") (mem "drop" false) (mem "endsWith" false) (mem "indexOf" false) (mem "split" false) (mem "startsWith" false) (mem "trim" false) (mem "lines" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "PinKind" () ((variant "PropPin" (ConPos)) (variant "TestPin" (ConPos))) ())
@@ -708,7 +755,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DImpl true "Eq" ((TyCon "TestPin")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Pin" ((rf "pinFile" (PVar "$der$a0")) (rf "pinKind" (PVar "$der$a1")) (rf "pinName" (PVar "$der$a2")) (rf "pinEngine" (PVar "$der$a3")) (rf "pinIssue" (PVar "$der$a4")) (rf "pinSeed" (PVar "$der$a5")) (rf "pinCases" (PVar "$der$a6")) (rf "pinDetail" (PVar "$der$a7")) (rf "pinExpected" (PVar "$der$a8"))) false) (PRec "Pin" ((rf "pinFile" (PVar "$der$b0")) (rf "pinKind" (PVar "$der$b1")) (rf "pinName" (PVar "$der$b2")) (rf "pinEngine" (PVar "$der$b3")) (rf "pinIssue" (PVar "$der$b4")) (rf "pinSeed" (PVar "$der$b5")) (rf "pinCases" (PVar "$der$b6")) (rf "pinDetail" (PVar "$der$b7")) (rf "pinExpected" (PVar "$der$b8"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a8")) (EVar "$der$b8"))))))))
 (DImpl true "Debug" ((TyCon "TestPin")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Pin" ((rf "pinFile" (PVar "$der$a0")) (rf "pinKind" (PVar "$der$a1")) (rf "pinName" (PVar "$der$a2")) (rf "pinEngine" (PVar "$der$a3")) (rf "pinIssue" (PVar "$der$a4")) (rf "pinSeed" (PVar "$der$a5")) (rf "pinCases" (PVar "$der$a6")) (rf "pinDetail" (PVar "$der$a7")) (rf "pinExpected" (PVar "$der$a8"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Pin {")) (ELit (LString " pinFile = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", pinKind = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", pinName = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", pinEngine = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", pinIssue = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", pinSeed = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", pinCases = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", pinDetail = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString ", pinExpected = "))) (EApp (EVar "$core.debug") (EVar "$der$a8"))) (ELit (LString " }"))))))))
 (DTypeAlias true "PinIndex" () (TyApp (TyCon "OrdMap") (TyCon "TestPin")))
-(DData Public "TargetPins" () ((variant "TargetPins" (ConNamed (field "file" (TyCon "String")) (field "index" (TyCon "PinIndex"))))) ())
+(DData Public "TargetPins" () ((variant "TargetPins" (ConNamed (field "file" (TyCon "String")) (field "index" (TyCon "PinIndex")) (field "rootSpellings" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "PinObservation" () ((variant "PinPassed" (ConPos)) (variant "PinLawFailure" (ConPos (TyCon "String"))) (variant "PinAssertionFailure" (ConPos (TyCon "String"))) (variant "PinRuntimeError" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "PinObservation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PinPassed") (PCon "PinPassed")) () (EVar "True")) (arm (PTuple (PCon "PinLawFailure" (PVar "$der$a0")) (PCon "PinLawFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "PinAssertionFailure" (PVar "$der$a0")) (PCon "PinAssertionFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "PinRuntimeError" (PVar "$der$a0")) (PCon "PinRuntimeError" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "PinObservation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PinPassed") () (ELit (LString "PinPassed"))) (arm (PCon "PinLawFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PinLawFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "PinAssertionFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PinAssertionFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "PinRuntimeError" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PinRuntimeError ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -826,6 +873,12 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "hasSelectedPin" ((PVar "pins0") (PVar "file") (PVar "kind")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "pin") (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "pin") "pinFile") (EVar "file")) (EBinOp "==" (EFieldAccess (EVar "pin") "pinKind") (EVar "kind"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "pins0"))))
 (DTypeSig false "uniqueDeclaredNames" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
 (DFunDef false "uniqueDeclaredNames" ((PVar "file") (PVar "kind") (PVar "xs0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "seen")) (EApp (EVar "Ok") (EVar "seen"))) (clause ((PCons (PVar "name") (PVar "rest")) (PVar "seen")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": ambiguous duplicate "))) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString " declaration '"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' in "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "seen0"))))
+(DTypeSig true "underProjectRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "underProjectRoot" ((PVar "roots") (PVar "detail")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "withoutRoot")) (EVar "detail")) (EVar "roots")))
+(DTypeSig false "withoutRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "withoutRoot" ((PVar "detail") (PVar "root")) (ELetGroup ((lgb "restored" (clause (PWild (PList)) (EListLit)) (clause ((PVar "before") (PCons (PVar "piece") (PVar "rest"))) (EBinOp "::" (EIf (EApp (EVar "endsInPath") (EVar "before")) (EBinOp "++" (EVar "root") (EVar "piece")) (EVar "piece")) (EApp (EApp (EVar "restored") (EIf (EBinOp "==" (EVar "piece") (ELit (LString ""))) (EVar "root") (EVar "piece"))) (EVar "rest")))))) (EMatch (EApp (EApp (EVar "split") (EVar "root")) (EVar "detail")) (arm (PList) () (EVar "detail")) (arm (PCons (PVar "first") (PVar "rest")) () (EApp (EVar "stringConcat") (EBinOp "::" (EVar "first") (EApp (EApp (EVar "restored") (EVar "first")) (EVar "rest"))))))))
+(DTypeSig false "endsInPath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "endsInPath" ((PVar "text")) (ELetGroup ((lgb "inPath" (clause ((PVar "cs")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp ">" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 127)))) (EApp (EApp (EDictApp "elem") (EVar "c")) (EListLit (ELit (LChar "/")) (ELit (LChar ".")) (ELit (LChar "-")) (ELit (LChar "_")) (ELit (LChar "~")))))))))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "text"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EVar "inPath") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "text")))))))))
 (DTypeSig true "classifyPin" (TyFun (TyCon "TestPin") (TyFun (TyCon "PinObservation") (TyCon "PinVerdict"))))
 (DFunDef false "classifyPin" ((PVar "pin") (PCon "PinPassed")) (EApp (EVar "PinDrained") (EFieldAccess (EVar "pin") "pinIssue")))
 (DFunDef false "classifyPin" ((PVar "pin") (PCon "PinLawFailure" (PVar "counterexample"))) (EApp (EApp (EVar "classifyLawPin") (EVar "pin")) (EVar "counterexample")))

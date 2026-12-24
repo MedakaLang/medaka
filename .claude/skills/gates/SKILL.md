@@ -37,7 +37,7 @@ deliberately NOT repeated here, so there is only one copy to drift.
 | `test/diff_compiler_tmc_parity_test.mdk` | Both backends TMC same functions (`sh test/wasm/build_wasm_oracle.sh`) |
 | `test/bootstrap_*.sh` | Each native stage == interpreter output |
 | `test/diff_compiler_must_fail.sh` | **[G-MUST-FAIL]** Each `test/must_fail_fixtures/*/` pins an OPEN issue; a fix flips it green and FAILS the gate. RED here is usually GOOD. Runs in `soundness` |
-| `test/check_removed_constructs.sh` | Scan for removed constructs (`JOBS=` knob) |
+| `test/check_removed_constructs_test.mdk` | Scan for removed constructs (`MEDAKA_TEST_JOBS=` knob) |
 
 ⚠️ **[G-PIN-DRAIN]** DRAINED must-fail pin: prefer RE-POINTING at a regression gate over
 deleting. Derive the destination — a gate already owning siblings of that bug class.
