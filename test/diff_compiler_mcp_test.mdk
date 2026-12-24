@@ -2580,6 +2580,90 @@ nearNamesRun dir =
 test "mcp medaka_find answers a part of a name, a module's qualifier and an unused library name" =
   withScratchDir nearNamesRun
 
+importHintLib : String
+importHintLib =
+  """export shout : String -> String
+shout s = s ++ "!"
+
+helper : Int -> Int
+helper n = n + 1
+
+public export data Shape = Circle Int | Square Int
+
+export data Sealed = Seal Int
+
+export zip : Int -> Int
+zip n = n
+"""
+
+importHintMain : String
+importHintMain =
+  """area : Shape -> Int
+area s = match s
+  Circle r => r
+  Square w => w
+
+main : <IO> Unit
+main =
+  println (shout "a")
+  println (debug (helper 2))
+  println (debug (Seal 2))
+  println (debug (nowhere 2))
+  println (debug (zip 2))
+"""
+
+-- A name of a module the file does not import is no export the resolver knows; the
+-- project's index says which import binds it, or that its module keeps it private.
+importHintRun : String -> <Exec, IO, FileRead> Expectation
+importHintRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" importHintLib
+    _ <- writeOk "\{dir}/main.mdk" importHintMain
+    sessionAnswers dir [
+      ("medaka_check", jObject [("paths", jArray [JString "main.mdk"])]),
+    ]
+  match staged
+    Err e => fail e
+    Ok [checked] => expectEach [
+      (
+        "an exported value, type and constructor",
+        expectTextContainsAll
+          [
+            "add `import lib.{shout}`",
+            "add `import lib.{Shape}`",
+            "add `import lib.{Shape(..)}`",
+          ]
+          (resultText checked),
+      ),
+      (
+        "a name its module does not export",
+        expectTextContainsAll
+          [
+            "`helper` is declared in `lib` at ./lib.mdk:4, and is not exported",
+            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported",
+          ]
+          (resultText checked),
+      ),
+      (
+        "a name the library exports too: the project's module first",
+        expectTextContainsAll
+          ["add `import lib.{zip}`. Also: add `import array.{zip}`"]
+          (resultText checked),
+      ),
+      (
+        "a name nothing declares has no help",
+        expectEqual
+          False
+          (contains "`nowhere` is declared" (resultText checked)
+            || contains "{nowhere}" (resultText checked)),
+      ),
+    ]
+    Ok _ => fail "expected one answer"
+
+test "mcp medaka_check says which import binds a name of the project the file does not import" =
+  withScratchDir importHintRun
+
 -- One session over five calls. The files under test end the interpreter or read
 -- standard input, so each later answer shows the server and its request stream
 -- outlived them.

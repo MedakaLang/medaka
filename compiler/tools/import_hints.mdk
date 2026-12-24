@@ -1,0 +1,149 @@
+-- The import that would bind a name a file does not bind, read from the project's
+-- index.  The resolver's own help knows the exports of the modules a check loaded
+-- and of the library; a module of the project that the file does not import, and a
+-- name a module declares without exporting it, are known only to the index.
+
+import driver.diagnostic_value.{Diag(..), diagIdText}
+import frontend.ast.{Loc(..)}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{drop, sortOn, take, uniqueBy}
+import string.{contains, endsWith, join, stripPrefix, stripSuffix}
+import tools.agent_symbols.{
+  Site(..), Snapshot, Symbol(..), SymbolKind(..), allSymbols
+}
+import tools.diagnostic_delta.{Finding(..)}
+
+-- A name a diagnostic says nothing binds, and the kind of declaration that would.
+data Missing = Missing SymbolKind String
+
+{- | [findings] with a `help` on each diagnostic of an unbound name that a module of
+   [snap] declares: the import to add, before the compiler's own help where it gave
+   one, or where the name is declared without being exported. -}
+export
+withImportHints : Snapshot -> List Finding -> List Finding
+withImportHints snap findings =
+  if any (f => isSome (missingOf f.fdDiag)) findings then
+    let byName = hmNew ()
+    each
+      (s =>
+        if isImportable s then
+          hmSet s.syName (s :: optionOr [] (hmGet s.syName byName)) byName)
+      (allSymbols snap)
+    map (f => { f | fdDiag = hinted byName f.fdFile f.fdDiag }) findings
+  else
+    findings
+
+-- A declaration an import can name: of a module's top level, or a constructor.  A
+-- test module is imported by nothing.
+isImportable : Symbol -> Bool
+isImportable s =
+  not (endsWith "_test" s.syModule)
+    && (match s.syKind
+      KindConstructor => isSome s.syOwner
+      KindValue => isNone s.syOwner
+      KindType => True
+      _ => False)
+
+-- The diagnostics of a name nothing binds.  A qualified name, or a message that says
+-- more than the name, has its own advice.
+missingOf : Diag -> Option Missing
+missingOf (Diag _ id message _ _ _) = match diagIdText id
+  "R-UNBOUND" =>
+    map
+      (n => Missing (if startsUpper n then KindConstructor else KindValue) n)
+      (nameAfter "unbound variable `" message)
+  "R-UNKNOWN-CTOR" =>
+    map (Missing KindConstructor) (nameAfter "unknown constructor `" message)
+  "R-UNKNOWN-TYPE" =>
+    map (Missing KindType) (nameAfter "unknown type `" message)
+  _ => None
+
+-- > nameAfter "unbound variable `" "unbound variable `zip`"
+-- Some "zip"
+-- > nameAfter "unbound variable `" "unbound variable `M.zip`"
+-- None
+-- > nameAfter "unbound variable `" "unbound variable `_`: a placeholder"
+-- None
+nameAfter : String -> String -> Option String
+nameAfter prefix message = do
+  rest <- stripPrefix prefix message
+  name <- stripSuffix "`" rest
+  if name == ""
+    || contains "`" name
+    || contains "." name
+    || contains " " name then
+    None
+  else
+    Some name
+
+startsUpper : String -> Bool
+startsUpper n =
+  let first = stringSlice 0 1 n
+  first >= "A" && first <= "Z"
+
+hinted : HashMap String (List Symbol) -> String -> Diag -> Diag
+hinted byName file d = match (d, missingOf d)
+  (Diag severity id message loc said fix, Some (Missing kind name)) =>
+    -- A path is written with `./` before it or without.
+    let own = optionOr file (stripPrefix "./" file)
+    let elsewhere s = match s.sySite
+      Site path _ => optionOr path (stripPrefix "./" path) /= own
+    let found =
+      filter
+        (s => s.syKind == kind && elsewhere s)
+        (optionOr [] (hmGet name byName))
+    match helpOf name found said
+      Some help => Diag severity id message loc (Some help) fix
+      None => d
+  _ => d
+
+-- How many imports one help names.
+mostChoices : Int
+mostChoices = 4
+
+-- The help of a name [found] declare, beside what the compiler [said].  The project's
+-- modules come before the library's, which the compiler names itself, and an exported
+-- declaration before one that is not: the library's private names are no advice.
+helpOf : String -> List Symbol -> Option String -> Option String
+helpOf name found said =
+  let ranked =
+    uniqueBy (a b => a.syModule == b.syModule) (sortOn (s => s.syModule) found)
+  let exported = filter (s => s.syPublic) ranked
+  let own = filter (s => not s.syLibrary) exported
+  let hidden = filter (s => not s.syPublic && not s.syLibrary) ranked
+  let adding choices =
+    "add \{orChoices (map importOf (take mostChoices choices))}"
+  match (own, said)
+    (_ :: _, None) => Some (adding own)
+    (_ :: _, Some advice) =>
+      match filter (s => not (contains (importOf s) advice)) own
+        [] => None
+        unsaid => Some "\{adding unsaid}. Also: \{advice}"
+    ([], Some _) => None
+    ([], None) => match (exported, hidden)
+      (_ :: _, _) => Some (adding exported)
+      ([], first :: rest) =>
+        let others = match length rest
+          0 => ""
+          n => ", and by \{intToString n} more"
+        Some
+          "`\{name}` is declared in `\{first.syModule}` at \{placeOf first}\{others}, and is not exported"
+      ([], []) => None
+
+importOf : Symbol -> String
+importOf s = match (s.syKind, s.syOwner)
+  (KindConstructor, Some owner) => "`import \{s.syModule}.{\{owner}(..)}`"
+  _ => "`import \{s.syModule}.{\{s.syName}}`"
+
+placeOf : Symbol -> String
+placeOf s = match s.sySite
+  Site path (Loc _ line _ _ _) => "\{path}:\{intToString line}"
+
+-- > orChoices ["a", "b", "c"]
+-- "a, b or c"
+orChoices : List String -> String
+orChoices [] = ""
+orChoices [one] = one
+orChoices many =
+  let n = length many
+  "\{join ", " (take (n - 1) many)} or \{join "" (drop (n - 1) many)}"
