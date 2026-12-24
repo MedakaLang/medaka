@@ -1,5 +1,5 @@
 # META
-source_lines=556
+source_lines=574
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -14,7 +14,7 @@ stages=DESUGAR,MARK
 
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
-  dantichain, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
+  dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
   lookupAxis, domainKey, retagParam
 }
 import support.util.{
@@ -393,6 +393,24 @@ authSubN lo (AJoin ms) = anySub lo ms
 authSubN (AVar v) (AVar w) = authvarId v == authvarId w
 authSubN _ _ = False
 
+-- The operands of `lo` that `hi` is not proven to cover, a constant less what `hi`'s
+-- constants cover of it.  Coverage by a set is decided operand by operand
+-- (`authSub`), so `lo` lies within `hi | x` only where `x` covers every one of them.
+export
+authBeyond : Authority -> Authority -> List Authority
+authBeyond lo hi =
+  let bound = authNorm hi
+  let operands = match authNorm lo
+    AJoin ms => ms
+    m => [m]
+  let consts = match bound
+    AJoin ms => constantsOf ms
+    m => constantsOf [m]
+  let beyond m = match m
+    AConst c => map AConst (dresidue c consts)
+    _ => [m]
+  flatMap beyond (filterList (m => not (authSubN m bound)) operands)
+
 -- Two tuples of one schema, axis by axis.
 axesWithin : List (String, Authority) -> List (String, Authority) -> Bool
 axesWithin xs ys =
@@ -560,7 +578,7 @@ paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -678,6 +696,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authSubN" ((PVar "lo") (PCon "AJoin" (PVar "ms"))) (EApp (EApp (EVar "anySub") (EVar "lo")) (EVar "ms")))
 (DFunDef false "authSubN" ((PCon "AVar" (PVar "v")) (PCon "AVar" (PVar "w"))) (EBinOp "==" (EApp (EVar "authvarId") (EVar "v")) (EApp (EVar "authvarId") (EVar "w"))))
 (DFunDef false "authSubN" (PWild PWild) (EVar "False"))
+(DTypeSig true "authBeyond" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority")))))
+(DFunDef false "authBeyond" ((PVar "lo") (PVar "hi")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "authNorm") (EVar "hi"))) (DoLet false false (PVar "operands") (EMatch (EApp (EVar "authNorm") (EVar "lo")) (arm (PCon "AJoin" (PVar "ms")) () (EVar "ms")) (arm (PVar "m") () (EListLit (EVar "m"))))) (DoLet false false (PVar "consts") (EMatch (EVar "bound") (arm (PCon "AJoin" (PVar "ms")) () (EApp (EVar "constantsOf") (EVar "ms"))) (arm (PVar "m") () (EApp (EVar "constantsOf") (EListLit (EVar "m")))))) (DoLet false true (PVar "beyond") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "AConst" (PVar "c")) () (EApp (EApp (EVar "map") (EVar "AConst")) (EApp (EApp (EVar "dresidue") (EVar "c")) (EVar "consts")))) (arm PWild () (EListLit (EVar "m")))))) (DoExpr (EApp (EApp (EVar "flatMap") (EVar "beyond")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "authSubN") (EVar "m")) (EVar "bound"))))) (EVar "operands"))))))
 (DTypeSig false "axesWithin" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyCon "Bool"))))
 (DFunDef false "axesWithin" ((PVar "xs") (PVar "ys")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "xs")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "ys"))) (EApp (EApp (EVar "allList") (ELam ((PVar "y")) (EMatch (EApp (EApp (EVar "lookupTerm") (EApp (EVar "fst") (EVar "y"))) (EVar "xs")) (arm (PCon "Some" (PVar "x")) () (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EApp (EVar "authDomainTop") (EVar "x"))) (EApp (EVar "domainKey") (EApp (EVar "authDomainTop") (EApp (EVar "snd") (EVar "y"))))) (EApp (EApp (EVar "authSub") (EVar "x")) (EApp (EVar "snd") (EVar "y"))))) (arm (PCon "None") () (EVar "False"))))) (EVar "ys"))))
 (DTypeSig false "lookupTerm" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyApp (TyCon "Option") (TyCon "Authority")))))
@@ -730,7 +750,7 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false) (mem "drender" false) (mem "isSubTop" false) (mem "subTopOf" false) (mem "extendParam" false) (mem "appendParam" false) (mem "dantichain" false) (mem "dresidue" false) (mem "dsubAny" false) (mem "djoinN" false) (mem "setCardCap" false) (mem "productNorm" false) (mem "renderAxisVal" false) (mem "lookupAxis" false) (mem "domainKey" false) (mem "retagParam" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "dedupBy" false) (mem "filterList" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -848,6 +868,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authSubN" ((PVar "lo") (PCon "AJoin" (PVar "ms"))) (EApp (EApp (EVar "anySub") (EVar "lo")) (EVar "ms")))
 (DFunDef false "authSubN" ((PCon "AVar" (PVar "v")) (PCon "AVar" (PVar "w"))) (EBinOp "==" (EApp (EVar "authvarId") (EVar "v")) (EApp (EVar "authvarId") (EVar "w"))))
 (DFunDef false "authSubN" (PWild PWild) (EVar "False"))
+(DTypeSig true "authBeyond" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority")))))
+(DFunDef false "authBeyond" ((PVar "lo") (PVar "hi")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "authNorm") (EVar "hi"))) (DoLet false false (PVar "operands") (EMatch (EApp (EVar "authNorm") (EVar "lo")) (arm (PCon "AJoin" (PVar "ms")) () (EVar "ms")) (arm (PVar "m") () (EListLit (EVar "m"))))) (DoLet false false (PVar "consts") (EMatch (EVar "bound") (arm (PCon "AJoin" (PVar "ms")) () (EApp (EVar "constantsOf") (EVar "ms"))) (arm (PVar "m") () (EApp (EVar "constantsOf") (EListLit (EVar "m")))))) (DoLet false true (PVar "beyond") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "AConst" (PVar "c")) () (EApp (EApp (EMethodRef "map") (EVar "AConst")) (EApp (EApp (EVar "dresidue") (EVar "c")) (EVar "consts")))) (arm PWild () (EListLit (EVar "m")))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EVar "beyond")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "authSubN") (EVar "m")) (EVar "bound"))))) (EVar "operands"))))))
 (DTypeSig false "axesWithin" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyCon "Bool"))))
 (DFunDef false "axesWithin" ((PVar "xs") (PVar "ys")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "xs")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "ys"))) (EApp (EApp (EVar "allList") (ELam ((PVar "y")) (EMatch (EApp (EApp (EVar "lookupTerm") (EApp (EVar "fst") (EVar "y"))) (EVar "xs")) (arm (PCon "Some" (PVar "x")) () (EBinOp "&&" (EBinOp "==" (EApp (EVar "domainKey") (EApp (EVar "authDomainTop") (EVar "x"))) (EApp (EVar "domainKey") (EApp (EVar "authDomainTop") (EApp (EVar "snd") (EVar "y"))))) (EApp (EApp (EVar "authSub") (EVar "x")) (EApp (EVar "snd") (EVar "y"))))) (arm (PCon "None") () (EVar "False"))))) (EVar "ys"))))
 (DTypeSig false "lookupTerm" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Authority"))) (TyApp (TyCon "Option") (TyCon "Authority")))))

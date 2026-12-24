@@ -22,8 +22,9 @@ import types.typecheck.{
 import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
 import types.effect_authority.{
-  Authority(..), Authvar(..), plainBinder, authSub, authJoin, renderAuthority,
-  authSplit, authExtend, authAppend, authIsTop, authPatternClose, authIsPattern
+  Authority(..), Authvar(..), plainBinder, authBeyond, authSub, authJoin,
+  renderAuthority, authSplit, authExtend, authAppend, authIsTop,
+  authPatternClose, authIsPattern
 }
 import types.effect_domain.{Param(..)}
 import support.util.{contains, lookupAssoc, anyList, listLen}
@@ -1998,11 +1999,27 @@ test "two members may each owe a residual to one monomorphic cell" =
 -- itself, which keeps its residual.
 test "a recursive group decides a relation two members' schemes share" = expectAll
   [
+    -- each member states the relation, and each use of either owes it
+    accepts
+      (residual
+        """
+          q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)
+          q2 n (Dir p) = q1 n (Dir p)
+          use _ = q2 True app
+          """),
     rejects
       (residual
         """
           q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)
           q2 n (Dir p) = q1 n (Dir p)
+          use _ = q1 True etc
+          """),
+    rejects
+      (residual
+        """
+          q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)
+          q2 n (Dir p) = q1 n (Dir p)
+          use _ = q2 True etc
           """),
     expectEqual
       "(d <= \"cfg/*\") => Bool -> Dir d -> Dir \"cfg/*\""
@@ -4067,3 +4084,73 @@ test "an unsigned binding that wraps its callback for a pure field keeps the cal
     diagnosed
       (handlers ++ "bad _ = either True (x => x) (x => load \"cfg/a\" + x)\n"),
   ]
+
+-- The one flexible member of a joined index is bounded by what the others do not cover
+-- (EFFECTS-SEMANTICS §4.1): `"b/x"` at `String @p` leaves the invariant index to
+-- decide `p`, and `"a/*" <= p | "a/*"` asks nothing of it.
+test "a joined index is solved from the index, not from the argument beside it" =
+  let handle =
+    """
+      data Sock (p : Authority Store) = Sock Int
+      data Tok (p : Authority Store) = Tok Int
+      f : Sock (p | "a/*") -> String @p -> <Store "a/*", Store p> Int
+      f _ h = load h
+      narrow : Sock (p | "a/*") -> Tok p
+      narrow (Sock n) = Tok n
+
+      """
+  let caller index row arg =
+    "\{handle}g : Sock \{index} -> <\{row}> Int\ng s = f s \{arg}\n"
+  let mismatched source =
+    expectEqual ["T-AUTHORITY-INDEX-MISMATCH"] (codes source)
+  expectAll
+    [
+      accepts
+        (caller "(\"a/*\" | \"b/*\")" "Store \"a/*\", Store \"b/*\"" "\"b/x\""),
+      accepts
+        (handle
+          ++ """
+        via s = f s "b/x"
+        g : Sock ("a/*" | "b/*") -> <Store "a/*", Store "b/*"> Int
+        g s = via s
+        """),
+      -- an index without the join's own member, and one that does not cover the argument
+      mismatched (caller "\"b/*\"" "Store" "\"b/x\""),
+      mismatched (caller "(\"a/*\" | \"c/*\")" "Store" "\"b/x\""),
+      -- the row charges what `p` was solved to, not the argument alone
+      diagnosed
+        (caller "(\"a/*\" | \"b/*\")" "Store \"a/*\", Store \"b/x\"" "\"b/x\""),
+      diagnosed (caller "(\"a/*\" | \"b/*\")" "Store \"a/*\"" "\"a/x\""),
+      -- `p` is solved to what `"a/*"` leaves, so a narrower or wider result differs
+      accepts
+        (handle
+          ++ """
+        t : Sock ("a/*" | "b/*") -> Tok "b/*"
+        t s = narrow s
+        """),
+      mismatched
+        (handle
+          ++ """
+        t : Sock ("a/*" | "b/*") -> Tok "b/x"
+        t s = narrow s
+        """),
+    ]
+
+test "what a bound leaves uncovered is decided operand by operand" =
+  let prefix s = AConst (PPrefix (Some s))
+  let set xs = AConst (PSet (Some xs))
+  let beyond lo hi = map renderAuthority (authBeyond lo hi)
+  expectAll
+    [
+      expectEqual
+        (map renderAuthority [prefix "b/x"])
+        (beyond (AJoin [prefix "a/x", prefix "b/x"]) (prefix "a/*")),
+      expectEqual [] (beyond (prefix "a/x") (prefix "a/*")),
+      expectEqual
+        (map renderAuthority [set ["B"]])
+        (beyond (set ["A", "B"]) (set ["A", "C"])),
+      -- an element wider than the bound is left whole, never split
+      expectEqual
+        (map renderAuthority [prefix "a/*"])
+        (beyond (prefix "a/*") (prefix "a/x")),
+    ]
