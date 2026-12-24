@@ -25,6 +25,11 @@ export data SummarySolver c = SummarySolver {
   -- monomorphic by the value restriction has its authority determined by
   -- every use in the module, so these are solved once the module is inferred
   essRoot : Ref (List (AuthWanted c)),
+  -- row relations over a variable no binding owns, in the same case: the row of
+  -- a callback a module-level `Ref` holds
+  essRootRows : Ref (List (RowRelation c)),
+  -- the inference choices of closed scopes that those relations can name
+  essRootChoices : Ref (Map Int Unit),
 }
 
 data SummaryScope c = SummaryScope {
@@ -137,7 +142,12 @@ public export data ScopeOutcome c = ScopeOutcome {
 
 export
 newSolver : Unit -> SummarySolver c
-newSolver _ = SummarySolver { essStack = Ref [], essRoot = Ref [] }
+newSolver _ = SummarySolver {
+  essStack = Ref [],
+  essRoot = Ref [],
+  essRootRows = Ref [],
+  essRootChoices = Ref M.empty,
+}
 
 export
 hasSummaryScope : SummarySolver c -> Bool
@@ -791,7 +801,8 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     widen
     (filter summaryFreeRelation bounded)
   let unproven = filter (rel => not (relationProven escape rel)) bounded
-  let failures = validateRelations solver publish escape unproven
+  let decided = withoutRootRows solver scope frozen unproven
+  let failures = validateRelations solver publish escape decided
   -- Row validation may have derived new authority obligations; solve the
   -- variables they bound, then decide every obligation this scope owns.
   let eligible = solveOwnedStaged scope rigidAuths roles widen
@@ -1661,6 +1672,106 @@ closeRootAuthorities solver rigid exported widen =
         let hi = authNorm w.awUpper
         if authSubN lo hi then [] else [authorityFailure w lo hi])
       wanteds)
+
+-- [relations] less those the outermost scope leaves to the module root: each
+-- names a flexible row made before the scope opened, or lowered below it, which
+-- a later binding of the module can still bound.
+withoutRootRows : SummarySolver c ->
+  SummaryScope c ->
+  Map Int Unit ->
+  List (RowRelation c) ->
+  List (RowRelation c)
+withoutRootRows solver scope frozen relations = match solver.essStack.value
+  _ :: _ :: _ => relations
+  _ =>
+    let isRoot =
+      cell => outerLeaf scope cell && not (M.has (effvarId cell) frozen)
+    let owedToRoot rel =
+      summaryFreeRelation rel
+        && anyList
+          isRoot
+          (snd (rowFlat rel.esrLower) ++ snd (rowFlat rel.esrUpper))
+    match filter owedToRoot relations
+      [] => relations
+      owed =>
+        solver.essRootRows :=
+          fold (acc rel => rel :: acc) solver.essRootRows.value owed
+        solver.essRootChoices :=
+          M.foldWithKey
+            (acc id cell => if isRoot cell then M.insert id () acc else acc)
+            solver.essRootChoices.value
+            scope.essExistentials.value
+        filter (rel => not (owedToRoot rel)) relations
+
+-- Once every body of the module is inferred, each row no binding owned takes its
+-- least solution over all of them, the pure row when nothing bounds it below, and
+-- the relations over such rows are decided.  None is left open, so no importer
+-- widens a row a function of this module was judged against.  [owned] are the rows
+-- that module-level types hold unquantified.  Any other leaf is a variable some
+-- declaration quantifies: it means nothing outside that declaration, so it enters
+-- no solution, and the relation that needs it there fails.  [widen] gives an atom
+-- whose authority names such a variable the whole domain.
+export
+closeRootRows : SummarySolver c ->
+  (Unit -> Map Int Unit) ->
+  (Atom -> Atom) ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  (List (Ref Effvar) -> Ref Effvar) ->
+  List (SummaryFailure c)
+closeRootRows solver owned widen escape makeJoin =
+  match solver.essRootRows.value
+    [] => []
+    recorded =>
+      let relations = reverseL recorded
+      let known = owned ()
+      let choices = solver.essRootChoices.value
+      solver.essRootRows := []
+      solver.essRootChoices := M.empty
+      let isRoot =
+        cell => match !cell
+          EUnbound id _ => M.has id known || M.has id choices
+          _ => False
+      let nodes =
+        fold
+          (acc cell => M.insert (effvarId cell) (newWorkNode cell) acc)
+          M.empty
+          (filter
+            isRoot
+            (flatMap
+              (rel => snd (rowFlat rel.esrLower) ++ snd (rowFlat rel.esrUpper))
+              relations))
+      solveEquations 0 nodes [] (map
+        (rootBound isRoot widen makeJoin)
+        relations) M.empty escape makeJoin (_ =>
+        panic "a module-level row has no borrowed residual")
+      map
+        relationFailure
+        (filter (rel => not (relationProven escape rel)) relations)
+
+-- [rel] as a bound a module-level row can take: its lower row less every leaf
+-- [isRoot] does not hold of, its atoms widened (`closeRootRows`).
+rootBound : (Ref Effvar -> Bool) ->
+  (Atom -> Atom) ->
+  (List (Ref Effvar) -> Ref Effvar) ->
+  RowRelation c ->
+  RowRelation c
+rootBound isRoot widen makeJoin rel =
+  let (atoms, cells) = rowFlat rel.esrLower
+  { rel |
+    esrLower = rowOfCells makeJoin (map widen atoms) (filter isRoot cells),
+  }
+
+relationFailure : RowRelation c -> SummaryFailure c
+relationFailure rel = SummaryFailure {
+  esfLower = rel.esrLower,
+  esfUpper = rel.esrUpper,
+  esfExact = rel.esrExact,
+  esfContext = rel.esrContext,
+  esfAuthority = None,
+  esfWrittenUpper = None,
+  esfLabel = None,
+  esfResidualOf = None,
+}
 
 authorityFailure : AuthWanted c -> Authority -> Authority -> SummaryFailure c
 authorityFailure w lo hi = SummaryFailure {

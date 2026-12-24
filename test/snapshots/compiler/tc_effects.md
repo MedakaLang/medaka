@@ -1,5 +1,5 @@
 # META
-source_lines=1762
+source_lines=1783
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -55,6 +55,8 @@ import types.tc_mono.{
   tyAppSpine,
   liveTailId,
   anyContainsI,
+  atomAtTop,
+  unquantifiedRowIds,
   effVarTailIds,
   hasDupI,
   isPreludeOrigin,
@@ -381,6 +383,25 @@ reportEffectSummaryFailures : ModuleCtx ->
   Unit
 reportEffectSummaryFailures outer group failures =
   each (reportSummaryFailure outer group) failures
+
+-- Every body of the module is inferred: the rows its module-level values and its
+-- imports hold unquantified take their least solution (`closeRootRows`).
+export
+closeModuleRows : ModuleCtx ->
+  List (String, Scheme) ->
+  List (String, Scheme) ->
+  Unit
+closeModuleRows mctx imported own =
+  let held _ = IdMap.unions (map (snd >> unquantifiedRowIds) (own ++ imported))
+  reportEffectSummaryFailures
+    mctx
+    None
+    (EffectSolver.closeRootRows
+      mctx.mcCells.effectSummaries
+      held
+      atomAtTop
+      (summaryEscape mctx.mcGraph)
+      (joinCellOf mctx.mcGraph))
 
 reportSummaryFailure : ModuleCtx ->
   Option GroupCtx ->
@@ -1768,7 +1789,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" false) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
@@ -1829,6 +1850,8 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "localRole" ((PCon "False")) (EVar "RoleMonomorphic"))
 (DTypeSig true "reportEffectSummaryFailures" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite"))) (TyCon "Unit")))))
 (DFunDef false "reportEffectSummaryFailures" ((PVar "outer") (PVar "group") (PVar "failures")) (EApp (EApp (EVar "each") (EApp (EApp (EVar "reportSummaryFailure") (EVar "outer")) (EVar "group"))) (EVar "failures")))
+(DTypeSig true "closeModuleRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "Unit")))))
+(DFunDef false "closeModuleRows" ((PVar "mctx") (PVar "imported") (PVar "own")) (EBlock (DoLet false true (PVar "held") (ELam (PWild) (EApp (EVar "IdMap.unions") (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "snd") (EVar "unquantifiedRowIds"))) (EBinOp "++" (EVar "own") (EVar "imported")))))) (DoExpr (EApp (EApp (EApp (EVar "reportEffectSummaryFailures") (EVar "mctx")) (EVar "None")) (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.closeRootRows") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "held")) (EVar "atomAtTop")) (EApp (EVar "summaryEscape") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "joinCellOf") (EFieldAccess (EVar "mctx") "mcGraph")))))))
 (DTypeSig false "reportSummaryFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
 (DFunDef false "reportSummaryFailure" ((PVar "outer") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAt") (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EApp (EApp (EVar "effectSiteOf") (EVar "outer")) (EFieldAccess (EVar "failure") "esfContext")) (EFieldAccess (EVar "failure") "esfLabel")) (EApp (EVar "failureBound") (EVar "failure")))) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osLoc"))) (EVar "outer"))) (DoExpr (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "lo")) (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "hi"))) (ELit LUnit) (EIf (EFieldAccess (EVar "failure") "esfExact") (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osCovering")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lo")) (EVar "hi")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "authorityFailureMsg") (EVar "mctx")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EFieldAccess (EVar "failure") "esfResidualOf")) (EVar "lo")) (EVar "hi")) (EFieldAccess (EVar "failure") "esfWrittenUpper")))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "fn")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "reportRowFailure") (EVar "mctx")) (EVar "group")) (EVar "failure")))))))))
 (DTypeSig false "failureBound" (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyApp (TyCon "Option") (TyCon "Authority"))))
@@ -2034,7 +2057,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" false) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
@@ -2095,6 +2118,8 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "localRole" ((PCon "False")) (EVar "RoleMonomorphic"))
 (DTypeSig true "reportEffectSummaryFailures" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite"))) (TyCon "Unit")))))
 (DFunDef false "reportEffectSummaryFailures" ((PVar "outer") (PVar "group") (PVar "failures")) (EApp (EApp (EDictApp "each") (EApp (EApp (EVar "reportSummaryFailure") (EVar "outer")) (EVar "group"))) (EVar "failures")))
+(DTypeSig true "closeModuleRows" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "Unit")))))
+(DFunDef false "closeModuleRows" ((PVar "mctx") (PVar "imported") (PVar "own")) (EBlock (DoLet false true (PVar "held") (ELam (PWild) (EApp (EVar "IdMap.unions") (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "snd") (EVar "unquantifiedRowIds"))) (EBinOp "++" (EVar "own") (EVar "imported")))))) (DoExpr (EApp (EApp (EApp (EVar "reportEffectSummaryFailures") (EVar "mctx")) (EVar "None")) (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.closeRootRows") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "held")) (EVar "atomAtTop")) (EApp (EVar "summaryEscape") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "joinCellOf") (EFieldAccess (EVar "mctx") "mcGraph")))))))
 (DTypeSig false "reportSummaryFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
 (DFunDef false "reportSummaryFailure" ((PVar "outer") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAt") (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EApp (EApp (EVar "effectSiteOf") (EVar "outer")) (EFieldAccess (EVar "failure") "esfContext")) (EFieldAccess (EVar "failure") "esfLabel")) (EApp (EVar "failureBound") (EVar "failure")))) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osLoc"))) (EVar "outer"))) (DoExpr (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "lo")) (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "hi"))) (ELit LUnit) (EIf (EFieldAccess (EVar "failure") "esfExact") (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osCovering")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lo")) (EVar "hi")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "authorityFailureMsg") (EVar "mctx")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EFieldAccess (EVar "failure") "esfResidualOf")) (EVar "lo")) (EVar "hi")) (EFieldAccess (EVar "failure") "esfWrittenUpper")))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "fn")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "reportRowFailure") (EVar "mctx")) (EVar "group")) (EVar "failure")))))))))
 (DTypeSig false "failureBound" (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyApp (TyCon "Option") (TyCon "Authority"))))

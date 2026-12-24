@@ -85,6 +85,20 @@ test "an interpolation extends an exact FileRead prefix to the pattern it begins
 test "an interpolation under the pattern it begins is accepted" =
   expectCheckAccept (fixture "fileread_interp_pattern_accept.mdk")
 
+test "a callback stored in a module-level Ref is refused only where a pure function runs it" =
+  expectVerbExitStartsWithAndContains
+    "check"
+    [fixture "module_ref_callback_reject.mdk"]
+    1
+    "error: \{fixture "module_ref_callback_reject.mdk"}:7:6: performs <Stdout> where only <> is allowed\n  |\n7 | f _ = match !r\n  |       ^\n"
+    []
+
+test "a manifest names the files a callback stored in a module-level Ref reads" =
+  expectManifest
+    "module_ref_callback_bound_accept.mdk"
+    "main"
+    "[package.capabilities]\nFileRead = [\"aa\", \"bb\"]\nStdout = true"
+
 test "manifest grants a concatenation's pattern, never its exact prefix" =
   expectManifest
     "fileread_concat_manifest_accept.mdk"

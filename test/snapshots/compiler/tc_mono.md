@@ -1,5 +1,5 @@
 # META
-source_lines=2500
+source_lines=2523
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -58,6 +58,8 @@ import types.effect_authority.{
   authJoinAll,
   authNorm,
   authSub,
+  authTop,
+  authvarDomain,
   authvarId,
   authVars,
   renderAuthorityWith,
@@ -581,6 +583,27 @@ unquantifiedAuthIds (Forall _ _ auths residual force mono) =
       (authIdsIn mono (rowAuthIds force Map.empty))
       residual)
     auths
+
+-- The effect rows a published type holds unquantified.
+export
+unquantifiedRowIds : Scheme -> Map Int Unit
+unquantifiedRowIds (Forall _ rows _ _ force mono) =
+  fold
+    (acc id => IdMap.delete id acc)
+    (effectRoots mono (effectRowRoots force Map.empty))
+    rows
+
+-- [atom] with each authority variable it names read as the whole domain.
+export
+atomAtTop : Atom -> Atom
+atomAtTop (atom@(Atom label auth)) = match authVars auth
+  [] => atom
+  vars =>
+    Atom
+      label
+      (substAuth
+        (map (v => (authvarId v, authTop (authvarDomain v))) vars)
+        auth)
 
 -- collect the TVar ids of those entries in tvs that normalize to a TVar
 -- (concrete-grounded entries are skipped — only same-TVar collapses are an error)
@@ -2506,7 +2529,7 @@ implDeclWithReqs _ = []
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -2640,6 +2663,10 @@ implDeclWithReqs _ = []
 (DFunDef false "isMonoScheme" (PWild) (EVar "False"))
 (DTypeSig true "unquantifiedAuthIds" (TyFun (TyCon "Scheme") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "unquantifiedAuthIds" ((PCon "Forall" PWild PWild (PVar "auths") (PVar "residual") (PVar "force") (PVar "mono"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EVar "IdMap.delete") (EVar "id")) (EVar "acc")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "r")) (EApp (EApp (EVar "authTermIds") (EFieldAccess (EVar "r") "arUpper")) (EApp (EApp (EVar "authTermIds") (EFieldAccess (EVar "r") "arLower")) (EVar "acc"))))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EApp (EApp (EVar "rowAuthIds") (EVar "force")) (EVar "Map.empty")))) (EVar "residual"))) (EVar "auths")))
+(DTypeSig true "unquantifiedRowIds" (TyFun (TyCon "Scheme") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
+(DFunDef false "unquantifiedRowIds" ((PCon "Forall" PWild (PVar "rows") PWild PWild (PVar "force") (PVar "mono"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EVar "IdMap.delete") (EVar "id")) (EVar "acc")))) (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EApp (EApp (EVar "effectRowRoots") (EVar "force")) (EVar "Map.empty")))) (EVar "rows")))
+(DTypeSig true "atomAtTop" (TyFun (TyCon "Atom") (TyCon "Atom")))
+(DFunDef false "atomAtTop" ((PAs "atom" (PCon "Atom" (PVar "label") (PVar "auth")))) (EMatch (EApp (EVar "authVars") (EVar "auth")) (arm (PList) () (EVar "atom")) (arm (PVar "vars") () (EApp (EApp (EVar "Atom") (EVar "label")) (EApp (EApp (EVar "substAuth") (EApp (EApp (EVar "map") (ELam ((PVar "v")) (ETuple (EApp (EVar "authvarId") (EVar "v")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "v")))))) (EVar "vars"))) (EVar "auth"))))))
 (DTypeSig true "sigTvarIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "sigTvarIds" ((PList)) (EListLit))
 (DFunDef false "sigTvarIds" ((PCons (PVar "m") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EApp (EVar "sigTvarIds") (EVar "rest")))) (arm PWild () (EApp (EVar "sigTvarIds") (EVar "rest")))))
@@ -3161,7 +3188,7 @@ implDeclWithReqs _ = []
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -3295,6 +3322,10 @@ implDeclWithReqs _ = []
 (DFunDef false "isMonoScheme" (PWild) (EVar "False"))
 (DTypeSig true "unquantifiedAuthIds" (TyFun (TyCon "Scheme") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "unquantifiedAuthIds" ((PCon "Forall" PWild PWild (PVar "auths") (PVar "residual") (PVar "force") (PVar "mono"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EVar "IdMap.delete") (EVar "id")) (EVar "acc")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "r")) (EApp (EApp (EVar "authTermIds") (EFieldAccess (EVar "r") "arUpper")) (EApp (EApp (EVar "authTermIds") (EFieldAccess (EVar "r") "arLower")) (EVar "acc"))))) (EApp (EApp (EVar "authIdsIn") (EVar "mono")) (EApp (EApp (EVar "rowAuthIds") (EVar "force")) (EVar "Map.empty")))) (EVar "residual"))) (EVar "auths")))
+(DTypeSig true "unquantifiedRowIds" (TyFun (TyCon "Scheme") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
+(DFunDef false "unquantifiedRowIds" ((PCon "Forall" PWild (PVar "rows") PWild PWild (PVar "force") (PVar "mono"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EVar "IdMap.delete") (EVar "id")) (EVar "acc")))) (EApp (EApp (EVar "effectRoots") (EVar "mono")) (EApp (EApp (EVar "effectRowRoots") (EVar "force")) (EVar "Map.empty")))) (EVar "rows")))
+(DTypeSig true "atomAtTop" (TyFun (TyCon "Atom") (TyCon "Atom")))
+(DFunDef false "atomAtTop" ((PAs "atom" (PCon "Atom" (PVar "label") (PVar "auth")))) (EMatch (EApp (EVar "authVars") (EVar "auth")) (arm (PList) () (EVar "atom")) (arm (PVar "vars") () (EApp (EApp (EVar "Atom") (EVar "label")) (EApp (EApp (EVar "substAuth") (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (ETuple (EApp (EVar "authvarId") (EVar "v")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "v")))))) (EVar "vars"))) (EVar "auth"))))))
 (DTypeSig true "sigTvarIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "sigTvarIds" ((PList)) (EListLit))
 (DFunDef false "sigTvarIds" ((PCons (PVar "m") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EApp (EVar "sigTvarIds") (EVar "rest")))) (arm PWild () (EApp (EVar "sigTvarIds") (EVar "rest")))))

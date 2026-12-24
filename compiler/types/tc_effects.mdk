@@ -51,6 +51,8 @@ import types.tc_mono.{
   tyAppSpine,
   liveTailId,
   anyContainsI,
+  atomAtTop,
+  unquantifiedRowIds,
   effVarTailIds,
   hasDupI,
   isPreludeOrigin,
@@ -377,6 +379,25 @@ reportEffectSummaryFailures : ModuleCtx ->
   Unit
 reportEffectSummaryFailures outer group failures =
   each (reportSummaryFailure outer group) failures
+
+-- Every body of the module is inferred: the rows its module-level values and its
+-- imports hold unquantified take their least solution (`closeRootRows`).
+export
+closeModuleRows : ModuleCtx ->
+  List (String, Scheme) ->
+  List (String, Scheme) ->
+  Unit
+closeModuleRows mctx imported own =
+  let held _ = IdMap.unions (map (snd >> unquantifiedRowIds) (own ++ imported))
+  reportEffectSummaryFailures
+    mctx
+    None
+    (EffectSolver.closeRootRows
+      mctx.mcCells.effectSummaries
+      held
+      atomAtTop
+      (summaryEscape mctx.mcGraph)
+      (joinCellOf mctx.mcGraph))
 
 reportSummaryFailure : ModuleCtx ->
   Option GroupCtx ->

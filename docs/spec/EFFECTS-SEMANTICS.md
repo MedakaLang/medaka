@@ -1351,6 +1351,18 @@ subsumption is not equivalent to the value restriction and does not replace it.
 Binding generalization includes the free variables of its forcing row and value
 type together; restricted variables in either are lowered to the enclosing level.
 
+A row variable a module-level binding keeps this way, as `r = Ref None` keeps the
+row of the callback it will hold, belongs to no binding group: no caller chooses
+it, and no one use fixes it. It takes the least solution over every use in the
+module, instance, default, property and test bodies included, and each use is then
+judged against that one row. So a store of a `<Stdout>` callback is accepted, and a
+function declared pure that runs what `r` holds is refused, whichever is written
+first (`test/effect_builtin_param_fixtures/module_ref_callback_reject.mdk`). An
+exported variable that a module's uses constrain is solved there, and an importer is
+judged against the solution; one that no use constrains is solved by the first module
+checked that does (`test/effect_param_fixtures/module_ref_modules/`). The file bounds
+of §2.3 that name such a row are read after it is solved.
+
 **Interface methods use the same universal-declaration rule (§5.1).** Substitute
 the instance head first, then check the supplied or default body with every
 remaining quantified type, row and authority variable rigid. Instance-head

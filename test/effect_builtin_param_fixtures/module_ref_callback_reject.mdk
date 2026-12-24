@@ -1,0 +1,13 @@
+r = Ref None
+
+put : (Unit -> <Stdout> Unit) -> Unit
+put f = r := Some f
+
+f : Unit -> Unit
+f _ = match !r
+  Some g => g ()
+  None => ()
+
+main =
+  put (_ => putStrLn "x")
+  f ()

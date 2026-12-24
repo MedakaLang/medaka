@@ -18,6 +18,7 @@ checkIndexOnlyGo : ModuleCtx -> String -> Option Loc -> List String -> Unit
 checkMethodEffVarRigidity : ModuleCtx -> String -> List Mono -> List (String, List Kind) -> Ty -> List (String, Ref Effvar) -> Bool -> List String -> Option Loc -> Unit
 checkUndeterminedRetEffVars : ModuleCtx -> List Decl -> Unit
 checkUndeterminedRetEffVarsDecl : ModuleCtx -> Decl -> Unit
+closeModuleRows : ModuleCtx -> List (String, Scheme) -> List (String, Scheme) -> Unit
 collectProducedSummary : ModuleCtx -> List EffRow -> EffRow
 concreteAtom : Atom -> Bool
 declaredArgEffNames : ModuleCtx -> Ty -> List String
