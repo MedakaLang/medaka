@@ -194,6 +194,9 @@ and a run, with these differences:
   runs, since valgrind has no call that installs the system call filter, and a
   binary on a kernel or inside a sandbox that has none. Start it with
   `MEDAKA_CONFINE=require` in its environment and it refuses to run there.
+- A row with an element that holds a line break, or one longer than a path,
+  is that whole label to the kernel: the binary's profile is a line for each
+  element. A run under a policy with such an element does not start.
 - The kernel stacks sixteen profiles. A held program that starts a held
   program that starts another, seventeen deep, runs the seventeenth inside
   the sixteen around it and with no profile of its own. A run under a policy
@@ -239,6 +242,22 @@ to the elements, by the runtime.
   policy that grants `Exec` and writes `notes.txt` beside its own source lets
   a started program rewrite that source; `run --policy` warns about an exact
   write element beside `Exec`. Give what the run writes a directory of its own.
+- An exact `FileWrite` element that names a symbolic link is also the
+  directory that holds the link, so that the run can remove the link or put
+  another in its place, wherever the link leads.
+- An exact `FileWrite` element that names an entry of `/` is the file that is
+  there when the run starts, and nothing when none is. The directory that
+  holds it is every file, which no element stands for. The run and what it
+  starts write the file; the kernel refuses removing it or making it.
+- An exact `FileWrite` element that names a directory that is there is no
+  rule: the directory that holds it is not the element's to write. The kernel
+  refuses the run removing that directory, making it again or flushing it.
+  A run that starts with the directory absent makes it, by the rule for the
+  directory that holds it. Grant a pattern on the directory, or the one above.
+- No grant makes a new entry directly in `/`, `FileWrite` whole included: its
+  rule is every entry `/` has when the run starts, apart from `/proc` and
+  `/sys`. A program that runs in `/`, as in a container, writes into a
+  directory.
 - An exact `FileRead` or `Exec` element is the file that is there when the
   run starts. A file made later under that name, or put in that file's place,
   is refused to started programs, and to the run.
