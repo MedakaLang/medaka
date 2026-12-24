@@ -1,5 +1,5 @@
 # META
-source_lines=1025
+source_lines=1035
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -400,6 +400,16 @@ domainKey (PProduct ax) =
   "x("
     ++ joinWith ";" (map (a => lenKey (fst a) ++ domainKey (snd a)) ax)
     ++ ")"
+
+-- The order a Prefix domain compares its elements in: as text, as paths, or as
+-- program names.  It is part of the domain: one pattern admits different
+-- strings in each (`"a/*"` admits `.//a/x` as a path and `a/../x` as text), so
+-- an authority of one order says nothing at a label of another.
+export
+orderKey : Param -> String
+orderKey (PPath _) = "path"
+orderKey (PProgram _) = "program"
+orderKey _ = ""
 
 -- A group: its other axes (as a key that cannot collide, and as axes), its
 -- members on the regroup axis, `None` for the whole axis, and the axes of
@@ -1139,6 +1149,10 @@ retagParam _ p = p
 (DFunDef false "domainKey" ((PCon "PProgram" PWild)) (ELit (LString "p")))
 (DFunDef false "domainKey" ((PCon "PSet" PWild)) (ELit (LString "s")))
 (DFunDef false "domainKey" ((PCon "PProduct" (PVar "ax"))) (EBinOp "++" (EBinOp "++" (ELit (LString "x(")) (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EBinOp "++" (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "domainKey") (EApp (EVar "snd") (EVar "a")))))) (EVar "ax")))) (ELit (LString ")"))))
+(DTypeSig true "orderKey" (TyFun (TyCon "Param") (TyCon "String")))
+(DFunDef false "orderKey" ((PCon "PPath" PWild)) (ELit (LString "path")))
+(DFunDef false "orderKey" ((PCon "PProgram" PWild)) (ELit (LString "program")))
+(DFunDef false "orderKey" (PWild) (ELit (LString "")))
 (DData Private "PGroup" () ((variant "PGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig false "addGroup" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "PGroup")) (TyApp (TyCon "List") (TyCon "PGroup"))))))
 (DFunDef false "addGroup" ((PVar "axis") (PVar "p") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PVar "gs")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "otherAxes") (EVar "axis")) (EVar "p"))) (DoLet false false (PVar "key") (EApp (EVar "axesKey") (EVar "others"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "axisMembers") (EVar "axis")) (EVar "p"))) (DoExpr (EMatch (EVar "gs") (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "key")) (EVar "others")) (EVar "members")) (EApp (EVar "productAxes") (EVar "p"))))) (arm (PCons (PCon "PGroup" (PVar "k") (PVar "o") (PVar "ms") (PVar "t")) (PVar "rest")) () (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "unionMembers") (EVar "ms")) (EVar "members"))) (EVar "t")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EVar "ms")) (EVar "t")) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "gs0"))))
@@ -1497,6 +1511,10 @@ retagParam _ p = p
 (DFunDef false "domainKey" ((PCon "PProgram" PWild)) (ELit (LString "p")))
 (DFunDef false "domainKey" ((PCon "PSet" PWild)) (ELit (LString "s")))
 (DFunDef false "domainKey" ((PCon "PProduct" (PVar "ax"))) (EBinOp "++" (EBinOp "++" (ELit (LString "x(")) (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EBinOp "++" (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "domainKey") (EApp (EVar "snd") (EVar "a")))))) (EVar "ax")))) (ELit (LString ")"))))
+(DTypeSig true "orderKey" (TyFun (TyCon "Param") (TyCon "String")))
+(DFunDef false "orderKey" ((PCon "PPath" PWild)) (ELit (LString "path")))
+(DFunDef false "orderKey" ((PCon "PProgram" PWild)) (ELit (LString "program")))
+(DFunDef false "orderKey" (PWild) (ELit (LString "")))
 (DData Private "PGroup" () ((variant "PGroup" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig false "addGroup" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "PGroup")) (TyApp (TyCon "List") (TyCon "PGroup"))))))
 (DFunDef false "addGroup" ((PVar "axis") (PVar "p") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PVar "gs")) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "otherAxes") (EVar "axis")) (EVar "p"))) (DoLet false false (PVar "key") (EApp (EVar "axesKey") (EVar "others"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "axisMembers") (EVar "axis")) (EVar "p"))) (DoExpr (EMatch (EVar "gs") (arm (PList) () (EListLit (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "key")) (EVar "others")) (EVar "members")) (EApp (EVar "productAxes") (EVar "p"))))) (arm (PCons (PCon "PGroup" (PVar "k") (PVar "o") (PVar "ms") (PVar "t")) (PVar "rest")) () (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EApp (EApp (EVar "unionMembers") (EVar "ms")) (EVar "members"))) (EVar "t")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PGroup") (EVar "k")) (EVar "o")) (EVar "ms")) (EVar "t")) (EApp (EVar "go") (EVar "rest"))))))))))) (EApp (EVar "go") (EVar "gs0"))))

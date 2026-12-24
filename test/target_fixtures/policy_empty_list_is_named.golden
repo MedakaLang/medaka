@@ -1,0 +1,8 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/policy/honest.mdk:7:0: `main` performs <Exec "echo", Exec "printf"> via `main → say`, which the policy `<fixtures>/policy/empty_exec.toml` does not grant; the policy grants no value of Exec
+  |
+7 | main =
+  | ^
+  help: grant it under `[agent.capabilities]` with `Exec = ["echo", "printf"]`

@@ -1,0 +1,6 @@
+-- A field's row is held to the order of the parameter's kind.
+effect Store Prefix
+
+data H (p : Authority Store) = H (Unit -> <FileRead p> Result String String)
+
+main = println 1

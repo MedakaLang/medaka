@@ -1,0 +1,4 @@
+# Names `Exec` and grants no value of it.
+[agent.capabilities]
+Stdout = true
+Exec = []
