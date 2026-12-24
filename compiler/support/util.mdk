@@ -390,6 +390,14 @@ export
 startsWith : String -> String -> Bool
 startsWith pre s = stdStartsWith pre s
 
+-- Options for a `git` call that only asks a question of a working tree the
+-- user did not write: the repository's own configuration names no program
+-- for the call to run.  A filter a `.gitattributes` names still runs when
+-- git compares a changed file.
+export
+gitAsksOnly : List String
+gitAsksOnly = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+
 -- The file-name suffix of a module's test sibling.
 export
 testFileSuffix : String

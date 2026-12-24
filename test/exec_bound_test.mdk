@@ -564,6 +564,35 @@ heldReachTree dir = do
 test "a built program's own manifest admits what the program does" =
   expectBuilt reachTree "reach" [] [] (reached "done" "done" "done")
 
+-- A here-document a shell keeps in a file is such a file on standard input.
+test "a file with no name any more is read by the name of the descriptor that holds it" =
+  expectBuilt
+    (_ => Ok ())
+    "unnamed"
+    []
+    [
+      "sh",
+      "-c",
+      "printf 'one\\ntwo\\n' > gone; exec 0<gone; rm gone; exec \"$0\"",
+    ]
+    "a stream: one\nthe whole file: one\ntwo\n"
+
+-- The name of a descriptor is the file it holds only for a removed file on
+-- one of the program's own descriptors.  `/proc/<pid>/cwd` and its like have
+-- the same kind of text and lead into what another process sees, and a
+-- program is a file that has a name.
+test "a removed directory behind another link of /proc, and a removed program, have no name" =
+  expectBuilt
+    (_ => Ok ())
+    "unnamed_other"
+    []
+    [
+      "sh",
+      "-c",
+      "cp /bin/echo prog; exec 7<prog; rm prog; mkdir gone; cd gone; rmdir ../gone; exec \"$0\"",
+    ]
+    "a removed directory behind another process link: no real path\na removed program on a descriptor: no real path\n"
+
 test "the system call filter holds what a built program starts" =
   expectBuilt
     probeTree

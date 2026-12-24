@@ -1,0 +1,175 @@
+-- Sibling test module for `compiler/tools/index_wire.mdk` ([P-TEST-SIBLING]).
+
+import bytes as Bytes
+import test.{expectEach, expectEqual, expectFalse, expectTrue}
+import tools.index_wire.{
+  Reader,
+  Writer,
+  failed,
+  finished,
+  getBool,
+  getInt,
+  getInts,
+  getList,
+  getNatural,
+  getOption,
+  getText,
+  getTexts,
+  newReader,
+  newWriter,
+  putBool,
+  putInt,
+  putInts,
+  putList,
+  putNatural,
+  putOption,
+  putText,
+  putTexts,
+  written,
+}
+
+writtenBy : (Writer -> Unit) -> Option Bytes.Bytes
+writtenBy write =
+  let w = newWriter ()
+  write w
+  written w
+
+-- The bytes [write] gives, empty when it gives none.
+bytesOf : (Writer -> Unit) -> Bytes.Bytes
+bytesOf write = optionOrElse (_ => Bytes.encodeUtf8 "") (writtenBy write)
+
+-- What [read] takes from the bytes [write] gave, and whether it took all of them.
+through : (Writer -> Unit) -> (Reader -> a) -> (a, Bool)
+through write read =
+  let r = newReader (bytesOf write)
+  let value = read r
+  (value, finished r)
+
+numbers : List Int
+numbers = [
+  0,
+  1,
+  -1,
+  63,
+  64,
+  127,
+  128,
+  -128,
+  16383,
+  16384,
+  -16385,
+  1099511627776,
+  -1099511627776,
+  2305843009213693951,
+  -2305843009213693951,
+]
+
+texts : List String
+texts = ["", "a", "tab\there", "naïve ☃", "a", "", "two words"]
+
+test "a reader takes back what a writer wrote" = expectEach [
+  (
+    "integers",
+    expectEqual
+      (numbers, True)
+      (through (putList putInt numbers) (getList getInt)),
+  ),
+  (
+    "an array of integers",
+    expectEqual
+      (numbers, True)
+      (through (putInts (arrayFromList numbers)) (r => toList (getInts r))),
+  ),
+  (
+    "texts, the same one more than once",
+    expectEqual
+      (texts, True)
+      (through (putList putText texts) (getList getText)),
+  ),
+  (
+    "an array of texts",
+    expectEqual
+      (texts, True)
+      (through (putTexts (arrayFromList texts)) (r => toList (getTexts r))),
+  ),
+  (
+    "what is built from them",
+    expectEqual
+      ([Some [True, False], None, Some []], True)
+      (through
+        (putList (putOption (putList putBool)) [
+          Some [True, False],
+          None,
+          Some [],
+        ])
+        (getList (getOption (getList getBool)))),
+  ),
+  (
+    "one value after another",
+    expectEqual
+      ((7, "seven", True), True)
+      (through
+        (w =>
+          putNatural 7 w
+          putText "seven" w
+          putBool True w)
+        (r =>
+          let n = getNatural r
+          let text = getText r
+          let flag = getBool r
+          (n, text, flag))),
+  ),
+  (
+    "nothing at all",
+    expectEqual ((), True) (through (_ => ()) (_ => ())),
+  ),
+]
+
+-- What [read] takes from the bytes [write] gave, and whether the reader failed.
+failing : (Writer -> Unit) -> (Reader -> a) -> (a, Bool)
+failing write read =
+  let r = newReader (bytesOf write)
+  let value = read r
+  (value, failed r)
+
+test "a reader knows what it was not given" = expectEach [
+  (
+    "a value left unread is not the end",
+    expectEqual
+      (1, False)
+      (through
+        (w =>
+          putInt 1 w
+          putInt 2 w)
+        getInt),
+  ),
+  (
+    "a value more than was written fails, and is zero",
+    expectEqual
+      ((1, 0), True)
+      (failing (putInt 1) (r =>
+        let first = getInt r
+        let second = getInt r
+        (first, second))),
+  ),
+  (
+    "a count larger than the bytes fails, and gives nothing",
+    expectEqual ([], True) (failing (putNatural 1000) (getList getInt)),
+  ),
+  (
+    "a text no writer numbered fails",
+    expectEqual ("", True) (failing (putNatural 3) getText),
+  ),
+  (
+    "a number that is no truth value fails",
+    expectEqual (False, True) (failing (putNatural 2) getBool),
+  ),
+  (
+    "no bytes are no writer's",
+    expectTrue (failed (newReader (Bytes.encodeUtf8 ""))),
+  ),
+  (
+    "a text with a line break cannot be written",
+    expectFalse (isSome (writtenBy (putText "two\nlines"))),
+  ),
+]

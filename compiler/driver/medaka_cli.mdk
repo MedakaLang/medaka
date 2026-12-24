@@ -74,7 +74,8 @@ import support.util.{
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
-  baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt, pathFailure
+  asArgument, baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt,
+  pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
@@ -1224,9 +1225,9 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
         let cc = envOr "CC" "clang"
         let keepIrCli = flag "--keep-ir" a
         let stampBuild = flag "--stamp-build" a
-        let outPath = match outOpt
+        let outPath = asArgument (match outOpt
           Some o => o
-          None => defaultOutPath target input
+          None => defaultOutPath target input)
         let ask =
           GateAsk { askAllowInternal = allowInternal, askDiagJson = True }
         -- `boQuietEmit = True`: the child's verdict arrives as the
@@ -2032,9 +2033,9 @@ runBuildPlainCmd a =
         let allowInternal = flag "--allow-internal" a
         let keepIrCli = flag "--keep-ir" a
         let stampBuild = flag "--stamp-build" a
-        let outPath = match outOpt
+        let outPath = asArgument (match outOpt
           Some o => o
-          None => defaultOutPath target input
+          None => defaultOutPath target input)
         match readPreludeSources (root ++ "/stdlib")
           Err msg => dieMsg msg
           Ok prelude =>
@@ -2130,7 +2131,7 @@ buildUsage _ =
       "                    (Linux 6.2 or later; elsewhere the binary runs without it).\n",
       "                    MEDAKA_CONFINE=off does the same for one run of a binary, and\n",
       "                    MEDAKA_CONFINE=require makes it refuse to run where the kernel\n",
-      "                    cannot hold it\n",
+      "                    cannot hold it. A binary built with this flag reads neither\n",
       "  --emit-rt-obj <p> compile only runtime/medaka_rt.c to a reusable object at <p> (with\n",
       "                    the same flags a normal link uses, including ThinLTO bitcode by\n",
       "                    default) and exit; point MEDAKA_RT_OBJ at it to skip recompiling\n",

@@ -15,7 +15,8 @@ import string.{
 import list.{reverse, take}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
-  expectNotEqual, expectTextContainsAll, expectTrue, fail, labelFail
+  expectLineContainsAll, expectNotEqual, expectTextContainsAll, expectTrue,
+  fail, labelFail
 }
 import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
@@ -2503,11 +2504,14 @@ withPolicyRun flags check =
         (seededTest (Some 7) (flags dir ++ ["\{dir}/spawning_test.mdk"]))
         check)
 
-test "a policy that grants the subprocess lets the VM run the test" =
+test "a policy that grants the subprocess lets the VM run the test, and says nothing holds what the test starts" =
   withPolicyRun
     (dir => ["--engines", "vm", "--policy", "\{dir}/exec.toml"])
     ((code, out, err) => expectAll [
-      expectEqual "" err,
+      expectLineContainsAll
+        ["warning: ", "exec.toml: `Exec`: the kernel does not hold a test run"]
+        err,
+      expectEqual 1 (length (lines (trim err))),
       expectTrue (contains "true prints nothing [vm]" out),
       expectTrue (contains "1/1 passed" out),
       expectEqual 0 code,
