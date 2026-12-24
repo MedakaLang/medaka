@@ -1,5 +1,5 @@
 # META
-source_lines=294
+source_lines=292
 stages=DESUGAR,MARK
 # SOURCE
 -- annotate.mdk — Lexical-addressing EMISSION pass (STAGE2-DESIGN §2.0).
@@ -221,8 +221,6 @@ annotateStmts fr ((DoBind p e) :: rest) =
   DoBind p (annotateExpr fr e) :: annotateStmts (patBindings p :: fr) rest
 annotateStmts fr ((DoAssign x e) :: rest) =
   DoAssign x (annotateExpr fr e) :: annotateStmts ([x] :: fr) rest
-annotateStmts fr ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign x fs (annotateExpr fr e) :: annotateStmts fr rest
 
 annotateInterp : List (List String) -> InterpPart -> InterpPart
 annotateInterp _ (InterpStr s) = InterpStr s
@@ -376,7 +374,6 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EListLit (EVar "x")) (EVar "fr"))) (EVar "rest"))))
-(DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EVar "fr")) (EVar "rest"))))
 (DTypeSig false "annotateInterp" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "annotateInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "annotateInterp" ((PVar "fr") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))))
@@ -484,7 +481,6 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EListLit (EVar "x")) (EVar "fr"))) (EVar "rest"))))
-(DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EVar "fr")) (EVar "rest"))))
 (DTypeSig false "annotateInterp" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "annotateInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "annotateInterp" ((PVar "fr") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))))

@@ -336,7 +336,7 @@ guardHeads cands acc (GBind p _) = patHeads cands acc p
 stmtHeads : OrdMap Unit -> List String -> DoStmt -> List String
 stmtHeads cands acc (DoBind p _) = patHeads cands acc p
 stmtHeads cands acc (DoLet _ _ p _ _) = patHeads cands acc p
-stmtHeads _ acc (DoExpr _ | DoAssign _ _ | DoFieldAssign _ _ _) = acc
+stmtHeads _ acc (DoExpr _ | DoAssign _ _) = acc
 
 patsHeads : OrdMap Unit -> List String -> List Pat -> List String
 patsHeads cands acc ps = fold (patHeads cands) acc ps

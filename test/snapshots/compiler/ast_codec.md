@@ -1,5 +1,5 @@
 # META
-source_lines=2261
+source_lines=2248
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -466,8 +466,6 @@ tagDoLet : Unit -> Int
 tagDoLet () = 2
 tagDoAssign : Unit -> Int
 tagDoAssign () = 3
-tagDoFieldAssign : Unit -> Int
-tagDoFieldAssign () = 4
 
 -- InterpPart
 tagInterpStr : Unit -> Int
@@ -833,12 +831,6 @@ sexpDoStmt (DoLet a0 a1 a2 a3 a4) = SList [
 ]
 sexpDoStmt (DoAssign a0 a1) =
   SList [tagAtom (tagDoAssign ()), sexpString a0, sexpExpr a1]
-sexpDoStmt (DoFieldAssign a0 a1 a2) = SList [
-  tagAtom (tagDoFieldAssign ()),
-  sexpString a0,
-  sexpList sexpString a1,
-  sexpExpr a2,
-]
 
 sexpInterpPart : InterpPart -> SExp
 sexpInterpPart (InterpStr a0) = SList [tagAtom (tagInterpStr ()), sexpString a0]
@@ -1644,11 +1636,6 @@ readDoStmtTagged t cur
     let a0 = readString cur
     let a1 = readExpr cur
     DoAssign a0 a1
-  | t == tagDoFieldAssign () =
-    let a0 = readString cur
-    let a1 = cursorList readString cur
-    let a2 = readExpr cur
-    DoFieldAssign a0 a1 a2
   | otherwise = cursorFail cur dfltDoStmt
 
 readInterpPart : SexpCursor -> InterpPart
@@ -2495,8 +2482,6 @@ readDeclTagged t cur
 (DFunDef false "tagDoLet" ((PLit LUnit)) (ELit (LInt 2)))
 (DTypeSig false "tagDoAssign" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagDoAssign" ((PLit LUnit)) (ELit (LInt 3)))
-(DTypeSig false "tagDoFieldAssign" (TyFun (TyCon "Unit") (TyCon "Int")))
-(DFunDef false "tagDoFieldAssign" ((PLit LUnit)) (ELit (LInt 4)))
 (DTypeSig false "tagInterpStr" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagInterpStr" ((PLit LUnit)) (ELit (LInt 0)))
 (DTypeSig false "tagInterpExpr" (TyFun (TyCon "Unit") (TyCon "Int")))
@@ -2735,7 +2720,6 @@ readDeclTagged t cur
 (DFunDef false "sexpDoStmt" ((PCon "DoBind" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoBind") (ELit LUnit))) (EApp (EVar "sexpPat") (EVar "a0")) (EApp (EVar "sexpExpr") (EVar "a1")))))
 (DFunDef false "sexpDoStmt" ((PCon "DoLet" (PVar "a0") (PVar "a1") (PVar "a2") (PVar "a3") (PVar "a4"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoLet") (ELit LUnit))) (EApp (EVar "sexpBool") (EVar "a0")) (EApp (EVar "sexpBool") (EVar "a1")) (EApp (EVar "sexpPat") (EVar "a2")) (EApp (EVar "sexpExpr") (EVar "a3")) (EApp (EVar "sexpLoc") (EVar "a4")))))
 (DFunDef false "sexpDoStmt" ((PCon "DoAssign" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoAssign") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpExpr") (EVar "a1")))))
-(DFunDef false "sexpDoStmt" ((PCon "DoFieldAssign" (PVar "a0") (PVar "a1") (PVar "a2"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoFieldAssign") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpString")) (EVar "a1")) (EApp (EVar "sexpExpr") (EVar "a2")))))
 (DTypeSig false "sexpInterpPart" (TyFun (TyCon "InterpPart") (TyCon "SExp")))
 (DFunDef false "sexpInterpPart" ((PCon "InterpStr" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagInterpStr") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
 (DFunDef false "sexpInterpPart" ((PCon "InterpExpr" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagInterpExpr") (ELit LUnit))) (EApp (EVar "sexpExpr") (EVar "a0")))))
@@ -2965,7 +2949,7 @@ readDeclTagged t cur
 (DTypeSig false "readDoStmt" (TyFun (TyCon "SexpCursor") (TyCon "DoStmt")))
 (DFunDef false "readDoStmt" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readDoStmtTagged")) (EApp (EVar "refuse") (EVar "dfltDoStmt"))) (EVar "cur")))
 (DTypeSig false "readDoStmtTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "DoStmt"))))
-(DFunDef false "readDoStmtTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoExpr") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EVar "DoExpr") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoBind") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoBind") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoLet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readExpr") (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readLoc") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoAssign") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoAssign") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoFieldAssign") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "a0")) (EVar "a1")) (EVar "a2")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltDoStmt")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
+(DFunDef false "readDoStmtTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoExpr") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EVar "DoExpr") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoBind") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoBind") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoLet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readExpr") (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readLoc") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoAssign") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoAssign") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltDoStmt")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "readInterpPart" (TyFun (TyCon "SexpCursor") (TyCon "InterpPart")))
 (DFunDef false "readInterpPart" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readInterpPartTagged")) (EApp (EVar "refuse") (EVar "dfltInterpPart"))) (EVar "cur")))
 (DTypeSig false "readInterpPartTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "InterpPart"))))
@@ -3268,8 +3252,6 @@ readDeclTagged t cur
 (DFunDef false "tagDoLet" ((PLit LUnit)) (ELit (LInt 2)))
 (DTypeSig false "tagDoAssign" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagDoAssign" ((PLit LUnit)) (ELit (LInt 3)))
-(DTypeSig false "tagDoFieldAssign" (TyFun (TyCon "Unit") (TyCon "Int")))
-(DFunDef false "tagDoFieldAssign" ((PLit LUnit)) (ELit (LInt 4)))
 (DTypeSig false "tagInterpStr" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagInterpStr" ((PLit LUnit)) (ELit (LInt 0)))
 (DTypeSig false "tagInterpExpr" (TyFun (TyCon "Unit") (TyCon "Int")))
@@ -3508,7 +3490,6 @@ readDeclTagged t cur
 (DFunDef false "sexpDoStmt" ((PCon "DoBind" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoBind") (ELit LUnit))) (EApp (EVar "sexpPat") (EVar "a0")) (EApp (EVar "sexpExpr") (EVar "a1")))))
 (DFunDef false "sexpDoStmt" ((PCon "DoLet" (PVar "a0") (PVar "a1") (PVar "a2") (PVar "a3") (PVar "a4"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoLet") (ELit LUnit))) (EApp (EVar "sexpBool") (EVar "a0")) (EApp (EVar "sexpBool") (EVar "a1")) (EApp (EVar "sexpPat") (EVar "a2")) (EApp (EVar "sexpExpr") (EVar "a3")) (EApp (EVar "sexpLoc") (EVar "a4")))))
 (DFunDef false "sexpDoStmt" ((PCon "DoAssign" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoAssign") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpExpr") (EVar "a1")))))
-(DFunDef false "sexpDoStmt" ((PCon "DoFieldAssign" (PVar "a0") (PVar "a1") (PVar "a2"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagDoFieldAssign") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpString")) (EVar "a1")) (EApp (EVar "sexpExpr") (EVar "a2")))))
 (DTypeSig false "sexpInterpPart" (TyFun (TyCon "InterpPart") (TyCon "SExp")))
 (DFunDef false "sexpInterpPart" ((PCon "InterpStr" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagInterpStr") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
 (DFunDef false "sexpInterpPart" ((PCon "InterpExpr" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagInterpExpr") (ELit LUnit))) (EApp (EVar "sexpExpr") (EVar "a0")))))
@@ -3738,7 +3719,7 @@ readDeclTagged t cur
 (DTypeSig false "readDoStmt" (TyFun (TyCon "SexpCursor") (TyCon "DoStmt")))
 (DFunDef false "readDoStmt" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readDoStmtTagged")) (EApp (EVar "refuse") (EVar "dfltDoStmt"))) (EVar "cur")))
 (DTypeSig false "readDoStmtTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "DoStmt"))))
-(DFunDef false "readDoStmtTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoExpr") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EVar "DoExpr") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoBind") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoBind") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoLet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readExpr") (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readLoc") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoAssign") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoAssign") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoFieldAssign") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "a0")) (EVar "a1")) (EVar "a2")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltDoStmt")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
+(DFunDef false "readDoStmtTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoExpr") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EVar "DoExpr") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoBind") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoBind") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoLet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readPat") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readExpr") (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readLoc") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDoAssign") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DoAssign") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltDoStmt")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "readInterpPart" (TyFun (TyCon "SexpCursor") (TyCon "InterpPart")))
 (DFunDef false "readInterpPart" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readInterpPartTagged")) (EApp (EVar "refuse") (EVar "dfltInterpPart"))) (EVar "cur")))
 (DTypeSig false "readInterpPartTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "InterpPart"))))

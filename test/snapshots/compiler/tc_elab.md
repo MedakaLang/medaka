@@ -1,5 +1,5 @@
 # META
-source_lines=2388
+source_lines=2385
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -883,8 +883,6 @@ grantStmt gctx pe (DoExpr e) = DoExpr (grantExpr gctx pe e)
 grantStmt gctx pe (DoBind p e) = DoBind p (grantExpr gctx pe e)
 grantStmt gctx pe (DoLet m r p e site) = DoLet m r p (grantExpr gctx pe e) site
 grantStmt gctx pe (DoAssign x e) = DoAssign x (grantExpr gctx pe e)
-grantStmt gctx pe (DoFieldAssign x fs e) =
-  DoFieldAssign x fs (grantExpr gctx pe e)
 
 -- A local that quantifies authorities takes them ahead of its own parameters.
 grantLocalRhs : GraphCtx -> String -> Expr -> Expr
@@ -1903,7 +1901,6 @@ doStmtDictSites pe (DoExpr e) = collectDictSites pe e
 doStmtDictSites pe (DoLet _ _ _ e _) = collectDictSites pe e
 doStmtDictSites pe (DoBind _ e) = collectDictSites pe e
 doStmtDictSites pe (DoAssign _ e) = collectDictSites pe e
-doStmtDictSites pe (DoFieldAssign _ _ e) = collectDictSites pe e
 
 fieldAssignDictSites : PassEvidence -> FieldAssign -> List String
 fieldAssignDictSites pe (FieldAssign _ e) = collectDictSites pe e
@@ -2548,7 +2545,6 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))))
 (DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))) (EVar "site")))
 (DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))))
-(DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))))
 (DTypeSig false "grantLocalRhs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantLocalRhs" ((PVar "gctx") (PVar "x") (PVar "e")) (EMatch (EApp (EApp (EVar "localGrantIds") (EVar "gctx")) (EVar "x")) (arm (PList) () (EVar "e")) (arm (PVar "ids") () (EApp (EApp (EVar "prependLocalDicts") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "grantParamName") (EVar "x")) (EVar "i")))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "ids"))))) (EVar "e")))))
 (DTypeSig false "grantApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
@@ -2755,7 +2751,6 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoBind" PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoAssign" PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
-(DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DTypeSig false "fieldAssignDictSites" (TyFun (TyCon "PassEvidence") (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldAssignDictSites" ((PVar "pe") (PCon "FieldAssign" PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DTypeSig false "dictArityOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Int"))))
@@ -2981,7 +2976,6 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))))
 (DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))) (EVar "site")))
 (DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))))
-(DFunDef false "grantStmt" ((PVar "gctx") (PVar "pe") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e"))))
 (DTypeSig false "grantLocalRhs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantLocalRhs" ((PVar "gctx") (PVar "x") (PVar "e")) (EMatch (EApp (EApp (EVar "localGrantIds") (EVar "gctx")) (EVar "x")) (arm (PList) () (EVar "e")) (arm (PVar "ids") () (EApp (EApp (EVar "prependLocalDicts") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "grantParamName") (EVar "x")) (EVar "i")))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EApp (EVar "listLen") (EVar "ids"))))) (EVar "e")))))
 (DTypeSig false "grantApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
@@ -3188,7 +3182,6 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoBind" PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoAssign" PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
-(DFunDef false "doStmtDictSites" ((PVar "pe") (PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DTypeSig false "fieldAssignDictSites" (TyFun (TyCon "PassEvidence") (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldAssignDictSites" ((PVar "pe") (PCon "FieldAssign" PWild (PVar "e"))) (EApp (EApp (EVar "collectDictSites") (EVar "pe")) (EVar "e")))
 (DTypeSig false "dictArityOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Int"))))

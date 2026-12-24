@@ -1,5 +1,5 @@
 # META
-source_lines=2434
+source_lines=2431
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -1449,7 +1449,6 @@ doStmtEVars (DoExpr e) = allEVars e
 doStmtEVars (DoLet _ _ _ e _) = allEVars e
 doStmtEVars (DoBind _ e) = allEVars e
 doStmtEVars (DoAssign _ e) = allEVars e
-doStmtEVars (DoFieldAssign _ _ e) = allEVars e
 
 fieldAssignEVars : FieldAssign -> List String
 fieldAssignEVars (FieldAssign _ e) = allEVars e
@@ -1579,8 +1578,6 @@ freeStmtsEVars bound ((DoBind p e) :: rest) =
   freeEVars bound e ++ freeStmtsEVars (namesToSet (patVarsTc p) bound) rest
 freeStmtsEVars bound ((DoAssign x e) :: rest) =
   freeEVars bound e ++ freeStmtsEVars (namesToSet [x] bound) rest
-freeStmtsEVars bound ((DoFieldAssign _ _ e) :: rest) =
-  freeEVars bound e ++ freeStmtsEVars bound rest
 
 export
 depGraphMap : List String ->
@@ -2740,7 +2737,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "doStmtEVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "allEVars") (EVar "e")))
 (DFunDef false "doStmtEVars" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
 (DFunDef false "doStmtEVars" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
-(DFunDef false "doStmtEVars" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
 (DTypeSig false "fieldAssignEVars" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fieldAssignEVars" ((PCon "FieldAssign" PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
 (DTypeSig false "freeEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2818,7 +2814,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoLet" PWild (PVar "r") (PVar "p") (PVar "e") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsTc") (EVar "p"))) (EVar "bound"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EIf (EVar "r") (EVar "after") (EVar "bound"))) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EVar "after")) (EVar "rest"))))))
 (DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsTc") (EVar "p"))) (EVar "bound"))) (EVar "rest"))))
 (DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EApp (EApp (EVar "namesToSet") (EListLit (EVar "x"))) (EVar "bound"))) (EVar "rest"))))
-(DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoFieldAssign" PWild PWild (PVar "e")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EVar "bound")) (EVar "rest"))))
 (DTypeSig true "depGraphMap" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "depGraphMap" ((PVar "names") (PVar "grouped")) (EApp (EApp (EApp (EApp (EVar "buildAdj") (EVar "names")) (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))) (EVar "grouped")) (EVar "omEmpty")))
 (DTypeSig true "groupClauses" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
@@ -3277,7 +3272,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "doStmtEVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "allEVars") (EVar "e")))
 (DFunDef false "doStmtEVars" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
 (DFunDef false "doStmtEVars" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
-(DFunDef false "doStmtEVars" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
 (DTypeSig false "fieldAssignEVars" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fieldAssignEVars" ((PCon "FieldAssign" PWild (PVar "e"))) (EApp (EVar "allEVars") (EVar "e")))
 (DTypeSig false "freeEVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))
@@ -3355,7 +3349,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoLet" PWild (PVar "r") (PVar "p") (PVar "e") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "after") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsTc") (EVar "p"))) (EVar "bound"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EIf (EVar "r") (EVar "after") (EVar "bound"))) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EVar "after")) (EVar "rest"))))))
 (DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EApp (EApp (EVar "namesToSet") (EApp (EVar "patVarsTc") (EVar "p"))) (EVar "bound"))) (EVar "rest"))))
 (DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EApp (EApp (EVar "namesToSet") (EListLit (EVar "x"))) (EVar "bound"))) (EVar "rest"))))
-(DFunDef false "freeStmtsEVars" ((PVar "bound") (PCons (PCon "DoFieldAssign" PWild PWild (PVar "e")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e")) (EApp (EApp (EVar "freeStmtsEVars") (EVar "bound")) (EVar "rest"))))
 (DTypeSig true "depGraphMap" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "depGraphMap" ((PVar "names") (PVar "grouped")) (EApp (EApp (EApp (EApp (EVar "buildAdj") (EVar "names")) (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))) (EVar "grouped")) (EVar "omEmpty")))
 (DTypeSig true "groupClauses" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))

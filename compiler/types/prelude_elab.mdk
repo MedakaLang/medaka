@@ -591,7 +591,6 @@ relocStmt h (DoExpr e) = DoExpr (relocExpr h e)
 relocStmt h (DoBind p e) = DoBind (relocPat h p) (relocExpr h e)
 relocStmt h (DoLet m r p e site) = DoLet m r (relocPat h p) (relocExpr h e) site
 relocStmt h (DoAssign x e) = DoAssign x (relocExpr h e)
-relocStmt h (DoFieldAssign x fs e) = DoFieldAssign x fs (relocExpr h e)
 
 relocAssign : BinderHooks -> FieldAssign -> FieldAssign
 relocAssign h (FieldAssign n v) = FieldAssign n (relocExpr h v)

@@ -1,5 +1,5 @@
 # META
-source_lines=6603
+source_lines=6598
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -2450,8 +2450,6 @@ checkStmt cur env scope (DoAssign x e) = (
     :: checkExpr cur env scope e,
   scopeExtend [x] scope,
 )
-checkStmt cur env scope (DoFieldAssign _ _ e) =
-  (checkExpr cur env scope e, scope)
 
 checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
 checkInterp _ _ _ (InterpStr _) = []
@@ -5624,8 +5622,6 @@ stampStmts env ((DoBind p e) :: rest) =
   DoBind (stampPat env p) (stampExpr env e) :: stampStmts (insertPat p env) rest
 stampStmts env ((DoAssign x e) :: rest) =
   DoAssign x (stampExpr env e) :: stampStmts env rest
-stampStmts env ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign x fs (stampExpr env e) :: stampStmts env rest
 
 stampInterp : StampEnv -> InterpPart -> InterpPart
 stampInterp _ (p@(InterpStr _)) = p
@@ -6247,7 +6243,6 @@ unqualStmt ctx (DoBind p e) = DoBind (unqualPat ctx p) (unqualExpr ctx e)
 unqualStmt ctx (DoLet m r p e site) =
   DoLet m r (unqualPat ctx p) (unqualExpr ctx e) site
 unqualStmt ctx (DoAssign x e) = DoAssign x (unqualExpr ctx e)
-unqualStmt ctx (DoFieldAssign x fs e) = DoFieldAssign x fs (unqualExpr ctx e)
 
 unqualInterp : AliasCtx -> InterpPart -> InterpPart
 unqualInterp _ (InterpStr s) = InterpStr s
@@ -7136,7 +7131,6 @@ stampOneModule mid answer prog =
 (DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoBind" (PVar "p") (PVar "e"))) (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env")) (EVar "p")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EVar "cur")) (ELit (LString "pattern"))) (EListLit (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e"))) (EApp (EApp (EVar "scopeExtend") (EApp (EVar "patBindings") (EVar "p"))) (EVar "scope"))))
 (DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoLet" PWild (PVar "isRec") (PVar "p") (PVar "e") (PVar "site"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "letSiteLoc") (EVar "site")) (EVar "cur"))) (DoLet false false (PVar "after") (EApp (EApp (EVar "scopeExtend") (EApp (EVar "patBindings") (EVar "p"))) (EVar "scope"))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "checkPat") (EVar "here")) (EVar "env")) (EVar "p")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EVar "here")) (ELit (LString "pattern"))) (EListLit (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "here")) (EVar "env")) (EIf (EVar "isRec") (EVar "after") (EVar "scope"))) (EVar "e"))) (EVar "after")))))
 (DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoAssign" (PVar "x") (PVar "e"))) (ETuple (EBinOp "::" (EApp (EApp (EVar "ReassignImmutable") (EVar "x")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "e"))) (EVar "cur"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e"))) (EApp (EApp (EVar "scopeExtend") (EListLit (EVar "x"))) (EVar "scope"))))
-(DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoFieldAssign" PWild PWild (PVar "e"))) (ETuple (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")) (EVar "scope")))
 (DTypeSig false "checkInterp" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkInterp" (PWild PWild PWild (PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "checkInterp" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "InterpExpr" (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
@@ -8023,7 +8017,6 @@ stampOneModule mid answer prog =
 (DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertPat") (EVar "p")) (EVar "env"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "stampPat") (EVar "env")) (EVar "p"))) (EApp (EApp (EVar "stampExpr") (EIf (EVar "r") (EVar "inner") (EVar "env"))) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "stampStmts") (EVar "inner")) (EVar "rest"))))))
 (DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "stampPat") (EVar "env")) (EVar "p"))) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EApp (EApp (EVar "stampStmts") (EApp (EApp (EVar "insertPat") (EVar "p")) (EVar "env"))) (EVar "rest"))))
 (DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EApp (EApp (EVar "stampStmts") (EVar "env")) (EVar "rest"))))
-(DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EApp (EApp (EVar "stampStmts") (EVar "env")) (EVar "rest"))))
 (DTypeSig false "stampInterp" (TyFun (TyCon "StampEnv") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "stampInterp" (PWild (PAs "p" (PCon "InterpStr" PWild))) (EVar "p"))
 (DFunDef false "stampInterp" ((PVar "env") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))))
@@ -8211,7 +8204,6 @@ stampOneModule mid answer prog =
 (DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
 (DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "site")))
 (DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
-(DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
 (DTypeSig false "unqualInterp" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "unqualInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "unqualInterp" ((PVar "ctx") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
@@ -8792,7 +8784,6 @@ stampOneModule mid answer prog =
 (DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoBind" (PVar "p") (PVar "e"))) (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "checkPat") (EVar "cur")) (EVar "env")) (EVar "p")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EVar "cur")) (ELit (LString "pattern"))) (EListLit (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e"))) (EApp (EApp (EVar "scopeExtend") (EApp (EVar "patBindings") (EVar "p"))) (EVar "scope"))))
 (DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoLet" PWild (PVar "isRec") (PVar "p") (PVar "e") (PVar "site"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "letSiteLoc") (EVar "site")) (EVar "cur"))) (DoLet false false (PVar "after") (EApp (EApp (EVar "scopeExtend") (EApp (EVar "patBindings") (EVar "p"))) (EVar "scope"))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "checkPat") (EVar "here")) (EVar "env")) (EVar "p")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EVar "here")) (ELit (LString "pattern"))) (EListLit (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "here")) (EVar "env")) (EIf (EVar "isRec") (EVar "after") (EVar "scope"))) (EVar "e"))) (EVar "after")))))
 (DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoAssign" (PVar "x") (PVar "e"))) (ETuple (EBinOp "::" (EApp (EApp (EVar "ReassignImmutable") (EVar "x")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "e"))) (EVar "cur"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e"))) (EApp (EApp (EVar "scopeExtend") (EListLit (EVar "x"))) (EVar "scope"))))
-(DFunDef false "checkStmt" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "DoFieldAssign" PWild PWild (PVar "e"))) (ETuple (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")) (EVar "scope")))
 (DTypeSig false "checkInterp" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkInterp" (PWild PWild PWild (PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "checkInterp" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "InterpExpr" (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
@@ -9679,7 +9670,6 @@ stampOneModule mid answer prog =
 (DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertPat") (EVar "p")) (EVar "env"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "stampPat") (EVar "env")) (EVar "p"))) (EApp (EApp (EVar "stampExpr") (EIf (EVar "r") (EVar "inner") (EVar "env"))) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "stampStmts") (EVar "inner")) (EVar "rest"))))))
 (DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "stampPat") (EVar "env")) (EVar "p"))) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EApp (EApp (EVar "stampStmts") (EApp (EApp (EVar "insertPat") (EVar "p")) (EVar "env"))) (EVar "rest"))))
 (DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EApp (EApp (EVar "stampStmts") (EVar "env")) (EVar "rest"))))
-(DFunDef false "stampStmts" ((PVar "env") (PCons (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EApp (EApp (EVar "stampStmts") (EVar "env")) (EVar "rest"))))
 (DTypeSig false "stampInterp" (TyFun (TyCon "StampEnv") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "stampInterp" (PWild (PAs "p" (PCon "InterpStr" PWild))) (EVar "p"))
 (DFunDef false "stampInterp" ((PVar "env") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))))
@@ -9867,7 +9857,6 @@ stampOneModule mid answer prog =
 (DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
 (DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "unqualPat") (EVar "ctx")) (EVar "p"))) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "site")))
 (DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
-(DFunDef false "unqualStmt" ((PVar "ctx") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
 (DTypeSig false "unqualInterp" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "unqualInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "unqualInterp" ((PVar "ctx") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))

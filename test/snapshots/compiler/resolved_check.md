@@ -1,5 +1,5 @@
 # META
-source_lines=584
+source_lines=582
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -399,8 +399,6 @@ stmtsFaults sc loc ((DoExpr e) :: rest) acc =
   stmtsFaults sc loc rest (walk sc loc e acc)
 stmtsFaults sc loc ((DoAssign _ e) :: rest) acc =
   stmtsFaults sc loc rest (walk sc loc e acc)
-stmtsFaults sc loc ((DoFieldAssign _ _ e) :: rest) acc =
-  stmtsFaults sc loc rest (walk sc loc e acc)
 stmtsFaults sc loc ((DoBind p e) :: rest) acc =
   let binders = patBinders p
   stmtsFaults
@@ -709,7 +707,6 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "stmtsFaults" (PWild PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "sc")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoAssign" PWild (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "sc")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))
-(DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoFieldAssign" PWild PWild (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "sc")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "p"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))))))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoLet" PWild (PVar "isRec") (PVar "p") (PVar "e") PWild) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "p"))) (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "inner")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EIf (EVar "isRec") (EVar "inner") (EVar "sc"))) (EVar "loc")) (EVar "e")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EVar "acc"))))))))
 (DTypeSig true "declOriginFaults" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault"))))
@@ -896,7 +893,6 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "stmtsFaults" (PWild PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "sc")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoAssign" PWild (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "sc")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))
-(DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoFieldAssign" PWild PWild (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "sc")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "p"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "e")) (EVar "acc"))))))))
 (DFunDef false "stmtsFaults" ((PVar "sc") (PVar "loc") (PCons (PCon "DoLet" PWild (PVar "isRec") (PVar "p") (PVar "e") PWild) (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "p"))) (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "stmtsFaults") (EVar "inner")) (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walk") (EIf (EVar "isRec") (EVar "inner") (EVar "sc"))) (EVar "loc")) (EVar "e")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EApp (EApp (EApp (EVar "patOrigins") (EVar "loc")) (EVar "p")) (EVar "acc"))))))))
 (DTypeSig true "declOriginFaults" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault"))))

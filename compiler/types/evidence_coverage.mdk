@@ -263,7 +263,6 @@ foldStmtSites visit (DoExpr e) acc = foldExprSites visit e acc
 foldStmtSites visit (DoBind _ e) acc = foldExprSites visit e acc
 foldStmtSites visit (DoLet _ _ _ e _) acc = foldExprSites visit e acc
 foldStmtSites visit (DoAssign _ e) acc = foldExprSites visit e acc
-foldStmtSites visit (DoFieldAssign _ _ e) acc = foldExprSites visit e acc
 
 foldInterpSites : VisitSite a -> List InterpPart -> a -> a
 foldInterpSites _ [] acc = acc

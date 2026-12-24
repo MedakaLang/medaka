@@ -462,8 +462,6 @@ tagDoLet : Unit -> Int
 tagDoLet () = 2
 tagDoAssign : Unit -> Int
 tagDoAssign () = 3
-tagDoFieldAssign : Unit -> Int
-tagDoFieldAssign () = 4
 
 -- InterpPart
 tagInterpStr : Unit -> Int
@@ -829,12 +827,6 @@ sexpDoStmt (DoLet a0 a1 a2 a3 a4) = SList [
 ]
 sexpDoStmt (DoAssign a0 a1) =
   SList [tagAtom (tagDoAssign ()), sexpString a0, sexpExpr a1]
-sexpDoStmt (DoFieldAssign a0 a1 a2) = SList [
-  tagAtom (tagDoFieldAssign ()),
-  sexpString a0,
-  sexpList sexpString a1,
-  sexpExpr a2,
-]
 
 sexpInterpPart : InterpPart -> SExp
 sexpInterpPart (InterpStr a0) = SList [tagAtom (tagInterpStr ()), sexpString a0]
@@ -1640,11 +1632,6 @@ readDoStmtTagged t cur
     let a0 = readString cur
     let a1 = readExpr cur
     DoAssign a0 a1
-  | t == tagDoFieldAssign () =
-    let a0 = readString cur
-    let a1 = cursorList readString cur
-    let a2 = readExpr cur
-    DoFieldAssign a0 a1 a2
   | otherwise = cursorFail cur dfltDoStmt
 
 readInterpPart : SexpCursor -> InterpPart

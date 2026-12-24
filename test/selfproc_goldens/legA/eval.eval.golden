@@ -31,7 +31,6 @@ blockRecLet : EvalEnv (Value e) -> String -> Expr -> List DoStmt -> <e> Value e
 boolEq : Bool -> Bool -> Bool
 boolSeeds : List (String, Value e)
 boolToInt : Bool -> Int
-buildCtorFieldOrders : List Decl -> List (String, List String)
 buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, String), Int)
 buildModInfos : ProgramFacts -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> EnvFrame (Value e) -> ModExports (Value e) -> List SiblingPair -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, List Decl) -> List (ModInfo (Value e))
 buildRootModuleStateWith : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> (List (ModInfo (Value e)), List (String, Ref (Value e)))
@@ -80,7 +79,6 @@ containsInt : Int -> List Int -> Bool
 coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
 coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
 ctorEntry : Variant -> (String, Value e)
-ctorFieldOrderEntries : Decl -> List (String, List String)
 ctorFieldOrderFor : String -> List String
 ctorFieldOrdersRef : Ref (List (String, List String))
 ctorNamesOfDecl : Decl -> List (String, List String)
@@ -634,7 +632,6 @@ valueCompare : Value e -> Value e -> Ordering
 valueEq : Value e -> Value e -> Bool
 valueListEq : List (Value e) -> List (Value e) -> Bool
 valueTag : Value e -> Int
-variantFieldOrder : Variant -> List (String, List String)
 variantReceiver : Loc -> String -> Value e -> Value e
 variantUpdateMiss : Loc -> String -> a
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e

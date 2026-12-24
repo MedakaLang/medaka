@@ -1,5 +1,5 @@
 # META
-source_lines=283
+source_lines=282
 stages=DESUGAR,MARK
 # SOURCE
 -- Evidence coverage: does a published evidence table answer every site its
@@ -267,7 +267,6 @@ foldStmtSites visit (DoExpr e) acc = foldExprSites visit e acc
 foldStmtSites visit (DoBind _ e) acc = foldExprSites visit e acc
 foldStmtSites visit (DoLet _ _ _ e _) acc = foldExprSites visit e acc
 foldStmtSites visit (DoAssign _ e) acc = foldExprSites visit e acc
-foldStmtSites visit (DoFieldAssign _ _ e) acc = foldExprSites visit e acc
 
 foldInterpSites : VisitSite a -> List InterpPart -> a -> a
 foldInterpSites _ [] acc = acc
@@ -397,7 +396,6 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoBind" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
 (DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoLet" PWild PWild PWild (PVar "e") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
 (DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoAssign" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
-(DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoFieldAssign" PWild PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
 (DTypeSig false "foldInterpSites" (TyFun (TyApp (TyCon "VisitSite") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyFun (TyVar "a") (TyVar "a")))))
 (DFunDef false "foldInterpSites" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "foldInterpSites" ((PVar "visit") (PCons (PCon "InterpStr" PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldInterpSites") (EVar "visit")) (EVar "rest")) (EVar "acc")))
@@ -520,7 +518,6 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoBind" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
 (DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoLet" PWild PWild PWild (PVar "e") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
 (DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoAssign" PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
-(DFunDef false "foldStmtSites" ((PVar "visit") (PCon "DoFieldAssign" PWild PWild (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e")) (EVar "acc")))
 (DTypeSig false "foldInterpSites" (TyFun (TyApp (TyCon "VisitSite") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyFun (TyVar "a") (TyVar "a")))))
 (DFunDef false "foldInterpSites" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "foldInterpSites" ((PVar "visit") (PCons (PCon "InterpStr" PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldInterpSites") (EVar "visit")) (EVar "rest")) (EVar "acc")))

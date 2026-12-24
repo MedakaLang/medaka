@@ -626,9 +626,6 @@ walkStmts w scope0 loc xs0 = go scope0 xs0
     go scope ((DoAssign x e) :: rest) =
       walkAssign w scope loc x e
       go scope rest
-    go scope ((DoFieldAssign x _ e) :: rest) =
-      walkAssign w scope loc x e
-      go scope rest
 
 -- An assignment uses its target and then walks the assigned expression.
 walkAssign : W -> List Frame -> Loc -> String -> Expr -> Unit

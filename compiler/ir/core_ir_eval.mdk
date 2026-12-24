@@ -28,7 +28,7 @@
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
   TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..),
-  Ident(..), Ns(..), Loc(..), noBinderId, identModule
+  Ident(..), Ns(..), Loc(..), declaredRecordFieldOrders, noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -110,7 +110,6 @@ import eval.eval.{
   ModExports(..),
   evalVariantUpdate,
   variantUpdateMiss,
-  buildCtorFieldOrders,
   ctorFieldOrdersRef,
   methodAtNarrow,
   requireMethodRoute,
@@ -671,14 +670,14 @@ cRunMainForEffect binds = match lookupBinding "main" binds
 export
 cevalMainOf : ProgramFacts -> List Decl -> CProgram -> String
 cevalMainOf facts decls prog =
-  ctorFieldOrdersRef := buildCtorFieldOrders decls
+  ctorFieldOrdersRef := declaredRecordFieldOrders decls
   installMethodTables facts decls
   cevalMain facts decls prog
 
 export
 cevalOutputOf : ProgramFacts -> List Decl -> CProgram -> String
 cevalOutputOf facts decls prog =
-  ctorFieldOrdersRef := buildCtorFieldOrders decls
+  ctorFieldOrdersRef := declaredRecordFieldOrders decls
   installMethodTables facts decls
   cevalOutput facts decls prog
 
@@ -738,7 +737,7 @@ cevalModules facts preludeDecls0 modules0 =
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
   ctorToTypeRef := buildCtorToType allDecls
-  ctorFieldOrdersRef := buildCtorFieldOrders allDecls
+  ctorFieldOrdersRef := declaredRecordFieldOrders allDecls
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls

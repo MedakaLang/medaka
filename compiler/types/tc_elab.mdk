@@ -879,8 +879,6 @@ grantStmt gctx pe (DoExpr e) = DoExpr (grantExpr gctx pe e)
 grantStmt gctx pe (DoBind p e) = DoBind p (grantExpr gctx pe e)
 grantStmt gctx pe (DoLet m r p e site) = DoLet m r p (grantExpr gctx pe e) site
 grantStmt gctx pe (DoAssign x e) = DoAssign x (grantExpr gctx pe e)
-grantStmt gctx pe (DoFieldAssign x fs e) =
-  DoFieldAssign x fs (grantExpr gctx pe e)
 
 -- A local that quantifies authorities takes them ahead of its own parameters.
 grantLocalRhs : GraphCtx -> String -> Expr -> Expr
@@ -1899,7 +1897,6 @@ doStmtDictSites pe (DoExpr e) = collectDictSites pe e
 doStmtDictSites pe (DoLet _ _ _ e _) = collectDictSites pe e
 doStmtDictSites pe (DoBind _ e) = collectDictSites pe e
 doStmtDictSites pe (DoAssign _ e) = collectDictSites pe e
-doStmtDictSites pe (DoFieldAssign _ _ e) = collectDictSites pe e
 
 fieldAssignDictSites : PassEvidence -> FieldAssign -> List String
 fieldAssignDictSites pe (FieldAssign _ e) = collectDictSites pe e

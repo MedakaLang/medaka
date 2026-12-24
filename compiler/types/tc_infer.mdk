@@ -638,7 +638,6 @@ stmtSpanLoc (DoExpr e) = exprSpanLoc e
 stmtSpanLoc (DoLet _ _ _ e _) = exprSpanLoc e
 stmtSpanLoc (DoAssign _ e) = exprSpanLoc e
 stmtSpanLoc (DoBind _ e) = exprSpanLoc e
-stmtSpanLoc _ = None
 
 inferStmtAt : TcEnv -> DoStmt -> TcEnv
 inferStmtAt env (DoExpr e) =
@@ -674,7 +673,6 @@ inferStmtAt env (DoBind pat e) =
   bindFrom env.teDyn (fst pr) t
   settlePatLits env.teDyn lits
   extendLocalVars env (snd pr)
-inferStmtAt _env _ = panic "typecheck: unsupported block statement"
 
 -- A bare (non-final, non-`let`) block statement discards its value.  A free
 -- result var (nothing downstream constrained it) is pinned to `Unit` via plain

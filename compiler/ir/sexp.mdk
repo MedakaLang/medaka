@@ -265,8 +265,6 @@ doStmtSexp (DoBind p e) = node "DoBind" [patSexp p, exprSexp e]
 doStmtSexp (DoLet m r p e _) =
   node "DoLet" [boolStr m, boolStr r, patSexp p, exprSexp e]
 doStmtSexp (DoAssign x e) = node "DoAssign" [escStr x, exprSexp e]
-doStmtSexp (DoFieldAssign x fs e) =
-  node "DoFieldAssign" [escStr x, slist (map escStr fs), exprSexp e]
 
 visSexp : DataVis -> String
 visSexp VisPrivate = "Private"

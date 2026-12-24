@@ -668,7 +668,6 @@ doStmtLoc (DoExpr e) = exprLoc e
 doStmtLoc (DoBind _ e) = exprLoc e
 doStmtLoc (DoLet _ _ _ e _) = exprLoc e
 doStmtLoc (DoAssign _ e) = exprLoc e
-doStmtLoc (DoFieldAssign _ _ e) = exprLoc e
 
 exprLoc : Expr -> Option Loc
 exprLoc (ELoc l _) = Some l
