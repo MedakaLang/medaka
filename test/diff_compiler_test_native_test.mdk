@@ -13,7 +13,7 @@ import test_process.{
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectNotEqual,
-  expectSatisfies, expectTextContainsAll, fail, labelFail, pass
+  expectOk, expectSatisfies, expectTextContainsAll, fail, labelFail, pass
 }
 import compiler_cli_test_support.{expectVerbExitStartsWithAndContains}
 import regex as R
@@ -1209,6 +1209,25 @@ test "eval worker: a body's stderr reaches stderr and the culprit detail quotes 
             out
             "interpreter test worker aborted (exit 1) — \{path}:9:17: runtime error [E-PANIC]: boom-b; the abort happened while this test was running",
         ]
+
+-- Under `--json` an abort of the code under test leaves one document on stdout,
+-- whatever else the run writes to stderr.
+test "eval worker: a --json abort under MEDAKA_PERF keeps stdout one document" =
+  let path = fixture "eval_worker_stderr_panic.mdk"
+  let args = ["test", "--json", "--engines", "eval", path]
+  match runVerbEnv 120 ["MEDAKA_PERF=1"] args
+    Err e => fail "json abort: could not spawn: \{e}"
+    Ok (1, out, err) => expectAll [
+      labelFail "document" (expectOk (J.parse out)),
+      requireText "stdout" out "\"rawStatus\":\"error\"",
+      forbidText "stdout" out "[perf]",
+      forbidText "stdout" out "stderr from",
+      requireText "stderr" err "[perf]",
+      requireText "stderr" err "stderr from b",
+      forbidText "stderr" err "{\"files\"",
+    ]
+    Ok (code, out, err) =>
+      fail "json abort: exited \{intToString code}: \{out ++ err}"
 
 -- A body that prints a line shaped like the runtime's own abort line before it
 -- panics: the detail quotes the last such line, the real panic.
