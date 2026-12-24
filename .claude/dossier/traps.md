@@ -178,7 +178,7 @@ never wrong. Full write-up: `compiler/EMITTER-GAPS.md`.
 Two separate PRs in one day nearly pinned a shape whose eval golden would have baked in a wrong
 value; both were caught only because a reviewer computed the correct answer by hand first. 178
 `*.eval.golden` files are generated from the interpreter across `test/eval_fixtures/`,
-`eval_dict_fixtures/`, `eval_list_fixtures/`, `eval_modules_fixtures/*`, and eval is a known-wrong
+`eval_dict_fixtures/`, `eval_modules_fixtures/*`, and eval is a known-wrong
 oracle in at least five open S0s (#1034, #1037, #1040, #1047, #1062).
 
 ## [WT-DASH-PRINTF] Gzip CRC corruption incident
@@ -280,7 +280,7 @@ generic *"unexpected `else`; expected a dedent"* that unrelated broken code also
 don't read that message as a parser bug. `@Name` has no replacement (named instances are gone).
 **The table is
 `docs/spec/SYNTAX.md` § "Removed — do not use"**, which is also the accepted-construct list.
-`test/parse_fixtures/rare_constructs.mdk` has examples. Check PLAN.md "Known parser gaps" first.
+`test/parse_fixtures/rare_constructs.mdk` has examples.
 
 ## Writing tests
 

@@ -1,5 +1,5 @@
 # META
-source_lines=4044
+source_lines=4062
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -3212,11 +3212,29 @@ isScopingPath path =
     || path == "test/preflight.sh"
 
 failsOpen : String -> Bool
-failsOpen path = path == "" || startsWith "/" path || isScopingPath path
+failsOpen path =
+  path == ""
+    || startsWith "/" path
+    || isScopingPath path
+    || isLinkedRuntimePath path
+
+{- | Is this path C that every built program links?  A change to it is in every
+   library's binaries.  The VM's sources are linked into `medaka` alone.
+
+   > isLinkedRuntimePath "runtime/medaka_rt.c"
+   True
+
+   > isLinkedRuntimePath "runtime/vm/apply.c"
+   False
+-}
+isLinkedRuntimePath : String -> Bool
+isLinkedRuntimePath path =
+  underDir "runtime" path && not (underDir "runtime/vm" path)
 
 {- | Must the answer for this changed-path list be the WHOLE project universe?
    True for an empty list, and true as soon as ONE path is malformed (an empty
-   string, an absolute path) or decides the scoping (`isScopingPath`).  A
+   string, an absolute path), decides the scoping (`isScopingPath`) or is linked
+   into every built program (`isLinkedRuntimePath`).  A
    `compiler/` or `stdlib/` path, a `test/` path and a doc are none of those.
 
    > reachIsFailOpen []
@@ -4676,7 +4694,9 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig true "isScopingPath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isScopingPath" ((PVar "path")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "underDir") (ELit (LString ".github"))) (EVar "path")) (EBinOp "==" (EVar "path") (ELit (LString "test/gates.toml")))) (EBinOp "==" (EVar "path") (ELit (LString "test/preflight.sh")))))
 (DTypeSig false "failsOpen" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "failsOpen" ((PVar "path")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "isScopingPath") (EVar "path"))))
+(DFunDef false "failsOpen" ((PVar "path")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "isScopingPath") (EVar "path"))) (EApp (EVar "isLinkedRuntimePath") (EVar "path"))))
+(DTypeSig false "isLinkedRuntimePath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isLinkedRuntimePath" ((PVar "path")) (EBinOp "&&" (EApp (EApp (EVar "underDir") (ELit (LString "runtime"))) (EVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "underDir") (ELit (LString "runtime/vm"))) (EVar "path")))))
 (DTypeSig true "reachIsFailOpen" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "reachIsFailOpen" ((PVar "paths")) (EBinOp "||" (EApp (EVar "isEmptyStrs") (EVar "paths")) (EApp (EApp (EVar "anyList") (EVar "failsOpen")) (EVar "paths"))))
 (DTypeSig false "anyIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
@@ -5468,7 +5488,9 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig true "isScopingPath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isScopingPath" ((PVar "path")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "underDir") (ELit (LString ".github"))) (EVar "path")) (EBinOp "==" (EVar "path") (ELit (LString "test/gates.toml")))) (EBinOp "==" (EVar "path") (ELit (LString "test/preflight.sh")))))
 (DTypeSig false "failsOpen" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "failsOpen" ((PVar "path")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "isScopingPath") (EVar "path"))))
+(DFunDef false "failsOpen" ((PVar "path")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "isScopingPath") (EVar "path"))) (EApp (EVar "isLinkedRuntimePath") (EVar "path"))))
+(DTypeSig false "isLinkedRuntimePath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isLinkedRuntimePath" ((PVar "path")) (EBinOp "&&" (EApp (EApp (EVar "underDir") (ELit (LString "runtime"))) (EVar "path")) (EApp (EVar "not") (EApp (EApp (EVar "underDir") (ELit (LString "runtime/vm"))) (EVar "path")))))
 (DTypeSig true "reachIsFailOpen" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "reachIsFailOpen" ((PVar "paths")) (EBinOp "||" (EApp (EVar "isEmptyStrs") (EVar "paths")) (EApp (EApp (EVar "anyList") (EVar "failsOpen")) (EVar "paths"))))
 (DTypeSig false "anyIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))

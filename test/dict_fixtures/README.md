@@ -54,7 +54,7 @@ fixture's own header
 comment, and only then compared against the binary. Where they agree the row is
 CONFORMANT; where they disagree the row says so in its label and names the
 issue. THREE ENGINES AGREEING DOES NOT PROVE CORRECTNESS -- several known S0s
-have every engine equally wrong, which is exactly why `diff_compiler_engines`
+have every engine equally wrong, which is exactly why `diff_compiler_engines_part*`
 cannot see them. s3-min-fully-general-sibling WAS such a cell (both engines
 printing the same WRONG number at exit 0) until #1128 was fixed on 2026-08-01;
 s6-1-4-supers-per-construction-goal was one on the build arm alone until #1127

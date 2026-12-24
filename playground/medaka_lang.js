@@ -29,6 +29,11 @@ const tokenTable = {
   typeVar: tags.local(tags.typeName),
   effectLabel: tags.namespace,
   effectVar: tags.atom,
+  declKeyword: tags.definitionKeyword,
+  interface: tags.standard(tags.typeName),
+  moduleName: tags.special(tags.variableName),
+  field: tags.propertyName,
+  attribute: tags.meta,
 };
 
 const medakaStream = StreamLanguage.define({
@@ -61,6 +66,11 @@ export const medakaHighlightStyle = HighlightStyle.define([
   { tag: tags.local(tags.typeName), color: '#6fc7d9' },
   { tag: tags.namespace, color: '#f58fb0' },
   { tag: tags.atom, color: '#b8c97a' },
+  { tag: tags.definitionKeyword, color: '#3fc1a5' },
+  { tag: tags.standard(tags.typeName), color: '#a8a4ff' },
+  { tag: tags.special(tags.variableName), color: '#9fb3c8' },
+  { tag: tags.propertyName, color: '#e3b9a0' },
+  { tag: tags.meta, color: '#ff9e80' },
 ]);
 
 export function medaka() {

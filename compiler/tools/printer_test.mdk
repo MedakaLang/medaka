@@ -9,7 +9,9 @@ import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
 import frontend.parser.{parse, parseWithPositionsOpt}
 import string.{contains, endsWith, join}
-import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue
+}
 import tools.fmt.{formatSource}
 import tools.printer.{
   escStringLit,
@@ -227,6 +229,51 @@ test "a `match` in an interpolation keeps its arms on their lines" = expectEach
       "      None => \"none\"} b \\{debug o}\"",
       "  s",
     ],
+  ]
+
+test "a `match` on a call that ends in a long list breaks inside the brackets" = expectEach
+  [
+    unchanged "no comment" (listScrutinee []),
+    unchanged "a comment in an arm" (listScrutinee ["    -- why"]),
+  ]
+
+-- A `match` whose scrutinee is too long for a line, its last arm's body led by
+-- [comment].
+listScrutinee : List String -> List String
+listScrutinee comment =
+  [
+      "g : Int -> Int",
+      "g work = match f work [",
+      "  (\"medaka.toml\", \"allow-internal = true\"),",
+      "  (\"phrases.mdk\", \"aaaaaaaaaaaaaaaaaaaaaaaaaaaa\"),",
+      "]",
+      "  None => 0",
+      "  Some _ =>",
+    ]
+    ++ comment
+    ++ ["    let a = work", "    a"]
+
+test "a comment inside a `match`'s scrutinee moves to the first arm in one run" =
+  let source = """
+    f x = match g x [
+      alpha,  -- why
+      beta,
+    ]
+      _ => 1
+    """
+  let laidOut =
+    """
+    f x = match g x [
+      alpha,
+      beta,
+    ]
+      -- why
+
+      _ => 1
+    """
+  expectAll [
+    expectEqual laidOut (formatSource source),
+    expectEqual laidOut (formatSource laidOut),
   ]
 
 test "a comment of a `where` block stays in the block" = expectEach [

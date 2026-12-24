@@ -17,7 +17,7 @@
    deliberately: a mistyped pattern that silently selects nothing is how a
    shard certifies coverage of a gate that never ran. -}
 
-import toml.{Toml, parse, getString, getArray, getBool, tableCount, tableEntry}
+import toml.{Toml, parse, getString, getArray, getBool, tableEntries}
 import json.{Json(..), jArray, jObject, render}
 import tools.gate_cost.{baselineKey}
 import support.util.{splitOnChar}
@@ -192,11 +192,6 @@ reqArr i field entry = match getArray field entry
     Err
       "gates.toml: [[gate]] #\{intToString i}: missing required array field '\{field}'"
 
-readGate : Toml -> Int -> Result String Gate
-readGate doc i = match tableEntry "gate" i doc
-  None => Err "gates.toml: [[gate]] #\{intToString i}: no such entry"
-  Some e => readGateEntry i e
-
 readGateEntry : Int -> Toml -> Result String Gate
 readGateEntry i e = do
   name <- reqStr i "name" e
@@ -234,14 +229,13 @@ readGateEntry i e = do
     sharesBaselineWith = sharesBaselineWith,
   }
 
-readGatesFrom : Toml -> Int -> Int -> List Gate -> Result String (List Gate)
-readGatesFrom doc i0 n acc0 = go i0 acc0
+readGatesFrom : List Toml -> Result String (List Gate)
+readGatesFrom entries = go 0 entries []
   where
-    go i acc
-      | i >= n = Ok (reverseGates acc [])
-      | otherwise = match readGate doc i
-        Err m => Err m
-        Ok g => go (i + 1) (g :: acc)
+    go _ [] acc = Ok (reverseGates acc [])
+    go i (e :: rest) acc = match readGateEntry i e
+      Err m => Err m
+      Ok g => go (i + 1) rest (g :: acc)
 
 reverseGates : List Gate -> List Gate -> List Gate
 reverseGates [] acc = acc
@@ -254,12 +248,10 @@ export
 parseRegistry : String -> Result String (List Gate)
 parseRegistry src = match parse src
   Err m => Err "gates.toml: \{m}"
-  Ok doc =>
-    let n = tableCount "gate" doc
-    if n == 0 then
-      Err "gates.toml: no [[gate]] entries found"
-    else
-      readGatesFrom doc 0 n []
+  Ok doc => match tableEntries "gate" doc
+    Err m => Err "gates.toml: \{m}"
+    Ok [] => Err "gates.toml: no [[gate]] entries found"
+    Ok entries => readGatesFrom entries
 
 -- ── The `gates` matrix rows ─────────────────────────────────────────────────
 -- One `[[shard]]` per row of ci.yml's `gates` job matrix.  A gate's `shard`
@@ -322,11 +314,6 @@ shardArr i field entry = match getArray field entry
     Err
       "gates.toml: [[shard]] #\{intToString i}: missing required array field '\{field}'"
 
-readShard : Toml -> Int -> Result String Shard
-readShard doc i = match tableEntry "shard" i doc
-  None => Err "gates.toml: [[shard]] #\{intToString i}: no such entry"
-  Some e => readShardEntry i e
-
 readShardEntry : Int -> Toml -> Result String Shard
 readShardEntry i e = do
   name <- shardStr i "name" e
@@ -344,14 +331,13 @@ readShardEntry i e = do
     pinned = pinned,
   }
 
-readShardsFrom : Toml -> Int -> Int -> List Shard -> Result String (List Shard)
-readShardsFrom doc i0 n acc0 = go i0 acc0
+readShardsFrom : List Toml -> Result String (List Shard)
+readShardsFrom entries = go 0 entries []
   where
-    go i acc
-      | i >= n = Ok (reverseShards acc [])
-      | otherwise = match readShard doc i
-        Err m => Err m
-        Ok sh => go (i + 1) (sh :: acc)
+    go _ [] acc = Ok (reverseShards acc [])
+    go i (e :: rest) acc = match readShardEntry i e
+      Err m => Err m
+      Ok sh => go (i + 1) rest (sh :: acc)
 
 reverseShards : List Shard -> List Shard -> List Shard
 reverseShards [] acc = acc
@@ -364,12 +350,10 @@ export
 parseShards : String -> Result String (List Shard)
 parseShards src = match parse src
   Err m => Err "gates.toml: \{m}"
-  Ok doc =>
-    let n = tableCount "shard" doc
-    if n == 0 then
-      Err "gates.toml: no [[shard]] entries found"
-    else
-      readShardsFrom doc 0 n []
+  Ok doc => match tableEntries "shard" doc
+    Err m => Err "gates.toml: \{m}"
+    Ok [] => Err "gates.toml: no [[shard]] entries found"
+    Ok entries => readShardsFrom entries
 
 -- ── Glob matching ───────────────────────────────────────────────────────────
 -- `*` matches any run of characters (path separators included — the registry's

@@ -383,6 +383,7 @@ public export data DeclEnvs = DeclEnvs {
   deOwnersBefore : OrdMap (OrdMap (List String)),
   deOwnerModules : OrdMap (List String),  -- #1597: field-owner KEY → the module ids that declare it — see `declEnvOwnerModules`
   deReach : OrdMap (OrdMap Unit),  -- #1597: module id → its transitive `DUse` closure (itself + the prelude included) — see `declEnvReachIndex`
+  deScopes : OrdMap ImplScope,  -- module id → the instance scope `deReach`'s row for it gives — see `ieScopedFor`
   deOverlayIdx : OrdMap (List OverlayHit),  -- a type or constructor name → the pool decls declaring it, in pool order — see `declEnvOverlayIndex`
 }
 
@@ -626,6 +627,10 @@ public export data ImplRow =
 -- a "five stampers" comment elsewhere came to be wrong about seven.
 public export data ImplEnv = ImplEnv {
   ieRows : List ImplRow,  -- whole-graph, build order
+  -- the rows of `ieRows` with a `requires`, in the same order
+  ieRequiring : List ImplRow,
+  -- the rows of `ieRows` each module declares, by its ordinal, in the same order
+  ieOwned : Map Int (List ImplRow),
   ieConcrete : MultiRegistry ImplRow,
   ieHeadless : MultiRegistry ImplRow,
   ieByHead : MultiRegistry ImplRow,
@@ -868,7 +873,7 @@ public export data GraphCtx = GraphCtx {
   argDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),
   dictEligibleRef : Ref (List String),
   dictEligibleSetRef : Ref (OrdMap Unit),
-  builtinExternNamesRef : Ref (OrdMap (Ty, List (String, Int))),
+  builtinExternNamesRef : Ref (OrdMap Unit),
   promotionHarvestRef : Ref (OrdMap (List String)),
   mainSchemeRef : Ref (Option Scheme),
   -- The graph's mark sets (`markSetsOf`), written by the Module-arm driver
@@ -2084,7 +2089,7 @@ public export data Lineage = Lineage {
 -- Both are the objects of the graph record most recently minted or restored.
 public export data Interners = Interners {
   lineage : Lineage,
-  externCatalog : Ref (OrdMap (Ty, List (String, Int))),
+  externCatalog : Ref (OrdMap Unit),
 }
 
 -- One binder awaiting the drain: its id, source name, type cell, for a
@@ -2306,8 +2311,8 @@ public export data ModuleCells = ModuleCells {
   -- residual would otherwise be unattributable.
   currentModuleRef : Ref String,
   -- The module's constructors and variance table, read by `driveOutputsNow` into
-  -- `DriveOutputs` — see `InvocationView`.
-  invocationViewRef : Ref InvocationView,
+  -- `DriveOutputs` — see `InvocationView`; read through `invocationViewOf`.
+  invocationBasisRef : Ref InvocationBasis,
   -- The module's own rows of the constructor and record populations, as
   -- `appendDataUniverse` registered them: what a recorded interface replays.
   ownPopsRef : Ref (SpellingPop Scheme, SpellingPop RecordInfo),
@@ -2401,6 +2406,14 @@ public export data PublishedInvocationView =
 
 public export data InvocationView =
   InvocationView (List Scheme) (List (TabKey, List Polarity)) (List (TabKey, List Kind))
+
+-- What an `InvocationView` is read out of (`invocationViewOf`): a module's data
+-- environment as its check left it, or a view a served interface recorded.  A module
+-- keeps the environment, not the view, because the view lists every constructor in
+-- reach and a drive reads the entry's alone.
+public export data InvocationBasis =
+  | CheckedBasis (SpellingPop Scheme) (List (TabKey, List Polarity)) (List (TabKey, List Kind))
+  | RecordedBasis InvocationView
 
 -- The variables one signature binds: its row tails (and row-kinded type
 -- arguments) and its authority binders, each name to one fresh cell shared by
@@ -3627,34 +3640,15 @@ public export data ElabResult = ElabResult {
   erFacts : ElabFacts,
 }
 
--- E4/E6: prePass a module rewriting ARG-position method occurrences to EMethodAt
--- (argNames) AND `=>`-constrained-fn occurrences to EDictAt (dictNames); both
--- populated on every path (single elaboration mode).  Degenerates to
--- prePassModulePair when both are [] (prePassDictArg with empty argNames/dictNames
--- == prePassDict).
--- #1354 unit A (#1353): [shadowNames] (the graph-wide standalone-shadow set) and
--- [argNames] (every interface method with a dispatch argument index, graph-wide) are BOTH
--- decided over the whole loaded graph and BOTH consumed here, per module — so an interface
--- the module cannot name still rewrote its occurrences of a same-named imported standalone
--- to `EMethodAt`, and dispatch then answered from an impl the module has no path to.  Both
--- are filtered to `SHADOW-SEMANTICS.md` S1's `nameable in M` (§1.0; ruling #1375) using the
--- module's own decls, which are exactly what this function already has in hand.
+-- `markGroupClauses` rewrites a module's method occurrences to `EMethodAt` and its
+-- `=>`-constrained function occurrences to `EDictAt`.  The method names are gathered
+-- over the whole loaded graph, so they are filtered here to `SHADOW-SEMANTICS.md` S1's
+-- `nameable in M` (§1.0; ruling #1375) with the module's own decls: an interface the
+-- module cannot name must not claim its occurrences of a same-named imported
+-- standalone.  The filter sits at the consuming module; keyed on the definer instead
+-- it would fail closed.  The dict names are `=>`-constrained functions, not interface
+-- methods, and are not filtered: dropping one under-applies a dict-passed callee.
 --
--- Both are filtered at the CONSUMING module, the placement #1375 requires: the sets are
--- PRODUCER-side indexes, and keying visibility on the definer instead fails CLOSED.
---
--- [dictNames] is the ONE input NOT filtered: those are `=>`-constrained FUNCTION names, not
--- interface methods, and dropping one under-applies a dict-passed callee (`unbound
--- identifier: $dict_…`) — the Phase-134 shape.
---
--- [rpNames] **IS** FILTERED, by the same predicate as everything else here — read the
--- `otherwise` arm below, which is four `filterList`s and one bare dictNames.  The split
--- that makes the per-module filter possible is at markSharedNames.  This paragraph read
--- *"[rpNames] is not filtered either"* until 2026-08-08: introduced and falsified by the
--- same PR, and then missed by the very commit whose job was retiring that claim at its
--- sibling site.  It was the THIRD copy of the sentence.  Nothing in this tree links a claim
--- to the code it describes, so when one of these turns out to be false, check the SET of
--- sites that assert it — not the one you were handed.
 -- The mark inputs for ONE module, minus the dict-name set: the return-position /
 -- method-constraint names and the arg-dispatch names, each
 -- filtered to what is nameable in the module (the S1 filter below).  Computed once

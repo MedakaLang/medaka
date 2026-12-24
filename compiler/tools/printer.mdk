@@ -570,21 +570,6 @@ anyWithin lo hi xs0 = go xs0
     go [] = False
     go (c :: rest) = pcLine c >= lo && pcLine c <= hi || go rest
 
--- Any pending comment strictly inside the span (startLine, startCol) ..
--- (endLine, endCol)?  A comment trailing the span on its last line is not
--- inside it.
-pendingInside : Int -> Int -> Int -> Int -> Bool
-pendingInside sl sc el ec = anyInside sl sc el ec !commentsRef
-
-anyInside : Int -> Int -> Int -> Int -> List PComment -> Bool
-anyInside sl sc el ec xs0 = go xs0
-  where
-    go [] = False
-    go ((PComment cl cc _ _) :: rest) =
-      let afterStart = cl > sl || cl == sl && cc >= sc
-      let beforeEnd = cl < el || cl == el && cc < ec
-      afterStart && beforeEnd || go rest
-
 -- ── Source spans ──────────────────────────────────
 -- (firstLine, firstCol, lastLine, lastCol) of a node, from the `ELoc`/pattern
 -- locations inside it; all zero when it carries none.
@@ -1989,7 +1974,8 @@ ifBranch kw b
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
-  let scD = noClaimDoc (_ => matchScrutineeDoc sc)
+  let (s, _, _, _) = exprSpan sc
+  let scD = noClaimDoc (_ => withBound s (_ => matchScrutineeDoc sc))
   Cat (text "match ") (Cat scD (printMatchArms arms))
 
 -- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
@@ -2001,37 +1987,35 @@ printMatch sc arms =
 -- which the next run reads as a forced break, so both runs must reach the one
 -- layout: flat on the separator's line, flat one step below it, or hugged on
 -- the separator's line (`AltBelow`).
+-- It is printed with no comment in reach (`printMatch`).  One inside it moves to
+-- the first arm, where the next run finds it, and one of an arm is not its own.
 matchScrutineeDoc : Expr -> Doc
 matchScrutineeDoc sc =
   let d = printExpr precTop sc
   let wrapped = Cat (text "(") (Cat d (text ")"))
   if exprPrec sc >= precAtom then
     d
-  else match exprSpan sc
-    (s, scol, en, ec) =>
-      if s > 0 && pendingInside s scol en ec then
-        wrapped
-      else if docHasHardline d then
-        -- a forced break (a magic-comma literal, a preserved blank line) must
-        -- not be flattened into text; a hugged last argument keeps its opener
-        -- on the `match` line and breaks inside its own brackets.  A hugged
-        -- application whose hug form overflows explodes one argument per line,
-        -- which needs the parentheses.
-        if appHugsLast sc then
-          Alt d wrapped
-        else if isDelimitedBody sc then
-          d
-        else
-          wrapped
-      else
-        let flat = renderFlat d
-        if hugsPerLineLiteral sc then
-          AltBelow
-            (stringLength "match " + stringLength flat)
-            (text flat)
-            (Alt d wrapped)
-        else
-          Alt (text flat) wrapped
+  else if docHasHardline d then
+    -- a forced break (a magic-comma literal, a preserved blank line) must
+    -- not be flattened into text; a hugged last argument keeps its opener
+    -- on the `match` line and breaks inside its own brackets.  A hugged
+    -- application whose hug form overflows explodes one argument per line,
+    -- which needs the parentheses.
+    if appHugsLast sc then
+      Alt d wrapped
+    else if isDelimitedBody sc then
+      d
+    else
+      wrapped
+  else
+    let flat = renderFlat d
+    if hugsPerLineLiteral sc then
+      AltBelow
+        (stringLength "match " + stringLength flat)
+        (text flat)
+        (Alt d wrapped)
+    else
+      Alt (text flat) wrapped
 
 -- Does the application hug a literal that breaks one element per line and is
 -- read back as forced?  Only a literal of two or more elements is: its broken

@@ -1,5 +1,5 @@
 # META
-source_lines=627
+source_lines=633
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -92,11 +92,17 @@ reachedExternChains roots builtins core modules =
 public export data ReachRoots = EmittedRoots | DispatchedRoots | StartupRoots
 
 -- The module id the runtime's declarations are scoped under when a reach reads
--- them as a unit of their own.  No import path spells it, so a user module named
--- `runtime` keeps its own names apart from the built-ins.
+-- them as a unit of their own.  Neither an import path nor a file name spells it, so
+-- a user module named `runtime` keeps its own names apart from the built-ins.
 export
 runtimeUnit : String
-runtimeUnit = "<runtime>"
+runtimeUnit = "<runtime>/"
+
+-- Whether [mid] of a route declares the built-ins: the runtime as a unit of its own,
+-- or as the module `runtime` a program imports, whose id no other module has.
+export
+declaresBuiltins : String -> Bool
+declaresBuiltins mid = mid == runtimeUnit || mid == "runtime"
 
 -- The same chains with each name's module, `""` for a name no module of the
 -- program declares (a prelude binding or a method name), reached from `roots`.
@@ -644,7 +650,9 @@ closure defined references seen xs0 = go xs0
 (DFunDef false "reachedExternChains" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "key") (PVar "route"))) (ETuple (EVar "key") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "route"))))) (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "roots")) (EVar "builtins")) (EVar "core")) (EVar "modules"))))
 (DData Public "ReachRoots" () ((variant "EmittedRoots" (ConPos)) (variant "DispatchedRoots" (ConPos)) (variant "StartupRoots" (ConPos))) ())
 (DTypeSig true "runtimeUnit" (TyCon "String"))
-(DFunDef false "runtimeUnit" () (ELit (LString "<runtime>")))
+(DFunDef false "runtimeUnit" () (ELit (LString "<runtime>/")))
+(DTypeSig true "declaresBuiltins" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "declaresBuiltins" ((PVar "mid")) (EBinOp "||" (EBinOp "==" (EVar "mid") (EVar "runtimeUnit")) (EBinOp "==" (EVar "mid") (ELit (LString "runtime")))))
 (DTypeSig true "reachedExternRoutes" (TyFun (TyCon "ReachRoots") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))))
 (DFunDef false "reachedExternRoutes" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "prelude") (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "builtins")) (EVar "core")) (EVar "modules"))) (DoLet false true (PVar "scoped") (ELam ((PVar "unit")) (EApp (EApp (EVar "map") (EFieldAccess (EVar "unit") "scopeDecl")) (EFieldAccess (EVar "unit") "unitDecls")))) (DoLet false false (PVar "reach") (EMatch (EVar "roots") (arm (PCon "EmittedRoots") () (EApp (EVar "reachableNames") (EBinOp "++" (EApp (EVar "scoped") (EVar "prelude")) (EApp (EApp (EVar "flatMap") (EVar "scoped")) (EVar "units"))))) (arm (PCon "DispatchedRoots") () (EApp (EApp (EApp (EVar "dispatchedNames") (EListLit)) (EVar "prelude")) (EVar "units"))) (arm (PCon "StartupRoots") () (EApp (EApp (EApp (EVar "dispatchedNames") (EApp (EVar "valueRoots") (EBinOp "++" (EApp (EVar "scoped") (EVar "prelude")) (EApp (EApp (EVar "flatMap") (EVar "scoped")) (EVar "units"))))) (EVar "prelude")) (EVar "units"))))) (DoLet false false (PVar "declared") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "externs") (EApp (EApp (EVar "flatMap") (ELam ((PVar "unit")) (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "routeName") (EVar "declared")) (EVar "unit"))) (EFieldAccess (EVar "unit") "unitDecls")))) (EVar "units"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "mid") (PVar "name") (PVar "key"))) (EIf (EApp (EApp (EVar "has") (EVar "key")) (EVar "reach")) (EApp (EVar "Some") (ETuple (ETuple (EVar "mid") (EVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "getOr") (ETuple (ELit (LString "")) (EVar "n"))) (EVar "n")) (EVar "declared")))) (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EVar "key")) (EListLit))))) (EVar "None")))) (EVar "externs")))))
 (DTypeSig false "routeName" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ScopedUnit") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
@@ -764,7 +772,9 @@ closure defined references seen xs0 = go xs0
 (DFunDef false "reachedExternChains" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "key") (PVar "route"))) (ETuple (EVar "key") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "route"))))) (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "roots")) (EVar "builtins")) (EVar "core")) (EVar "modules"))))
 (DData Public "ReachRoots" () ((variant "EmittedRoots" (ConPos)) (variant "DispatchedRoots" (ConPos)) (variant "StartupRoots" (ConPos))) ())
 (DTypeSig true "runtimeUnit" (TyCon "String"))
-(DFunDef false "runtimeUnit" () (ELit (LString "<runtime>")))
+(DFunDef false "runtimeUnit" () (ELit (LString "<runtime>/")))
+(DTypeSig true "declaresBuiltins" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "declaresBuiltins" ((PVar "mid")) (EBinOp "||" (EBinOp "==" (EVar "mid") (EVar "runtimeUnit")) (EBinOp "==" (EVar "mid") (ELit (LString "runtime")))))
 (DTypeSig true "reachedExternRoutes" (TyFun (TyCon "ReachRoots") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))))))
 (DFunDef false "reachedExternRoutes" ((PVar "roots") (PVar "builtins") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "prelude") (PVar "units")) (EApp (EApp (EApp (EVar "scopeUnitNames") (EVar "builtins")) (EVar "core")) (EVar "modules"))) (DoLet false true (PVar "scoped") (ELam ((PVar "unit")) (EApp (EApp (EMethodRef "map") (EFieldAccess (EVar "unit") "scopeDecl")) (EFieldAccess (EVar "unit") "unitDecls")))) (DoLet false false (PVar "reach") (EMatch (EVar "roots") (arm (PCon "EmittedRoots") () (EApp (EVar "reachableNames") (EBinOp "++" (EApp (EVar "scoped") (EVar "prelude")) (EApp (EApp (EDictApp "flatMap") (EVar "scoped")) (EVar "units"))))) (arm (PCon "DispatchedRoots") () (EApp (EApp (EApp (EVar "dispatchedNames") (EListLit)) (EVar "prelude")) (EVar "units"))) (arm (PCon "StartupRoots") () (EApp (EApp (EApp (EVar "dispatchedNames") (EApp (EVar "valueRoots") (EBinOp "++" (EApp (EVar "scoped") (EVar "prelude")) (EApp (EApp (EDictApp "flatMap") (EVar "scoped")) (EVar "units"))))) (EVar "prelude")) (EVar "units"))))) (DoLet false false (PVar "declared") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "externs") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "unit")) (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "routeName") (EVar "declared")) (EVar "unit"))) (EFieldAccess (EVar "unit") "unitDecls")))) (EVar "units"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "mid") (PVar "name") (PVar "key"))) (EIf (EApp (EApp (EVar "has") (EVar "key")) (EVar "reach")) (EApp (EVar "Some") (ETuple (ETuple (EVar "mid") (EVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EApp (EVar "getOr") (ETuple (ELit (LString "")) (EVar "n"))) (EVar "n")) (EVar "declared")))) (EApp (EApp (EApp (EVar "chainTo") (EVar "reach")) (EVar "key")) (EListLit))))) (EVar "None")))) (EVar "externs")))))
 (DTypeSig false "routeName" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "ScopedUnit") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))

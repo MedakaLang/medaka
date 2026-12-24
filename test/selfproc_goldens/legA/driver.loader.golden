@@ -119,7 +119,7 @@ manifestLintInternal : String -> <IO> Bool
 manifestSiteRoot : String -> <IO> Result String (Option String)
 mdkBaseName : List String -> String -> Option String
 mintAt : MintScope -> String -> String -> <IO> Option (ModuleId, String)
-mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
+mintEntry : MintScope -> List String -> String -> String -> String -> <IO> ModuleId
 mintImported : MintScope -> String -> String -> <IO> (ModuleId, String)
 mintScopeOf : List (String, String) -> List String -> <IO> MintScope
 mintSpelled : MintScope -> String -> String -> String -> <IO> Option (ModuleId, String)
@@ -182,10 +182,13 @@ projectRootFrom : DerivedProject -> String -> <IO> Option String
 projectRootOfPath : String -> String -> <IO> String
 projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 readDeps : String -> <IO> List (String, String)
+readKeptTarget : String -> String -> <FileRead> Result String String
 readModuleAt : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> <IO> Result LoadError (List Decl)
+readOnceFault : String -> <FileRead> Option String
 readSource : String -> <FileRead> Result String String
 readSourceE : String -> <FileRead> Result (Option String) String
 readStdinProgram : Unit -> <Stdin> Result String String
+readTargetE : String -> <FileRead> Result (Option String) String
 readVerbTarget : String -> String -> <FileRead> Result String String
 readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
 readsOther : List (String, String) -> List String -> String -> <IO> String
@@ -229,6 +232,7 @@ splitDot : String -> List String
 splitOnChar : String -> String -> List String
 standInOwnership : String -> List (String, String) -> (Bool, List String) -> <IO> (Bool, List String)
 stdinEntry : String
+stdinPath : String
 stdinReadOverride : String -> String -> Option String
 stdlibHas : Option String -> String -> <IO> Bool
 stdlibHolds : String -> String -> <IO> Bool
@@ -248,6 +252,7 @@ twoWhat : DepLine -> DepLine -> String
 typedFile : String -> String
 underDir : String -> String -> Bool
 uniqueNames : List String -> List String
+verbRead : String -> String -> Result (Option String) String -> Result String String
 visitModChecked : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
 visitModF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
 visitModsF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> List ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))

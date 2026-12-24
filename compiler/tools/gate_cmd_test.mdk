@@ -575,6 +575,32 @@ keyViolationsOf rows = match regOf rows
   Ok gs => duplicateBaselineKeyViolations gs
   Err e => [e]
 
+test "a registry is read in file order, and its first bad entry is named" = expectAll
+  [
+    expectEqual
+      (Ok ["b", "a", "c"])
+      (map
+        (map (g => g.name))
+        (regOf [
+          ("b", "test/b.sh", ""),
+          ("a", "test/a.sh", ""),
+          ("c", "test/c.sh", ""),
+        ])),
+    expectEqual
+      (Err "gates.toml: no [[gate]] entries found")
+      (map (map (g => g.name)) (parseRegistry "x = 1\n")),
+    expectEqual
+      (Err "gates.toml: no [[shard]] entries found")
+      (map (map (s => s.name)) (parseShards "x = 1\n")),
+    expectEqual
+      (Err "gates.toml: [[gate]] #1: missing required string field 'name'")
+      (map
+        (map (g => g.name))
+        (parseRegistry
+          (gateToml "a" "test/a.sh" ""
+            ++ "\n[[gate]]\nrun = \"x\"\n[[gate]]\n"))),
+  ]
+
 collisionMsg : String -> String
 collisionMsg names =
   "a: entries \{names} derive the same baselineKey — their cost histories would be spliced together; declare a deliberate migration with shares_baseline_with"

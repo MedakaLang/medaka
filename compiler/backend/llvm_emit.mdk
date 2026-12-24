@@ -3381,11 +3381,12 @@ notAnExternFamily fname =
 -- names a FOREIGN symbol this compiler has never seen: the declared name is the
 -- C symbol VERBATIM (`call @<name>`, NOT `@mdk_<name>`), and the only contract
 -- available is its declared Medaka signature, marshalled per `compiler/FFI-ABI.md`
--- §2.  So it gets its own arm in `emitApp`'s CVar-head ladder — placed AFTER
--- `isAnyExtern` and before `isCtor` — rather than a fourth row in the catalog.
+-- §2.  So it gets its own arm in `emitApp`'s CVar-head ladder rather than a
+-- fourth row in the catalog.
 --
--- Catalog names use builtin lowering before the foreign-call path. Selected
--- `externFacts` carry the checked call shape and host symbol for user externs.
+-- Selected `externFacts` say which of the two an extern is (`bindingKind`) and
+-- carry the checked call shape and host symbol for a user extern, so one spelled
+-- like a builtin is still foreign.
 
 -- the declared (param type-head names, return type-head name) of a USER extern,
 -- or None when `name` is not one.
@@ -4686,7 +4687,9 @@ siteFileTable e =
     [] => []
     files =>
       let n = intToString (listLen files)
-      let linkage = if !e.loadsObjects then "global" else "constant"
+      -- the entry's unit does not see whether another unit loads objects
+      let linkage =
+        if !e.loadsObjects || unitMode e.input then "global" else "constant"
       let rowsTy = "[\{n} x { i32, ptr, i32 }]"
       let tableTy = "{ i32, ptr, ptr, i32, ptr }"
       registerGlobal e False ".siterows" rowsTy
@@ -5834,8 +5837,7 @@ emitAppBody e env app =
         -- #2074: a USER-declared extern is a FOREIGN symbol, not a builtin, not a
         -- ctor, and not a compiled top-level fn — without this arm the ladder falls
         -- all the way through to `emitVar`'s bare-variable case and panics with
-        -- "unbound variable".  AFTER `isAnyExtern` on purpose: that ordering is the
-        -- builtin-name exemption (see `emitFfiCall`'s header).
+        -- "unbound variable".
         emitFfiCall e env fname args
       else if isCtor e fname then
         let argOps = emitArgs e env args
@@ -13097,7 +13099,8 @@ emitTailClauseTree e env self arity clauses site =
 -- A leaf in the tail position of the define `self`.  An application the
 -- lowering flagged as the tail call (`isTailCall`) returns its result from the
 -- leaf: an exact call of a statically known define calls it directly
--- (`directCallOperands`), a call of `self` through its own closure word calls
+-- (`directCallOperands`), one with surplus arguments calls it and applies the
+-- closure it returns in tail position (`overCallOperands`), a call of `self` through its own closure word calls
 -- `self` directly (`ownClosureOperands`), a dictionary call applies the
 -- slot closure to its receiver and arguments, and the remaining leaves return their value.
 -- Exact native calls use tailcc musttail; a dynamic closure tests its arity
@@ -13111,16 +13114,20 @@ emitTailLeaf : Emit ->
 emitTailLeaf e env self ex orValue =
   if isTailCall ex then match directCallOperands e env ex
     Some (sym, ops) => emitDirectTailCall e self sym ops
-    None => match ownClosureOperands e env self ex
-      Some ops =>
-        emitDirectTailCall e self (tailDefineSym self) ("%clos" :: ops)
-      None => match slotTailOperands e env ex
-        Some (clos, ops) => emitApplyAnyRet e "0" clos ops
-        None => match closureTailOperands e env ex
-          Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
-          None => match fileBoundArgs ex
-            Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
-            None => emitValueRet e env ex
+    None => match overCallOperands e env ex
+      Some (sym, ops, extra) =>
+        let (cw, _) = emitImplCallWith e NoTailCall sym ops LTInt
+        emitApplyAnyRet e (packageCallSite e ex) cw extra
+      None => match ownClosureOperands e env self ex
+        Some ops =>
+          emitDirectTailCall e self (tailDefineSym self) ("%clos" :: ops)
+        None => match slotTailOperands e env ex
+          Some (clos, ops) => emitApplyAnyRet e "0" clos ops
+          None => match closureTailOperands e env ex
+            Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
+            None => match fileBoundArgs ex
+              Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
+              None => emitValueRet e env ex
   else
     orValue ()
 
@@ -13198,11 +13205,33 @@ directCallOperands : Emit ->
   OrdMap (String, LTy) ->
   CExpr ->
   Option (String, List String)
-directCallOperands e env ex =
-  let (hd, args, mode) = appParts ex
-  if not (isExactCall mode) then
-    None
-  else match hd
+directCallOperands e env ex = match appParts ex
+  (_, _, CallExact) => knownCallOperands e env ex
+  _ => None
+
+-- `directCallOperands` of an application with more arguments than its head has
+-- parameters: the callee, the operands it takes, and the surplus ones.
+overCallOperands : Emit ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  Option (String, List String, List String)
+overCallOperands e env ex = match appParts ex
+  (_, _, CallOver surplus) =>
+    map
+      ((sym, ops) =>
+        let arity = lengthS ops - surplus
+        (sym, takeS arity ops, dropS arity ops))
+      (knownCallOperands e env ex)
+  _ => None
+
+-- The callee and every operand word of an application of a known define.
+knownCallOperands : Emit ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  Option (String, List String)
+knownCallOperands e env ex =
+  let (hd, args, _) = appParts ex
+  match hd
     CVar fname0 _ =>
       let fname = canonFnName e fname0
       if not (isLocal env fname0)
@@ -14993,13 +15022,17 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   let foreign = withoutOwn groups (foreignFacts input)
   -- Bytecode entry checks the storage bounds of native literals just as it
   -- checks collector-owned cells. Record the literals of a program hosting it.
-  let hostsVm =
-    anyList
-      (row => match row.selectedBinding
-        RuntimeRequirement ("vmLoadInput" | "vmOpenSession" | "vmLoadObject" | "vmExecuteReported") =>
-          True
-        _ => False)
-      cfg.externRequirements.rows
+  -- A unit cannot tell whether its program does: another unit may name the
+  -- entry points, and a stored unit serves programs of both kinds. So every
+  -- unit records its own.
+  let recordsCells =
+    unitMode input
+      || anyList
+        (row => match row.selectedBinding
+          RuntimeRequirement ("vmLoadInput" | "vmOpenSession" | "vmLoadObject" | "vmExecuteReported") =>
+            True
+          _ => False)
+        cfg.externRequirements.rows
   let e = Emit {
     input = input,
     implNames = Ref omEmpty,
@@ -15070,7 +15103,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     sharedCallHelpers = Ref omEmpty,
     vectorArities = Ref [],
     dictConstCache = Ref omEmpty,
-    staticCells = if hostsVm then Some (Ref []) else None,
+    staticCells = if recordsCells then Some (Ref []) else None,
     strLitCache = Ref omEmpty,
     closConstCache = Ref omEmpty,
     floatFwSet = Ref [],

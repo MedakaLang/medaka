@@ -267,9 +267,8 @@ Two corrections to this milestone's earlier description, each with its
 mechanism:
 
 - **No FFI-crossable-set change.** `ffiCrossableTy` governs user `extern`
-  declarations only — `ffiCheckExternsGo` skips any name for which
-  `ffiIsBuiltinExternName` holds (`compiler/types/typecheck.mdk:34389-34397`).
-  Every primitive this milestone added is builtin, so none of them consults
+  declarations only, and `stdlib/runtime.mdk` is not checked against it.
+  Every primitive this milestone added is declared there, so none of them consults
   the predicate, and `Array Int` remains the crossable set unchanged.
 - **No seed re-mint forced.** `test/bootstrap_from_seed.sh:44-77` is tolerant
   by default: the seed must still *compile* HEAD (required), not be

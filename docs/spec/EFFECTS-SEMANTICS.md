@@ -1149,10 +1149,8 @@ one answers `EBADF` (a second close is `Ok` and does nothing) and never acts on
 the descriptor that took its number.
 The number read from one (`socketFd`) is that token and grants nothing: no
 extern that reaches an endpoint accepts a number. A program adds no proof
-source: a redeclared catalog extern must be an instance of the catalog's
-signature, so it may fix `h` (`Socket "a.com/*"`) and is then charged at what it
-fixed, and a foreign extern's types must cross the C boundary, which an extern
-type does not.
+source: every extern it declares is a foreign one, whatever its name, and a
+foreign extern's types must cross the C boundary, which an extern type does not.
 
 A constructor may bind an existential authority by a kinded group leading its
 fields, `data AnyHandle = AnyHandle (p : Authority FileRead) (Handle p)`.

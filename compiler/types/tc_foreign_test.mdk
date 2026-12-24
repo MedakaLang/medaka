@@ -1,9 +1,8 @@
 -- Tests of `types.tc_foreign`'s own API: the crossable set of FFI-ABI section 1 as
 -- `ffiCheckExternsCrossable` enforces it, the ownership gate (`False` checks nothing), the
--- unlabelled and nullary rules of `ffiCheckExternsLabelled`, the exemption of an extern
--- named like a runtime-catalog entry, the builtin-shadow and catalog-narrow rules against
--- such an entry, the reading of an alias-headed extern through its alias, the extern
--- signature table `externSigsToMap`, the helper `externDecls`, and the extern signatures and
+-- unlabelled and nullary rules of `ffiCheckExternsLabelled`, the reading of an
+-- alias-headed extern through its alias, the extern
+-- signature table `addExternNames`, the helper `externDecls`, and the extern signatures and
 -- names a module declares (`directExternSigs`, `declExternNames`).  Each test parses its own
 -- declarations and mints its own module record in a fresh graph record.
 
@@ -22,18 +21,15 @@ import support.util.{joinWith}
 import support.ordmap.{omEmpty, omHasKey}
 import types.publish.{tcMsg}
 import types.tc_state.{wAll}
-import types.tc_types.{ModuleCtx(..), GraphCtx(..)}
+import types.tc_types.{ModuleCtx(..)}
 import types.tc_test_support.{aliasTableOf, codesOf, fresh}
 import types.tc_foreign.{
   declExternNames,
   directExternSigs,
   externDecls,
-  externSigsToMap,
-  ffiCheckExternsCatalogRow,
+  addExternNames,
   ffiCheckExternsCrossable,
   ffiCheckExternsLabelled,
-  ffiCheckExternsShadow,
-  ffiSigAlphaEqual,
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -41,13 +37,6 @@ import types.tc_foreign.{
 -- The program text of one extern declaration over the type [sig].
 externProgram : String -> String
 externProgram sig = "extern probe : \{sig}\n"
-
--- A module record whose runtime catalog holds the externs declared in [src].
-catalogCtx : String -> ModuleCtx
-catalogCtx src =
-  let m = fresh ()
-  m.mcGraph.builtinExternNamesRef := externSigsToMap (parse src) omEmpty
-  m
 
 -- A module record whose alias table is that of the declarations in [src].
 aliasCtx : String -> ModuleCtx
@@ -162,133 +151,6 @@ test "the label rule checks nothing for a program it does not own" =
 test "an extern with no arrow declares a foreign value and is T-FFI-NULLARY" =
   expectEqual ["T-FFI-NULLARY"] (labelCodes True "Int")
 
--- ── an extern named like a runtime-catalog entry ──────────────────────────
-
-test "an extern named like a catalog entry is exempt from the crossable and label rules" =
-  let src = externProgram "List Int -> Int"
-  expectAll [
-    expectEqual
-      []
-      (codesFrom ffiCheckExternsCrossable (catalogCtx src) True src),
-    expectEqual
-      []
-      (codesFrom ffiCheckExternsLabelled (catalogCtx src) True src),
-    expectEqual
-      ["T-FFI-NONCROSSABLE"]
-      (codesFrom ffiCheckExternsCrossable (fresh ()) True src),
-    expectEqual
-      ["T-FFI-UNLABELLED"]
-      (codesFrom ffiCheckExternsLabelled (fresh ()) True src),
-  ]
-
-test "a redeclared catalog name must be an instance of the catalog's type, else T-FFI-BUILTIN-SHADOW" =
-  let catalog = "extern probe : Array a -> Int -> Int\n"
-  expectAll [
-    expectEqual
-      ["T-FFI-BUILTIN-SHADOW"]
-      (codesFrom
-        ffiCheckExternsShadow
-        (catalogCtx catalog)
-        True
-        (externProgram "String -> Int -> Int")),
-    expectEqual
-      []
-      (codesFrom
-        ffiCheckExternsShadow
-        (catalogCtx catalog)
-        True
-        (externProgram "Array Int -> Int -> Int")),
-    expectEqual
-      []
-      (codesFrom
-        ffiCheckExternsShadow
-        (fresh ())
-        True
-        (externProgram "String -> Int -> Int")),
-  ]
-
-test "a redeclared catalog name may widen the catalog's effect row but not narrow it" =
-  let catalog = "extern probe : String -> <Stdout> Unit\n"
-  expectAll [
-    expectEqual
-      ["T-FFI-CATALOG-NARROW"]
-      (codesFrom
-        ffiCheckExternsCatalogRow
-        (catalogCtx catalog)
-        True
-        (externProgram "String -> <FFI \"c\"> Unit")),
-    expectEqual
-      []
-      (codesFrom
-        ffiCheckExternsCatalogRow
-        (catalogCtx catalog)
-        True
-        (externProgram "String -> <FFI \"c\", Stdout> Unit")),
-  ]
-
--- "same" when the signatures of two one-extern programs are the same type up to
--- renaming, "different" otherwise.
-sameUpToRenaming : String -> String -> String
-sameUpToRenaming a b =
-  let m = fresh ()
-  match (
-    directExternSigs (parse (externProgram a)),
-    directExternSigs (parse (externProgram b)),
-  )
-    ([(_, x)], [(_, y)]) =>
-      if ffiSigAlphaEqual m x y then "same" else "different"
-    _ => "unparsed"
-
-test "a generated name's declaration is admitted at the catalog's own type up to renaming only" =
-  let catalog = "Ref a -> a -> Unit"
-  expectEach [
-    ("itself", expectEqual "same" (sameUpToRenaming catalog catalog)),
-    (
-      "renamed",
-      expectEqual "same" (sameUpToRenaming catalog "Ref b -> b -> Unit"),
-    ),
-    (
-      "an instance",
-      expectEqual
-        "different"
-        (sameUpToRenaming catalog "Ref Int -> Int -> Unit"),
-    ),
-    (
-      "a different variable",
-      expectEqual "different" (sameUpToRenaming catalog "Ref a -> b -> Unit"),
-    ),
-    (
-      "a wider row",
-      expectEqual
-        "different"
-        (sameUpToRenaming catalog "Ref a -> a -> <FFI \"c\"> Unit"),
-    ),
-    (
-      "a class constraint the catalog's type does not write",
-      expectEqual
-        "different"
-        (sameUpToRenaming catalog "Eq a => Ref a -> a -> Unit"),
-    ),
-    (
-      "the same constraint, renamed",
-      expectEqual
-        "same"
-        (sameUpToRenaming "Eq a => a -> Unit" "Eq b => b -> Unit"),
-    ),
-    (
-      "another class",
-      expectEqual
-        "different"
-        (sameUpToRenaming "Eq a => a -> Unit" "Ord a => a -> Unit"),
-    ),
-    (
-      "the constraint on another variable",
-      expectEqual
-        "different"
-        (sameUpToRenaming "Eq a => a -> b -> Unit" "Eq b => a -> b -> Unit"),
-    ),
-  ]
-
 -- ── an alias-headed extern ────────────────────────────────────────────────
 
 test "an extern typed by an alias is read through the alias, whatever rule reads it" =
@@ -331,7 +193,7 @@ test "externDecls keeps only the extern declarations, in order" =
         """
   expectEqual ["b", "a"] (flatMap externName (externDecls ds))
 
-test "externSigsToMap keys each extern by its name" =
+test "addExternNames keys each extern by its name" =
   let ds =
     parse
       """
@@ -339,7 +201,7 @@ test "externSigsToMap keys each extern by its name" =
         f x = x
         extern b : Int -> <FFI "c"> Int
         """
-  let table = externSigsToMap ds omEmpty
+  let table = addExternNames ds omEmpty
   expectAll [
     expectTrue (omHasKey "a" table),
     expectTrue (omHasKey "b" table),

@@ -355,7 +355,7 @@ IR_ONLY="${IR_ONLY:-}"
 #      rather than argued from the issue's numbers. The PARTIAL #2044 revert the
 #      issue names (medaka_cli.mdk:702, the single-file check arm, from
 #      `ppDiagCliLines (srcLinesArr tsrc) target` back to `ppDiagCliSrc tsrc
-#      target`; `spaces` and `nthLineGo` left FIXED), built and measured here
+#      target`; `spaces` and the line lookup left FIXED), built and measured here
 #      2026-08-28 at the SHIPPED 400/800/1600 band:
 #
 #        errs: floor(N=1) = 908974087 Ir  (net must exceed 45448704)

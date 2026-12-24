@@ -25,7 +25,9 @@ import types.effect_policy.{
   topNames, viaChain, allOk
 }
 import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..)}
-import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
+import ir.dce.{
+  ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
+}
 -- compiler/tools/check_policy.mdk — the native `medaka check-policy` capability
 -- policy checker (WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md).
 --
@@ -82,6 +84,7 @@ import types.typecheck.{
   bindingGrantArity,
 }
 import types.program_facts.{factsOfElab}
+import types.runtime_abi.{runtimeAbi}
 import eval.eval.{
   Value(..), evalModulesRootEnvFacts, buildStampExterns, externBindings, apply,
   readOutput, resetOutput, ppValue
@@ -371,8 +374,10 @@ unprovidedExterns fnName target =
       (Some (runtimeUnit, target.tiRuntime))
       target.tiCore
       (startingAt fnName target.tiModules)
-  unique
-    (filter (n => not (omHasKey n provided)) (map (r => snd (fst r)) routes))
+  -- A foreign function spelled like a built-in is not the built-in.
+  let stubbed (mid, n) =
+    omHasKey n provided && (declaresBuiltins mid || isNone (runtimeAbi n))
+  unique (map snd (filter (key => not (stubbed key)) (map fst routes)))
 
 definedName : Decl -> Option String
 definedName (DFunDef _ n _ _ _ _) = Some n
@@ -414,8 +419,7 @@ lookupValue k ((n, v) :: rest) = if k == n then Some v else lookupValue k rest
 -- manifests in `tiOutputs`. The binding rule reads the
 -- program the drive read: `tiCore` and `tiModules` are its desugared prelude and
 -- module graph (the entry last), and `tiRuntime` is `stdlib/runtime.mdk`, whose
--- externs are the built-ins: a module that declares one again runs the
--- built-in, not a foreign call.  `tiOutputs` is the drive's own outputs, which
+-- externs are the built-ins.  `tiOutputs` is the drive's own outputs, which
 -- the effect domains and the grants flag are read from.
 public export data TargetInputs = TargetInputs {
   tiSchemes : List (String, Scheme),

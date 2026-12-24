@@ -408,7 +408,7 @@ test "frozen selected manifests survive source cell mutation and P U P publicati
       False
   let (_, frozen, _) = select [("p", pub s)]
   let before = map manifestAtoms frozen
-  cell := ALink 5500 (PPrefix None) (AConst (PPrefix (Some "changed/*")))
+  cell := ALink 5500 (PPrefix None) (AConst (PPrefix (Some "changed/*"))) None
   let (_, unrelated, _) = select [("p", pub (plainScheme intM))]
   let (_, republished, _) = select [("p", pub s)]
   expectEach [
@@ -765,7 +765,7 @@ test "a rebuilt EJoin keeps one frozen cell per member id" =
 
 test "an AVar link is followed and an unbound AVar is re-minted" =
   let inner = Ref (AUnbound 6 1 PUnit False None)
-  let linked = Ref (ALink 5 PUnit (AVar inner))
+  let linked = Ref (ALink 5 PUnit (AVar inner) None)
   let body = TQual intM (AVar linked)
   let (_, Forall _ _ _ _ _ t) = zonkScheme emptyZonk (plainScheme body)
   let id = match t

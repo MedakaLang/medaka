@@ -50,7 +50,7 @@ checkOneToLines : DriveInputs -> ResolvedProgram -> String
 checkOneToLinesWithRuntime : DriveInputs -> ResolvedProgram -> (String, DriveOutputs)
 checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
 checkedFfiExternTypeNames : List Decl -> List (String, (List (String, String), (List String, String)))
-checkedFfiExternTypeNamesModule : Map String (Ty, List (String, Int)) -> DriveOutputs -> (String, List Decl) -> List (String, (List (String, String), (List String, String)))
+checkedFfiExternTypeNamesModule : DriveOutputs -> (String, List Decl) -> List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNamesModules : DriveOutputs -> List (String, List Decl) -> List (String, (List (String, String), (List String, String)))
 cmCheckWorker : ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, List (String, PubScheme), ModuleCtx)
 cmFold : GraphPreamble -> List (String, List Decl) -> (List (String, List (String, PubScheme)), ModuleCtx)

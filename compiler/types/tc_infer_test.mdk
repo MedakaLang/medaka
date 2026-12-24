@@ -454,6 +454,35 @@ checksOf arms codes =
   checkMatchChecks m tyT arms
   expectEqual codes (warningCodes m)
 
+test "a wildcard arm is unreachable once every constructor heads an arm, and not before" = expectAll
+  [
+    checksOf [armOf "Ta", wildArm] [],
+    checksOf [wildArm, wildArm] ["W-UNREACHABLE-ARM"],
+    checksOf [armOf "Ta", wildArm, wildArm] ["W-UNREACHABLE-ARM"],
+    checksOf [armOf "Ta", armOf "Ta", wildArm] ["W-UNREACHABLE-ARM"],
+    warnsOver "Bool" "main = match True\n  True => 'a'\n  _ => 'b'\n" [],
+    warnsOver "Int" "main = match 1\n  1 => 'a'\n  2 => 'b'\n  _ => 'c'\n" [],
+    warnsOver "a pair" "main = match (Ta, Tb)\n  (x, y) => 'a'\n  _ => 'c'\n" [
+      "W-UNREACHABLE-ARM",
+    ],
+    warnsOver
+      "a pair"
+      "main = match (Ta, Tb)\n  (Ta, y) => 'a'\n  _ => 'c'\n"
+      [],
+  ]
+
+wildArm : Arm
+wildArm = Arm PWild [] (ELit LUnit)
+
+-- The codes of the warnings inferring `main` of [src] pushes; [what] names the scrutinee.
+warnsOver : String -> String -> List String -> Expectation
+warnsOver what src codes =
+  let m = scopedWith shapes
+  let env = envWithData m shapes
+  withMain m src (e =>
+    let _ = infer env e
+    expectEqual (what, codes) (what, warningCodes m))
+
 test "an arm with a guard does not cover its constructor" = expectAll [
   checksOf
     [

@@ -1,5 +1,5 @@
 # META
-source_lines=678
+source_lines=689
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_pat: pattern inference: literal, constructor, tuple, list, record and existential-opening
@@ -110,6 +110,17 @@ recordLocalBind : ModuleCtx ->
   Unit
 recordLocalBind mctx name loc bid v context =
   recordBinderType mctx.mcGraph bid name v None False
+  recordHoverBinder mctx name loc v context
+
+-- The binder's row alone, for one whose runtime type is queued apart.
+export
+recordHoverBinder : ModuleCtx ->
+  String ->
+  Option Loc ->
+  Mono ->
+  List VecObl ->
+  Unit
+recordHoverBinder mctx name loc v context =
   mctx.mcCells.localBindRefs :=
     LocalBinder {
         lbName = localSourceName name,
@@ -704,7 +715,9 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DTypeSig true "recordLocalBind" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "BinderId") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit"))))))))
-(DFunDef false "recordLocalBind" ((PVar "mctx") (PVar "name") (PVar "loc") (PVar "bid") (PVar "v") (PVar "context")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bid")) (EVar "name")) (EVar "v")) (EVar "None")) (EVar "False"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs")) (EBinOp "::" (ERecordCreate "LocalBinder" ((fa "lbName" (EApp (EVar "localSourceName") (EVar "name"))) (fa "lbLoc" (EVar "loc")) (fa "lbMono" (EVar "v")) (fa "lbContext" (EVar "context")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs") "value"))))))
+(DFunDef false "recordLocalBind" ((PVar "mctx") (PVar "name") (PVar "loc") (PVar "bid") (PVar "v") (PVar "context")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bid")) (EVar "name")) (EVar "v")) (EVar "None")) (EVar "False"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordHoverBinder") (EVar "mctx")) (EVar "name")) (EVar "loc")) (EVar "v")) (EVar "context")))))
+(DTypeSig true "recordHoverBinder" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit")))))))
+(DFunDef false "recordHoverBinder" ((PVar "mctx") (PVar "name") (PVar "loc") (PVar "v") (PVar "context")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs")) (EBinOp "::" (ERecordCreate "LocalBinder" ((fa "lbName" (EApp (EVar "localSourceName") (EVar "name"))) (fa "lbLoc" (EVar "loc")) (fa "lbMono" (EVar "v")) (fa "lbContext" (EVar "context")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs") "value"))))
 (DTypeSig true "recordBinderType" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BinderId") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyCon "Unit"))))))))
 (DFunDef false "recordBinderType" ((PVar "gctx") (PVar "bid") (PVar "name") (PVar "v") (PVar "arity") (PVar "signed")) (EMatch (EVar "bid") (arm (PCon "BinderId" PWild (PVar "i")) () (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit LUnit) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "binderPending")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "PendingBinder") (EVar "bid")) (EApp (EVar "localSourceName") (EVar "name"))) (EVar "v")) (EVar "arity")) (EVar "signed")) (EFieldAccess (EFieldAccess (EVar "g") "binderPending") "value")))))))))
 (DTypeSig false "instantiateCtorPattern" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Mono"))))
@@ -858,7 +871,9 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DTypeSig true "recordLocalBind" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "BinderId") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit"))))))))
-(DFunDef false "recordLocalBind" ((PVar "mctx") (PVar "name") (PVar "loc") (PVar "bid") (PVar "v") (PVar "context")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bid")) (EVar "name")) (EVar "v")) (EVar "None")) (EVar "False"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs")) (EBinOp "::" (ERecordCreate "LocalBinder" ((fa "lbName" (EApp (EVar "localSourceName") (EVar "name"))) (fa "lbLoc" (EVar "loc")) (fa "lbMono" (EVar "v")) (fa "lbContext" (EVar "context")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs") "value"))))))
+(DFunDef false "recordLocalBind" ((PVar "mctx") (PVar "name") (PVar "loc") (PVar "bid") (PVar "v") (PVar "context")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "bid")) (EVar "name")) (EVar "v")) (EVar "None")) (EVar "False"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordHoverBinder") (EVar "mctx")) (EVar "name")) (EVar "loc")) (EVar "v")) (EVar "context")))))
+(DTypeSig true "recordHoverBinder" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit")))))))
+(DFunDef false "recordHoverBinder" ((PVar "mctx") (PVar "name") (PVar "loc") (PVar "v") (PVar "context")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs")) (EBinOp "::" (ERecordCreate "LocalBinder" ((fa "lbName" (EApp (EVar "localSourceName") (EVar "name"))) (fa "lbLoc" (EVar "loc")) (fa "lbMono" (EVar "v")) (fa "lbContext" (EVar "context")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localBindRefs") "value"))))
 (DTypeSig true "recordBinderType" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BinderId") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyCon "Unit"))))))))
 (DFunDef false "recordBinderType" ((PVar "gctx") (PVar "bid") (PVar "name") (PVar "v") (PVar "arity") (PVar "signed")) (EMatch (EVar "bid") (arm (PCon "BinderId" PWild (PVar "i")) () (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (ELit LUnit) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "binderPending")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "PendingBinder") (EVar "bid")) (EApp (EVar "localSourceName") (EVar "name"))) (EVar "v")) (EVar "arity")) (EVar "signed")) (EFieldAccess (EFieldAccess (EVar "g") "binderPending") "value")))))))))
 (DTypeSig false "instantiateCtorPattern" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Mono"))))

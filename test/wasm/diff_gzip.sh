@@ -27,6 +27,9 @@
 # when the toolchain (wasm-tools / Node>=22 / clang) is unavailable — printed
 # in a form that cannot be mistaken for a pass (see the toolchain checks
 # below; "not on PATH" / "no C compiler" match run_gates.sh's LEGIT_SKIP_RE).
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

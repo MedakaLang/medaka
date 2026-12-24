@@ -150,7 +150,7 @@ thirteen previously red gates (`diff_compiler_check_json`,
 `diff_compiler_fmt`, `check_syntax_examples`, `diff_compiler_catch_all_census`,
 `diff_compiler_doc_stdlib_reference`, `bootstrap_typecheck`,
 `diff_compiler_check_cli_modules`, `diff_compiler_lsp`, `lsp_harness`,
-`diff_compiler_selfproc`, `diff_compiler_must_fail`) and `diff_compiler_engines`
+`diff_compiler_selfproc`, `diff_compiler_must_fail`) and `diff_compiler_engines_part*`
 (660 fixtures, 0 regressions, 0 pin failures); `make snapshot-check`;
 `make docs-links`; `make agent-doc-symbols`; `sqlite/lib/select.mdk` and
 `pds/shell/blockfile.mdk` check clean. Not run locally: the full sqlite and pds
@@ -338,7 +338,7 @@ position without evidence (every attempt was caught at a later application).
   `repr_test` 3/3, `solver_contract_test` 3/3, `check_policy_test` 2/2,
   `route_key` 38/38; domain fixture suites: param 6/6, product 8/8, builtin
   44/44.
-- `MEDAKA_REQUIRE_WASM=1 ONLY=engine/named_authority diff_compiler_engines`:
+- `MEDAKA_REQUIRE_WASM=1 ONLY=engine/named_authority sh test/lib_engines_differential.sh`:
   eval, native and wasm agree and match the absolute pin (three lines).
 - The nine typecheck-error goldens were captured from `check_main`, read
   against §4.1 before blessing, and the `ok` control's argument was corrected

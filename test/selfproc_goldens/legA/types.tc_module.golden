@@ -115,5 +115,6 @@ tailRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List Decl -> List Ref
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
+valueInitStep : InitRules -> String -> Int -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
 withoutCaller : TcEnv -> TcEnv

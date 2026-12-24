@@ -36,39 +36,77 @@ import backend.wasm_emit.{emitProgram, makeWasmEmitInput}
 -- emit_plan_test.mdk pins that every emit-route entry mentions buildEmitPlan.
 -- lint-disable-next-line rule-unused-import
 import backend.emit_plan.{buildEmitPlan}
+import backend.wasm_symbols.{SymbolDefect}
 import driver.emit_diagnostics.{refuseSymbolDefects}
+import list.{zip}
+import string.{unwords}
 
 main = oracleMain ()
 
 export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
+  "--reemit" :: paths => reemitAll paths
   [targetPath] => withTarget targetPath
   _ =>
-    ePutStrLn "usage: medaka run compiler/entries/wasm_emit_main.mdk <file.mdk>"
+    ePutStrLn
+      "usage: medaka run compiler/entries/wasm_emit_main.mdk <file.mdk>\n       … --reemit <file.mdk>..."
 
 -- Unelaborated, so file externs take the whole domain (see llvm_emit_main).
 -- No prelude is loaded either, so a fixture's guard chain ends in `True`: the
 -- prelude's `otherwise` binds nowhere here.
 withTarget : String -> <IO> Unit
 withTarget targetPath = match readFile targetPath
-  Ok targetSrc =>
-    let decls = grantWholeDomain (desugar (parse targetSrc))
-    -- the SAME decl list that is lowered, so the head table and the lowered
-    -- program's impl entries are projections of one program.
-    let annotated = annotateProgram decls
-    let input =
-      makeWasmEmitInput
-        RawUnchecked
-        PreludeFreeRuntime
-        (ctorFieldTypeNames decls)
-    -- No typechecker ran, so the lowering stamps every binder `RTValue`; the
-    -- signatures the source declares restate what they type.
-    let cp =
-      stampDeclaredSignatures decls (lowerProgramEmitWith emptyFacts annotated)
-    let (plan, prepared) =
-      prepareWasmPlan PreludeFreeRuntime (inputCtorFloatFieldsW input) cp
-    match emitProgram input plan prepared
-      Ok wat => putStr wat
-      Err defects => refuseSymbolDefects targetPath defects
+  Ok targetSrc => match emitted targetSrc
+    Ok wat => putStr wat
+    Err defects => refuseSymbolDefects targetPath defects
   Err msg => ePutStrLn msg
+
+-- Emits every file in order and then every file again, all in this process, and
+-- names each file whose second module is not its first: an emission that reads what
+-- an earlier one left behind.
+reemitAll : List String -> <IO> Unit
+reemitAll paths =
+  let first = map moduleAt paths
+  let second = map moduleAt paths
+  let pathsWhere =
+    differs => map fst (filter (snd >> differs) (zip paths (zip first second)))
+  let silent = pathsWhere ((before, _) => before == "")
+  let changed = pathsWhere ((before, after) => before /= after)
+  if isEmpty paths then
+    refuse "reemit: no file"
+  else if not (isEmpty silent) then
+    refuse "reemit: no module for \{unwords silent}"
+  else if not (isEmpty changed) then
+    refuse
+      "reemit: emitted differently the second time in one process: \{unwords changed}"
+  else
+    putStrLn "reemit: \{length paths} modules, each the same the second time"
+
+refuse : String -> <IO> Unit
+refuse msg =
+  ePutStrLn msg
+  exit 1
+
+-- The module of the file at [path], empty when it has none.
+moduleAt : String -> <IO> String
+moduleAt path =
+  resultOr
+    ""
+    (andThen (readFile path) (src => mapErr (_ => "no module") (emitted src)))
+
+emitted : String -> Result (List SymbolDefect) String
+emitted targetSrc =
+  let decls = grantWholeDomain (desugar (parse targetSrc))
+  -- the SAME decl list that is lowered, so the head table and the lowered
+  -- program's impl entries are projections of one program.
+  let annotated = annotateProgram decls
+  let input =
+    makeWasmEmitInput RawUnchecked PreludeFreeRuntime (ctorFieldTypeNames decls)
+  -- No typechecker ran, so the lowering stamps every binder `RTValue`; the
+  -- signatures the source declares restate what they type.
+  let cp =
+    stampDeclaredSignatures decls (lowerProgramEmitWith emptyFacts annotated)
+  let (plan, prepared) =
+    prepareWasmPlan PreludeFreeRuntime (inputCtorFloatFieldsW input) cp
+  emitProgram input plan prepared

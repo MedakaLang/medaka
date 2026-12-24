@@ -55,10 +55,10 @@ console.log('\n=== Medaka tokenizer unit tests ===\n');
   const t = tokenize('let match foo baz data impl Bar');
   check('keyword: let', has(t, 'let', 'keyword'));
   check('keyword: match', has(t, 'match', 'keyword'));
-  check('keyword: data', has(t, 'data', 'keyword'));
-  check('keyword: impl', has(t, 'impl', 'keyword'));
+  check('declKeyword: data', has(t, 'data', 'declKeyword'));
+  check('declKeyword: impl', has(t, 'impl', 'declKeyword'));
   check('lower ident → variableName (foo)', typeOf(t, 'foo') === 'variableName', 'got ' + typeOf(t, 'foo'));
-  check('Upper ident → typeName (Bar)', typeOf(t, 'Bar') === 'typeName', 'got ' + typeOf(t, 'Bar'));
+  check('Upper ident after impl → interface (Bar)', typeOf(t, 'Bar') === 'interface', 'got ' + typeOf(t, 'Bar'));
   check('lower ident → variableName (baz)', typeOf(t, 'baz') === 'variableName');
 }
 
@@ -175,9 +175,9 @@ console.log('\n=== Medaka tokenizer unit tests ===\n');
   check('annotated let: type before `=`', typeOf(t, 'Int') === 'typeName');
   check('annotated let: ctor after `=`', typeOf(t, 'Just') === 'constructor', 'got ' + typeOf(t, 'Just'));
   check('type alias rhs stays type position', t.filter((x) => x.text === 'Int').every((x) => x.type === 'typeName'));
-  check('impl head is type position', typeOf(t, 'Show') === 'typeName' && typeOf(t, 'Shape') === 'typeName');
+  check('impl head: interface, then types', typeOf(t, 'Show') === 'interface' && typeOf(t, 'Shape') === 'typeName');
   check('impl body is expression position', typeOf(t, 'Circle') === 'constructor', 'got ' + typeOf(t, 'Circle'));
-  check('module alias stays neutral', t.filter((x) => x.text === 'M').every((x) => x.type === 'typeName'),
+  check('module alias is moduleName', t.filter((x) => x.text === 'M').every((x) => x.type === 'moduleName'),
         'got ' + t.filter((x) => x.text === 'M').map((x) => x.type));
 }
 
@@ -232,7 +232,7 @@ console.log('\n=== Medaka tokenizer unit tests ===\n');
   const t = tokenize('data Box a = Box a\nimport map.{Map, get}');
   check('data type parameter is typeVar', t.filter((x) => x.text === 'a').every((x) => x.type === 'typeVar'),
         'got ' + t.filter((x) => x.text === 'a').map((x) => x.type));
-  check('import names are not typeVar', typeOf(t, 'get') === 'variableName' && typeOf(t, 'map') === 'variableName',
+  check('import names are not typeVar', typeOf(t, 'get') === 'variableName' && typeOf(t, 'map') === 'moduleName',
         'got ' + typeOf(t, 'get') + ',' + typeOf(t, 'map'));
 }
 {
@@ -246,8 +246,8 @@ console.log('\n=== Medaka tokenizer unit tests ===\n');
 // R. type position ends where the type does (F8)
 {
   const t = tokenize('data Post = Post { author : String, text : String }\ndata Box a = Box { items : List a, n : Int }');
-  check('record field names stay variableName',
-        ['author', 'text', 'items', 'n'].every((n) => typeOf(t, n) === 'variableName'),
+  check('record field declarations are field',
+        ['author', 'text', 'items', 'n'].every((n) => typeOf(t, n) === 'field'),
         ['author', 'text', 'items', 'n'].map((n) => typeOf(t, n)).join());
   check('record field type variable stays typeVar', t.filter((x) => x.text === 'a').every((x) => x.type === 'typeVar'));
 }
@@ -300,6 +300,51 @@ console.log('\n=== Medaka tokenizer unit tests ===\n');
   }
   const e = tokenize('export g :\n  Int -> String');
   check('modifier-led signature wrapped after `:`', typeOf(e, 'Int') === 'typeName' && typeOf(e, 'String') === 'typeName');
+}
+
+// U. interface, moduleName, field, attribute, declKeyword (#3762)
+{
+  const kinds = (src, type) => tokenize(src).filter((x) => x.type === type).map((x) => x.text).join();
+  const row = (name, src, type, want) => check(type + ': ' + name, kinds(src, type) === want, 'got ' + kinds(src, type));
+
+  row('interface head', 'interface Priced a requires Eq a, Debug a where', 'interface', 'Priced,Eq,Debug');
+  row('impl head, not its type', 'impl Display Tree where', 'interface', 'Display');
+  row('impl requires list', 'export impl Eq (Pair a b) requires Eq a, Ord (List b) where', 'interface', 'Eq,Eq,Ord');
+  row('deriving list', 'data T = A | B deriving (Eq, Debug)', 'interface', 'Eq,Debug');
+  row('deriving list over two lines', 'data T = A\n  deriving (Eq,\n    Debug)', 'interface', 'Eq,Debug');
+  row('one constraint', 'show : Display a => a -> String', 'interface', 'Display');
+  row('constraint on a compound type', 'f : Eq (List a) => a -> Int', 'interface', 'Eq');
+  row('constraint list', 'f : (Eq a, Ord (List b)) => a -> b -> Int', 'interface', 'Eq,Ord');
+  row('no constraint', 'f : (Tree, List a) -> Int', 'interface', '');
+  row('lambda parameter patterns', 'f = (Some x) => x', 'interface', '');
+  row('annotated lambda parameter', 'f = (x : Int) => x', 'interface', '');
+  row('match arms', 'f x = match x\n  Circle r => r\n  Pair (Some a, None) => a', 'interface', '');
+
+  row('qualifier in an expression and a type', 'f : M.Map Int -> Int\nf m = M.get 1 m', 'moduleName', 'M,M');
+  row('import path', 'import string.{split, Regex}', 'moduleName', 'string');
+  row('import alias', 'import crypto.sha256 as Sha', 'moduleName', 'crypto,sha256,Sha');
+  row('constructor before a composition is no qualifier', 'f = Some . g', 'moduleName', '');
+
+  row('projection', 'f r = r.x + (g r).y + r.in1.z', 'field', 'x,y,in1,z');
+  row('qualified name is no field', 'f = M.get', 'field', '');
+  row('range is no projection', 'f = [lo..hi]', 'field', '');
+  row('record literal with a pun', 'p = Point { x = 1, y }', 'field', 'x,y');
+  row('record update', 'q = { p | x = y, z = 2 }', 'field', 'x,z');
+  row('record over lines', 'p = Point {\n  x = a,\n  y = b\n}', 'field', 'x,y');
+  row('record pattern', 'f (Point { x = 0, ... }) = 1', 'field', 'x');
+  row('field value is no field', 'p = { x = let k = 1 in k }', 'field', 'x');
+  row('set and map literals', 's = Set { a, b }\nm = Map { a => b, c => d }', 'field', '');
+  row('comparison in braces', 's = Set { a == b, c }', 'field', '');
+  row('import members', 'import map.{get, insert}', 'field', '');
+  row('named parameter', 'f : (path : String) -> Int', 'field', '');
+
+  row('declaration attribute', '@inline\nf x = x', 'attribute', '@inline');
+  row('authority binders', 'f : (a : String @Store) -> (b : String @"127.0.0.1") -> Int', 'attribute', '@Store,@"127.0.0.1"');
+  row('as-pattern', 'f xs@(x :: _) = n@y', 'attribute', '');
+
+  row('declaration keywords', 'export import a.b\npublic export data T = A deriving (Eq)\nimpl Eq T where\neffect Net', 'declKeyword',
+      'export,import,public,export,data,deriving,impl,effect');
+  row('expression keywords', 'f x = if x then 1 else match x', 'keyword', 'if,then,else,match');
 }
 
 console.log('\n=== ' + pass + ' pass / ' + fail + ' fail ===\n');

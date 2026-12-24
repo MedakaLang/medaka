@@ -456,7 +456,7 @@ export
 stopProcess : Process * -> Async <Clock, Exec | e> Unit
 stopProcess process = defer
   deadline <- Deadline.after (seconds 10)
-  stopped <- terminateUntil process (millis 500) deadline
+  _ <- terminateUntil process (millis 500) deadline
   liftIO (_ =>
     bestEffort
       "a process that cannot be collected stays listed"

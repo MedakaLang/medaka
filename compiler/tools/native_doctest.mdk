@@ -42,8 +42,8 @@
 -- dropped, never counted as passing.  "This didn't run" must never look like
 -- "this passed"; that is the failure mode the whole suite exists to prevent.
 --
-import support.path.{hostText, joinPath, baseOf}
-import frontend.ast.{Decl(..)}
+import support.path.{canonicalOrSelf, hostText, joinPath, baseOf}
+import frontend.ast.{Decl(..), programIsCore}
 import driver.build_cmd.{
   makeTempDir,
   ScratchManifestError(..),
@@ -151,19 +151,34 @@ forgedTranscript : ProbeBackend -> String
 forgedTranscript backend =
   "\{probeLabel backend} doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."
 
--- ── skips that must be LOUD ─────────────────────────────────────────────────
--- The prelude cannot run natively.  It is a whole-file error, so every
--- example is reported `Errored` with the reason and the file's summary line
--- reads `0/N passed (0 failed, N errors)`.  A silent skip would read exactly
--- like a pass, which is the one outcome this engine may never produce.
+-- ── the prelude as the target ───────────────────────────────────────────────
+-- Every module has the prelude beside it, so a probe that held a second copy of
+-- it would declare each of its names twice.  The probe of the prelude holds its
+-- examples alone, and they reach its exports as any module does.  An example
+-- that names a private declaration of the prelude errors.
 --
--- Ledger: `test/NATIVE-DOCTEST-EXCEPTIONS.txt`.
-nativeSkipReason : ProbeBackend -> String -> List Decl -> Option String
-nativeSkipReason backend target userDecls
-  | dtProgramIsCore userDecls =
-    Some
-      "\{probeLabel backend} doctest runner: SKIPPED \{target} — it is the prelude itself, and `medaka build` cannot build stdlib/core.mdk as a program (issue #1334). No example was executed \{skippedHow backend}."
-  | otherwise = None
+-- That judges the prelude this toolchain compiles against.  A prelude-shaped
+-- file anywhere else is a whole-file error: its examples would be judged against
+-- another file's definitions.
+--
+-- The same holds of the extern catalog: every module has its names, and a copy
+-- of its externs in a probe would be the probe's own foreign declarations.
+probedSource : ProbeBackend ->
+  String ->
+  String ->
+  List Decl ->
+  <IO> Result String String
+probedSource backend target tsrc userDecls
+  | isToolchain "runtime.mdk" = Ok ""
+  | not (programIsCore userDecls) = Ok tsrc
+  | isToolchain "core.mdk" = Ok ""
+  | otherwise =
+    Err
+      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchain "core.mdk"}. No example was executed \{skippedHow backend}."
+  where
+    toolchain file = joinPath (probeBuildPaths "" "").bpRoot "stdlib/\{file}"
+    isToolchain file =
+      canonicalOrSelf target == canonicalOrSelf (toolchain file)
 
 -- Where the examples would have run, for the skip text.
 skippedHow : ProbeBackend -> String
@@ -171,24 +186,9 @@ skippedHow NativeProbe = "natively"
 skippedHow WasmProbe = "on wasm"
 skippedHow VmProbe = "on the VM"
 
--- The prelude is the unique program declaring BOTH the `Ordering` data type and
--- the `Foldable` interface (same discriminator as `resolve.mdk`'s private copy).
-dtProgramIsCore : List Decl -> Bool
-dtProgramIsCore prog = dtHasOrdering prog && dtHasFoldable prog
-
-dtHasOrdering : List Decl -> Bool
-dtHasOrdering [] = False
-dtHasOrdering ((DData { dataName = "Ordering" }) :: _) = True
-dtHasOrdering (_ :: rest) = dtHasOrdering rest
-
-dtHasFoldable : List Decl -> Bool
-dtHasFoldable [] = False
-dtHasFoldable ((DInterface { name = "Foldable", ... }) :: _) = True
-dtHasFoldable (_ :: rest) = dtHasFoldable rest
-
 -- ── entry point ─────────────────────────────────────────────────────────────
 -- `target`/`tsrc` are the module under test and its verbatim source;
--- `userDecls` its desugared decls (only for the skip checks); `batch` is the
+-- `userDecls` its desugared decls, which tell the prelude; `batch` is the
 -- one the interpreter arm gets, so both engines judge the same example list
 -- with the same indices.
 --
@@ -215,25 +215,24 @@ nativeRendered : ProbeBackend ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
-nativeRendered backend target tsrc userDecls examples synthResults =
-  match nativeSkipReason backend target userDecls
-    Some reason => Err reason
-    None => match makeTempDir ()
-      Err e =>
-        Err
-          "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}"
-      Ok tmpDir =>
-        -- The nonce is drawn HERE, before the probe source is written, so it
-        -- reaches `runInTmp` in time to land in the generated code the target's
-        -- own (already-fixed) source cannot see or influence.
-        let nonce = freshProbeNonce (mintNonce ()) doctestProbePrefixes tsrc
-        -- `rendered` is bound (and so fully forced — Medaka is strict) BEFORE the
-        -- teardown, so the probe binary still exists while it runs.  Same shape as
-        -- `build_cmd.mdk`'s `runBuildNative`.
-        let rendered =
-          runInTmp backend target tsrc examples synthResults tmpDir nonce
-        cleanupTempDir tmpDir
-        rendered
+nativeRendered backend target tsrc userDecls examples synthResults = andThen
+  (probedSource backend target tsrc userDecls)
+  (probed => match makeTempDir ()
+    Err e =>
+      Err
+        "\{probeLabel backend} doctest runner: could not create a scratch directory: \{e}"
+    Ok tmpDir =>
+      -- The nonce is drawn HERE, before the probe source is written, so it
+      -- reaches `runInTmp` in time to land in the generated code the target's
+      -- own (already-fixed) source cannot see or influence.
+      let nonce = freshProbeNonce (mintNonce ()) doctestProbePrefixes tsrc
+      -- `rendered` is bound (and so fully forced — Medaka is strict) BEFORE the
+      -- teardown, so the probe binary still exists while it runs.  Same shape as
+      -- `build_cmd.mdk`'s `runBuildNative`.
+      let rendered =
+        runInTmp backend target probed examples synthResults tmpDir nonce
+      cleanupTempDir tmpDir
+      rendered)
 
 -- ── the scratch project ─────────────────────────────────────────────────────
 -- The copy's internal externs are not judged here.  `medaka test` judged them

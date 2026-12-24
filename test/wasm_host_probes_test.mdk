@@ -42,6 +42,16 @@ probes () =
 
 test "wasm host probes: playground/medaka_host_test.mjs passes" = probes ()
 
+-- The deployed site's response headers, read from `playground/_headers`.
+test "playground/_headers gives each deployed path its headers" =
+  match (boundedVerbSeconds 60 "node" [
+    underRoot "playground/headers_rules_test.mjs",
+  ])
+    Err e => fail "could not run node: \{e}"
+    Ok (0, _, _) => pass
+    Ok (code, out, err) =>
+      fail "headers_rules_test.mjs exited \{debug code}: \{unwords [out, err]}"
+
 locatedRow : String ->
   String ->
   String ->

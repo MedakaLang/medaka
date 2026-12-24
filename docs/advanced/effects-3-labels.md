@@ -343,11 +343,12 @@ the effect vocabulary itself, not foreign declarations, so they carry the labels
 from the table in chapter 1 with no `FFI`. Their declared rows are the trusted
 base of the whole system: after checking, rows are erased, so a catalog extern
 that claimed a narrower row than it performs would be a hole nothing downstream
-could detect. That is also why redeclaring a catalog name with a narrower row is
-refused:
+could detect. That is also why a program cannot restate one. An `extern` you write
+is a foreign function of your own, even when it is spelled like a catalog extern,
+so it must name `FFI` like any other:
 
 ```
-error: ffi.mdk:1:18: foreign declaration `putStrLn` redeclares a built-in with a narrower effect row: the built-in performs <Stdout>, which this row does not cover at <Stdout>; declare `<Stdout>` or wider, or rename the extern
+error: ffi.mdk:1:18: foreign declaration `putStrLn` does not name the `FFI` effect in its result row; write `<FFI "c">` joined with whatever else the row names, such as `<FFI "c", Net "a.com/*">`
   |
 1 | extern putStrLn : String -> <> Unit
   |                   ^

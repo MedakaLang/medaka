@@ -32,6 +32,9 @@
 # it, and still FAILS on any fixture that emits+validates+runs but byte-DIFFERS — so it
 # locks in correctness for whatever the modules path CAN do while making the remaining
 # MVP gap explicit.  A fixture that fully passes is an `ok`.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -1450,7 +1450,8 @@ doStmtEVars (DoAssign _ e) = allEVars e
 fieldAssignEVars : FieldAssign -> List String
 fieldAssignEVars (FieldAssign _ e) = allEVars e
 
--- The names `e` reads that are not bound by a binder inside `e` or in `bound`:
+-- The names `e` reads that are not bound by a binder inside `e` or in `bound`,
+-- ahead of [acc], so a long operator chain costs one cons a name:
 -- `allEVars` with the binders subtracted, for the dependency graph (`clauseRefs`).
 -- Scoping follows resolve's `stampExpr`, the walk that decides which binding an
 -- occurrence names: a lambda's and a clause's params, a let's pattern (in its own
@@ -1461,120 +1462,133 @@ fieldAssignEVars (FieldAssign _ e) = allEVars e
 -- A recursive non-`PVar` `ELet` binds the pattern in its own right-hand side here,
 -- wider than `stampExpr`; the worst case is a group split that could have stayed
 -- merged.
-freeEVars : OrdMap Unit -> Expr -> List String
-freeEVars bound (EVar x) = freeName bound x
-freeEVars bound (ERef x _) = freeName bound x
-freeEVars _ (EMethodAt n _ _) = [n]
-freeEVars _ (EDictAt n _ _) = [n]
-freeEVars bound (EApp f x) = freeEVars bound f ++ freeEVars bound x
-freeEVars bound (ELam ps b) = freeEVars (namesToSet (patVarsListTc ps) bound) b
-freeEVars bound (ELet _ r p e1 e2) =
+freeEVars : OrdMap Unit -> Expr -> List String -> List String
+freeEVars bound (EVar x) acc = freeName bound x acc
+freeEVars bound (ERef x _) acc = freeName bound x acc
+freeEVars _ (EMethodAt n _ _) acc = n :: acc
+freeEVars _ (EDictAt n _ _) acc = n :: acc
+freeEVars bound (EApp f x) acc = freeEVars bound f (freeEVars bound x acc)
+freeEVars bound (ELam ps b) acc =
+  freeEVars (namesToSet (patVarsListTc ps) bound) b acc
+freeEVars bound (ELet _ r p e1 e2) acc =
   let after = namesToSet (patVarsTc p) bound
-  freeEVars (if r then after else bound) e1 ++ freeEVars after e2
-freeEVars bound (ELetGroup binds body) =
+  freeEVars (if r then after else bound) e1 (freeEVars after e2 acc)
+freeEVars bound (ELetGroup binds body) acc =
   let inner = namesToSet (map letBindName binds) bound
-  flatMap (freeLetBindEVars inner) binds ++ freeEVars inner body
-freeEVars bound (EMatch e arms) =
-  freeEVars bound e ++ flatMap (freeArmEVars bound) arms
-freeEVars bound (EIf c t e) =
-  freeEVars bound c ++ freeEVars bound t ++ freeEVars bound e
-freeEVars bound (EBinOp _ l r _) = freeEVars bound l ++ freeEVars bound r
-freeEVars bound (EUnOp _ e _) = freeEVars bound e
-freeEVars bound (EInfix op l r) =
-  freeName bound op ++ freeEVars bound l ++ freeEVars bound r
-freeEVars bound (EFieldAccess e _ _) = freeEVars bound e
-freeEVars bound (ETuple es) = flatMap (freeEVars bound) es
-freeEVars bound (EListLit es) = flatMap (freeEVars bound) es
-freeEVars bound (EArrayLit es) = flatMap (freeEVars bound) es
-freeEVars bound (ERangeList a b _) = freeEVars bound a ++ freeEVars bound b
-freeEVars bound (ERangeArray a b _) = freeEVars bound a ++ freeEVars bound b
-freeEVars bound (ESlice e a b _) =
-  freeEVars bound e ++ freeEVars bound a ++ freeEVars bound b
-freeEVars bound (EIndex e i) = freeEVars bound e ++ freeEVars bound i
-freeEVars bound (EAnnot e _) = freeEVars bound e
-freeEVars bound (EBlock stmts) = freeStmtsEVars bound stmts
-freeEVars bound (ERecordCreate _ _ fs) = flatMap (freeFieldEVars bound) fs
-freeEVars bound (ERecordUpdate e fs _) =
-  freeEVars bound e ++ flatMap (freeFieldEVars bound) fs
-freeEVars bound (EVariantUpdate _ _ e fs) =
-  freeEVars bound e ++ flatMap (freeFieldEVars bound) fs
-freeEVars bound (ELoc _ e) = freeEVars bound e
-freeEVars bound (EDoOrigin _ e) = freeEVars bound e
-freeEVars bound (EHeadAnnot e _) = freeEVars bound e
-freeEVars bound (EAsPat _ e) = freeEVars bound e
-freeEVars bound (EOrPat es) = flatMap (freeEVars bound) es
-freeEVars bound (EMapLit _ kvs) = flatMap (freeKvEVars bound) kvs
-freeEVars bound (ESetLit _ es) = flatMap (freeEVars bound) es
-freeEVars bound (EDo _ stmts) = freeStmtsEVars bound stmts
-freeEVars bound (EStringInterp parts) = flatMap (freeInterpEVars bound) parts
-freeEVars bound (EGuards arms) = flatMap (freeGuardArmEVars bound) arms
-freeEVars bound (ESection (SecBare op _)) = freeName bound op
-freeEVars bound (ESection (SecRight op e _)) =
-  freeName bound op ++ freeEVars bound e
-freeEVars bound (ESection (SecLeft e op _)) =
-  freeName bound op ++ freeEVars bound e
+  freeEach (freeLetBindEVars inner) binds (freeEVars inner body acc)
+freeEVars bound (EMatch e arms) acc =
+  freeEVars bound e (freeEach (freeArmEVars bound) arms acc)
+freeEVars bound (EIf c t e) acc =
+  freeEVars bound c (freeEVars bound t (freeEVars bound e acc))
+freeEVars bound (EBinOp _ l r _) acc = freeEVars bound l (freeEVars bound r acc)
+freeEVars bound (EUnOp _ e _) acc = freeEVars bound e acc
+freeEVars bound (EInfix op l r) acc =
+  freeName bound op (freeEVars bound l (freeEVars bound r acc))
+freeEVars bound (EFieldAccess e _ _) acc = freeEVars bound e acc
+freeEVars bound (ETuple es) acc = freeEach (freeEVars bound) es acc
+freeEVars bound (EListLit es) acc = freeEach (freeEVars bound) es acc
+freeEVars bound (EArrayLit es) acc = freeEach (freeEVars bound) es acc
+freeEVars bound (ERangeList a b _) acc =
+  freeEVars bound a (freeEVars bound b acc)
+freeEVars bound (ERangeArray a b _) acc =
+  freeEVars bound a (freeEVars bound b acc)
+freeEVars bound (ESlice e a b _) acc =
+  freeEVars bound e (freeEVars bound a (freeEVars bound b acc))
+freeEVars bound (EIndex e i) acc = freeEVars bound e (freeEVars bound i acc)
+freeEVars bound (EAnnot e _) acc = freeEVars bound e acc
+freeEVars bound (EBlock stmts) acc = freeStmtsEVars bound stmts acc
+freeEVars bound (ERecordCreate _ _ fs) acc =
+  freeEach (freeFieldEVars bound) fs acc
+freeEVars bound (ERecordUpdate e fs _) acc =
+  freeEVars bound e (freeEach (freeFieldEVars bound) fs acc)
+freeEVars bound (EVariantUpdate _ _ e fs) acc =
+  freeEVars bound e (freeEach (freeFieldEVars bound) fs acc)
+freeEVars bound (ELoc _ e) acc = freeEVars bound e acc
+freeEVars bound (EDoOrigin _ e) acc = freeEVars bound e acc
+freeEVars bound (EHeadAnnot e _) acc = freeEVars bound e acc
+freeEVars bound (EAsPat _ e) acc = freeEVars bound e acc
+freeEVars bound (EOrPat es) acc = freeEach (freeEVars bound) es acc
+freeEVars bound (EMapLit _ kvs) acc = freeEach (freeKvEVars bound) kvs acc
+freeEVars bound (ESetLit _ es) acc = freeEach (freeEVars bound) es acc
+freeEVars bound (EDo _ stmts) acc = freeStmtsEVars bound stmts acc
+freeEVars bound (EStringInterp parts) acc =
+  freeEach (freeInterpEVars bound) parts acc
+freeEVars bound (EGuards arms) acc = freeEach (freeGuardArmEVars bound) arms acc
+freeEVars bound (ESection (SecBare op _)) acc = freeName bound op acc
+freeEVars bound (ESection (SecRight op e _)) acc =
+  freeName bound op (freeEVars bound e acc)
+freeEVars bound (ESection (SecLeft e op _)) acc =
+  freeName bound op (freeEVars bound e acc)
 -- Leaves.  `EMethodRef` and `EVarAt` never reach the dependency graph (see
 -- `allEVars`'s catch-all), and are not counted there either.
-freeEVars _ (ELit _) = []
-freeEVars _ (ENumLit _ _ _) = []
-freeEVars _ (EWideLit _ _ _ _) = []
-freeEVars _ (EDictApp _) = []
-freeEVars _ (EMethodRef _) = []
-freeEVars _ (EVarAt _ _) = []
+freeEVars _ (ELit _) acc = acc
+freeEVars _ (ENumLit _ _ _) acc = acc
+freeEVars _ (EWideLit _ _ _ _) acc = acc
+freeEVars _ (EDictApp _) acc = acc
+freeEVars _ (EMethodRef _) acc = acc
+freeEVars _ (EVarAt _ _) acc = acc
 
-freeKvEVars : OrdMap Unit -> (Expr, Expr) -> List String
-freeKvEVars bound (k, v) = freeEVars bound k ++ freeEVars bound v
+-- The names [walk] adds for each of [xs], in order, ahead of [acc].
+freeEach : (a -> List String -> List String) ->
+  List a ->
+  List String ->
+  List String
+freeEach walk xs acc = foldRight walk acc xs
 
-freeName : OrdMap Unit -> String -> List String
-freeName bound x = if omHasKey x bound then [] else [x]
+freeKvEVars : OrdMap Unit -> (Expr, Expr) -> List String -> List String
+freeKvEVars bound (k, v) acc = freeEVars bound k (freeEVars bound v acc)
 
-freeInterpEVars : OrdMap Unit -> InterpPart -> List String
-freeInterpEVars _ (InterpStr _) = []
-freeInterpEVars bound (InterpExpr e) = freeEVars bound e
+freeName : OrdMap Unit -> String -> List String -> List String
+freeName bound x acc = if omHasKey x bound then acc else x :: acc
 
-freeFieldEVars : OrdMap Unit -> FieldAssign -> List String
-freeFieldEVars bound (FieldAssign _ e) = freeEVars bound e
+freeInterpEVars : OrdMap Unit -> InterpPart -> List String -> List String
+freeInterpEVars _ (InterpStr _) acc = acc
+freeInterpEVars bound (InterpExpr e) acc = freeEVars bound e acc
 
-freeLetBindEVars : OrdMap Unit -> LetBind -> List String
-freeLetBindEVars bound (LetBind _ clauses _ _) = clausesRefsUnder bound clauses
+freeFieldEVars : OrdMap Unit -> FieldAssign -> List String -> List String
+freeFieldEVars bound (FieldAssign _ e) acc = freeEVars bound e acc
 
-clausesRefsUnder : OrdMap Unit -> List FunClause -> List String
-clausesRefsUnder bound clauses =
-  flatMap (c => clauseRefsUnder bound (funClausePair c)) clauses
+freeLetBindEVars : OrdMap Unit -> LetBind -> List String -> List String
+freeLetBindEVars bound (LetBind _ clauses _ _) acc =
+  freeEach (c => clauseRefsUnder bound (funClausePair c)) clauses acc
 
-clauseRefsUnder : OrdMap Unit -> (List Pat, Expr) -> List String
-clauseRefsUnder bound (ps, body) =
-  freeEVars (namesToSet (patVarsListTc ps) bound) body
+clauseRefsUnder : OrdMap Unit -> (List Pat, Expr) -> List String -> List String
+clauseRefsUnder bound (ps, body) acc =
+  freeEVars (namesToSet (patVarsListTc ps) bound) body acc
 
-freeArmEVars : OrdMap Unit -> Arm -> List String
-freeArmEVars bound (Arm p guards body) =
-  freeGuardsEVars (namesToSet (patVarsTc p) bound) guards body
+freeArmEVars : OrdMap Unit -> Arm -> List String -> List String
+freeArmEVars bound (Arm p guards body) acc =
+  freeGuardsEVars (namesToSet (patVarsTc p) bound) guards body acc
 
-freeGuardArmEVars : OrdMap Unit -> GuardArm -> List String
-freeGuardArmEVars bound (GuardArm guards body) =
-  freeGuardsEVars bound guards body
+freeGuardArmEVars : OrdMap Unit -> GuardArm -> List String -> List String
+freeGuardArmEVars bound (GuardArm guards body) acc =
+  freeGuardsEVars bound guards body acc
 
 -- guards left to right, a `p <- e` guard binding `p` for the guards after it and
 -- for the body
-freeGuardsEVars : OrdMap Unit -> List Guard -> Expr -> List String
-freeGuardsEVars bound [] body = freeEVars bound body
-freeGuardsEVars bound ((GBool e) :: rest) body =
-  freeEVars bound e ++ freeGuardsEVars bound rest body
-freeGuardsEVars bound ((GBind p e) :: rest) body =
-  freeEVars bound e
-    ++ freeGuardsEVars (namesToSet (patVarsTc p) bound) rest body
+freeGuardsEVars : OrdMap Unit ->
+  List Guard ->
+  Expr ->
+  List String ->
+  List String
+freeGuardsEVars bound0 guards0 body acc = go bound0 guards0
+  where
+    go bound [] = freeEVars bound body acc
+    go bound ((GBool e) :: rest) = freeEVars bound e (go bound rest)
+    go bound ((GBind p e) :: rest) =
+      freeEVars bound e (go (namesToSet (patVarsTc p) bound) rest)
 
-freeStmtsEVars : OrdMap Unit -> List DoStmt -> List String
-freeStmtsEVars _ [] = []
-freeStmtsEVars bound ((DoExpr e) :: rest) =
-  freeEVars bound e ++ freeStmtsEVars bound rest
-freeStmtsEVars bound ((DoLet _ r p e _) :: rest) =
+freeStmtsEVars : OrdMap Unit -> List DoStmt -> List String -> List String
+freeStmtsEVars _ [] acc = acc
+freeStmtsEVars bound ((DoExpr e) :: rest) acc =
+  freeEVars bound e (freeStmtsEVars bound rest acc)
+freeStmtsEVars bound ((DoLet _ r p e _) :: rest) acc =
   let after = namesToSet (patVarsTc p) bound
-  freeEVars (if r then after else bound) e ++ freeStmtsEVars after rest
-freeStmtsEVars bound ((DoBind p e) :: rest) =
-  freeEVars bound e ++ freeStmtsEVars (namesToSet (patVarsTc p) bound) rest
-freeStmtsEVars bound ((DoAssign x e) :: rest) =
-  freeEVars bound e ++ freeStmtsEVars (namesToSet [x] bound) rest
+  freeEVars (if r then after else bound) e (freeStmtsEVars after rest acc)
+freeStmtsEVars bound ((DoBind p e) :: rest) acc =
+  freeEVars bound e (freeStmtsEVars (namesToSet (patVarsTc p) bound) rest acc)
+freeStmtsEVars bound ((DoAssign x e) :: rest) acc =
+  freeEVars bound e (freeStmtsEVars (namesToSet [x] bound) rest acc)
 
 export
 depGraphMap : List String ->
@@ -1625,7 +1639,7 @@ groupRefs : List (List Pat, Expr) -> List String
 groupRefs clauses = flatMap clauseRefs clauses
 
 clauseRefs : (List Pat, Expr) -> List String
-clauseRefs clause = clauseRefsUnder omEmpty clause
+clauseRefs clause = clauseRefsUnder omEmpty clause []
 
 keepGroupNames : OrdMap Unit -> List String -> List String
 keepGroupNames nameSet refs = filterList (r => omHasKey r nameSet) refs
@@ -2414,19 +2428,19 @@ residualOblArgs ids args
 export
 declRefNames : Decl -> List String
 declRefNames (DAttrib _ d) = declRefNames d
-declRefNames (DFunDef _ _ ps body _ _) = clauseRefsUnder omEmpty (ps, body)
+declRefNames (DFunDef _ _ ps body _ _) = clauseRefs (ps, body)
 declRefNames (DProp _ _ params _ body) =
-  freeEVars (namesToSet (propParamNamesTc params) omEmpty) body
-declRefNames (DTest _ _ _ body) = freeEVars omEmpty body
-declRefNames (DLetGroup _ binds) = flatMap (freeLetBindEVars omEmpty) binds
+  freeEVars (namesToSet (propParamNamesTc params) omEmpty) body []
+declRefNames (DTest _ _ _ body) = freeEVars omEmpty body []
+declRefNames (DLetGroup _ binds) = freeEach (freeLetBindEVars omEmpty) binds []
 declRefNames (DImpl { methods, ... }) = flatMap implMethodEVars methods
 declRefNames (DInterface { methods, ... }) = flatMap ifaceMethodEVars methods
 declRefNames _ = []
 
 implMethodEVars : ImplMethod -> List String
-implMethodEVars (ImplMethod _ ps body) = clauseRefsUnder omEmpty (ps, body)
+implMethodEVars (ImplMethod _ ps body) = clauseRefs (ps, body)
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
-  Some (MethodDefault clauses) => clausesRefsUnder omEmpty clauses
+  Some (MethodDefault clauses) => groupRefs (map funClausePair clauses)
   None => []

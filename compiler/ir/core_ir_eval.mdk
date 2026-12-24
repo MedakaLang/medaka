@@ -121,6 +121,7 @@ import eval.eval.{
   moduleCoreExports,
   ffiExternNamesRef,
   externDeclNamesOfDecls,
+  foreignCells,
   oneModuleFacts,
   initScope,
 }
@@ -191,6 +192,7 @@ cevalField env (CField k _ e) = (k, ceval env e)
 
 litValue : Lit -> Value e
 litValue (LInt n) = VInt n
+litValue (LByte n) = VInt n
 litValue (LFloat f) = VFloat f
 litValue (LU64 hi lo) = VU64 hi lo
 litValue (LI64 hi lo) = VI64 hi lo
@@ -867,6 +869,7 @@ cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFram
       let modCtors = collectCtors decls
       let localCells =
         map (n => (n, Ref VUnit)) (map cBindName cbinds ++ map fst modCtors)
+          ++ foreignCells mid decls
       let imports =
         importFrameOf
           (moduleCoreExports coreExports localCells decls)
@@ -890,14 +893,7 @@ cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFram
       -- through to the bare-name global frame, which every module's ctors share.
       let exportsUnder =
         v =>
-          moduleExports
-            v
-            coreExports
-            exportsSoFar
-            globalFrame
-            runtimeFrame
-            localCells
-            decls
+          moduleExports v coreExports exportsSoFar globalFrame localCells decls
       CModInfo mid decls cbinds cimpls localCells menv
         :: go
           (withSubjectFull

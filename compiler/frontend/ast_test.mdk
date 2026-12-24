@@ -38,9 +38,6 @@ test "pattern names preserve source order, puns, aliases and first alternatives"
       (patBoundNames (PTuple [name "same", name "same"])),
   ]
 
-extern allocBytes : Unit ->
-  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
-
 patternNameAllocation : (Pat -> Pat -> Pat) -> Int -> <IO> Float
 patternNameAllocation pair n =
   let p = fold (p _ => pair p (name "x")) PWild [1..=n]

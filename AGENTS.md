@@ -41,8 +41,6 @@ The driver is `compiler/tools/run_cmd.mdk` and the VM executes in `runtime/vm/`.
   `check`/`run`/`build`/LSP — those mark inside typecheck per binding group
   (`markGroupClauses`, `tc_mark.mdk`), so no production verb sees an `EMethodRef`. The file stays live for
   `preludeStandaloneShadows`, `declRefs`, `localBoundNames`.
-- **[P-DOCTEST-RESIDUAL]** #1223 (doctest module identity) is still OPEN for import-bearing
-  doctests. It is unpinned and listed in `test/MUST-FAIL-NOT-PINNABLE.txt`.
 - ⚠️ **[P-TEST-SIBLING]** A compiler-internal test is a `foo_test.mdk` sibling of `foo.mdk`
   (`foo.test.mdk` does not load). The suffix is excluded from the source fingerprints and the
   snapshot corpus. Run with `medaka test <file>`; if no entry imports it, name it in the

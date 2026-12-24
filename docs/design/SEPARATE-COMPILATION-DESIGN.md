@@ -278,3 +278,25 @@ took 2.6 s against 10.3 s after an edit to a body, and `make medaka` 13 to 18 s 
 Only an emitter with no front-end gate before it asks for a record (the compiler's
 build); `medaka build` with units does not.
 
+
+## 8. What a unit may not decide for its program
+
+A stored unit serves every program with the same closure, so its emission may not depend
+on a fact of the program that its key does not hold. Where a whole-program emission reads
+such a fact, a unit does one of three things: it takes the answer that is right for every
+program, it is told by the units it sees, or it leaves the decision to the entry's unit,
+which sees them all.
+
+| Fact of the program | What a unit does |
+|---|---|
+| Whether the program hosts the VM (`llvm_emit.buildEmitState`) | Every unit registers its static cells. The VM takes a literal only when its cell is registered, and a unit cannot tell whether another one names a `vm*` extern. A program without the VM pays for the registration: about 45,000 instructions at start and 46 KB for `println "hi"` (2026-12-23). |
+| Whether the program loads bytecode objects (`siteFileTable`) | The entry's unit makes `mdk_binary_sites` writable. |
+| Which instances exist | An impl is named by its canonical key (`stampImplSymbolsWith`), the sole-instance passes stay off (`wholeProgram`), and arithmetic through a dictionary tests the header, whose one possible clash is refused (`numTestClash`). |
+| The calls that make a function an entry of a tail-modulo-cons group | Every member gets a define (`emitGDispFor`). |
+| The files of trap sites, and the ids of types | Planned once over the program and held in the key (`runIdentity`); the entry's unit defines the table. |
+| The initialisers and their order, `main`'s type, the manifest | The entry's unit alone reads them. |
+
+The runtime merges the segments the units register into one at the first lookup
+(`mdk_merged_static_segments`): searching 450 of them one after another cost a
+`medaka run` of `println "hi"` 159 million instructions beyond the 240 million of a
+binary linked whole.

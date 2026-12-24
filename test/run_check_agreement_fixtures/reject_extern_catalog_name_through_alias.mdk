@@ -1,0 +1,11 @@
+-- A declaration spelled like the prelude's `readFile`, through an alias of its
+-- signature, is a foreign declaration: it names no `FFI` and `Result` cannot
+-- cross.
+type Reader = (path : String) -> <FileRead path> Result String String
+
+extern readFile : Reader
+
+main : <FileRead, Stdout> Unit
+main = match readFile "no-such-dir-5298/a.txt"
+  Ok _ => println "read"
+  Err _ => println "missing"

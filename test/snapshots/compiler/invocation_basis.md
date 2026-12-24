@@ -1,14 +1,14 @@
 # META
-source_lines=246
+source_lines=259
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
   TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, tabKeyName, lookupTab
 }
 import types.tc_types.{
-  TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
-  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), PolarityTable,
-  manifestDriverFor
+  TcEnv(..), ModuleCtx(..), InvocationBasis(..), InvocationView(..),
+  PublishedInvocationView(..), DriveOutputs(..), DriveInputs(..), Polarity(..),
+  Kind(..), PolarityTable, manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -27,11 +27,24 @@ import map as IdMap
 export
 recordInvocationView : TcEnv -> Unit
 recordInvocationView env =
-  env.teDyn.dcModule.mcCells.invocationViewRef :=
-    InvocationView
-      (spPayloads env.teCtors)
+  env.teDyn.dcModule.mcCells.invocationBasisRef :=
+    CheckedBasis
+      env.teCtors
       env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
       env.teDyn.dcModule.mcCells.dataParamKindsRef.value
+
+-- The view of the module [mctx] checked, or whose served interface it was seated from.
+export
+invocationViewOf : ModuleCtx -> InvocationView
+invocationViewOf mctx = match mctx.mcCells.invocationBasisRef.value
+  CheckedBasis ctors pols kinds => InvocationView (spPayloads ctors) pols kinds
+  RecordedBasis view => view
+
+-- [mctx] seated from the interface that recorded [view].
+export
+seatInvocationView : ModuleCtx -> PublishedInvocationView -> Unit
+seatInvocationView mctx view =
+  mctx.mcCells.invocationBasisRef := RecordedBasis (readInvocationView view)
 
 export
 frozenInvocationView : InvocationView -> InvocationView
@@ -245,12 +258,12 @@ completionInvocationViews entry core views =
       ++ [
         (
           SourceModule entry.mcCells.currentModuleRef.value,
-          entry.mcCells.invocationViewRef.value,
+          invocationViewOf entry,
         ),
       ]
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -263,7 +276,11 @@ completionInvocationViews entry core views =
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "range" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig true "recordInvocationView" (TyFun (TyCon "TcEnv") (TyCon "Unit")))
-(DFunDef false "recordInvocationView" ((PVar "env")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationViewRef")) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EVar "spPayloads") (EFieldAccess (EVar "env") "teCtors"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))
+(DFunDef false "recordInvocationView" ((PVar "env")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationBasisRef")) (EApp (EApp (EApp (EVar "CheckedBasis") (EFieldAccess (EVar "env") "teCtors")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))
+(DTypeSig true "invocationViewOf" (TyFun (TyCon "ModuleCtx") (TyCon "InvocationView")))
+(DFunDef false "invocationViewOf" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationBasisRef") "value") (arm (PCon "CheckedBasis" (PVar "ctors") (PVar "pols") (PVar "kinds")) () (EApp (EApp (EApp (EVar "InvocationView") (EApp (EVar "spPayloads") (EVar "ctors"))) (EVar "pols")) (EVar "kinds"))) (arm (PCon "RecordedBasis" (PVar "view")) () (EVar "view"))))
+(DTypeSig true "seatInvocationView" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PublishedInvocationView") (TyCon "Unit"))))
+(DFunDef false "seatInvocationView" ((PVar "mctx") (PVar "view")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationBasisRef")) (EApp (EVar "RecordedBasis") (EApp (EVar "readInvocationView") (EVar "view")))))
 (DTypeSig true "frozenInvocationView" (TyFun (TyCon "InvocationView") (TyCon "InvocationView")))
 (DFunDef false "frozenInvocationView" ((PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "snd") (EApp (EApp (EVar "zonkScheme") (EVar "emptyZonk")) (EVar "c"))))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds")))
 (DTypeSig true "publishInvocationView" (TyFun (TyCon "InvocationView") (TyCon "PublishedInvocationView")))
@@ -319,10 +336,10 @@ completionInvocationViews entry core views =
 (DTypeSig true "frozenInvocationOps" (TyFun (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")) (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "InvocationView") (TyCon "InvocationOps")))))
 (DFunDef false "frozenInvocationOps" ((PVar "makeOps") (PVar "outputs") (PVar "view")) (EApp (EVar "makeOps") (ERecordUpdate (EVar "outputs") ((fa "doInvocationView" (EApp (EVar "frozenInvocationView") (EVar "view")))))))
 (DTypeSig true "completionInvocationViews" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "InvocationView") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView"))) (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "InvocationView")))))))
-(DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "invocationViewRef") "value"))))))
+(DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EApp (EVar "invocationViewOf") (EVar "entry")))))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -335,7 +352,11 @@ completionInvocationViews entry core views =
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "range" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig true "recordInvocationView" (TyFun (TyCon "TcEnv") (TyCon "Unit")))
-(DFunDef false "recordInvocationView" ((PVar "env")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationViewRef")) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EVar "spPayloads") (EFieldAccess (EVar "env") "teCtors"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))
+(DFunDef false "recordInvocationView" ((PVar "env")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationBasisRef")) (EApp (EApp (EApp (EVar "CheckedBasis") (EFieldAccess (EVar "env") "teCtors")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))
+(DTypeSig true "invocationViewOf" (TyFun (TyCon "ModuleCtx") (TyCon "InvocationView")))
+(DFunDef false "invocationViewOf" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationBasisRef") "value") (arm (PCon "CheckedBasis" (PVar "ctors") (PVar "pols") (PVar "kinds")) () (EApp (EApp (EApp (EVar "InvocationView") (EApp (EVar "spPayloads") (EVar "ctors"))) (EVar "pols")) (EVar "kinds"))) (arm (PCon "RecordedBasis" (PVar "view")) () (EVar "view"))))
+(DTypeSig true "seatInvocationView" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PublishedInvocationView") (TyCon "Unit"))))
+(DFunDef false "seatInvocationView" ((PVar "mctx") (PVar "view")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "invocationBasisRef")) (EApp (EVar "RecordedBasis") (EApp (EVar "readInvocationView") (EVar "view")))))
 (DTypeSig true "frozenInvocationView" (TyFun (TyCon "InvocationView") (TyCon "InvocationView")))
 (DFunDef false "frozenInvocationView" ((PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "snd") (EApp (EApp (EVar "zonkScheme") (EVar "emptyZonk")) (EVar "c"))))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds")))
 (DTypeSig true "publishInvocationView" (TyFun (TyCon "InvocationView") (TyCon "PublishedInvocationView")))
@@ -391,4 +412,4 @@ completionInvocationViews entry core views =
 (DTypeSig true "frozenInvocationOps" (TyFun (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")) (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "InvocationView") (TyCon "InvocationOps")))))
 (DFunDef false "frozenInvocationOps" ((PVar "makeOps") (PVar "outputs") (PVar "view")) (EApp (EVar "makeOps") (ERecordUpdate (EVar "outputs") ((fa "doInvocationView" (EApp (EVar "frozenInvocationView") (EVar "view")))))))
 (DTypeSig true "completionInvocationViews" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "InvocationView") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "InvocationView"))) (TyApp (TyCon "List") (TyTuple (TyCon "InvocationOwner") (TyCon "InvocationView")))))))
-(DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "invocationViewRef") "value"))))))
+(DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EApp (EVar "invocationViewOf") (EVar "entry")))))))

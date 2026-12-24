@@ -554,21 +554,20 @@ export
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
 seedParamPolarityFixpointScoped mctx ds allDs =
   let cur = mctx.mcCells.dataParamPolarityRef.value
-  -- Index the small side: only the entries of `cur` that match a key of `allDs` matter.
-  let allKeyIndex = tabKeyIndex (declPolarityKeys allDs)
-  let curIndex =
-    tabKeyIndex
-      (map fst (filterList (e => tabKeyIndexHas allKeyIndex (fst e)) cur))
+  let curIndex = mctx.mcCells.dataParamPolarityIdxRef.value
   let fresh = filterList (d => not (declHasPolarityEntry curIndex d)) allDs
   let full = declEnvPolarityEntriesFix cur fresh
   let keyIndex = tabKeyIndex (declPolarityKeys ds)
   let kept = filterList (e => tabKeyIndexHas keyIndex (fst e)) full
   pushPolarityEntries mctx kept
 
-declHasPolarityEntry : OrdMap (List TabKey) -> Decl -> Bool
+declHasPolarityEntry : OrdMap (List (TabKey, List Polarity)) -> Decl -> Bool
 declHasPolarityEntry index d = match declPolarityKeys [d]
   [] => False
-  k :: _ => tabKeyIndexHas index k
+  k :: _ =>
+    anyList
+      (e => tabKeyEq (fst e) k)
+      (optionOr [] (omLookup (tabKeyName k) index))
 
 -- every key `declEnvPolarityEntries` would record for [ds], public or not —
 -- the input-side counterpart of `polarityPublicKeys`.

@@ -32,6 +32,9 @@
 # fresh measured min range, and ~158ms (28%) margin below the ~558ms
 # full-revert baseline — tight enough that a reintroduced full-codegen
 # regression fails with real margin, loose enough for ordinary box noise.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

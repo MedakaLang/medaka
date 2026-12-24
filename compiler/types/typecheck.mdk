@@ -43,7 +43,8 @@
 -- supply the one-module entry surface.
 
 import types.invocation_basis.{
-  readInvocationView,
+  invocationViewOf,
+  seatInvocationView,
   captureModulesOf,
   invocationResolver,
   slotVariances,
@@ -395,7 +396,7 @@ import types.tc_decls.{
 }
 import types.tc_foreign.{
   externDecls,
-  externSigsToMap,
+  addExternNames,
   ffiExternTypeRowsWith,
 }
 import types.tc_solve_entail.{
@@ -767,34 +768,18 @@ externSchemes mctx prelude decls =
   -- #2074: THIS function is the stdlib extern CATALOG builder — its one call
   -- site passes `runtimeDecls`, and `userExternSchemes` (`types/tc_module.mdk`) is the
   -- declaration-site sibling that handles the program under check.  So this is
-  -- the one seam where the set of names the emitter's `isAnyExtern` ladder will
-  -- answer for is known, and it is recorded here rather than re-derived.  See
-  -- `ffiIsBuiltinExternName` for what reads it and why.
+  -- the one seam where the set of catalog names is known, recorded here for
+  -- `catalogCallee` (`types/tc_grants.mdk`) and `ffiStampMode`.
   noteBuiltinExternNames mctx.mcGraph ds
   externSchemesGo mctx (stampTyOrigins prelude ds)
 
 -- Union, never replace: a driver may build the catalog seed more than once per
 -- process (`medaka test` runs several engines), and a later call carrying a
 -- shorter list must not shrink the set a guard is reading.
---
--- Each row records the catalog's written signature and the positions of its
--- argument binders, which `ffiCheckExternsShadow` and
--- `ffiCheckExternsCatalogRow` (#2163) both read: one map, so the two rules about
--- the same declaration cannot read two tables that fell out of step.
---
--- The signature's rows stay as written labels, not `List Atom`.  `atomsOfWritten`
--- resolves each bare label against `GraphCtx.effectDomains`, and this seam can
--- run before that registry is populated, so both sides are lifted at the check
--- seam, where the registry is the same for both.
---
--- Union means a re-seed REWRITES an existing row rather than skipping it — the two
--- seeds are the same `runtimeDecls` list, so the value is the same pair either
--- way, and preferring the later write keeps the map's contents a function of the
--- last seed rather than of call order.
 noteBuiltinExternNames : GraphCtx -> List Decl -> Unit
 noteBuiltinExternNames gctx ds =
   gctx.builtinExternNamesRef :=
-    externSigsToMap ds gctx.builtinExternNamesRef.value
+    addExternNames ds gctx.builtinExternNamesRef.value
 
 -- ── canonical checked FFI rows for backend input (#2174/#2135) ─────────────
 --
@@ -810,40 +795,33 @@ noteBuiltinExternNames gctx ds =
 --   * module emitters read `DeclEnvs.deData.deAliases`, projected at each module's
 --     own ordinal by the same visibility machinery the live typecheck used.
 --
--- The builtin subtraction is a lookup in the extern catalog `noteBuiltinExternNames`
--- seeds.  These producers run after their drive, so they read the catalog from the
--- interners, which hold the catalog of the graph record most recently minted or restored.  Lowering
--- therefore no longer independently scans `runtimeDecls` to decide whether a checked
--- declaration routes as a builtin.
+-- The module `runtime` is the catalog itself: its rows are the built-ins, which the
+-- emitters lower by their own catalog, so it has no foreign rows
+-- (`sourceExterns`).  Any other module's extern is a foreign call, whatever its name.
 -- Typed emitters use these canonical producers for checked extern facts.
 export
 checkedFfiExternTypeNames : List Decl ->
   List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNames decls =
   let denv = dataEnvFromDeclsGo 0 decls emptyDataEnv
-  ffiExternTypeRowsWith
-    interners.value.externCatalog.value
-    (aliasOwnAt 0 denv.deAliases)
-    decls
+  ffiExternTypeRowsWith (aliasOwnAt 0 denv.deAliases) decls
 
 export
 checkedFfiExternTypeNamesModules : DriveOutputs ->
   List (String, List Decl) ->
   List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNamesModules o modules =
-  flatMap
-    (checkedFfiExternTypeNamesModule interners.value.externCatalog.value o)
-    modules
+  flatMap (checkedFfiExternTypeNamesModule o) modules
 
-checkedFfiExternTypeNamesModule : OrdMap (Ty, List (String, Int)) ->
-  DriveOutputs ->
+checkedFfiExternTypeNamesModule : DriveOutputs ->
   (String, List Decl) ->
   List (String, (List (String, String), (List String, String)))
-checkedFfiExternTypeNamesModule catalog o (mid, decls) =
+checkedFfiExternTypeNamesModule _ ("runtime", _) = []
+checkedFfiExternTypeNamesModule o (mid, decls) =
   let cur = ordOfIndex mid o.doOrdIndex
   let aliases =
     aliasOwnAt cur o.doFfiAliases ++ aliasUniverseAt cur o.doFfiAliases
-  ffiExternTypeRowsWith catalog aliases decls
+  ffiExternTypeRowsWith aliases decls
 
 -- Render accumulated type errors as `TYPE ERROR: <msg>` lines (in order of
 -- occurrence — typeErrors accumulates newest-first, so reverse).
@@ -1429,10 +1407,10 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
         freezeInterface
           gctx.crossRun
           gctx.graphRun
-          (externSigsToMap runtimeDecls omEmpty)
+          (addExternNames runtimeDecls omEmpty)
           (publishCore (coreOwnContexts coreCtx) coreSchemes.mbSchemes)
           (omMapValues (_ => ()) coreSchemes.mbStandaloneSchemes)
-          coreCtx.mcCells.invocationViewRef.value
+          (invocationViewOf coreCtx)
       match key
         Some k => seedPreludeInterface k [([join], pi)]
         None => ()
@@ -1463,7 +1441,7 @@ continueFromInterface gctx run pi =
       Ref (IdMap.union pi.piExternNames gctx.builtinExternNamesRef.value),
   }
   let mctx = initialModuleCtx restored
-  mctx.mcCells.invocationViewRef := readInvocationView pi.piInvocationView
+  seatInvocationView mctx pi.piInvocationView
   (bindings, corePub, mctx)
 
 preludePreambleMemoRef : Ref (Option (((Int, Int), String), PreludePreamble))
@@ -1597,8 +1575,8 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- An extern's signature may index a prelude head by an authority
   -- (`netSend : Socket h -> … <Net h> …`), and a name in an index slot is an
   -- authority binder only by the head's declared kind.
-  let runtimeSeed = withDeclParamKinds initial coreDecls (u =>
-    externSchemes initial (drivePrelude inputs coreDecls) runtimeDecls)
+  let runtimeSeed = withDeclParamKinds initial coreDecls modules (core =>
+    externSchemes initial (drivePrelude inputs core) runtimeDecls)
   seedAbstractRecordTypes gctx coreDecls modules
   -- #2705: BOTH arms MARK (solving is not optional), with the same sets, and each
   -- module is marked on the schedule inside `checkBodyImpl` — after any memo
@@ -1892,11 +1870,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
           prev.mcGraph.promotionHarvestRef.value
       marked
     GOutDiags => []
-  let view =
-    if omHasKey mid capture then
-      Some mctx.mcCells.invocationViewRef.value
-    else
-      None
+  let view = if omHasKey mid capture then Some (invocationViewOf mctx) else None
   (schemes, diagsPayload tree published errs warns view, mctx)
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
@@ -2354,7 +2328,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       keyed
   if isSome serve then raiseToHighWater coreCtx.mcGraph
   -- Constructor and interface lookups both observe dependency order.
-  let coreView = coreCtx.mcCells.invocationViewRef.value
+  let coreView = invocationViewOf coreCtx
   let ((modules2, perModRaw, views), served, lastCtx) =
     foldModules
       FoldPlan {
@@ -3052,13 +3026,10 @@ elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive
 -- (`dictPassModulesIfEnabled`), on every path (single elaboration mode, #157).
 --
--- Impl-body inference runs on every driver, so a standalone-shadow method call
--- INSIDE an impl body (map's `Debug`/`Eq`/`Ord`/`Display (Map k v)` bodies all call
--- standalone `toList m`) needs a recorded site.  Without it the impl-body `toList` route
--- stays at its default RNone -> eval arg-tag-dispatches a Map through the
--- no-matching-tag `keepOrAll` fallback to Foldable List's `toList = identity` ->
--- returns the Map unchanged -> `debug`/`display` recurse forever (SIGBUS on
--- `medaka test stdlib/map.mdk`).
+-- Impl-body inference runs on every driver, so a call INSIDE an impl body to a
+-- standalone that shadows a method has a recorded site.  Without one its route stays at
+-- the default RNone, and eval picks an impl by argument tag, falling back to every impl
+-- when none matches (`keepOrAll`).
 --
 -- #2705: what distinguishes this projection from the diagnostics one is no longer
 -- WHAT is solved — the same driver, the same preamble, the same worker, the same

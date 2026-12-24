@@ -1,0 +1,18 @@
+-- | Alias of a function type.
+export type Step a = a -> Option a
+
+-- | A thing that can be shut.
+export interface Shut f where
+  -- | Shuts it.
+  shut : f a -> f a
+
+-- | A box whose constructor stays private.
+export data Box a = MkBox a
+
+-- | An open pair.
+public export data Two = Two Int Int
+
+-- | Unwraps a box.
+export
+unbox : Box a -> a
+unbox (MkBox x) = x

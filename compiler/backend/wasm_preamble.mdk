@@ -4076,20 +4076,21 @@ sha256RuntimeLines callW _tailW =
     ]
 
 -- ── W11b charFromCode : Int -> Option Char ───────────────────────────────────────
--- Range-check the i32 codepoint (valid = 0..0x10FFFF EXCLUDING surrogates 0xD800..
--- 0xDFFF, byte-identical to medaka_rt.c mdk_char_from_code) → Some <char i31>
--- (struct.new $C_Some ordinal 0 + the i31 codepoint) / None (i31 ordinal 1).  The
--- reserved Option ctors ($C_Some / the Option root) are emitted unconditionally in
--- ref-mode. Gated independently by `WasmEmit.useCharFromCode` — needs no $str/$arr.
+-- Range-check the i64 code (valid = 0..0x10FFFF excluding surrogates 0xD800..0xDFFF, as
+-- medaka_rt.c's mdk_char_from_code) → Some <char i31> (struct.new $C_Some ordinal 0 + the
+-- i31 codepoint) / None (i31 ordinal 1).  The code is an i64 because the argument is any
+-- Int: one outside i31 is `None`, not a trap.  The reserved Option ctors ($C_Some / the
+-- Option root) are emitted unconditionally in ref-mode. Gated independently by
+-- `WasmEmit.useCharFromCode` — needs no $str/$arr.
 export
 charFromCodeRuntimeLines : List String
 charFromCodeRuntimeLines = [
   "  ;; -- W11b charFromCode (byte-identical to medaka_rt.c mdk_char_from_code) --",
-  "  (func $mdk_char_from_code (param $cp i32) (result (ref eq))",
+  "  (func $mdk_char_from_code (param $cp i64) (result (ref eq))",
   "    ;; valid: 0 <= cp <= 0x10FFFF and not (0xD800 <= cp <= 0xDFFF).",
-  "    (if (i32.and (i32.and (i32.ge_s (local.get $cp) (i32.const 0)) (i32.le_s (local.get $cp) (i32.const 1114111)))",
-  "                 (i32.eqz (i32.and (i32.ge_s (local.get $cp) (i32.const 55296)) (i32.le_s (local.get $cp) (i32.const 57343)))))",
-  "      (then (return (struct.new $C_Some (i32.const 0) (ref.i31 (local.get $cp))))))",
+  "    (if (i32.and (i32.and (i64.ge_s (local.get $cp) (i64.const 0)) (i64.le_s (local.get $cp) (i64.const 1114111)))",
+  "                 (i32.eqz (i32.and (i64.ge_s (local.get $cp) (i64.const 55296)) (i64.le_s (local.get $cp) (i64.const 57343)))))",
+  "      (then (return (struct.new $C_Some (i32.const 0) (ref.i31 (i32.wrap_i64 (local.get $cp)))))))",
   "    (ref.i31 (i32.const 1)))",
 ]
 

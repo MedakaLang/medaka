@@ -1,0 +1,5 @@
+-- A built-in imported from `runtime` is the built-in, which the sample run provides.
+import runtime.{stringLength as size}
+
+transform : String -> String
+transform s = intToString (size s)

@@ -76,7 +76,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b4-inlayhint` | didOpen, inlayHint over the buffer | one `: <ty>` hint per UNSIGNATURED top-level binding, at the real end-of-name column |
    | `b4-hover-shadowed-local` | didOpen, hover on a local shadowing a prelude name | the LOCAL's type (#2092, an S0: the prelude's scheme was answered instead) |
    | `b4-hover-no-local-control` | didOpen, hover where no local is in scope | the PRELUDE's scheme — proving #2092's fix is position-scoped, not "locals always win" |
-   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, a string's text and a helper no scheme was captured for answer nothing |
+   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, and a string's text answer nothing; a `where` helper answers its own generalized type at its uses and its definition |
    | `hover-own-profile` | hover, inlay hints and completion in a project after a second project was analysed | the row of the document's own target, not of the last one analysed (#4253) |
    | `kept-sibling-other-buffer` | didOpen a project entry, hover, didOpen its sibling with new text, hover | the second hover reads the sibling's BUFFER, not the analysis the entry's publish kept |
    | `hover-contexts` | hover on imported and local names | the constraints each was generalized under, and an imported `count`'s own type rather than the prelude's |
@@ -156,6 +156,7 @@ import compiler_cli_test_support.{
 import fs.{makeDirAll}
 import json.{
   Json(..),
+  asString,
   get,
   jArray,
   jObject,
@@ -413,6 +414,11 @@ binderScopeSrc =
   count2 n = length n
     where
       length k = k
+
+  count3 : Int -> (Int, Char)
+  count3 n = both n 'c'
+    where
+      both a b = (if a < a then a else a, b)
   """
 
 -- | A project whose [target] is [profile].
@@ -1091,6 +1097,9 @@ probes = [
             (7, 16, 13),
             (8, 16, 20),
             (9, 19, 11),
+            (10, 21, 4),
+            (11, 24, 11),
+            (12, 26, 4),
           ]
           ++ [bye],
     oracle = NoOracle,
@@ -1103,7 +1112,10 @@ probes = [
         hoverIs s 6 "size : R -> Int",
         hoverIs s 7 "",
         hoverIs s 8 "name : String",
-        hoverIs s 9 "",
+        hoverIs s 9 "length : a -> a",
+        hoverIs s 10 "length : a -> a",
+        hoverIs s 11 "both : Ord a => a -> b -> (a, b)",
+        hoverIs s 12 "both : Ord a => a -> b -> (a, b)",
       ],
   },
   Probe {
@@ -4781,7 +4793,13 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
         ("process", expectEqual [] errors),
         (
           "capability",
-          expectEqual (Some (JBool True)) (match replyTo 1 objs
+          expectEqual (Some
+            (jObject [
+              (
+                "codeActionKinds",
+                jArray [JString "quickfix", JString "source.fixAll.medaka"],
+              ),
+            ])) (match replyTo 1 objs
             Some o => dig ["result", "capabilities", "codeActionProvider"] o
             None => None),
         ),
@@ -4816,6 +4834,166 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
         ),
       ]
       _ => fail "expected exactly one quick fix"
+
+-- A code action request on [line], columns [start] to [end], asking for [only]
+-- kinds, or for every kind when that is empty.
+codeActionsOn : Int -> String -> Json -> List String -> Json
+codeActionsOn id uri range only =
+  let kinds = if isEmpty only then [] else [("only", jArray (map JString only))]
+  rpc
+    id
+    "textDocument/codeAction"
+    (jObject [
+      ("textDocument", jObject [("uri", JString uri)]),
+      ("range", range),
+      ("context", jObject (("diagnostics", jArray []) :: kinds)),
+    ])
+
+-- An action as its title, its kind, whether it is preferred, and its edits as
+-- (document version, range, new text).
+actionSummary : Json ->
+  (Option String, Option String, Option Json, List (Option Json, Option Json, Option Json))
+actionSummary action = (
+  andThen (get "title" action) asString,
+  andThen (get "kind" action) asString,
+  get "isPreferred" action,
+  flatMap changeSummary (elems (dig ["edit", "documentChanges"] action)),
+)
+
+changeSummary : Json -> List (Option Json, Option Json, Option Json)
+changeSummary change =
+  map
+    (e =>
+      (dig ["textDocument", "version"] change, get "range" e, get "newText" e))
+    (elems (get "edits" change))
+
+test "a resolve diagnostic's fix is a quick fix on its range" =
+  let uri = "file:///unbound.mdk"
+  let (errors, out) = drive [
+    initBare,
+    didOpenMsg uri "-- 😀\nmain = println (lenght [1, 2])\n",
+    codeActionsOn 2 uri (coordRange 1 18 18) [],
+    codeActionsOn 3 uri (coordRange 1 22 22) ["quickfix"],
+    codeActionsOn 4 uri (coordRange 1 2 2) [],
+    codeActionsOn 5 uri (coordRange 1 18 18) ["refactor"],
+    didChangeMsg uri "main = println (length [1, 2])\n",
+    codeActionsOn 6 uri (coordRange 0 18 18) [],
+    bye,
+  ]
+  let want = [
+    (
+      Some "Replace with length",
+      Some "quickfix",
+      Some (JBool True),
+      [(Some (JInt 1), Some (coordRange 1 16 22), Some (JString "length"))],
+    ),
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "kinds",
+        expectEqual
+          (Some (jArray [JString "quickfix", JString "source.fixAll.medaka"]))
+          (andThen
+            (replyTo 1 objs)
+            (dig [
+              "result", "capabilities", "codeActionProvider", "codeActionKinds"
+            ])),
+      ),
+      (
+        "caret in the name",
+        expectEqual want (map actionSummary (elems (resultTo 2 objs))),
+      ),
+      (
+        "caret at its end",
+        expectEqual want (map actionSummary (elems (resultTo 3 objs))),
+      ),
+      (
+        "names the diagnostic as published",
+        expectEqual
+          (map diagsOf (take 1 (publishes objs)))
+          (map
+            (action => elems (get "diagnostics" action))
+            (elems (resultTo 2 objs))),
+      ),
+      ("caret elsewhere", expectEqual [] (elems (resultTo 4 objs))),
+      ("another kind", expectEqual [] (elems (resultTo 5 objs))),
+      ("fixed text", expectEqual [] (elems (resultTo 6 objs))),
+    ]
+
+test "a lint fix is a quick fix, and one action makes every safe one" = withScratchDir
+  (dir => match (
+    makeDirAll (dir ++ "/test"),
+    writeFile (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
+    writeFile (dir ++ "/medaka.toml") "name = \"p\"\n",
+    writeFile (dir ++ "/pinned.mdk") "main = 1\n",
+  )
+    (Ok _, Ok _, Ok _, Ok _) =>
+      let uri = "file://" ++ dir ++ "/a.mdk"
+      let pinned = "file://" ++ dir ++ "/pinned.mdk"
+      let src = "import list.{sort}\nmain = println (not (1 == 2))\n"
+      let every = Some "source.fixAll.medaka"
+      let (errors, out) = drive [
+        initBare,
+        didOpenMsg uri src,
+        codeActionsOn 2 uri (coordRange 1 20 20) ["quickfix"],
+        codeActionsOn 3 uri (coordRange 1 0 0) ["source"],
+        codeActionsOn 4 uri (coordRange 0 14 14) [],
+        didChangeMsg uri "main = println (1 /= 2)\n",
+        codeActionsOn 5 uri (coordRange 0 18 18) [],
+        didOpenMsg pinned src,
+        codeActionsOn 6 pinned (coordRange 1 0 0) ["source"],
+        bye,
+      ]
+      let fixAll = (
+        Some "Apply every safe lint fix",
+        every,
+        None,
+        [
+          (
+            Some (JInt 1),
+            Some (jObject [("start", coordPos 0 0), ("end", coordPos 2 0)]),
+            Some (JString "main = println (1 /= 2)\n"),
+          ),
+        ],
+      )
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let answer = id => map actionSummary (elems (resultTo id objs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "quick fix alone",
+              expectEqual
+                [
+                  (
+                    Some "quickfix",
+                    Some (JBool True),
+                    [
+                      (
+                        Some (JInt 1),
+                        Some (coordRange 1 15 29),
+                        Some (JString "(1 /= 2)"),
+                      ),
+                    ],
+                  ),
+                ]
+                (map ((_, kind, best, edits) => (kind, best, edits)) (answer 2)),
+            ),
+            ("every safe fix", expectEqual [fixAll] (answer 3)),
+            (
+              "both kinds",
+              expectEqual
+                [Some "quickfix", every]
+                (map ((_, kind, _, _) => kind) (answer 4)),
+            ),
+            ("nothing left", expectEqual [] (answer 5)),
+            ("a byte-pinned file has no fix-all", expectEqual [] (answer 6)),
+          ]
+    _ => fail "fixture write failed")
 
 test "project publication binds the open buffer snapshot" = withScratchDir
   (dir =>

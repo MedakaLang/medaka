@@ -581,6 +581,125 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
+# scripts/sprint-resync.sh — a run that reports success has re-derived and pushed
+# ---------------------------------------------------------------------------
+
+# A throwaway origin and clone whose `make medaka`, LEG A capture and snapshot check
+# are stubs. The capture stub records each run in the ignored file `derived`.
+RS="$WORK/resync"
+mkdir -p "$RS/seed/test/snapshots"
+(
+  set -e
+  cd "$RS/seed"
+  git init -q -b main .
+  git config user.email t@example.invalid
+  git config user.name t
+  printf 'medaka:\n\t@:\nsnapshot-check:\n\t@test ! -f stale\n' >Makefile
+  printf 'echo run >>derived\n' >test/capture_goldens.sh
+  printf 'derived\nstale\n' >.gitignore
+  echo base >test/snapshots/a.md
+  git add -A
+  git commit -qm base
+  git clone -q --bare . ../origin.git
+  git clone -q ../origin.git ../clone
+  echo main >test/snapshots/a.md
+  git commit -qam main
+  git push -q ../origin.git main
+  cd ../clone
+  git config user.email t@example.invalid
+  git config user.name t
+  git checkout -q -b sprint/x
+  echo sprint >test/snapshots/a.md
+  git commit -qam sprint
+) >/dev/null 2>&1 || echo "FAIL: sprint-resync fixture repository" >&2
+
+# resync <name> <expect_exit> <expect_derivations> <expect_pushed yes|no>
+resync() {
+  rm -f "$RS/clone/derived"
+  (cd "$RS/clone" && sh "$ROOT/scripts/sprint-resync.sh" sprint/x --push) >"$WORK/resync.log" 2>&1
+  rc=$?
+  derived=0
+  [ ! -f "$RS/clone/derived" ] || derived=$(($(wc -l <"$RS/clone/derived")))
+  pushed=no
+  [ "$(git -C "$RS/origin.git" rev-parse -q --verify refs/heads/sprint/x)" != "$(git -C "$RS/clone" rev-parse HEAD)" ] || pushed=yes
+  if [ "$rc $derived $pushed" = "$2 $3 $4" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL: sprint-resync $1 — want exit/derivations/pushed '$2 $3 $4', got '$rc $derived $pushed'" >&2
+    cat "$WORK/resync.log" >&2
+  fi
+}
+# The merge commit is refused by a hook, which leaves the merge in progress.
+set +e
+printf '#!/bin/sh\nexit 1\n' >"$RS/clone/.git/hooks/pre-commit"
+chmod +x "$RS/clone/.git/hooks/pre-commit"
+resync "refused merge commit" 2 0 no
+resync "merge still in progress" 2 0 no
+rm "$RS/clone/.git/hooks/pre-commit"
+git -C "$RS/clone" commit -q --no-edit
+# The branch now contains origin/main but nothing was re-derived.
+touch "$RS/clone/stale"
+resync "stale snapshots after a partial run" 4 1 no
+rm "$RS/clone/stale"
+resync "re-run after a partial run" 0 1 yes
+
+# ---------------------------------------------------------------------------
+# The two gate drivers do not grade a stale ./medaka, and the must-fail suite does
+# not call a pin its own branch wrote DRAINED.
+# ---------------------------------------------------------------------------
+
+# A throwaway tree holding the two drivers and a stub binary. The stub is stale
+# when the ignored file `stale` exists, and `run` prints one line.
+GD="$WORK/gates"
+mkdir -p "$GD/test/must_fail_fixtures/1-old"
+cp "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/gate_native_rows.sh" \
+  "$ROOT/test/diff_compiler_must_fail.sh" "$ROOT/test/gates.toml" "$GD/test/"
+cat >"$GD/medaka" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --version) [ -z "${MEDAKA_STRICT:-}" ] || [ ! -f "$(dirname "$0")/stale" ] || { echo "stub is stale" >&2; exit 1; } ;;
+  run) echo fixed ;;
+esac
+EOF
+chmod +x "$GD/medaka"
+printf '#!/bin/sh\nexit 0\n' >"$GD/test/diff_compiler_stub.sh"
+printf 'stale\n' >"$GD/.gitignore"
+printf 'issue: 1\nwhat: a stub pin\ncmd: run a.mdk\nexit: 0\nstdout: broken\ncontrol: none stub\n' \
+  >"$GD/test/must_fail_fixtures/1-old/claim.txt"
+(
+  set -e
+  cd "$GD"
+  git init -q -b main .
+  git config user.email t@example.invalid
+  git config user.name t
+  git add -A
+  git commit -qm base
+  git update-ref refs/remotes/origin/main HEAD
+) >/dev/null 2>&1 || echo "FAIL: gate-driver fixture tree" >&2
+mkdir "$GD/test/must_fail_fixtures/2-new"
+sed 's/^issue: 1/issue: 2/' "$GD/test/must_fail_fixtures/1-old/claim.txt" >"$GD/test/must_fail_fixtures/2-new/claim.txt"
+
+# driver <name> <expect_exit> <needle> <script> [args...]
+driver() {
+  name="$1"; expect="$2"; needle="$3"; shift 3
+  out="$(env -u MEDAKA -u MEDAKA_ROOT -u NO_STALE_CHECK -u MEDAKA_STRICT sh "$@" 2>&1)"
+  rc=$?
+  if [ "$rc" -eq "$expect" ] && printf '%s\n' "$out" | grep -q -e "$needle"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL: %s — want exit %s and "%s", got exit %s:\n%s\n' "$name" "$expect" "$needle" "$rc" "$out" >&2
+  fi
+}
+driver "an old pin drains" 1 '^DRAINED    1-old ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a pin this branch adds is suspect" 1 '^SUSPECT    2-new ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a fresh binary is graded" 0 '1 passed' "$GD/test/run_gates.sh" diff_compiler_stub
+touch "$GD/stale"
+driver "must-fail refuses a stale binary" 2 '^STALE BINARY' "$GD/test/diff_compiler_must_fail.sh"
+driver "run_gates refuses a stale binary" 1 '^STALE BINARY' "$GD/test/run_gates.sh" diff_compiler_stub
+
+# ---------------------------------------------------------------------------
 # The GitLab twin, scripts/mr.sh, has its own suite (mocked curl plus throwaway git repos). It runs here
 # so the two helpers share one gate and one shard.
 if sh "$ROOT/test/mr_helper_test.sh"; then

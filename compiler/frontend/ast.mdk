@@ -372,8 +372,8 @@ public export data ModuleHome =
 -- spelling another module of its load could have, or that no root holds.
 -- Only the loader (`driver/loader.mdk`) mints one, from the file and the
 -- load's fixed scope, so two files never share an id.  One file has one id
--- per load except the entry (MedakaLang/medaka#1223) and a file reached
--- through two symlinks that leave every root.
+-- per load, the entry included, except a file reached through two symlinks
+-- that leave every root.
 public export data ModuleId =
   | ModuleAt ModuleHome (List String)
   | ModuleFile String
@@ -2248,20 +2248,6 @@ externBindings : ExternDecl -> List ExternBind
 externBindings d = match d.edBinds
   [] => [ExternBind { ebHost = "c", ebSymbol = d.edName, ebLoc = d.edLoc }]
   bs => bs
-
--- Prepends an extern's (Medaka name, ((host, symbol) bindings, signature)) row
--- to `more`, unless the declaration is skipped (a builtin name).  Both FFI
--- row producers build their rows through this one rule.
-export
-externRowCons : Bool ->
-  ExternDecl ->
-  a ->
-  List (String, (List (String, String), a)) ->
-  List (String, (List (String, String), a))
-externRowCons True _ _ more = more
-externRowCons False d sig more =
-  (d.edName, (map (b => (b.ebHost, b.ebSymbol)) (externBindings d), sig))
-    :: more
 
 -- The symbol an FFI row binds for `host`.  Each emitter reads its own host's
 -- binding through this, so the two backends cannot disagree on which clause

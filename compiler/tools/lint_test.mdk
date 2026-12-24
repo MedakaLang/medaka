@@ -274,9 +274,9 @@ sampleEntry = LintEntry {
   ],
   summaries = [("rule-a", DupOccs [(3, "f", "(key)")])],
   directives = [
-    Directive DScopeFile ["rule-a"],
-    Directive (DScopeLine 7) [],
-    Directive (DScopeSpan 9 12) ["rule-b"],
+    Directive 1 DScopeFile ["rule-a"],
+    Directive 6 (DScopeLine 7) [],
+    Directive 8 (DScopeSpan 9 12) ["rule-b"],
   ],
   dirty = True,
 }
@@ -289,7 +289,7 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
   let shard = encodeEntry "s" sampleEntry
   let old =
     "{\"version\":2,\"stamp\":\"s\",\"path\":\"p\",\"hash\":\"h\",\"findings\":[],\"dupOccs\":[],\"directives\":[]}"
-  let nextVersion = replaceFirst "(4 " "(5 " shard
+  let nextVersion = replaceFirst "(5 " "(6 " shard
   expectEach [
     (
       "round trip",
@@ -1394,3 +1394,48 @@ test "a closed replacement takes the brackets around the node, any other keeps t
       expectEqual (Some (3, 19)) (spanCols (replaceSpan Open own tight)),
     ),
   ]
+
+-- ── a directive naming the rule that reports directives ───────────────────────
+
+directiveFindings : String -> List (Int, Int)
+directiveFindings src = findingsAt "rule-directive-reason" src
+
+test "a directive with no reason does not silence rule-directive-reason" = expectEach
+  [
+    (
+      "file scope, naming the rule",
+      expectEqual
+        [(1, 0), (4, 0)]
+        (directiveFindings
+          "-- lint-disable-file rule-directive-reason\nexport\nfoo : Int -> Int\n-- lint-disable-next-line rule-clone-type\nfoo x = x + 1\n"),
+    ),
+    (
+      "file scope, naming no rule",
+      expectEqual [(1, 0)] (directiveFindings "-- lint-disable-file\nfoo = 1\n"),
+    ),
+    (
+      "next line",
+      expectEqual
+        [(1, 0), (2, 0)]
+        (directiveFindings
+          "-- lint-disable-next-line rule-directive-reason\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n"),
+    ),
+    (
+      "own line",
+      expectEqual
+        [(1, 0)]
+        (directiveFindings
+          "-- lint-disable-line rule-directive-reason\nfoo = 1\n"),
+    ),
+  ]
+
+test "a directive that states its reason silences rule-directive-reason" =
+  expectEqual
+    []
+    (directiveFindings
+      "-- Generated file: the generator writes the directives below.\n-- lint-disable-file rule-directive-reason\n\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n")
+
+test "a directive with no reason still silences the other rules it names" =
+  expectEqual
+    []
+    (lambdaFindingAt "-- lint-disable-file rule-lambda-section\n\{lambdaBare}")

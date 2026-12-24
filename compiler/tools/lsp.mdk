@@ -107,9 +107,10 @@ import support.ordmap.{
 import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
 import support.manifest.{manifestThere}
+import tools.lsp_actions.{KeptLint, codeActionKinds, documentActions, kindAsked}
 import tools.lsp_publish.{
   Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
-  readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners
+  readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners, shownTo
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -118,6 +119,7 @@ import support.source_index.{
 import tools.lsp_positions.{locToLspRange, lspPositionToOffset}
 import driver.profile_select.{carryManifestProfileIn}
 import frontend.parser.{
+  ParseError,
   parseResult,
   parseLocatedResult,
   parseErrorDiagnostic,
@@ -191,6 +193,7 @@ public export data Docs =
 export data EditorCache = {
   ecSyntax : SyntaxCache,
   ecFiles : Option (Ref (OrdMap FactReceipt)),
+  ecLint : Option KeptLint,
 }
 
 -- What the last publish of a buffer kept, with the buffer source it analyzed.
@@ -210,6 +213,7 @@ docsWithFiles : Option (Ref (OrdMap FactReceipt)) -> Docs
 docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
   ecSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
   ecFiles = files,
+  ecLint = None,
 }
 
 export
@@ -1682,7 +1686,10 @@ initializeResultFor serverVersion = jObject [
     "capabilities",
     jObject [
       ("textDocumentSync", JInt 1),
-      ("codeActionProvider", JBool True),
+      (
+        "codeActionProvider",
+        jObject [("codeActionKinds", jArray (map JString codeActionKinds))],
+      ),
       ("documentFormattingProvider", JBool True),
       ("documentSymbolProvider", JBool True),
       ("definitionProvider", JBool True),
@@ -2527,34 +2534,54 @@ actionDiagnosticMatches snapshot code range diagnostic =
     && fieldOr "code" diagnostic == JString code
     && sameRange (fieldOr "range" diagnostic) range
 
-handleCodeAction : Json -> Json -> Docs -> <IO> Unit
+-- The Docs store it leaves holds the lint result the next request may reuse.
+handleCodeAction : Json -> Json -> Docs -> <IO> Docs
 handleCodeAction id params docs =
-  let result = match requestUri params
-    None => []
-    Some uri => match (docsGet uri docs, docsSnapshot uri docs)
-      (Some text, Some snapshot) => match parseLocatedResult text
-        Err e =>
-          let pd = parseErrorDiagnostic e
-          let range =
-            optionOr JNull (locToLspRange (indexSource text) (diagnosticLoc pd))
-          let context = fieldOr "context" params
-          let diagnostics =
-            fieldOr "diagnostics" context
-              |> asArray
-              |> map toList
-              |> optionOr []
-          if any
-            (actionDiagnosticMatches
-              snapshot
-              (codeText (diagnosticCode pd))
-              range)
-            diagnostics then
-            parseDiagnosticActions snapshot [pd]
-          else
-            []
-        Ok _ => []
-      _ => []
-  writeMessage (responseMsg id (jArray result))
+  let (actions, left) = codeActionsFor params docs
+  writeMessage (responseMsg id (jArray actions))
+  left
+
+codeActionsFor : Json -> Docs -> <IO> (List Json, Docs)
+codeActionsFor params docs = match requestUri params
+  None => ([], docs)
+  Some uri => match (docsGet uri docs, docsSnapshot uri docs)
+    (Some text, Some snapshot) => match parseLocatedResult text
+      Err e => (parseErrorActions params snapshot text e, docs)
+      Ok _ =>
+        let (Docs xs ledger kept versions generations next cache) = docs
+        let (actions, linted) =
+          documentActions
+            cache.ecLint
+            snapshot
+            (pathOfUri uri)
+            (shownTo uri (documentKey uri) ledger)
+            (fieldOr "range" params)
+            (fieldOr "context" params)
+        (
+          actions,
+          Docs xs ledger kept versions generations next { cache |
+            ecLint = linted,
+          },
+        )
+    _ => ([], docs)
+
+-- The fixes of the parse error [e] of [text], when the request names the diagnostic
+-- the server published for it.
+parseErrorActions : Json -> SourceSnapshot -> String -> ParseError -> List Json
+parseErrorActions params snapshot text e =
+  let pd = parseErrorDiagnostic e
+  let range =
+    optionOr JNull (locToLspRange (indexSource text) (diagnosticLoc pd))
+  let context = fieldOr "context" params
+  let diagnostics =
+    fieldOr "diagnostics" context |> asArray |> map toList |> optionOr []
+  if kindAsked context "quickfix"
+    && any
+      (actionDiagnosticMatches snapshot (codeText (diagnosticCode pd)) range)
+      diagnostics then
+    parseDiagnosticActions snapshot [pd]
+  else
+    []
 
 -- ── B.10.3 request handlers ─────────────────────────────────────────────────
 -- Each looks the doc up in the store and writes a JSON-RPC response.  A missing
@@ -3062,9 +3089,7 @@ handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
     Some "initialize" =>
       writeMessage (responseMsg idJson (initializeResultFor serverVersion))
       docs
-    Some "textDocument/codeAction" =>
-      handleCodeAction idJson params docs
-      docs
+    Some "textDocument/codeAction" => handleCodeAction idJson params docs
     Some "textDocument/formatting" =>
       handleFormatting idJson params docs
       docs

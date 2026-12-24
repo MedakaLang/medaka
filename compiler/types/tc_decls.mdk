@@ -102,6 +102,7 @@ import types.tc_env.{
   dtopFor,
   effTailNames,
   implAccFinish,
+  implScopesOf,
   markMalformedHeads,
   importLocFor,
   kindHasArrow,
@@ -300,6 +301,7 @@ buildDeclEnvs gctx acc coreRow modRows =
   let mods = coreRow :: modRows
   let a = declEnvAccOf gctx modRows acc
   let deData = dataEnvFinish a.daData
+  let reach = declEnvReachIndex mods
   DeclEnvs {
     deModules = mods,
     deOrdIndex = a.daOrdIndex,
@@ -349,7 +351,8 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- `fieldOwnerNames`).  `deReach` is not in `DeclEnvAcc` because its per-row
     -- answer depends on the WHOLE graph's import index, not on a prefix.
     deOwnerModules = a.daOwnerModules,
-    deReach = declEnvReachIndex mods,
+    deReach = reach,
+    deScopes = implScopesOf a.daOrdIndex reach,
     deOverlayIdx = declEnvOverlayIndex mods,
   }
 
@@ -1005,7 +1008,8 @@ tabKeyModule (TkBare _ _) = None
 export
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
 rejectCyclicAliases mctx prog =
-  let table = mctx.mcCells.aliasTableRef.value
+  let whole = mctx.mcCells.aliasTableRef.value
+  let table = aliasesNamingAliases whole
   let aliasKeys = map (e => aliasNode (fst e)) table
   let aliasSet = omFromNames aliasKeys omEmpty
   -- first entry wins a duplicate key, as `lookupAssoc` did over the list
@@ -1018,9 +1022,28 @@ rejectCyclicAliases mctx prog =
   aliasDfsVisitAll graph visitedRef onStackRef onStackSetRef cyclicOut aliasKeys
   let cyclic = !cyclicOut
   emitCyclicAliasErrors mctx prog table cyclic
-  let cyclicSet = omFromNames cyclic omEmpty
-  mctx.mcCells.aliasTableRef :=
-    filterList (entry => not (omHasKey (aliasNode (fst entry)) cyclicSet)) table
+  if isNonEmptyL cyclic then
+    let cyclicSet = omFromNames cyclic omEmpty
+    mctx.mcCells.aliasTableRef :=
+      filterList
+        (entry => not (omHasKey (aliasNode (fst entry)) cyclicSet))
+        whole
+
+-- The entries of [table] that a cycle can hold: those spelled like an alias whose
+-- right-hand side names some alias's spelling.  Few do, and the test renders no key,
+-- where the graph over the rest renders every one.
+aliasesNamingAliases : List (TabKey, (List String, Ty)) ->
+  List (TabKey, (List String, Ty))
+aliasesNamingAliases table =
+  let nameOf entry = tabKeyName (fst entry)
+  let names = omFromNames (map nameOf table) omEmpty
+  let naming =
+    filterList
+      ((_, (_, rhs)) =>
+        anyList (k => omHasKey (tabKeyName k) names) (typeHeadsOf rhs))
+      table
+  let linked = omFromNames (map nameOf naming) omEmpty
+  filterList (entry => omHasKey (nameOf entry) linked) table
 
 -- like astTypeFresh but also returns the name→fresh-tyvar map (the same fresh
 -- vars used in the Mono), so a caller can check post-unify whether each
@@ -2288,23 +2311,33 @@ declKindEntry gctx (DTypeAlias { tyAliasName = name, tyAliasParams = params, tyA
   Some (o, name, declParamKinds gctx params anns)
 declKindEntry _gctx _ = None
 
--- Runs `k` with the declared kinds of `ds` in the table of [mctx], the current
--- record, then puts the table back as it was. A reader that elaborates signatures
--- against declarations whose own pass comes later (the extern catalog against the prelude) sees
--- their kinds, and that later pass still records each head once, so no
+-- Runs [k] on the prelude of the drive over [coreDecls] and [modules], with its declared
+-- kinds in the table of [mctx], the current record, then puts the table back as it was.
+-- The extern catalog's signatures are elaborated against the prelude, whose own pass comes
+-- later: they see its kinds, and that later pass still records each head once, so no
 -- lookup scans a duplicate row. Only a head with a parameter whose kind is
 -- not `Type` is recorded: every other head reads as it does with no entry,
 -- which is how the catalog read before any prelude head declared a kind.
 export
-withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
-withDeclParamKinds mctx ds k =
+withDeclParamKinds : ModuleCtx ->
+  List Decl ->
+  List (String, List Decl) ->
+  (List Decl -> a) ->
+  a
+withDeclParamKinds mctx coreDecls modules k =
+  let prelude = drivenPrelude coreDecls modules
   let kinds = mctx.mcCells.dataParamKindsRef.value
   let names = mctx.mcCells.dataParamNameIndexRef.value
-  each (recordDeclaredKinds mctx) ds
-  let result = k ()
+  each (recordDeclaredKinds mctx) prelude
+  let result = k prelude
   mctx.mcCells.dataParamKindsRef := kinds
   mctx.mcCells.dataParamNameIndexRef := names
   result
+
+-- The prelude of a drive: when the prelude is the program, the drive's one module.
+drivenPrelude : List Decl -> List (String, List Decl) -> List Decl
+drivenPrelude [] [("core", prog)] = prog
+drivenPrelude coreDecls _ = coreDecls
 
 recordDeclaredKinds : ModuleCtx -> Decl -> Unit
 recordDeclaredKinds mctx d = match declKindEntry mctx.mcGraph d
@@ -2737,15 +2770,15 @@ modulePubDefiners : OrdMap (List (String, (String, String))) ->
 modulePubDefiners before mid decls =
   moduleDefinersUnder ExportedView before mid decls
 
--- A module's definer rows under [view]: its own functions, then the rows its
--- carried paths add.
+-- A module's definer rows under [view]: its own functions and externs, then the rows
+-- its carried paths add.
 moduleDefinersUnder : ExportView ->
   OrdMap (List (String, (String, String))) ->
   String ->
   List Decl ->
   List (String, (String, String))
 moduleDefinersUnder view before mid decls =
-  map (n => (n, (mid, n))) (topFnNamesUnder view decls)
+  map (n => (n, (mid, n))) (topValueNamesUnder view decls)
     ++ reexportDefiners before (carriedPaths view decls)
 
 -- the rows a module's carried paths (`carriedPaths`: its `export import`s, or every
@@ -2805,9 +2838,20 @@ pubTopFnNames : List Decl -> List String
 pubTopFnNames decls = topFnNamesUnder ExportedView decls
 
 topFnNamesUnder : ExportView -> List Decl -> List String
-topFnNamesUnder view decls =
-  let fns = namesToSet (declTopFnNames decls) omEmpty
-  dedup (filterList (n => omHasKey n fns) (directUnder view nsValues decls))
+topFnNamesUnder view decls = valuesAmong (declTopFnNames decls) view decls
+
+-- `topFnNamesUnder` with the externs: every standalone value a module declares.  An
+-- extern left out here has no declaration to compare by, so one reached through two
+-- imports reads as two (`importSupplierKey`, `types/typecheck.mdk`).
+topValueNamesUnder : ExportView -> List Decl -> List String
+topValueNamesUnder view decls =
+  let externs = map (ed => ed.edName) (externDecls decls)
+  valuesAmong (declTopFnNames decls ++ externs) view decls
+
+valuesAmong : List String -> ExportView -> List Decl -> List String
+valuesAmong names view decls =
+  let wanted = namesToSet names omEmpty
+  dedup (filterList (n => omHasKey n wanted) (directUnder view nsValues decls))
 
 -- The ordinary winner and standalone alternative travel together through
 -- import selection, aliases, re-exports, and graph memoization.

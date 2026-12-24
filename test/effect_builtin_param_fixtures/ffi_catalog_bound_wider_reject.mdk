@@ -1,0 +1,7 @@
+-- Naming the argument as its bound does not make a program's `extern` the
+-- runtime's `readFile`.
+extern readFile : (file : String) -> <FileRead file, Stdout> Result String String
+
+main = match readFile "no-such-dir/a.txt"
+  Ok _ => println "read"
+  Err _ => println "missing"

@@ -1,0 +1,6 @@
+-- NS3: two explicit `(..)` members bring two record constructors `MethodRow` at one
+-- rung; the import is accepted, and a record expression that names it is ambiguous
+import a.{MethodRow(..)}
+import b.{EvidenceRow(..)}
+
+main = println (MethodRow { slot = 1, name = "x" }.name)

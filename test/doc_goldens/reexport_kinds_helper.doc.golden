@@ -1,0 +1,44 @@
+# reexport_kinds_helper
+
+## `Step`
+
+```
+type Step a = a -> Option a
+```
+
+Alias of a function type.
+
+## `Shut`
+
+```
+interface Shut f
+  shut : f a -> f a
+```
+
+A thing that can be shut.
+
+## `Box`
+
+```
+data Box a  -- abstract: the constructors are not exported
+```
+
+A box whose constructor stays private.
+
+## `Two`
+
+```
+data Two
+  = Two Int Int
+```
+
+An open pair.
+
+## `unbox`
+
+```
+unbox : Box a -> a
+```
+
+Unwraps a box.
+

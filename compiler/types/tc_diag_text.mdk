@@ -402,11 +402,6 @@ binderTypeMsg n ty =
   "named argument `\{n}` has type `\{ty}`, but an effect atom names it as an authority, and only a `String` argument can be one; give `\{n}` the type `String` or write the label bare"
 
 export
-externGrantMsg : String -> String -> String
-externGrantMsg n want =
-  "foreign declaration `\{n}` redeclares a built-in that is held to the bound of its argument, and this signature does not carry that bound; declare it at the built-in's signature, `\{want}`"
-
-export
 binderDomainMsg : String -> String
 binderDomainMsg n =
   "authority `\{n}` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"
@@ -1660,16 +1655,6 @@ export
 effVarLaunderMsg : String -> String -> List Atom -> String
 effVarLaunderMsg subject evar escaping =
   "\{subject} launders an effect: the body performs <\{renderAtoms escaping}> inside the effect variable <\{evar}> at a position whose declared row does not include it; declare <\{renderAtoms escaping}> at that position, or perform it through an argument"
-
--- Which arrow a spine row belongs to, for a signature with more than one: a
--- row written on another arrow of the declaration does not cover it.
-export
-ffiArrowNote : Int -> Int -> String
-ffiArrowNote i arrows =
-  if arrows > 1 then
-    " on the result of argument \{display i} of \{display arrows}"
-  else
-    ""
 
 -- #797: [tail] renders alongside the atoms so an argument-carried open row —
 -- the one shape that still reaches this message with a tail — reports the row

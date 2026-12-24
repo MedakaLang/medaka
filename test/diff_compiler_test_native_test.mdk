@@ -1,6 +1,5 @@
 {- | Gate for native doctest execution honesty, over stdlib/string, list and map,
-   the prelude's named native skip, the exceptions ledger, and the native
-   probe's strictness, abort, exec, main and sentinel rules. Replaces
+   a prelude that is not the toolchain's, and the native probe's strictness, abort, exec, main and sentinel rules. Replaces
    test/diff_compiler_test_native.sh (checks 1-19; check 19 is native-only).
 
    Runs under `medaka test --native`: it spawns the medaka binary and clang,
@@ -13,7 +12,7 @@ import test_process.{
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectNotEqual,
-  expectSatisfies, expectTextContainsAll, fail, labelFail, pass
+  expectOk, expectSatisfies, expectTextContainsAll, fail, labelFail, pass
 }
 import compiler_cli_test_support.{expectVerbExitStartsWithAndContains}
 import regex as R
@@ -152,32 +151,24 @@ doctestChecks dir = match prebuild dir
 test "stdlib doctests agree under the VM and native (checks 1-3)" =
   withScratchDir doctestChecks
 
-preludeRow : String -> List String -> <Exec, IO, FileRead> Expectation
-preludeRow label flags =
-  match (boundedVerbSeconds
-    120
-    "sh"
-    (["-c", plainRunScript, "medaka", medakaRoot (), medakaBin ()]
-      ++ flags
-      ++ ["\{medakaRoot ()}/stdlib/core.mdk"]))
-    Err e => fail "\{label}: could not spawn: \{e}"
-    Ok (code, out, err) =>
-      if code /= 0 then
-        expectTextContainsAll
-          ["SKIPPED \{medakaRoot ()}/stdlib/core.mdk", "#1334"]
-          (out ++ err)
-      else
-        fail
-          "\{label}: exited 0; the prelude native skip must be loud (non-zero exit), never a silent pass"
-
--- Checks 4-5: the prelude's named native skip under --native and --engines.
-test "prelude native skip is loud (checks 4-5)" = expectEach [
-  ("--native", preludeRow "stdlib/core.mdk --native" ["test", "--native"]),
-  (
-    "--engines vm,native",
-    preludeRow "stdlib/core.mdk --engines" ["test", "--engines", "vm,native"],
-  ),
-]
+-- Check 4: a prelude that is not the one programs are compiled with has no example
+-- judged, and each reports that. (`test/stdlib_suite_test.mdk` runs the real one.)
+test "a prelude that is not the toolchain's is a loud error (check 4)" = withScratchDir
+  (dir =>
+    let copy = "\{dir}/core.mdk"
+    let manifest = writeFile "\{dir}/medaka.toml" "allow-internal = true\n"
+    let copied = andThen manifest (_ =>
+      andThen (readFile "\{medakaRoot ()}/stdlib/core.mdk") (writeFile copy))
+    match copied
+      Err e => fail "could not copy the prelude to \{copy}: \{e}"
+      Ok _ => match runVerb 120 ["test", "--native", copy]
+        Err e => fail "could not spawn: \{e}"
+        Ok (1, out, err) =>
+          expectTextContainsAll
+            ["SKIPPED \{copy}", "every program is compiled against"]
+            (out ++ err)
+        Ok (code, out, err) =>
+          fail "exited \{debug code}, expected 1: \{out}\{err}")
 
 -- ── small expectation helpers ─────────────────────────────────────────────────
 
@@ -200,75 +191,6 @@ countLines needle text = length (filter (l => contains needle l) (lines text))
 
 fixture : String -> <IO> String
 fixture name = underRoot "test/compiler_test_fixtures/\{name}"
-
--- ── check 6-7: the exceptions ledger self-drains ──────────────────────────────
-
-ledgerPath : Unit -> <IO> String
-ledgerPath () = underRoot "test/NATIVE-DOCTEST-EXCEPTIONS.txt"
-
--- A row header is exactly two leading spaces then an uppercase/hyphen tag; the
--- prose continuation lines are indented six spaces and never match.
-headerRe : R.Regex
-headerRe = R.compileOrPanic "^  [A-Z][A-Z-]*  "
-
-headerRows : String -> List String
-headerRows text = filter (l => R.isMatch headerRe l) (lines text)
-
-tagOf : String -> String
-tagOf row = match words row
-  t :: _ => t
-  [] => ""
-
--- Check 7: every row's tag must be one this gate can re-check.
-unknownTagCheck : String -> Expectation
-unknownTagCheck text = match map tagOf (headerRows text)
-  [] =>
-    fail
-      "no exception rows found in the ledger (format changed, or every shape got fixed)"
-  tags =>
-    expectAll
-      (map
-        (t =>
-          if t == "PRELUDE-TARGET" then
-            pass
-          else
-            fail
-              "unrecognized ledger tag '\{t}': this gate only re-checks PRELUDE-TARGET")
-        tags)
-
--- Check 6: the PRELUDE-TARGET row still reproduces its named skip, non-zero exit.
-preludeTargetCheck : String -> <Exec, IO, FileRead> Expectation
-preludeTargetCheck text =
-  match filter (l => contains "  PRELUDE-TARGET  " l) (lines text)
-    [row] => match words row
-      [_, scope, issue] => drainCheck scope issue
-      _ => fail "PRELUDE-TARGET row has no scope and issue"
-    _ => fail "expected exactly one PRELUDE-TARGET row in the ledger"
-
-drainCheck : String -> String -> <Exec, IO, FileRead> Expectation
-drainCheck scope issue =
-  match runVerb 120 ["test", "--native", "\{medakaRoot ()}/\{scope}"]
-    Err e => fail "ledger row PRELUDE-TARGET \{scope}: could not spawn: \{e}"
-    Ok (code, out, err) =>
-      if code /= 0 then
-        expectAll [
-          requireText
-            "ledger row PRELUDE-TARGET \{scope}"
-            (out ++ err)
-            "SKIPPED \{medakaRoot ()}/\{scope}",
-          requireText "ledger row PRELUDE-TARGET \{scope}" (out ++ err) issue,
-        ]
-      else
-        fail
-          "ledger row PRELUDE-TARGET \{scope} \{issue} no longer reproduces: 'medaka test --native \{scope}' now exits 0. The row's DRAINS WHEN condition appears met — remove the arm in native_doctest.mdk's nativeSkipReason AND this row from test/NATIVE-DOCTEST-EXCEPTIONS.txt, and close \{issue}."
-
-test "ledger self-drain: row tags are known and PRELUDE-TARGET still reproduces (checks 6-7)" =
-  match readFile (ledgerPath ())
-    Err e => fail "could not read the ledger: \{e}"
-    Ok text => expectEach [
-      ("PRELUDE-TARGET", preludeTargetCheck text),
-      ("unknown tags", unknownTagCheck text),
-    ]
 
 -- ── checks 8-10: an ill-typed file fails under either engine ──────────────────
 
@@ -1209,6 +1131,25 @@ test "eval worker: a body's stderr reaches stderr and the culprit detail quotes 
             out
             "interpreter test worker aborted (exit 1) — \{path}:9:17: runtime error [E-PANIC]: boom-b; the abort happened while this test was running",
         ]
+
+-- Under `--json` an abort of the code under test leaves one document on stdout,
+-- whatever else the run writes to stderr.
+test "eval worker: a --json abort under MEDAKA_PERF keeps stdout one document" =
+  let path = fixture "eval_worker_stderr_panic.mdk"
+  let args = ["test", "--json", "--engines", "eval", path]
+  match runVerbEnv 120 ["MEDAKA_PERF=1"] args
+    Err e => fail "json abort: could not spawn: \{e}"
+    Ok (1, out, err) => expectAll [
+      labelFail "document" (expectOk (J.parse out)),
+      requireText "stdout" out "\"rawStatus\":\"error\"",
+      forbidText "stdout" out "[perf]",
+      forbidText "stdout" out "stderr from",
+      requireText "stderr" err "[perf]",
+      requireText "stderr" err "stderr from b",
+      forbidText "stderr" err "{\"files\"",
+    ]
+    Ok (code, out, err) =>
+      fail "json abort: exited \{intToString code}: \{out ++ err}"
 
 -- A body that prints a line shaped like the runtime's own abort line before it
 -- panics: the detail quotes the last such line, the real panic.

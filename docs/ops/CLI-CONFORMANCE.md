@@ -257,7 +257,16 @@ verb (`sh test/cli_conformance_census.sh`, "usage-error exit code + stream" and
 > belongs in the envelope (the mechanism already exists: `noticedResult`,
 > `compiler/tools/mcp.mdk`) or on a documented third channel.
 
-`medaka test --json` is the second such verb: a normal run answers on stdout, but a run that aborts after its tests start writes its machine envelope to stderr (the `run --json` shape, plus the top-level `seed`), so stderr is its machine channel too, and that channel is exactly one JSON document only when `MEDAKA_PERF` is unset (with it set, the `[perf]` lines precede the envelope; text a test writes to stderr itself before the abort is outside the contract, the same defect as X9 on `run --json`). On both verbs the staleness notice is deferred: it rides inside the envelope on an abort and is printed as prose on stderr on every other exit; `test --json` also registers it with the C abort emitter at startup, so even an abort before the envelope is armed prints it, whereas a `run --json` abort raised in the C runtime drops it.
+`medaka test --json` answers on stdout, an abort of the target's code included. A doctest, property or
+test that stops its process (a stack overflow, a panic) is a row of the report with status `error`, on
+every engine, and the envelope on stdout is one complete document. Stderr carries prose: the `[perf]`
+lines when `MEDAKA_PERF` is set, what the tests wrote there themselves on the eval engine (a compiled
+probe's is in the row's `detail`), and the staleness notice. Only an abort of the `medaka test` process
+itself, with an interpreting engine selected and after its phases start, leaves no report: it writes the
+`run --json` error envelope to stderr with the seed as a top-level `seed` member, after any such prose.
+On `run --json` the staleness notice and the `[perf]` lines ride inside the envelope on an abort, except
+that an abort raised in the C runtime drops the notice; what the program wrote to stderr itself comes before
+the envelope and is outside the contract.
 
 **Rationale.** A machine consumer reads one stream. A verb that answers on the other one is
 unavailable to it however well-formed its JSON is — and a verb that mixes prose into the
@@ -392,8 +401,7 @@ spawned native probe, props worker and per-file child alike. A run in which test
 properties ran and something failed prints `seed: N (rerun with MEDAKA_SEED=N)` once after the
 summary; a green run, and a refusal before anything ran (a type error, a missing capability, a bad
 target), print nothing extra. A failing `--json` run adds the same N as a top-level integer `seed` member
-(a green run and a refusal add none) and keeps stderr empty. An abort under the eval engine (a runtime error, a panic raised in the evaluator's own compiled code, a stack overflow, running out of memory) ends the run
-without a summary; a single-file run prints the seed line on stderr directly after the error line, a directory or project run prints it once on stdout, and under `--json` the run prints the `run --json` error envelope on stderr, with the seed as a top-level `seed` member, and nothing on stdout. An abort before the target's tests start (a parse error, a type error the typechecker reports, a refusal) prints no seed, and neither does `medaka run`. A file with tests and no doctests runs untyped, so a type error in it surfaces as a runtime error after the tests start and prints the seed. The native engine's summary and seed line are unchanged. `medaka repl` draws from the same stream and honours `MEDAKA_SEED`, with no print.
+(a green run and a refusal add none). Code under test that aborts under the eval engine (a runtime error, a panic raised in the evaluator's own compiled code, a stack overflow, running out of memory) stops the interpreter's child process and is reported as an `error` row, so the run still prints its summary, its seed line and, under `--json`, its envelope on stdout. An abort before the target's tests start (a parse error, a type error the typechecker reports, a refusal) prints no seed, and neither does `medaka run`. A file with tests and no doctests runs untyped, so a type error in it surfaces as a runtime error after the tests start and prints the seed. The native engine's summary and seed line are unchanged. `medaka repl` draws from the same stream and honours `MEDAKA_SEED`, with no print.
 
 There is no residual C2 cell left in this table — `new` was the last one and S-5 drained it.
 
@@ -427,6 +435,11 @@ baseline.**
 (`main = println (1 + True)`, `test/cli_conformance_lib.sh`), not a missing file, so `run`'s row
 below exercises the SAME compile-error path §4(a) covers directly — §2798 drained it, and this
 census confirms the drain from the outside.
+
+**Order.** Within one file's `diagnostics`, the typechecker's errors come before its warnings,
+wherever they stand in the source. This holds for the `Display` error on a `main` that cannot be
+printed too. A consumer that wants source order sorts by `range`.
+Pinned by `test/check_json_fixtures/order_errors_before_warnings.mdk`.
 
 | Verb | Channel | rc | Verdict |
 |---|---|---|---|

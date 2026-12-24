@@ -52,6 +52,9 @@
 #
 # Skips (exit 2) exactly like its `wasm/diff_wasm*` siblings when the
 # toolchain or the prebuilt oracle binaries are missing.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -232,7 +235,7 @@ MODULES_RATIO_CEIL_X1000=30   # ratio * 1000, integer-only arithmetic (no bc/awk
 # `$mdk_write_err_word` is one function in each module that writes a trap text: 105 of
 # the plain fixtures and 12 of the typed ones.
 PLAIN_BYTES_CEIL=520000   # measured 509384 B
-PLAIN_FUNCS_CEIL=3880   # measured, exact
+PLAIN_FUNCS_CEIL=3903   # measured, exact
 
 # The three sentinel_param_* fixtures (a user binder spelled like a generated
 # sentinel) measure 2763 + 2353 + 2739 = 7855 B and 19 + 18 + 19 = 56 funcs;
@@ -253,7 +256,7 @@ TYPED_FUNCS_CEIL=237   # measured, exact
 # counting as a gap: 62 ok / 1 gap became 64 ok / 0 gap, 1249673 B / 5817 funcs
 # became 1388078 B / 6300 funcs, inside the ceilings above.
 MODULES_OK_EXACT=66
-PLAIN_OK_EXACT=174
+PLAIN_OK_EXACT=175
 TYPED_OK_EXACT=13
 
 # ── F1's wasm-opt-derived function-count floor (F2/S2-4) ───────────────────
