@@ -74,6 +74,8 @@ import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- the scope is tracked here, by the rules of `core_walk.rewriteExprScoped`.  A
 -- capture parameter is a `PVar` that takes the captured binder's id, so it keeps
 -- that binder's runtime type, and a call passes it as a `CVar` of the same name.
+-- A clause whose own patterns bind the captured name cannot read the capture, and
+-- there the parameter takes a name nothing reads.
 
 -- The most parameters plus captures a lifted function takes: the six argument
 -- registers of the SysV calling convention.
@@ -538,7 +540,6 @@ liftGroup lf s binds body =
 -- trailing parameter of every clause.
 emitLifted : Lifter -> (CExpr -> CExpr) -> Lifted -> Unit
 emitLifted lf pass (Lifted (CBind name clauses site bid) captures) =
-  let params = map (c => c.capParam) captures
   let top =
     liftMember
       lf
@@ -546,11 +547,20 @@ emitLifted lf pass (Lifted (CBind name clauses site bid) captures) =
       (CBind
         name
         (map
-          ((CClause pats body) => CClause (pats ++ params) (pass body))
+          ((CClause pats body) =>
+            CClause
+              (pats ++ map (captureParam (bindPats pats omEmpty)) captures)
+              (pass body))
           clauses)
         site
         bid)
   lf.lifted := (top, !lf.owner) :: !lf.lifted
+
+-- The parameter that takes [c] in a clause whose own patterns bind [own].
+captureParam : OrdMap Unit -> Capture -> Pat
+captureParam own c = match c.capParam
+  PVar x site bid if omHasKey x own => PVar "$unread$\{x}" site bid
+  p => p
 
 captureArgs : Lifted -> (String, List CExpr)
 captureArgs l =

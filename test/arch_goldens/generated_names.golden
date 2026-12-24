@@ -158,6 +158,7 @@ ir.core_ir_lower tupleName "__tuple__" spellable	1
 ir.core_ir_lower tyHeadName "" unspellable	1
 ir.core_ir_lower unitName "__unit__" spellable	1
 ir.core_opt_inline clauseParamName "$clause\{intToString i}" unspellable	1
+ir.core_opt_lift PVar "$unread$\{x}" unspellable	1
 ir.core_opt_simplify CVar "\{field}$same" unspellable	1
 ir.core_opt_simplify PVar "\{field}$same" unspellable	1
 ir.core_opt_static_args copyPrefix "$static$" unspellable	1
