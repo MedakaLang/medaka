@@ -3296,6 +3296,11 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
         [],
         env,
       )
+    go (PLit (LFloat f)) occ env = (
+      occ ++ floatLitOperands f ++ ["f64.ne", "br_if " ++ clLabel],
+      [],
+      env,
+    )
     -- W10: a constructor clause head — test the discriminant, then descend into each
     -- field with go . A field pattern can itself be
     -- refutable (e.g. `Variant cname (ConNamed fs)` — the inner `ConNamed` discriminates
@@ -8969,7 +8974,22 @@ emitLitSwitchTail prog env arity d root foc rest arms xs0 dft idt0 = go xs0 idt0
         ++ indentBy idt ["else"]
         ++ go more (idt + 1)
         ++ indentBy idt ["end", "unreachable"]
-    go _ _ = gapLP prog "ref-mode: non-Int literal tail switch head"
+    go ((CTBranch (HLit (LFloat f)) sub) :: more) idt =
+      indentBy idt (foc ++ floatLitOperands f ++ ["f64.eq", "if"])
+        ++ indentBy (idt + 1) (emitTreeTail prog env arity d root rest arms sub)
+        ++ indentBy idt ["else"]
+        ++ go more (idt + 1)
+        ++ indentBy idt ["end", "unreachable"]
+    go _ _ = gapLP prog "ref-mode: unexpected literal tail switch head"
+
+-- With a Float reference on the stack, the operands of a comparison against the
+-- literal [f].  Both sides are an `f64`, so a zero matches a zero of either sign.
+floatLitOperands : Float -> List String
+floatLitOperands f = [
+  "ref.cast (ref $float)",
+  "struct.get $float 0",
+  "f64.const " ++ floatToString f,
+]
 
 -- ── §4 closure (CLam) lowering — lambda-lift + arity-in-struct ───────────────
 -- A CLam is lambda-lifted to a top-level $codety function `$mdk_lamN`.  Its FREE
@@ -10269,10 +10289,13 @@ emitLitSwitchRef prog env d dl root foc rest arms xs0 dft idt0 = go xs0 idt0
         ++ indentBy idt ["else"]
         ++ go more (idt + 1)
         ++ indentBy idt ["end", "unreachable"]
-    go _ _ =
-      gapLP
-        prog
-        "ref-mode: non-Int literal switch head (Char/String literals are W6)"
+    go ((CTBranch (HLit (LFloat f)) sub) :: more) idt =
+      indentBy idt (foc ++ floatLitOperands f ++ ["f64.eq", "if"])
+        ++ indentBy (idt + 1) (emitTreeRef prog env d dl root rest arms sub)
+        ++ indentBy idt ["else"]
+        ++ go more (idt + 1)
+        ++ indentBy idt ["end", "unreachable"]
+    go _ _ = gapLP prog "ref-mode: unexpected literal switch head"
 
 -- ── pattern binding (leaf re-match) ──────────────────────────────────────────
 -- bind a pattern's PVars against the value the snippet `v` produces, emitting struct
