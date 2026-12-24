@@ -84,6 +84,7 @@ import support.util.{
   joinNl,
   isEmptyL,
   isNonEmptyL,
+  sortUniqS,
   reverseL,
   splitNl,
   joinWith,
@@ -172,7 +173,6 @@ import tools.lint_shared.{
   commentBlocks,
   declLocList,
   proseComments,
-  sortUniqS,
   zipDeclPos,
 }
 import tools.lint_fix.{demoteOverComments}
