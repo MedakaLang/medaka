@@ -3173,9 +3173,9 @@ f (Node n) = n
 """),
     ),
     (
-      "a label declared twice by the module",
+      "a label declared twice by the module is a duplicate, and its occurrence no ambiguity",
       expectEqual
-        []
+        ["(DuplicateDefinition \"effect\" \"E\")"]
         (main """effect E
 effect E
 
