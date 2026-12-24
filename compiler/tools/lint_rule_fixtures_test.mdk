@@ -153,6 +153,7 @@ fixtureNames = [
   "rem-parity",
   "reslice-in-loop",
   "self-shadow-extern",
+  "shell-interpolation",
   "stdlib-reimpl",
   "test-bool-helper",
   "test-bool-literal-equal",
@@ -515,6 +516,8 @@ test "rule-test-bool-helper ignores a non-test file" = match (
 
 test "rule-test-bool-literal-equal fixture" =
   fixtureHolds "test-bool-literal-equal"
+
+test "rule-shell-interpolation fixture" = fixtureHolds "shell-interpolation"
 
 test "rule-test-equal-in-true fixture" = fixtureHolds "test-equal-in-true"
 

@@ -223,12 +223,7 @@ initRulesAndOrder inputs g =
 -- The value nodes that are initialised: not `main` (I4) and not a constrained nullary
 -- binding (I6).
 initialisedValues : InitGraph -> List InitNode
-initialisedValues g =
-  filter
-    (n =>
-      n.inodeKind == ValueNode
-        && not (omHasKey n.inodeName g.igraphNotInitialised))
-    g.igraphNodes
+initialisedValues g = filter (isInitialised g) g.igraphNodes
 
 valueNamesOf : InitGraph -> OrdMap Unit
 valueNamesOf g =
@@ -1577,7 +1572,7 @@ bindPat p bound = omFromNames (patBoundNames p) bound
 -- A value's initialiser can call a function or a closure it reads, so what the initialiser
 -- reaches is the whole may-reach relation, not its evaluated positions alone.  A
 -- strongly connected component is emitted when every component it reaches has been, the
--- ready component with the earliest member first, and its members in source order.
+-- ready component with the lowest `turnOf` first, and its members in source order.
 export
 initOrder : InitGraph -> List String
 initOrder g = orderOf None (initialisedValues g) g
@@ -1620,7 +1615,7 @@ orderOver compOf nodes g =
     M.foldRightWithKey
       (s ms acc =>
         if optionOr 0 (M.get s indegree) == 0 then
-          M.insert (firstOrder ms) s acc
+          M.insert (turnOf g ms) s acc
         else
           acc)
       empty
@@ -1694,9 +1689,19 @@ componentDeps compOf (n :: rest) acc =
       n.inodeMentions
   componentDeps compOf rest (M.insert c mine acc)
 
-firstOrder : List InitNode -> Int
-firstOrder [] = 0
-firstOrder (n :: _) = n.inodeOrder
+-- When a ready component runs among the others: at the position of its first initialised
+-- value, and before every such component when it holds none.  Emitting a function runs
+-- nothing, so where it is written never delays a value that reaches it.
+turnOf : InitGraph -> List InitNode -> Int
+turnOf g ms = match find (isInitialised g) ms
+  Some v => v.inodeOrder
+  None => match ms
+    n :: _ => -1 - n.inodeOrder
+    [] => -1
+
+isInitialised : InitGraph -> InitNode -> Bool
+isInitialised g n =
+  n.inodeKind == ValueNode && not (omHasKey n.inodeName g.igraphNotInitialised)
 
 kahn : InitGraph ->
   M.Map Int (List InitNode) ->
@@ -1713,12 +1718,7 @@ kahn g members dependents indegree ready out = match M.minView ready
     let ms = optionOr [] (M.get s members)
     let out2 =
       fold
-        (acc n =>
-          if n.inodeKind == ValueNode
-            && not (omHasKey n.inodeName g.igraphNotInitialised) then
-            n.inodeName :: acc
-          else
-            acc)
+        (acc n => if isInitialised g n then n.inodeName :: acc else acc)
         out
         ms
     let (indegree2, ready2) =
@@ -1730,7 +1730,7 @@ kahn g members dependents indegree ready out = match M.minView ready
             if left == 0 then
               (
                 deg2,
-                M.insert (firstOrder (optionOr [] (M.get d members))) d rdy,
+                M.insert (turnOf g (optionOr [] (M.get d members))) d rdy,
               )
             else
               (deg2, rdy))

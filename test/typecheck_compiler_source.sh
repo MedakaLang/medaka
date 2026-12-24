@@ -238,7 +238,7 @@ echo "  ok: ratchet helper sees untracked files"
 #
 # ⚠️ It lives HERE, in a gate the `compiler-soundness` job runs (narrowed on
 # `compiler_touched`/`soundness_corpora`), rather than in the topically-better
-# `test/check_removed_constructs.sh` — that one is NIGHTLY-only, so a ratchet
+# `test/check_removed_constructs_test.mdk` — that one is NIGHTLY-only, so a ratchet
 # in it cannot block the PR that breaks it.
 #
 # ⚠️ This is a PRODUCER ratchet, not the runtime drain #1110 asks for. It cannot

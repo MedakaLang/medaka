@@ -1,0 +1,182 @@
+-- lint rule rule-shell-interpolation: `${x}` in a string literal, where `x` is a name in scope. Write `\{x}`.
+
+import char.{isAlphaAscii}
+import frontend.ast.{Loc(..), Lit(..), InterpPart(..), Expr(..), Decl, locLine}
+import frontend.parser.{Positions}
+import driver.diagnostics.{Severity(..)}
+import support.char.{isIdentChar}
+import support.util.{contains, dedup}
+import string.{
+  contains as holdsText, drop, indexOf, replaceAll, split, startsWith, words
+}
+import tools.lint_core.{
+  Applicability(..), Category(..), Ctx(..), FileFacts(..), Finding(..), Fix(..),
+  FixEdit(..), Fixability(..), Need(..), Ratchet(..), Rule, RuleMeta(..),
+  Scope(..), StdlibIndex, Visitor(..), factScopes, fixLater, mkVisitorRule
+}
+import tools.lint_scope.{bindersNamed, bindersNamedIn, isLocalBinder}
+import tools.lint_shared.{nodeLoc, ruleNameShellInterpolation, sourceLine}
+
+export
+rule : Rule
+rule =
+  mkVisitorRule
+    RuleMeta {
+      name = ruleNameShellInterpolation,
+      summary =
+        "`${x}` in a string literal prints as written. Prefer the interpolation `\\{x}`",
+      doc =
+        "Medaka interpolates with `\\{x}`; `${x}`, the form of the shell and of JavaScript, is ordinary text and prints as written. The rule reads a one-line literal whose `${...}` holds a name, or a field path, that the file binds before it. It leaves alone a name the file does not bind, a raw string, a literal of several lines, and a name the literal itself assigns, as a shell command does. The fix changes what the program prints, so it needs `--unsafe-fixes`.\n\nBefore:\n  \"exit ${code}\"\nAfter:\n  \"exit \\{code}\"",
+      category = Suspicious,
+      scope = Universal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = FixableUnsafe,
+      needs = [NeedsScopes],
+    }
+    ruleShellInterpolation
+    None
+
+-- ── rule: shell-interpolation ─────────────────────────────────────────────────
+-- A literal can hold a command or a script for another language, where `${x}` is
+-- right.  The name decides: a script's variables are its own, so only a name the
+-- Medaka file binds, and the literal does not assign, is taken for a mistake.
+ruleShellInterpolation : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Visitor
+ruleShellInterpolation _ _ facts _ _
+  | holdsText "${" facts.ffSrc = [OnAnyExpr (literalFindings facts)]
+  | otherwise = []
+
+literalFindings : FileFacts -> Ctx -> Expr -> List Finding
+literalFindings facts ctx e = match filter (holdsText "${") (literalTexts e)
+  [] => []
+  texts => match nodeLoc ctx e
+    None => []
+    Some loc =>
+      let meant = path => namedInScope facts ctx loc (headName path)
+      match dedup (flatMap (text => filter meant (shellPaths text)) texts)
+        paths@(first :: _) if not (rawAt facts loc) =>
+          [findingFor facts loc first paths]
+        _ => []
+
+-- The text a literal prints as written, "" for one of several lines.
+literalTexts : Expr -> List String
+literalTexts (ELit (LString text)) = [oneLineText text]
+literalTexts (EStringInterp parts)
+  | any
+    (part => partText part /= "" && oneLineText (partText part) == "")
+    parts = []
+  | otherwise = map partText parts
+literalTexts _ = []
+
+partText : InterpPart -> String
+partText (InterpStr text) = text
+partText (InterpExpr _) = ""
+
+-- A final line break leaves a literal of one line.
+oneLineText : String -> String
+oneLineText text = match split "\n" text
+  [_] => text
+  [_, ""] => text
+  _ => ""
+
+-- The `x` or `x.y` of each `${x}` in [text] that [text] does not assign itself.
+shellPaths : String -> List String
+shellPaths text = match split "${" text
+  [] => []
+  _ :: rest =>
+    filter
+      (path => not (assigns (headName path) text))
+      (filterMap openedPath rest)
+
+-- The path [text] starts with, when a `}` follows it.
+openedPath : String -> Option String
+openedPath text = do
+  end <- indexOf "}" text
+  let path = stringSlice 0 end text
+  if all isName (split "." path) then Some path else None
+
+isName : String -> Bool
+isName name = match toList (stringToChars name)
+  [] => False
+  first :: rest => (isAlphaAscii first || first == '_') && all isIdentChar rest
+
+headName : String -> String
+headName path = match split "." path
+  first :: _ => first
+  [] => path
+
+-- Whether [text] sets [name], as `name=…`, `for name in …` and `const name = …` do.
+-- `name=${name}` is a label and the value it introduces.
+assigns : String -> String -> Bool
+assigns name text = go (words (replaceAll ";" " " text))
+  where
+    label = "\{name}="
+    go (keyword :: word :: rest)
+      | word == name && contains keyword binders = True
+      | otherwise = setBy keyword || go (word :: rest)
+    go [word] = setBy word
+    go [] = False
+    setBy word =
+      startsWith label word && not (startsWith "\{label}${\{name}" word)
+    binders = ["for", "read", "local", "export", "let", "const", "var"]
+
+-- Whether the file binds [name] at top level, or inside the declaration of the
+-- literal at [loc] no later than on its line.
+namedInScope : FileFacts -> Ctx -> Loc -> String -> Bool
+namedInScope facts ctx loc name =
+  let scopes = factScopes facts
+  let from = locLine (optionOr loc ctx.ctxDeclLoc)
+  not (isEmpty (bindersNamedIn scopes from (locLine loc) name))
+    || any (binder => not (isLocalBinder binder)) (bindersNamed scopes name)
+
+-- Whether the literal at [loc] is a raw one, in which `\{x}` is text as well.
+rawAt : FileFacts -> Loc -> Bool
+rawAt facts (Loc _ line col _ _) = match sourceLine facts line
+  Some text => match indexOf "\"" (drop col text)
+    Some at =>
+      at > 0 && contains (stringSlice (col + at - 1) (col + at) text) ["r", "#"]
+    None => True
+  None => True
+
+findingFor : FileFacts -> Loc -> String -> List String -> Finding
+findingFor facts loc first paths = Finding {
+  rule = ruleNameShellInterpolation,
+  message =
+    "`${\{first}}` in a string literal prints as written. Rewrite as '\\{\{first}}'",
+  severity = SevWarning,
+  loc = Some loc,
+  fix = fixLater (_ => holeFix facts loc paths),
+}
+
+holeFix : FileFacts -> Loc -> List String -> Option Fix
+holeFix facts (loc@(Loc _ line _ endLine _)) paths
+  | line /= endLine = None
+  | otherwise = match holeEdits facts loc paths
+    [] => None
+    edits => Some Fix {
+      fixApplicability = Unsafe,
+      fixEdits = edits,
+      fixMessage = "interpolate with `\\{…}`",
+    }
+
+-- One edit for each `${` of the literal at [loc] that opens one of [paths].
+holeEdits : FileFacts -> Loc -> List String -> List FixEdit
+holeEdits facts (Loc file line col _ endCol) paths = match (split
+  "${"
+  (stringSlice col endCol (optionOr "" (sourceLine facts line))))
+  [] => []
+  before :: rest => go (col + stringLength before) rest
+  where
+    go _ [] = []
+    go at (piece :: rest) =
+      let next = go (at + 2 + stringLength piece) rest
+      if any (path => startsWith "\{path}}" piece) paths then
+        FixEdit { feSpan = Loc file line at line (at + 2), feText = "\\{" }
+          :: next
+      else
+        next

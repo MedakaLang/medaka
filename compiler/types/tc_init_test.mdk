@@ -1021,6 +1021,37 @@ test "initOrder is dependency-first with ties by source position" =
     """
   expectEqual ["c", "b", "a"] (initOrder g)
 
+test "a value that calls functions written after it keeps its place" =
+  let calls = graphOne """
+    a = f 2
+
+    b = 3
+
+    f x = g x + 1
+
+    g x = x * 2
+    """
+  -- `f` reads `late`, so `a` waits for `late` alone; `b` is written before `late`
+  let reads =
+    graphOne
+      """
+    a = f 2
+
+    b = 3
+
+    f x = g x + late
+
+    late = 4
+
+    c = 5
+
+    g x = x * 2
+    """
+  expectAll [
+    expectEqual ["a", "b"] (initOrder calls),
+    expectEqual ["b", "late", "a", "c"] (initOrder reads),
+  ]
+
 test "a value calling a closure value is initialised after what the closure reaches" =
   let g = graphOne """
     f = x => h + x
