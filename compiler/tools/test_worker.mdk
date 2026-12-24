@@ -51,8 +51,7 @@ import tools.test_gate.{TestReportError, gateRefusal}
 import tools.test_options.{PhaseScope(..), TestOptions, hasInterpEngine}
 import tools.test_props.{
   HelperValidation, helperProtocolResult, planProps, preparedPlanError,
-  preparedPlans, preparedResults, propLineTests, rejectUnbridged,
-  validateHelperPlans
+  preparedPlans, preparedResults, rejectUnbridged, validateHelperPlans
 }
 import tools.test_selection.{filterExamplesByName, propRequestsFor}
 import tools.test_trees.{
@@ -505,7 +504,7 @@ runEvalPropRows nonce (Ok trees) held target requests =
     Ok (planEnv, rows) =>
       let plans = preparedPlans rows
       match customPlansReachable planEnv plans
-        [] => runEvalPreparedRows nonce planEnv [] rows target trees
+        [] => runEvalPreparedRows nonce planEnv [] rows trees
         _ =>
           let baseline = match held
             Some diags => diags
@@ -525,13 +524,7 @@ runValidatedEvalRequests nonce target requests validation =
     Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, planned) =>
       let rows = rejectUnbridged planEnv "eval" validation planned
-      runEvalPreparedRows
-        nonce
-        planEnv
-        validation.helpers
-        rows
-        target
-        validation.trees
+      runEvalPreparedRows nonce planEnv validation.helpers rows validation.trees
 
 -- The marker goes out once the root environment exists and before the first
 -- law runs; each row follows as its law finishes.
@@ -539,10 +532,9 @@ runEvalPreparedRows : String ->
   PlanEnv ->
   List PropHelper ->
   List PreparedPropRequest ->
-  TestTarget ->
   ProgramTrees ->
   <IO> Unit
-runEvalPreparedRows nonce env helpers rows target trees = withRootEvalEnv
+runEvalPreparedRows nonce env helpers rows trees = withRootEvalEnv
   trees
   (evalEnv =>
     emitEvalPropPrepared nonce
@@ -550,7 +542,6 @@ runEvalPreparedRows nonce env helpers rows target trees = withRootEvalEnv
       env
       helpers
       rows
-      (propLineTests target.source)
       evalEnv
       (programDecls trees)
       (emitEvalPropRow nonce))
