@@ -1,5 +1,5 @@
 # META
-source_lines=4185
+source_lines=4188
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -62,6 +62,7 @@ import frontend.resolve.{
   resErrorLoc,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorAroundName,
   resErrorHelp,
   resErrorText,
   resErrorIsPrivateName,
@@ -214,11 +215,13 @@ export import driver.diagnostic_value.{
 -- The edit for a did-you-mean at [loc].  A PrivateNameAccess carries the
 -- statement's span when the dotted import form (`import m.name`) has no member
 -- location, and an edit anchored there would overwrite the wrong text; it gets
--- a fix only when its span is exactly the misspelled name.
+-- a fix only when its span is exactly the misspelled name.  An error placed on
+-- the construct around its name (`resErrorAroundName`) gets none.
 didYouMeanFix : ResError -> String -> String -> Loc -> Option Fix
 didYouMeanFix e bad sug (Loc f sl sc el ec) =
-  if resErrorIsPrivateName e
-    && not (el == sl && ec == sc + stringLength bad) then
+  if resErrorAroundName e
+    || resErrorIsPrivateName e
+      && not (el == sl && ec == sc + stringLength bad) then
     None
   else
     Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
@@ -1001,7 +1004,7 @@ checkedGuardWarnings resErrs oracleDecls checked =
 
 -- The spelling of the constructor occurrence [e] rejects.
 rejectedCtorSpelling : ResError -> List String
-rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
+rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
@@ -4199,7 +4202,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "checkDerives" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
@@ -4226,7 +4229,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "render" false))))
 (DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
-(DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
+(DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EApp (EVar "resErrorAroundName") (EVar "e")) (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad")))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
 (DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
 (DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "fix"))))) (arm (PCon "None") () (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "None")))))
 (DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
@@ -4350,7 +4353,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "checkedGuardWarnings" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
 (DFunDef false "checkedGuardWarnings" ((PVar "resErrs") (PVar "oracleDecls") (PVar "checked")) (EBlock (DoLet false false (PVar "rejected") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "rejectedCtorSpelling")) (EVar "resErrs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "rejected")))) (EVar "oracleDecls")) (EVar "checked")))))
 (DTypeSig false "rejectedCtorSpelling" (TyFun (TyCon "ResError") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "rejectedCtorSpelling" ((PCon "UnknownConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "UnknownConstructor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
@@ -4916,7 +4919,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "checkDerives" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorAroundName" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
@@ -4943,7 +4946,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "render" false))))
 (DUse true (UseGroup ("driver" "diagnostic_value") ((mem "Severity" true) (mem "Fix" true) (mem "Diag" true) (mem "DiagId" true) (mem "mkDiag" false) (mem "diagIdText" false) (mem "diagIdKind" false) (mem "diagIdIsSyntax" false))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
-(DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
+(DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EApp (EVar "resErrorAroundName") (EVar "e")) (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad")))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
 (DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
 (DFunDef false "resErrorHelpFix" ((PVar "e")) (EMatch (EApp (EVar "resErrorDidYouMean") (EVar "e")) (arm (PCon "Some" (PTuple (PVar "bad") (PVar "sug"))) () (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resErrorLoc") (EVar "e"))) (ELam ((PVar "l")) (EApp (EApp (EApp (EApp (EVar "didYouMeanFix") (EVar "e")) (EVar "bad")) (EVar "sug")) (EVar "l"))))) (DoExpr (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "fix"))))) (arm (PCon "None") () (ETuple (EApp (EVar "resErrorHelp") (EVar "e")) (EVar "None")))))
 (DTypeSig true "resDiagText" (TyFun (TyCon "ResError") (TyCon "String")))
@@ -5067,7 +5070,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "checkedGuardWarnings" (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
 (DFunDef false "checkedGuardWarnings" ((PVar "resErrs") (PVar "oracleDecls") (PVar "checked")) (EBlock (DoLet false false (PVar "rejected") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "rejectedCtorSpelling")) (EVar "resErrs"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkGuardExhaustivenessWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "rejected")))) (EVar "oracleDecls")) (EVar "checked")))))
 (DTypeSig false "rejectedCtorSpelling" (TyFun (TyCon "ResError") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "rejectedCtorSpelling" ((PCon "UnknownConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "rejectedCtorSpelling" ((PCon "UnknownConstructor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "TypeOnlyCtor" (PVar "n") PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "NewtypeCtorUnbound" (PVar "n") PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))

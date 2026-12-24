@@ -58,6 +58,7 @@ import frontend.resolve.{
   resErrorLoc,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorAroundName,
   resErrorHelp,
   resErrorText,
   resErrorIsPrivateName,
@@ -210,11 +211,13 @@ export import driver.diagnostic_value.{
 -- The edit for a did-you-mean at [loc].  A PrivateNameAccess carries the
 -- statement's span when the dotted import form (`import m.name`) has no member
 -- location, and an edit anchored there would overwrite the wrong text; it gets
--- a fix only when its span is exactly the misspelled name.
+-- a fix only when its span is exactly the misspelled name.  An error placed on
+-- the construct around its name (`resErrorAroundName`) gets none.
 didYouMeanFix : ResError -> String -> String -> Loc -> Option Fix
 didYouMeanFix e bad sug (Loc f sl sc el ec) =
-  if resErrorIsPrivateName e
-    && not (el == sl && ec == sc + stringLength bad) then
+  if resErrorAroundName e
+    || resErrorIsPrivateName e
+      && not (el == sl && ec == sc + stringLength bad) then
     None
   else
     Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
@@ -997,7 +1000,7 @@ checkedGuardWarnings resErrs oracleDecls checked =
 
 -- The spelling of the constructor occurrence [e] rejects.
 rejectedCtorSpelling : ResError -> List String
-rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
+rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]

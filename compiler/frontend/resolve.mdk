@@ -199,6 +199,11 @@ public export data AmbigDecl = AmbigDecl {
   adAlone : Bool,
 }
 
+-- What the location of an unknown-constructor error starts at.  A pattern
+-- carries no location, so an error for one is placed on the construct around
+-- it (a clause's body, a `match`'s scrutinee): text other than the constructor.
+public export data CtorPlace = AtConstructor | AroundPattern
+
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
 -- span of the offending node, paired with the current location as tracked
 -- during the walk.  Expression-position errors carry the enclosing `ELoc` span
@@ -244,11 +249,10 @@ public export data ResError =
   -- name, the aliased module's id, bare member name, and the nearest name the
   -- module does export, spelled with the alias.
   | UnboundQualifiedMember String String String (Option Loc) (Option String)
-  -- trailing `Option String` = suggested constructor name: today ONLY a
-  -- curated Haskell-alias exact match (`Just`→`Some`, …; see
-  -- `haskellCtorAliases`), None otherwise — there is no general edit-distance
-  -- fallback for constructor patterns.
-  | UnknownConstructor String (Option Loc) (Option String)
+  -- `Option String` = suggested constructor name (`suggestCtor`): a curated
+  -- alias (`Just`→`Some`, …; see `haskellCtorAliases`), else the nearest
+  -- constructor in scope.  The `CtorPlace` says what the location is.
+  | UnknownConstructor String (Option Loc) (Option String) CtorPlace
   -- trailing `Option String` = nearest in-scope TYPE name suggestion (same
   -- did-you-mean policy as UnboundVariable, candidates drawn from env.types)
   | UnknownType String (Option Loc) (Option String)
@@ -475,7 +479,7 @@ resErrorDidYouMean (UnboundVariable n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnboundVariableRenamed n sug _ _) = Some (n, sug)
 resErrorDidYouMean (UnboundQualifiedMember n _ _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (PrivateNameAccess n _ _ (Some sug)) = Some (n, sug)
-resErrorDidYouMean (UnknownConstructor n _ (Some sug)) = Some (n, sug)
+resErrorDidYouMean (UnknownConstructor n _ (Some sug) _) = Some (n, sug)
 resErrorDidYouMean (UnknownType n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (OrphanSignature n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownInterface n _) =
@@ -519,11 +523,18 @@ resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
   " add \{importChoices sug ms}"
 resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
-resSuggestionAdvice (UnknownConstructor _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownInterface _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice _ _ _ = ""
+
+-- True when [e] is placed on the construct around the name it reports, not on
+-- the name: an edit anchored at its location would overwrite other text.
+export
+resErrorAroundName : ResError -> Bool
+resErrorAroundName (UnknownConstructor _ _ _ AroundPattern) = True
+resErrorAroundName _ = False
 
 -- True for a PrivateNameAccess, the one did-you-mean error whose location can
 -- be the whole import statement rather than the misspelled name.
@@ -543,7 +554,7 @@ resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
-resErrorLoc (UnknownConstructor _ l _) = l
+resErrorLoc (UnknownConstructor _ l _ _) = l
 resErrorLoc (UnknownType _ l _) = l
 resErrorLoc (UnknownTypeExported _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
@@ -638,6 +649,7 @@ public export data Env = Env {
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
+  sugCtorsMemo : Ref (Option (List SugCand)),
   localValues : OrdMap Unit,  -- this file's own top-level value names only — never
 -- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
 }  -- imported module (needs a selective import, not a typo fix; audit #5).
@@ -1039,7 +1051,7 @@ refusedCtorOccurrence env n =
 -- the import that would bind it, when a module the file imports has it.
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
 unknownCtorErrors env n cur = match ctorHomes env n
-  [] => [UnknownConstructor n cur (suggestCtor n)]
+  [] => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   homes => [CtorTypeNotImported n homes cur]
 
 -- (declaring module, type) for each type with a constructor [n] that a module
@@ -1086,7 +1098,8 @@ checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
     go (PCon c _ ps) =
-      ctorOccurrenceErrs env c cur ++ flatMap (checkPat cur env) ps
+      map aroundPattern (ctorOccurrenceErrs env c cur)
+        ++ flatMap (checkPat cur env) ps
     go (PCons a b) = go a ++ go b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
@@ -1095,6 +1108,13 @@ checkPat cur env x0 = go x0
     go (PRec name _ fields _) = checkRecPat cur env name fields
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+
+-- An error for a constructor a pattern writes: [cur] is the construct around
+-- the pattern, which the error says of its location.
+aroundPattern : ResError -> ResError
+aroundPattern (UnknownConstructor n loc sug _) =
+  UnknownConstructor n loc sug AroundPattern
+aroundPattern e = e
 
 -- Every alternative of an or-pattern binds the same names (order and
 -- repetition aside).  One error per or-pattern: the first alternative that
@@ -1121,10 +1141,11 @@ renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
 checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields = match ctorOccurrenceErrs env name cur
-  [] => flatMap (checkRecField cur env name (headOwner env name)) fields
-  -- The fields of a head that names no constructor are not judged against it.
-  errs => errs ++ flatMap (recFieldSub cur env) fields
+checkRecPat cur env name fields =
+  match map aroundPattern (ctorOccurrenceErrs env name cur)
+    [] => flatMap (checkRecField cur env name (headOwner env name)) fields
+    -- The fields of a head that names no constructor are not judged against it.
+    errs => errs ++ flatMap (recFieldSub cur env) fields
 
 checkRecField : Option Loc ->
   Env ->
@@ -1706,7 +1727,7 @@ typeSpelledCtorErrs env n cur
   | anyList (d => snd d == DeclNewtype) decls = [NewtypeCtorUnbound n cur]
   | (d, DeclAbstractData) :: _ <- withCtor = [AbstractCtorUnbound n d cur]
   | (d, DeclData) :: _ <- withCtor = [TypeOnlyCtor n t d cur]
-  | otherwise = [UnknownConstructor n cur (suggestCtor n)]
+  | otherwise = [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   where
     t = dottedBare n
     decls =
@@ -1907,11 +1928,19 @@ suggestTypeFuzzy env n
   | stringLength n < 3 = None
   | otherwise = bestOfPool (sugQueryOf n) (sugTypePool env)
 
--- "did you mean" for an unknown CONSTRUCTOR (pattern position): today ONLY an
--- exact curated Haskell-alias match (e.g. `Just`→`Some`) — there is no
--- general edit-distance fallback for constructors yet.
-suggestCtor : String -> Option String
-suggestCtor n = lookupAssoc n (haskellCtorAliases ++ foreignCtorAliases)
+-- "did you mean" for an unknown constructor: an exact curated alias match
+-- (e.g. `Just`→`Some`) takes priority; otherwise the nearest constructor in
+-- scope, by `suggestName`'s policy.
+suggestCtor : Env -> String -> Option String
+suggestCtor env n =
+  match lookupAssoc n (haskellCtorAliases ++ foreignCtorAliases)
+    Some sug => Some sug
+    None => suggestCtorFuzzy env n
+
+suggestCtorFuzzy : Env -> String -> Option String
+suggestCtorFuzzy env n
+  | stringLength n < 3 = None
+  | otherwise = bestOfPool (sugQueryOf n) (sugCtorPool env)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
 -- Rebuilding `omKeys env.values ++ omKeys env.ctors ++
@@ -2020,6 +2049,14 @@ sugTypePool env = match !env.sugTypesMemo
     storeSugPool
       env.sugTypesMemo
       (sugPoolOf (layerKeys env.types env.preludeTypes ++ omKeys env.imported))
+
+sugCtorPool : Env -> List SugCand
+sugCtorPool env = match !env.sugCtorsMemo
+  Some pool => pool
+  None =>
+    storeSugPool
+      env.sugCtorsMemo
+      (sugPoolOf (layerKeys env.ctors env.preludeCtors))
 
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
 storeSugPool cell pool =
@@ -2968,6 +3005,7 @@ buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
+    sugCtorsMemo = Ref None,
     localValues = ownM,
   }
 
@@ -3523,7 +3561,7 @@ resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
 resErrorSexp (UnboundQualifiedMember n m b _ _) =
   "(UnboundQualifiedMember \{escStr n} \{escStr m} \{escStr b})"
-resErrorSexp (UnknownConstructor n _ _) =
+resErrorSexp (UnknownConstructor n _ _ _) =
   "(UnknownConstructor " ++ escStr n ++ ")"
 -- NOTE: the suggestion field is deliberately NOT serialized here either (mirrors
 -- UnboundVariable above) — keeps the resolve_modules gate's sexp stable.
@@ -3781,7 +3819,7 @@ ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ _) =
   "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
-ppResError (UnknownConstructor n _ _) = "unknown constructor `\{n}`"
+ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
 ppResError (UnknownType n _ _) = "unknown type `\{n}`"
 ppResError (UnknownEffect n _) =
@@ -3948,7 +3986,7 @@ resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
-resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor
+resErrorCode (UnknownConstructor _ _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
 resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
@@ -4717,6 +4755,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
+    sugCtorsMemo = Ref None,
     localValues = ownM,
   }
 
