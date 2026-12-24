@@ -1506,9 +1506,10 @@ def real_jobs(bench):
     core.write_text(prelude + '\n-- edited\n')
     assert str(core) in client.job('status', job=begun['job'])['changedSince']
     core.write_text(prelude)
-    # A failure of a property comes back with the seed it had.
+    # A failure of a property comes back with the seed it had.  The type has no shrinker, so the detail is the seed's draw.
     small = root / 'small.mdk'
-    small.write_text('prop "small" (n : Int) = n < 40\n')
+    small.write_text('data Draw = Draw Int\n\nimpl Arbitrary Draw where\n  arbitrary () = Draw (randomInt 0 1000000000)\n\n'
+                     'prop "small" (draw : Draw) = False\n')
     seven, again, eight = [client.job('start', paths=[str(small)], engine='eval', seed=seed, wait=100)['failures'][0] for seed in (7, 7, 8)]
     assert seven == again and seven['seed'] == 7 and seven['detail'] != eight['detail'], (seven, again, eight)
     spawning = root / 'spawning.mdk'

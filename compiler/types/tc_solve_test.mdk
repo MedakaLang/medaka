@@ -649,16 +649,16 @@ test "a goal window tells predicates over one variable apart" =
   let m = fresh ()
   let a = freshVar m ()
   let list = t => TApp (tconBuiltin "List") t
-  let option = t => TApp (tconBuiltin "Option") t
+  let array = t => TApp (tconBuiltin "Array") t
   let eq = ifaceOf "Eq"
   let goals = [
     oblOver eq [list a],
-    oblOver eq [option a],
+    oblOver eq [array a],
     oblOver eq [list (list a)],
-    oblOver eq [list (option a)],
+    oblOver eq [list (array a)],
     oblOver (ifaceOf "Ord") [list a],
     oblOver eq [list a],
-    { oblOver eq [option a] | uoScope = ScopeId 1 },
+    { oblOver eq [array a] | uoScope = ScopeId 1 },
   ]
   let window = goalWindowOf m.mcGraph goals
   let onVar = table => sort (flatMap (g => g) (IdMap.values table))
