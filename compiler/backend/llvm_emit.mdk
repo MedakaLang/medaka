@@ -2508,8 +2508,10 @@ emitFixedWidthExtern e env "u8ToInt" args = emitFixedWidthToInt e env args
 emitFixedWidthExtern e env "u16ToInt" args = emitFixedWidthToInt e env args
 emitFixedWidthExtern e env "u32ToInt" args = emitFixedWidthToInt e env args
 emitFixedWidthExtern e env "i32ToInt" args = emitFixedWidthToInt e env args
-emitFixedWidthExtern e _ name _ =
-  gapE e ("unsupported fixed-width extern " ++ name)
+emitFixedWidthExtern e _ name args =
+  gapE
+    e
+    "no fixed-width lowering of \{name} at \{intToString (listLen args)} arguments"
 
 emitFixedWidthToInt : Emit ->
   OrdMap (String, LTy) ->

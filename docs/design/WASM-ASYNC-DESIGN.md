@@ -86,7 +86,7 @@ and from `stdlib/time.mdk` `now`, `monotonic`, `elapsedSince`, `sleep` and
 from `stdlib/time/date_time.mdk` `now`. Their wasm disposition is `WASM-GAP` in
 `test/CAPABILITY-EXCEPTIONS.txt` (**read**), tracked by #2426 and by the
 label-grain ratchet #3666. The failure is the `unbound variable` fallthrough in
-`compiler/backend/wasm_emit.mdk` (`gapUnboundLTy` and its ref-mode peer),
+`compiler/backend/wasm_emit.mdk` (`missLTy` and its ref-mode peer),
 the #380/#3667 class.
 
 Two more things stand between a visitor and a running async program, both on
