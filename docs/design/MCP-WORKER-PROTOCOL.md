@@ -112,7 +112,7 @@ requires null value; other values are nonempty strings. The `response` echoes
 error for error. Partial is a terminal response for that request; subsequent
 work needs a new ID. IDs are never reused in a session, including replacements.
 
-A successful `openWorkspace` request establishes a workspace in the session;
+A successful open request establishes a workspace in the session;
 failed opens do not. Its complete result contains the active `worker` identifier. A `replace` has `id`, an explicit existing `workspace`, and `artifact` with nonempty `id` and `digest` strings.
 The terminal `replacement` echoes the request ID and workspace and has `status` `switched`
 with the candidate worker ID and null error, or `failed` with the old worker ID
@@ -140,7 +140,7 @@ the prototype must define and test the concrete representation before caching.
 
 The 2026-11-03 spike at base `3887869bb140c000ed184beb7af2f000af4bbd86`
 used `python3 /var/tmp/medaka-scratch/sprints/mcp-m0-20261102/03-packaging/evidence/boundary/probe.py`.
-Python `subprocess.Popen` drove the real worktree binary through live pipes in
+A Python subprocess drove the real worktree binary through live pipes in
 a temporary working directory with no local binary: MCP initialize returned
 `2024-11-05`, a valid arithmetic check had no diagnostics, and a string-plus-int
 check returned `T-NO-IMPL`. Missing and corrupt executables produced errno 2 and
