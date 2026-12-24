@@ -42,7 +42,7 @@ import ir.dce.{dceFilter}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
 import entries.entry_support.{
-  driveEmitLocated,
+  driveEmitLocatedFirst,
   failWith,
   passConfigOfEnv,
   emitAuditOfEnv,
@@ -55,7 +55,18 @@ import support.timer.{statsEnabled, emitStats}
 import support.util.{filterList}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
-import tools.emit_units.{emitUnits, unitStoreOfEnv}
+import tools.emit_units.{
+  PartPlan,
+  attemptPart,
+  emitPart,
+  emitRecorded,
+  emitUnits,
+  loadedDigests,
+  nothingChanged,
+  partEntryText,
+  partPlanOf,
+  unitStoreOfEnv,
+}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts}
 
@@ -75,7 +86,56 @@ runEmitter () =
 -- One whole program, or one half of it, from the command line.
 export
 emitModulesProgram : Unit -> <IO, FFI "c"> Unit
-emitModulesProgram () = driveEmitLocated emitTail
+emitModulesProgram () = driveEmitLocatedFirst emitFirst emitTail
+
+-- Emit the program from the record of an earlier emission of its modules, when
+-- the unit store holds one and few of them changed since: nothing is lowered
+-- when none did, and otherwise the changed units are, from a front end run
+-- over their import closures alone (`tools.emit_units`, "the program record").
+-- Whether the program is emitted; when not, the whole of it is driven.
+emitFirst : (String, String) ->
+  List (String, String, List Decl) ->
+  (String -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
+  <IO, FFI "c"> Bool
+emitFirst texts mods part =
+  let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
+  let plan =
+    partPlanOf
+      (passConfigOfEnv ())
+      (Some texts)
+      (srcNameFromArgs (args ()))
+      (siteFilesOf mods)
+      mods
+  match plan
+    None => False
+    Some found if nothingChanged found =>
+      emitRecorded dir found
+      True
+    Some found =>
+      attemptPart found (_ => part (partEntryText found) (partTail dir found))
+
+-- The emit tail of the part of [plan]: its changed units, lowered against the
+-- record.
+partTail : String ->
+  PartPlan ->
+  List (String, String, List Decl) ->
+  ManifestRequirement ->
+  DriveOutputs ->
+  ProgramFacts ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  <IO, FFI "c"> Unit
+partTail dir plan mods _ _ facts runtimeDecls coreD modules1 =
+  emitPart
+    dir
+    plan
+    (passConfigOfEnv ())
+    (runtimeDomain (externDecls runtimeDecls))
+    facts
+    (loadedDigests (emitPreludeSources ()) mods)
+    (siteFilesOf mods)
+    (("core", coreD) :: stampSiteFiles mods modules1)
 
 -- The entry module's path is the third argument; a program with no `main` is
 -- diagnosed against it.
@@ -143,6 +203,7 @@ emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
         facts
         (srcNameFromArgs (args ()))
         (siteFilesOf mods)
+        (map ((mid, _, decls) => (mid, decls)) mods)
         (("core", coreD) :: stampSiteFiles mods modules1)
     _ => emitWhole mods requirement outputs facts runtimeDecls coreD modules1
 

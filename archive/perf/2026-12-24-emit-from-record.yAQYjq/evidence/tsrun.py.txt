@@ -1,0 +1,7 @@
+import subprocess,sys,time
+t0=time.time()
+p=subprocess.Popen(sys.argv[1:],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
+for line in p.stdout:
+    print('%6.1f %s'%(time.time()-t0,line.rstrip()[:150]),flush=True)
+p.wait()
+print('%6.1f exit %d'%(time.time()-t0,p.returncode))

@@ -1,0 +1,11 @@
+#!/bin/sh
+# mempeak.sh <label> [VAR=value ...]: one `make medaka` of the unedited tree with the build cache off, inside the
+# calling scope; prints the wall time, the phases and the scope's peak memory (all processes together).
+R=<tree>
+S=<scratch>
+label=$1; shift
+rm -f "$R/.medaka.srcstamp"
+/usr/bin/time -f "%e wall %U user %S sys" -o $S/mempeak.$label.time env "$@" MEDAKA_BUILD_CACHE_DIR= python3 -I $S/tsrun.py sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > $S/mempeak.$label.log 2>&1
+cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+echo "$label: $(cat $S/mempeak.$label.time); peak $(( $(cat $cg/memory.peak) / 1048576 )) MiB"
+grep "builder -> \|codegen:\|link done\|BUILT\|FAIL" $S/mempeak.$label.log | cut -c1-150
