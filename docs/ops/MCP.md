@@ -330,8 +330,11 @@ answer.
   A byte-pinned file, and formatted text that would not parse, are left as they are
   and make the result an error; the other files are formatted all the same.
 
-- **The delta** of a rename comes from two checks by this compiler, under one profile: the
-  sources on disk, and the same with the edits. `new`, `gone` and `unchangedCount` compare
+- **The delta** of a rename comes from checks by this compiler, under one profile. The
+  sources with the edits are checked first. With no error in them the rename is done:
+  `checked.compared` is `false`, `new` and `gone` are empty, and `unchanged` holds the
+  warnings that are there after it. With an error, the sources on disk are checked too,
+  to tell which errors are new. `new`, `gone` and `unchangedCount` compare
   diagnostics by file, code, severity and place, the place moved by the edits; messages are
   not compared, since a rename changes names inside them. Where the text under a diagnostic
   was itself edited and a diagnostic with the same file, code and severity stands there
@@ -426,7 +429,7 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
 | `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?}` |
 | `medaka_find` with `file` and `what: "uses"` | `{"file", "exports": [{"name", "kind", "uses", "files", "doubtful"}], "private"}` |
-| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount`, `mentions`, `mentionsEdited` and `mentionsStale`; or `{"refused", "code", "reason", "places"}` with `isError` |
+| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "compared", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount`, `mentions`, `mentionsEdited` and `mentionsStale`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
 The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).

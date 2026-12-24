@@ -21,7 +21,7 @@ import tools.agent_symbols.{
   Coverage(..), Session, Site, Snapshot, Target, coverageOf, isCurrent,
   snapshotRoot, sourceText
 }
-import tools.change_check.{ChangeCheck(..), Toolchain(..), checkChange}
+import tools.change_check.{ChangeCheck(..), Toolchain(..), checkAfterFirst}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
 import tools.field_uses.{FieldCheck(..)}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -226,6 +226,7 @@ deltaReport snap edits check isExported listsKept =
                   ("files", names (take mostNames check.ccChecked)),
                   ("profile", profile),
                   ("compiler", JString (buildFingerprint ())),
+                  ("compared", JBool check.ccCompared),
                 ]
                 ++ (if isExported then
                   [("notSearched", JString (notSearched snap))]
@@ -251,8 +252,14 @@ deltaReport snap edits check isExported listsKept =
           [("incomplete", jObject (fst missing))]),
     drLines =
       [
-          deltaHeadline delta kept,
-          "Checked before and after, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{loadedBy check.ccEntries}.",
+          if check.ccCompared then
+            deltaHeadline delta kept
+          else
+            afterHeadline kept,
+          if check.ccCompared then
+            "Checked before and after, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{loadedBy check.ccEntries}."
+          else
+            "Checked after the change, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{loadedBy check.ccEntries}. With no error after it, the project as it was needed no check.",
         ]
         ++ (if isExported then ["\{notSearched snap}."] else [])
         ++ (match notLoaded
@@ -280,10 +287,7 @@ deltaReport snap edits check isExported listsKept =
           unclear
         ++ (if listsKept then
           section
-            (if length kept > mostKept then
-              "Unchanged, the first \{intToString mostKept}"
-            else
-              "Unchanged")
+            (keptTitle check.ccCompared (length kept > mostKept))
             keptFiles
         else
           []),
@@ -296,6 +300,20 @@ export
 profileText : Option String -> String
 profileText None = " and no target profile"
 profileText (Some name) = " under the profile \{name}"
+
+-- The first line for a change whose sources alone were checked, and have no error.
+afterHeadline : List Finding -> String
+afterHeadline [] = "No diagnostics after the change."
+afterHeadline kept =
+  "No errors after the change, \{counted (length kept) "warning"}."
+
+-- The title over the diagnostics that are there after a change as they were before
+-- it, or, where the project before was not checked, over all that are there.
+keptTitle : Bool -> Bool -> String
+keptTitle True False = "Unchanged"
+keptTitle True True = "Unchanged, the first \{intToString mostKept}"
+keptTitle False False = "After the change"
+keptTitle False True = "After the change, the first \{intToString mostKept}"
 
 deltaHeadline : Delta -> List Finding -> String
 deltaHeadline delta kept =
@@ -473,7 +491,7 @@ renameCheck toolchain snap limit last edits =
   match !last
     Some (held, check) if held == texts => check
     _ =>
-      let check = checkChange toolchain snap limit (movesOf edits) edits
+      let check = checkAfterFirst toolchain snap limit (movesOf edits) edits
       last := Some (texts, check)
       check
 
