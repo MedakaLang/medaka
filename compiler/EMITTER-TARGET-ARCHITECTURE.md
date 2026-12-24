@@ -204,10 +204,12 @@ entry-created result tables and emitter-side reconstruction hints.
 
 `wasmReachPass`'s post-lower pruning is landed as the plan's wasm-only field
 `wasmOnlyReach` (`buildEmitPlanReached`, used by the two wasm modules entries).
-Native does not share it: whole mode emits `define internal`, so clang's
-GlobalDCE already drops the same functions and the pass would buy no measurable
-CPU time, and the prelude-object halves must be identity, since the prelude half
-has to define every symbol a program half may link against.
+Native whole mode runs the same reach (`ir/dispatch_reach.mdk`) as the lowering
+pass `reach`, under `PassConfig.closedRoots`: clang would
+drop the same functions, but only after the emitter wrote and audited them and
+clang parsed them, which was most of a small program's build. The prelude-object
+halves, units and packages must be identity, since each has to define every
+symbol another module may link against.
 
 ### R6. The Core validator
 

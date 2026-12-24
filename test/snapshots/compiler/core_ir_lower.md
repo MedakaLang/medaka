@@ -1,5 +1,5 @@
 # META
-source_lines=4179
+source_lines=4306
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -21,6 +21,7 @@ import types.symbol_origins.{
 
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders}
+import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
@@ -1154,7 +1155,9 @@ lowerProgramWithFactsConfigured config facts prog =
       pcWholeProgram = False,
       pcInterpreted = False,
       pcJitted = False,
+      pcClosedRoots = None,
       pcLinked = noLinkedRows,
+      pcEntries = [],
     }
     interpPasses
     (lowerProgramWith facts None [] noLinkedRows prog)
@@ -1186,7 +1189,9 @@ lowerTypedProgramConfigured config facts prog =
       pcWholeProgram = False,
       pcInterpreted = False,
       pcJitted = False,
+      pcClosedRoots = None,
       pcLinked = noLinkedRows,
+      pcEntries = [],
     }
     interpPasses
     (lowerProgramWith facts (Some dispositions) [] noLinkedRows prog)
@@ -1497,19 +1502,21 @@ lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassRun
 lowerProgramEmitPasses passes config linked facts pins prog =
   let sited = siteTrapCalls facts linked prog
+  let lowered = lowerProgramWith facts facts.pfDispositions pins linked sited
   runPasses
     config
-    (emitPassCtx config linked facts sited prog)
+    (emitPassCtx config linked facts sited prog lowered)
     passes
-    (lowerProgramWith facts facts.pfDispositions pins linked sited)
+    lowered
 
 emitPassCtx : PassConfig ->
   LinkedRows ->
   ProgramFacts ->
   List Decl ->
   List Decl ->
+  CProgram ->
   PassCtx
-emitPassCtx config linked facts sited prog = PassCtx {
+emitPassCtx config linked facts sited prog (CProgram _ _ _ entries _ _) = PassCtx {
   pcFacts = facts,
   pcDecls = prog,
   pcSited = sited,
@@ -1523,7 +1530,9 @@ emitPassCtx config linked facts sited prog = PassCtx {
   pcWholeProgram = config.wholeProgram,
   pcInterpreted = config.interpreted,
   pcJitted = config.jitted,
+  pcClosedRoots = config.closedRoots,
   pcLinked = linked,
+  pcEntries = entries,
 }
 
 -- The emitting lowering of one unit of a program emitted a unit at a time,
@@ -1540,15 +1549,10 @@ lowerUnit : LinkedRows ->
 lowerUnit linked config facts prog =
   let unitConfig = { config | wholeProgram = False }
   let sited = siteTrapCalls facts linked prog
-  let ctx = emitPassCtx unitConfig linked facts sited prog
+  let lowered = lowerProgramWith facts facts.pfDispositions [] linked sited
+  let ctx = emitPassCtx unitConfig linked facts sited prog lowered
   let (optimising, preparing) = passesUpTo "direct-sole-impl" emitPasses []
-  let optimised =
-    programOrPanic
-      (runPasses
-        unitConfig
-        ctx
-        optimising
-        (lowerProgramWith facts facts.pfDispositions [] linked sited))
+  let optimised = programOrPanic (runPasses unitConfig ctx optimising lowered)
   (programOrPanic (runPasses unitConfig ctx preparing optimised), optimised)
 
 -- [passes] split before the pass named [name].
@@ -1812,7 +1816,10 @@ data PassCtx = PassCtx {
   pcWholeProgram : Bool,
   pcInterpreted : Bool,
   pcJitted : Bool,
+  pcClosedRoots : Option (List String),
   pcLinked : LinkedRows,
+  -- the impl entries of the program as lowered, before any pass
+  pcEntries : List CImplEntry,
 }
 
 namedPass : String -> (PassCtx -> CProgram -> CProgram) -> CorePass PassCtx
@@ -1843,15 +1850,20 @@ emitPassesWith specialize =
   [
       -- the facts are the program's from here on, so its constructor plan
       -- goes in with them
-      namedPass "decl-facts" (c p =>
-        withConstructorPlan
-          (withDeclFacts
-            (emitDeclFacts
-              c.pcFacts
-              c.pcSited
-              (cprogramSymbolOrigins p)
-              c.pcLinked)
-            p)),
+      namedPass
+        "decl-facts"
+        (c p =>
+          withConstructorPlan
+            (withDeclFacts
+              (emitDeclFacts
+                c.pcFacts
+                c.pcSited
+                (cprogramSymbolOrigins p)
+                c.pcLinked)
+              p)),
+      -- after the declaration facts, which are the whole program's, and before
+      -- every pass that rewrites a body
+      namedPass "reach" (c p => closedReach c p),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
       namedPass
@@ -1864,8 +1876,11 @@ emitPassesWith specialize =
         (c p => saturateExternCalls c.pcFacts c.pcDecls p),
       -- optimization slot: passes here run before the stamps below, so eta, call
       -- modes, tail marks and binder stamps all see their output
-      -- typed lowering only: the rewrite preserves meaning only when elaboration
-      -- typed every node.
+      -- typed lowering only: the untyped lowering takes a value's representation
+      -- from the declared signature of a call head (the binder rows
+      -- `stampDeclaredSignatures` writes), so a rewrite that deletes a call head
+      -- deletes that evidence.  The rewrite preserves meaning only when
+      -- elaboration typed every node.
       namedPass "specialize-dictionaries" (c p =>
         typedOnly c.pcLowering (specialize c.pcNoInline) p),
       namedPass "rename-capturing-locals" (c p =>
@@ -1914,7 +1929,7 @@ emitPassesWith specialize =
       namedPass "direct-sole-impl" (c p =>
         typedOnly
           c.pcLowering
-          (wholeProgramOnly c.pcWholeProgram directSoleImpl)
+          (wholeProgramOnly c.pcWholeProgram (directSoleImpl c.pcEntries))
           p),
       namedPass
         "lift-local-functions"
@@ -1930,6 +1945,13 @@ emitPassesWith specialize =
     ]
     ++ finishPasses
     ++ [namedPass "lower-externs" (c p => lowerExterns c.pcFacts c.pcDecls p)]
+
+-- Keep what a run of a closed program can use; a program with no closed roots is
+-- left whole.
+closedReach : PassCtx -> CProgram -> CProgram
+closedReach c p = match c.pcClosedRoots
+  Some roots => reachProgram roots p
+  None => p
 
 -- A pass whose result depends on the program being all of it.
 wholeProgramOnly : Bool -> (CProgram -> CProgram) -> CProgram -> CProgram
@@ -4050,6 +4072,102 @@ tyHeadName (TyNamed _ t _) = tyHeadName t
 tyHeadName (TyQual t _ _) = tyHeadName t
 tyHeadName _ = ""
 
+-- ── an untyped lowering's rows, from the signatures the source declares ──────
+-- An untyped lowering stamps every source binder `RTValue`, so a backend takes its
+-- generic path for all of them.  A top-level function whose `DTypeSig` names
+-- builtin scalar types has already said what its parameters hold and what it
+-- returns; this states that as the rows an elaboration would have published, so
+-- the generic path is left to the binders the source does not type.  A
+-- parameter or result whose declared head is not a builtin scalar keeps its
+-- `RTValue`, and a function whose clauses take a different number of parameters
+-- than its signature declares (an eta-reduced definition) is left alone.
+export
+stampDeclaredSignatures : List Decl -> CProgram -> CProgram
+stampDeclaredSignatures decls (prog@(CProgram groups _ _ _ _ facts)) =
+  let sigs = declaredScalarSigs decls
+  let edits = BM.fromList (flatMap (bindSigEdits sigs) groups)
+  withBinderRows (map (applyRowEdit edits) facts.factBinders) prog
+
+-- What a signature changes about one row: the type the binder holds and, for a
+-- function, the type it returns.
+data RowEdit = RowEdit (Option RuntimeType) (Option RuntimeType)
+
+declaredScalarSigs : List Decl ->
+  OrdMap (List (Option RuntimeType), Option RuntimeType)
+declaredScalarSigs decls =
+  omFromPairs (reverseL (flatMap declaredScalarSig decls)) omEmpty
+
+declaredScalarSig : Decl ->
+  List (String, (List (Option RuntimeType), Option RuntimeType))
+declaredScalarSig (DTypeSig _ name ty _) = [
+  (
+    name,
+    (
+      map (t => scalarHeadType (tyHeadName t)) (methodArgTys ty),
+      scalarHeadType (tyHeadName (methodRetTy ty)),
+    ),
+  ),
+]
+declaredScalarSig (DAttrib _ inner) = declaredScalarSig inner
+declaredScalarSig _ = []
+
+scalarHeadType : String -> Option RuntimeType
+scalarHeadType "Int" = Some RTInt
+scalarHeadType "Float" = Some RTFloat
+scalarHeadType "Bool" = Some RTBool
+scalarHeadType "Char" = Some RTChar
+scalarHeadType "String" = Some RTString
+scalarHeadType "Unit" = Some RTUnit
+scalarHeadType "U64" = Some RTU64
+scalarHeadType "I64" = Some RTI64
+scalarHeadType "U32" = Some RTU32
+scalarHeadType "I32" = Some RTI32
+scalarHeadType "U16" = Some RTU16
+scalarHeadType "U8" = Some RTU8
+scalarHeadType _ = None
+
+bindSigEdits : OrdMap (List (Option RuntimeType), Option RuntimeType) ->
+  CBind ->
+  List (Int, RowEdit)
+bindSigEdits sigs (CBind name clauses _ bid) = match omLookup name sigs
+  None => []
+  Some (ptys, ret) =>
+    if allList (clauseTakes (listLen ptys)) clauses then
+      (binderOrdinal bid, functionSigEdit ptys ret)
+        :: flatMap (clauseParamEdits ptys) clauses
+    else
+      []
+
+clauseTakes : Int -> CClause -> Bool
+clauseTakes n (CClause pats _) = listLen pats == n
+
+-- A value binding holds what its signature declares; a function returns it.
+functionSigEdit : List (Option RuntimeType) -> Option RuntimeType -> RowEdit
+functionSigEdit [] ret = RowEdit ret ret
+functionSigEdit _ ret = RowEdit None ret
+
+clauseParamEdits : List (Option RuntimeType) -> CClause -> List (Int, RowEdit)
+clauseParamEdits ptys (CClause pats _) = paramSigEdits ptys pats
+
+paramSigEdits : List (Option RuntimeType) -> List Pat -> List (Int, RowEdit)
+paramSigEdits ((Some t) :: tys) ((PVar _ _ bid) :: pats) =
+  (binderOrdinal bid, RowEdit (Some t) None) :: paramSigEdits tys pats
+paramSigEdits (_ :: tys) (_ :: pats) = paramSigEdits tys pats
+paramSigEdits _ _ = []
+
+applyRowEdit : BM.Map Int RowEdit -> BinderRow -> BinderRow
+applyRowEdit edits row = match BM.get (binderOrdinal row.brId) edits
+  Some (RowEdit ty ret) => BinderRow {
+    brId = row.brId,
+    brName = row.brName,
+    brType = optionOr row.brType ty,
+    brReturns = match ret
+      Some t => Some t
+      None => row.brReturns,
+    brSigned = row.brSigned,
+  }
+  None => row
+
 -- The canonical typed producer lives in `types.typecheck`, but this guard is a
 -- property of the FINISHED bare-name-keyed emitter table rather than of one
 -- module's typecheck.  Keeping the validator here lets both the typed carrier and
@@ -4108,6 +4226,15 @@ ffiCheckExternRowsDistinct seen ((n, (sym, sh)) :: rest) =
 -- cannot be stricter or looser than the table it is protecting.
 ffiRowShapeKey : (List String, String) -> String
 ffiRowShapeKey (args, ret) = "\{joinWith "," args} -> \{ret}"
+
+-- the RESULT type of a (possibly-constrained, possibly-effectful) function type
+-- (the `r` of `a -> b -> … -> r`); a non-function type is its own result.
+methodRetTy : Ty -> Ty
+methodRetTy (TyConstrained _ t) = methodRetTy t
+methodRetTy (TyEffect _ _ t) = methodRetTy t
+methodRetTy (TyFun _ b) = methodRetTy b
+methodRetTy (TyQual t _ _) = methodRetTy t
+methodRetTy t = t
 
 -- positions (0-based) whose type is a TyFun whose result mentions a param.
 selfFnPositions : Int -> List Ty -> List String -> List Int
@@ -4187,6 +4314,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true) (mem "originKey" false) (mem "functionOrigin" false) (mem "singleProgramOrigins" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "lowerExterns" false) (mem "saturateExternCalls" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "InlineReach" true) (mem "inlineCallsFor" false) (mem "inlineRound" false))))
 (DUse false (UseGroup ("ir" "core_opt_devirt") ((mem "directSoleImpl" false))))
 (DUse false (UseGroup ("ir" "core_opt_lift") ((mem "liftLocalFunctions" false))))
@@ -4562,11 +4690,11 @@ nodeTag _ = "?"
 (DTypeSig true "lowerProgramWithFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))
 (DFunDef false "lowerProgramWithFacts" ((PVar "facts") (PVar "prog")) (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EVar "lowerProgramWithFactsConfigured") (EVar "defaultPassConfig")) (EVar "facts")) (EVar "prog"))))
 (DTypeSig true "lowerProgramWithFactsConfigured" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassRun")))))
-(DFunDef false "lowerProgramWithFactsConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "UntypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcLinked" (EVar "noLinkedRows"))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EVar "None")) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))
+(DFunDef false "lowerProgramWithFactsConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "UntypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcClosedRoots" (EVar "None")) (fa "pcLinked" (EVar "noLinkedRows")) (fa "pcEntries" (EListLit))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EVar "None")) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))
 (DTypeSig true "lowerTypedProgramWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))
 (DFunDef false "lowerTypedProgramWith" ((PVar "facts") (PVar "prog")) (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EVar "lowerTypedProgramConfigured") (EVar "defaultPassConfig")) (EVar "facts")) (EVar "prog"))))
 (DTypeSig true "lowerTypedProgramConfigured" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassRun")))))
-(DFunDef false "lowerTypedProgramConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "disposition table: no elaboration has published one"))) (EFieldAccess (EVar "facts") "pfDispositions"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "TypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcLinked" (EVar "noLinkedRows"))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EApp (EVar "Some") (EVar "dispositions"))) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))))
+(DFunDef false "lowerTypedProgramConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "disposition table: no elaboration has published one"))) (EFieldAccess (EVar "facts") "pfDispositions"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "TypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcClosedRoots" (EVar "None")) (fa "pcLinked" (EVar "noLinkedRows")) (fa "pcEntries" (EListLit))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EApp (EVar "Some") (EVar "dispositions"))) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))))
 (DTypeSig false "lowerProgramWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "Option") (TyCon "DispositionTable")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram")))))))
 (DFunDef false "lowerProgramWith" ((PVar "facts") (PVar "dispositions") (PVar "pins") (PVar "linked") (PVar "prog")) (EBlock (DoLet false false (PVar "origins") (EApp (EApp (EVar "originsFor") (EVar "facts")) (EVar "prog"))) (DoLet false false (PVar "groups") (EApp (EApp (EVar "lowerGroupsRaw") (EVar "facts")) (EVar "prog"))) (DoLet false false (PVar "ctorTypes") (EApp (EVar "buildCtorToType") (EVar "prog"))) (DoLet false false (PVar "impls") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerImplsRaw") (EVar "facts")) (EApp (EVar "buildIfaceDispatch") (EVar "prog"))) (EApp (EVar "instanceReqCounts") (EVar "prog"))) (EApp (EVar "declaredMethodArities") (EVar "prog"))) (EVar "dispositions")) (EApp (EApp (EVar "heirsOf") (EVar "linked")) (EVar "prog"))) (EVar "prog"))) (DoLet false false (PVar "symbols") (EApp (EApp (EApp (EApp (EVar "projectOrigins") (EVar "origins")) (EVar "groups")) (EVar "ctorTypes")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EVar "stampImplSymbolsWith") (EApp (EVar "isSome") (EFieldAccess (EVar "linked") "linkedUnit"))) (EVar "pins")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EApp (EVar "ctorArities") (EVar "prog"))) (EVar "ctorTypes")) (EVar "impls")) (EApp (EVar "methodContextSlotCounts") (EVar "prog"))) (ERecordUpdate (EVar "noDeclFacts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (EVar "symbols"))))))))))
 (DTypeSig false "noLetCheck" (TyFun (TyCon "Pat") (TyCon "Bool")))
@@ -4652,11 +4780,11 @@ nodeTag _ = "?"
 (DTypeSig true "lowerProgramEmitReported" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "PassRun") (TyCon "String")))))))
 (DFunDef false "lowerProgramEmitReported" ((PVar "config") (PVar "facts") (PVar "pins") (PVar "prog")) (EBlock (DoLet false false (PVar "report") (EApp (EVar "Ref") (ELit (LString "[dictionary-specialization v1]\nskipped: untyped-lowering\n[/dictionary-specialization]")))) (DoLet false true (PVar "specialize") (ELam ((PVar "excluded")) (ELam ((PVar "p")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "text")) (EApp (EApp (EApp (EVar "specializeWithReport") (EVar "defaultSpecializeBudget")) (EVar "excluded")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "report")) (EVar "text"))) (DoExpr (EVar "out")))))) (DoLet false false (PVar "run") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitPasses") (EApp (EVar "emitPassesWith") (EVar "specialize"))) (EVar "config")) (EVar "noLinkedRows")) (EVar "facts")) (EVar "pins")) (EVar "prog"))) (DoExpr (ETuple (EVar "run") (EUnOp "!" (EVar "report"))))))
 (DTypeSig false "lowerProgramEmitPasses" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyFun (TyCon "PassConfig") (TyFun (TyCon "LinkedRows") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassRun"))))))))
-(DFunDef false "lowerProgramEmitPasses" ((PVar "passes") (PVar "config") (PVar "linked") (PVar "facts") (PVar "pins") (PVar "prog")) (EBlock (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "config")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog"))) (EVar "passes")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "pins")) (EVar "linked")) (EVar "sited"))))))
-(DTypeSig false "emitPassCtx" (TyFun (TyCon "PassConfig") (TyFun (TyCon "LinkedRows") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassCtx")))))))
-(DFunDef false "emitPassCtx" ((PVar "config") (PVar "linked") (PVar "facts") (PVar "sited") (PVar "prog")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "sited")) (fa "pcLowering" (EMatch (EFieldAccess (EVar "facts") "pfDispositions") (arm (PCon "Some" PWild) () (EVar "TypedLowering")) (arm (PCon "None") () (EVar "UntypedLowering")))) (fa "pcFieldOrders" (EApp (EVar "declaredRecordFieldOrders") (EVar "prog"))) (fa "pcNoInline" (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "prog")) (EFieldAccess (EVar "config") "noInline"))) (fa "pcWholeProgram" (EFieldAccess (EVar "config") "wholeProgram")) (fa "pcInterpreted" (EFieldAccess (EVar "config") "interpreted")) (fa "pcJitted" (EFieldAccess (EVar "config") "jitted")) (fa "pcLinked" (EVar "linked")))))
+(DFunDef false "lowerProgramEmitPasses" ((PVar "passes") (PVar "config") (PVar "linked") (PVar "facts") (PVar "pins") (PVar "prog")) (EBlock (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "pins")) (EVar "linked")) (EVar "sited"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "config")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog")) (EVar "lowered"))) (EVar "passes")) (EVar "lowered")))))
+(DTypeSig false "emitPassCtx" (TyFun (TyCon "PassConfig") (TyFun (TyCon "LinkedRows") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "PassCtx"))))))))
+(DFunDef false "emitPassCtx" ((PVar "config") (PVar "linked") (PVar "facts") (PVar "sited") (PVar "prog") (PCon "CProgram" PWild PWild PWild (PVar "entries") PWild PWild)) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "sited")) (fa "pcLowering" (EMatch (EFieldAccess (EVar "facts") "pfDispositions") (arm (PCon "Some" PWild) () (EVar "TypedLowering")) (arm (PCon "None") () (EVar "UntypedLowering")))) (fa "pcFieldOrders" (EApp (EVar "declaredRecordFieldOrders") (EVar "prog"))) (fa "pcNoInline" (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "prog")) (EFieldAccess (EVar "config") "noInline"))) (fa "pcWholeProgram" (EFieldAccess (EVar "config") "wholeProgram")) (fa "pcInterpreted" (EFieldAccess (EVar "config") "interpreted")) (fa "pcJitted" (EFieldAccess (EVar "config") "jitted")) (fa "pcClosedRoots" (EFieldAccess (EVar "config") "closedRoots")) (fa "pcLinked" (EVar "linked")) (fa "pcEntries" (EVar "entries")))))
 (DTypeSig true "lowerUnit" (TyFun (TyCon "LinkedRows") (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "CProgram") (TyCon "CProgram")))))))
-(DFunDef false "lowerUnit" ((PVar "linked") (PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "unitConfig") (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False"))))) (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "unitConfig")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog"))) (DoLet false false (PTuple (PVar "optimising") (PVar "preparing")) (EApp (EApp (EApp (EVar "passesUpTo") (ELit (LString "direct-sole-impl"))) (EVar "emitPasses")) (EListLit))) (DoLet false false (PVar "optimised") (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "optimising")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EListLit)) (EVar "linked")) (EVar "sited"))))) (DoExpr (ETuple (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "preparing")) (EVar "optimised"))) (EVar "optimised")))))
+(DFunDef false "lowerUnit" ((PVar "linked") (PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "unitConfig") (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False"))))) (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EListLit)) (EVar "linked")) (EVar "sited"))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "unitConfig")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog")) (EVar "lowered"))) (DoLet false false (PTuple (PVar "optimising") (PVar "preparing")) (EApp (EApp (EApp (EVar "passesUpTo") (ELit (LString "direct-sole-impl"))) (EVar "emitPasses")) (EListLit))) (DoLet false false (PVar "optimised") (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "optimising")) (EVar "lowered")))) (DoExpr (ETuple (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "preparing")) (EVar "optimised"))) (EVar "optimised")))))
 (DTypeSig false "passesUpTo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))))))
 (DFunDef false "passesUpTo" (PWild (PList) (PVar "before")) (ETuple (EApp (EVar "reverseL") (EVar "before")) (EListLit)))
 (DFunDef false "passesUpTo" ((PVar "name") (PCons (PVar "pass") (PVar "rest")) (PVar "before")) (EIf (EBinOp "==" (EFieldAccess (EVar "pass") "passName") (EVar "name")) (ETuple (EApp (EVar "reverseL") (EVar "before")) (EBinOp "::" (EVar "pass") (EVar "rest"))) (EApp (EApp (EApp (EVar "passesUpTo") (EVar "name")) (EVar "rest")) (EBinOp "::" (EVar "pass") (EVar "before")))))
@@ -4687,7 +4815,7 @@ nodeTag _ = "?"
 (DFunDef false "mintedRow" ((PVar "bid") (PVar "x") (PCon "FunctionBinder" (PVar "clauses"))) (EBlock (DoLet false false (PVar "ret") (EMatch (EVar "clauses") (arm (PList (PCon "CClause" PWild (PVar "body"))) () (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EApp (EVar "obviousRuntimeType") (EVar "body")))) (arm PWild () (EVar "RTValue")))) (DoLet false false (PVar "self") (EIf (EApp (EApp (EVar "allList") (EVar "clauseHasParams")) (EVar "clauses")) (EVar "RTValue") (EVar "ret"))) (DoExpr (ERecordCreate "BinderRow" ((fa "brId" (EVar "bid")) (fa "brName" (EVar "x")) (fa "brType" (EVar "self")) (fa "brReturns" (EApp (EVar "Some") (EVar "ret"))) (fa "brSigned" (EVar "False")))))))
 (DTypeSig false "untypedRow" (TyFun (TyCon "BinderId") (TyFun (TyCon "String") (TyFun (TyCon "BinderSite") (TyCon "BinderRow")))))
 (DFunDef false "untypedRow" ((PVar "bid") (PVar "x") (PVar "site")) (ERecordCreate "BinderRow" ((fa "brId" (EVar "bid")) (fa "brName" (EVar "x")) (fa "brType" (EVar "RTValue")) (fa "brReturns" (EMatch (EVar "site") (arm (PCon "FunctionBinder" PWild) () (EApp (EVar "Some") (EVar "RTValue"))) (arm (PCon "PatternBinder" PWild) () (EVar "None")))) (fa "brSigned" (EVar "False")))))
-(DData Private "PassCtx" () ((variant "PassCtx" (ConNamed (field "pcFacts" (TyCon "ProgramFacts")) (field "pcDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcSited" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcLowering" (TyCon "Lowering")) (field "pcFieldOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "pcNoInline" (TyApp (TyCon "List") (TyCon "String"))) (field "pcWholeProgram" (TyCon "Bool")) (field "pcInterpreted" (TyCon "Bool")) (field "pcJitted" (TyCon "Bool")) (field "pcLinked" (TyCon "LinkedRows"))))) ())
+(DData Private "PassCtx" () ((variant "PassCtx" (ConNamed (field "pcFacts" (TyCon "ProgramFacts")) (field "pcDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcSited" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcLowering" (TyCon "Lowering")) (field "pcFieldOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "pcNoInline" (TyApp (TyCon "List") (TyCon "String"))) (field "pcWholeProgram" (TyCon "Bool")) (field "pcInterpreted" (TyCon "Bool")) (field "pcJitted" (TyCon "Bool")) (field "pcClosedRoots" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))) (field "pcLinked" (TyCon "LinkedRows")) (field "pcEntries" (TyApp (TyCon "List") (TyCon "CImplEntry")))))) ())
 (DTypeSig false "namedPass" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "PassCtx") (TyFun (TyCon "CProgram") (TyCon "CProgram"))) (TyApp (TyCon "CorePass") (TyCon "PassCtx")))))
 (DFunDef false "namedPass" ((PVar "passName") (PVar "f")) (ERecordCreate "CorePass" ((fa "passName" (EVar "passName")) (fa "passRun" (EVar "f")))))
 (DTypeSig false "programOrPanic" (TyFun (TyCon "PassRun") (TyCon "CProgram")))
@@ -4697,7 +4825,9 @@ nodeTag _ = "?"
 (DTypeSig false "emitPasses" (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))
 (DFunDef false "emitPasses" () (EApp (EVar "emitPassesWith") (EVar "specializeDictionaries")))
 (DTypeSig false "emitPassesWith" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))) (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx")))))
-(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EVar "withConstructorPlan") (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "planConstructors") (EVar "p")))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "take-lambda-params"))) (ELam (PWild (PVar "p")) (EApp (EVar "takeLambdaParams") (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "split-wrapped-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EApp (EVar "splitWrappedFunctions") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EApp (EApp (EApp (EVar "inlineRound") (ELit (LString "r"))) (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rewrap-forwards"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EVar "rewrapForwards")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resaturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EVar "directSoleImpl"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "site-generic-int"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "siteGenericInt") (EFieldAccess (EVar "c") "pcWholeProgram"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
+(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EVar "withConstructorPlan") (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "reach"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "closedReach") (EVar "c")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "planConstructors") (EVar "p")))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "take-lambda-params"))) (ELam (PWild (PVar "p")) (EApp (EVar "takeLambdaParams") (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "split-wrapped-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EApp (EVar "splitWrappedFunctions") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EApp (EApp (EApp (EVar "inlineRound") (ELit (LString "r"))) (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rewrap-forwards"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EVar "rewrapForwards")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resaturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EApp (EVar "directSoleImpl") (EFieldAccess (EVar "c") "pcEntries")))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "site-generic-int"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "siteGenericInt") (EFieldAccess (EVar "c") "pcWholeProgram"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
+(DTypeSig false "closedReach" (TyFun (TyCon "PassCtx") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "closedReach" ((PVar "c") (PVar "p")) (EMatch (EFieldAccess (EVar "c") "pcClosedRoots") (arm (PCon "Some" (PVar "roots")) () (EApp (EApp (EVar "reachProgram") (EVar "roots")) (EVar "p"))) (arm (PCon "None") () (EVar "p"))))
 (DTypeSig false "wholeProgramOnly" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "wholeProgramOnly" ((PCon "True") (PVar "f") (PVar "p")) (EApp (EVar "f") (EVar "p")))
 (DFunDef false "wholeProgramOnly" ((PCon "False") PWild (PVar "p")) (EVar "p"))
@@ -5367,6 +5497,44 @@ nodeTag _ = "?"
 (DFunDef false "tyHeadName" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyHeadName") (EVar "t")))
 (DFunDef false "tyHeadName" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyHeadName") (EVar "t")))
 (DFunDef false "tyHeadName" (PWild) (ELit (LString "")))
+(DTypeSig true "stampDeclaredSignatures" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "stampDeclaredSignatures" ((PVar "decls") (PAs "prog" (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "sigs") (EApp (EVar "declaredScalarSigs") (EVar "decls"))) (DoLet false false (PVar "edits") (EApp (EVar "BM.fromList") (EApp (EApp (EVar "flatMap") (EApp (EVar "bindSigEdits") (EVar "sigs"))) (EVar "groups")))) (DoExpr (EApp (EApp (EVar "withBinderRows") (EApp (EApp (EVar "map") (EApp (EVar "applyRowEdit") (EVar "edits"))) (EFieldAccess (EVar "facts") "factBinders"))) (EVar "prog")))))
+(DData Private "RowEdit" () ((variant "RowEdit" (ConPos (TyApp (TyCon "Option") (TyCon "RuntimeType")) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))) ())
+(DTypeSig false "declaredScalarSigs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))))
+(DFunDef false "declaredScalarSigs" ((PVar "decls")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EVar "declaredScalarSig")) (EVar "decls")))) (EVar "omEmpty")))
+(DTypeSig false "declaredScalarSig" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyApp (TyCon "Option") (TyCon "RuntimeType")))))))
+(DFunDef false "declaredScalarSig" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") PWild)) (EListLit (ETuple (EVar "name") (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EVar "scalarHeadType") (EApp (EVar "tyHeadName") (EVar "t"))))) (EApp (EVar "methodArgTys") (EVar "ty"))) (EApp (EVar "scalarHeadType") (EApp (EVar "tyHeadName") (EApp (EVar "methodRetTy") (EVar "ty"))))))))
+(DFunDef false "declaredScalarSig" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "declaredScalarSig") (EVar "inner")))
+(DFunDef false "declaredScalarSig" (PWild) (EListLit))
+(DTypeSig false "scalarHeadType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RuntimeType"))))
+(DFunDef false "scalarHeadType" ((PLit (LString "Int"))) (EApp (EVar "Some") (EVar "RTInt")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Float"))) (EApp (EVar "Some") (EVar "RTFloat")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Bool"))) (EApp (EVar "Some") (EVar "RTBool")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Char"))) (EApp (EVar "Some") (EVar "RTChar")))
+(DFunDef false "scalarHeadType" ((PLit (LString "String"))) (EApp (EVar "Some") (EVar "RTString")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Unit"))) (EApp (EVar "Some") (EVar "RTUnit")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U64"))) (EApp (EVar "Some") (EVar "RTU64")))
+(DFunDef false "scalarHeadType" ((PLit (LString "I64"))) (EApp (EVar "Some") (EVar "RTI64")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U32"))) (EApp (EVar "Some") (EVar "RTU32")))
+(DFunDef false "scalarHeadType" ((PLit (LString "I32"))) (EApp (EVar "Some") (EVar "RTI32")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U16"))) (EApp (EVar "Some") (EVar "RTU16")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U8"))) (EApp (EVar "Some") (EVar "RTU8")))
+(DFunDef false "scalarHeadType" (PWild) (EVar "None"))
+(DTypeSig false "bindSigEdits" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyApp (TyCon "Option") (TyCon "RuntimeType")))) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "RowEdit"))))))
+(DFunDef false "bindSigEdits" ((PVar "sigs") (PCon "CBind" (PVar "name") (PVar "clauses") PWild (PVar "bid"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "ptys") (PVar "ret"))) () (EIf (EApp (EApp (EVar "allList") (EApp (EVar "clauseTakes") (EApp (EVar "listLen") (EVar "ptys")))) (EVar "clauses")) (EBinOp "::" (ETuple (EApp (EVar "binderOrdinal") (EVar "bid")) (EApp (EApp (EVar "functionSigEdit") (EVar "ptys")) (EVar "ret"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "clauseParamEdits") (EVar "ptys"))) (EVar "clauses"))) (EListLit)))))
+(DTypeSig false "clauseTakes" (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "Bool"))))
+(DFunDef false "clauseTakes" ((PVar "n") (PCon "CClause" (PVar "pats") PWild)) (EBinOp "==" (EApp (EVar "listLen") (EVar "pats")) (EVar "n")))
+(DTypeSig false "functionSigEdit" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyFun (TyApp (TyCon "Option") (TyCon "RuntimeType")) (TyCon "RowEdit"))))
+(DFunDef false "functionSigEdit" ((PList) (PVar "ret")) (EApp (EApp (EVar "RowEdit") (EVar "ret")) (EVar "ret")))
+(DFunDef false "functionSigEdit" (PWild (PVar "ret")) (EApp (EApp (EVar "RowEdit") (EVar "None")) (EVar "ret")))
+(DTypeSig false "clauseParamEdits" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "RowEdit"))))))
+(DFunDef false "clauseParamEdits" ((PVar "ptys") (PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "paramSigEdits") (EVar "ptys")) (EVar "pats")))
+(DTypeSig false "paramSigEdits" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "RowEdit"))))))
+(DFunDef false "paramSigEdits" ((PCons (PCon "Some" (PVar "t")) (PVar "tys")) (PCons (PCon "PVar" PWild PWild (PVar "bid")) (PVar "pats"))) (EBinOp "::" (ETuple (EApp (EVar "binderOrdinal") (EVar "bid")) (EApp (EApp (EVar "RowEdit") (EApp (EVar "Some") (EVar "t"))) (EVar "None"))) (EApp (EApp (EVar "paramSigEdits") (EVar "tys")) (EVar "pats"))))
+(DFunDef false "paramSigEdits" ((PCons PWild (PVar "tys")) (PCons PWild (PVar "pats"))) (EApp (EApp (EVar "paramSigEdits") (EVar "tys")) (EVar "pats")))
+(DFunDef false "paramSigEdits" (PWild PWild) (EListLit))
+(DTypeSig false "applyRowEdit" (TyFun (TyApp (TyApp (TyCon "BM.Map") (TyCon "Int")) (TyCon "RowEdit")) (TyFun (TyCon "BinderRow") (TyCon "BinderRow"))))
+(DFunDef false "applyRowEdit" ((PVar "edits") (PVar "row")) (EMatch (EApp (EApp (EVar "BM.get") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (EVar "edits")) (arm (PCon "Some" (PCon "RowEdit" (PVar "ty") (PVar "ret"))) () (ERecordCreate "BinderRow" ((fa "brId" (EFieldAccess (EVar "row") "brId")) (fa "brName" (EFieldAccess (EVar "row") "brName")) (fa "brType" (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "row") "brType")) (EVar "ty"))) (fa "brReturns" (EMatch (EVar "ret") (arm (PCon "Some" (PVar "t")) () (EApp (EVar "Some") (EVar "t"))) (arm (PCon "None") () (EFieldAccess (EVar "row") "brReturns")))) (fa "brSigned" (EFieldAccess (EVar "row") "brSigned"))))) (arm (PCon "None") () (EVar "row"))))
 (DTypeSig true "validateFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "validateFfiExternTypeNames" ((PVar "rows")) (EBlock (DoExpr (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "omEmpty")) (EApp (EApp (EVar "hostRows") (ELit (LString "c"))) (EVar "rows")))) (DoExpr (EVar "rows"))))
 (DTypeSig false "ffiCheckExternRowsDistinct" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyCon "Unit"))))
@@ -5374,6 +5542,12 @@ nodeTag _ = "?"
 (DFunDef false "ffiCheckExternRowsDistinct" ((PVar "seen") (PCons (PTuple (PVar "n") (PTuple (PVar "sym") (PVar "sh"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "ffiRowShapeKey") (EVar "sh"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ETuple (EVar "n") (EVar "k"))) (EVar "seen"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PVar "prev"))) ((GBool (EBinOp "==" (EVar "prev") (EVar "k")))) (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "seen")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "prevName") (PVar "prev"))) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration collision: the C symbol `")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is declared twice with different signatures.\ncolliding symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nMedaka names: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "externNamesApart") (EVar "sym")) (EVar "prevName")) (EVar "n")))) (ELit (LString "\ndeclaration 1: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\ndeclaration 2: "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol.")))))))))
 (DTypeSig false "ffiRowShapeKey" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String")))
 (DFunDef false "ffiRowShapeKey" ((PTuple (PVar "args") (PVar "ret"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "args")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString ""))))
+(DTypeSig false "methodRetTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DFunDef false "methodRetTy" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "methodRetTy") (EVar "t")))
+(DFunDef false "methodRetTy" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodRetTy") (EVar "t")))
+(DFunDef false "methodRetTy" ((PCon "TyFun" PWild (PVar "b"))) (EApp (EVar "methodRetTy") (EVar "b")))
+(DFunDef false "methodRetTy" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "methodRetTy") (EVar "t")))
+(DFunDef false "methodRetTy" ((PVar "t")) (EVar "t"))
 (DTypeSig false "selfFnPositions" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "selfFnPositions" (PWild (PList) PWild) (EListLit))
 (DFunDef false "selfFnPositions" ((PVar "i") (PCons (PVar "t") (PVar "ts")) (PVar "params")) (EIf (EApp (EApp (EVar "tyIsFunReturningSelf") (EVar "t")) (EVar "params")) (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EVar "selfFnPositions") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "ts")) (EVar "params"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "selfFnPositions") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "ts")) (EVar "params")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -5413,6 +5587,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true) (mem "originKey" false) (mem "functionOrigin" false) (mem "singleProgramOrigins" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "lowerExterns" false) (mem "saturateExternCalls" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
+(DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "InlineReach" true) (mem "inlineCallsFor" false) (mem "inlineRound" false))))
 (DUse false (UseGroup ("ir" "core_opt_devirt") ((mem "directSoleImpl" false))))
 (DUse false (UseGroup ("ir" "core_opt_lift") ((mem "liftLocalFunctions" false))))
@@ -5788,11 +5963,11 @@ nodeTag _ = "?"
 (DTypeSig true "lowerProgramWithFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))
 (DFunDef false "lowerProgramWithFacts" ((PVar "facts") (PVar "prog")) (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EVar "lowerProgramWithFactsConfigured") (EVar "defaultPassConfig")) (EVar "facts")) (EVar "prog"))))
 (DTypeSig true "lowerProgramWithFactsConfigured" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassRun")))))
-(DFunDef false "lowerProgramWithFactsConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "UntypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcLinked" (EVar "noLinkedRows"))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EVar "None")) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))
+(DFunDef false "lowerProgramWithFactsConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "UntypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcClosedRoots" (EVar "None")) (fa "pcLinked" (EVar "noLinkedRows")) (fa "pcEntries" (EListLit))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EVar "None")) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))
 (DTypeSig true "lowerTypedProgramWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram"))))
 (DFunDef false "lowerTypedProgramWith" ((PVar "facts") (PVar "prog")) (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EVar "lowerTypedProgramConfigured") (EVar "defaultPassConfig")) (EVar "facts")) (EVar "prog"))))
 (DTypeSig true "lowerTypedProgramConfigured" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassRun")))))
-(DFunDef false "lowerTypedProgramConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "disposition table: no elaboration has published one"))) (EFieldAccess (EVar "facts") "pfDispositions"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "TypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcLinked" (EVar "noLinkedRows"))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EApp (EVar "Some") (EVar "dispositions"))) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))))
+(DFunDef false "lowerTypedProgramConfigured" ((PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "dispositions") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "disposition table: no elaboration has published one"))) (EFieldAccess (EVar "facts") "pfDispositions"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "prog")) (fa "pcLowering" (EVar "TypedLowering")) (fa "pcFieldOrders" (EListLit)) (fa "pcNoInline" (EListLit)) (fa "pcWholeProgram" (EVar "False")) (fa "pcInterpreted" (EVar "False")) (fa "pcJitted" (EVar "False")) (fa "pcClosedRoots" (EVar "None")) (fa "pcLinked" (EVar "noLinkedRows")) (fa "pcEntries" (EListLit))))) (EVar "interpPasses")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EApp (EVar "Some") (EVar "dispositions"))) (EListLit)) (EVar "noLinkedRows")) (EVar "prog"))))))
 (DTypeSig false "lowerProgramWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "Option") (TyCon "DispositionTable")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram")))))))
 (DFunDef false "lowerProgramWith" ((PVar "facts") (PVar "dispositions") (PVar "pins") (PVar "linked") (PVar "prog")) (EBlock (DoLet false false (PVar "origins") (EApp (EApp (EVar "originsFor") (EVar "facts")) (EVar "prog"))) (DoLet false false (PVar "groups") (EApp (EApp (EVar "lowerGroupsRaw") (EVar "facts")) (EVar "prog"))) (DoLet false false (PVar "ctorTypes") (EApp (EVar "buildCtorToType") (EVar "prog"))) (DoLet false false (PVar "impls") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerImplsRaw") (EVar "facts")) (EApp (EVar "buildIfaceDispatch") (EVar "prog"))) (EApp (EVar "instanceReqCounts") (EVar "prog"))) (EApp (EVar "declaredMethodArities") (EVar "prog"))) (EVar "dispositions")) (EApp (EApp (EVar "heirsOf") (EVar "linked")) (EVar "prog"))) (EVar "prog"))) (DoLet false false (PVar "symbols") (EApp (EApp (EApp (EApp (EVar "projectOrigins") (EVar "origins")) (EVar "groups")) (EVar "ctorTypes")) (EVar "impls"))) (DoExpr (EApp (EApp (EApp (EVar "stampImplSymbolsWith") (EApp (EVar "isSome") (EFieldAccess (EVar "linked") "linkedUnit"))) (EVar "pins")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EApp (EVar "ctorArities") (EVar "prog"))) (EVar "ctorTypes")) (EVar "impls")) (EApp (EVar "methodContextSlotCounts") (EVar "prog"))) (ERecordUpdate (EVar "noDeclFacts") ((fa "factSymbolOrigins" (EApp (EVar "Some") (EVar "symbols"))))))))))
 (DTypeSig false "noLetCheck" (TyFun (TyCon "Pat") (TyCon "Bool")))
@@ -5878,11 +6053,11 @@ nodeTag _ = "?"
 (DTypeSig true "lowerProgramEmitReported" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "PassRun") (TyCon "String")))))))
 (DFunDef false "lowerProgramEmitReported" ((PVar "config") (PVar "facts") (PVar "pins") (PVar "prog")) (EBlock (DoLet false false (PVar "report") (EApp (EVar "Ref") (ELit (LString "[dictionary-specialization v1]\nskipped: untyped-lowering\n[/dictionary-specialization]")))) (DoLet false true (PVar "specialize") (ELam ((PVar "excluded")) (ELam ((PVar "p")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "text")) (EApp (EApp (EApp (EVar "specializeWithReport") (EVar "defaultSpecializeBudget")) (EVar "excluded")) (EVar "p"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "report")) (EVar "text"))) (DoExpr (EVar "out")))))) (DoLet false false (PVar "run") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitPasses") (EApp (EVar "emitPassesWith") (EVar "specialize"))) (EVar "config")) (EVar "noLinkedRows")) (EVar "facts")) (EVar "pins")) (EVar "prog"))) (DoExpr (ETuple (EVar "run") (EUnOp "!" (EVar "report"))))))
 (DTypeSig false "lowerProgramEmitPasses" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyFun (TyCon "PassConfig") (TyFun (TyCon "LinkedRows") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassRun"))))))))
-(DFunDef false "lowerProgramEmitPasses" ((PVar "passes") (PVar "config") (PVar "linked") (PVar "facts") (PVar "pins") (PVar "prog")) (EBlock (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "config")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog"))) (EVar "passes")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "pins")) (EVar "linked")) (EVar "sited"))))))
-(DTypeSig false "emitPassCtx" (TyFun (TyCon "PassConfig") (TyFun (TyCon "LinkedRows") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PassCtx")))))))
-(DFunDef false "emitPassCtx" ((PVar "config") (PVar "linked") (PVar "facts") (PVar "sited") (PVar "prog")) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "sited")) (fa "pcLowering" (EMatch (EFieldAccess (EVar "facts") "pfDispositions") (arm (PCon "Some" PWild) () (EVar "TypedLowering")) (arm (PCon "None") () (EVar "UntypedLowering")))) (fa "pcFieldOrders" (EApp (EVar "declaredRecordFieldOrders") (EVar "prog"))) (fa "pcNoInline" (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "prog")) (EFieldAccess (EVar "config") "noInline"))) (fa "pcWholeProgram" (EFieldAccess (EVar "config") "wholeProgram")) (fa "pcInterpreted" (EFieldAccess (EVar "config") "interpreted")) (fa "pcJitted" (EFieldAccess (EVar "config") "jitted")) (fa "pcLinked" (EVar "linked")))))
+(DFunDef false "lowerProgramEmitPasses" ((PVar "passes") (PVar "config") (PVar "linked") (PVar "facts") (PVar "pins") (PVar "prog")) (EBlock (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "pins")) (EVar "linked")) (EVar "sited"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "config")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "config")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog")) (EVar "lowered"))) (EVar "passes")) (EVar "lowered")))))
+(DTypeSig false "emitPassCtx" (TyFun (TyCon "PassConfig") (TyFun (TyCon "LinkedRows") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "PassCtx"))))))))
+(DFunDef false "emitPassCtx" ((PVar "config") (PVar "linked") (PVar "facts") (PVar "sited") (PVar "prog") (PCon "CProgram" PWild PWild PWild (PVar "entries") PWild PWild)) (ERecordCreate "PassCtx" ((fa "pcFacts" (EVar "facts")) (fa "pcDecls" (EVar "prog")) (fa "pcSited" (EVar "sited")) (fa "pcLowering" (EMatch (EFieldAccess (EVar "facts") "pfDispositions") (arm (PCon "Some" PWild) () (EVar "TypedLowering")) (arm (PCon "None") () (EVar "UntypedLowering")))) (fa "pcFieldOrders" (EApp (EVar "declaredRecordFieldOrders") (EVar "prog"))) (fa "pcNoInline" (EBinOp "++" (EApp (EVar "noInlineFnNames") (EVar "prog")) (EFieldAccess (EVar "config") "noInline"))) (fa "pcWholeProgram" (EFieldAccess (EVar "config") "wholeProgram")) (fa "pcInterpreted" (EFieldAccess (EVar "config") "interpreted")) (fa "pcJitted" (EFieldAccess (EVar "config") "jitted")) (fa "pcClosedRoots" (EFieldAccess (EVar "config") "closedRoots")) (fa "pcLinked" (EVar "linked")) (fa "pcEntries" (EVar "entries")))))
 (DTypeSig true "lowerUnit" (TyFun (TyCon "LinkedRows") (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "CProgram") (TyCon "CProgram")))))))
-(DFunDef false "lowerUnit" ((PVar "linked") (PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "unitConfig") (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False"))))) (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "unitConfig")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog"))) (DoLet false false (PTuple (PVar "optimising") (PVar "preparing")) (EApp (EApp (EApp (EVar "passesUpTo") (ELit (LString "direct-sole-impl"))) (EVar "emitPasses")) (EListLit))) (DoLet false false (PVar "optimised") (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "optimising")) (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EListLit)) (EVar "linked")) (EVar "sited"))))) (DoExpr (ETuple (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "preparing")) (EVar "optimised"))) (EVar "optimised")))))
+(DFunDef false "lowerUnit" ((PVar "linked") (PVar "config") (PVar "facts") (PVar "prog")) (EBlock (DoLet false false (PVar "unitConfig") (ERecordUpdate (EVar "config") ((fa "wholeProgram" (EVar "False"))))) (DoLet false false (PVar "sited") (EApp (EApp (EApp (EVar "siteTrapCalls") (EVar "facts")) (EVar "linked")) (EVar "prog"))) (DoLet false false (PVar "lowered") (EApp (EApp (EApp (EApp (EApp (EVar "lowerProgramWith") (EVar "facts")) (EFieldAccess (EVar "facts") "pfDispositions")) (EListLit)) (EVar "linked")) (EVar "sited"))) (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPassCtx") (EVar "unitConfig")) (EVar "linked")) (EVar "facts")) (EVar "sited")) (EVar "prog")) (EVar "lowered"))) (DoLet false false (PTuple (PVar "optimising") (PVar "preparing")) (EApp (EApp (EApp (EVar "passesUpTo") (ELit (LString "direct-sole-impl"))) (EVar "emitPasses")) (EListLit))) (DoLet false false (PVar "optimised") (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "optimising")) (EVar "lowered")))) (DoExpr (ETuple (EApp (EVar "programOrPanic") (EApp (EApp (EApp (EApp (EVar "runPasses") (EVar "unitConfig")) (EVar "ctx")) (EVar "preparing")) (EVar "optimised"))) (EVar "optimised")))))
 (DTypeSig false "passesUpTo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))) (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))))))
 (DFunDef false "passesUpTo" (PWild (PList) (PVar "before")) (ETuple (EApp (EVar "reverseL") (EVar "before")) (EListLit)))
 (DFunDef false "passesUpTo" ((PVar "name") (PCons (PVar "pass") (PVar "rest")) (PVar "before")) (EIf (EBinOp "==" (EFieldAccess (EVar "pass") "passName") (EVar "name")) (ETuple (EApp (EVar "reverseL") (EVar "before")) (EBinOp "::" (EVar "pass") (EVar "rest"))) (EApp (EApp (EApp (EVar "passesUpTo") (EVar "name")) (EVar "rest")) (EBinOp "::" (EVar "pass") (EVar "before")))))
@@ -5913,7 +6088,7 @@ nodeTag _ = "?"
 (DFunDef false "mintedRow" ((PVar "bid") (PVar "x") (PCon "FunctionBinder" (PVar "clauses"))) (EBlock (DoLet false false (PVar "ret") (EMatch (EVar "clauses") (arm (PList (PCon "CClause" PWild (PVar "body"))) () (EApp (EApp (EVar "optionOr") (EVar "RTValue")) (EApp (EVar "obviousRuntimeType") (EVar "body")))) (arm PWild () (EVar "RTValue")))) (DoLet false false (PVar "self") (EIf (EApp (EApp (EVar "allList") (EVar "clauseHasParams")) (EVar "clauses")) (EVar "RTValue") (EVar "ret"))) (DoExpr (ERecordCreate "BinderRow" ((fa "brId" (EVar "bid")) (fa "brName" (EVar "x")) (fa "brType" (EVar "self")) (fa "brReturns" (EApp (EVar "Some") (EVar "ret"))) (fa "brSigned" (EVar "False")))))))
 (DTypeSig false "untypedRow" (TyFun (TyCon "BinderId") (TyFun (TyCon "String") (TyFun (TyCon "BinderSite") (TyCon "BinderRow")))))
 (DFunDef false "untypedRow" ((PVar "bid") (PVar "x") (PVar "site")) (ERecordCreate "BinderRow" ((fa "brId" (EVar "bid")) (fa "brName" (EVar "x")) (fa "brType" (EVar "RTValue")) (fa "brReturns" (EMatch (EVar "site") (arm (PCon "FunctionBinder" PWild) () (EApp (EVar "Some") (EVar "RTValue"))) (arm (PCon "PatternBinder" PWild) () (EVar "None")))) (fa "brSigned" (EVar "False")))))
-(DData Private "PassCtx" () ((variant "PassCtx" (ConNamed (field "pcFacts" (TyCon "ProgramFacts")) (field "pcDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcSited" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcLowering" (TyCon "Lowering")) (field "pcFieldOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "pcNoInline" (TyApp (TyCon "List") (TyCon "String"))) (field "pcWholeProgram" (TyCon "Bool")) (field "pcInterpreted" (TyCon "Bool")) (field "pcJitted" (TyCon "Bool")) (field "pcLinked" (TyCon "LinkedRows"))))) ())
+(DData Private "PassCtx" () ((variant "PassCtx" (ConNamed (field "pcFacts" (TyCon "ProgramFacts")) (field "pcDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcSited" (TyApp (TyCon "List") (TyCon "Decl"))) (field "pcLowering" (TyCon "Lowering")) (field "pcFieldOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "pcNoInline" (TyApp (TyCon "List") (TyCon "String"))) (field "pcWholeProgram" (TyCon "Bool")) (field "pcInterpreted" (TyCon "Bool")) (field "pcJitted" (TyCon "Bool")) (field "pcClosedRoots" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))) (field "pcLinked" (TyCon "LinkedRows")) (field "pcEntries" (TyApp (TyCon "List") (TyCon "CImplEntry")))))) ())
 (DTypeSig false "namedPass" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "PassCtx") (TyFun (TyCon "CProgram") (TyCon "CProgram"))) (TyApp (TyCon "CorePass") (TyCon "PassCtx")))))
 (DFunDef false "namedPass" ((PVar "passName") (PVar "f")) (ERecordCreate "CorePass" ((fa "passName" (EVar "passName")) (fa "passRun" (EVar "f")))))
 (DTypeSig false "programOrPanic" (TyFun (TyCon "PassRun") (TyCon "CProgram")))
@@ -5923,7 +6098,9 @@ nodeTag _ = "?"
 (DTypeSig false "emitPasses" (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))
 (DFunDef false "emitPasses" () (EApp (EVar "emitPassesWith") (EVar "specializeDictionaries")))
 (DTypeSig false "emitPassesWith" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))) (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx")))))
-(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EVar "withConstructorPlan") (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "planConstructors") (EVar "p")))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "take-lambda-params"))) (ELam (PWild (PVar "p")) (EApp (EVar "takeLambdaParams") (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "split-wrapped-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EApp (EVar "splitWrappedFunctions") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EApp (EApp (EApp (EVar "inlineRound") (ELit (LString "r"))) (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rewrap-forwards"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EVar "rewrapForwards")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resaturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EVar "directSoleImpl"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "site-generic-int"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "siteGenericInt") (EFieldAccess (EVar "c") "pcWholeProgram"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
+(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EVar "withConstructorPlan") (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "reach"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "closedReach") (EVar "c")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "planConstructors") (EVar "p")))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "take-lambda-params"))) (ELam (PWild (PVar "p")) (EApp (EVar "takeLambdaParams") (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "split-wrapped-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EApp (EVar "splitWrappedFunctions") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EApp (EApp (EApp (EVar "inlineRound") (ELit (LString "r"))) (EApp (EVar "inlineReach") (EVar "c"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rewrap-forwards"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "nativeOnly") (EVar "c")) (EVar "rewrapForwards")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resaturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EApp (EVar "directSoleImpl") (EFieldAccess (EVar "c") "pcEntries")))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "site-generic-int"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "siteGenericInt") (EFieldAccess (EVar "c") "pcWholeProgram"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
+(DTypeSig false "closedReach" (TyFun (TyCon "PassCtx") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "closedReach" ((PVar "c") (PVar "p")) (EMatch (EFieldAccess (EVar "c") "pcClosedRoots") (arm (PCon "Some" (PVar "roots")) () (EApp (EApp (EVar "reachProgram") (EVar "roots")) (EVar "p"))) (arm (PCon "None") () (EVar "p"))))
 (DTypeSig false "wholeProgramOnly" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "wholeProgramOnly" ((PCon "True") (PVar "f") (PVar "p")) (EApp (EVar "f") (EVar "p")))
 (DFunDef false "wholeProgramOnly" ((PCon "False") PWild (PVar "p")) (EVar "p"))
@@ -6593,6 +6770,44 @@ nodeTag _ = "?"
 (DFunDef false "tyHeadName" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyHeadName") (EVar "t")))
 (DFunDef false "tyHeadName" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyHeadName") (EVar "t")))
 (DFunDef false "tyHeadName" (PWild) (ELit (LString "")))
+(DTypeSig true "stampDeclaredSignatures" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "stampDeclaredSignatures" ((PVar "decls") (PAs "prog" (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild (PVar "facts")))) (EBlock (DoLet false false (PVar "sigs") (EApp (EVar "declaredScalarSigs") (EVar "decls"))) (DoLet false false (PVar "edits") (EApp (EVar "BM.fromList") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "bindSigEdits") (EVar "sigs"))) (EVar "groups")))) (DoExpr (EApp (EApp (EVar "withBinderRows") (EApp (EApp (EMethodRef "map") (EApp (EVar "applyRowEdit") (EVar "edits"))) (EFieldAccess (EVar "facts") "factBinders"))) (EVar "prog")))))
+(DData Private "RowEdit" () ((variant "RowEdit" (ConPos (TyApp (TyCon "Option") (TyCon "RuntimeType")) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))) ())
+(DTypeSig false "declaredScalarSigs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyApp (TyCon "Option") (TyCon "RuntimeType"))))))
+(DFunDef false "declaredScalarSigs" ((PVar "decls")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EVar "declaredScalarSig")) (EVar "decls")))) (EVar "omEmpty")))
+(DTypeSig false "declaredScalarSig" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyApp (TyCon "Option") (TyCon "RuntimeType")))))))
+(DFunDef false "declaredScalarSig" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") PWild)) (EListLit (ETuple (EVar "name") (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EVar "scalarHeadType") (EApp (EVar "tyHeadName") (EVar "t"))))) (EApp (EVar "methodArgTys") (EVar "ty"))) (EApp (EVar "scalarHeadType") (EApp (EVar "tyHeadName") (EApp (EVar "methodRetTy") (EVar "ty"))))))))
+(DFunDef false "declaredScalarSig" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "declaredScalarSig") (EVar "inner")))
+(DFunDef false "declaredScalarSig" (PWild) (EListLit))
+(DTypeSig false "scalarHeadType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RuntimeType"))))
+(DFunDef false "scalarHeadType" ((PLit (LString "Int"))) (EApp (EVar "Some") (EVar "RTInt")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Float"))) (EApp (EVar "Some") (EVar "RTFloat")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Bool"))) (EApp (EVar "Some") (EVar "RTBool")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Char"))) (EApp (EVar "Some") (EVar "RTChar")))
+(DFunDef false "scalarHeadType" ((PLit (LString "String"))) (EApp (EVar "Some") (EVar "RTString")))
+(DFunDef false "scalarHeadType" ((PLit (LString "Unit"))) (EApp (EVar "Some") (EVar "RTUnit")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U64"))) (EApp (EVar "Some") (EVar "RTU64")))
+(DFunDef false "scalarHeadType" ((PLit (LString "I64"))) (EApp (EVar "Some") (EVar "RTI64")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U32"))) (EApp (EVar "Some") (EVar "RTU32")))
+(DFunDef false "scalarHeadType" ((PLit (LString "I32"))) (EApp (EVar "Some") (EVar "RTI32")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U16"))) (EApp (EVar "Some") (EVar "RTU16")))
+(DFunDef false "scalarHeadType" ((PLit (LString "U8"))) (EApp (EVar "Some") (EVar "RTU8")))
+(DFunDef false "scalarHeadType" (PWild) (EVar "None"))
+(DTypeSig false "bindSigEdits" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyApp (TyCon "Option") (TyCon "RuntimeType")))) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "RowEdit"))))))
+(DFunDef false "bindSigEdits" ((PVar "sigs") (PCon "CBind" (PVar "name") (PVar "clauses") PWild (PVar "bid"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "sigs")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "ptys") (PVar "ret"))) () (EIf (EApp (EApp (EVar "allList") (EApp (EVar "clauseTakes") (EApp (EVar "listLen") (EVar "ptys")))) (EVar "clauses")) (EBinOp "::" (ETuple (EApp (EVar "binderOrdinal") (EVar "bid")) (EApp (EApp (EVar "functionSigEdit") (EVar "ptys")) (EVar "ret"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "clauseParamEdits") (EVar "ptys"))) (EVar "clauses"))) (EListLit)))))
+(DTypeSig false "clauseTakes" (TyFun (TyCon "Int") (TyFun (TyCon "CClause") (TyCon "Bool"))))
+(DFunDef false "clauseTakes" ((PVar "n") (PCon "CClause" (PVar "pats") PWild)) (EBinOp "==" (EApp (EVar "listLen") (EVar "pats")) (EVar "n")))
+(DTypeSig false "functionSigEdit" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyFun (TyApp (TyCon "Option") (TyCon "RuntimeType")) (TyCon "RowEdit"))))
+(DFunDef false "functionSigEdit" ((PList) (PVar "ret")) (EApp (EApp (EVar "RowEdit") (EVar "ret")) (EVar "ret")))
+(DFunDef false "functionSigEdit" (PWild (PVar "ret")) (EApp (EApp (EVar "RowEdit") (EVar "None")) (EVar "ret")))
+(DTypeSig false "clauseParamEdits" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "RowEdit"))))))
+(DFunDef false "clauseParamEdits" ((PVar "ptys") (PCon "CClause" (PVar "pats") PWild)) (EApp (EApp (EVar "paramSigEdits") (EVar "ptys")) (EVar "pats")))
+(DTypeSig false "paramSigEdits" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "RuntimeType"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "RowEdit"))))))
+(DFunDef false "paramSigEdits" ((PCons (PCon "Some" (PVar "t")) (PVar "tys")) (PCons (PCon "PVar" PWild PWild (PVar "bid")) (PVar "pats"))) (EBinOp "::" (ETuple (EApp (EVar "binderOrdinal") (EVar "bid")) (EApp (EApp (EVar "RowEdit") (EApp (EVar "Some") (EVar "t"))) (EVar "None"))) (EApp (EApp (EVar "paramSigEdits") (EVar "tys")) (EVar "pats"))))
+(DFunDef false "paramSigEdits" ((PCons PWild (PVar "tys")) (PCons PWild (PVar "pats"))) (EApp (EApp (EVar "paramSigEdits") (EVar "tys")) (EVar "pats")))
+(DFunDef false "paramSigEdits" (PWild PWild) (EListLit))
+(DTypeSig false "applyRowEdit" (TyFun (TyApp (TyApp (TyCon "BM.Map") (TyCon "Int")) (TyCon "RowEdit")) (TyFun (TyCon "BinderRow") (TyCon "BinderRow"))))
+(DFunDef false "applyRowEdit" ((PVar "edits") (PVar "row")) (EMatch (EApp (EApp (EVar "BM.get") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (EVar "edits")) (arm (PCon "Some" (PCon "RowEdit" (PVar "ty") (PVar "ret"))) () (ERecordCreate "BinderRow" ((fa "brId" (EFieldAccess (EVar "row") "brId")) (fa "brName" (EFieldAccess (EVar "row") "brName")) (fa "brType" (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "row") "brType")) (EVar "ty"))) (fa "brReturns" (EMatch (EVar "ret") (arm (PCon "Some" (PVar "t")) () (EApp (EVar "Some") (EVar "t"))) (arm (PCon "None") () (EFieldAccess (EVar "row") "brReturns")))) (fa "brSigned" (EFieldAccess (EVar "row") "brSigned"))))) (arm (PCon "None") () (EVar "row"))))
 (DTypeSig true "validateFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "validateFfiExternTypeNames" ((PVar "rows")) (EBlock (DoExpr (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "omEmpty")) (EApp (EApp (EVar "hostRows") (ELit (LString "c"))) (EVar "rows")))) (DoExpr (EVar "rows"))))
 (DTypeSig false "ffiCheckExternRowsDistinct" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyCon "Unit"))))
@@ -6600,6 +6815,12 @@ nodeTag _ = "?"
 (DFunDef false "ffiCheckExternRowsDistinct" ((PVar "seen") (PCons (PTuple (PVar "n") (PTuple (PVar "sym") (PVar "sh"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "ffiRowShapeKey") (EVar "sh"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ETuple (EVar "n") (EVar "k"))) (EVar "seen"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PVar "prev"))) ((GBool (EBinOp "==" (EVar "prev") (EVar "k")))) (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "seen")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "prevName") (PVar "prev"))) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration collision: the C symbol `")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is declared twice with different signatures.\ncolliding symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nMedaka names: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "externNamesApart") (EVar "sym")) (EVar "prevName")) (EVar "n")))) (ELit (LString "\ndeclaration 1: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\ndeclaration 2: "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol.")))))))))
 (DTypeSig false "ffiRowShapeKey" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String")))
 (DFunDef false "ffiRowShapeKey" ((PTuple (PVar "args") (PVar "ret"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "args")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString ""))))
+(DTypeSig false "methodRetTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DFunDef false "methodRetTy" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "methodRetTy") (EVar "t")))
+(DFunDef false "methodRetTy" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodRetTy") (EVar "t")))
+(DFunDef false "methodRetTy" ((PCon "TyFun" PWild (PVar "b"))) (EApp (EVar "methodRetTy") (EVar "b")))
+(DFunDef false "methodRetTy" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "methodRetTy") (EVar "t")))
+(DFunDef false "methodRetTy" ((PVar "t")) (EVar "t"))
 (DTypeSig false "selfFnPositions" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "selfFnPositions" (PWild (PList) PWild) (EListLit))
 (DFunDef false "selfFnPositions" ((PVar "i") (PCons (PVar "t") (PVar "ts")) (PVar "params")) (EIf (EApp (EApp (EVar "tyIsFunReturningSelf") (EVar "t")) (EVar "params")) (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EVar "selfFnPositions") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "ts")) (EVar "params"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "selfFnPositions") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "ts")) (EVar "params")) (EApp (EVar "$fallthrough") (ELit LUnit)))))

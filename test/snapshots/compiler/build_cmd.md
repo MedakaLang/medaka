@@ -1,5 +1,5 @@
 # META
-source_lines=2843
+source_lines=2816
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -29,18 +29,18 @@ stages=DESUGAR,MARK
 -- the emitter's own diagnostic surfaced.
 
 import support.path.{hostTextAt}
-import fs.{makeDirAll}
+import fs.{findProgram, makeDirAll}
 import support.diag_codes.{DiagCode(..)}
-import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
+import support.util.{joinWith, joinNl, envOr, splitOnChar}
 import string.{
   words, contains, startsWith, endsWith, split, trimAscii, lines, replaceFirst
 }
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
-  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive
+  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive, touchEach
 }
-import driver.cc_version.{ccVersion, ccVersionText}
+import driver.cc_version.{ccVersion, ccVersionText, installedDir}
 import driver.interface_files.{
   PreludeInputs(..),
   preludeCompilerEnv,
@@ -398,24 +398,34 @@ firstScratchDir (root :: rest) = match makeScratchIn root
 rootedDir : String -> <IO> String
 rootedDir dir = if startsWith "/" dir then dir else canonicalOrSelf dir
 
+-- A root that exists and can be written to takes the directory at once; any
+-- other is made first, or refused by name.
+makeScratchIn : String -> <IO> Result String String
+makeScratchIn root = match scratchDirIn root
+  Ok dir => Ok dir
+  Err _ => makeRootedScratch root
+
 -- `mkdir -p` alone succeeds on a directory the user cannot write to, so the
 -- write test is part of the same probe.
-makeScratchIn : String -> <IO> Result String String
-makeScratchIn root = match runCommand "sh" [
+makeRootedScratch : String -> <IO> Result String String
+makeRootedScratch root = match runCommand "sh" [
   "-c",
   "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }",
   "sh",
   root,
 ]
   Err e => Err e
-  Ok (0, _, _) => do
-    (out, _) <- runCommandOk "mktemp" [
-      "-d",
-      joinPath root "medaka_build_XXXXXX",
-    ]
-    let dir = trimAscii out
-    if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
+  Ok (0, _, _) => scratchDirIn root
   Ok (_, _, err) => Err (trimAscii err)
+
+scratchDirIn : String -> <IO> Result String String
+scratchDirIn root = do
+  (out, _) <- runCommandOk "mktemp" [
+    "-d",
+    joinPath root "medaka_build_XXXXXX",
+  ]
+  let dir = trimAscii out
+  if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
 
 -- `mktemp -d` ignores TMPDIR once its template names a directory, so the root
 -- is spelled into the template.  Mirrors test/lib_scratch.sh's routing.
@@ -899,22 +909,36 @@ detectLto cc =
   if envOr "MEDAKA_NO_LTO" "" /= "" then
     None
   else match ccVersion cc
-    Ok (0, out, _) => if contains "clang" out then ltoLinker cc else None
+    Ok (0, out, _) => if contains "clang" out then ltoLinker cc out else None
     -- fail-open-by-design: a compiler that cannot report its version gets the
     -- plain link, which is what it got before ThinLTO existed.
     _ => None
 
-ltoLinker : String -> <IO> Option (List String)
-ltoLinker cc = if onDarwin () then Some [] else lldFlags cc
+ltoLinker : String -> String -> <IO> Option (List String)
+ltoLinker cc version =
+  if onDarwin () then
+    Some []
+  else if lldBeside version then
+    Some lldLinkFlags
+  else
+    lldFlags cc
+
+lldLinkFlags : List String
+lldLinkFlags = ["-fuse-ld=lld"]
+
+-- Whether an `ld.lld` stands in the directory the clang of [version] is
+-- installed in.  Clang always searches that directory, so it then resolves some
+-- `ld.lld`, and `-print-prog-name`, a clang start of about 20 ms, need not ask.
+lldBeside : String -> <IO> Bool
+lldBeside version = match installedDir version
+  Some dir if startsWith "/" dir => isSome (findProgram (joinPath dir "ld.lld"))
+  _ => False
 
 lldFlags : String -> <IO> Option (List String)
 lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
   Ok (0, out, _) =>
     let path = trimAscii out
-    if startsWith "/" path && fileExists path then
-      Some ["-fuse-ld=lld"]
-    else
-      None
+    if startsWith "/" path && fileExists path then Some lldLinkFlags else None
   -- fail-open-by-design: no lld is the plain link, not an error.
   _ => None
 
@@ -997,7 +1021,7 @@ keepIrFailedCode = WKeepIrFailed
 -- not a rendered string) is what lets `build --json` report the failure at all
 -- (#2243); the plain CLI's wording is reassembled by `ppBuildReport`.
 keepIrOutcome : String -> String -> <IO> (Option String, List Diag)
-keepIrOutcome path contents = match writeOutput path contents
+keepIrOutcome path contents = match writeFile path contents
   Ok _ => (Some path, [])
   Err e => (
     None,
@@ -1077,8 +1101,6 @@ public export data BuildPaths = BuildPaths {
 --   boConfine = the binary holds itself to the manifest of its `main` before
 --              `main` runs (`driver.confine_profile`); the build verb alone
 --              sets it, and `--no-confine` unsets it.  Native only.
---   boHostProfile = the profile the emitter child checks the program against,
---              when it is not the selected one: a test probe's own host.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -1089,7 +1111,6 @@ public export data BuildOptions = BuildOptions {
   boRealTarget : Option String,
   boStandIns : Option String,
   boConfine : Bool,
-  boHostProfile : Option TargetProfile,
 }
 
 -- Every switch off; a caller overrides only what it needs.
@@ -1105,7 +1126,6 @@ defaultBuildOptions = BuildOptions {
   boRealTarget = None,
   boStandIns = None,
   boConfine = False,
-  boHostProfile = None,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
@@ -1727,15 +1747,7 @@ wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 -- against the artifact as assembled; gate-consumed WAT/`wasm-tools print` output
 -- never goes through this function, so names stay intact there.
 wasmAssemble : String -> String -> String -> <IO> Result BuildReport BuildReport
-wasmAssemble watPath outPath inputAbs = match ownName outPath
-  Err e => buildErr (couldNotWrite outPath e)
-  Ok _ => wasmAssembled watPath outPath inputAbs
-
-wasmAssembled : String ->
-  String ->
-  String ->
-  <IO> Result BuildReport BuildReport
-wasmAssembled watPath outPath inputAbs =
+wasmAssemble watPath outPath inputAbs =
   match runCommandOk "wasm-tools" ["parse", watPath, "-o", outPath]
     Err e => buildErr "error: assembling \{inputAbs} failed\n\{e}"
     Ok _ =>
@@ -1802,49 +1814,13 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
         (joinPath (dirOf outPath) "medaka_host.mjs", host),
       ]
 
--- Removes a symbolic link that has the name [path], which a build is about to
--- write.  An output file is the build's own, as a native binary is, which
--- takes a link's place.  Written through, a link that came with a checkout
--- would choose a file outside the output directory for the build to
--- overwrite.  A link that cannot be removed is an error, since the write that
--- follows would go through it.  So is a link the system keeps and a link to a
--- device, a pipe or a directory: `-o /dev/stdout` names one, whatever the
--- standard output is, and removing it would take the name from every other
--- program.
-ownName : String -> <IO> Result String Unit
-ownName path = match isSymlink path
-  Ok True =>
-    if keptBySystem (canonicalOrSelf (dirOf path)) then
-      Err
-        "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"
-    else match statFile path
-      Ok (_, _, False, _) =>
-        Err
-          "it is a symbolic link to something other than a file, and a build writes through no link"
-      _ => removeFile path
-  _ => Ok ()
-
--- Whether the canonical directory [holder] is one whose entries the system
--- makes: `/dev/stdout` and `/dev/fd/1` are links there.
-keptBySystem : String -> Bool
-keptBySystem holder =
-  any
-    (root => holder == root || startsWith (root ++ "/") holder)
-    ["/dev", "/proc"]
-
--- `writeFile` to an output file of the build, never through a link.
-writeOutput : String -> String -> <IO> Result String Unit
-writeOutput path text = do
-  ownName path
-  writeFile path text
-
 -- The build error for an artifact that could not be written; [what] names it.
 couldNotWrite : String -> String -> String
 couldNotWrite what e = "error: could not write \{what}: \{hostTextAt what e}"
 
 firstWriteError : List (String, String) -> <IO> Option String
 firstWriteError [] = None
-firstWriteError ((path, text) :: rest) = match writeOutput path text
+firstWriteError ((path, text) :: rest) = match writeFile path text
   Err e => Some (couldNotWrite path e)
   Ok _ => firstWriteError rest
 
@@ -2110,8 +2086,7 @@ stampSafe s =
 -- `buildCommit`'s contract already reads "" for a `.git`-less tree.
 stampCommit : String -> <IO> String
 stampCommit projRoot =
-  let asked = gitAsksOnly ++ ["-C", projRoot, "rev-parse", "--short", "HEAD"]
-  match runCommand "git" asked
+  match runCommand "git" ["-C", projRoot, "rev-parse", "--short", "HEAD"]
     Ok (0, out, _) =>
       let short = trimAscii out
       if short == "" then "" else short ++ stampDirtySuffix projRoot
@@ -2124,8 +2099,7 @@ stampCommit projRoot =
 -- byte for byte so that `-dirty` means one thing across the whole tree.
 stampDirtySuffix : String -> <IO> String
 stampDirtySuffix projRoot =
-  let asked = gitAsksOnly ++ ["-C", projRoot, "status", "--porcelain"]
-  match runCommand "git" asked
+  match runCommand "git" ["-C", projRoot, "status", "--porcelain"]
     Ok (0, out, _) => if trimAscii out == "" then "" else "-dirty"
     _ => ""
 
@@ -2264,7 +2238,7 @@ cachedRtObj cc rtC optFlag rtCflags =
         -- every build.
         bestEffort
           "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
-          (runCommand "touch" [objPath, rtObjDigestPath objPath])
+          (touchEach [objPath, rtObjDigestPath objPath])
         objPath
       else
         populateRtObj cc rtC optFlag rtCflags dir objPath
@@ -2647,9 +2621,8 @@ withPreludeCompiler prog args = match buildFingerprint ()
 -- front-end gate request by the same `env` idiom.  The child checks the program
 -- against that profile before it lowers anything
 -- (`entries/entry_support.runEmitWith`), so a program `check` would refuse
--- never reaches an emitter.  The profile is the one the options name
--- (`boHostProfile`), else the selected one; with neither the child checks
--- nothing.
+-- never reaches an emitter.  With no profile selected (a caller other than the
+-- `build` verb) the child checks nothing.
 runEmitterFor : Option GateAsk ->
   BuildOptions ->
   String ->
@@ -2657,7 +2630,7 @@ runEmitterFor : Option GateAsk ->
   List String ->
   <IO> Result String (Int, String, String)
 runEmitterFor frontGate options diagPath prog args =
-  let profileSet = match orElse options.boHostProfile !selectedProfile
+  let profileSet = match !selectedProfile
     Some p => ["\{targetProfileEnv}=\{profileName p}"]
     None => []
   -- A build with no sibling pair must not inherit one: the child would drive an
@@ -2848,14 +2821,14 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
-(DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
+(DUse false (UseGroup ("fs") ((mem "findProgram" false) (mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false))))
-(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false))))
+(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
@@ -2924,7 +2897,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rootedDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "rootedDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EVar "dir") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))
 (DTypeSig false "makeScratchIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir")))))))))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EVar "scratchDirIn") (EVar "root")) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" PWild) () (EApp (EVar "makeRootedScratch") (EVar "root")))))
+(DTypeSig false "makeRootedScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "makeRootedScratch" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "scratchDirIn") (EVar "root"))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DTypeSig false "scratchDirIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "scratchDirIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir"))))))))))
 (DTypeSig true "defaultScratchRoot" (TyCon "String"))
 (DFunDef false "defaultScratchRoot" () (ELit (LString "/var/tmp/medaka-scratch")))
 (DTypeSig false "isTmpRoot" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3015,11 +2992,15 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig false "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "None"))) (arm PWild () (EVar "None")))))
-(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "ltoLinker" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc"))))
+(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
+(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "ltoLinker" ((PVar "cc") (PVar "version")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EIf (EApp (EVar "lldBeside") (EVar "version")) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EApp (EVar "lldFlags") (EVar "cc")))))
+(DTypeSig false "lldLinkFlags" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "lldLinkFlags" () (EListLit (ELit (LString "-fuse-ld=lld"))))
+(DTypeSig false "lldBeside" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "lldBeside" ((PVar "version")) (EMatch (EApp (EVar "installedDir") (EVar "version")) (arm (PCon "Some" (PVar "dir")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")))) (EApp (EVar "isSome") (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ld.lld")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "lldFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EListLit (ELit (LString "-fuse-ld=lld")))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ltoCflags" ((PCon "None")) (EListLit))
 (DFunDef false "ltoCflags" ((PCon "Some" PWild)) (EListLit (ELit (LString "-flto=thin"))))
@@ -3041,16 +3022,16 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "keepIrFailedCode" (TyCon "DiagCode"))
 (DFunDef false "keepIrFailedCode" () (EVar "WKeepIrFailed"))
 (DTypeSig false "keepIrOutcome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "keepIrOutcome" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ETuple (EApp (EVar "Some") (EVar "path")) (EListLit))) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "None") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "keepIrFailedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not keep IR at ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString "")))) (EVar "None")))))))
+(DFunDef false "keepIrOutcome" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ETuple (EApp (EVar "Some") (EVar "path")) (EListLit))) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "None") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "keepIrFailedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not keep IR at ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString "")))) (EVar "None")))))))
 (DTypeSig false "nativeIrScope" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nativeIrScope" ((PLit LUnit)) (EBlock (DoLet false false (PVar "object") (EApp (EVar "preludeObjOf") (ELit LUnit))) (DoExpr (EIf (EBinOp "/=" (EVar "object") (ELit (LString ""))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "the program half only: the prelude's code is in ")) (EApp (EVar "$core.display") (EVar "object"))) (ELit (LString "")))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_BUILD_UNITS"))) (ELit (LString ""))) (ELit (LString "1"))) (EApp (EVar "Some") (ELit (LString "the entry's unit only: every other unit was compiled apart (MEDAKA_BUILD_UNITS=1)"))) (EVar "None"))))))
 (DTypeSig false "labelledIr" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "labelledIr" ((PCon "None") (PVar "ir")) (EVar "ir"))
 (DFunDef false "labelledIr" ((PCon "Some" (PVar "scope")) (PVar "ir")) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\n; ")) (EApp (EVar "$core.display") (EVar "scope"))) (ELit (LString "\n")))) (EVar "ir")))
 (DData Public "BuildPaths" () ((variant "BuildPaths" (ConNamed (field "bpRoot" (TyCon "String")) (field "bpMedaka" (TyCon "String")) (field "bpCc" (TyCon "String")) (field "bpInput" (TyCon "String")) (field "bpOut" (TyCon "String"))))) ())
-(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool")) (field "boHostProfile" (TyApp (TyCon "Option") (TyCon "TargetProfile")))))) ())
+(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool"))))) ())
 (DTypeSig true "defaultBuildOptions" (TyCon "BuildOptions"))
-(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")))))
+(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")))))
 (DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
 (DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
@@ -3111,9 +3092,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "wasmToolsRemedy" (TyCon "String"))
 (DFunDef false "wasmToolsRemedy" () (ELit (LString "install it with `cargo install wasm-tools`")))
 (DTypeSig false "wasmAssemble" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
-(DFunDef false "wasmAssemble" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EVar "ownName") (EVar "outPath")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EApp (EApp (EVar "couldNotWrite") (EVar "outPath")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "wasmAssembled") (EVar "watPath")) (EVar "outPath")) (EVar "inputAbs")))))
-(DTypeSig false "wasmAssembled" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
-(DFunDef false "wasmAssembled" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "parse")) (EVar "watPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: assembling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "validate")) (ELit (LString "--features=all")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: validating ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "strip")) (ELit (LString "--all")) (EVar "outPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: stripping ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "buildOk") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "built ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "")))))))))))
+(DFunDef false "wasmAssemble" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "parse")) (EVar "watPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: assembling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "validate")) (ELit (LString "--features=all")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: validating ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "strip")) (ELit (LString "--all")) (EVar "outPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: stripping ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "buildOk") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "built ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "")))))))))))
 (DTypeSig false "edgeOutPathError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeOutPathError" ((PVar "outPath")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam ((PVar "p")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (ELit (LString "")))) (EVar "None") (EApp (EApp (EVar "edgeOutNameError") (EVar "p")) (EVar "outPath"))))))
 (DTypeSig false "edgeOutNameError" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -3124,17 +3103,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "edgeTexts" ((PVar "p") (PVar "wasmFile")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (EVar "wasmFile"))) (ELam ((PVar "sourceForm")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EVar "sourceForm") (EVar "b")))) (EApp (EApp (EVar "edgeBytesLoader") (EVar "p")) (EVar "wasmFile"))))))
 (DTypeSig false "writeEdgeFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EApp (EVar "firstWriteError") (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "sourceForm")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "bytesForm")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EVar "host")))))))))))
-(DTypeSig false "ownName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EIf (EApp (EVar "keptBySystem") (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "path")))) (EApp (EVar "Err") (ELit (LString "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"))) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "False") PWild)) () (EApp (EVar "Err") (ELit (LString "it is a symbolic link to something other than a file, and a build writes through no link")))) (arm PWild () (EApp (EVar "removeFile") (EVar "path")))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
-(DTypeSig false "keptBySystem" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "keptBySystem" ((PVar "holder")) (EApp (EApp (EVar "any") (ELam ((PVar "root")) (EBinOp "||" (EBinOp "==" (EVar "holder") (EVar "root")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (EVar "holder"))))) (EListLit (ELit (LString "/dev")) (ELit (LString "/proc")))))
-(DTypeSig false "writeOutput" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeOutput" ((PVar "path") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ownName") (EVar "path"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")))))
 (DTypeSig false "couldNotWrite" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "couldNotWrite" ((PVar "what") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "what")) (EVar "e")))) (ELit (LString ""))))
 (DTypeSig false "firstWriteError" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "firstWriteError" ((PList)) (EVar "None"))
-(DFunDef false "firstWriteError" ((PCons (PTuple (PVar "path") (PVar "text")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstWriteError") (EVar "rest")))))
+(DFunDef false "firstWriteError" ((PCons (PTuple (PVar "path") (PVar "text")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstWriteError") (EVar "rest")))))
 (DTypeSig false "clangOptFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangOptFlag" ((PLit LUnit)) (EBlock (DoLet false false (PVar "optFlagRaw") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CLANG_OPT"))) (ELit (LString "-O2")))) (DoExpr (EIf (EBinOp "==" (EVar "optFlagRaw") (ELit (LString ""))) (ELit (LString "-O2")) (EVar "optFlagRaw")))))
 (DData Public "BuildProfile" () ((variant "BuildNormal" (ConPos)) (variant "BuildProbe" (ConPos))) ())
@@ -3166,9 +3139,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "stampSafe" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stampSafe" ((PVar "s")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\""))) (EVar "s")) (EApp (EApp (EVar "contains") (ELit (LString "\\"))) (EVar "s"))) (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "s"))) (ELit (LString "")) (EVar "s")))
 (DTypeSig false "stampCommit" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampCommit" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))))
+(DFunDef false "stampCommit" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "stampDirtySuffix" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))))
+(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "stampDate" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stampDate" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "date"))) (EListLit (ELit (LString "-u")) (ELit (LString "+%Y-%m-%d")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "trimAscii") (EVar "out"))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
@@ -3176,7 +3149,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC")) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EApp (EVar "runCommand") (ELit (LString "touch"))) (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
+(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EVar "touchEach") (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
 (DTypeSig false "rtObjUsable" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "rtObjUsable" ((PVar "objPath")) (EMatch (ETuple (EApp (EVar "fileDigest") (EVar "objPath")) (EApp (EVar "readFile") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))) (arm (PTuple (PCon "Ok" (PVar "actual")) (PCon "Ok" (PVar "recorded"))) () (EBinOp "==" (EVar "actual") (EApp (EVar "trimAscii") (EVar "recorded")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "rtObjDigestPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -3210,7 +3183,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "withPreludeCompiler" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "withPreludeCompiler" ((PVar "prog") (PVar "args")) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (ETuple (EVar "prog") (EVar "args"))) (arm (PVar "id") () (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "preludeCompilerEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))))
 (DTypeSig false "runEmitterFor" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildOptions") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))))
-(DFunDef false "runEmitterFor" ((PVar "frontGate") (PVar "options") (PVar "diagPath") (PVar "prog") (PVar "args")) (EBlock (DoLet false false (PVar "profileSet") (EMatch (EApp (EApp (EVar "orElse") (EFieldAccess (EVar "options") "boHostProfile")) (EUnOp "!" (EVar "selectedProfile"))) (arm (PCon "Some" (PVar "p")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "targetProfileEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "siblingSet") (EMatch (EFieldAccess (EVar "options") "boRealTarget") (arm (PCon "Some" (PVar "real")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingTargetEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit (ELit (LString "-u")) (EVar "siblingTargetEnv"))))) (DoLet false false (PVar "standInSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingStandInsEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "options") "boStandIns")))) (ELit (LString ""))))) (DoLet false false (PVar "confineSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "confineEmitEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EIf (EFieldAccess (EVar "options") "boConfine") (ELit (LString "1")) (ELit (LString ""))))) (ELit (LString ""))))) (DoLet false false (PVar "ackPath") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELit (LString "gate.ack")))) (DoLet false false (PVar "gateSet") (EMatch (EVar "frontGate") (arm (PCon "Some" (PVar "ask")) () (EApp (EApp (EApp (EVar "gateAssignments") (EVar "ask")) (EVar "diagPath")) (EVar "ackPath"))) (arm (PCon "None") () (EVar "noGateAssignments")))) (DoLet false false (PVar "res") (EApp (EApp (EVar "hearingEmitter") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELam ((PVar "stampSet")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "siblingSet") (EVar "standInSet")) (EVar "confineSet")) (EVar "profileSet")) (EVar "gateSet")) (EListLit (EVar "stampSet") (EVar "prog"))) (EVar "args")))))) (DoExpr (EMatch (ETuple (EVar "frontGate") (EVar "res")) (arm (PTuple (PCon "Some" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EIf (EApp (EVar "fileExists") (EVar "ackPath")) (EVar "res") (EApp (EVar "Err") (ELit (LString "emitter did not run the front-end gate; rebuild it with `make medaka`"))))) (arm PWild () (EVar "res"))))))
+(DFunDef false "runEmitterFor" ((PVar "frontGate") (PVar "options") (PVar "diagPath") (PVar "prog") (PVar "args")) (EBlock (DoLet false false (PVar "profileSet") (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "Some" (PVar "p")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "targetProfileEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "siblingSet") (EMatch (EFieldAccess (EVar "options") "boRealTarget") (arm (PCon "Some" (PVar "real")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingTargetEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit (ELit (LString "-u")) (EVar "siblingTargetEnv"))))) (DoLet false false (PVar "standInSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingStandInsEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "options") "boStandIns")))) (ELit (LString ""))))) (DoLet false false (PVar "confineSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "confineEmitEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EIf (EFieldAccess (EVar "options") "boConfine") (ELit (LString "1")) (ELit (LString ""))))) (ELit (LString ""))))) (DoLet false false (PVar "ackPath") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELit (LString "gate.ack")))) (DoLet false false (PVar "gateSet") (EMatch (EVar "frontGate") (arm (PCon "Some" (PVar "ask")) () (EApp (EApp (EApp (EVar "gateAssignments") (EVar "ask")) (EVar "diagPath")) (EVar "ackPath"))) (arm (PCon "None") () (EVar "noGateAssignments")))) (DoLet false false (PVar "res") (EApp (EApp (EVar "hearingEmitter") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELam ((PVar "stampSet")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "siblingSet") (EVar "standInSet")) (EVar "confineSet")) (EVar "profileSet")) (EVar "gateSet")) (EListLit (EVar "stampSet") (EVar "prog"))) (EVar "args")))))) (DoExpr (EMatch (ETuple (EVar "frontGate") (EVar "res")) (arm (PTuple (PCon "Some" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EIf (EApp (EVar "fileExists") (EVar "ackPath")) (EVar "res") (EApp (EVar "Err") (ELit (LString "emitter did not run the front-end gate; rebuild it with `make medaka`"))))) (arm PWild () (EVar "res"))))))
 (DTypeSig true "emitPreludeObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
 (DFunDef false "emitPreludeObj" ((PVar "cc") (PVar "root") (PVar "medaka") (PVar "outObjPath")) (EMatch (EApp (EVar "probeClang") (EVar "cc")) (arm (PCon "None") () (EApp (EVar "buildErr") (EApp (EVar "clangMissingError") (EVar "cc")))) (arm (PCon "Some" PWild) () (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not create a scratch directory for the prelude compile: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "res") (EApp (EApp (EApp (EApp (EApp (EVar "emitPreludeObjIn") (EVar "cc")) (EVar "root")) (EVar "medaka")) (EVar "outObjPath")) (EVar "tmpDir"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "res"))))))))
 (DTypeSig false "emitPreludeObjIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))))
@@ -3222,14 +3195,14 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
-(DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
+(DUse false (UseGroup ("fs") ((mem "findProgram" false) (mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false))))
-(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false))))
+(DUse false (UseGroup ("driver" "build_vm_runtime") ((mem "fileDigest" false) (mem "inputDigest" false) (mem "linkVmRuntime" false) (mem "runtimeUnitArchive" false) (mem "touchEach" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeCompilerEnv" false) (mem "shippedInputs" false) (mem "takePreludeDecls" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "loadErrorMessage" false) (mem "packageGraphOfTyped" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
@@ -3298,7 +3271,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rootedDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "rootedDir" ((PVar "dir")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")) (EVar "dir") (EApp (EVar "canonicalOrSelf") (EVar "dir"))))
 (DTypeSig false "makeScratchIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir")))))))))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DFunDef false "makeScratchIn" ((PVar "root")) (EMatch (EApp (EVar "scratchDirIn") (EVar "root")) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "Ok") (EVar "dir"))) (arm (PCon "Err" PWild) () (EApp (EVar "makeRootedScratch") (EVar "root")))))
+(DTypeSig false "makeRootedScratch" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "makeRootedScratch" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "scratchDirIn") (EVar "root"))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
+(DTypeSig false "scratchDirIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "scratchDirIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir"))))))))))
 (DTypeSig true "defaultScratchRoot" (TyCon "String"))
 (DFunDef false "defaultScratchRoot" () (ELit (LString "/var/tmp/medaka-scratch")))
 (DTypeSig false "isTmpRoot" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -3389,11 +3366,15 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig false "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "None"))) (arm PWild () (EVar "None")))))
-(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "ltoLinker" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EApp (EVar "lldFlags") (EVar "cc"))))
+(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
+(DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "ltoLinker" ((PVar "cc") (PVar "version")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EIf (EApp (EVar "lldBeside") (EVar "version")) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EApp (EVar "lldFlags") (EVar "cc")))))
+(DTypeSig false "lldLinkFlags" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "lldLinkFlags" () (EListLit (ELit (LString "-fuse-ld=lld"))))
+(DTypeSig false "lldBeside" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "lldBeside" ((PVar "version")) (EMatch (EApp (EVar "installedDir") (EVar "version")) (arm (PCon "Some" (PVar "dir")) ((GBool (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "dir")))) (EApp (EVar "isSome") (EApp (EVar "findProgram") (EApp (EApp (EVar "joinPath") (EVar "dir")) (ELit (LString "ld.lld")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "lldFlags" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EListLit (ELit (LString "-fuse-ld=lld")))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig false "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ltoCflags" ((PCon "None")) (EListLit))
 (DFunDef false "ltoCflags" ((PCon "Some" PWild)) (EListLit (ELit (LString "-flto=thin"))))
@@ -3415,16 +3396,16 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "keepIrFailedCode" (TyCon "DiagCode"))
 (DFunDef false "keepIrFailedCode" () (EVar "WKeepIrFailed"))
 (DTypeSig false "keepIrOutcome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Diag")))))))
-(DFunDef false "keepIrOutcome" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ETuple (EApp (EVar "Some") (EVar "path")) (EListLit))) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "None") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "keepIrFailedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not keep IR at ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString "")))) (EVar "None")))))))
+(DFunDef false "keepIrOutcome" ((PVar "path") (PVar "contents")) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "contents")) (arm (PCon "Ok" PWild) () (ETuple (EApp (EVar "Some") (EVar "path")) (EListLit))) (arm (PCon "Err" (PVar "e")) () (ETuple (EVar "None") (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "keepIrFailedCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not keep IR at ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString "")))) (EVar "None")))))))
 (DTypeSig false "nativeIrScope" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nativeIrScope" ((PLit LUnit)) (EBlock (DoLet false false (PVar "object") (EApp (EVar "preludeObjOf") (ELit LUnit))) (DoExpr (EIf (EBinOp "/=" (EVar "object") (ELit (LString ""))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "the program half only: the prelude's code is in ")) (EApp (EVar "$core.display") (EVar "object"))) (ELit (LString "")))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_BUILD_UNITS"))) (ELit (LString ""))) (ELit (LString "1"))) (EApp (EVar "Some") (ELit (LString "the entry's unit only: every other unit was compiled apart (MEDAKA_BUILD_UNITS=1)"))) (EVar "None"))))))
 (DTypeSig false "labelledIr" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "labelledIr" ((PCon "None") (PVar "ir")) (EVar "ir"))
 (DFunDef false "labelledIr" ((PCon "Some" (PVar "scope")) (PVar "ir")) (EApp (EApp (EApp (EVar "replaceFirst") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\n; ")) (EApp (EVar "$core.display") (EVar "scope"))) (ELit (LString "\n")))) (EVar "ir")))
 (DData Public "BuildPaths" () ((variant "BuildPaths" (ConNamed (field "bpRoot" (TyCon "String")) (field "bpMedaka" (TyCon "String")) (field "bpCc" (TyCon "String")) (field "bpInput" (TyCon "String")) (field "bpOut" (TyCon "String"))))) ())
-(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool")) (field "boHostProfile" (TyApp (TyCon "Option") (TyCon "TargetProfile")))))) ())
+(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool"))))) ())
 (DTypeSig true "defaultBuildOptions" (TyCon "BuildOptions"))
-(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")))))
+(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")))))
 (DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
 (DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
@@ -3485,9 +3466,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig true "wasmToolsRemedy" (TyCon "String"))
 (DFunDef false "wasmToolsRemedy" () (ELit (LString "install it with `cargo install wasm-tools`")))
 (DTypeSig false "wasmAssemble" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
-(DFunDef false "wasmAssemble" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EVar "ownName") (EVar "outPath")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EApp (EApp (EVar "couldNotWrite") (EVar "outPath")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "wasmAssembled") (EVar "watPath")) (EVar "outPath")) (EVar "inputAbs")))))
-(DTypeSig false "wasmAssembled" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))
-(DFunDef false "wasmAssembled" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "parse")) (EVar "watPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: assembling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "validate")) (ELit (LString "--features=all")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: validating ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "strip")) (ELit (LString "--all")) (EVar "outPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: stripping ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "buildOk") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "built ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "")))))))))))
+(DFunDef false "wasmAssemble" ((PVar "watPath") (PVar "outPath") (PVar "inputAbs")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "parse")) (EVar "watPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: assembling ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "validate")) (ELit (LString "--features=all")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: validating ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "wasm-tools"))) (EListLit (ELit (LString "strip")) (ELit (LString "--all")) (EVar "outPath") (ELit (LString "-o")) (EVar "outPath"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: stripping ")) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString " failed\n"))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "buildOk") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "built ")) (EApp (EVar "$core.display") (EVar "inputAbs"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "outPath"))) (ELit (LString "")))))))))))
 (DTypeSig false "edgeOutPathError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeOutPathError" ((PVar "outPath")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "selectedProfile"))) (ELam ((PVar "p")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (ELit (LString "")))) (EVar "None") (EApp (EApp (EVar "edgeOutNameError") (EVar "p")) (EVar "outPath"))))))
 (DTypeSig false "edgeOutNameError" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -3498,17 +3477,11 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DFunDef false "edgeTexts" ((PVar "p") (PVar "wasmFile")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "edgeLoader") (EVar "p")) (EVar "wasmFile"))) (ELam ((PVar "sourceForm")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EVar "sourceForm") (EVar "b")))) (EApp (EApp (EVar "edgeBytesLoader") (EVar "p")) (EVar "wasmFile"))))))
 (DTypeSig false "writeEdgeFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EApp (EVar "firstWriteError") (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "sourceForm")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "bytesForm")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EVar "host")))))))))))
-(DTypeSig false "ownName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EIf (EApp (EVar "keptBySystem") (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "path")))) (EApp (EVar "Err") (ELit (LString "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"))) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "False") PWild)) () (EApp (EVar "Err") (ELit (LString "it is a symbolic link to something other than a file, and a build writes through no link")))) (arm PWild () (EApp (EVar "removeFile") (EVar "path")))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
-(DTypeSig false "keptBySystem" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "keptBySystem" ((PVar "holder")) (EApp (EApp (EDictApp "any") (ELam ((PVar "root")) (EBinOp "||" (EBinOp "==" (EVar "holder") (EVar "root")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (EVar "holder"))))) (EListLit (ELit (LString "/dev")) (ELit (LString "/proc")))))
-(DTypeSig false "writeOutput" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeOutput" ((PVar "path") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ownName") (EVar "path"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")))))
 (DTypeSig false "couldNotWrite" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "couldNotWrite" ((PVar "what") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "what")) (EVar "e")))) (ELit (LString ""))))
 (DTypeSig false "firstWriteError" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "firstWriteError" ((PList)) (EVar "None"))
-(DFunDef false "firstWriteError" ((PCons (PTuple (PVar "path") (PVar "text")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstWriteError") (EVar "rest")))))
+(DFunDef false "firstWriteError" ((PCons (PTuple (PVar "path") (PVar "text")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstWriteError") (EVar "rest")))))
 (DTypeSig false "clangOptFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangOptFlag" ((PLit LUnit)) (EBlock (DoLet false false (PVar "optFlagRaw") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CLANG_OPT"))) (ELit (LString "-O2")))) (DoExpr (EIf (EBinOp "==" (EVar "optFlagRaw") (ELit (LString ""))) (ELit (LString "-O2")) (EVar "optFlagRaw")))))
 (DData Public "BuildProfile" () ((variant "BuildNormal" (ConPos)) (variant "BuildProbe" (ConPos))) ())
@@ -3540,9 +3513,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "stampSafe" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stampSafe" ((PVar "s")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\""))) (EVar "s")) (EApp (EApp (EVar "contains") (ELit (LString "\\"))) (EVar "s"))) (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "s"))) (ELit (LString "")) (EVar "s")))
 (DTypeSig false "stampCommit" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampCommit" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))))
+(DFunDef false "stampCommit" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "stampDirtySuffix" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))))
+(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "stampDate" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stampDate" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "date"))) (EListLit (ELit (LString "-u")) (ELit (LString "+%Y-%m-%d")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "trimAscii") (EVar "out"))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
@@ -3550,7 +3523,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "rtObjCacheKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
 (DFunDef false "rtObjCacheKey" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "flags") (EBinOp "++" (EBinOp "++" (EListLit (EVar "optFlag") (ELit (LString "-pthread"))) (EVar "gcSectionsCflags")) (EVar "rtCflags"))) (DoLet false false (PVar "version") (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "ccVersionText") (EVar "cc")))) (DoExpr (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "inputDigest") (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))) (EApp (EVar "dirOf") (EVar "rtC"))) (EListLit (EApp (EVar "baseOf") (EVar "rtC")) (ELit (LString "medaka_abi.h")) (ELit (LString "medaka_runtime.h"))))))))
 (DTypeSig false "cachedRtObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "String")))))))
-(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EApp (EVar "runCommand") (ELit (LString "touch"))) (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
+(DFunDef false "cachedRtObj" ((PVar "cc") (PVar "rtC") (PVar "optFlag") (PVar "rtCflags")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "objCacheDir") (ELit LUnit))) (DoExpr (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EApp (EVar "rtObjCacheKey") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (ELit (LString ""))) (ELit (LString "")) (EBlock (DoLet false false (PVar "objPath") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (ELit (LString "rt-")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ".o"))))) (DoLet false false (PVar "hit") (EIf (EApp (EVar "fileExists") (EVar "objPath")) (EApp (EVar "rtObjUsable") (EVar "objPath")) (EVar "False"))) (DoExpr (EIf (EVar "hit") (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"))) (EApp (EVar "touchEach") (EListLit (EVar "objPath") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))))) (DoExpr (EVar "objPath"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "populateRtObj") (EVar "cc")) (EVar "rtC")) (EVar "optFlag")) (EVar "rtCflags")) (EVar "dir")) (EVar "objPath"))))))))))))
 (DTypeSig false "rtObjUsable" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "rtObjUsable" ((PVar "objPath")) (EMatch (ETuple (EApp (EVar "fileDigest") (EVar "objPath")) (EApp (EVar "readFile") (EApp (EVar "rtObjDigestPath") (EVar "objPath")))) (arm (PTuple (PCon "Ok" (PVar "actual")) (PCon "Ok" (PVar "recorded"))) () (EBinOp "==" (EVar "actual") (EApp (EVar "trimAscii") (EVar "recorded")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "rtObjDigestPath" (TyFun (TyCon "String") (TyCon "String")))
@@ -3584,7 +3557,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "withPreludeCompiler" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "withPreludeCompiler" ((PVar "prog") (PVar "args")) (EMatch (EApp (EVar "buildFingerprint") (ELit LUnit)) (arm (PLit (LString "")) () (ETuple (EVar "prog") (EVar "args"))) (arm (PVar "id") () (ETuple (ELit (LString "env")) (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "preludeCompilerEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ""))) (EVar "prog")) (EVar "args"))))))
 (DTypeSig false "runEmitterFor" (TyFun (TyApp (TyCon "Option") (TyCon "GateAsk")) (TyFun (TyCon "BuildOptions") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))))))
-(DFunDef false "runEmitterFor" ((PVar "frontGate") (PVar "options") (PVar "diagPath") (PVar "prog") (PVar "args")) (EBlock (DoLet false false (PVar "profileSet") (EMatch (EApp (EApp (EMethodRef "orElse") (EFieldAccess (EVar "options") "boHostProfile")) (EUnOp "!" (EVar "selectedProfile"))) (arm (PCon "Some" (PVar "p")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "targetProfileEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "siblingSet") (EMatch (EFieldAccess (EVar "options") "boRealTarget") (arm (PCon "Some" (PVar "real")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingTargetEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit (ELit (LString "-u")) (EVar "siblingTargetEnv"))))) (DoLet false false (PVar "standInSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingStandInsEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "options") "boStandIns")))) (ELit (LString ""))))) (DoLet false false (PVar "confineSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "confineEmitEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EIf (EFieldAccess (EVar "options") "boConfine") (ELit (LString "1")) (ELit (LString ""))))) (ELit (LString ""))))) (DoLet false false (PVar "ackPath") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELit (LString "gate.ack")))) (DoLet false false (PVar "gateSet") (EMatch (EVar "frontGate") (arm (PCon "Some" (PVar "ask")) () (EApp (EApp (EApp (EVar "gateAssignments") (EVar "ask")) (EVar "diagPath")) (EVar "ackPath"))) (arm (PCon "None") () (EVar "noGateAssignments")))) (DoLet false false (PVar "res") (EApp (EApp (EVar "hearingEmitter") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELam ((PVar "stampSet")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "siblingSet") (EVar "standInSet")) (EVar "confineSet")) (EVar "profileSet")) (EVar "gateSet")) (EListLit (EVar "stampSet") (EVar "prog"))) (EVar "args")))))) (DoExpr (EMatch (ETuple (EVar "frontGate") (EVar "res")) (arm (PTuple (PCon "Some" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EIf (EApp (EVar "fileExists") (EVar "ackPath")) (EVar "res") (EApp (EVar "Err") (ELit (LString "emitter did not run the front-end gate; rebuild it with `make medaka`"))))) (arm PWild () (EVar "res"))))))
+(DFunDef false "runEmitterFor" ((PVar "frontGate") (PVar "options") (PVar "diagPath") (PVar "prog") (PVar "args")) (EBlock (DoLet false false (PVar "profileSet") (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "Some" (PVar "p")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "targetProfileEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "siblingSet") (EMatch (EFieldAccess (EVar "options") "boRealTarget") (arm (PCon "Some" (PVar "real")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingTargetEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "real"))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit (ELit (LString "-u")) (EVar "siblingTargetEnv"))))) (DoLet false false (PVar "standInSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "siblingStandInsEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "options") "boStandIns")))) (ELit (LString ""))))) (DoLet false false (PVar "confineSet") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "confineEmitEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EIf (EFieldAccess (EVar "options") "boConfine") (ELit (LString "1")) (ELit (LString ""))))) (ELit (LString ""))))) (DoLet false false (PVar "ackPath") (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELit (LString "gate.ack")))) (DoLet false false (PVar "gateSet") (EMatch (EVar "frontGate") (arm (PCon "Some" (PVar "ask")) () (EApp (EApp (EApp (EVar "gateAssignments") (EVar "ask")) (EVar "diagPath")) (EVar "ackPath"))) (arm (PCon "None") () (EVar "noGateAssignments")))) (DoLet false false (PVar "res") (EApp (EApp (EVar "hearingEmitter") (EApp (EVar "dirOf") (EVar "diagPath"))) (ELam ((PVar "stampSet")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "siblingSet") (EVar "standInSet")) (EVar "confineSet")) (EVar "profileSet")) (EVar "gateSet")) (EListLit (EVar "stampSet") (EVar "prog"))) (EVar "args")))))) (DoExpr (EMatch (ETuple (EVar "frontGate") (EVar "res")) (arm (PTuple (PCon "Some" PWild) (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild))) () (EIf (EApp (EVar "fileExists") (EVar "ackPath")) (EVar "res") (EApp (EVar "Err") (ELit (LString "emitter did not run the front-end gate; rebuild it with `make medaka`"))))) (arm PWild () (EVar "res"))))))
 (DTypeSig true "emitPreludeObj" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
 (DFunDef false "emitPreludeObj" ((PVar "cc") (PVar "root") (PVar "medaka") (PVar "outObjPath")) (EMatch (EApp (EVar "probeClang") (EVar "cc")) (arm (PCon "None") () (EApp (EVar "buildErr") (EApp (EVar "clangMissingError") (EVar "cc")))) (arm (PCon "Some" PWild) () (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not create a scratch directory for the prelude compile: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "res") (EApp (EApp (EApp (EApp (EApp (EVar "emitPreludeObjIn") (EVar "cc")) (EVar "root")) (EVar "medaka")) (EVar "outObjPath")) (EVar "tmpDir"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "res"))))))))
 (DTypeSig false "emitPreludeObjIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))))))

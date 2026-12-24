@@ -34,17 +34,26 @@ import support.util.{dedupBy}
 -- the caller runs this pass on whole programs only.
 
 -- Every occurrence of [prog] that qualifies names its sole entry's instance key.
+-- [declared] is every entry of the program as declared: an interface keeps its
+-- dictionaries when a reach pass left one of its instances in [prog], so a call's
+-- shape does not depend on which other instances a program happens to use.
 export
-directSoleImpl : CProgram -> CProgram
-directSoleImpl (prog@(CProgram _ _ _ impls _ _)) =
-  rewriteProgram (devirtSite (entriesByMethod impls)) prog
+directSoleImpl : List CImplEntry -> CProgram -> CProgram
+directSoleImpl declared (prog@(CProgram _ _ _ impls _ _)) =
+  rewriteProgram
+    (devirtSite (entriesByMethod declared) (entriesByMethod impls))
+    prog
 
-devirtSite : OrdMap (List CImplEntry) -> CExpr -> CExpr
-devirtSite table (CMethod name ev)
-  | isGivenRooted ev.meDispatch = match soleEntry table name ev
+devirtSite : OrdMap (List CImplEntry) ->
+  OrdMap (List CImplEntry) ->
+  CExpr ->
+  CExpr
+devirtSite declared kept (CMethod name ev)
+  | isGivenRooted ev.meDispatch
+    && isSome (soleEntry declared name ev) = match soleEntry kept name ev
     Some key => CMethod name { ev | meDispatch = RKey key [] [] }
     None => CMethod name ev
-devirtSite _ e = e
+devirtSite _ _ e = e
 
 -- The instance key of the one entry [ev] can reach, when it needs nothing from a
 -- dictionary.
