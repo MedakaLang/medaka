@@ -1,0 +1,5 @@
+-- A path with a direction override and a C1 control in it.  The manifest
+-- writes each as its escape, so the line reads as the path it is.
+main = match readFile "in/\u{202e}gnp.\u{202c}/a\u{9b}.txt"
+  Ok t => println t
+  Err e => println e

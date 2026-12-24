@@ -12,7 +12,7 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
-import support.char.{isControlChar}
+import support.char.{hiddenInSource, isControlChar}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
   programSpelling
@@ -706,6 +706,10 @@ quoteTok s = escStr s
 
 -- TOML basic strings use four hex digits for control characters; Medaka's
 -- source-literal escStr uses braced \u{XX}, which TOML does not accept.
+-- A character a reader cannot see is written as its escape too: a manifest is
+-- read by whoever grants it, and a direction override or a C1 control in a
+-- path makes it display as another path.  Every such character is below
+-- U+10000 (`hiddenInSource`), so four digits hold it.
 tomlQuote : String -> String
 tomlQuote s = "\"" ++ stringConcat (tomlChars (stringToChars s) 0) ++ "\""
 
@@ -719,6 +723,8 @@ tomlChar c
   | c == '\\' = "\\\\"
   | c == '"' = "\\\""
   | isControlChar c = "\\u00\{escOneHex2 (charCode c)}"
+  | hiddenInSource (charCode c) =
+    "\\u\{escOneHex2 (charCode c / 256)}\{escOneHex2 (charCode c % 256)}"
   | otherwise = charToStr c
 
 -- The TOML key an atom is written under: its bare spelling, unless another
