@@ -2111,6 +2111,78 @@ EMITTER_CURRENT=0
 if [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
   EMITTER_CURRENT=1
 fi
+# provenance_object EMITTER_FP: $PROV_O, the stamps of a `medaka` linked from this
+# tree (see PROVENANCE OBJECT in stage B). EMITTER_FP is what the binary answers as
+# the emitter.
+PROV_C="$WORK/provenance.c"
+PROV_O="$WORK/provenance.o"
+provenance_object() {
+  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\nconst char mdk_emitter_fingerprint_str[] = "%s";\n#include "%s"\n' \
+    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$1" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
+  "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"
+}
+
+# ---- STAGE A BY THE BUILDER ------------------------------------------------------
+#
+# Stage A's product is this tree's source as an earlier medaka compiled it. The
+# emitter that compiles itself gets there by printing its whole graph and compiling
+# every module of it that changed, and then every module that imports from those.
+# The builder gets there a unit at a time: it lowers the units whose key its store
+# does not hold, and the link compiles those. After an edit to compiler/backend that
+# is a few units where the other way is the whole program.
+#
+# What it links is the CLI, which runs as the emitter under that name, with the
+# last build's stdlib package: an emitter prints a package and reads none. Stage B
+# then goes as it does after any stage A, so ./medaka is the same bytes either way.
+#
+# Not taken, and stage A goes the other way, when: FORCE_EMITTER_REBUILD=1 (it asks
+# for the emitter's own build), CI, EMITTER_OPT or MEDAKA_STAGE_A_UNITS=0 set, no
+# units, no builder or no kept package, or the builder cannot compile this tree
+# (which is what MEDAKA_TWO_STAGE=1 is for: see ONE STAGE).
+#
+# stage_a_by_builder: 0 with $EMITTER this tree's, 1 with nothing changed.
+BUILDER_FAILED=0
+stage_a_by_builder() {
+  [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] && [ "$UNITS" = "1" ] \
+    && [ "$BUILDER_FAILED" != "1" ] && [ -z "${EMITTER_OPT:-}" ] && [ "${MEDAKA_STAGE_A_UNITS:-1}" != "0" ] \
+    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
+    && [ -x "$BUILDER" ] && [ -s "$PKG_KEEP_DIR/package.o" ] || return 1
+  _sb_t0="$(date +%s)"
+  _sb_ll="$WORK/stage_a_cli.ll"
+  _sb_pkg="$WORK/stage_a_package.o"
+  _sb_new="$EMITTER.new.$$"
+  echo "stage A: $BUILDER compiles this tree's emitter, a unit at a time ..."
+  if ! builder_emit "$BUILDER" "$_sb_ll" "$WORK/stage_a.err" "$CLI"; then
+    echo "stage A: the builder does not compile this tree, so the emitter compiles itself. It said:"
+    sed -n '1,6p' "$WORK/stage_a.err"
+    rm -rf "$UNIT_DIR"
+    return 1
+  fi
+  trim_unit "$_sb_ll"
+  if [ ! -s "$_sb_ll" ] || sources_moved || ! cp "$PKG_KEEP_DIR/package.o" "$_sb_pkg" 2>/dev/null \
+     || ! provenance_object "$FP_FULL"; then
+    rm -rf "$UNIT_DIR"
+    return 1
+  fi
+  rm -f "$_sb_new"
+  if ! cli_link "$_sb_ll" "$_sb_new" "${CLI_OPT:--O2}" "$WORK/stage_a_cc.err" "$PROV_O" "$_sb_pkg" "$PKG_LDFLAG" \
+     || ! grep -q MEDAKA_EMITTER_MODE "$_sb_new" 2>/dev/null; then
+    echo "stage A: the builder's units did not link, so the emitter compiles itself. The link said:"
+    sed -n '1,6p' "$WORK/stage_a_cc.err"
+    rm -f "$_sb_new"
+    rm -rf "$UNIT_DIR"
+    return 1
+  fi
+  rm -rf "$UNIT_DIR"
+  if runtime_moved; then
+    rm -f "$_sb_new"
+    echo "FAIL: a file under runtime/ changed while the emitter was linked, so its stamp would be false; run the build again."; exit 1
+  fi
+  promote_binary "$_sb_new" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
+  EMITTER_FP="$FP_FULL"
+  echo "stage A: $EMITTER is this tree's source as the builder compiled it ($PCG_MODE_USED, $(( $(date +%s) - _sb_t0 ))s for emit + link)."
+}
+
 # A function, unindented: a one-stage build whose builder fails takes it late.
 stage_a() {
 if [ "$FROM_SEED" = "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -z "$STAMP_FP" ] \
@@ -2132,6 +2204,10 @@ else
     echo "stage A: emitter provenance unknown (fresh bootstrap, or copied in from another tree) — rebuilding from current source ..."
   else
     echo "stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ..."
+  fi
+  if stage_a_by_builder; then
+    EMITTER_CURRENT=1
+    return 0
   fi
   STAGE_A_T0="$(date +%s)"
   EMIT_LL="$WORK/emitter.ll"
@@ -2348,6 +2424,8 @@ else
     esac
     if [ "$ONE_STAGE" != "1" ]; then
       cold_start
+      # The builder just failed on this tree, or there is no package to link.
+      BUILDER_FAILED=1
       stage_a
     fi
   fi
@@ -2410,8 +2488,6 @@ else
   # that changes puts a fresh ThinLTO cache key on every partition importing it.
   # medaka_rt.c stays in the LTO unit (taking it out cost ~7.7% of interpreter
   # runtime); only this generated file leaves. See "PARALLEL CODEGEN" above.
-  PROV_C="$WORK/provenance.c"
-  PROV_O="$WORK/provenance.o"
   # The fourth line is the compiler-only GC heap pre-expansion (runtime/medaka_rt.c
   # mdk_gc_init). 128 MiB: measured on this box, the trivial `check` and parser.mdk
   # `check` CPU drop ~20-30% at 128M-256M, while 16M-32M leave most of it behind.
@@ -2431,9 +2507,7 @@ else
   # moved, as stage A leaves it.
   CLI_EMITTER_FP="$FP_FULL"
   [ "$CLI_FP" = "$FP_COMPILER" ] || CLI_EMITTER_FP=""
-  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\nconst char mdk_emitter_fingerprint_str[] = "%s";\n#include "%s"\n' \
-    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$CLI_EMITTER_FP" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
-  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
+  if ! provenance_object "$CLI_EMITTER_FP"; then
     rm -f "$OUT_NEW"
     echo "FAIL (clang provenance.c): $(cat "$WORK/prov.err")"; exit 1
   fi

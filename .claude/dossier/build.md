@@ -208,6 +208,14 @@ that package is not the one linked, which an emitter on the earlier runtime made
 starts again with two stages (`runtime_unvouched` in the build script). When it is the same
 object, `./medaka` is the bytes two stages give.
 
+Stage A of a two-stage build outside CI is the builder's work too
+(`stage_a_by_builder`): it compiles the tree's CLI a unit at a time and that binary is
+`./medaka_emitter` for stage B. After an edit to `compiler/backend` that is the edited unit
+where the emitter compiling itself printed and partitioned its whole graph (a backend edit
+152 and 161 s that way, 112 and 115 s this way). `MEDAKA_STAGE_A_UNITS=0`,
+`FORCE_EMITTER_REBUILD=1` and CI give the other way, and so does a tree the builder
+cannot compile.
+
 The builder changes only when a two-stage build outside CI finishes. That is deliberate:
 what the builder keeps between runs is keyed on its identity.
 
