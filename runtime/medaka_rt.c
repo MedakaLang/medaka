@@ -4772,13 +4772,17 @@ static void mdk_confine_holder(char *path) {
  * process or the system and not a file.  No rule is on `/` itself, so no
  * grant makes a new entry in it.
  *
+ * An entry that is a symbolic link gets no rule.  What it leads to is under
+ * another entry of `/`, which has its own rule or, as `/proc` and a name the
+ * stem does not admit, is to have none.
+ *
  * A program started inside another hold that does not let it list `/` cannot
- * name those entries.  With no stem its rule is then `/` itself, which leaves
- * what it may write to the hold around it: this profile narrows that one and
- * cannot widen it.  With a stem it has no rule. */
+ * name those entries.  Its rule is then `/` itself, which leaves what it may
+ * write to the hold around it: this profile narrows that one and cannot widen
+ * it. */
 static int mdk_confine_write_root(const char *stem, uint64_t rights) {
   DIR *root = opendir("/");
-  if (!root) return errno == EACCES && (*stem || mdk_confine_rule("/", rights));
+  if (!root) return errno == EACCES && mdk_confine_rule("/", rights);
   struct dirent *entry;
   size_t stemmed = strlen(stem);
   int added = 1;
@@ -4788,7 +4792,9 @@ static int mdk_confine_write_root(const char *stem, uint64_t rights) {
       continue;
     if (strncmp(name, stem, stemmed)) continue;
     char path[NAME_MAX + 2];
+    struct stat st;
     snprintf(path, sizeof path, "/%s", name);
+    if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode)) continue;
     added = mdk_confine_rule(path, rights);
   }
   int failure = errno;
@@ -4856,26 +4862,32 @@ static int mdk_confine_standing(char *dir) {
   }
 }
 
+/* Whether the entry `path`, a canonical one, is held as what is there and no
+ * more, so that the run cannot put another in its place.  A device is not
+ * made or replaced by a file call, so its directory is no part of writing
+ * it.  The directory of an entry of `/` is every file, and that of an entry
+ * of `/dev` every device of the machine, which no element stands for. */
+static int mdk_confine_alone(const char *path) {
+  char dir[PATH_MAX];
+  struct stat st;
+  memcpy(dir, path, strlen(path) + 1);
+  mdk_confine_holder(dir);
+  if (!strcmp(dir, "/") || !strcmp(dir, "/dev")) return 1;
+  return lstat(path, &st) == 0 && (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode));
+}
+
 /* The write rule for the entry `path`, a canonical path of what is no
  * directory: the directory that holds it, since making, removing or replacing
- * a name is a write to its directory.
- *
- * Three entries are what is there and no more.  A device is not made or
- * replaced by a file call, so its directory is no part of writing it.  The
- * directory of an entry of `/` is every file, and that of an entry of `/dev`
- * every device of the machine, which no element stands for: a file there is
- * the file, and a symbolic link or a name with nothing behind it gets no
- * rule. */
+ * a name is a write to its directory.  An entry held alone
+ * (`mdk_confine_alone`) is the file or device that is there, and a symbolic
+ * link or a name with nothing behind it gets no rule. */
 static int mdk_confine_entry(const char *path, uint64_t rights) {
   char dir[PATH_MAX];
   struct stat st;
   memcpy(dir, path, strlen(path) + 1);
   mdk_confine_holder(dir);
-  int there = lstat(path, &st) == 0;
-  int device = there && (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode));
-  if (!device && strcmp(dir, "/") && strcmp(dir, "/dev"))
-    return mdk_confine_directory(dir, rights, 1);
-  if (!there || S_ISLNK(st.st_mode)) return 1;
+  if (!mdk_confine_alone(path)) return mdk_confine_directory(dir, rights, 1);
+  if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode)) return 1;
   return mdk_confine_directory(path, rights, 1);
 }
 
@@ -4917,10 +4929,11 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
       /* A pattern on `/` is the entries of `/` it admits that are there. */
       if (!strcmp(dir, "/")) return mdk_confine_write_root(stem, rights);
       /* The pattern admits making its own directory, which is a write to the
-       * directory that will hold it.  No grant makes an entry of `/`. */
+       * directory that will hold it.  No grant makes an entry of `/`, and
+       * none stands for every device. */
       if (lstat(dir, &st) != 0) {
         mdk_confine_holder(dir);
-        if (!strcmp(dir, "/")) return 1;
+        if (!strcmp(dir, "/") || !strcmp(dir, "/dev")) return 1;
       }
     } else if (!mdk_confine_standing(dir)) {
       memcpy(dir, form.followed, strlen(form.followed) + 1);
@@ -4935,7 +4948,7 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
     if (directory) return 1;
     return mdk_confine_entry(form.followed, rights);
   }
-  if (!directory && mdk_confine_writes(form.followed, 0)) {
+  if (!directory && !mdk_confine_alone(form.followed) && mdk_confine_writes(form.followed, 0)) {
     char dir[PATH_MAX];
     memcpy(dir, form.followed, strlen(form.followed) + 1);
     mdk_confine_holder(dir);

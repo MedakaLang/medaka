@@ -340,11 +340,16 @@ It is narrower than the policy in these:
   for. The run and what it starts write the file; the kernel refuses removing
   it or making it, so an element that names nothing there, or a symbolic link
   there such as `/dev/stdout`, has no rule of its own. A link is still the
-  file it leads to. A device anywhere is the device alone.
+  file it leads to, by the rule for that file: `/dev/stdout` sent to
+  `/data/log` is the directory `/data`. A device anywhere is the device
+  alone. A `FileRead` element on such an entry stays the entry, whatever the
+  run may write.
 - A pattern in `/`, such as `/out*`, is the entries of `/` it admits that are
-  there when the run starts. A pattern on a directory of `/` that is not
-  there, such as `/out/*` before `/out` is made, has no rule, and the run
-  cannot make that directory. Make it before the run.
+  there when the run starts and are no symbolic link. A pattern on a
+  directory of `/` or of `/dev` that is not there, such as `/out/*` before
+  `/out` is made, has no rule, and the run cannot make that directory. Make
+  it before the run. The one exception is the program above that cannot list
+  `/`: its rule for a pattern in `/` is `/` too.
 
 What the kernel does not hold:
 

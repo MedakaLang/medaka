@@ -1,0 +1,11 @@
+-- Starts a shell under a row whose one write element names a symbolic link.
+-- The directory that holds the link is given the removal of a file, for the
+-- link's own sake, and nothing else: the shell makes no file beside the link.
+-- It writes the file the link leads to, which the element also is.
+main : <FileWrite "links/cur", Exec "/bin/sh", Stdout> Unit
+main =
+  let tried =
+    "(echo x > links/beside) 2>/dev/null && echo made || echo refused; echo y > links/cur && echo through the link"
+  match runCommand "/bin/sh" ["-c", tried]
+    Ok (_, out, _) => print out
+    Err e => println e

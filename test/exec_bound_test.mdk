@@ -798,6 +798,9 @@ test "a held program removes and replaces a symbolic link an exact element names
     ),
   ]
 
+test "a program started under an exact element that names a link makes no file beside the link" =
+  expectBuilt relinkedTree "relinked_by" [] [] "refused\nthrough the link\n"
+
 -- [dir] as `/mnt` under a temporary directory nothing else uses, where
 -- `./program` runs and what it left in that directory is counted.
 alone : String
