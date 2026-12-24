@@ -185,7 +185,8 @@ gateHelpText = stringConcat [
   "candidate (test/preflight.sh's own candidate universe) is enrolled or\n",
   "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n",
   "targets exist, every entry is reachable by a selector, no two entries\n",
-  "share a `name`, and every entry's `cost` and `tiers` are well formed.\n",
+  "share a `name`, every entry's `cost` and `tiers` are well formed, and\n",
+  "every merge-tier entry names something it reads.\n",
   "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n",
   "whether it agrees with the workflows — that is\n",
   "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n", "\n",
@@ -208,10 +209,14 @@ gateHelpText = stringConcat [
   "`gate explain <path>` is the reverse lookup: which entries select a\n",
   "changed path, and why. Two layers, printed with preflight's own prefixes:\n",
   "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n",
-  "an unmatched non-prose path; UNMAPPED alone on prose), then per-entry\n",
-  "`sources` globs and `corpus` directories on GATE lines. A bare token that\n",
-  "is also a field value (name/area/project/tier/run) gets TOKEN lines.\n",
-  "\n",
+  "an unmatched non-prose path; UNMAPPED alone on prose; INLANG on a test\n",
+  "module of the compiler, which `make test` runs), then, on GATE lines, the\n",
+  "entries whose `sources` globs, `corpus` directories, `run` file or\n",
+  "`oracles` probe name the path. A glob starting with `*`, `compiler/*` or\n",
+  "`test/*` is whole-tree: it selects its gate, but the path stays UNMAPPED\n",
+  "without another reason. A gate no pull request runs is on a NIGHTLY line.\n",
+  "A bare token that is also a field value (name/area/project/tier/run) gets\n",
+  "TOKEN lines.\n", "\n",
   "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n",
   "`NONDOC`, and reads no registry. It exists so that\n",
   "test/diff_compiler_prose_classifier.sh can diff this classifier against\n",
@@ -1641,6 +1646,21 @@ invalidCostViolations (g :: gs)
     "\{g.name}: cost '\{g.cost}' is not one of cheap/medium/heavy"
       :: invalidCostViolations gs
 
+-- A gate of the merge tier runs on a pull request only when a changed path
+-- selects it, so a row that names nothing it reads is a gate the merge queue is
+-- the first to run.
+unselectableViolations : List Gate -> List String
+unselectableViolations gates =
+  map unselectableText (filterList neverSelected gates)
+
+neverSelected : Gate -> Bool
+neverSelected g =
+  anyEqStr "merge" g.tiers && isEmptyStrs g.sources && isEmptyStrs g.corpus
+
+unselectableText : Gate -> String
+unselectableText g =
+  "\{g.name}: `sources` and `corpus` are both empty, so no changed path selects this merge-tier gate — name what it reads"
+
 -- Check 9 (S-tier-is-data, #2181): every entry's `tiers` is a well-formed set of
 -- RUN TOKENS.  A bare `tier : String` has no enum check either, but a bad
 -- value there can only mis-answer a `tier:` selector; a bad value HERE also
@@ -2652,6 +2672,7 @@ verifyClasses root gates shs = match gateCandidates root
       ("unsafe entry names", unsafeNameViolations gates shs),
       ("invalid cost class", invalidCostViolations gates),
       ("invalid tiers", invalidTiersViolations gates),
+      ("unselectable merge-tier gates", unselectableViolations gates),
       ("invalid migration class", invalidMigrationViolations gates),
       ("invalid link profile", invalidLinkViolations gates),
       ("invalid prepare", invalidPrepareViolations gates),
@@ -2758,18 +2779,21 @@ verifyCmdBody argv = match parseVerifyArgs argv
 --      path; `*` crosses `/`) and `corpus` (fixture/project DIRECTORIES — a
 --      path matches when it IS the dir or lives under it).
 --
--- ⚠️ A `sources` glob of exactly `*` is a WHOLE-TREE source (today only
--- two gates, diff_compiler_source_bytes and diff_compiler_comment_shout_diff
--- (#2621), each of which re-scans every tracked file whatever changed).  It
--- matches every path by construction, so it must never establish that a path
--- is MAPPED — otherwise layer 1's fail-open could never fire again and an
--- unmapped path would silently select one whole-tree gate instead of the
--- suite.  preflight draws exactly this line too: its unconditional `add` for
--- each of the two sits OUTSIDE the case table whose misses it reports as
--- UNMAPPED.
+-- Three refinements, each shared with `_registry_selection` in test/preflight.sh:
 --
--- Output uses preflight's own machine-readable prefixes (GATE / FULL /
--- UNMAPPED), so the two derivations can be diffed line-for-line.
+--   * WHOLE TREE (`wholeTreeGlob`).  A glob starting with `*`, `compiler/*` or
+--     `test/*` selects its gate and never establishes that a path is MAPPED.
+--     Such a gate looks at one property of every file, so it is no evidence
+--     that anything examines what the file does; were it evidence, layer 1's
+--     fail-open could never fire.
+--   * SIBLING TESTS (`isSiblingTest`).  A `compiler/**/*_test.mdk` module is
+--     linked into no binary, so a glob over its directory does not claim it.
+--     The in-language suite runs it, so it is not UNMAPPED either.
+--   * NIGHTLY.  A row without the `merge` tier runs on no pull request, so it
+--     is reported and not selected, unless the path is its own `run` file.
+--
+-- Output uses preflight's own machine-readable prefixes (GATE / NIGHTLY / FULL /
+-- UNMAPPED / INLANG), so the two derivations can be diffed line-for-line.
 
 -- Layer 1a: the blast-radius prefixes.  These are exactly the paths
 -- test/preflight.sh answers with mark_full (`compiler/support/*`,
@@ -2842,15 +2866,41 @@ proseVerdict p = if isProsePath p then "PROSE\n" else "NONDOC\n"
 
 -- Layer 2: per-entry matching.
 
-wholeTreeGlob : String -> Bool
-wholeTreeGlob g = g == "*"
+{- | Does this glob look at the tree rather than at the files of one subject?
 
-sourceMatches : String -> List String -> List String
-sourceMatches _ [] = []
-sourceMatches path (s :: ss)
-  | wholeTreeGlob s = sourceMatches path ss
-  | globMatch s path = "sources:\{s}" :: sourceMatches path ss
-  | otherwise = sourceMatches path ss
+   > map wholeTreeGlob ["*", "*.mdk", "compiler/*", "test/*_test.mdk"]
+   [True, True, True, True]
+
+   > map wholeTreeGlob ["compiler/types/*", "docs/spec/*.md", "test/gates.toml"]
+   [False, False, False] -}
+export
+wholeTreeGlob : String -> Bool
+wholeTreeGlob g =
+  startsWith "*" g || startsWith "compiler/*" g || startsWith "test/*" g
+
+{- | A test module of the compiler, which the in-language suite runs and no
+   binary links.
+
+   > isSiblingTest "compiler/types/repr_test.mdk"
+   True
+
+   > isSiblingTest "test/arch_boundaries_test.mdk"
+   False -}
+export
+isSiblingTest : String -> Bool
+isSiblingTest p = startsWith "compiler/" p && endsWith "_test.mdk" p
+
+sourceClaims : String -> String -> Bool
+sourceClaims path s =
+  globMatch s path
+    && (not (isSiblingTest path) || startsWith "*" s || endsWith "_test.mdk" s)
+
+-- The globs of one row that claim `path`, whole-tree ones and the others apart.
+sourceMatches : Bool -> String -> List String -> List String
+sourceMatches whole path ss =
+  map
+    (s => "sources:\{s}")
+    (filterList (s => wholeTreeGlob s == whole && sourceClaims path s) ss)
 
 {- | A `corpus` entry is a DIRECTORY, not a glob: a changed path is in it when
    the path is that directory or lives under it.
@@ -2870,37 +2920,53 @@ corpusMatches path (c :: cs)
   | underDir c path = "corpus:\{c}" :: corpusMatches path cs
   | otherwise = corpusMatches path cs
 
--- A gate's own `run` module is an implicit source: editing it is editing what
--- the gate most directly asserts, whether or not any `sources` glob happens
--- to also cover it (#2822) — a `sources` coincidence is not a design. Scoped
--- to `kind = "native"`: for a `kind = "exec"` gate, `run` names a shell
--- script, not the `*_test.mdk` module the gate's own assertions live in.
+-- A gate's own `run` file is an implicit source: editing it is editing what the
+-- gate asserts, whether or not a `sources` glob also covers it.
 runMatches : String -> Gate -> List String
-runMatches path g =
-  if g.kind == "native" && path == g.run then ["run:\{g.run}"] else []
+runMatches path g = if path == g.run then ["run:\{g.run}"] else []
+
+-- A probe's entry module IS the binary the gates naming it in `oracles` read.
+oracleMatches : String -> List String -> List String
+oracleMatches path os =
+  map
+    (o => "oracle:\{o}")
+    (filterList (o => path == "compiler/entries/\{o}.mdk") os)
 
 targetedReasons : String -> Gate -> List String
 targetedReasons path g =
-  sourceMatches path g.sources
+  sourceMatches False path g.sources
     ++ corpusMatches path g.corpus
     ++ runMatches path g
+    ++ oracleMatches path g.oracles
 
-explainPathHits : String -> List Gate -> List (Gate, List String)
-explainPathHits _ [] = []
-explainPathHits path (g :: gs) =
-  let rs = targetedReasons path g
-  let rest = explainPathHits path gs
-  if isEmptyStrs rs then rest else (g, rs) :: rest
+-- Why a gate runs for `path`: the reasons that map the path, then the whole-tree
+-- ones, which do not.
+data PathHit = PathHit {
+  gate : Gate,
+  targeted : List String,
+  wholeTree : List String,
+}
 
-hasWholeTree : List String -> Bool
-hasWholeTree [] = False
-hasWholeTree (s :: ss) = wholeTreeGlob s || hasWholeTree ss
+explainPathHits : String -> List Gate -> List PathHit
+explainPathHits path gates =
+  filterList (h => not (isEmptyStrs (hitReasons h))) (map (pathHit path) gates)
 
-wholeTreeGates : List Gate -> List Gate
-wholeTreeGates [] = []
-wholeTreeGates (g :: gs)
-  | hasWholeTree g.sources = g :: wholeTreeGates gs
-  | otherwise = wholeTreeGates gs
+pathHit : String -> Gate -> PathHit
+pathHit path g = PathHit {
+  gate = g,
+  targeted = targetedReasons path g,
+  wholeTree = map (s => "\{s}, whole-tree") (sourceMatches True path g.sources),
+}
+
+hitReasons : PathHit -> List String
+hitReasons h = h.targeted ++ h.wholeTree
+
+isMappedBy : List PathHit -> Bool
+isMappedBy hits = any (h => not (isEmptyStrs h.targeted)) hits
+
+-- Whether a pull request runs this gate for `path` at all.
+runsOnPr : String -> Gate -> Bool
+runsOnPr path g = anyEqStr "merge" g.tiers || path == g.run
 
 -- ── the selector-token half (S-4): a bare token that IS a field value ───────
 
@@ -2934,29 +3000,26 @@ isEmptyHits : List (Gate, List String) -> Bool
 isEmptyHits [] = True
 isEmptyHits _ = False
 
-renderGateLines : List (Gate, List String) -> String
-renderGateLines [] = ""
-renderGateLines ((g, rs) :: hs) =
-  "  GATE      \{g.name}  (\{joinWith ", " rs})\n" ++ renderGateLines hs
+renderHit : String -> (Gate -> String) -> PathHit -> String
+renderHit path extra h =
+  let tag = if runsOnPr path h.gate then "GATE   " else "NIGHTLY"
+  "  \{tag}   \{h.gate.name}  (\{joinWith ", " (hitReasons h)}\{extra h.gate})\n"
 
--- Under a blast-radius verdict the whole suite runs anyway; the entries whose
--- own sources or corpus name the path are still listed, with what each costs
--- to run locally, because they are the gates most likely to go red.
-renderBlastGateLines : List (Gate, List String) -> String
-renderBlastGateLines [] = ""
-renderBlastGateLines ((g, rs) :: hs) =
-  let needs =
-    if isEmptyStrs g.toolchain then
-      ""
-    else
-      "; toolchain \{joinWith ", " g.toolchain}"
-  "  GATE      \{g.name}  (\{joinWith ", " rs}; cost \{g.cost}\{needs})\n"
-    ++ renderBlastGateLines hs
+renderHits : String -> (Gate -> String) -> List PathHit -> String
+renderHits path extra hits = stringConcat (map (renderHit path extra) hits)
 
-renderWholeTree : List Gate -> String
-renderWholeTree [] = ""
-renderWholeTree (g :: gs) =
-  "  GATE      \{g.name}  (sources:*, whole-tree)\n" ++ renderWholeTree gs
+noExtra : Gate -> String
+noExtra _ = ""
+
+-- Under a blast-radius verdict the whole suite runs anyway; the entries that
+-- name the path are still listed, with what each costs to run locally, because
+-- they are the gates most likely to go red.
+blastExtra : Gate -> String
+blastExtra g =
+  if isEmptyStrs g.toolchain then
+    "; cost \{g.cost}"
+  else
+    "; cost \{g.cost}; toolchain \{joinWith ", " g.toolchain}"
 
 renderTokenLines : List (Gate, List String) -> String
 renderTokenLines [] = ""
@@ -2979,6 +3042,11 @@ failOpenNote =
   "  (no entry's sources/corpus claims this path and it is not prose, so the\n"
     ++ "   selection FAILS OPEN to the whole suite — never a silent empty set.)\n"
 
+inlangNote : String
+inlangNote =
+  "  (a test module of the compiler: `make test` runs it, and no binary links it,\n"
+    ++ "   so only a gate that names test modules or the whole tree reads it.)\n"
+
 proseNote : String
 proseNote =
   "  (prose: no entry claims it and it cannot widen the suite — ci.yml's own\n"
@@ -2989,27 +3057,29 @@ proseNote =
 export
 explainOutput : String -> List Gate -> String
 explainOutput path gates =
-  let wt = renderWholeTree (wholeTreeGates gates)
-  let tok = tokenSection path gates
   let hits = explainPathHits path gates
-  match blastHit blastRadiusPrefixes path
+  verdictLines path hits ++ tokenSection path gates
+
+verdictLines : String -> List PathHit -> String
+verdictLines path hits
+  | isSiblingTest path =
+    "  INLANG    \{path}\n" ++ inlangNote ++ renderHits path noExtra hits
+  | otherwise = match blastHit blastRadiusPrefixes path
     Some p =>
       "  FULL      blast-radius:\{p}\n"
         ++ blastNote
-        ++ renderBlastGateLines hits
-        ++ wt
-        ++ tok
-    None =>
-      if isEmptyHits hits then
-        (if isProsePath path then
-            "  UNMAPPED  \{path}\n" ++ proseNote
-          else
-            "  UNMAPPED  \{path}\n  FULL      unmatched-non-prose:\{path}\n"
-              ++ failOpenNote)
-          ++ wt
-          ++ tok
-      else
-        renderGateLines hits ++ wt ++ tok
+        ++ renderHits path blastExtra hits
+    None => mappingLines path hits
+
+mappingLines : String -> List PathHit -> String
+mappingLines path hits
+  | isMappedBy hits = renderHits path noExtra hits
+  | isProsePath path =
+    "  UNMAPPED  \{path}\n" ++ proseNote ++ renderHits path noExtra hits
+  | otherwise =
+    "  UNMAPPED  \{path}\n  FULL      unmatched-non-prose:\{path}\n"
+      ++ failOpenNote
+      ++ renderHits path noExtra hits
 
 data ExplainArgs = ExplainArgs {
   registry : Option String,
@@ -3220,7 +3290,7 @@ failsOpen path =
    > isLinkedRuntimePath "runtime/medaka_rt.c"
    True
 
-   > isLinkedRuntimePath "runtime/vm/loop.c"
+   > isLinkedRuntimePath "runtime/vm/interp.c"
    False
 -}
 isLinkedRuntimePath : String -> Bool

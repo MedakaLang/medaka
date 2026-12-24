@@ -205,8 +205,8 @@ derivation cannot run here — `PREFLIGHT_CHANGED_FILE` parameterizes the INPUT 
 derivation).
 
 Three ways this refuses to narrow, all failing safe (= run everything): (1) preflight exits
-nonzero — a stale glob in its map, or a bug; (2) preflight prints `FULL <reason>` — the diff has
-whole-suite blast radius; (3) preflight prints `UNMAPPED <p>` — its map has no opinion about path
+nonzero — a row whose gate file is gone, or a bug; (2) preflight prints `FULL <reason>` — the diff has
+whole-suite blast radius; (3) preflight prints `UNMAPPED <p>` — no row of test/gates.toml names path
 `<p>`. An unmapped path is only tolerable if it is prose, decided by the same docs allowlist
 (`nondocs.txt`) rather than a second list. A gate wrongly included costs CI minutes, which are
 free on a public repo. A gate wrongly excluded is a bug that reaches the queue. Bias accordingly,
@@ -661,9 +661,9 @@ entries were already dead when the backlog was re-derived on 2026-07-14 — two 
 build miscompile" — with nothing to notice.
 
 It lives in `soundness`, not in a gate shard, and that is load-bearing: shards are NARROWED on
-`pull_request` by `test/preflight.sh`'s path map, and a fix to `compiler/frontend/parser.mdk`
+`pull_request` by the rows' `sources`, and a fix to `compiler/frontend/parser.mdk`
 derives `'diff_compiler_parse*'` but would NOT derive this gate — the drain would fire only in the
-merge queue, bouncing the PR after review. The alternative (adding it to preflight's `add` arms)
+merge queue, bouncing the PR after review. The alternative (a longer `sources` list)
 would be a hand-maintained map of which-bug-lives-in-which-file, the encoded-fact disease this
 gate exists to cure. `soundness` runs full on every event, is already required, and already built
 `./medaka`.

@@ -1477,7 +1477,7 @@ the emitter fixpoint, `soundness`, `wasm`, `inlang`, `seed-health`,
 `ci-gen-drift`, `gate-balance`, `gate-budget` and `gate-cost` all succeeded.
 Locally on the same head: strict closure clean, whole-source typecheck PASS,
 C3a/C3b yes, matrix 28/28, 52 gates green (perf, Ir-scaling and llvm
-included). A PR run is narrowed by the change→gate map; the merge queue runs the
+included). A PR run is narrowed by the gates' own `sources`; the merge queue runs the
 whole suite.
 
 Before the recursive carrier additions: 69 binding, 26 solver, 5 value and 3 repr

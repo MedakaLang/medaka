@@ -116,8 +116,9 @@ tree, after `medaka gate balance && make gen-ci` also run `sh scripts/gitlab_syn
   `make medaka`, `make check-self`, `test/typecheck_compiler_source.sh`. Name it in the Makefile's `test:`.
 - **[W-SHARD-NEUTRAL]** Executor rows `gates_1`…`gates_8` mean nothing. Read a failure's
   registry `area`, not its row name. Thematic row names are retired.
-- ⚠️ **[W-THIRD-CONSUMER]** `test/preflight.sh` derives its own gate set from the diff. Any new
-  subproject's paths must be visible to it, or preflight silently widens or narrows.
+- ⚠️ **[W-THIRD-CONSUMER]** `test/preflight.sh` and `medaka gate explain` select a diff's gates by
+  each row's `sources`/`corpus` in `test/gates.toml`. A gate that should have run and did not
+  is a row to correct; a path no row names widens a PR to the full suite.
 - ⚠️ **[W-PROJECT-BY-MANIFEST]** A dir with `medaka.toml` outside `compiler/`/`test/` is a
   project. It needs a floor gate under `<project>/test/` and a `test/gates.toml` entry, and
   nothing in preflight. `test/diff_compiler_project_enrolment.sh` checks all three. An

@@ -44,16 +44,11 @@
 #              projects: no project in the tree declares another today, so the
 #              legs above never exercise it.
 #
-# THE UNIVERSAL EXCEPTIONS. `UNIVERSAL_GATES` (in the PREFLIGHT leg) names gates
-# that are repo-wide by design — they scan the whole tracked tree and have no
-# per-file consumer, so preflight derives them for EVERY changed path and
-# "outside `<project>/test/`" is the correct answer for them, not drift. Today
-# that set is two gates: `test/diff_compiler_source_bytes_test.mdk` (the control-byte
-# ratchet, #1987 F4) and `test/diff_compiler_comment_shout_diff_test.mdk` (the
-# diff-scoped emoji-shout check, #2621 — it re-scans every changed `.mdk`
-# whatever project it lives under). It is a NAMED LIST, deliberately not a
-# pattern and not an allowlist mechanism — a stray gate that is stray for any
-# other reason must still fail this leg, which is the whole point of the check.
+# THE UNIVERSAL EXCEPTIONS. `UNIVERSAL_GATES` names the gates that are repo-wide by
+# design: their row in test/gates.toml has a source glob starting with `*` (`*`,
+# `*.mdk`), so preflight derives them for a changed path wherever it lies and
+# "outside `<project>/test/`" is the correct answer for them, not drift. The set is
+# read from the rows. A gate that is stray for any other reason still fails this leg.
 #
 # THE GRAPH EXCEPTION. preflight's generic project arm now also widens across the
 # project GRAPH: a dependency edge (from a manifest's `[dependencies]`)
@@ -174,6 +169,13 @@ PY
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT INT TERM
+
+# The gates that read every file: a row with a source glob starting with `*`.
+UNIVERSAL_GATES="$(awk -F'"' '
+  /^\[\[/ { run = "" }
+  /^run = "/ { run = $2 }
+  /^sources = \[/ { for (i = 2; i <= NF; i += 2) if ($i ~ /^\*/) { print run; next } }
+' "$ROOT/test/gates.toml")"
 
 fails=0
 checked=0
@@ -296,15 +298,8 @@ PY
   derived="$(sed -n 's/^  GATE      //p' "$WORK/pf.out")"
   n_unmapped="$(grep -c '^  UNMAPPED  ' "$WORK/pf.out" || true)"
   n_full="$(grep -c '^  FULL      ' "$WORK/pf.out" || true)"
-  # The named universal set — see "THE ONE EXCEPTION" in this script's header.
-  # These are repo-wide gates preflight derives for EVERY changed path, so being
-  # outside $p/test/ is correct for them specifically. Exact-match names only,
-  # no patterns: every other stray gate still fails below. One name per line
-  # (not a single grep -F pattern) because grep -F treats an embedded newline
-  # as part of one literal, which would require a multi-line match instead of
-  # matching either name on its own line.
-  UNIVERSAL_GATES='test/diff_compiler_source_bytes_test.mdk
-test/diff_compiler_comment_shout_diff_test.mdk'
+  # UNIVERSAL_GATES: see "THE UNIVERSAL EXCEPTIONS" in this script's header. Matched by
+  # exact path, one per line; every other stray gate still fails below.
   stray="$(printf '%s\n' "$derived" | grep -v '^$' | grep -v "^$p/test/" || true)"
   for ug in $UNIVERSAL_GATES; do
     stray="$(printf '%s\n' "$stray" | grep -vxF "$ug" || true)"
