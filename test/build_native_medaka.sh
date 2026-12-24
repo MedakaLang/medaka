@@ -1693,6 +1693,25 @@ unit_link() {
     "$CC" -pthread "$_uopt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           @objs entry.ll.o @rtobjs $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_uout" 2>>"$_uerr"
     _urc=$?
+    # MEDAKA_UNIT_IMPORTS=<file>: what lld compiles each unit against beside its own
+    # text, one `<unit's object> <module>` a line: the unit is compiled again whenever
+    # that module changes (see CROSS-PARTITION IMPORTING). The runtime's first object,
+    # the functions marked, is left out; every unit may read it. Asked of the linker
+    # itself, in a second link that stops at its index, and under the `hot` policy
+    # only: the other imports by design.
+    if [ "$_urc" = 0 ] && [ -n "${MEDAKA_UNIT_IMPORTS:-}" ] && [ -n "$UNIT_STORE" ] && [ "$PCG_IMPORT" = hot ]; then
+      mkdir -p imports
+      "$CC" -pthread "$_uopt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
+            @objs entry.ll.o @rtobjs $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o imports/out \
+            -Wl,--thinlto-index-only -Wl,--thinlto-emit-imports-files \
+            "-Wl,--thinlto-prefix-replace=$_uobjdir/;$PWD/imports/" 2>>"$_uerr" \
+        || { echo "units: the link that lists imports failed" >>"$_uerr"; exit 1; }
+      for _uf in imports/*.imports; do
+        [ -e "$_uf" ] || continue
+        _un="${_uf#imports/}"
+        sed -e '/^rt\/0\.o$/d' -e "s|^|${_un%.imports} |" "$_uf"
+      done > "$MEDAKA_UNIT_IMPORTS"
+    fi
     echo "  codegen: $PCG_PARTS_USED units and the entry; $(wc -l < tohash | tr -d ' ') lowered, $(( $(wc -l < todo | tr -d ' ') / 2 )) compiled, the entry $PCG_LAST, in $(( _ut1 - _ut0 ))s; ThinLTO link $(( $(date +%s) - _ut1 ))s."
     exit "$_urc"
   ) || return 1

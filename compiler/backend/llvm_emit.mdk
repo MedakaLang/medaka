@@ -4593,6 +4593,7 @@ siteTableLines : Emit -> List String
 siteTableLines e = match e.input.unitInput
   None => []
   Some unit =>
+    let linkage = sharedLinkage e "constant"
     let own =
       map
         ((table, sites) =>
@@ -4600,7 +4601,7 @@ siteTableLines e = match e.input.unitInput
           let words = map (l => "i64 " ++ intToString (sitePacked e l)) sites
           (
             symbol,
-            "@\{symbol} = constant [\{intToString (listLen sites)} x i64] [\{joinWith ", " words}]",
+            "@\{symbol} = \{linkage} [\{intToString (listLen sites)} x i64] [\{joinWith ", " words}]",
           ))
         unit.unitSites
     let defined = omFromNames (map fst own) omEmpty
@@ -7383,6 +7384,16 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
 -- [kind] (`global`, `constant`) with the linkage a package's definitions take.
 packageLinkage : Emit -> String -> String
 packageLinkage e kind = if packageMode e.input then "internal \{kind}" else kind
+
+-- [kind] with the linkage of a definition other units read: a top-level value's
+-- cell, a site table.  In a unit it is `weak`.  lld copies a definition into each
+-- module that reads it, unless another may stand in for it at link time, and it
+-- compiles a module again whenever one it copied from changes.  A `weak` cell is
+-- read where it is defined, so an edit to its unit compiles that unit alone
+-- (test/build_native_medaka.sh, "CROSS-PARTITION IMPORTING").
+sharedLinkage : Emit -> String -> String
+sharedLinkage e kind =
+  if unitMode e.input then "weak \{kind}" else packageLinkage e kind
 
 -- The head of every function `define` except `@mdk_program_main`, the one symbol
 -- the C runtime calls.  A whole-mode module is the only Medaka code in its link,
@@ -13322,7 +13333,7 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   if toldBinding e.input name then
     e.exported :=
       omInsert (LN.llvmName (LN.LUserGlobal name)) (DataProto "i64") !e.exported
-  let linkage = packageLinkage e "global"
+  let linkage = sharedLinkage e "global"
   let line =
     if external then
       "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = external global i64"
