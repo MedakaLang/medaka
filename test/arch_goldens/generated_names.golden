@@ -168,6 +168,7 @@ ir.let_group cellName "\{x}$cell" unspellable	1
 ir.sexp deferNodeName "EDefer" unspellable	1
 ir.sexp deferNodeName "EDo" unspellable	1
 support.stage_count stagePrefix "[stage]\t" unspellable	1
+support.stage_count tracePrefix "[tc-trace]\t" unspellable	1
 support.util fallthroughName "$fallthrough" unspellable	1
 support.util setRefName "$setRef" unspellable	1
 tools.agent_symbols kindName "constructor" spellable	1
