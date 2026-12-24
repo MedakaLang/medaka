@@ -15,6 +15,7 @@ import types.effect_domain.{Param(..), dantichain, djoin, drender, dsub}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authInOrder,
   authJoin,
   authJoinAll,
   authJoinOnto,
@@ -480,13 +481,23 @@ prop "joining many authorities at once is joining them one at a time" (which : I
 freeCell : Int -> Ref Authvar
 freeCell id = Ref (AUnbound id 1 (PPrefix None) False None)
 
-prop "a solved variable reads as its solution does" (which : Int) (raw : List Int) =
+-- The top of the domain the pool [which] is drawn from, which every pool
+-- begins with.
+poolTop : Int -> Param
+poolTop which = match poolOf which
+  top :: _ => top
+  [] => PPrefix None
+
+-- A variable holds its solution in its own domain's order, so the variables
+-- are of the pool's domain and the path pool's text constants read as paths.
+prop "a solved variable reads as its solution does in its own order" (which : Int) (raw : List Int) =
   let solution = AJoin (map (r => AConst (fromPool (poolOf which) r)) raw)
-  let cell = freeCell 1
-  let alias = freeCell 2
+  let top = poolTop which
+  let cell = Ref (AUnbound 1 1 top False None)
+  let alias = Ref (AUnbound 2 1 top False None)
   linkAuthvar cell solution
   linkAuthvar alias (AVar cell)
-  let want = spelledAuthority (authNorm solution)
+  let want = spelledAuthority (authNorm (authInOrder top solution))
   allList
     (a =>
       spelledAuthority (fst (authNormVars a)) == want
