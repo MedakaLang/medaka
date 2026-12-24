@@ -4019,7 +4019,8 @@ static int mdk_realpath(const char *p, char *out) {
 /* Linux names the file of an open descriptor that has no place in the
  * filesystem (a pipe, a socket, an anonymous inode) by a link whose target is
  * no path, such as `pipe:[4026]`; `/dev/stdin` reaches one through
- * `/proc/self/fd/0` when a pipe is on it.  The text alone does not show one,
+ * `/proc/self/fd/0` when a pipe is on it.  A file whose name was removed is
+ * named the same way, by the path it had and ` (deleted)`.  The text alone does not show one,
  * since a program can make a link with any text: a descriptor's link reaches a
  * file while its text, read as a path, reaches none, and a link in the
  * filesystem reaches what its text reaches.  Such a link names a file the process
@@ -4047,6 +4048,15 @@ static int mdk_canon_fd_link(const char *p, char *out) {
     if (n < 0) return 0;
     target[n] = '\0';
     if (target[0] == '/') {
+      /* A file that was removed while a descriptor holds it is named by a
+       * path that leads nowhere, or to a file made there since. */
+      struct stat held, named;
+      if (stat(link, &held) == 0
+          && (stat(target, &named) != 0 || held.st_dev != named.st_dev
+              || held.st_ino != named.st_ino)) {
+        strcpy(out, link);
+        return 1;
+      }
       strcpy(cur, target);
     } else {
       struct stat held, named;
@@ -5470,6 +5480,15 @@ long long mdk_with_file_bound(long long kind, long long grant, long long thunk) 
   return result;
 }
 
+/* Whether a call is held to anything of the `kind`: its grant names
+ * elements, or a bound of the kind is in force. */
+static int mdk_file_bounded(long long grant, int kind) {
+  if (grant != mdk_nil()) return 1;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
+    if (b->kind == kind) return 1;
+  return 0;
+}
+
 static long long mdk_confine_bounds(long long path, long long grant, int entry, int write) {
   long long refused = mdk_confine(path, grant, entry);
   if (!refused) {
@@ -5492,10 +5511,7 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
  * lookup cannot find another. */
 enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
                                            int *error, long long *refusal) {
-  int bounded = grant != mdk_nil();
-  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
-    bounded = b->kind == MDK_BOUND_EXEC;
-  if (!bounded) return MDK_PROGRAM_OPEN;
+  if (!mdk_file_bounded(grant, MDK_BOUND_EXEC)) return MDK_PROGRAM_OPEN;
   const char *name = (const char *)program + 24;
   char found[PATH_MAX];
   int resolved = 1, missing = 0;
@@ -5524,10 +5540,7 @@ static long long mdk_err_token(const char *token, long long message);
  * Err of the refusal.  Judged before the name is looked up.  The empty listen
  * address is every interface, so `*` alone admits it. */
 static long long mdk_confine_host(long long host, long long grant) {
-  int bounded = grant != mdk_nil();
-  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
-    bounded = b->kind == MDK_BOUND_NET;
-  if (!bounded) return 0;
+  if (!mdk_file_bounded(grant, MDK_BOUND_NET)) return 0;
   const char *name =
       mdk_host_normal((const char *)host + 24, (size_t)((const long long *)host)[1], 1);
   long long refused = 0;
@@ -5964,7 +5977,14 @@ static enum mdk_held_verdict mdk_descriptor_place(int fd, const char *name, char
   struct stat held, named;
   if (fstat(fd, &held) < 0) return MDK_HELD_FAILED;
   int pathed = mdk_descriptor_path(fd, &held, canonical);
-  if (pathed < 0) return MDK_HELD_MOVED;
+  if (pathed < 0) {
+    /* The name of a descriptor this process holds on a file that has no
+     * name any more, `/dev/stdin` with such a file on it, is that file. */
+    if (!mdk_canon_fd_link(name, canonical) || stat(canonical, &named) < 0
+        || held.st_dev != named.st_dev || held.st_ino != named.st_ino)
+      return MDK_HELD_MOVED;
+    return MDK_HELD_ADMITTED;
+  }
   if (!pathed) {
     errno = 0;
     if (!mdk_canon_path(name, 0, canonical) || stat(canonical, &named) < 0) {
@@ -5992,13 +6012,10 @@ static void mdk_held_refusal(enum mdk_held_verdict verdict, long long path,
 static int mdk_open_held(long long path, long long grant, int writing, int flags,
                          mode_t mode, long long *refused) {
   const char *p = (const char *)path + 24;
-  int bounded = grant != mdk_nil();
-  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
-    bounded = b->kind == writing;
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
 #endif
-  if (!bounded) return open(p, flags, mode);
+  if (!mdk_file_bounded(grant, writing)) return open(p, flags, mode);
   int cut = flags & O_TRUNC;
   int attempts = 4;
   enum mdk_held_verdict verdict = MDK_HELD_MOVED;
@@ -6091,10 +6108,7 @@ static int mdk_entry_hold(long long path, long long grant, int writing,
   at->dir = AT_FDCWD;
   at->leaf = p;
 #ifdef O_PATH
-  int bounded = grant != mdk_nil();
-  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
-    bounded = b->kind == writing;
-  if (!bounded) return 0;
+  if (!mdk_file_bounded(grant, writing)) return 0;
   const char *end = p + strlen(p);
   while (end > p && end[-1] == '/') end--;
   const char *leaf = end;
@@ -6182,10 +6196,7 @@ static int mdk_object_hold(long long path, long long grant, int writing, char *c
                            long long *refused) {
 #ifdef O_PATH
   const char *p = (const char *)path + 24;
-  int bounded = grant != mdk_nil();
-  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
-    bounded = b->kind == writing;
-  if (!bounded) return -2;
+  if (!mdk_file_bounded(grant, writing)) return -2;
   enum mdk_held_verdict verdict = MDK_HELD_MOVED;
   long long refusing = 0;
   int error = 0;
@@ -6315,9 +6326,9 @@ static char *mdk_read_to_end(FILE *f, size_t head, size_t *got_out) {
  * reports an absurd size (LONG_MAX on ext4), which overflows mdk_alloc and
  * sends the GC after ~2^63 bytes — and even where it doesn't, fread on a
  * directory FD silently returns 0, so the caller would get a quiet "" for a
- * directory instead of an error.  Reject directories up front with S_ISDIR
- * (already used for fileType/stat below); every failure is an
- * mdk_err_errno_path Err naming the path.
+ * directory instead of an error.  A directory is rejected by what was
+ * opened (`mdk_held_directory`), not by its name, which can lead elsewhere a
+ * moment later; every failure is an mdk_err_errno_path Err naming the path.
  *
  * Contents that are not well-formed UTF-8 are an Err naming the path, never a
  * String: a file is where raw bytes most often come from, so a silent U+FFFD
@@ -6326,10 +6337,6 @@ static char *mdk_read_to_end(FILE *f, size_t head, size_t *got_out) {
 long long mdk_read_file(long long path, long long grant) {
   mdk_performed_extern("readFile", 1, path);
   MDK_CONFINE(path, grant, 0, 0);
-  const char *p = (const char *)path + 24;
-  struct stat st;
-  if (stat(p, &st) == 0 && S_ISDIR(st.st_mode))
-    return mdk_err_errno_path(EISDIR, path);
   MDK_OPEN_HELD(fd, path, grant, 0, O_RDONLY, 0);
   if (mdk_held_directory(fd)) { close(fd); return mdk_err_errno_path(EISDIR, path); }
   FILE *f = mdk_held_stream(fd, "rb");
@@ -6411,10 +6418,6 @@ long long mdk_digest_string(long long w) {
 long long mdk_hash_file(long long path, long long grant) {
   mdk_performed_extern("hashFile", 1, path);
   MDK_CONFINE(path, grant, 0, 0);
-  const char *p = (const char *)path + 24;
-  struct stat st;
-  if (stat(p, &st) == 0 && S_ISDIR(st.st_mode))
-    return mdk_err_errno_path(EISDIR, path);
   MDK_OPEN_HELD(fd, path, grant, 0, O_RDONLY, 0);
   if (mdk_held_directory(fd)) { close(fd); return mdk_err_errno_path(EISDIR, path); }
   FILE *f = mdk_held_stream(fd, "rb");
@@ -6446,10 +6449,6 @@ long long mdk_hash_file(long long path, long long grant) {
 long long mdk_read_file_bytes(long long path, long long grant) {
   mdk_performed_extern("readFileBytes", 1, path);
   MDK_CONFINE(path, grant, 0, 0);
-  const char *p = (const char *)path + 24;
-  struct stat st;
-  if (stat(p, &st) == 0 && S_ISDIR(st.st_mode))
-    return mdk_err_errno_path(EISDIR, path);
   MDK_OPEN_HELD(fd, path, grant, 0, O_RDONLY, 0);
   if (mdk_held_directory(fd)) { close(fd); return mdk_err_errno_path(EISDIR, path); }
   FILE *f = mdk_held_stream(fd, "rb");
@@ -6473,12 +6472,11 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   mdk_performed_extern("copyFileRaw", 2, src, dst);
   if (mdk_name_has_nul(dst)) return mdk_err_errno(EINVAL);
   MDK_CONFINE(src, src_grant, 0, 0);
-  const char *source_path = (const char *)src + 24;
-  struct stat source_stat;
-  int source_known = stat(source_path, &source_stat) == 0;
-  if (source_known && S_ISDIR(source_stat.st_mode))
-    return mdk_err_errno_path(EISDIR, src);
   MDK_OPEN_HELD(source_fd, src, src_grant, 0, O_RDONLY, 0);
+  /* The mode a new destination gets is that of the file read, not of what
+   * the name leads to by now. */
+  struct stat source_stat;
+  int source_known = fstat(source_fd, &source_stat) == 0;
   if (mdk_held_directory(source_fd)) {
     close(source_fd);
     return mdk_err_errno_path(EISDIR, src);
@@ -10074,7 +10072,12 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   long long refusing = 0;
   enum mdk_held_verdict verdict =
       mdk_descriptor_judged(fd, p, grant, writing, resolved, &refusing);
-  if (verdict == MDK_HELD_MOVED || verdict == MDK_HELD_FAILED) {
+  int placed = verdict != MDK_HELD_MOVED && verdict != MDK_HELD_FAILED;
+  /* A file with no path, such as one removed while a descriptor holds it, is
+   * judged by nothing.  With no grant and no bound in force there is nothing
+   * to judge it by, and it is opened as `readFile` opens it; the stream then
+   * has no place, and a later call under a bound refuses it. */
+  if (!placed && mdk_file_bounded(grant, writing)) {
     int saved = verdict == MDK_HELD_MOVED ? EACCES : errno;
     close(fd);
     pthread_mutex_destroy(&stream->lock);
@@ -10082,8 +10085,8 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     free(stream);
     return mdk_file_error(saved);
   }
-  stream->canonical = strdup(resolved);
-  if (!stream->canonical) {
+  stream->canonical = placed ? strdup(resolved) : NULL;
+  if (placed && !stream->canonical) {
     close(fd);
     pthread_mutex_destroy(&stream->lock);
     free(stream->path);
@@ -10155,6 +10158,7 @@ static int mdk_stream_grant_admits(const char *canonical, long long grant) {
 
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing) {
+  if (!canonical) return !mdk_file_bounded(grant, writing);
   if (!mdk_stream_grant_admits(canonical, grant)) return 0;
   for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
     if (bound->kind == writing && !mdk_file_bound_admits(bound, canonical, 0))
@@ -10171,8 +10175,9 @@ static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
   if (refused) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
     long long message = mdk_string_append(
-        mdk_str_cstr(stream->canonical),
-        mdk_str_cstr(" is outside the granted authority"));
+        mdk_str_cstr(stream->canonical ? stream->canonical : stream->path),
+        mdk_str_cstr(stream->canonical ? " is outside the granted authority"
+                                       : " was opened as a file with no path, which no bound admits"));
     return mdk_file_error_message(MDK_NOT_CAPABLE, message);
   }
   long long len = ((const long long *)path)[1];

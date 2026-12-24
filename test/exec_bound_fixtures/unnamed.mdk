@@ -1,0 +1,17 @@
+import file.{openReader, readLine}
+
+-- Reads standard input by name, as a stream and whole.  The test starts this
+-- with a file there that was removed after it was opened, which has no path
+-- any more.  Each call is granted the name it reads, and the name of a
+-- descriptor is the file the descriptor holds.
+main : <FileRead, Stdout> Unit
+main =
+  match openReader "/dev/stdin"
+    Err e => println "a stream: \{display e}"
+    Ok reader => match readLine reader
+      Ok (Some line) => println "a stream: \{line}"
+      Ok None => println "a stream: nothing"
+      Err e => println "a stream: \{display e}"
+  match readFile "/dev/stdin"
+    Ok rest => print "the whole file: \{rest}"
+    Err e => println "the whole file: \{e}"

@@ -542,6 +542,19 @@ heldReachTree dir = do
 test "a built program's own manifest admits what the program does" =
   expectBuilt reachTree "reach" [] [] (reached "done" "done" "done")
 
+-- A here-document a shell keeps in a file is such a file on standard input.
+test "a file with no name any more is read by the name of the descriptor that holds it" =
+  expectBuilt
+    (_ => Ok ())
+    "unnamed"
+    []
+    [
+      "sh",
+      "-c",
+      "printf 'one\\ntwo\\n' > gone; exec 0<gone; rm gone; exec \"$0\"",
+    ]
+    "a stream: one\nthe whole file: one\ntwo\n"
+
 test "the system call filter holds what a built program starts" =
   expectBuilt probeTree "probed" [] [] (probed "EACCES" "EPERM")
 
