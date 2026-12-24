@@ -1,5 +1,5 @@
 # META
-source_lines=670
+source_lines=671
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -193,6 +193,7 @@ dedupBy key xs
 dedupScanLimit : Int
 dedupScanLimit = 8
 
+export
 longerThan : Int -> List a -> Bool
 longerThan _ [] = False
 longerThan n (_ :: rest) = n <= 0 || longerThan (n - 1) rest
@@ -724,7 +725,7 @@ envOr name dflt = match getEnv name
 (DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EIf (EApp (EApp (EVar "longerThan") (EVar "dedupScanLimit")) (EVar "xs")) (EApp (EApp (EApp (EVar "dedupHashed") (EVar "key")) (EVar "xs")) (EApp (EVar "Seen.new") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "dedupScanLimit" (TyCon "Int"))
 (DFunDef false "dedupScanLimit" () (ELit (LInt 8)))
-(DTypeSig false "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DTypeSig true "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
 (DFunDef false "longerThan" (PWild (PList)) (EVar "False"))
 (DFunDef false "longerThan" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "longerThan") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "dedupScanned" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -917,7 +918,7 @@ envOr name dflt = match getEnv name
 (DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EIf (EApp (EApp (EVar "longerThan") (EVar "dedupScanLimit")) (EVar "xs")) (EApp (EApp (EApp (EVar "dedupHashed") (EVar "key")) (EVar "xs")) (EApp (EVar "Seen.new") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "dedupScanLimit" (TyCon "Int"))
 (DFunDef false "dedupScanLimit" () (ELit (LInt 8)))
-(DTypeSig false "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DTypeSig true "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
 (DFunDef false "longerThan" (PWild (PList)) (EVar "False"))
 (DFunDef false "longerThan" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "longerThan") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "dedupScanned" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
