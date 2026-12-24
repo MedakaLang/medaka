@@ -354,8 +354,8 @@ answer.
 - **What is not searched**: projects outside the project's directory, and directories
   whose name starts with `.`. When an exported name changes, `checked.notSearched` says so.
 - **A rename** covers the signature, every clause, `impl`s, import members, re-exports,
-  qualified uses, interpolation holes and record puns (`{ x }` becomes `{ new = x }` or
-  `{ x = new }`). A short record's type and constructor change together. It answers
+  qualified uses, interpolation holes, record puns (`{ x }` becomes `{ new = x }` or
+  `{ x = new }`) and the expressions of doctests, which `medaka_find` lists as uses too. A short record's type and constructor change together. It answers
   `{"refused": true, "code", "reason", "places"}` when a use would mean something else or
   something else would come to mean the name (`capture`, `clash`), when it cannot know
   every use (`unparsedFile`, `unknownUse`, `unplacedUse`, `usedByOtherProject`,
@@ -363,7 +363,8 @@ answer.
   `foreignName`, `derivedText`, `notInProject`, and `namedInManifest` for an effect label
   in a `medaka.toml`; other policy files are not read), and when the renamed sources, indexed and checked again in
   memory, do not mean the same (`changesMeaning`, `newErrors`). `mentions` lists the old
-  word in comments and strings, which stay as they are.
+  word in comments and strings, which stay as they are; a doctest's expected result is
+  such text.
 - **A field that shares its name** with a field of another record in reach, or with the
   `.value` of a `Ref`, is read from one of the two by the type before the `.`, which the
   index does not have. The compiler decides: the declaration is renamed and the project

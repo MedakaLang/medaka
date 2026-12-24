@@ -40,7 +40,7 @@ import tools.agent_symbols.{
   coverageOf,
   declarationText,
   definitionSite,
-  identifierTokens,
+  codeTokens,
   implSites,
   implementations,
   isBuiltinName,
@@ -59,6 +59,7 @@ import tools.agent_symbols.{
   snapshotRoot,
   sourceText,
   unaccounted,
+  unknownInExamples,
   withTexts,
 }
 import tools.field_uses.{FieldCheck(..), renamedAmong, settle, undecidedAll}
@@ -681,7 +682,7 @@ fileEdits snap isField old new path sites =
   let text = optionOr "" (sourceText snap path)
   let index = indexSource text
   let written = hmNew ()
-  each (t => hmSet (startKey t.tkLoc) t.tkText written) (identifierTokens text)
+  each (t => hmSet (startKey t.tkLoc) t.tkText written) (codeTokens text)
   let puns = punPlaces snap path old
   let part (Site _ (loc@(Loc _ sl sc el ec))) = do
     from <- sourcePositionToOffset index sl sc
@@ -1165,21 +1166,36 @@ instanceText rename i =
 
 -- ── mentions ─────────────────────────────────────────────────────────────────
 
--- Where a comment or a string holds the word.  A doctest is such a place, and it runs.
+-- Where a comment or a string holds the word.  A doctest's expression is code, not such
+-- a place: its names are uses (`tools/doctest_code.mdk`).
 mentionsOf : Snapshot -> List Target -> String -> List Site
 mentionsOf snap targets old =
   if isEmpty (symbolsAmong targets) then
     []
   else
-    flatMap (s => mentionsIn s.scPath s.scText old) (projectSources snap)
+    flatMap
+      (s =>
+        mentionsIn (unknownInExamples snap s.scPath old) s.scPath s.scText old)
+      (projectSources snap)
 
-mentionsIn : String -> String -> String -> List Site
-mentionsIn path text old = match wordOffsets old text
+-- [unknown] are the places where a doctest has the word and it names nothing the index
+-- knows: no rename edits those either.
+mentionsIn : List Loc -> String -> String -> String -> List Site
+mentionsIn unknown path text old = match wordOffsets old text
   [] => []
   offsets =>
     let index = indexSource text
     let tokens = hmNew ()
-    each (t => hmSet (startKey t.tkLoc) () tokens) (identifierTokens text)
+    let isUnknown (Loc _ line col _ _) =
+      any
+        ((Loc _ sl sc el ec) =>
+          sl <= line
+            && line <= el
+            && (sc == 0 && ec == 0 || sl == line && sc == col))
+        unknown
+    each
+      (t => if not (isUnknown t.tkLoc) then hmSet (startKey t.tkLoc) () tokens)
+      (codeTokens text)
     filterMap
       (from => do
         (sl, sc) <- offsetToSourcePosition index from

@@ -472,6 +472,45 @@ renameCase snap dir (about, place, new, want) = match planAt snap dir place new
       "refused: \{r.rfCode}: \{r.rfWhy} at \{join " | " (map (shown snap) r.rfPlaces)}",
   )
 
+-- A doctest's expression is code: `side` is used in a line comment, in a block comment
+-- on a continued line, and behind a qualifier that only a doctest writes.  The module's
+-- own qualifier is not bound in it, so that example names nothing and is left as text.
+doctested : List (String, String)
+doctested = [
+  (
+    "shapes.mdk",
+    "import map.{Map, entries}\n\n-- The side of a square.\n--\n-- > side 2\n-- 2\n--\n-- > length (entries (Map.fromList [(side 1, 2)]))\n-- 1\nexport side : Int -> Int\nside n = n\n\n{- | Twice the side.\n\n   > twice\n   >   (side 2)\n   4\n\n   > Shapes.side 3\n   3\n-}\nexport twice : Int -> Int\ntwice n = side n + side n\n",
+  ),
+]
+
+test "a rename edits the doctests that use the name, and lists the one that names nothing" = inProject
+  doctested
+  (dir =>
+    let snap = snapshotOf dir
+    match planAt snap dir "shapes.mdk: ^side n = n" "edge"
+      Err r => [("renamed", fail "refused: \{r.rfCode}: \{r.rfWhy}")]
+      Ok r => [
+        (
+          "the edits",
+          expectEqual
+            (sort [
+              "shapes.mdk: -- > edge 2",
+              "shapes.mdk: -- > length (entries (Map.fromList [(edge 1, 2)]))",
+              "shapes.mdk: export edge : Int -> Int",
+              "shapes.mdk: edge n = n",
+              "shapes.mdk:    >   (edge 2)",
+              "shapes.mdk: twice n = edge n + edge n",
+            ])
+            (sort (flatMap changedLines r.rnEdits)),
+        ),
+        (
+          "the places left as text",
+          expectEqual
+            [3, 13, 19]
+            (sort (map ((Site _ (Loc _ line _ _ _)) => line) r.rnMentions)),
+        ),
+      ])
+
 test "a renamed program prints what it printed" = inProject [] (dir =>
   let before = runMain dir
   ("the program", expectTextContainsAll ["😀 10 6 3"] before)

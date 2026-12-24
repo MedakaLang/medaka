@@ -22,7 +22,7 @@ import tools.agent_symbols.{
   Answer(..), Coverage(..), Detail(..), Filter(..), HandleError(..),
   Implementation(..), References(..), Scope(..), Session, Site(..), Snapshot,
   Symbol(..), SymbolKind(..), Target(..), Tok(..), coverageOf, declarationText,
-  definitionSite, detailsOf, handleOf, identifierTokens, implementations,
+  codeTokens, definitionSite, detailsOf, handleOf, implementations,
   implSubjects, isUnaccounted, manifests, kindName, lineAt, named, openSnapshot,
   pathInSnapshot, references, resolveHandle, search, siteOrder, snapshotId,
   snapshotRoot, sourceText, symbolKinds, targetAt, tokenAt, tokensOnLine,
@@ -273,7 +273,7 @@ placeOf tool session stdlibDir args = match (
         Err "\{tool}: '\{file}' is not a .mdk file of the project it is in"
       Some path =>
         let text = optionOr "" (sourceText snap path)
-        let tokens = identifierTokens text
+        let tokens = codeTokens text
         Ok Place {
           plSnap = snap,
           plFile = file,
@@ -447,7 +447,7 @@ columnOf index tok =
 export
 identifiersOnLine : String -> Int -> List (String, Int)
 identifiersOnLine text line =
-  columnsOf text (tokensOnLine (identifierTokens text) line)
+  columnsOf text (tokensOnLine (codeTokens text) line)
 
 columnsOf : String -> List Tok -> List (String, Int)
 columnsOf text tokens =

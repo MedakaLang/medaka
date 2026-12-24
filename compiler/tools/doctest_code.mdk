@@ -1,0 +1,95 @@
+-- compiler/tools/doctest_code.mdk — a file's doctests as code at the place the file has
+-- it.  An example's expression runs in its module's scope, so a name in it is a use of
+-- what that name means there: a rename that passes it over leaves a test that fails.
+-- The symbol index (`tools/refindex.mdk`) walks these sources, and the token account
+-- (`tools/token_account.mdk`) is given their identifiers.
+
+import frontend.lexer.{collectComments}
+import frontend.ast.{Loc(..)}
+import list.{drop, sortOn, takeWhile, zip}
+import string.{
+  chars, contains, fromChars, join, lines, repeat, split, trimAscii
+}
+import tools.doctest.{Example, exampleInput, exampleLine, extractExamples}
+import tools.source_tokens.{Tok(..), identifierTokens}
+
+-- The function an example's expression is parsed as the body of.
+export
+doctestHost : String
+doctestHost = "doctestHost"
+
+{- | One source for each example of [src]: empty lines down to the example, the head
+   `doctestHost () =` on the line above it, then the example's lines, their text at the
+   columns the file has it.  A parse of one places every name where the file does.
+
+   Left out: an example on the first line of a file, which has no line above it, and
+   one whose lines are not where its comment's line number says. -}
+export
+doctestSources : String -> List String
+doctestSources src =
+  if not (contains "-- > " src || contains "  > " src) then
+    []
+  else
+    let fileLines = arrayFromList (lines src)
+    filterMap (sourceOf fileLines) (extractExamples (collectComments src))
+
+sourceOf : Array String -> Example -> Option String
+sourceOf fileLines example =
+  let first = exampleLine example
+  let bodies = split "\n" (exampleInput example)
+  let placed =
+    filterMap
+      ((i, body) =>
+        let at = first - 1 + i
+        if at >= 0 && at < arrayLength fileLines then
+          placedLine (arrayGetUnsafe at fileLines) body
+        else
+          None)
+      (zip [0..length bodies] bodies)
+  if first < 2 || length placed /= length bodies then
+    None
+  else
+    Some "\{repeat (first - 2) "\n"}\{doctestHost} () =\n\{join "\n" placed}\n"
+
+-- The text of an example's line [body] at the column [fileLine] has it: after the `> `
+-- of a line that holds nothing before it but a comment's `--`.
+placedLine : String -> String -> Option String
+placedLine fileLine body =
+  let all = chars fileLine
+  let before = takeWhile (/= '>') all
+  match drop (length before) all
+    '>' :: ' ' :: after =>
+      let lead = trimAscii (fromChars before)
+      let text = fromChars after
+      if (lead == "" || lead == "--") && trimAscii text == trimAscii body then
+        Some "\{repeat (length before + 2) " "}\{text}"
+      else
+        None
+    _ => None
+
+{- | The identifiers of the examples [sources], which `doctestSources` gave, at the
+   places the file has them, in source order. -}
+export
+doctestTokens : List String -> List Tok
+doctestTokens sources =
+  flatMap
+    (source => filter (t => t.tkText /= doctestHost) (identifierTokens source))
+    sources
+
+{- | The identifiers of [src] that are code, in source order: its tokens, and those of
+   its doctests. -}
+export
+codeTokens : String -> List Tok
+codeTokens src =
+  withDoctests (doctestTokens (doctestSources src)) (identifierTokens src)
+
+{- | The identifier tokens [tokens] of a source with those of its doctests, [examples],
+   among them. -}
+export
+withDoctests : List Tok -> List Tok -> List Tok
+withDoctests [] tokens = tokens
+withDoctests examples tokens =
+  sortOn
+    (t => match t.tkLoc
+      Loc _ line col _ _ => (line, col))
+    (tokens ++ examples)

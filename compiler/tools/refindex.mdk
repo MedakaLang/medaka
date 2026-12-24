@@ -2192,14 +2192,14 @@ data ImportScope = ImportScope {
 -- One import's rows `(namespace, local, origin key)`, bound in source order under
 -- `explicitOverWild`: a wildcard's row for a name an explicit import binds in that
 -- namespace is left out, so the explicit binding is the one `impEnv` keeps.
-processImports : ImportScope -> List Decl -> Unit
-processImports sc decls =
+processImports : ImportScope -> List Decl -> List Decl -> Unit
+processImports sc decls examples =
   bindImportRows
     sc
     (explicitOverWild importRowKey (_ => True) (importRows sc) decls)
   bindImportRows sc (unboundRows sc (flatMap (importLabelRows sc) decls))
   importAliases sc decls
-  importAliases sc (qualifierAliases decls decls)
+  importAliases sc (qualifierAliases (decls ++ examples) decls)
 
 bindImportRows : ImportScope -> List (String, String, String) -> Unit
 bindImportRows sc rows =
@@ -2537,14 +2537,23 @@ indexModule ctx mid uri src = match parseWithPositionsOpt src
 -- `src` is taken.
 indexParsed : Ctx -> String -> String -> List Decl -> Positions -> Unit
 indexParsed ctx mid uri decls positions =
-  indexAs Whole ctx mid uri decls positions
+  indexAs Whole ctx mid uri decls positions []
 
 -- How much of a module is indexed: a project's own, uses included, or a library's,
 -- which is its declarations and instances (`walkSurface`).
 data Depth = Whole | Surface deriving (Eq)
 
-indexAs : Depth -> Ctx -> String -> String -> List Decl -> Positions -> Unit
-indexAs depth ctx mid uri decls positions =
+-- [examples] are the file's doctests as declarations (`doctestDecls`), walked for the
+-- names they use; they declare nothing.
+indexAs : Depth ->
+  Ctx ->
+  String ->
+  String ->
+  List Decl ->
+  Positions ->
+  List (Decl, DeclPos) ->
+  Unit
+indexAs depth ctx mid uri decls positions examples =
   let paired = zipL decls (positionsDecls positions)
   let expSet = collectPreludeValues ctx mid decls
   let ownDefs = collectDefs ctx expSet mid uri paired
@@ -2559,12 +2568,35 @@ indexAs depth ctx mid uri decls positions =
     impClash = clash,
     impTrack = isSubjectIn ctx.sibs mid,
   }
-  processImports sc decls
+  processImports sc decls (map fst examples)
   addOwnToEnv ctx useEnv clash ownDefs
   registerExports ctx mid ownDefs decls
   hmSetC ctx ctx.modules mid (useModuleIds decls)
   let w = W ctx mid uri useEnv aliasM clash
-  if depth == Surface then walkSurface w paired else walkDecls w paired
+  if depth == Surface then
+    walkSurface w paired
+  else
+    walkDecls w paired
+    each (walkExample w) examples
+
+-- A doctest's expression is code of its module's scope: the names in it are uses.
+walkExample : W -> (Decl, DeclPos) -> Unit
+walkExample w (d, p) =
+  let ctx = ctxOf w
+  ctx.span := (declPosLine p, declPosEndLine p)
+  walkDeclBody w d (nameLocOf (uriOf w) p)
+
+{- | The doctests [sources] of a file, which `doctestSources` gave, as declarations: each
+   a function whose body is the example's expression at the place the file has it.  An
+   example that does not parse as an expression is left out. -}
+export
+doctestDecls : List String -> List (Decl, DeclPos)
+doctestDecls sources =
+  flatMap
+    (source => match parseWithPositionsOpt source
+      Some (decls, positions) => zipL decls (positionsDecls positions)
+      None => [])
+    sources
 
 processModules : Ctx ->
   (String -> Option String) ->
@@ -2978,7 +3010,8 @@ buildRefIndexProjectWithParsed read parse projectRoot runtimeSrc coreSrc =
   processParsed ctx mods
   indexOf ctx
 
--- What `buildSymbolIndex` indexes.  [siRead] answers a file's text, [siParse] its
+-- What `buildSymbolIndex` indexes.  [siExamples] answers the doctests of a project file
+-- that [siParse] has parsed, as `doctestDecls` gives them.  [siRead] answers a file's text, [siParse] its
 -- declarations with each import naming a module id of [siProject] or [siLibrary]
 -- (`driver.loader.rekeyImports`); each is called at most once per file.  [siRoots] are
 -- the search roots the ids were minted over.
@@ -2993,6 +3026,7 @@ buildRefIndexProjectWithParsed read parse projectRoot runtimeSrc coreSrc =
 public export data SymbolSources = SymbolSources {
   siRead : String -> <IO> Option String,
   siParse : String -> String -> <IO> Option (List Decl, Positions),
+  siExamples : String -> List (Decl, DeclPos),
   siWalked : Bool -> RefIndex -> String -> Unit,
   siRoots : List String,
   siProject : List (String, String),
@@ -3191,7 +3225,8 @@ indexFile ctx plan library prelude (mid, path, imports) =
   let fresh (decls, positions) =
     let own = ownRows ctx mid
     let depth = if isSome (hmGetC ctx library mid) then Surface else Whole
-    indexAs depth own mid path decls positions
+    let examples = if depth == Whole then srcs.siExamples path else []
+    indexAs depth own mid path decls positions examples
     if isPrelude then fillPrelude ctx
     srcs.siWalked (depth == Whole) (indexOf own) path
     let made = Indexed {

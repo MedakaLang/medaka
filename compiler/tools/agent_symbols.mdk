@@ -67,6 +67,7 @@ import tools.refindex.{
   Held,
   binaryKey,
   buildSymbolIndex,
+  doctestDecls,
   unaryKey,
   enumerateWithin,
   mkKey,
@@ -77,6 +78,8 @@ import tools.refindex.{
   nsTy,
 }
 export import tools.source_tokens.{Tok(..), identifierTokens}
+export import tools.doctest_code.{codeTokens}
+import tools.doctest_code.{doctestSources, doctestTokens, withDoctests}
 import tools.source_tokens.{identifiersAmong, lastLineOf}
 import tools.token_account.{
   accountFile, applyMoves, memberTokens, newAccounts, placeKey
@@ -97,7 +100,8 @@ public export data Source = Source {
 -- be read.  [snOthers] are the directories below [snRoot] that are projects of their
 -- own, and [snDependents] those of them that read this project.  [snWhole] is False
 -- when the directory walk stopped at its limit.  [snLeft] are the identifiers of
--- project files that nothing in the index accounts for, by name.  The last three keep
+-- project files that nothing in the index accounts for, by name, and [snExampleLeft]
+-- those of them that a doctest's expression has.  The last three keep
 -- one file each, the last one asked about.  [snFiles] is what was read, for `withTexts`.
 -- [snWritten] are the imports of each project file, as `importSpellings` gives them, and
 -- [snChecks] the results of checks of these sources, by what was checked, and
@@ -119,6 +123,7 @@ export data Snapshot = Snapshot {
   snAliases : HashMap String String,
   snRenames : HashMap String (List String),
   snLeft : HashMap String (List Site),
+  snExampleLeft : HashMap String (List Site),
   snFiles : Files,
   snWritten : HashMap String (List (List String)),
   snChecks : HashMap String Checked,
@@ -141,8 +146,9 @@ data Kept = Kept {
   kpWalked : Ref (List String),
 }
 
--- What one file gave a build.  [exWritten] and [exLeft] are of a project file: its
--- imports as written, and its identifiers that nothing accounts for.  [exPack] is
+-- What one file gave a build.  [exWritten], [exLeft] and [exExampleLines] are of a
+-- project file: its imports as written, its identifiers that nothing accounts for, and
+-- the lines its doctests' expressions are on.  [exPack] is
 -- what the index recorded of it, and the rest are the index's smaller tables:
 -- [exDeclared] in source order, [exImpls] newest first, and in [exExternal] each use
 -- of a name that no source declares, by namespace and name.
@@ -150,6 +156,7 @@ data Extra = Extra {
   exWritten : Option (List (List String)),
   exLastLine : Option (Int -> Int),
   exLeft : Option (List Tok),
+  exExampleLines : Option (HashMap Int Unit),
   exPack : FilePack,
   exDeclared : List Declared,
   exImpls : List ImplSite,
@@ -534,6 +541,7 @@ buildSnapshot stdlibDir root id files kept =
   let isOwn = path => any (s => not s.scLibrary) (hmGet path sources)
   let written = hmNew ()
   let lastLines = hmNew ()
+  let exampleSources = hmNew ()
   let parse =
     path src =>
       let (tokens, offsets) = tokenizeWithOffsetPairs src
@@ -544,7 +552,14 @@ buildSnapshot stdlibDir root id files kept =
         Some (decls, positions) =>
           if isOwn path then
             hmSet path (importSpellings decls) written
-            hmSet path (identifiersAmong src tokens offsets) tally.tlTokens
+            let examples = doctestSources src
+            let inExamples = doctestTokens examples
+            hmSet path examples exampleSources
+            hmSet path (linesOfTokens inExamples) tally.tlExampleLines
+            hmSet
+              path
+              (withDoctests inExamples (identifiersAmong src tokens offsets))
+              tally.tlTokens
           hmSet path (lastLineOf src tokens offsets) lastLines
           Some
             (
@@ -557,6 +572,7 @@ buildSnapshot stdlibDir root id files kept =
   buildSymbolIndex SymbolSources {
     siRead = path => map (s => s.scText) (hmGet path sources),
     siParse = parse,
+    siExamples = path => doctestDecls (optionOr [] (hmGet path exampleSources)),
     siWalked =
       whole rows path =>
         if whole then accountWalked tally rows path
@@ -566,6 +582,7 @@ buildSnapshot stdlibDir root id files kept =
             exWritten = hmGet path written,
             exLastLine = hmGet path lastLines,
             exLeft = hmGet path tally.tlOwn,
+            exExampleLines = hmGet path tally.tlExampleLines,
             exPack = packFile rows,
             exDeclared = reverse rows.declared,
             exImpls = rows.impls,
@@ -590,6 +607,9 @@ buildSnapshot stdlibDir root id files kept =
             (spellings => hmSet path spellings written)
             (toList extra.exWritten)
           each (line => hmSet path line lastLines) (toList extra.exLastLine)
+          each
+            (lines => hmSet path lines tally.tlExampleLines)
+            (toList extra.exExampleLines)
           each (fileLeft tally path) (toList extra.exLeft)
           order := path :: !order,
   }
@@ -626,6 +646,7 @@ buildSnapshot stdlibDir root id files kept =
     snAliases = aliases,
     snRenames = renames,
     snLeft = tally.tlLeft,
+    snExampleLeft = tally.tlExampleLeft,
     snWhole = files.flWhole,
     snFiles = files,
     snWritten = written,
@@ -639,12 +660,17 @@ buildSnapshot stdlibDir root id files kept =
 
 -- What matching the identifiers of the project's files to the index collects.
 -- [tlTokens] holds what the parse read of each file until the index has walked it,
--- and [tlOwn] the identifiers of each file that nothing accounts for.
+-- and [tlOwn] the identifiers of each file that nothing accounts for.  [tlLeft] has
+-- those by name, but for the ones on the lines of a doctest's expression,
+-- [tlExampleLines], which are in [tlExampleLeft]: an example that names nothing fails
+-- when it is run, and what it names is not a use to wait for.
 data Tally = Tally {
   tlFiles : HashMap String Unit,
   tlTokens : HashMap String (List Tok),
   tlLeft : HashMap String (List Site),
   tlOwn : HashMap String (List Tok),
+  tlExampleLines : HashMap String (HashMap Int Unit),
+  tlExampleLeft : HashMap String (List Site),
 }
 
 newTally : Unit -> Tally
@@ -653,6 +679,8 @@ newTally () = Tally {
   tlTokens = hmNew (),
   tlLeft = hmNew (),
   tlOwn = hmNew (),
+  tlExampleLines = hmNew (),
+  tlExampleLeft = hmNew (),
 }
 
 -- Match the identifiers of the file [path] to what the index recorded walking it,
@@ -674,11 +702,23 @@ accountWalked tally rows path = match hmGet path tally.tlTokens
 fileLeft : Tally -> String -> List Tok -> Unit
 fileLeft tally path left =
   hmSet path () tally.tlFiles
-  each
-    (t =>
-      let held = optionOr [] (hmGet t.tkText tally.tlLeft)
-      hmSet t.tkText (Site path t.tkLoc :: held) tally.tlLeft)
-    left
+  each (t => fileSite tally t.tkText (Site path t.tkLoc)) left
+
+-- File the place [site] as one of [name] that nothing accounts for.
+fileSite : Tally -> String -> Site -> Unit
+fileSite tally name (site@(Site path loc)) =
+  let onExample =
+    any
+      (lines => isSome (hmGet (locLine loc) lines))
+      (hmGet path tally.tlExampleLines)
+  let table = if onExample then tally.tlExampleLeft else tally.tlLeft
+  hmSet name (site :: optionOr [] (hmGet name table)) table
+
+linesOfTokens : List Tok -> HashMap Int Unit
+linesOfTokens tokens =
+  let lines = hmNew ()
+  each (t => hmSet (locLine t.tkLoc) () lines) tokens
+  lines
 
 -- The uses [rows] has of names that no source declares: those of a key the index
 -- made for one, by namespace and name.
@@ -719,7 +759,7 @@ addUndeclared declared external tally =
       if not (isBuiltinName ns name)
         && not (ns == nsField && isSome (hmGet name fields))
         && isSome (hmGet path tally.tlFiles) then
-        hmSet name (site :: optionOr [] (hmGet name tally.tlLeft)) tally.tlLeft)
+        fileSite tally name site)
     external
 
 unreadable : Gathered -> Bool
@@ -948,7 +988,7 @@ resolveHandle session stdlibDir handle = match split ":" handle
 -- ── tokens ───────────────────────────────────────────────────────────────────
 
 tokensOf : Snapshot -> String -> List Tok
-tokensOf snap = recall snap snap.snTokens identifierTokens
+tokensOf snap = recall snap snap.snTokens codeTokens
 
 linesOf : Snapshot -> String -> Array String
 linesOf snap = recall snap snap.snLines (textLines >> arrayFromList)
@@ -1018,6 +1058,15 @@ targetAt snap path _ tok = match (
 export
 leftOver : Snapshot -> List Site
 leftOver snap = ordered (flatMap snd (hmEntries snap.snLeft))
+
+-- The places in [path] where a doctest's expression has the word [name] and the index
+-- cannot say what it names there.  A place a parse did not give is a line.
+export
+unknownInExamples : Snapshot -> String -> String -> List Loc
+unknownInExamples snap path name =
+  filterMap
+    ((Site at loc) => if at == path then Some loc else None)
+    (optionOr [] (hmGet name snap.snExampleLeft))
 
 -- Whether the index cannot say what the identifier [tok] of [path] is.
 export

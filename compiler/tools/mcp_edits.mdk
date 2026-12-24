@@ -547,7 +547,7 @@ renamed stdlibDir snap dryRun plan check =
     let said = match mentions
       [] => []
       _ =>
-        "`\{plan.rnOld}` stays as it is in \{counted mentioned "comment or string place"}, which no rename edits (a doctest among them would fail). The first:"
+        "`\{plan.rnOld}` stays as it is in \{counted mentioned "comment or string place"}, which no rename edits: a doctest's expression is code and is edited, its expected result is text. The first:"
           :: map (m => "  \{mentionText m}") (take mostSaid mentions)
     let kept = match plan.rnKept
       [] => []
