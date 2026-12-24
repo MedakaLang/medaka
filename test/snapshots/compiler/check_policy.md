@@ -1,5 +1,5 @@
 # META
-source_lines=1001
+source_lines=1000
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -832,8 +832,7 @@ keyedByModule manifest a =
 borrowsHostName : FrozenAtom -> Bool
 borrowsHostName a = match a.origin
   OriginModule _ => isGatedLabel a.label
-  OriginBuiltin => False
-  OriginUnresolved => False
+  _ => False
 
 -- The line of a policy that grants an effect, as the manifest writes it, with
 -- the key it stands under.
@@ -1170,7 +1169,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "keyedByModule" (TyFun (TyCon "CapabilityManifest") (TyFun (TyCon "FrozenAtom") (TyCon "Bool"))))
 (DFunDef false "keyedByModule" ((PVar "manifest") (PVar "a")) (EBinOp "&&" (EApp (EVar "isExecuted") (EFieldAccess (EFieldAccess (EVar "manifest") "request") "protocol")) (EApp (EVar "borrowsHostName") (EVar "a"))))
 (DTypeSig false "borrowsHostName" (TyFun (TyCon "FrozenAtom") (TyCon "Bool")))
-(DFunDef false "borrowsHostName" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" PWild) () (EApp (EVar "isGatedLabel") (EFieldAccess (EVar "a") "label"))) (arm (PCon "OriginBuiltin") () (EVar "False")) (arm (PCon "OriginUnresolved") () (EVar "False"))))
+(DFunDef false "borrowsHostName" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" PWild) () (EApp (EVar "isGatedLabel") (EFieldAccess (EVar "a") "label"))) (arm PWild () (EVar "False"))))
 (DData Public "GrantLine" () ((variant "GrantLine" (ConNamed (field "granted" (TyCon "FrozenAtom")) (field "key" (TyCon "String")) (field "line" (TyCon "String"))))) ())
 (DTypeSig true "capabilityGrants" (TyFun (TyFun (TyCon "FrozenAtom") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyCon "GrantLine"))))))
 (DFunDef false "capabilityGrants" ((PVar "apart") (PVar "atoms") (PVar "wanted")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EVar "fold") (EVar "indexFrozenLabel")) (EVar "Map.empty")) (EVar "atoms"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "frozenKey") (EVar "labels")) (ELam ((PVar "a")) (EBinOp "||" (EApp (EVar "apart") (EVar "a")) (EApp (EVar "borrowsHostName") (EVar "a")))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ERecordCreate "GrantLine" ((fa "granted" (EVar "a")) (fa "key" (EApp (EVar "key") (EVar "a"))) (fa "line" (EApp (EVar "fst") (EApp (EApp (EVar "frozenAtomGrant") (EVar "key")) (EVar "a")))))))) (EVar "wanted")))))
@@ -1395,7 +1394,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "keyedByModule" (TyFun (TyCon "CapabilityManifest") (TyFun (TyCon "FrozenAtom") (TyCon "Bool"))))
 (DFunDef false "keyedByModule" ((PVar "manifest") (PVar "a")) (EBinOp "&&" (EApp (EVar "isExecuted") (EFieldAccess (EFieldAccess (EVar "manifest") "request") "protocol")) (EApp (EVar "borrowsHostName") (EVar "a"))))
 (DTypeSig false "borrowsHostName" (TyFun (TyCon "FrozenAtom") (TyCon "Bool")))
-(DFunDef false "borrowsHostName" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" PWild) () (EApp (EVar "isGatedLabel") (EFieldAccess (EVar "a") "label"))) (arm (PCon "OriginBuiltin") () (EVar "False")) (arm (PCon "OriginUnresolved") () (EVar "False"))))
+(DFunDef false "borrowsHostName" ((PVar "a")) (EMatch (EFieldAccess (EVar "a") "origin") (arm (PCon "OriginModule" PWild) () (EApp (EVar "isGatedLabel") (EFieldAccess (EVar "a") "label"))) (arm PWild () (EVar "False"))))
 (DData Public "GrantLine" () ((variant "GrantLine" (ConNamed (field "granted" (TyCon "FrozenAtom")) (field "key" (TyCon "String")) (field "line" (TyCon "String"))))) ())
 (DTypeSig true "capabilityGrants" (TyFun (TyFun (TyCon "FrozenAtom") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyCon "GrantLine"))))))
 (DFunDef false "capabilityGrants" ((PVar "apart") (PVar "atoms") (PVar "wanted")) (EBlock (DoLet false false (PVar "labels") (EApp (EApp (EApp (EMethodRef "fold") (EVar "indexFrozenLabel")) (EVar "Map.empty")) (EVar "atoms"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "frozenKey") (EVar "labels")) (ELam ((PVar "a")) (EBinOp "||" (EApp (EVar "apart") (EVar "a")) (EApp (EVar "borrowsHostName") (EVar "a")))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ERecordCreate "GrantLine" ((fa "granted" (EVar "a")) (fa "key" (EApp (EVar "key") (EVar "a"))) (fa "line" (EApp (EVar "fst") (EApp (EApp (EVar "frozenAtomGrant") (EVar "key")) (EVar "a")))))))) (EVar "wanted")))))

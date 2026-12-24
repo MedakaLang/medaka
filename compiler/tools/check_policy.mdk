@@ -828,8 +828,7 @@ keyedByModule manifest a =
 borrowsHostName : FrozenAtom -> Bool
 borrowsHostName a = match a.origin
   OriginModule _ => isGatedLabel a.label
-  OriginBuiltin => False
-  OriginUnresolved => False
+  _ => False
 
 -- The line of a policy that grants an effect, as the manifest writes it, with
 -- the key it stands under.
