@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""srctab.py WORKLOAD: the three arms' reports for one workload, side by side."""
+import sys, os
+S = os.path.dirname(os.path.abspath(__file__))
+wl = sys.argv[1]
+arms = ['owned', 'lean', 'b2']
+R = {}
+for a in arms:
+    d = {}
+    p = '%s/cli/%s_%s.rep' % (S, a, wl)
+    if os.path.exists(p):
+        for line in open(p):
+            k = line.split()
+            if len(k) == 2:
+                d[k[0]] = int(k[1])
+    R[a] = d
+def g(a, k): return R[a].get(k, 0)
+rows = []
+def row(label, f, fmt='%.2f'):
+    rows.append((label, [(fmt % f(a)) if R[a] else '-' for a in arms]))
+cells = lambda a: g(a, 'born.cells.fields') + g(a, 'born.cells.atomic')
+byts = lambda a: g(a, 'born.bytes.fields') + g(a, 'born.bytes.atomic')
+M = 1e6
+row('cells allocated (M)', lambda a: cells(a) / M)
+row('bytes allocated (GB)', lambda a: byts(a) / 1e9)
+counted = lambda a: (g(a, 'dup.counted') + g(a, 'drop.counted') + g(a, 'take.counted')
+                     + g(a, 'store_old.counted') + g(a, 'cascade.decrements'))
+row('dup on a counted cell (M)', lambda a: g(a, 'dup.counted') / M)
+row('  of which field read out of an owned cell', lambda a: g(a, 'dup.counted_field_of_owned') / M)
+row('  of which cancelled (cell was unique)', lambda a: g(a, 'cancelled_dup.counted') / M)
+row('  of which Ref/array read under a borrow', lambda a: g(a, 'borrowed_read.mutable_dup') / M)
+row('drop on a counted cell (M)', lambda a: (g(a, 'drop.counted') + g(a, 'store_old.counted')) / M)
+row('take (drop of an inspected cell) (M)', lambda a: g(a, 'take.counted') / M)
+row('  unique at the take (%)', lambda a: 100.0 * g(a, 'take.unique') / max(1, g(a, 'take.counted')), '%.1f')
+row('decrements while freeing children (M)', lambda a: g(a, 'cascade.decrements') / M)
+row('count updates in all (M)', lambda a: (counted(a) - g(a, "cancelled_dup.counted")) / M)
+row('count updates per allocated cell', lambda a: (counted(a) - g(a, "cancelled_dup.counted")) / max(1, cells(a)))
+imm = lambda a: sum(g(a, k + '.immediate') + g(a, k + '.unmanaged') + g(a, k + '.stuck') for k in ('dup', 'drop', 'take', 'store_old'))
+row('operations on a non-counted word (M)', lambda a: imm(a) / M)
+row('field reads made free by a borrow (M)', lambda a: g(a, 'borrowed_read.free') / M)
+row('cells freed by counting (%)', lambda a: 100.0 * g(a, 'freed.cells') / max(1, cells(a)), '%.1f')
+row('bytes freed by counting (%)', lambda a: 100.0 * g(a, 'freed.bytes') / max(1, byts(a)), '%.1f')
+row('peak counted-live (MB)', lambda a: g(a, 'live.peak_bytes') / M, '%.0f')
+row('collector heap at that moment (MB)', lambda a: g(a, 'live.gc_heap_at_peak') / M, '%.0f')
+row('live at exit (MB)', lambda a: g(a, 'live.bytes_at_exit') / M, '%.0f')
+row('addresses the collector reused while counted live (M)', lambda a: g(a, 'reborn.rc_live') / M)
+row('addresses reused after a counted free (M)', lambda a: g(a, 'reborn.after_rc_free') / M)
+row('allocations served by reuse (%)', lambda a: 100.0 * g(a, 'reuse.hits') / max(1, cells(a)), '%.1f')
+row('bytes served by reuse (%)', lambda a: 100.0 * g(a, 'reuse.hit_bytes') / max(1, byts(a)), '%.1f')
+row('calls into an owned copy (%)', lambda a: 100.0 * g(a, 'calls.owned_copy') / max(1, g(a, 'calls.owned_copy') + g(a, 'calls.inferred')), '%.1f')
+row('counted live, collector found dead (MB)', lambda a: g(a, 'scan.leaked_bytes') / M, '%.0f')
+cyc = lambda a: sum(v for k, v in R[a].items() if k.startswith('leak.cycle.') and k.endswith('.bytes'))
+fog = lambda a: sum(v for k, v in R[a].items() if k.startswith('leak.forgotten.') and k.endswith('.bytes'))
+row('  in or behind a cycle (MB)', lambda a: cyc(a) / M, '%.1f')
+row('  held by a reference the model forgot (MB)', lambda a: fog(a) / M, '%.1f')
+row('  cyclic garbage as % of bytes allocated', lambda a: 100.0 * cyc(a) / max(1, byts(a)), '%.2f')
+for kind in ('through_closures_only', 'through_ref_or_array', 'other'):
+    row('  cycles ' + kind.replace('_', ' '), lambda a, kind=kind: g(a, 'cycle.%s.cycles' % kind), '%d')
+    row('    MB in them + MB behind them', lambda a, kind=kind: (g(a, 'cycle.%s.bytes' % kind) + g(a, 'cycle.%s.behind_bytes' % kind)) / M, '%.1f')
+row('  MB behind garbage of an earlier collection', lambda a: g(a, 'cycle.behind_earlier_garbage_bytes') / M, '%.1f')
+row('peak counted-live less that garbage (MB)', lambda a: g(a, 'scan.peak_counted_live_less_leaked') / M, '%.0f')
+row('counted and marked live, max over collections (MB)', lambda a: g(a, 'scan.counted_and_marked_max') / M, '%.0f')
+row('freed by count but still marked, max (MB)', lambda a: g(a, 'scan.freed_by_count_but_marked_max') / M, '%.0f')
+row('collections', lambda a: g(a, 'gc.collections'), '%d')
+row('final collector heap (MB)', lambda a: g(a, 'gc.heap_bytes') / M, '%.0f')
+row('cells never freed: unknown runtime call', lambda a: g(a, 'stuck.cells'), '%d')
+row('cells never freed: count overflow', lambda a: g(a, 'stuck.overflow'), '%d')
+row('operations on a dead cell', lambda a: g(a, 'errors.dead_ops') + g(a, 'errors.cascade_dead'), '%d')
+print('%-52s %12s %12s %12s' % (wl, *arms))
+for label, vals in rows:
+    print('%-52s %12s %12s %12s' % (label, *vals))
+for a in arms:
+    t = '%s/cli/%s_%s.time' % (S, a, wl)
+    if os.path.exists(t):
+        for line in open(t):
+            if 'Elapsed' in line or 'Maximum resident' in line:
+                print(a, line.strip())

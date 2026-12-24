@@ -1,0 +1,50 @@
+emit                                                        owned         lean           b2
+cells allocated (M)                                        737.13       737.13       737.13
+bytes allocated (GB)                                        26.74        26.74        26.74
+dup on a counted cell (M)                                 5597.49      3059.83      2671.87
+  of which field read out of an owned cell                4405.28      2331.30      1876.48
+  of which cancelled (cell was unique)                     505.31       481.11       450.53
+  of which Ref/array read under a borrow                     0.77        76.94       194.71
+drop on a counted cell (M)                                2721.86      1134.25      1174.97
+take (drop of an inspected cell) (M)                      2527.91      1577.86      1149.18
+  unique at the take (%)                                     14.4         21.7         27.9
+decrements while freeing children (M)                      544.81       569.01       599.60
+count updates in all (M)                                 10886.77      5859.84      5145.09
+count updates per allocated cell                            14.77         7.95         6.98
+operations on a non-counted word (M)                      3471.65      2630.38      2537.42
+field reads made free by a borrow (M)                        0.00      2323.89      2702.62
+cells freed by counting (%)                                  96.7         96.7         96.7
+bytes freed by counting (%)                                  97.0         97.0         97.0
+peak counted-live (MB)                                       2025         2025         2025
+collector heap at that moment (MB)                           3839         4082         4076
+live at exit (MB)                                             790          790          790
+addresses the collector reused while counted live (M)         0.00         0.00         0.00
+addresses reused after a counted free (M)                  619.38       615.19       615.25
+allocations served by reuse (%)                              16.6         16.6         16.3
+bytes served by reuse (%)                                    14.4         14.3         14.1
+calls into an owned copy (%)                                  0.0          5.7          8.7
+counted live, collector found dead (MB)                       639          639          639
+  in or behind a cycle (MB)                                 639.4        639.4        639.4
+  held by a reference the model forgot (MB)                   0.0          0.0          0.0
+  cyclic garbage as % of bytes allocated                     2.39         2.39         2.39
+  cycles through closures only                             223592       223592       223592
+    MB in them + MB behind them                             468.8        468.8        468.8
+  cycles through ref or array                                   0            0            0
+    MB in them + MB behind them                               0.0          0.0          0.0
+  cycles other                                                  0            0            0
+    MB in them + MB behind them                               0.0          0.0          0.0
+  MB behind garbage of an earlier collection                170.6        170.6        170.6
+peak counted-live less that garbage (MB)                     1386         1386         1386
+counted and marked live, max over collections (MB)           1237         1264         1264
+freed by count but still marked, max (MB)                     218          219          217
+collections                                                    25           25           25
+final collector heap (MB)                                    3839         4082         4076
+cells never freed: unknown runtime call                         0            0            0
+cells never freed: count overflow                               0            0            0
+operations on a dead cell                                       0            0            0
+owned Elapsed (wall clock) time (h:mm:ss or m:ss): 7:43.69
+owned Maximum resident set size (kbytes): 5192100
+lean Elapsed (wall clock) time (h:mm:ss or m:ss): 6:13.08
+lean Maximum resident set size (kbytes): 5505152
+b2 Elapsed (wall clock) time (h:mm:ss or m:ss): 5:55.36
+b2 Maximum resident set size (kbytes): 5499576

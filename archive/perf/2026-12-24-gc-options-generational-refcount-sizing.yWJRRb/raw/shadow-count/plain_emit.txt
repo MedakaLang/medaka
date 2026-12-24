@@ -1,0 +1,3 @@
+total_bytes 25228538400
+heap 4140691456
+collections 22

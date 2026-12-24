@@ -1,0 +1,11 @@
+#!/bin/sh
+# srcarm.sh NAME [instrument flags…]: instrument the promoted compiler IR as one arm,
+# verify it and link cli/medaka_src_NAME (clang ${SRC_OPT:--O0}).
+set -e
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+N="$1"; shift
+python3 "$W/scripts/shadow_rc/instrument.py" rc "$S/cli/o/m.ll" "$S/cli/o/rc_$N.ll" -j 5 "$@"
+opt-21 -passes=verify -disable-output "$S/cli/o/rc_$N.ll"
+SRC_OPT="${SRC_OPT:--O0}" "$S/srclink.sh" "$S/cli/o/rc_$N.ll" "$S/cli/medaka_src_$N" "$S/cli/prov.c"
+echo "built $N"

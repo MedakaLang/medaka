@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""srcttab.py: medians of cli/times.txt, each arm against the null baseline."""
+import os, statistics, collections
+S = os.path.dirname(os.path.abspath(__file__))
+rows = collections.defaultdict(list)
+for line in open(S + '/cli/times.txt'):
+    p = line.split()
+    if len(p) < 13 or p[-1] != 'exit=0':
+        print('BAD', line.strip()); continue
+    wl, mk, b = p[0], p[1], p[2]
+    rows[(wl, mk, b)].append(tuple(float(x) for x in p[4:11]) + (p[11],))
+def med(key, i): return statistics.median(r[i] for r in rows[key])
+for wl in ('list', 'check', 'emit'):
+    for mk in ('1', 'default'):
+        base = (wl, mk, 'null')
+        if base not in rows: continue
+        print('%s, markers %s (n=%d)' % (wl, mk, len(rows[base])))
+        print('  %-6s %9s %7s %9s %7s %8s %7s %8s %7s %8s  %s' % ('arm', 'instr G', '', 'cycles G', '', 'cpu s', '', 'wall s', '', 'rss MB', 'output'))
+        for b in ('null', 'b2', 'lean', 'owned'):
+            k = (wl, mk, b)
+            if k not in rows: continue
+            ins, cyc = med(k, 0) / 1e9, med(k, 1) / 1e9
+            cpu = statistics.median(r[4] + r[5] for r in rows[k]); wall = med(k, 3); rss = med(k, 6) / 1024
+            bi, bc = med(base, 0) / 1e9, med(base, 1) / 1e9
+            bcpu = statistics.median(r[4] + r[5] for r in rows[base]); bw = med(base, 3)
+            pct = lambda x, y: '%+.1f%%' % (100 * (x / y - 1)) if b != 'null' else ''
+            hashes = ','.join(sorted(set(r[7] for r in rows[k])))
+            print('  %-6s %9.2f %7s %9.2f %7s %8.2f %7s %8.2f %7s %8.0f  %s' % (
+                b, ins, pct(ins, bi), cyc, pct(cyc, bc), cpu, pct(cpu, bcpu), wall, pct(wall, bw), rss, hashes))

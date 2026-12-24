@@ -1,0 +1,1601 @@
+#!/usr/bin/env python3
+"""Insert shadow reference-count operations into Medaka's LLVM IR.
+
+A measurement tool, not part of any build.  Input is the text IR the emitter
+writes, after `hoist` (below) and `opt -passes=mem2reg,early-cse`.  Output is
+the same program with calls into runtime/medaka_shadow_rc.c where a
+reference-counted Medaka would count: every function owns its parameters and
+what it is handed back, the last use of a value moves it, an earlier use
+copies the reference, and a value nothing uses any more is dropped.
+
+  instrument.py hoist IN OUT      move every fixed-size alloca to its entry block
+  instrument.py rc IN OUT [-j N] [--owned | --lean] [--fuse] [--time]
+                                  insert the operations
+
+Conventions:
+  emitted code   returns an owned result.  A parameter is owned (the callee
+                 takes the reference) or borrowed (the caller keeps it alive);
+                 which, is inferred over the whole program by Lean 4's rules
+                 (InferBorrow.lean): borrowed unless the function stores it,
+                 passes it on as owned, or could reuse its cell.  `--lean` adds
+                 Lean's rule that a cell is owned when one of its fields is,
+                 which this pass leaves out by default: the field then takes a
+                 reference where it is read.  `--owned` makes every parameter
+                 owned, as Koka does.  A function reached
+                 through a closure takes owned arguments; where it tail-calls a
+                 function that borrows, it calls that function's owned copy
+                 (`<name>.own`), so no tail call is lost.
+  runtime        by RUNTIME below; a function not listed has its arguments and
+                 result marked never-freed.
+
+`--fuse` puts the copies of a matched cell's fields after the test of whether
+the cell is unique, where a compiler that counts would put them: a unique cell
+then gives its fields away and nothing is copied.  `--time` leaves out what
+only the statistics need (the reuse slot, the per-call marks), for a program
+linked with runtime/medaka_shadow_rc_time.c and timed.
+
+A value read out of a cell that is itself borrowed is borrowed too, unless the
+cell is mutable (a `Ref`, an array): the read then takes a reference of its
+own.  The pass cannot see which, so each such value carries a flag the runtime
+sets from the cell's header, which is what a typed compiler would know.
+"""
+
+import re
+import sys
+from multiprocessing import Pool
+
+# ---------------------------------------------------------------- conventions
+
+# B: borrows its arguments; the result is a new cell or an immediate, or one
+#    of the arguments handed back (checked at run time).
+# I: borrows its arguments; the result is never a reference.
+# A: allocation; the result is a new cell.
+# P: closure application; takes the closure (argument 0); the argument vector
+#    is moved through memory; the result is owned.
+RUNTIME = {}
+
+
+def _rt(kind, names):
+    for n in names.split():
+        RUNTIME['@' + n] = kind
+
+
+_rt('A', 'mdk_alloc mdk_alloc_fields mdk_alloc_atomic mdk_array_alloc')
+_rt('P', '__mdk_apply mdk_apply_at mdk_apply_tail')
+_rt('I', '''mdk_print_int mdk_print_bool mdk_print_float mdk_print_num mdk_print_u64
+mdk_print_str mdk_putstr mdk_putstrln mdk_eputstr mdk_eputstrln mdk_flushstdout
+mdk_print_unit mdk_print_char mdk_string_eq mdk_value_eq mdk_string_compare
+mdk_string_compare_raw mdk_value_cmp_raw mdk_value_lt mdk_value_le mdk_value_gt
+mdk_value_ge mdk_string_starts_with mdk_string_ends_with
+mdk_string_count_occurrences mdk_string_find_bytes_from
+mdk_char_is_alpha mdk_char_is_space mdk_char_is_upper mdk_char_is_lower
+mdk_char_is_punct mdk_char_to_upper mdk_char_to_lower
+mdk_string_codepoint_at_byte mdk_byteblock_length mdk_byteblock_get
+mdk_byteblock_set mdk_byteblock_blit mdk_hash_int mdk_hash_char mdk_hash_bool
+mdk_hash_float mdk_hash_string mdk_bit_and mdk_bit_or mdk_bit_xor mdk_shift_left
+mdk_shift_right mdk_bit_not mdk_register_tail_vectors mdk_register_static_cells
+mdk_set_args mdk_file_bound_active mdk_set_seed mdk_random_bool mdk_random_char
+mdk_is_terminal_fd mdk_terminal_width_fd mdk_terminal_height_fd mdk_cpu_count
+mdk_own_process_id mdk_byteblock_write_stdout mdk_byteblock_write_stderr''')
+_rt('B', '''mdk_num_add mdk_num_sub mdk_num_mul mdk_num_div mdk_num_mod mdk_str_lit
+mdk_int_to_string mdk_float_to_string mdk_float_to_fixed mdk_float_to_significant
+mdk_string_concat mdk_string_append mdk_string_append_n mdk_char_to_str
+mdk_string_to_chars mdk_string_from_chars mdk_string_to_utf8_bytes
+mdk_string_from_utf8_bytes mdk_string_slice mdk_string_slice_bytes
+mdk_string_slice_bytes_at mdk_string_to_upper mdk_string_to_lower
+mdk_string_to_float mdk_string_to_int mdk_string_reverse mdk_string_join
+mdk_byteblock_make mdk_byteblock_copy mdk_byteblock_from_int_array
+mdk_byteblock_to_int_array mdk_byteblock_from_string mdk_byteblock_to_string
+mdk_sha256 mdk_get_env mdk_args mdk_read_file mdk_read_file_bytes mdk_write_file
+mdk_write_file_bytes mdk_write_file_mode mdk_append_file
+mdk_append_file_except_stdout mdk_file_exists mdk_path_entry_exists
+mdk_canonicalize_path mdk_list_dir mdk_read_line mdk_read_line_opt mdk_read_all
+mdk_read_all_bytes mdk_make_dir mdk_remove_file mdk_stat_file mdk_file_mode
+mdk_is_symlink mdk_executable_path mdk_current_dir mdk_environment
+mdk_build_target mdk_host_name mdk_build_fingerprint mdk_build_commit
+mdk_build_date mdk_digest_string mdk_hash_file mdk_with_file_bound
+mdk_random_int mdk_random_float mdk_int_bits_to_float mdk_debug_string_lit
+mdk_string_index_of mdk_string_last_index_of mdk_char_from_code mdk_wall_time_sec
+mdk_bytes_to_float64''')
+# Modelled in the runtime (MDK_SRC_DUP / MDK_SRC_DROP in medaka_rt.c): each
+# copies references out of an argument it borrows.
+_rt('B', '''mdk_list_append mdk_append mdk_list_index mdk_list_slice mdk_array_make
+mdk_array_copy mdk_array_from_list''')
+_rt('I', 'mdk_array_blit mdk_array_fill')
+
+EXTRA_TABLE = None  # path of a file of "<kind> <name>" lines, set by -t
+
+OP_DECLS = '''
+declare void @mdk_src_dup(i64)
+declare void @mdk_src_drop(i64)
+declare void @mdk_src_drop_old(i64)
+declare void @mdk_src_take(i64, i64, ptr)
+declare void @mdk_src_reuse(ptr, i64)
+declare void @mdk_src_stick(i64, ptr)
+declare void @mdk_src_alias(i64, i64)
+declare void @mdk_src_dupf(i64)
+declare i64 @mdk_src_take2(i64, i64, i64, ptr)
+declare void @mdk_src_dup_if(i64, i64)
+declare i64 @mdk_src_cload(i64, i64, i64)
+declare void @mdk_src_cdrop(i64, i64)
+declare void @mdk_src_cmove(i64, i64)
+declare void @mdk_src_cdup1(i64, i64)
+declare void @mdk_src_enter(i64)
+'''
+
+NAME = r'%[-\w.$]+'
+RE_DEF = re.compile(r'^\s*(' + NAME + r') = (.*)$')
+RE_LABEL = re.compile(r'^([-\w.$]+):')
+RE_DEFINE = re.compile(r'^define .*?(@[-\w.$]+)\((.*)\)[^()]*\{\s*$')
+RE_LOAD = re.compile(r'^load ([^,]+), ptr ([^,\s]+)')
+RE_STORE = re.compile(r'^store (\S+) (.+), ptr ([^,\s]+)(?:,.*)?$')
+RE_GEP = re.compile(r'^getelementptr (?:inbounds |nuw |nusw )*(.+?), ptr ([^,\s]+), (.*)$')
+RE_I2P = re.compile(r'^inttoptr i64 (\S+) to ptr')
+RE_P2I = re.compile(r'^ptrtoint ptr (\S+) to i64')
+RE_SELECT = re.compile(r'^select i1 (\S+?), (\S+) (.+?), (i64|ptr|double|i1|i32|i8) (.+)$')
+RE_PHI = re.compile(r'^phi (\S+) (.*)$')
+RE_PHI_IN = re.compile(r'\[ (.+?), (' + NAME + r') \]')
+RE_CALL = re.compile(
+    r'^(?:(notail|tail|musttail) )?call (?:(?:fastcc|tailcc|ccc|coldcc|swifttailcc) )?'
+    r'(?:(?:noalias|noundef|nonnull|zeroext|signext|align \d+) )*'
+    r'(\{[^}]*\}|[\w.]+) (@[-\w.$]+|' + NAME + r')\((.*)\)(.*)$')
+RE_RET = re.compile(r'^ret (\S+)(?: (.+))?$')
+RE_LOCAL = re.compile(NAME)
+RE_LABELREF = re.compile(r'label (' + NAME + r')')
+RE_ALLOCA = re.compile(r'^\s*' + NAME + r' = alloca ([^,]+)(?:, (i\d+) (\S+))?(?:, align \d+)?\s*$')
+
+# An operation only an integer takes part in: a value with such a use is an
+# immediate by its type, and a compiler that counts references knows it.
+INT_OPS = {'add', 'sub', 'mul', 'xor', 'shl', 'ashr', 'lshr', 'sdiv', 'udiv', 'srem', 'urem',
+           'trunc', 'sitofp', 'uitofp'}
+RE_ORDER = re.compile(r'icmp [su](?:lt|gt|le|ge) ')
+
+
+def split_args(s):
+    out, depth, cur = [], 0, []
+    for ch in s:
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            out.append(''.join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    last = ''.join(cur).strip()
+    if last:
+        out.append(last)
+    return out
+
+
+def arg_parts(a):
+    """(type, value) of one `ty [attrs] value` argument."""
+    ty = a.split(' ', 1)[0]
+    m = re.search(r'(' + NAME + r')$', a)
+    return ty, (m.group(1) if m else None)
+
+
+# ---------------------------------------------------------------------- hoist
+
+def hoist(inp, out):
+    with open(inp) as f, open(out, 'w') as g:
+        infn = False
+        body = []
+        for line in f:
+            if not infn:
+                g.write(line)
+                if line.startswith('define '):
+                    infn = True
+                    body = []
+                continue
+            if line.startswith('}'):
+                moved = []
+                rest = []
+                seen_label = 0
+                first_block_end = None
+                for i, b in enumerate(body):
+                    if RE_LABEL.match(b):
+                        seen_label += 1
+                    m = RE_ALLOCA.match(b)
+                    if m and seen_label > 1 and (m.group(3) is None or m.group(3).isdigit()):
+                        moved.append(b)
+                    else:
+                        rest.append(b)
+                # after the entry label when there is one
+                if rest and RE_LABEL.match(rest[0]):
+                    rest[1:1] = moved
+                else:
+                    rest[0:0] = moved
+                g.writelines(rest)
+                g.write(line)
+                infn = False
+            else:
+                body.append(line)
+
+
+# ------------------------------------------------------------------- analysis
+
+class Ins:
+    __slots__ = ('text', 'd', 'dty', 'op', 'a', 'pre', 'post')
+
+    def __init__(self, text):
+        self.text = text
+        self.d = None
+        self.dty = None
+        self.op = 'other'
+        self.a = None
+        self.pre = None
+        self.post = None
+
+
+def parse_ins(text):
+    ins = Ins(text)
+    s = text.strip()
+    m = RE_DEF.match(text)
+    if m:
+        ins.d = m.group(1)
+        s = m.group(2)
+    word = s.split(' ', 1)[0]
+    if word in ('notail', 'tail', 'musttail') or word == 'call':
+        m = RE_CALL.match(s)
+        if m:
+            ins.op = 'call'
+            raw = split_args(m.group(4))
+            args = [arg_parts(a) for a in raw]
+            ins.a = (m.group(1), m.group(2), m.group(3), args, raw)
+            ins.dty = m.group(2)
+            return ins
+        raise SystemExit('unparsed call: ' + text)
+    if word == 'load':
+        m = RE_LOAD.match(s)
+        ins.op = 'load'
+        ins.dty = m.group(1)
+        ins.a = m.group(2)
+    elif word == 'store':
+        m = RE_STORE.match(s)
+        ins.op = 'store'
+        ins.a = (m.group(1), m.group(2), m.group(3))
+    elif word == 'getelementptr':
+        m = RE_GEP.match(s)
+        ins.op = 'gep'
+        ins.dty = 'ptr'
+        ty, base, idx = m.group(1), m.group(2), m.group(3)
+        off = None
+        mi = re.match(r'^i64 (-?\d+)$', idx)
+        if mi and ty == 'i8':
+            off = int(mi.group(1))
+        elif mi and ty in ('i64', 'ptr'):
+            off = 8 * int(mi.group(1))
+        ins.a = (base, off)
+    elif word == 'inttoptr':
+        m = RE_I2P.match(s)
+        ins.op = 'inttoptr'
+        ins.dty = 'ptr'
+        ins.a = m.group(1) if m else None
+    elif word == 'ptrtoint':
+        m = RE_P2I.match(s)
+        ins.op = 'ptrtoint'
+        ins.dty = 'i64'
+        ins.a = m.group(1) if m else None
+    elif word == 'select':
+        m = RE_SELECT.match(s)
+        ins.op = 'select'
+        ins.dty = m.group(2)
+        ins.a = (m.group(1), m.group(3), m.group(5))
+    elif word == 'phi':
+        m = RE_PHI.match(s)
+        ins.op = 'phi'
+        ins.dty = m.group(1)
+        ins.a = RE_PHI_IN.findall(m.group(2))
+    elif word == 'ret':
+        m = RE_RET.match(s)
+        ins.op = 'ret'
+        ins.a = (m.group(1), m.group(2))
+    elif word == 'br':
+        ins.op = 'br'
+        ins.a = RE_LABELREF.findall(s)
+    elif word == 'switch':
+        ins.op = 'switch'
+        ins.a = RE_LABELREF.findall(s)
+    elif word == 'unreachable':
+        ins.op = 'unreachable'
+    elif word == 'alloca':
+        ins.op = 'alloca'
+        ins.dty = 'ptr'
+    else:
+        ins.op = word
+        if ins.d:
+            ins.dty = 'scalar'
+    return ins
+
+
+OWNED, STATIC_B, DYN = 1, 2, 3
+RE_FUSE_DUP = re.compile(r'^  call void @mdk_src_dupf\(i64 (' + NAME + r')\)$')
+RE_FUSE_PURE = re.compile(
+    r'^  (?:' + NAME + r' = (?:load|getelementptr|inttoptr|ptrtoint|icmp|select|and) '
+    r'|call void @mdk_src_dup\(|' + NAME + r' = call i64 @mdk_src_cload\()')
+RE_FN = re.compile(r'@mdk\.[-\w.$]+')
+RE_CALLEE = re.compile(r'\bcall [^@(]*(@mdk\.[-\w.$]+)\(')
+
+
+class Fn:
+    def __init__(self, header, lines, env):
+        self.header = header
+        self.env = env
+        m = RE_DEFINE.match(header)
+        if not m:
+            raise SystemExit('unparsed define: ' + header)
+        self.name = m.group(1)
+        self.params = [arg_parts(a) for a in split_args(m.group(2))]
+        self.blocks = []      # names in order
+        self.code = {}        # name -> [Ins]
+        self.implicit_entry = False
+        cur = None
+        pending = None
+        for line in lines:
+            if pending is not None:
+                pending += ' ' + line.strip()
+                if line.strip().startswith(']'):
+                    self.code[cur].append(parse_ins(pending))
+                    pending = None
+                continue
+            st = line.strip()
+            if not st or st.startswith(';'):
+                continue
+            m = RE_LABEL.match(line)
+            if m:
+                cur = m.group(1)
+                self.blocks.append(cur)
+                self.code[cur] = []
+                continue
+            if cur is None:
+                cur = 'entry.src'
+                self.blocks.append(cur)
+                self.code[cur] = []
+                self.implicit_entry = True
+            if st.startswith('switch ') and st.endswith('['):
+                pending = '  ' + st
+                continue
+            self.code[cur].append(parse_ins(line.rstrip('\n')))
+        self.counter = 0
+
+    def fresh(self, stem):
+        self.counter += 1
+        return '%%src.%s%d' % (stem, self.counter)
+
+    # -- classification ----------------------------------------------------
+
+    def classify(self):
+        env = self.env
+        self.cfg()
+        self.doms_ready = False
+        defs = {}
+        for b in self.blocks:
+            for ins in self.code[b]:
+                if ins.d:
+                    defs[ins.d] = ins
+        self.defs = defs
+        pinfo = {}
+        for ty, name in self.params:
+            if ty == 'ptr' and name:
+                pinfo[name] = ('unk',)
+
+        def info_of(v):
+            if v is None:
+                return ('unk',)
+            if v.startswith('@'):
+                return ('global', v)
+            return pinfo.get(v, ('unk',))
+
+        for b in self.blocks:
+            for ins in self.code[b]:
+                if ins.dty != 'ptr' or not ins.d:
+                    continue
+                op = ins.op
+                if op == 'inttoptr':
+                    v = ins.a
+                    pinfo[ins.d] = ('w', v, 0) if v and v.startswith('%') else ('unk',)
+                elif op == 'gep':
+                    base, off = ins.a
+                    bi = info_of(base)
+                    if bi[0] in ('w', 'p'):
+                        noff = None if (off is None or bi[2] is None) else bi[2] + off
+                        pinfo[ins.d] = (bi[0], bi[1], noff)
+                    elif bi[0] == 'alloca':
+                        pinfo[ins.d] = bi
+                    else:
+                        pinfo[ins.d] = ('unk',)
+                elif op == 'select':
+                    _, x, y = ins.a
+                    xl, yl = x.startswith('%'), y.startswith('%')
+                    if xl and not yl:
+                        pinfo[ins.d] = info_of(x)
+                    elif yl and not xl:
+                        pinfo[ins.d] = info_of(y)
+                    else:
+                        pinfo[ins.d] = ('unk',)
+                elif op == 'alloca':
+                    pinfo[ins.d] = ('alloca', ins.d)
+                elif op == 'call':
+                    if env.kind(ins.a[2]) == 'A':
+                        pinfo[ins.d] = ('p', ins.d, 0)
+                    else:
+                        pinfo[ins.d] = ('unk',)
+                else:
+                    pinfo[ins.d] = ('unk',)
+        self.pinfo = pinfo
+
+        users = {}
+        for b in self.blocks:
+            for ins in self.code[b]:
+                body = ins.text if not ins.d else ins.text.split('=', 1)[1]
+                for n in set(RE_LOCAL.findall(body)):
+                    users.setdefault(n, []).append(ins)
+        self.users = users
+
+        def code_pointer_only(name):
+            us = users.get(name)
+            if not us:
+                return False
+            for u in us:
+                if u.op == 'icmp':
+                    continue
+                if u.op == 'inttoptr':
+                    for uu in users.get(u.d, []):
+                        if not (uu.op == 'call' and uu.a[2] == u.d):
+                            return False
+                    continue
+                return False
+            return True
+
+        def int_used(name):
+            # A value also read as a pointer is a constructor with immediate
+            # alternatives, whose tag test shifts it like an integer.
+            found = False
+            for u in users.get(name, ()):
+                if u.op == 'inttoptr':
+                    return False
+                if u.op in INT_OPS:
+                    found = True
+                elif u.op == 'icmp' and RE_ORDER.search(u.text):
+                    found = True
+                elif u.op == 'call' and u.a[2].startswith('@llvm.') and 'overflow' in u.a[2]:
+                    found = True
+            return found
+
+        tracked = {}    # name -> canonical name
+        origin = {}     # canonical -> how it came to be
+        loadkind = {}
+        self.param_index = {}
+        for i, (ty, name) in enumerate(self.params):
+            if ty == 'i64' and name and not int_used(name):
+                tracked[name] = name
+                origin[name] = 'param'
+                self.param_index[name] = i
+        for b in self.blocks:
+            for ins in self.code[b]:
+                d = ins.d
+                if not d:
+                    continue
+                if ins.dty == 'i64' and int_used(d):
+                    if ins.op == 'load':
+                        loadkind[d] = 'int'
+                    continue
+                if ins.op == 'call':
+                    k = env.kind(ins.a[2])
+                    if ins.dty == 'i64' and k not in ('I', 'L', 'N'):
+                        tracked[d] = d
+                        origin[d] = 'call'
+                    elif ins.dty == 'ptr' and k == 'A':
+                        tracked[d] = d
+                        origin[d] = 'alloc'
+                elif ins.op == 'load' and ins.dty == 'i64':
+                    pi = info_of(ins.a)
+                    if pi[0] in ('w', 'p') and pi[2] == 0:
+                        loadkind[d] = 'header'
+                        continue
+                    if d not in users:
+                        loadkind[d] = 'dead'
+                        continue
+                    if code_pointer_only(d):
+                        loadkind[d] = 'code'
+                        continue
+                    tracked[d] = d
+                    if pi[0] in ('w', 'p'):
+                        origin[d] = 'field'
+                    elif pi[0] == 'global':
+                        origin[d] = 'global'
+                    elif pi[0] == 'alloca' or ins.a in pinfo:
+                        # a slot or vector this code was handed: the word moves out
+                        origin[d] = 'move'
+                    else:
+                        origin[d] = 'unkfield'
+        changed = True
+        while changed:
+            changed = False
+            for b in self.blocks:
+                for ins in self.code[b]:
+                    d = ins.d
+                    if not d or d in tracked:
+                        continue
+                    if ins.op in ('phi', 'select') and int_used(d):
+                        continue
+                    if ins.op == 'phi' and ins.dty == 'i64':
+                        if any(v in tracked for v, _ in ins.a):
+                            tracked[d] = d
+                            origin[d] = 'phi'
+                            changed = True
+                    elif ins.op == 'select' and ins.dty == 'i64':
+                        if (ins.a[1] in tracked or ins.a[2] in tracked) and d in users:
+                            tracked[d] = d
+                            origin[d] = 'select'
+                            changed = True
+                    elif ins.op == 'ptrtoint':
+                        pi = info_of(ins.a)
+                        if pi[0] in ('p', 'w') and pi[2] == 0 and pi[1] in tracked:
+                            tracked[d] = tracked[pi[1]]
+                            changed = True
+        fieldroot = {}
+        for d, o in list(origin.items()):
+            if o == 'field':
+                r = tracked.get(pinfo[defs[d].a][1])
+                if r is None:
+                    origin[d] = 'unkfield'
+                else:
+                    fieldroot[d] = r
+        self.tracked, self.origin, self.loadkind, self.fieldroot = tracked, origin, loadkind, fieldroot
+
+        # loads through each reference: (block, index, offset, loaded name)
+        loads = {}
+        allocs = []
+        for b in self.blocks:
+            for i, ins in enumerate(self.code[b]):
+                if ins.op == 'load':
+                    r = self.ref_of_ptr(ins.a)
+                    if r:
+                        loads.setdefault(r, []).append((b, i, pinfo[ins.a][2], ins.d))
+                elif ins.op == 'call' and env.kind(ins.a[2]) == 'A' \
+                        and ins.a[2] != '@mdk_array_alloc' and ins.a[4]:
+                    size = ins.a[4][0].split(' ')[-1]
+                    allocs.append((b, i, int(size) if size.isdigit() else None))
+        self.loads, self.allocs = loads, allocs
+
+        # A buffer of words handed to a runtime function that only reads it
+        # (the pieces of an interpolated string): the words stay this code's,
+        # and must outlive that call.
+        buffer_calls = {}
+        for b in self.blocks:
+            for i, ins in enumerate(self.code[b]):
+                if ins.op != 'call':
+                    continue
+                k = env.kind(ins.a[2])
+                for ty, v in ins.a[3]:
+                    pi = pinfo.get(v) if (ty == 'ptr' and v) else None
+                    if pi and pi[0] == 'alloca':
+                        buffer_calls.setdefault(pi[1], []).append((b, i, ins, k))
+        lent = set(a for a, cs in buffer_calls.items() if all(c[3] in 'BIS' for c in cs))
+        self.lent_store = set()
+        self.lent_uses = {}
+        if lent:
+            stores = {}
+            for b in self.blocks:
+                for i, ins in enumerate(self.code[b]):
+                    if ins.op == 'store' and ins.a[0] == 'i64':
+                        pi = pinfo.get(ins.a[2])
+                        if pi and pi[0] == 'alloca' and pi[1] in lent:
+                            self.lent_store.add(id(ins))
+                            r = tracked.get(ins.a[1])
+                            if r:
+                                stores.setdefault(pi[1], []).append((b, i, r))
+            for a in lent:
+                for (b, i, ins, _) in buffer_calls[a]:
+                    refs = self.lent_uses.setdefault(id(ins), [])
+                    for (sb, si, r) in stores.get(a, ()):
+                        if r not in refs and self.before(sb, si, b, i):
+                            refs.append(r)
+
+    def ref_of_ptr(self, v):
+        """The reference a pointer operand reads or writes through, or None."""
+        if v is None or not v.startswith('%'):
+            return None
+        pi = self.pinfo.get(v)
+        if pi and pi[0] in ('w', 'p'):
+            return self.tracked.get(pi[1])
+        return None
+
+    def before(self, lb, li, b, i):
+        """Position (lb, li) is reached before (b, i) on every path to it."""
+        if lb == b:
+            return li < i
+        if not self.doms_ready:
+            self.dominators()
+            self.doms_ready = True
+        return self.dominates(lb, b)
+
+    # -- ownership ---------------------------------------------------------
+
+    def find(self, x):
+        uf = self.uf
+        root = x
+        while uf.get(root, root) != root:
+            root = uf[root]
+        while uf.get(x, x) != root:
+            uf[x], x = root, uf[x]
+        return root
+
+    def ownership(self, pmodes):
+        """Group the references of this function into classes that are owned or
+        borrowed together, as Lean's InferBorrow does: a field with the cell it
+        is read from, a phi with what flows into it, a self tail call's
+        arguments with the parameters.  `base` are the classes owned whatever
+        the callees do; `cond` are (value, callee, position) where a value is
+        passed to a known function, owned if that parameter is."""
+        env, tracked, origin = self.env, self.tracked, self.origin
+        self.uf = {}
+        uf = self.uf
+
+        def union(a, b):
+            ra, rb = self.find(a), self.find(b)
+            if ra != rb:
+                uf[ra] = rb
+
+        seeds = {}
+        for v, o in origin.items():
+            if o == 'param':
+                if pmodes is None or pmodes[self.param_index[v]] == 'O':
+                    seeds.setdefault(v, 'mode')
+            elif o in ('call', 'alloc', 'move', 'unkfield', 'select'):
+                seeds.setdefault(v, o)
+            elif o == 'field' and LEAN:
+                union(v, self.fieldroot[v])
+        by_pos = [n if n in self.param_index else None for _, n in self.params]
+        cond = []
+        for b in self.blocks:
+            for ins in self.code[b]:
+                op = ins.op
+                if op == 'phi':
+                    if origin.get(ins.d) == 'phi':
+                        for v, _ in ins.a:
+                            r = tracked.get(v)
+                            if r:
+                                union(ins.d, r)
+                elif op == 'call':
+                    callee, args = ins.a[2], ins.a[3]
+                    k = env.kind(callee)
+                    if k == 'E':
+                        direct = callee in env.defined
+                        selftail = direct and callee == self.name and ins.a[0] == 'musttail'
+                        for i, (ty, v) in enumerate(args):
+                            r = tracked.get(v) if (ty == 'i64' and v) else None
+                            if r is None:
+                                continue
+                            if not direct:
+                                seeds.setdefault(r, 'closure-call')
+                            else:
+                                if selftail and i < len(by_pos) and by_pos[i]:
+                                    union(r, by_pos[i])
+                                cond.append((r, callee, i))
+                    elif k == 'P' and args and args[0][1]:
+                        r = tracked.get(args[0][1])
+                        if r:
+                            seeds.setdefault(r, 'apply')
+                elif op == 'store' and ins.a[0] == 'i64' and ins.a[1].startswith('%'):
+                    r = tracked.get(ins.a[1])
+                    if r and id(ins) not in self.lent_store:
+                        pi = self.pinfo.get(ins.a[2])
+                        if pi is None or pi[0] in ('alloca', 'unk'):
+                            seeds.setdefault(r, 'vector')   # an argument vector, or a result slot
+                        elif origin.get(r) == 'param':
+                            seeds.setdefault(r, 'stored')   # a parameter packed into a cell
+        # a cell taken apart where a cell of its size is built can be reused
+        if self.allocs and self.loads:
+            for (ab, ai, size) in self.allocs:
+                if size is None:
+                    continue
+                for r, ls in self.loads.items():
+                    if r in seeds:
+                        continue
+                    top = -1
+                    for (lb, li, off, _) in ls:
+                        if off is not None and off > top and self.before(lb, li, ab, ai):
+                            top = off
+                    if top + 8 == size:
+                        seeds.setdefault(r, 'reuse')
+        self.base = set(self.find(v) for v in seeds)
+        self.why = {}
+        for v, reason in seeds.items():
+            self.why.setdefault(self.find(v), reason)
+        self.cond = cond
+
+    def owned_classes(self):
+        out = set(self.base)
+        modes = self.env.modes
+        for r, g, i in self.cond:
+            m = modes.get(g)
+            if m is None or i >= len(m) or m[i] == 'O':
+                out.add(self.find(r))
+        return out
+
+    def summary(self):
+        """(name, per parameter: None | (class, owned whatever callees do),
+        class -> set of (callee, position))."""
+        self.classify()
+        taken = self.name in self.env.taken
+        self.ownership(['O' if taken else 'B'] * len(self.params))
+        pcls = []
+        mine = set()
+        for _, n in self.params:
+            if n in self.param_index:
+                c = self.find(n)
+                pcls.append((c, c in self.base))
+                mine.add(c)
+            else:
+                pcls.append(None)
+        cond = {}
+        for r, g, i in self.cond:
+            c = self.find(r)
+            if c in mine and c not in self.base:
+                cond.setdefault(c, set()).add((g, i))
+        if WHY is not None:
+            return (self.name, pcls, cond,
+                    [self.why.get(p[0]) if p else None for p in pcls])
+        return (self.name, pcls, cond)
+
+    # -- uses --------------------------------------------------------------
+
+    def uses_of(self, ins):
+        """[(ref, 'c' | 'b')] for one instruction; phi uses are per edge."""
+        op = ins.op
+        out = []
+        env = self.env
+        tracked = self.tracked
+        if op == 'call':
+            callee, args = ins.a[2], ins.a[3]
+            k = env.kind(callee)
+            modes = None
+            if k == 'E' and id(ins) not in self.redirect:
+                modes = env.modes.get(callee)
+            for i, (ty, v) in enumerate(args):
+                if v is None:
+                    continue
+                if ty == 'i64':
+                    r = tracked.get(v)
+                    if r:
+                        if k == 'E':
+                            take = modes is None or i >= len(modes) or modes[i] != 'B'
+                        else:
+                            take = k == 'P' and i == 0
+                        out.append((r, 'c' if take else 'b'))
+                elif ty == 'ptr':
+                    r = self.ref_of_ptr(v)
+                    if r:
+                        out.append((r, 'b'))
+            if callee.startswith('%'):
+                r = self.ref_of_ptr(callee)
+                if r:
+                    out.append((r, 'b'))
+            for r in self.lent_uses.get(id(ins), ()):
+                out.append((r, 'b'))
+        elif op == 'store':
+            ty, v, p = ins.a
+            if ty == 'i64' and v.startswith('%') and id(ins) not in self.lent_store:
+                r = tracked.get(v)
+                if r:
+                    out.append((r, 'c'))
+            # a cell nothing reads is dropped after it is filled in, not before
+            pi = self.pinfo.get(p)
+            if pi and pi[0] in ('w', 'p'):
+                r = tracked.get(pi[1])
+                if r:
+                    out.append((r, 'b'))
+        elif op == 'load':
+            r = self.ref_of_ptr(ins.a)
+            if r:
+                out.append((r, 'b'))
+        elif op == 'ret':
+            ty, v = ins.a
+            if ty == 'i64' and v:
+                r = tracked.get(v)
+                if r:
+                    out.append((r, 'c'))
+        elif op in ('phi', 'gep', 'inttoptr', 'ptrtoint', 'alloca', 'unreachable'):
+            pass
+        elif op == 'select':
+            if ins.dty == 'i64':
+                for v in ins.a[1:]:
+                    r = tracked.get(v) if v.startswith('%') else None
+                    if r:
+                        out.append((r, 'b'))
+        else:
+            body = ins.text if not ins.d else ins.text.split('=', 1)[1]
+            for n in set(RE_LOCAL.findall(body)):
+                r = tracked.get(n)
+                if r:
+                    out.append((r, 'b'))
+        return out
+
+    # -- control flow ------------------------------------------------------
+
+    def cfg(self):
+        succ, pred = {}, {b: [] for b in self.blocks}
+        for b in self.blocks:
+            code = self.code[b]
+            term = code[-1] if code else None
+            ss = []
+            if term is not None and term.op in ('br', 'switch'):
+                for l in term.a:
+                    n = l[1:]
+                    if n not in ss:
+                        ss.append(n)
+            succ[b] = ss
+            for s in ss:
+                pred[s].append(b)
+        self.succ, self.pred = succ, pred
+
+    def dominators(self):
+        entry = self.blocks[0]
+        order, seen = [], set()
+        stack = [(entry, iter(self.succ[entry]))]
+        seen.add(entry)
+        while stack:
+            b, it = stack[-1]
+            for s in it:
+                if s not in seen:
+                    seen.add(s)
+                    stack.append((s, iter(self.succ[s])))
+                    break
+            else:
+                order.append(b)
+                stack.pop()
+        rpo = order[::-1]
+        num = {b: i for i, b in enumerate(rpo)}
+        idom = {entry: entry}
+        changed = True
+        while changed:
+            changed = False
+            for b in rpo[1:]:
+                new = None
+                for p in self.pred[b]:
+                    if p in idom:
+                        if new is None:
+                            new = p
+                        else:
+                            x, y = p, new
+                            while x != y:
+                                while num[x] > num[y]:
+                                    x = idom[x]
+                                while num[y] > num[x]:
+                                    y = idom[y]
+                            new = x
+                if new is not None and idom.get(b) != new:
+                    idom[b] = new
+                    changed = True
+        self.idom = idom
+
+    def dominates(self, a, b):
+        """a strictly dominates b."""
+        idom = self.idom
+        if b not in idom:
+            return False
+        x = b
+        while True:
+            p = idom[x]
+            if p == x:
+                return False
+            if p == a:
+                return True
+            x = p
+
+    # -- the pass ----------------------------------------------------------
+
+    def run(self, pmodes, clone):
+        """The instrumented text, and the callees whose owned copy it calls."""
+        self.classify()
+        env = self.env
+        blocks, code = self.blocks, self.code
+        tracked, origin = self.tracked, self.origin
+
+        # A tail call cannot release an argument afterwards, so one that hands
+        # an owned value to a borrowing parameter goes to the owned copy.  That
+        # choice comes after ownership and does not feed back into it: a class
+        # that holds a borrowed parameter stays borrowed, as the callers assume,
+        # and its values are copied where the owned copy takes them.
+        # A value whose flag is only known at run time picks the copy there.
+        redirect = set()
+        dynamic = {}
+        needed = set()
+        self.ownership(pmodes)
+        owned_cls = self.owned_classes()
+
+        kind = {}
+        flag = {}
+
+        def kind_of(v):
+            k = kind.get(v)
+            if k is None:
+                o = origin[v]
+                if self.find(v) in owned_cls:
+                    k = OWNED
+                elif o in ('param', 'global'):
+                    k = STATIC_B
+                elif o == 'field' and kind_of(self.fieldroot[v]) == OWNED:
+                    k = OWNED
+                else:
+                    k = DYN
+                    flag[v] = self.fresh('f')
+                kind[v] = k
+            return k
+
+        for v in origin:
+            kind_of(v)
+        counted = lambda r: kind[r] != STATIC_B
+
+        for b in blocks:
+            for ins in code[b]:
+                if ins.op != 'call' or ins.a[0] != 'musttail':
+                    continue
+                modes = env.modes.get(ins.a[2])
+                if modes is None or env.kind(ins.a[2]) != 'E':
+                    continue
+                flags, always = [], False
+                for i, (ty, v) in enumerate(ins.a[3]):
+                    r = tracked.get(v) if (ty == 'i64' and v) else None
+                    if r and i < len(modes) and modes[i] == 'B':
+                        if kind[r] == OWNED:
+                            always = True
+                        elif kind[r] == DYN and flag[r] not in flags:
+                            flags.append(flag[r])
+                if always:
+                    redirect.add(id(ins))
+                    needed.add(ins.a[2])
+                elif flags:
+                    dynamic[id(ins)] = flags
+                    needed.add(ins.a[2])
+        self.redirect = redirect
+
+        dead_end = set()
+        for b in blocks:
+            c = code[b]
+            if c and c[-1].op == 'unreachable':
+                dead_end.add(b)
+
+        phidefs = {b: set() for b in blocks}
+        phiuse = {}
+        for b in blocks:
+            for ins in code[b]:
+                if ins.op != 'phi':
+                    break
+                if tracked.get(ins.d) == ins.d:
+                    phidefs[b].add(ins.d)
+                    for v, lab in ins.a:
+                        r = tracked.get(v)
+                        if r:
+                            phiuse.setdefault((lab[1:], b), []).append(r)
+        use, defs = {}, {}
+        insuses = {}
+        for b in blocks:
+            u, d = set(), set()
+            for ins in code[b]:
+                if ins.op == 'phi':
+                    continue
+                us = self.uses_of(ins)
+                insuses[id(ins)] = us
+                for r, _ in us:
+                    if r not in d and counted(r):
+                        u.add(r)
+                if ins.d and tracked.get(ins.d) == ins.d:
+                    d.add(ins.d)
+            use[b], defs[b] = u, d
+        live_in = {b: set() for b in blocks}   # after the phis
+        live_out = {b: set() for b in blocks}
+        changed = True
+        while changed:
+            changed = False
+            for b in reversed(blocks):
+                out = set()
+                for s in self.succ[b]:
+                    out |= live_in[s] - phidefs[s]
+                    for r in phiuse.get((b, s), ()):
+                        if counted(r):
+                            out.add(r)
+                inn = use[b] | (out - defs[b])
+                if out != live_out[b] or inn != live_in[b]:
+                    live_out[b], live_in[b] = out, inn
+                    changed = True
+
+        loads = self.loads
+        has_alloc = bool(self.allocs) and not TIME
+        self.used_take = False
+        take_fields = {}     # a take's text -> {field value: its bit in the mask}
+
+        def word(r, sink):
+            d = self.defs.get(r)
+            if d is not None and d.dty == 'ptr':
+                t = self.fresh('w')
+                sink.append('  %s = ptrtoint ptr %s to i64' % (t, r))
+                return t
+            return r
+
+        def emit_dup(r, sink):
+            w = word(r, sink)
+            sink.append('  call void @mdk_src_dup(i64 %s)' % w)
+
+        def emit_drop(r, sink, b, i):
+            """Drop r at a point after instruction i of block b (i = -1: block start)."""
+            w = word(r, sink)
+            if kind[r] == DYN:
+                sink.append('  call void @mdk_src_cdrop(i64 %s, i64 %s)' % (w, flag[r]))
+                return
+            ls = loads.get(r)
+            if ls:
+                mask, seen_any = 0, False
+                fields = {}
+                for (lb, li, off, name) in ls:
+                    if self.before(lb, li, b, i + 1):
+                        seen_any = True
+                        if off is not None and off % 8 == 0 and 0 < off < 512 \
+                                and kind.get(name) == OWNED and origin.get(name) == 'field':
+                            mask |= 1 << (off // 8)
+                            fields[name] = 1 << (off // 8)
+                if seen_any:
+                    self.used_take = True
+                    slot = '%src.slot' if has_alloc else 'null'
+                    line = '  call void @mdk_src_take(i64 %s, i64 %d, ptr %s)' % (w, mask, slot)
+                    take_fields[line] = (w, mask, slot, fields)
+                    sink.append(line)
+                    return
+            sink.append('  call void @mdk_src_drop(i64 %s)' % w)
+
+        entry_ops = [] if TIME else ['  call void @mdk_src_enter(i64 %d)' % (1 if clone else 0)]
+        entry = blocks[0]
+        for ty, name in self.params:
+            if name in self.param_index and kind[name] == OWNED and name not in live_in[entry]:
+                emit_drop(name, entry_ops, entry, -1)
+
+        block_start = {b: [] for b in blocks}
+        for b in blocks:
+            for r in phidefs[b]:
+                if counted(r) and r not in live_in[b]:
+                    emit_drop(r, block_start[b], b, -1)
+            live = set(live_out[b])
+            c = code[b]
+            for i in range(len(c) - 1, -1, -1):
+                ins = c[i]
+                if ins.op == 'phi':
+                    break
+                pre, post = [], []
+                d = ins.d
+                is_def = d is not None and tracked.get(d) == d
+                musttail = ins.op == 'call' and ins.a[0] == 'musttail'
+                env_kind = env.kind(ins.a[2]) if ins.op == 'call' else None
+                # runtime calls: alias checks and sticks come before any drop
+                if ins.op == 'call' and not musttail:
+                    args = ins.a[3]
+                    if env_kind == 'B' and is_def:
+                        for ty, v in args:
+                            if ty == 'i64' and v and v in tracked:
+                                post.append('  call void @mdk_src_alias(i64 %s, i64 %s)' % (d, v))
+                    elif env_kind == 'S' and not TIME:
+                        cause = env.cause(ins.a[2])
+                        for ty, v in args:
+                            if ty == 'i64' and v and v in tracked:
+                                pre.append('  call void @mdk_src_stick(i64 %s, ptr %s)' % (v, cause))
+                        if is_def and ins.dty == 'i64':
+                            post.append('  call void @mdk_src_stick(i64 %s, ptr %s)' % (d, cause))
+                    elif env_kind == 'I' and ins.d and ins.dty == 'i64' and not TIME:
+                        # listed as never returning a reference: the report
+                        # names it if it does
+                        post.append('  call void @mdk_src_stick(i64 %s, ptr %s)'
+                                    % (ins.d, env.cause(ins.a[2])))
+                    if env_kind == 'A' and ins.a[2] != '@mdk_array_alloc':
+                        if ins.a[4] and ins.a[4][0].startswith('i64 '):
+                            pre.append(('reuse', ins.a[4][0].split(' ')[-1]))
+                if is_def:
+                    kd = kind[d]
+                    if d not in live:
+                        if ins.op in ('load', 'select'):
+                            pass   # nothing reads it, or it is borrowed: no count
+                        elif not musttail and kd == OWNED:
+                            emit_drop(d, post, b, i)
+                    else:
+                        live.discard(d)
+                        if ins.op == 'load':
+                            if kd == OWNED and origin[d] != 'move':
+                                op = 'dupf' if origin[d] == 'field' else 'dup'
+                                post.insert(0, '  call void @mdk_src_%s(i64 %s)' % (op, d))
+                            elif kd == DYN:
+                                root = self.fieldroot[d]
+                                tmp = []
+                                rw = word(root, tmp)
+                                pf = flag[root] if kind[root] == DYN else '0'
+                                tmp.append('  %s = call i64 @mdk_src_cload(i64 %s, i64 %s, i64 %s)'
+                                           % (flag[d], d, rw, pf))
+                                post[0:0] = tmp
+                        elif ins.op == 'select':
+                            post.insert(0, '  call void @mdk_src_dup(i64 %s)' % d)
+                us = insuses.get(id(ins), ())
+                if us:
+                    nc, nb = {}, set()
+                    for r, k in us:
+                        if k == 'c':
+                            nc[r] = nc.get(r, 0) + 1
+                        else:
+                            nb.add(r)
+                    for r, n in nc.items():
+                        kr = kind[r]
+                        if kr == STATIC_B:
+                            dups, moved = n, False
+                        else:
+                            stays = r in live or r in nb
+                            dups = n - 1 + (1 if stays else 0)
+                            moved = kr == DYN and not stays
+                        for _ in range(dups):
+                            emit_dup(r, pre)
+                        if moved:
+                            pre.append('  call void @mdk_src_cmove(i64 %s, i64 %s)'
+                                       % (word(r, pre), flag[r]))
+                    is_term = i == len(c) - 1 and ins.op in ('br', 'switch')
+                    for r in nb:
+                        if counted(r) and r not in live and not is_term and not musttail:
+                            emit_drop(r, post, b, i)
+                    for r, _ in us:
+                        if counted(r):
+                            live.add(r)
+                if ins.op == 'store' and ins.a[0] == 'i64':
+                    pi = self.pinfo.get(ins.a[2])
+                    if pi and pi[0] == 'w' and pi[2] != 0:
+                        t = self.fresh('o')
+                        pre.append('  %s = load i64, ptr %s' % (t, ins.a[2]))
+                        post.insert(0, '  call void @mdk_src_drop_old(i64 %s)' % t)
+                ins.pre, ins.post = pre, post
+
+        # edges
+        edge_ops = {}
+        for b in blocks:
+            c = code[b]
+            term = c[-1] if c else None
+            held = set(live_out[b])
+            if term is not None and term.op in ('br', 'switch'):
+                for r, _ in insuses.get(id(term), ()):
+                    if counted(r):
+                        held.add(r)
+            for s in self.succ[b]:
+                ops = []
+                need = live_in[s] - phidefs[s]
+                counts = {}
+                for r in phiuse.get((b, s), ()):
+                    counts[r] = counts.get(r, 0) + 1
+                for r, n in counts.items():
+                    extra = n - 1 + (1 if r in need else 0)
+                    if kind[r] == OWNED:
+                        for _ in range(extra):
+                            emit_dup(r, ops)
+                    elif kind[r] == DYN:
+                        for _ in range(extra):
+                            ops.append('  call void @mdk_src_cdup1(i64 %s, i64 %s)'
+                                       % (word(r, ops), flag[r]))
+                if s not in dead_end:
+                    for r in sorted(held):
+                        if r not in need and r not in counts:
+                            emit_drop(r, ops, b, len(c))
+                if ops:
+                    edge_ops[(b, s)] = ops
+
+        # ---- output
+        header = self.header.rstrip('\n')
+        if clone:
+            header = header.replace(self.name + '(', self.name + '.own(', 1)
+        out = [header]
+        new_blocks = []
+        retarget = {}    # (b, s) -> new label
+        at_end = {b: [] for b in blocks}
+        for (b, s), ops in edge_ops.items():
+            if len(self.succ[b]) == 1:
+                at_end[b].extend(ops)
+            elif len(self.pred[s]) == 1:
+                block_start[s] = ops + block_start[s]
+            else:
+                lab = 'src.e%d' % (len(new_blocks) + 1)
+                retarget[(b, s)] = lab
+                new_blocks.append((lab, ops, s))
+        need_slot = self.used_take and has_alloc
+        for bi, b in enumerate(blocks):
+            c = code[b]
+            if not (bi == 0 and self.implicit_entry):
+                out.append(b + ':')
+            started = False
+            for i, ins in enumerate(c):
+                if ins.op != 'phi' and not started:
+                    started = True
+                    if bi == 0:
+                        if need_slot:
+                            out.append('  %src.slot = alloca i64')
+                            out.append('  store i64 0, ptr %src.slot')
+                        out.extend(entry_ops)
+                    out.extend(block_start[b])
+                text = ins.text
+                if ins.op == 'phi':
+                    lines = [text]
+                    if kind.get(ins.d) == DYN and tracked.get(ins.d) == ins.d:
+                        parts = []
+                        for v, lab in ins.a:
+                            r = tracked.get(v)
+                            kr = kind.get(r) if r else None
+                            f = flag[r] if kr == DYN else ('1' if kr == OWNED else '0')
+                            parts.append('[ %s, %s ]' % (f, lab))
+                        lines.append('  %s = phi i64 %s' % (flag[ins.d], ', '.join(parts)))
+                    for text in lines:
+                        for (pb, s), lab in retarget.items():
+                            if s == b:
+                                text = text.replace(', %' + pb + ' ]', ', %' + lab + ' ]')
+                        out.append(text)
+                    continue
+                is_last = i == len(c) - 1
+                if ins.pre:
+                    for p in ins.pre:
+                        if isinstance(p, tuple):
+                            if need_slot:
+                                out.append('  call void @mdk_src_reuse(ptr %%src.slot, i64 %s)' % p[1])
+                        else:
+                            out.append(p)
+                if is_last and ins.op in ('br', 'switch'):
+                    out.extend(at_end[b])
+                    for s in self.succ[b]:
+                        lab = retarget.get((b, s))
+                        if lab:
+                            text = re.sub(r'label %' + re.escape(s) + r'(?![-\w.$])',
+                                          'label %' + lab, text)
+                if id(ins) in redirect:
+                    text = text.replace(ins.a[2] + '(', ins.a[2] + '.own(', 1)
+                elif id(ins) in dynamic:
+                    self.counter += 1
+                    k = self.counter
+                    flags = dynamic[id(ins)]
+                    acc = flags[0]
+                    for j, f in enumerate(flags[1:]):
+                        both = '%%src.or%d.%d' % (k, j)
+                        out.append('  %s = or i64 %s, %s' % (both, acc, f))
+                        acc = both
+                    out.append('  %%src.c%d = icmp ne i64 %s, 0' % (k, acc))
+                    out.append('  br i1 %%src.c%d, label %%src.own%d, label %%src.same%d'
+                               % (k, k, k))
+                    out.append('src.own%d:' % k)
+                    modes = env.modes[ins.a[2]]
+                    moved = set()
+                    for j, (ty, v) in enumerate(ins.a[3]):
+                        r = tracked.get(v) if (ty == 'i64' and v) else None
+                        if r and j < len(modes) and modes[j] == 'B':
+                            if kind[r] == DYN and r not in moved:
+                                moved.add(r)
+                                out.append('  call void @mdk_src_cmove(i64 %s, i64 %s)'
+                                           % (word(r, out), flag[r]))
+                            else:
+                                emit_dup(r, out)
+                    own = text.replace(ins.a[2] + '(', ins.a[2] + '.own(', 1)
+                    if ins.d:
+                        res = '%%src.r%d' % k
+                        out.append(own.replace(ins.d + ' = ', res + ' = ', 1))
+                        out.append('  ret %s %s' % (c[i + 1].a[0], res))
+                    else:
+                        out.append(own)
+                        out.append(c[i + 1].text)
+                    out.append('src.same%d:' % k)
+                out.append(text)
+                if ins.post:
+                    out.extend(ins.post)
+        for lab, ops, s in new_blocks:
+            out.append(lab + ':')
+            out.extend(ops)
+            out.append('  br label %' + s)
+        out.append('}')
+        if FUSE and take_fields:
+            out = self.fuse(out, take_fields)
+        return '\n'.join(out) + '\n', needed
+
+    def fuse(self, lines, take_fields):
+        """Where a cell's fields are read and copied and the cell then taken,
+        with nothing between that could lower a count, copy the fields after
+        the take and only if it found the cell shared."""
+        drop = set()
+        swap = {}
+        for at, line in enumerate(lines):
+            info = take_fields.get(line)
+            if not info or not info[3]:
+                continue
+            w, mask, slot, fields = info
+            fused = []
+            j = at - 1
+            while j >= 0:
+                m = RE_FUSE_DUP.match(lines[j])
+                if m:
+                    if m.group(1) in fields and j not in drop:
+                        fused.append((j, m.group(1)))
+                elif not RE_FUSE_PURE.match(lines[j]):
+                    break
+                j -= 1
+            if not fused:
+                continue
+            kept = 0
+            for j, name in fused:
+                drop.add(j)
+                kept |= fields[name]
+            shared = self.fresh('s')
+            new = ['  %s = call i64 @mdk_src_take2(i64 %s, i64 %d, i64 %d, ptr %s)'
+                   % (shared, w, mask & ~kept, kept, slot)]
+            for j, name in reversed(fused):
+                new.append('  call void @mdk_src_dup_if(i64 %s, i64 %s)' % (name, shared))
+            swap[at] = new
+        out = []
+        for at, line in enumerate(lines):
+            if at in drop:
+                continue
+            if at in swap:
+                out.extend(swap[at])
+            else:
+                out.append(line)
+        return out
+
+
+class Env:
+    def __init__(self, defined, noreturn, cause_ids, taken):
+        self.defined = defined
+        self.noreturn = noreturn
+        self.cause_ids = cause_ids
+        self.taken = taken
+        self.modes = {}
+
+    def kind(self, callee):
+        """E emitted, N noreturn, L llvm intrinsic, else a RUNTIME kind or S."""
+        if callee.startswith('%') or callee.startswith('@mdk.') or callee in self.defined:
+            return 'E'
+        if callee.startswith('@llvm.'):
+            return 'L'
+        if callee in self.noreturn:
+            return 'N'
+        return RUNTIME.get(callee, 'S')
+
+    def cause(self, callee):
+        return '@.src.cause.%d' % self.cause_ids[callee]
+
+
+def prescan(path):
+    defined, noreturn, declared = set(), set(), []
+    attr_noreturn = set()
+    decl_attr = {}
+    taken = set()
+    with open(path) as f:
+        for line in f:
+            if line.startswith('declare '):
+                m = re.search(r'(@[-\w.$]+)\(', line)
+                if m:
+                    declared.append(m.group(1))
+                    if 'noreturn' in line:
+                        noreturn.add(m.group(1))
+                    for g in re.findall(r'#(\d+)', line.split(')')[-1]):
+                        decl_attr.setdefault(m.group(1), []).append(g)
+                continue
+            if line.startswith('attributes #'):
+                m = re.match(r'attributes #(\d+) = \{(.*)\}', line)
+                if m and 'noreturn' in m.group(2).split():
+                    attr_noreturn.add(m.group(1))
+                continue
+            own = None
+            if line.startswith('define '):
+                m = RE_DEFINE.match(line)
+                if m:
+                    own = m.group(1)
+                    defined.add(own)
+                    if ' internal ' not in line[:line.index('@')]:
+                        taken.add(own)
+            if '@mdk.' in line:
+                names = RE_FN.findall(line)
+                if own is None:
+                    m = RE_CALLEE.search(line)
+                    own = m.group(1) if m else None
+                skipped = False
+                for n in names:
+                    if n == own and not skipped:
+                        skipped = True
+                    else:
+                        taken.add(n)
+    for name, groups in decl_attr.items():
+        if any(g in attr_noreturn for g in groups):
+            noreturn.add(name)
+    cause_ids = {name: i for i, name in enumerate(sorted(set(declared)))}
+    return Env(defined, noreturn, cause_ids, taken)
+
+
+_ENV = None
+_FNS = None
+WHY = None
+LEAN = False
+FUSE = False
+TIME = False
+
+
+def _summ(i):
+    header, lines = _FNS[i]
+    return Fn(header, lines, _ENV).summary()
+
+
+def _emit(job):
+    i, clone = job
+    header, lines = _FNS[i]
+    fn = Fn(header, lines, _ENV)
+    modes = _ENV.modes[fn.name]
+    if clone:
+        modes = ''.join('O' if m == 'B' else m for m in modes)
+    return fn.run(modes, clone)
+
+
+def load_table(path):
+    if not path:
+        return
+    with open(path) as f:
+        for line in f:
+            parts = line.split('#')[0].split()
+            if len(parts) == 2:
+                RUNTIME['@' + parts[1].lstrip('@')] = parts[0]
+
+
+def infer(summaries, all_owned):
+    """Parameter modes for every function: O owned, B borrowed, N not a reference."""
+    owned = set()
+    deps = {}
+    params = {}
+    work = []
+    for name, pcls, cond in summaries:
+        params[name] = pcls
+        for p in pcls:
+            if p is not None and (p[1] or all_owned) and (name, p[0]) not in owned:
+                owned.add((name, p[0]))
+                work.append((name, p[0]))
+        for c, sites in cond.items():
+            for site in sites:
+                deps.setdefault(site, []).append((name, c))
+    while work:
+        name, c = work.pop()
+        for i, p in enumerate(params[name]):
+            if p is not None and p[0] == c:
+                for dep in deps.get((name, i), ()):
+                    if dep not in owned:
+                        owned.add(dep)
+                        work.append(dep)
+    modes = {}
+    for name, pcls, _ in summaries:
+        modes[name] = ''.join(
+            'N' if p is None else ('O' if (name, p[0]) in owned else 'B') for p in pcls)
+    return modes
+
+
+def rc(inp, out, jobs, table, all_owned):
+    global _ENV, _FNS
+    env = prescan(inp)
+    load_table(table)
+    chunks = []       # ('text', str) | ('fn', index)
+    fns = []
+    with open(inp) as f:
+        buf = []
+        header = None
+        body = None
+        for line in f:
+            if header is None:
+                if line.startswith('define '):
+                    if buf:
+                        chunks.append(('text', ''.join(buf)))
+                        buf = []
+                    header, body = line, []
+                else:
+                    buf.append(line)
+            elif line.startswith('}'):
+                chunks.append(('fn', len(fns)))
+                fns.append((header, body))
+                header = None
+            else:
+                body.append(line)
+        if buf:
+            chunks.append(('text', ''.join(buf)))
+    _ENV, _FNS = env, fns
+    index = {}
+    for i, (header, _) in enumerate(fns):
+        index[RE_DEFINE.match(header).group(1)] = i
+
+    def pmap(fn, items):
+        if jobs > 1 and len(items) > 64:
+            with Pool(jobs) as pool:      # forked: sees _ENV and _FNS as they are now
+                return pool.map(fn, items, chunksize=64)
+        return [fn(x) for x in items]
+
+    summaries = pmap(_summ, list(range(len(fns))))
+    if WHY is not None:
+        tally = {}
+        for row in summaries:
+            name, pcls, cond, why = row
+            parts = name.split('.')
+            group = '.'.join(parts[1:3] if name.startswith('@mdk.gen.') else parts[1:2]) or name
+            taken = name in env.taken
+            for p, w in zip(pcls, why):
+                key = (group, 'taken' if taken else 'direct',
+                       'not-ref' if p is None else (w if p[1] else ('cond' if p[0] in cond else 'free')))
+                tally[key] = tally.get(key, 0) + 1
+        for key, n in sorted(tally.items(), key=lambda kv: -kv[1])[:60]:
+            sys.stderr.write('%8d  %s\n' % (n, ' '.join(key)))
+        summaries = [row[:3] for row in summaries]
+    env.modes = infer(summaries, all_owned)
+    results = pmap(_emit, [(i, False) for i in range(len(fns))])
+    texts = [t for t, _ in results]
+    clones = {}
+    todo = set()
+    for _, needed in results:
+        todo |= needed
+    while todo:
+        batch = sorted(n for n in todo if n not in clones and n in index)
+        todo = set()
+        if not batch:
+            break
+        res = pmap(_emit, [(index[n], True) for n in batch])
+        for n, (t, needed) in zip(batch, res):
+            clones[n] = t
+            todo |= needed
+    borrowed = sum(m.count('B') for m in env.modes.values())
+    owned = sum(m.count('O') for m in env.modes.values())
+    sys.stderr.write('functions %d, taken by address %d, parameters owned %d borrowed %d, '
+                     'owned copies %d\n'
+                     % (len(fns), len(env.taken & env.defined), owned, borrowed, len(clones)))
+    with open(out, 'w') as g:
+        for kind, v in chunks:
+            g.write(v if kind == 'text' else texts[v])
+        for n in sorted(clones):
+            g.write(clones[n])
+        g.write(OP_DECLS)
+        for name, i in sorted(env.cause_ids.items(), key=lambda kv: kv[1]):
+            text = name[1:]
+            g.write('@.src.cause.%d = private unnamed_addr constant [%d x i8] c"%s\\00"\n'
+                    % (i, len(text) + 1, text))
+
+
+def main(argv):
+    if len(argv) >= 4 and argv[1] == 'hoist':
+        hoist(argv[2], argv[3])
+        return
+    if len(argv) >= 4 and argv[1] == 'rc':
+        jobs, table, all_owned = 1, None, False
+        rest = argv[4:]
+        while rest:
+            if rest[0] == '-j':
+                jobs = int(rest[1])
+                rest = rest[2:]
+            elif rest[0] == '-t':
+                table = rest[1]
+                rest = rest[2:]
+            elif rest[0] == '--owned':
+                all_owned = True
+                rest = rest[1:]
+            elif rest[0] == '--why':
+                global WHY
+                WHY = True
+                rest = rest[1:]
+            elif rest[0] == '--lean':
+                global LEAN
+                LEAN = True
+                rest = rest[1:]
+            elif rest[0] == '--fuse':
+                global FUSE
+                FUSE = True
+                rest = rest[1:]
+            elif rest[0] == '--time':
+                global TIME
+                TIME = True
+                rest = rest[1:]
+            else:
+                raise SystemExit('unknown option ' + rest[0])
+        rc(argv[2], argv[3], jobs, table, all_owned)
+        return
+    sys.stderr.write(__doc__)
+    sys.exit(2)
+
+
+if __name__ == '__main__':
+    sys.setrecursionlimit(100000)
+    main(sys.argv)
