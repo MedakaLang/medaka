@@ -420,9 +420,11 @@ test "a direct alias does not hide a nullary extern" = expectCheckReject
   (fixture "ffi_nullary_alias_direct_reject.mdk")
   ["foreign declaration `k` has no arrow in its signature"]
 
-test "a constrained alias does not hide a nullary extern" = expectCheckReject
+-- An alias cannot carry a context, so the alias is refused where it is declared
+-- and the extern behind it is never elaborated.
+test "a constrained alias in front of a nullary extern is refused as an alias" = expectCheckReject
   (fixture "ffi_nullary_alias_constrained_reject.mdk")
-  ["foreign declaration `k` has no arrow in its signature"]
+  ["the `Sh` context is written in a type alias, which cannot carry one"]
 
 test "an alias's Effect argument is the row an extern declares" = expectAll [
   expectCheckAccept (fixture "ffi_effect_alias_accept.mdk"),

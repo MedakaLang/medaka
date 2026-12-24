@@ -1,0 +1,11 @@
+export interface Cv a b where
+  cv : a -> b -> String
+impl Cv Bool Int where
+  cv _ _ = "BI"
+impl Cv Bool Bool where
+  cv _ _ = "BB"
+export
+cvS : Cv c d => c -> d -> String
+cvS z w = cv z w
+export
+r = Ref None
