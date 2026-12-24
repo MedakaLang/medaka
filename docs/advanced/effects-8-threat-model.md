@@ -179,12 +179,22 @@ it starts and the foreign code it calls to the row of its `main`. The rest of
 this section reads the same for that row and a built program as for a policy
 and a run, with these differences:
 
-- A program whose `main` performs `FileRead`, `FileWrite`, `Exec`, `Net` and
-  `FileLink` whole, as a row that writes `IO` does, gives the kernel nothing.
-  There is nothing to hold it to.
-- On a kernel without Landlock, or with one older than Linux 6.2, the binary
-  runs with the runtime's checks alone and says nothing. Start it with
+- A program whose `main` performs `FileRead`, `FileWrite`, `Exec` and
+  `FileLink` whole and names `Net` at all, as a row that writes `IO` does,
+  gives the kernel nothing. There is nothing the kernel could hold it to.
+- A program a built binary starts is held to the row of that binary's `main`,
+  and so to the files the row names. A `main` that runs `cat data.txt` and
+  whose row has `Exec "cat"` and no `FileRead` gets `Permission denied` from
+  `cat`: the row has to name `data.txt`, though the program itself never
+  reads it. A row may name more than the body performs.
+- On a kernel without Landlock, or with one older than Linux 6.2, or on a
+  processor other than x86-64 and 64-bit Arm, the binary runs with the
+  runtime's checks alone and says nothing. Start it with
   `MEDAKA_CONFINE=require` in its environment and it refuses to run there.
+- The kernel stacks sixteen profiles. A held program that starts a held
+  program that starts another, seventeen deep, runs the seventeenth inside
+  the sixteen around it and with no profile of its own. A run under a policy
+  refuses to start there.
 - `MEDAKA_CONFINE=off` runs the binary once without the kernel's part, and
   `medaka build --no-confine` makes a binary that never asks for it. Whoever
   starts the program chooses. The program cannot, because the profile is in
@@ -227,11 +237,19 @@ to the elements, by the runtime.
   a started program rewrite that source; `run --policy` warns about an exact
   write element beside `Exec`. Give what the run writes a directory of its own.
 - An exact `FileRead` or `Exec` element is the file that is there when the
-  run starts. A file made later under that name is refused to started
-  programs, and to the run. The exceptions are an element that is also a
-  `FileWrite` element, and an element that names no file yet where a
-  `FileWrite` grant admits making it: each is the directory that holds the
-  file, so the run can read or start what it wrote.
+  run starts. A file made later under that name, or put in that file's place,
+  is refused to started programs, and to the run.
+- The exception is an exact `FileRead` or `Exec` element that a `FileWrite`
+  element also admits, by the same name or by a pattern. The run may make
+  that file or put another in its place, so the element is the directory
+  that holds the file, and everything under it: a started program reads, or
+  for `Exec` starts, any file there. Where that directory is not there yet
+  and the run may make it, the element is the nearest directory above it
+  that is there. The directory `/` is never taken this way.
+- A `FileWrite` granted whole is no such element. A program that writes
+  anywhere and reads `out/report.txt` by an exact element is refused that
+  read by the kernel once it has made or replaced the file. Read it by a
+  pattern, `FileRead "out/*"`, which is the directory.
 - An exact `FileRead` element that names a directory lets a started program
   list it, and no more.
 - A `FileWrite` grant lets a started program list the directories it covers,
@@ -271,10 +289,10 @@ to the elements, by the runtime.
 It is narrower than the policy in these:
 
 - No `FileWrite` grant, whole or by element, lets a write into `/proc` or
-  `/sys`. The one exception is a built binary with `FileWrite` whole that is
-  started inside another hold which does not let it list `/`: it cannot name
-  the directories of `/` to leave those two out, so what it may write is what
-  the hold around it admits.
+  `/sys`. The one exception is a program whose write rule is all of `/` and
+  that cannot list `/`, as one started inside another profile cannot: it
+  cannot name the directories of `/` to leave those two out, so its rule is
+  `/` and what it may write there is what the profile around it admits.
 - An exact `FileWrite` element that names a directory already there gives the
   kernel no rule, so removing or renaming that directory is refused.
 

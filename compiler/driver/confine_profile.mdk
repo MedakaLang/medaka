@@ -17,7 +17,7 @@ import types.capability_manifest.{
 }
 import types.effect_domain.{Param(..), canonParam}
 import types.tc_types.{DriveOutputs}
-import string.{contains, join}
+import string.{byteLength, contains, join}
 
 -- The variable `medaka build` sets for its emitter child when the binary is
 -- to hold itself.  Every other emission bakes no profile.
@@ -43,9 +43,9 @@ programProfile (CheckedEntry entry protocol) outputs =
 -- `W`, `X` for `FileRead`, `FileWrite`, `Exec` performed at any element and
 -- `r`, `w`, `x` before one element, as the runtime's own bound receives it;
 -- `N` for `Net`, `L` for `FileLink`, `F` for `FFI`.  An authority with no
--- element spelling counts as the whole label, and so does one whose element
--- holds a line break: the profile may be wider than the manifest and never
--- narrower.  A label of the program's own is no host label, whatever it is
+-- element spelling counts as the whole label, and so does one with an
+-- element the runtime would not read back as one line: the profile may be
+-- wider than the manifest and never narrower.  A label of the program's own is no host label, whatever it is
 -- called.
 export
 manifestProfile : CapabilityManifest -> String
@@ -70,8 +70,16 @@ isBuiltin _ = False
 
 labelLines : String -> String -> FrozenAtom -> List String
 labelLines whole one atom = match authorityElements atom.authority
-  Some elements if not (any (contains "\n") elements) => map (one ++ _) elements
+  Some elements if all readsAsOneLine elements => map (one ++ _) elements
   _ => [whole]
+
+-- Whether the runtime reads [element] back as one line: a line break ends the
+-- line, a NUL ends the profile for C, and the runtime takes no line longer
+-- than a path.
+readsAsOneLine : String -> Bool
+readsAsOneLine element =
+  not (contains "\n" element || contains "\u{0}" element)
+    && byteLength element < 4000
 
 -- The elements an authority admits, or `None` when it admits the whole label
 -- or has no element spelling.

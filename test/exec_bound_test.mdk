@@ -598,6 +598,67 @@ test "a file made after the run starts is read and started by an exact element" 
     ),
   ]
 
+-- The tree of `remade.mdk`: the file it reads before it puts another in its
+-- place.  The directory it makes is not there.
+remadeTree : String -> <FileWrite> Result String Unit
+remadeTree dir = do
+  makeDir "\{dir}/st"
+  writeFile "\{dir}/st/state" "a\n"
+
+remade : String
+remade = unlines [
+  "make a directory: done",
+  "write in it: done",
+  "read that back: done",
+  "read what was there: done",
+  "remove it: done",
+  "write it again: done",
+  "read the new file: done",
+  "write beside it: done",
+  "rename that onto it: done",
+  "read what was renamed: done",
+]
+
+test "a run reads by an exact element a file it makes in a new directory, writes again, or renames another onto" = expectEach
+  [
+    ("built", expectBuilt remadeTree "remade" [] [] remade),
+    (
+      "under a policy",
+      expectHeld
+        remadeTree
+        "remade"
+        (policyOf [
+          "FileRead = [\"gen/*\", \"st/state\"]",
+          "FileWrite = [\"gen\", \"gen/*\", \"st/*\"]",
+        ])
+        []
+        remade,
+    ),
+  ]
+
+-- The tree of the `beside_*.mdk` fixtures: the file their row reads and one
+-- beside it that the row does not name.
+besideTree : String -> <FileWrite> Result String Unit
+besideTree dir = do
+  makeDir "\{dir}/sub"
+  writeFile "\{dir}/sub/kept" "kept\n"
+  writeFile "\{dir}/sub/other" "other\n"
+
+test "an exact element stands for its directory where a FileWrite element lets the run replace the file, and for the file alone under FileWrite whole" = expectEach
+  [
+    (
+      "the row may write the file",
+      expectBuilt besideTree "beside_element" [] [] "read beside it: other\n",
+    ),
+    (
+      "the row writes anywhere",
+      expectBuilt besideTree "beside_whole" [] [] "read beside it: refused\n",
+    ),
+  ]
+
+test "a program started inside as many profiles as the kernel stacks runs inside them" =
+  expectBuilt (_ => Ok ()) "deep" [] [] "bottom\n"
+
 -- The tree of `flushed.mdk`: the directory it writes in.
 flushedTree : String -> <FileWrite> Result String Unit
 flushedTree dir = makeDir "\{dir}/w"

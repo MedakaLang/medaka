@@ -495,8 +495,14 @@ the unit store's key.
   unheld on macOS. Any other failure to install the profile refuses the run.
 - *`FFI` does not turn it off.* The kernel holds foreign code to the file and
   network labels of `main`'s row. A program whose C library opens files has
-  to name them in that row. This is the one place the change can refuse a
-  program that worked before.
+  to name them in that row.
+- *What the decision itself refuses.* A program that worked before and now
+  does not: one whose started program reads or writes a file `main`'s row
+  does not name (`runCommand "cat" ["data.txt"]` under `Exec "cat"` alone),
+  one that starts `sudo` or a debugger, one whose started program opens a
+  socket without `Net` in the row, and one whose C library opens files the
+  row does not name. Each is the hold doing what it is for; the fix is the
+  row, and `MEDAKA_CONFINE=off` or `build --no-confine` are the way round.
 - *A manifest that is whole in every label the kernel holds installs
   nothing* (`FileRead`, `FileWrite`, `Exec`, `Net`, `FileLink`). The compiler
   itself is such a program.
@@ -510,11 +516,24 @@ the unit store's key.
   inherits the kernel's hold whatever that program's own environment says.
 - *`medaka test` binaries carry no profile.* A policy for tests is a
   separate decision.
-- *An exact `FileRead` or `Exec` element that names no file yet* is held by
-  its directory when a `FileWrite` grant admits making the file. Without that
-  a program that writes a script under a write pattern and starts it, or has
-  a started program write a file it then reads, is refused by the kernel
-  after its own check passed. This also changes `run --policy`.
+- *An exact `FileRead` or `Exec` element that a `FileWrite` element also
+  admits* is held by its directory, the nearest one that is there. The
+  kernel's rule names the file present at start and not a name, so without
+  this a program that makes a file and reads it back, writes it again, or
+  renames another onto it is refused by the kernel after its own check
+  passed. The cost is that a started program reads that directory. A
+  `FileWrite` that is whole does not count: under it every exact element
+  would open its directory, an absent `~/.toolrc` all of the home directory.
+  Such a program is refused the read of a file it replaced, and reads by a
+  pattern instead. This also changes `run --policy`, which before held only
+  an element spelled the same in both labels by its directory.
+- *The seventeenth profile.* The kernel stacks sixteen. A built program
+  started inside sixteen runs inside them with no profile of its own
+  (`MEDAKA_CONFINE=require` refuses); a run under a policy refuses. The
+  profile is now taken before the system call filter, so that a refusal
+  leaves nothing of it in place.
+- *A processor the system call filter is not written for* (anything but
+  x86-64 and 64-bit Arm) is a system that cannot hold the program.
 
 **What the suites found** once every built fixture held itself. Two of the
 three were already wrong under `run --policy` and had no test.
@@ -547,9 +566,27 @@ the same time with and without the profile, within noise (about 3 ms either
 way); one that gets a temporary directory pays about 1 ms for the process
 that removes it.
 
-**A limit.** A linked C library's load-time code (ELF constructors) runs
+**Limits.** A linked C library's load-time code (ELF constructors) runs
 before `main()`, so before the profile. The kernel holds foreign code from
-the program's first call on.
+the program's first call on. A runtime object made before this change and
+named by `MEDAKA_RT_OBJ` links with a new program and never reads its
+profile, with no message: the ABI number did not move, because moving it
+takes a new seed. The next ABI change closes that.
+
+**What an independent review found** (2026-12-23, before merging). No
+escape and no build that loses its profile. It found correct programs the
+kernel refused: a file read in a directory the program makes, a file
+removed and written again, a file renamed onto, each by an exact element;
+the seventeenth nested program; an element holding a NUL, which ended the
+profile text early. All are fixed above and tested in
+`test/exec_bound_test.mdk`. It also found that an absent exact element under
+`FileWrite` whole opened its whole directory to started programs, which is
+why whole no longer counts.
+
+The exact rule the kernel cannot express is "this one name". A process
+outside the profile that opens files for the run and hands back descriptors
+would express it, and so would a narrower profile taken at each program
+start. Neither is built.
 
 **Left.** macOS (Seatbelt for the profile; no `Net` by host name, no
 system-call filter); a profile for `medaka test`; a note at build time when a

@@ -10,6 +10,7 @@ import types.capability_manifest.{
   ManifestRequest(..),
 }
 import types.effect_domain.{Param(..)}
+import string.{repeat}
 import test.{expectEach, expectEqual}
 
 manifestOf : List FrozenAtom -> CapabilityManifest
@@ -144,6 +145,26 @@ test "a program's profile is never narrower than its manifest" = expectEach [
     expectEqual
       "R"
       (profileOf [host "FileRead" (PPath None) (paths ["in/a", "odd\nname"])]),
+  ),
+  (
+    "so is one that holds a NUL, where C ends the text",
+    expectEqual
+      "R\nwout/*"
+      (profileOf [
+        host "FileRead" (PPath None) (paths ["in\u{0}x"]),
+        host "FileWrite" (PPath None) (paths ["out/*"]),
+      ]),
+  ),
+  (
+    "and one longer than the runtime's line",
+    expectEqual
+      "X"
+      (profileOf [
+        host
+          "Exec"
+          (PProgram None)
+          (FrozenConst (PProgram (Some (repeat 4000 "a")))),
+      ]),
   ),
   (
     "an authority that admits nothing has no line",
