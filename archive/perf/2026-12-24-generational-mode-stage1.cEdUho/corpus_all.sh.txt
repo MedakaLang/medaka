@@ -1,0 +1,11 @@
+#!/bin/sh
+# corpus_all.sh: every program of the fixture corpora through corpus_one.sh, four at a time.
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+O=$S/corpus_v3; rm -rf "$O"; mkdir -p "$O"
+ls "$W"/test/llvm_fixtures/*.mdk | xargs -P 4 -I{} sh "$S/corpus_one.sh" {} 1 "$O" > "$S/corpus_v3_llvm.log" 2>&1
+ls "$W"/test/bench_fixtures/*.mdk "$W"/test/closure_alloc_fixtures/*.mdk "$W"/test/construct_fixtures/*.mdk 2>/dev/null | xargs -P 4 -I{} sh "$S/corpus_one.sh" {} 64 "$O" > "$S/corpus_v3_heavy.log" 2>&1
+for l in "$S/corpus_v3_llvm.log" "$S/corpus_v3_heavy.log"; do
+  echo "$(basename $l): SAME=$(grep -c '^SAME' $l) DIFF=$(grep -c '^DIFF' $l) NOBUILD=$(grep -c '^NOBUILD' $l) checks=$(sed -n 's/.*checks=\([0-9]*\)$/\1/p' $l | paste -sd+ | bc)"
+done
+grep -l "gc check" "$O"/*.gen.err 2>/dev/null | head -5

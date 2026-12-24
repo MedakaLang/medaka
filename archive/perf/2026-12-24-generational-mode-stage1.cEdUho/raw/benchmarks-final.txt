@@ -1,0 +1,16 @@
+# suite_off.sh, final tree: instructions (median of 3, GC_MARKERS=1), base compiler f98f33bf2 vs branch, mode off;
+# then the branch's binary with MEDAKA_GC_GENERATIONAL=1 and =64 against itself with the mode off.
+bintrees     base=   1162353803 new=   1163137172 +0.07% | mode on +19.80% | on at 64 MiB -0.00% | output same
+closures     base=    480738783 new=    480779273 +0.01% | mode on +0.05% | on at 64 MiB +0.00% | output same
+collatz      base=   1631947780 new=   1631984600 +0.00% | mode on +0.01% | on at 64 MiB +0.00% | output same
+exprsimp     base=   1324038114 new=   1325170847 +0.09% | mode on +7.80% | on at 64 MiB +0.01% | output same
+fib          base=   1961362943 new=   1961402418 +0.00% | mode on +0.01% | on at 64 MiB +0.00% | output same
+hashbench    base=    118582870 new=    119593774 +0.85% | mode on +35.40% | on at 64 MiB -0.01% | output same
+listops      base=    549173933 new=    551329820 +0.39% | mode on +26.11% | on at 64 MiB +0.00% | output same
+listsum      base=   1168421212 new=   1096600437 -6.15% | mode on +20.54% | on at 64 MiB -0.01% | output same
+mandel       base=    263119995 new=    263158672 +0.01% | mode on +0.09% | on at 64 MiB +0.00% | output same
+nqueens      base=   1060909744 new=   1060865210 -0.00% | mode on +0.66% | on at 64 MiB +0.06% | output same
+sieve        base=    206940336 new=    206980945 +0.02% | mode on +0.76% | on at 64 MiB +0.00% | output same
+startup      base=       739554 new=       777192 +5.09% | mode on +29.38% | on at 64 MiB +0.33% | output same
+typeclass    base=    885523628 new=    887718088 +0.25% | mode on +3.99% | on at 64 MiB -0.01% | output same
+# mapbench and wordfreq do not build with either compiler (the renames script predates a stdlib change).

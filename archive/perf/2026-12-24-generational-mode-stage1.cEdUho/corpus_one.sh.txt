@@ -1,0 +1,12 @@
+#!/bin/sh
+# corpus_one.sh FIXTURE STRESS OUTDIR: build plain, run plain and in the mode with the check, compare.
+f="$1"; stress="$2"; out="$3"
+M=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza/medaka
+name=$(echo "$f" | sed "s|.*/||; s|[/.]|_|g")
+bin="$out/$name.bin"
+if ! "$M" build "$f" -o "$bin" > "$out/$name.build" 2>&1; then echo "NOBUILD $f"; exit 0; fi
+timeout 30 "$bin" < /dev/null > "$out/$name.plain" 2> "$out/$name.plain.err"; pe=$?
+MEDAKA_GC_GENERATIONAL=1 MEDAKA_GC_GEN_VERIFY=1 MEDAKA_GC_GEN_STATS=1 MDK_GC_STRESS="$stress" timeout 300 "$bin" < /dev/null > "$out/$name.gen" 2> "$out/$name.gen.err"; ge=$?
+checks=$(sed -n 's/.*checks \([0-9]*\),.*/\1/p' "$out/$name.gen.err" | tail -1)
+if [ "$pe" = "$ge" ] && cmp -s "$out/$name.plain" "$out/$name.gen"; then echo "SAME $f exit=$pe checks=${checks:-?}"; else echo "DIFF $f plain=$pe gen=$ge checks=${checks:-?}"; fi
+rm -f "$bin"

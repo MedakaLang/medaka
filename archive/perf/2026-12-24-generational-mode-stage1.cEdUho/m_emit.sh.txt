@@ -1,0 +1,9 @@
+#!/bin/sh
+# usage: m_emit.sh <medaka binary> <label>: one emitter run over the base tree's CLI graph.
+BIN=$1; LABEL=$2
+B=/var/tmp/medaka-scratch/claude-0/s/494135885529/gc-base
+OUT=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/m.emit.$LABEL
+cd "$B" || exit 2
+MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 systemd-run --quiet --scope -p MemoryMax=8G -p MemorySwapMax=0 timeout 900 \
+  perf stat -x, -e instructions:u,task-clock -o $OUT.stat /usr/bin/time -f "%M KB %e s" -o $OUT.time "$BIN" stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib > $OUT.out 2> $OUT.err
+echo "$LABEL exit=$? $(awk -F, '$3 ~ /instructions/{printf "%.2f G instr ", $1/1e9} $3 ~ /task-clock/{printf "%.1f cpu-s ", $1/1000}' $OUT.stat) $(cat $OUT.time) out=$(sha256sum < $OUT.out | cut -c1-10)"

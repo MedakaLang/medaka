@@ -1,0 +1,29 @@
+#!/bin/sh
+# suite_off.sh OUT: each 2026-11-10 benchmark built by the base compiler and by the branch's,
+# both run with generational mode off: median of three instruction counts (GC_MARKERS=1) and
+# output identity; then the branch's binary with the mode on at 1 and at 64.
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+BASE=/var/tmp/medaka-scratch/claude-0/s/494135885529/gc-base
+O=$1
+B="$W/archive/perf/2026-11-10-ocaml-haskell-baseline.1uUYEL/mdk"
+R="$W/archive/perf/2026-12-18-sigaltstack-root.qmc6uf/bench_renames.sh"
+mkdir -p "$O"
+cap() { systemd-run --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 timeout 300 "$@"; }
+med3() {
+  for i in 1 2 3; do
+    (cd "$O" && MEDAKA_GC_GENERATIONAL=$2 GC_MARKERS=1 cap perf stat -x, -e instructions:u "./$1" 2>&1 >/dev/null | grep instr | cut -d, -f1)
+  done | sort -n | sed -n 2p
+}
+pct() { python3 -c "print('%+.2f%%' % (($2/$1-1)*100))"; }
+for src in $(ls "$B"/*.mdk.txt | grep -E "${ONLY:-.}"); do
+  p=$(basename "$src" .mdk.txt)
+  [ "$p" = wordfreq_hash ] && continue
+  sh "$R" "$src" "$O/$p.mdk"
+  sed -i 's/import map\.{Map(\.\.)/import map.{Map/' "$O/$p.mdk"
+  (cd "$BASE" && ./medaka build "$O/$p.mdk" -o "$O/$p.base" > "$O/$p.base.log" 2>&1) || { echo "$p: base build failed"; continue; }
+  (cd "$W" && ./medaka build "$O/$p.mdk" -o "$O/$p.new" > "$O/$p.new.log" 2>&1) || { echo "$p: new build failed"; continue; }
+  (cd "$O" && cap "./$p.base" > "$p.base.out" 2>&1; cap "./$p.new" > "$p.new.out" 2>&1)
+  same=$(cmp -s "$O/$p.base.out" "$O/$p.new.out" && echo same || echo DIFFERENT)
+  a=$(med3 "$p.base" 0); b=$(med3 "$p.new" 0); c=$(med3 "$p.new" 1); d=$(med3 "$p.new" 64)
+  printf '%-12s base=%13s new=%13s %s | mode on %s | on at 64 MiB %s | output %s\n' "$p" "$a" "$b" "$(pct $a $b)" "$(pct $b $c)" "$(pct $b $d)" "$same"
+done
