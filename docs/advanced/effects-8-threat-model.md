@@ -236,28 +236,21 @@ profile is wider than the policy in these ways. The run's own calls stay held
 to the elements, by the runtime.
 
 - A pattern `d/s*` is the directory `d`. When `d` is not there yet, it is the
-  directory that will hold `d`, so that the run can make it.
+  directory that will hold `d`, so that the run can make it. Patterns in `/`
+  are in the narrower list below.
 - An exact `FileWrite` element is the directory that holds the file, because
   making or replacing one name takes the right to write its directory. A
   policy that grants `Exec` and writes `notes.txt` beside its own source lets
   a started program rewrite that source; `run --policy` warns about an exact
   write element beside `Exec`. Give what the run writes a directory of its own.
-- An exact `FileWrite` element that names a symbolic link is also the
-  directory that holds the link, so that the run can remove the link or put
-  another in its place, wherever the link leads.
-- An exact `FileWrite` element that names an entry of `/` is the file that is
-  there when the run starts, and nothing when none is. The directory that
-  holds it is every file, which no element stands for. The run and what it
-  starts write the file; the kernel refuses removing it or making it.
-- An exact `FileWrite` element that names a directory that is there is no
-  rule: the directory that holds it is not the element's to write. The kernel
-  refuses the run removing that directory, making it again or flushing it.
-  A run that starts with the directory absent makes it, by the rule for the
-  directory that holds it. Grant a pattern on the directory, or the one above.
-- No grant makes a new entry directly in `/`, `FileWrite` whole included: its
-  rule is every entry `/` has when the run starts, apart from `/proc` and
-  `/sys`. A program that runs in `/`, as in a container, writes into a
-  directory.
+- An exact `FileWrite` element that names a symbolic link is the file the
+  link leads to, as above, and also one right on the directory that holds the
+  link: removing a file there. With `FileLink` in the row it is also making a
+  symbolic link there. They let the run remove the link or put another link
+  in its place, and they let a started program do the same to every file
+  under that directory. A file the run then writes under the link's name is
+  refused to it: the element was fixed, when the bound was entered, at the
+  file the link led to.
 - An exact `FileRead` or `Exec` element is the file that is there when the
   run starts. A file made later under that name, or put in that file's place,
   is refused to started programs, and to the run.
@@ -330,7 +323,28 @@ It is narrower than the policy in these:
   cannot name the directories of `/` to leave those two out, so its rule is
   `/` and what it may write there is what the profile around it admits.
 - An exact `FileWrite` element that names a directory already there gives the
-  kernel no rule, so removing or renaming that directory is refused.
+  kernel no rule: the directory that holds it is not the element's to write.
+  The kernel refuses the run removing that directory, renaming it, making it
+  again or flushing it. A run that starts with the directory absent makes it,
+  by the rule for the directory that holds it. An element that names a link
+  to a directory has the rights of a link, above. Grant a pattern on the
+  directory, or the one above.
+- No grant makes a new entry directly in `/`, `FileWrite` whole included: its
+  rule is every entry `/` has when the run starts, apart from `/proc` and
+  `/sys`. A program that runs in `/`, as in a container, writes into a
+  directory. Two programs are outside this: the one above that cannot list
+  `/`, and one whose row grants every label whole, which is under no profile.
+- An exact `FileWrite` element that names an entry of `/` or of `/dev` is the
+  file or device that is there when the run starts. The directory that holds
+  it is every file, or every device of the machine, which no element stands
+  for. The run and what it starts write the file; the kernel refuses removing
+  it or making it, so an element that names nothing there, or a symbolic link
+  there such as `/dev/stdout`, has no rule of its own. A link is still the
+  file it leads to. A device anywhere is the device alone.
+- A pattern in `/`, such as `/out*`, is the entries of `/` it admits that are
+  there when the run starts. A pattern on a directory of `/` that is not
+  there, such as `/out/*` before `/out` is made, has no rule, and the run
+  cannot make that directory. Make it before the run.
 
 What the kernel does not hold:
 
