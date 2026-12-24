@@ -13878,21 +13878,13 @@ emitRefAlloc e _env _ = gapE e "Ref expects exactly 1 argument"
 -- writes no barrier, however many allocations lie between: it holds the cell
 -- all the while, and the collector takes every cell a stack holds as changed.
 --
--- An immediate (odd) word is no pointer and needs no barrier. The test stands
--- in the IR, not behind the call, so that a store of a constant or of a word
--- known to be tagged is left with nothing before the program is linked.
+-- One call and no test: the runtime's function looks at the word's tag and at
+-- the mode, and is inlined when the program is linked. A test written here
+-- would put a branch on a stored word into the IR of functions whose source
+-- has none (pds/test/constant_time_signing.sh counts them).
 emitStoreBarrier : Emit -> String -> String -> Unit
 emitStoreBarrier e cell word =
-  let n = intToString (freshLocal e)
-  let low = freshReg e
-  emit e "  \{low} = and i64 \{word}, 1"
-  let isPointer = freshReg e
-  emit e "  \{isPointer} = icmp eq i64 \{low}, 0"
-  emit e "  br i1 \{isPointer}, label %wb\{n}, label %wb_end\{n}"
-  emit e "wb\{n}:"
-  emit e (rtLine e "" "void" "mdk_gc_wb_base" [("ptr", cell)])
-  emit e "  br label %wb_end\{n}"
-  emit e "wb_end\{n}:"
+  emit e (rtLine e "" "void" "mdk_gc_wb_val" [("ptr", cell), ("i64", word)])
 
 emitSetRef : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitSetRef e env [r, x] =
