@@ -3,11 +3,8 @@
 -- the literal "HOME", so the DOMAIN-DIRECTED atom is the singleton authority
 -- set <Env {"HOME"}> (Set domain, not a Prefix pattern).  Declared bound is the
 -- SUPERSET {"HOME","PATH"} ⇒ {"HOME"} ⊆ {"HOME","PATH"} ⇒ ACCEPT.
--- Env is the builtin Set-domain label; a local declaration would be another label
 
-extern getEnv : (name : String) -> <Env name> Option String
-
-readHome : Unit -> <Env {"HOME", "PATH"}, FFI "c*"> Option String
+readHome : Unit -> <Env {"HOME", "PATH"}> Option String
 readHome _ = getEnv "HOME"
 
 main : <IO> Unit

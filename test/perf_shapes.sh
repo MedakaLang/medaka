@@ -106,8 +106,7 @@ gen_manyifaces() {
 # frame deeper than the last), whose tail expression sums EVERY bound name — so almost all
 # of the N lookups are non-innermost, and each must walk back through the frames between
 # its binding site and the tail. That is exactly the shape the four #1031 sites scan a List
-# to resolve. Used by test/diff_compiler_ir_scaling.sh (module-level Ir, ledgered
-# KNOWN_SUPERLINEAR/KNOWN_CEIL_scoperefs, #2172) and by
+# to resolve. Used by test/diff_compiler_ir_scaling.sh (module-level Ir) and by
 # test/diff_compiler_stage_ir_scaling.sh (per-stage Ir attribution for the same #2172
 # quadratic) — both must grade the IDENTICAL program, so this generator is the single
 # source for it.

@@ -360,7 +360,6 @@ missingHelperResults (CustomPlan key carrier word) =
     env
     [PropHelper word "__missing_prop_generator" "__missing_prop_shrinker"]
     rows
-    []
     (EvalEnv emptyFacts [ScanFrame []])
     []
 

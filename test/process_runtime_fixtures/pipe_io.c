@@ -52,7 +52,13 @@ static long long wait_exit(long long p) {
   CHECK(0); return 0;
 }
 static long long pair(long long a, long long b) { long long *p=mdk_alloc(24); p[0]=MDK_TUPLE_TAG; p[1]=a; p[2]=b; return (long long)p; }
-static void *collect_loop(void *arg) { int *stop=arg; while (!__atomic_load_n(stop,__ATOMIC_RELAXED)) GC_gcollect(); return NULL; }
+/* The pause frees the collector's lock. A thread that collects without one takes the lock
+   back before a waiter wakes, so the main thread's allocations wait without a bound. */
+static void *collect_loop(void *arg) {
+  int *stop=arg;
+  while (!__atomic_load_n(stop,__ATOMIC_RELAXED)) { GC_gcollect(); usleep(1000); }
+  return NULL;
+}
 static long long shell(const char *command, int in) { return must_start("/bin/sh",cons(str("-c"),cons(str(command),nil())),in); }
 
 extern void mdk_process_test_io_faults(int, int);

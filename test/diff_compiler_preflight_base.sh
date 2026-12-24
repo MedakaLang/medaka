@@ -315,6 +315,116 @@ if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_c
   fail "in-language JSON recipe silently narrowed preflight"
 fi
 
+# ── A deleted declaration's rows in other files (test/removed_names.sh) ──────────
+#
+# `goneFn`, `GoneCtor` and `value` are deleted; `movedFn` moves to another module.
+NAMES="$WORK/names"
+mkdir -p "$NAMES/test" "$NAMES/compiler/types" "$NAMES/docs/spec" || exit 1
+cp "$ROOT/test/removed_names.sh" "$ROOT/test/lib_scratch.sh" "$NAMES/test/"
+cat > "$NAMES/compiler/types/a.mdk" <<'EOF'
+goneFn : Int -> Int
+goneFn x = x
+
+export
+movedFn : Int
+movedFn = 1
+
+value : Int
+value = 2
+
+data Route
+  = KeptCtor
+  | GoneCtor Int
+EOF
+printf 'goneFn\tDecl\t1/14\nmovedFn\tDecl\t1/14\nvalue\tDecl\t1/14\n' > "$NAMES/test/catch_all_census.ledger"
+printf '# goneFn is discussed here\nneed GoneCtor\nthe value of it\n' > "$NAMES/test/typecheck_compiler_source.sh"
+printf 'See `goneFn`, `movedFn` and `value`.\nA goneFn in prose.\n' > "$NAMES/AGENTS.md"
+names_out="$(
+  cd "$NAMES" && git init -q . && git config user.email p@test.invalid && git config user.name p &&
+    git config commit.gpgsign false && git add . && git commit -qm base || exit 1
+  printf 'data Route = KeptCtor\n' > compiler/types/a.mdk
+  printf 'movedFn : Int\nmovedFn = 1\n' > compiler/types/b.mdk
+  git add . && git commit -qm delete && sh test/removed_names.sh HEAD~1
+)" || fail "removed_names.sh failed on the synthetic repo"
+names_got="$(printf '%s\n' "$names_out" | sed -n 's/^  STALE     \([^:]*:[0-9]*\):.*/\1/p' | tr '\n' ' ')"
+[ "$names_got" = "test/typecheck_compiler_source.sh:2 test/catch_all_census.ledger:1 test/catch_all_census.ledger:3 AGENTS.md:1 " ] ||
+  fail "removed_names.sh named '$names_got', not the four lines that name a deleted declaration"
+
+# ── Selections that were once missing, from the rows of test/gates.toml ───────────
+while read -r changed gate; do
+  printf '%s\n' "$changed" > "$WORK/helper_changed.txt"
+  (cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1) |
+    grep -Eq "^  (GATE|NIGHTLY) +$gate\$" || fail "a change to $changed does not name $gate"
+done <<'EOF'
+compiler/types/tc_solve.mdk test/diff_compiler_lint_baseline.sh
+compiler/types/tc_solve.mdk test/typecheck_compiler_source.sh
+test/typecheck_compiler_source.sh test/typecheck_compiler_source.sh
+compiler/types/tc_solve.mdk test/check_agent_doc_symbols.sh
+stdlib/list.mdk test/check_agent_doc_symbols.sh
+compiler/tools/test_cmd.mdk test/diff_native_cli.sh
+test/diff_compiler_fmt_write_safety_test.mdk test/diff_compiler_gate_registry.sh
+compiler/entries/profile_modules_main.mdk test/diff_compiler_stage_ir_scaling.sh
+compiler/frontend/resolve.mdk test/diff_compiler_stage_ir_scaling.sh
+EOF
+
+# ── A fixture directory only an in-language test reads ────────────────────────────
+#
+# No gate reads it, but `make test` does, so a change runs that test and does not
+# widen to the whole suite. A directory nothing reads still widens.
+# preflight finds a gate's fixture directories in its text, and this file is a gate,
+# so it spells neither directory whole.
+bound="test/exec_bound_$(printf fixtures)"
+unread="test/unread_$(printf fixtures)"
+printf '%s\n' "$bound/reach.mdk" > "$WORK/helper_changed.txt"
+fixture_out="$(cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1)"
+printf '%s\n' "$fixture_out" | grep -Fxq '  INLANG    ./medaka test --native test/exec_bound_test.mdk' ||
+  fail "a change to $bound does not run the in-language test that reads it"
+printf '%s\n' "$fixture_out" | grep -Eq '^  (FULL|UNMAPPED) ' &&
+  fail "a change to $bound still widens to the whole suite"
+# CI runs `make test` for such a directory only when the workflow's own list of paths
+# names it, so the list must hold each one.
+for dir in "$ROOT"/test/*fixtures*/; do
+  dir="${dir%/}"
+  printf 'test/%s/x\n' "${dir##*/}"
+done > "$WORK/helper_changed.txt"
+gateless="$(cd "$ROOT" && PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1 |
+  sed -n 's/^preflight: \(test[^ ]*\) → no gate; .*/\1/p')"
+[ -n "$gateless" ] || fail "no fixture directory is read by an in-language test alone"
+for dir in $gateless; do
+  grep -Fq "$dir/*" "$ROOT/.github/workflows/ci.yml" ||
+    fail "ci.yml's detect job does not run the in-language tests for a change to $dir"
+done
+
+cp "$WORK/inlang_valid_makefile" "$WORK/Makefile"
+mkdir -p "$WORK/$unread"
+printf 'main = 1\n' > "$WORK/$unread/a.mdk"
+printf '%s\n' "$unread/a.mdk" > "$WORK/helper_changed.txt"
+(cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1) |
+  grep -Fxq "  FULL      no-consumer:$unread" ||
+  fail "a fixture directory nothing reads did not widen to the whole suite"
+
+# ── Declining the whole suite does not decline the in-language tests silently ────
+declined() {
+  (cd "$ROOT" || exit 1; env -u PREFLIGHT_SKIP_INLANG "$@" PREFLIGHT_NO_FULL=1 \
+    PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1)
+}
+printf 'stdlib/list.mdk\ncompiler/types/repr_test.mdk\n' > "$WORK/helper_changed.txt"
+if declined_out="$(declined)"; then
+  fail "PREFLIGHT_NO_FULL=1 exits 0 with in-language tests of the diff not run"
+fi
+printf '%s\n' "$declined_out" | grep -Eq '^  NOT RUN: inlang \([1-9][0-9]* entries\)$' ||
+  fail "PREFLIGHT_NO_FULL=1 does not say which in-language tests it left out"
+declined PREFLIGHT_SKIP_INLANG=1 >/dev/null ||
+  fail "PREFLIGHT_SKIP_INLANG=1 does not decline the in-language tests"
+printf 'compiler/entries/lex_main.mdk\n' > "$WORK/helper_changed.txt"
+declined >/dev/null || fail "PREFLIGHT_NO_FULL=1 fails for a diff with no in-language test"
+
+# ── The denominator counts native gates as well as scripts ───────────────────────
+printf 'stdlib/list.mdk\n' > "$WORK/helper_changed.txt"
+count_line="$(cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1 | sed -n 's/^── would run \([0-9]*\) of \([0-9]*\) gate(s).*/\1 \2/p')"
+[ -n "$count_line" ] && [ "${count_line% *}" -gt 0 ] && [ "${count_line% *}" -le "${count_line#* }" ] ||
+  fail "a blast-radius diff counts more gates run than exist, or none: '$count_line'"
+
 # ── One run of `make test` shows every red step ─────────────────────────────────
 #
 # Make stops a recipe at its first failing line, so a step of two commands hides

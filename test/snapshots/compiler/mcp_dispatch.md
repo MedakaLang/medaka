@@ -1,5 +1,5 @@
 # META
-source_lines=750
+source_lines=884
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
@@ -12,9 +12,9 @@ import driver.diagnostics.{
 import frontend.ast.{ImplSource(..), Loc(..)}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asInt, get, jArray, jObject}
-import list.{last, lookup, sort, unique, zipWith}
+import list.{last, lookup, partition, sort, sortOn, take, unique, zipWith}
 import path.{stem}
-import string.{join, stripPrefix, trim}
+import string.{join, startsWith, stripPrefix, trim}
 import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, offsetToUtf16Position,
@@ -22,7 +22,7 @@ import support.source_index.{
 }
 import tools.agent_explain.{
   Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
-  explainAt
+  explainAll, explainAt
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
@@ -40,7 +40,7 @@ import types.tc_dispatch_evidence.{dispatchTrace}
 export
 explainDescription : String
 explainDescription =
-  "Which `impl` a method, operator or literal uses at a position and why, or why none was chosen, from the typechecker's own record. Give `file`, `line`, and `col` or `symbol`."
+  "Which `impl` a method, operator or literal uses and why, or why none was chosen, from the typechecker's own record: right for overlapping impls, default methods and derived instances, where reading the source is not. `file` alone: every dispatch of the file. With `line`: those of the line. With `col` or `symbol` too: that one, and its type."
 
 export
 explainSchema : Json
@@ -55,7 +55,7 @@ explainSchema =
         "string"
         "The name, operator or literal on `line`, instead of `col`.",
     ]
-    ["file", "line"]
+    ["file"]
 
 {- | Answer one call: a text and the document it says, or what is wrong with the
    arguments. -}
@@ -69,6 +69,17 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   intField "line" args,
 )
+  (Some file, line) if not (saysWhere args) => do
+    src <- mapErr
+      (e => "medaka_explain: cannot read file '\{file}': \{hostTextAt file e}")
+      (readFile file)
+    Ok
+      (dispatchTable
+        stdlibDir
+        (check runtimeSrc coreSrc stdlibDir file)
+        (indexSource src)
+        file
+        line)
   (Some file, Some line) => do
     at <- atOf args
     src <- mapErr
@@ -88,6 +99,14 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
   _ =>
     Err
       "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
+
+-- Whether a call names one place of a line.  Without one it asks for every dispatch of
+-- the line, or of the file.
+export
+saysWhere : Json -> Bool
+saysWhere args = match (intField "col" args, fieldStr "symbol" args)
+  (None, None | Some "") => False
+  _ => True
 
 -- Two ways to say where on a line, neither a failure of the other.
 -- lint-disable-next-line rule-clone-type
@@ -304,6 +323,121 @@ answerAt checked index tokens file line col =
           "the check recorded nothing for this file, so nothing is known of its dispatches"
           []
           []
+
+-- The most dispatches one answer lists.  A file has more than a reader takes in; the
+-- answer then says to ask for a line.
+tableMost : Int
+tableMost = 120
+
+{- | Every dispatch of [file], or of its [line], in source order.
+
+   Of a whole file, those the library alone answers are counted and not listed: an
+   operation the target supplies for a primitive type, or a library impl for a
+   library type, as for a number literal or the `String` handed to `println`.  A file
+   has hundreds, and the question is about the project's impls. -}
+dispatchTable : String ->
+  Checked ->
+  SourceIndex ->
+  String ->
+  Option Int ->
+  <IO> (String, Json)
+dispatchTable stdlibDir checked index file line =
+  match explainAll checked.ckObserved
+    None =>
+      if checked.ckObserved.obErrors > 0 then
+        refusal
+          "withheld"
+          "the program has errors, so its dispatches are not known"
+          (map errorLine checked.ckErrors)
+          []
+      else
+        refusal
+          "not_observed"
+          "the check recorded nothing for this file, so nothing is known of its dispatches"
+          []
+          []
+    Some all =>
+      let placed =
+        sortOn
+          fst
+          (map
+            ((finding@(Finding site _)) => (
+              startOf index site.dsPlace,
+              finding,
+            ))
+            all)
+      let wanted = match line
+        Some at => filter (((l, _), _) => l == at) placed
+        None => placed
+      let isLibrary m =
+        option False (startsWith "\{stdlibDir}/") (lookup m checked.ckFiles)
+      let (library, chosen) = match line
+        Some _ => ([], wanted)
+        None =>
+          partition ((_, finding) => libraryAlone isLibrary finding) wanted
+      let shown = map snd (take tableMost chosen)
+      let sources = sourcesFor checked shown
+      let scope = match line
+        Some at => "on line \{intToString (at + 1)} of \{file}"
+        None => "in \{file}"
+      let left = length chosen - length shown
+      let notes =
+        (if isEmpty library then
+            []
+          else
+            [
+              "Not listed: \{counted (length library) "dispatch" "dispatches"} that the library alone answers, as for a number literal or the `String` handed to `println`. Give a `line` to see those of the line.",
+            ])
+          ++ (if left > 0 then
+            [
+              "\{intToString left} more further down are not listed: give a `line`.",
+            ]
+          else
+            [])
+      (
+        join
+          "\n"
+          ("\{counted (length chosen) "dispatch" "dispatches"} \{scope}, as the typechecker decided them."
+            :: flatMap (findingLines index sources) shown ++ notes),
+        jObject
+          ([
+              ("answer", JString "dispatches"),
+              ("dispatches", jArray (map (findingJson index sources) shown)),
+              ("total", JInt (length chosen)),
+            ]
+            ++ (if isEmpty library then
+              []
+            else
+              [("libraryAlone", JInt (length library))])),
+      )
+
+-- Whether the library alone answers a dispatch: an operation of the target, or a
+-- library impl whose own requirements the library answers too.
+libraryAlone : (String -> Bool) -> Finding -> Bool
+libraryAlone isLibrary (Finding _ (Decided evidence)) =
+  byLibrary isLibrary evidence
+libraryAlone _ _ = False
+
+byLibrary : (String -> Bool) -> Evidence -> Bool
+byLibrary _ (BuiltIn _) = True
+byLibrary isLibrary (FromInstance ins) =
+  isLibrary ins.insImpl.implModule
+    && all
+      ((Premise _ evidence) => match evidence
+        NoEvidence _ => True
+        other => byLibrary isLibrary other)
+      (ins.insRequires ++ ins.insSupers)
+byLibrary _ (FromGiven _ _ | NoEvidence _) = False
+
+-- Where a dispatch starts, as a line and column from 0; one without a position sorts
+-- after the others.
+startOf : SourceIndex -> SitePlace -> (Int, Int)
+startOf index place =
+  let found = do
+    (Loc _ l c _ _) <- spanOf place
+    offset <- sourcePositionToOffset index l c
+    offsetToUtf16Position index offset
+  optionOr (1000000000, 0) found
 
 refusal : String ->
   String ->
@@ -758,23 +892,25 @@ implJson sources facts =
 (DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "sort" false) (mem "unique" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("path") ((mem "stem" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "stripPrefix" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
-(DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAt" false))))
+(DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAll" false) (mem "explainAt" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "ImplHead" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "ModuleDispatches" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SitePlace" true) (mem "SiteUse" true) (mem "goalText" false))))
 (DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchTrace" false))))
 (DTypeSig true "explainDescription" (TyCon "String"))
-(DFunDef false "explainDescription" () (ELit (LString "Which `impl` a method, operator or literal uses at a position and why, or why none was chosen, from the typechecker's own record. Give `file`, `line`, and `col` or `symbol`.")))
+(DFunDef false "explainDescription" () (ELit (LString "Which `impl` a method, operator or literal uses and why, or why none was chosen, from the typechecker's own record: right for overlapping impls, default methods and derived instances, where reading the source is not. `file` alone: every dispatch of the file. With `line`: those of the line. With `col` or `symbol` too: that one, and its type.")))
 (DTypeSig true "explainSchema" (TyCon "Json"))
-(DFunDef false "explainSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The .mdk file."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "From 1."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "From 0, in UTF-16 units."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "The name, operator or literal on `line`, instead of `col`."))))) (EListLit (ELit (LString "file")) (ELit (LString "line")))))
+(DFunDef false "explainSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The .mdk file."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "From 1."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "From 0, in UTF-16 units."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "The name, operator or literal on `line`, instead of `col`."))))) (EListLit (ELit (LString "file")))))
 (DTypeSig true "explainReply" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Json")))))))))
-(DFunDef false "explainReply" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "file")) (PCon "Some" (PVar "line"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "atOf") (EVar "args"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_explain: cannot read file '")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam ((PVar "src")) (ELet false (PVar "index") (EApp (EVar "indexSource") (EVar "src")) (ELet false (PVar "tokens") (EApp (EVar "tokensOf") (EVar "src")) (EMatch (EApp (EApp (EApp (EApp (EVar "columnsAt") (EVar "index")) (EVar "tokens")) (EVar "line")) (EVar "at")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EApp (EApp (EApp (EVar "tokensOnLine") (EVar "index")) (EVar "tokens")) (EVar "line"))))) (arm (PVar "columns") () (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EVar "check") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "file"))) (DoLet false false (PVar "answers") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "answerAt") (EVar "checked")) (EVar "index")) (EVar "tokens")) (EVar "file")) (EVar "line"))) (EVar "columns"))) (DoExpr (EApp (EVar "Ok") (EMatch (ETuple (EVar "answers") (EVar "at")) (arm (PTuple (PList (PVar "answer")) PWild) () (EVar "answer")) (arm (PTuple PWild (PCon "ByColumn" PWild)) () (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EListLit))) (arm (PTuple PWild (PCon "BySymbol" (PVar "token"))) () (EApp (EApp (EApp (EVar "several") (EVar "token")) (EVar "columns")) (EVar "answers")))))))))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"))))))
+(DFunDef false "explainReply" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "file")) (PVar "line")) ((GBool (EApp (EVar "not") (EApp (EVar "saysWhere") (EVar "args"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_explain: cannot read file '")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam ((PVar "src")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "dispatchTable") (EVar "stdlibDir")) (EApp (EApp (EApp (EApp (EVar "check") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "file"))) (EApp (EVar "indexSource") (EVar "src"))) (EVar "file")) (EVar "line")))))) (arm (PTuple (PCon "Some" (PVar "file")) (PCon "Some" (PVar "line"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "atOf") (EVar "args"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_explain: cannot read file '")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam ((PVar "src")) (ELet false (PVar "index") (EApp (EVar "indexSource") (EVar "src")) (ELet false (PVar "tokens") (EApp (EVar "tokensOf") (EVar "src")) (EMatch (EApp (EApp (EApp (EApp (EVar "columnsAt") (EVar "index")) (EVar "tokens")) (EVar "line")) (EVar "at")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EApp (EApp (EApp (EVar "tokensOnLine") (EVar "index")) (EVar "tokens")) (EVar "line"))))) (arm (PVar "columns") () (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EVar "check") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "file"))) (DoLet false false (PVar "answers") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EApp (EVar "answerAt") (EVar "checked")) (EVar "index")) (EVar "tokens")) (EVar "file")) (EVar "line"))) (EVar "columns"))) (DoExpr (EApp (EVar "Ok") (EMatch (ETuple (EVar "answers") (EVar "at")) (arm (PTuple (PList (PVar "answer")) PWild) () (EVar "answer")) (arm (PTuple PWild (PCon "ByColumn" PWild)) () (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EListLit))) (arm (PTuple PWild (PCon "BySymbol" (PVar "token"))) () (EApp (EApp (EApp (EVar "several") (EVar "token")) (EVar "columns")) (EVar "answers")))))))))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"))))))
+(DTypeSig true "saysWhere" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "saysWhere" ((PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "None") (POr (PCon "None") (PCon "Some" (PLit (LString ""))))) () (EVar "False")) (arm PWild () (EVar "True"))))
 (DData Private "At" () ((variant "ByColumn" (ConPos (TyCon "Int"))) (variant "BySymbol" (ConPos (TyCon "String")))) ())
 (DTypeSig false "atOf" (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "At"))))
 (DFunDef false "atOf" ((PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "col")) (POr (PCon "None") (PCon "Some" (PLit (LString ""))))) () (EApp (EVar "Ok") (EApp (EVar "ByColumn") (EVar "col")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "token"))) ((GBool (EBinOp "/=" (EVar "token") (ELit (LString ""))))) (EApp (EVar "Ok") (EApp (EVar "BySymbol") (EVar "token")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"))))))
@@ -801,6 +937,19 @@ implJson sources facts =
 (DFunDef false "several" ((PVar "token") (PVar "columns") (PVar "answers")) (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "token"))) (ELit (LString "` is on the line more than once."))) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "col") (PTuple (PVar "text") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "At col ")) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString ""))))) (EVar "columns")) (EVar "answers")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "ambiguous")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "symbol")) (EApp (EVar "JString") (EVar "token"))) (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "col") (PTuple PWild (PVar "doc"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))) (ETuple (ELit (LString "result")) (EVar "doc")))))) (EVar "columns")) (EVar "answers"))))))))
 (DTypeSig false "answerAt" (TyFun (TyCon "Checked") (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "Json"))))))))))
 (DFunDef false "answerAt" ((PVar "checked") (PVar "index") (PVar "tokens") (PVar "file") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EVar "placeAt") (EVar "index")) (EVar "tokens")) (EVar "line")) (EVar "col")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EApp (EVar "ByColumn") (EVar "col"))) (EListLit))) (arm (PCon "Some" (PVar "place")) () (EMatch (EApp (EApp (EVar "explainAt") (EFieldAccess (EVar "checked") "ckObserved")) (EVar "place")) (arm (PCon "Dispatches" (PVar "here") (PVar "named")) () (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "sourcesFor") (EVar "checked")) (EBinOp "++" (EVar "here") (EVar "named")))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "errorPart") (EVar "checked")) (EVar "place"))) (DoExpr (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EApp (EApp (EVar "headline") (EApp (EVar "length") (EVar "here"))) (EApp (EVar "length") (EVar "named"))) (EBinOp "++" (EApp (EVar "fst") (EVar "errors")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "findingLines") (EVar "index")) (EVar "sources"))) (EBinOp "++" (EVar "here") (EVar "named")))))) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "answer")) (EApp (EVar "JString") (ELit (LString "dispatches")))) (ETuple (ELit (LString "dispatches")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EApp (EVar "findingJson") (EVar "index")) (EVar "sources"))) (EVar "here"))))) (EApp (EApp (EVar "listField") (ELit (LString "unplaced"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "findingJson") (EVar "index")) (EVar "sources"))) (EVar "named")))) (EApp (EVar "snd") (EVar "errors")))))))) (arm (PCon "NoDispatch") () (EBlock (DoLet false false (PVar "others") (EApp (EApp (EApp (EVar "dispatchesOnLine") (EVar "checked")) (EVar "index")) (EVar "line"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "no_dispatch"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no interface method, operator or literal is dispatched at ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ", in a program without errors")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "On this line: ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "joinedOr") (ELit (LString "none"))) (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "others"))))) (ELit (LString "."))))) (EListLit (ETuple (ELit (LString "dispatchesOnLine")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "others"))))))))) (arm (PCon "NotKnown" (PVar "beside") (PVar "count")) () (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "sourcesFor") (EVar "checked")) (EVar "beside"))) (DoLet false false (PVar "shown") (EMatch (EVar "beside") (arm (PList) () (EListLit)) (arm PWild () (EBinOp "::" (ELit (LString "Those beside this position:")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "findingLines") (EVar "index")) (EVar "sources"))) (EVar "beside")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "not_known"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no dispatch was recorded at ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString " itself, but the compiler does not record the token of a method called for a notation (`x <- e`, `a[i]`, an interpolated string), and "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EVar "count")) (ELit (LString "use"))) (ELit (LString "uses"))))) (ELit (LString " of this module may belong to this one")))) (EVar "shown")) (EApp (EApp (EVar "listField") (ELit (LString "possible"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "findingJson") (EVar "index")) (EVar "sources"))) (EVar "beside"))))))) (arm (PCon "ErrorsHide") () (EBlock (DoLet false false (PTuple (PVar "lines") (PVar "fields")) (EApp (EApp (EVar "errorPart") (EVar "checked")) (EVar "place"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "withheld"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no dispatch was recorded at ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ", and the program has errors, so one may be missing")))) (EVar "lines")) (EVar "fields"))))) (arm (PCon "NotObserved") () (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "not_observed"))) (ELit (LString "the check recorded nothing for this file, so nothing is known of its dispatches"))) (EListLit)) (EListLit)))))))
+(DTypeSig false "tableMost" (TyCon "Int"))
+(DFunDef false "tableMost" () (ELit (LInt 120)))
+(DTypeSig false "dispatchTable" (TyFun (TyCon "String") (TyFun (TyCon "Checked") (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "Json")))))))))
+(DFunDef false "dispatchTable" ((PVar "stdlibDir") (PVar "checked") (PVar "index") (PVar "file") (PVar "line")) (EMatch (EApp (EVar "explainAll") (EFieldAccess (EVar "checked") "ckObserved")) (arm (PCon "None") () (EIf (EBinOp ">" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "withheld"))) (ELit (LString "the program has errors, so its dispatches are not known"))) (EApp (EApp (EVar "map") (EVar "errorLine")) (EFieldAccess (EVar "checked") "ckErrors"))) (EListLit)) (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "not_observed"))) (ELit (LString "the check recorded nothing for this file, so nothing is known of its dispatches"))) (EListLit)) (EListLit)))) (arm (PCon "Some" (PVar "all")) () (EBlock (DoLet false false (PVar "placed") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EApp (EVar "map") (ELam ((PAs "finding" (PCon "Finding" (PVar "site") PWild))) (ETuple (EApp (EApp (EVar "startOf") (EVar "index")) (EFieldAccess (EVar "site") "dsPlace")) (EVar "finding")))) (EVar "all")))) (DoLet false false (PVar "wanted") (EMatch (EVar "line") (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EVar "filter") (ELam ((PTuple (PTuple (PVar "l") PWild) PWild)) (EBinOp "==" (EVar "l") (EVar "at")))) (EVar "placed"))) (arm (PCon "None") () (EVar "placed")))) (DoLet false true (PVar "isLibrary") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/"))))) (EApp (EApp (EVar "lookup") (EVar "m")) (EFieldAccess (EVar "checked") "ckFiles"))))) (DoLet false false (PTuple (PVar "library") (PVar "chosen")) (EMatch (EVar "line") (arm (PCon "Some" PWild) () (ETuple (EListLit) (EVar "wanted"))) (arm (PCon "None") () (EApp (EApp (EVar "partition") (ELam ((PTuple PWild (PVar "finding"))) (EApp (EApp (EVar "libraryAlone") (EVar "isLibrary")) (EVar "finding")))) (EVar "wanted"))))) (DoLet false false (PVar "shown") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "take") (EVar "tableMost")) (EVar "chosen")))) (DoLet false false (PVar "sources") (EApp (EApp (EVar "sourcesFor") (EVar "checked")) (EVar "shown"))) (DoLet false false (PVar "scope") (EMatch (EVar "line") (arm (PCon "Some" (PVar "at")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "on line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "at") (ELit (LInt 1)))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))) (DoLet false false (PVar "left") (EBinOp "-" (EApp (EVar "length") (EVar "chosen")) (EApp (EVar "length") (EVar "shown")))) (DoLet false false (PVar "notes") (EBinOp "++" (EIf (EApp (EVar "isEmpty") (EVar "library")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Not listed: ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EApp (EVar "length") (EVar "library"))) (ELit (LString "dispatch"))) (ELit (LString "dispatches"))))) (ELit (LString " that the library alone answers, as for a number literal or the `String` handed to `println`. Give a `line` to see those of the line."))))) (EIf (EBinOp ">" (EVar "left") (ELit (LInt 0))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "left")))) (ELit (LString " more further down are not listed: give a `line`.")))) (EListLit)))) (DoExpr (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EApp (EVar "length") (EVar "chosen"))) (ELit (LString "dispatch"))) (ELit (LString "dispatches"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "scope"))) (ELit (LString ", as the typechecker decided them."))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "findingLines") (EVar "index")) (EVar "sources"))) (EVar "shown")) (EVar "notes")))) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "answer")) (EApp (EVar "JString") (ELit (LString "dispatches")))) (ETuple (ELit (LString "dispatches")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EApp (EVar "findingJson") (EVar "index")) (EVar "sources"))) (EVar "shown")))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EApp (EVar "length") (EVar "chosen"))))) (EIf (EApp (EVar "isEmpty") (EVar "library")) (EListLit) (EListLit (ETuple (ELit (LString "libraryAlone")) (EApp (EVar "JInt") (EApp (EVar "length") (EVar "library"))))))))))))))
+(DTypeSig false "libraryAlone" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Finding") (TyCon "Bool"))))
+(DFunDef false "libraryAlone" ((PVar "isLibrary") (PCon "Finding" PWild (PCon "Decided" (PVar "evidence")))) (EApp (EApp (EVar "byLibrary") (EVar "isLibrary")) (EVar "evidence")))
+(DFunDef false "libraryAlone" (PWild PWild) (EVar "False"))
+(DTypeSig false "byLibrary" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Evidence") (TyCon "Bool"))))
+(DFunDef false "byLibrary" (PWild (PCon "BuiltIn" PWild)) (EVar "True"))
+(DFunDef false "byLibrary" ((PVar "isLibrary") (PCon "FromInstance" (PVar "ins"))) (EBinOp "&&" (EApp (EVar "isLibrary") (EFieldAccess (EFieldAccess (EVar "ins") "insImpl") "implModule")) (EApp (EApp (EVar "all") (ELam ((PCon "Premise" PWild (PVar "evidence"))) (EMatch (EVar "evidence") (arm (PCon "NoEvidence" PWild) () (EVar "True")) (arm (PVar "other") () (EApp (EApp (EVar "byLibrary") (EVar "isLibrary")) (EVar "other")))))) (EBinOp "++" (EFieldAccess (EVar "ins") "insRequires") (EFieldAccess (EVar "ins") "insSupers")))))
+(DFunDef false "byLibrary" (PWild (POr (PCon "FromGiven" PWild PWild) (PCon "NoEvidence" PWild))) (EVar "False"))
+(DTypeSig false "startOf" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "SitePlace") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "startOf" ((PVar "index") (PVar "place")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "spanOf") (EVar "place"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "l")) (EVar "c"))) (ELam ((PVar "offset")) (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EVar "offset"))))))))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 1000000000)) (ELit (LInt 0)))) (EVar "found")))))
 (DTypeSig false "refusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyTuple (TyCon "String") (TyCon "Json")))))))
 (DFunDef false "refusal" ((PVar "answer") (PVar "reason") (PVar "lines") (PVar "fields")) (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "answer"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "."))) (EVar "lines"))) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "answer")) (EApp (EVar "JString") (EVar "answer"))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EVar "reason")))) (EVar "fields")))))
 (DTypeSig false "headline" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
@@ -929,23 +1078,25 @@ implJson sources facts =
 (DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "sort" false) (mem "unique" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "partition" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("path") ((mem "stem" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "stripPrefix" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
-(DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAt" false))))
+(DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAll" false) (mem "explainAt" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "ImplHead" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "ModuleDispatches" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SitePlace" true) (mem "SiteUse" true) (mem "goalText" false))))
 (DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchTrace" false))))
 (DTypeSig true "explainDescription" (TyCon "String"))
-(DFunDef false "explainDescription" () (ELit (LString "Which `impl` a method, operator or literal uses at a position and why, or why none was chosen, from the typechecker's own record. Give `file`, `line`, and `col` or `symbol`.")))
+(DFunDef false "explainDescription" () (ELit (LString "Which `impl` a method, operator or literal uses and why, or why none was chosen, from the typechecker's own record: right for overlapping impls, default methods and derived instances, where reading the source is not. `file` alone: every dispatch of the file. With `line`: those of the line. With `col` or `symbol` too: that one, and its type.")))
 (DTypeSig true "explainSchema" (TyCon "Json"))
-(DFunDef false "explainSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The .mdk file."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "From 1."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "From 0, in UTF-16 units."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "The name, operator or literal on `line`, instead of `col`."))))) (EListLit (ELit (LString "file")) (ELit (LString "line")))))
+(DFunDef false "explainSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The .mdk file."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "From 1."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "From 0, in UTF-16 units."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "The name, operator or literal on `line`, instead of `col`."))))) (EListLit (ELit (LString "file")))))
 (DTypeSig true "explainReply" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Json")))))))))
-(DFunDef false "explainReply" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "file")) (PCon "Some" (PVar "line"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "atOf") (EVar "args"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_explain: cannot read file '")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam ((PVar "src")) (ELet false (PVar "index") (EApp (EVar "indexSource") (EVar "src")) (ELet false (PVar "tokens") (EApp (EVar "tokensOf") (EVar "src")) (EMatch (EApp (EApp (EApp (EApp (EVar "columnsAt") (EMethodRef "index")) (EVar "tokens")) (EVar "line")) (EVar "at")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EApp (EApp (EApp (EVar "tokensOnLine") (EMethodRef "index")) (EVar "tokens")) (EVar "line"))))) (arm (PVar "columns") () (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EVar "check") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "file"))) (DoLet false false (PVar "answers") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "answerAt") (EVar "checked")) (EMethodRef "index")) (EVar "tokens")) (EVar "file")) (EVar "line"))) (EVar "columns"))) (DoExpr (EApp (EVar "Ok") (EMatch (ETuple (EVar "answers") (EVar "at")) (arm (PTuple (PList (PVar "answer")) PWild) () (EVar "answer")) (arm (PTuple PWild (PCon "ByColumn" PWild)) () (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EListLit))) (arm (PTuple PWild (PCon "BySymbol" (PVar "token"))) () (EApp (EApp (EApp (EVar "several") (EVar "token")) (EVar "columns")) (EVar "answers")))))))))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"))))))
+(DFunDef false "explainReply" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "file")) (PVar "line")) ((GBool (EApp (EVar "not") (EApp (EVar "saysWhere") (EVar "args"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_explain: cannot read file '")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam ((PVar "src")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "dispatchTable") (EVar "stdlibDir")) (EApp (EApp (EApp (EApp (EVar "check") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "file"))) (EApp (EVar "indexSource") (EVar "src"))) (EVar "file")) (EVar "line")))))) (arm (PTuple (PCon "Some" (PVar "file")) (PCon "Some" (PVar "line"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "atOf") (EVar "args"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_explain: cannot read file '")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam ((PVar "src")) (ELet false (PVar "index") (EApp (EVar "indexSource") (EVar "src")) (ELet false (PVar "tokens") (EApp (EVar "tokensOf") (EVar "src")) (EMatch (EApp (EApp (EApp (EApp (EVar "columnsAt") (EMethodRef "index")) (EVar "tokens")) (EVar "line")) (EVar "at")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EApp (EApp (EApp (EVar "tokensOnLine") (EMethodRef "index")) (EVar "tokens")) (EVar "line"))))) (arm (PVar "columns") () (EBlock (DoLet false false (PVar "checked") (EApp (EApp (EApp (EApp (EVar "check") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "file"))) (DoLet false false (PVar "answers") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EApp (EVar "answerAt") (EVar "checked")) (EMethodRef "index")) (EVar "tokens")) (EVar "file")) (EVar "line"))) (EVar "columns"))) (DoExpr (EApp (EVar "Ok") (EMatch (ETuple (EVar "answers") (EVar "at")) (arm (PTuple (PList (PVar "answer")) PWild) () (EVar "answer")) (arm (PTuple PWild (PCon "ByColumn" PWild)) () (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EVar "at")) (EListLit))) (arm (PTuple PWild (PCon "BySymbol" (PVar "token"))) () (EApp (EApp (EApp (EVar "several") (EVar "token")) (EVar "columns")) (EVar "answers")))))))))))))))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"))))))
+(DTypeSig true "saysWhere" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "saysWhere" ((PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "None") (POr (PCon "None") (PCon "Some" (PLit (LString ""))))) () (EVar "False")) (arm PWild () (EVar "True"))))
 (DData Private "At" () ((variant "ByColumn" (ConPos (TyCon "Int"))) (variant "BySymbol" (ConPos (TyCon "String")))) ())
 (DTypeSig false "atOf" (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "At"))))
 (DFunDef false "atOf" ((PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "col")) (POr (PCon "None") (PCon "Some" (PLit (LString ""))))) () (EApp (EVar "Ok") (EApp (EVar "ByColumn") (EVar "col")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "token"))) ((GBool (EBinOp "/=" (EVar "token") (ELit (LString ""))))) (EApp (EVar "Ok") (EApp (EVar "BySymbol") (EVar "token")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"))))))
@@ -972,6 +1123,19 @@ implJson sources facts =
 (DFunDef false "several" ((PVar "token") (PVar "columns") (PVar "answers")) (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "token"))) (ELit (LString "` is on the line more than once."))) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "col") (PTuple (PVar "text") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "At col ")) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString ""))))) (EVar "columns")) (EVar "answers")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "ambiguous")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "symbol")) (EApp (EVar "JString") (EVar "token"))) (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "col") (PTuple PWild (PVar "doc"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))) (ETuple (ELit (LString "result")) (EVar "doc")))))) (EVar "columns")) (EVar "answers"))))))))
 (DTypeSig false "answerAt" (TyFun (TyCon "Checked") (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "Json"))))))))))
 (DFunDef false "answerAt" ((PVar "checked") (PVar "index") (PVar "tokens") (PVar "file") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EVar "placeAt") (EMethodRef "index")) (EVar "tokens")) (EVar "line")) (EVar "col")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "missing") (EVar "file")) (EVar "line")) (EApp (EVar "ByColumn") (EVar "col"))) (EListLit))) (arm (PCon "Some" (PVar "place")) () (EMatch (EApp (EApp (EVar "explainAt") (EFieldAccess (EVar "checked") "ckObserved")) (EVar "place")) (arm (PCon "Dispatches" (PVar "here") (PVar "named")) () (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "sourcesFor") (EVar "checked")) (EBinOp "++" (EVar "here") (EVar "named")))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "errorPart") (EVar "checked")) (EVar "place"))) (DoExpr (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EApp (EApp (EVar "headline") (EApp (EMethodRef "length") (EVar "here"))) (EApp (EMethodRef "length") (EVar "named"))) (EBinOp "++" (EApp (EVar "fst") (EVar "errors")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "findingLines") (EMethodRef "index")) (EVar "sources"))) (EBinOp "++" (EVar "here") (EVar "named")))))) (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "answer")) (EApp (EVar "JString") (ELit (LString "dispatches")))) (ETuple (ELit (LString "dispatches")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "findingJson") (EMethodRef "index")) (EVar "sources"))) (EVar "here"))))) (EApp (EApp (EVar "listField") (ELit (LString "unplaced"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "findingJson") (EMethodRef "index")) (EVar "sources"))) (EVar "named")))) (EApp (EVar "snd") (EVar "errors")))))))) (arm (PCon "NoDispatch") () (EBlock (DoLet false false (PVar "others") (EApp (EApp (EApp (EVar "dispatchesOnLine") (EVar "checked")) (EMethodRef "index")) (EVar "line"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "no_dispatch"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no interface method, operator or literal is dispatched at ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ", in a program without errors")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "On this line: ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "joinedOr") (ELit (LString "none"))) (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "others"))))) (ELit (LString "."))))) (EListLit (ETuple (ELit (LString "dispatchesOnLine")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "others"))))))))) (arm (PCon "NotKnown" (PVar "beside") (PVar "count")) () (EBlock (DoLet false false (PVar "sources") (EApp (EApp (EVar "sourcesFor") (EVar "checked")) (EVar "beside"))) (DoLet false false (PVar "shown") (EMatch (EVar "beside") (arm (PList) () (EListLit)) (arm PWild () (EBinOp "::" (ELit (LString "Those beside this position:")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "findingLines") (EMethodRef "index")) (EVar "sources"))) (EVar "beside")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "not_known"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no dispatch was recorded at ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString " itself, but the compiler does not record the token of a method called for a notation (`x <- e`, `a[i]`, an interpolated string), and "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EDictApp "count")) (ELit (LString "use"))) (ELit (LString "uses"))))) (ELit (LString " of this module may belong to this one")))) (EVar "shown")) (EApp (EApp (EVar "listField") (ELit (LString "possible"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "findingJson") (EMethodRef "index")) (EVar "sources"))) (EVar "beside"))))))) (arm (PCon "ErrorsHide") () (EBlock (DoLet false false (PTuple (PVar "lines") (PVar "fields")) (EApp (EApp (EVar "errorPart") (EVar "checked")) (EVar "place"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "withheld"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no dispatch was recorded at ")) (EApp (EVar "$core.display") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ", and the program has errors, so one may be missing")))) (EVar "lines")) (EVar "fields"))))) (arm (PCon "NotObserved") () (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "not_observed"))) (ELit (LString "the check recorded nothing for this file, so nothing is known of its dispatches"))) (EListLit)) (EListLit)))))))
+(DTypeSig false "tableMost" (TyCon "Int"))
+(DFunDef false "tableMost" () (ELit (LInt 120)))
+(DTypeSig false "dispatchTable" (TyFun (TyCon "String") (TyFun (TyCon "Checked") (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyEffect ("IO") None (TyTuple (TyCon "String") (TyCon "Json")))))))))
+(DFunDef false "dispatchTable" ((PVar "stdlibDir") (PVar "checked") (PVar "index") (PVar "file") (PVar "line")) (EMatch (EApp (EVar "explainAll") (EFieldAccess (EVar "checked") "ckObserved")) (arm (PCon "None") () (EIf (EBinOp ">" (EFieldAccess (EFieldAccess (EVar "checked") "ckObserved") "obErrors") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "withheld"))) (ELit (LString "the program has errors, so its dispatches are not known"))) (EApp (EApp (EMethodRef "map") (EVar "errorLine")) (EFieldAccess (EVar "checked") "ckErrors"))) (EListLit)) (EApp (EApp (EApp (EApp (EVar "refusal") (ELit (LString "not_observed"))) (ELit (LString "the check recorded nothing for this file, so nothing is known of its dispatches"))) (EListLit)) (EListLit)))) (arm (PCon "Some" (PVar "all")) () (EBlock (DoLet false false (PVar "placed") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EApp (EMethodRef "map") (ELam ((PAs "finding" (PCon "Finding" (PVar "site") PWild))) (ETuple (EApp (EApp (EVar "startOf") (EMethodRef "index")) (EFieldAccess (EVar "site") "dsPlace")) (EVar "finding")))) (EDictApp "all")))) (DoLet false false (PVar "wanted") (EMatch (EVar "line") (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PTuple (PVar "l") PWild) PWild)) (EBinOp "==" (EVar "l") (EVar "at")))) (EVar "placed"))) (arm (PCon "None") () (EVar "placed")))) (DoLet false true (PVar "isLibrary") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/"))))) (EApp (EApp (EVar "lookup") (EVar "m")) (EFieldAccess (EVar "checked") "ckFiles"))))) (DoLet false false (PTuple (PVar "library") (PVar "chosen")) (EMatch (EVar "line") (arm (PCon "Some" PWild) () (ETuple (EListLit) (EVar "wanted"))) (arm (PCon "None") () (EApp (EApp (EVar "partition") (ELam ((PTuple PWild (PVar "finding"))) (EApp (EApp (EVar "libraryAlone") (EVar "isLibrary")) (EVar "finding")))) (EVar "wanted"))))) (DoLet false false (PVar "shown") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "take") (EVar "tableMost")) (EVar "chosen")))) (DoLet false false (PVar "sources") (EApp (EApp (EVar "sourcesFor") (EVar "checked")) (EVar "shown"))) (DoLet false false (PVar "scope") (EMatch (EVar "line") (arm (PCon "Some" (PVar "at")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "on line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "at") (ELit (LInt 1)))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "in ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))) (DoLet false false (PVar "left") (EBinOp "-" (EApp (EMethodRef "length") (EVar "chosen")) (EApp (EMethodRef "length") (EVar "shown")))) (DoLet false false (PVar "notes") (EBinOp "++" (EIf (EApp (EMethodRef "isEmpty") (EVar "library")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Not listed: ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EApp (EMethodRef "length") (EVar "library"))) (ELit (LString "dispatch"))) (ELit (LString "dispatches"))))) (ELit (LString " that the library alone answers, as for a number literal or the `String` handed to `println`. Give a `line` to see those of the line."))))) (EIf (EBinOp ">" (EVar "left") (ELit (LInt 0))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "left")))) (ELit (LString " more further down are not listed: give a `line`.")))) (EListLit)))) (DoExpr (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "counted") (EApp (EMethodRef "length") (EVar "chosen"))) (ELit (LString "dispatch"))) (ELit (LString "dispatches"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "scope"))) (ELit (LString ", as the typechecker decided them."))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "findingLines") (EMethodRef "index")) (EVar "sources"))) (EVar "shown")) (EVar "notes")))) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "answer")) (EApp (EVar "JString") (ELit (LString "dispatches")))) (ETuple (ELit (LString "dispatches")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "findingJson") (EMethodRef "index")) (EVar "sources"))) (EVar "shown")))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EApp (EMethodRef "length") (EVar "chosen"))))) (EIf (EApp (EMethodRef "isEmpty") (EVar "library")) (EListLit) (EListLit (ETuple (ELit (LString "libraryAlone")) (EApp (EVar "JInt") (EApp (EMethodRef "length") (EVar "library"))))))))))))))
+(DTypeSig false "libraryAlone" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Finding") (TyCon "Bool"))))
+(DFunDef false "libraryAlone" ((PVar "isLibrary") (PCon "Finding" PWild (PCon "Decided" (PVar "evidence")))) (EApp (EApp (EVar "byLibrary") (EVar "isLibrary")) (EVar "evidence")))
+(DFunDef false "libraryAlone" (PWild PWild) (EVar "False"))
+(DTypeSig false "byLibrary" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Evidence") (TyCon "Bool"))))
+(DFunDef false "byLibrary" (PWild (PCon "BuiltIn" PWild)) (EVar "True"))
+(DFunDef false "byLibrary" ((PVar "isLibrary") (PCon "FromInstance" (PVar "ins"))) (EBinOp "&&" (EApp (EVar "isLibrary") (EFieldAccess (EFieldAccess (EVar "ins") "insImpl") "implModule")) (EApp (EApp (EDictApp "all") (ELam ((PCon "Premise" PWild (PVar "evidence"))) (EMatch (EVar "evidence") (arm (PCon "NoEvidence" PWild) () (EVar "True")) (arm (PVar "other") () (EApp (EApp (EVar "byLibrary") (EVar "isLibrary")) (EVar "other")))))) (EBinOp "++" (EFieldAccess (EVar "ins") "insRequires") (EFieldAccess (EVar "ins") "insSupers")))))
+(DFunDef false "byLibrary" (PWild (POr (PCon "FromGiven" PWild PWild) (PCon "NoEvidence" PWild))) (EVar "False"))
+(DTypeSig false "startOf" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "SitePlace") (TyTuple (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "startOf" ((PVar "index") (PVar "place")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "spanOf") (EVar "place"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Loc" PWild (PVar "l") (PVar "c") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "l")) (EVar "c"))) (ELam ((PVar "offset")) (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EVar "offset"))))))))) (DoExpr (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 1000000000)) (ELit (LInt 0)))) (EVar "found")))))
 (DTypeSig false "refusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyTuple (TyCon "String") (TyCon "Json")))))))
 (DFunDef false "refusal" ((PVar "answer") (PVar "reason") (PVar "lines") (PVar "fields")) (ETuple (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "answer"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "."))) (EVar "lines"))) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "answer")) (EApp (EVar "JString") (EVar "answer"))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EVar "reason")))) (EVar "fields")))))
 (DTypeSig false "headline" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))

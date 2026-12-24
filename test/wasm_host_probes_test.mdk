@@ -15,6 +15,7 @@
 
 import string.{unwords, startsWith, lines}
 import hex.{encodeString}
+import list.{indexed, replicate}
 import test.{
   Expectation,
   expectAll,
@@ -41,6 +42,16 @@ probes () =
           "medaka_host_test.mjs exited \{debug code} (2 = setup missing): \{unwords [out, err]}"
 
 test "wasm host probes: playground/medaka_host_test.mjs passes" = probes ()
+
+-- The deployed site's response headers, read from `playground/_headers`.
+test "playground/_headers gives each deployed path its headers" =
+  match (boundedVerbSeconds 60 "node" [
+    underRoot "playground/headers_rules_test.mjs",
+  ])
+    Err e => fail "could not run node: \{e}"
+    Ok (0, _, _) => pass
+    Ok (code, out, err) =>
+      fail "headers_rules_test.mjs exited \{debug code}: \{unwords [out, err]}"
 
 locatedRow : String ->
   String ->
@@ -211,6 +222,116 @@ main = match nextChar (startCursor "abc")
 
 test "wasm host probes: native and wasm stop with the same message" =
   withScratchDir locatedSites
+
+-- # Sizes and offsets no array has
+
+-- One program whose argument picks the call that must stop it, so that each
+-- engine compiles it once.
+stopsProgram : String
+stopsProgram =
+  """
+  stop : Int -> String
+  stop n = match n
+    0 => debug (arrayMake (-1) 0)
+    1 => debug (arrayMake intMinBound 0)
+    2 => debug (arrayMake intMaxBound 0)
+    3 => debug (arrayMakeWith (-1) (i => i))
+    4 => debug (byteBlockLength (byteBlockMake (-1)))
+    5 => debug (bytesToFloat64 (arrayMake 8 0) 1)
+    6 => debug (bytesToFloat64 (arrayMake 8 0) (-1))
+    7 => debug (bytesToFloat64 (arrayMake 8 0) 4294967296)
+    8 => debug (bytesToFloat64 [|0|] 0)
+    9 => stringSliceBytes 2 1 "abc"
+    10 => stringSliceBytes 0 4 "abc"
+    11 => stringSliceBytes (-1) 1 "abc"
+    12 => stringSliceBytes 1 2 "é"
+    13 => stringSliceBytes 4294967296 4294967297 "abc"
+    14 => debug (arrayMake (-1) (panic "the value comes first" : Int))
+    _ => "no such case"
+
+  main = match args ()
+    [n] => println (stop (optionOr 99 (stringToInt n)))
+    _ => println "one case number"
+  """
+
+-- The line each case of `stopsProgram` stops with, its site left out. The tree
+-- evaluator names the index, so the index rows hold only the text all four share.
+stops : List String
+stops =
+  [
+      "[E-PANIC]: arrayMake: invalid array length",
+      "[E-PANIC]: arrayMake: invalid array length",
+      "[E-PANIC]: arrayMake: array size overflow",
+      "[E-PANIC]: arrayMake: invalid array length",
+      "[E-PANIC]: byteBlockMake: invalid buffer length",
+    ]
+    ++ replicate 4 "[E-INDEX-OOB]: ind"
+    ++ replicate
+      5
+      "[E-PANIC]: stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)"
+    ++ ["[E-PANIC]: the value comes first"]
+
+-- A run that printed nothing and stopped with exactly one line, holding `line`.
+stopsWith : String -> Result String (Int, String, String) -> Expectation
+stopsWith _ (Err e) = fail e
+stopsWith line (Ok (code, out, err)) = expectAll [
+  expectEqual (1, "") (code, out),
+  expectTextContainsAll ["runtime error \{line}"] err,
+]
+
+stopRow : String ->
+  String ->
+  String ->
+  (Int, String) ->
+  <Exec, IO> (String, Expectation)
+stopRow source native wasm (index, line) =
+  let n = intToString index
+  let interpreted =
+    engine => boundedVerbSeconds 60 (medakaBin ()) [
+      "run", "--allow-internal", "--engine", engine, source, n
+    ]
+  let runs = [
+    ("vm", interpreted "vm"),
+    ("eval", interpreted "eval"),
+    ("native", boundedVerbSeconds 60 native [n]),
+    (
+      "wasm",
+      boundedVerbSeconds 60 "env" [
+        "MDK_ARGS=\{n}",
+        "node",
+        underRoot "test/wasm/run.js",
+        wasm,
+      ],
+    ),
+  ]
+  (
+    "case \{n}",
+    expectEach (map ((engine, run) => (engine, stopsWith line run)) runs),
+  )
+
+stopRows : String -> <IO, Exec, FileRead, FileWrite> Expectation
+stopRows dir =
+  let source = "\{dir}/stops.mdk"
+  let native = "\{dir}/stops.native"
+  let wasm = "\{dir}/stops.wasm"
+  let built = do
+    () <- writeFile source stopsProgram
+    nativeRun <- boundedVerbSeconds 120 (medakaBin ()) [
+      "build", "--allow-internal", source, "-o", native
+    ]
+    wasmRun <- boundedVerbSeconds
+      120
+      "env"
+      (wasmBuildArgv source wasm ++ ["--allow-internal"])
+    Ok [nativeRun, wasmRun]
+  match built
+    Err e => fail e
+    Ok builds => match find ((code, _, _) => code /= 0) builds
+      Some (_, _, err) => fail "build failed: \{err}"
+      None => expectEach (map (stopRow source native wasm) (indexed stops))
+
+test "a size or offset no array has stops every engine with the same line" =
+  withScratchDir stopRows
 
 -- The kept WAT of `src` built for wasmgc/node.
 keptWat : String ->

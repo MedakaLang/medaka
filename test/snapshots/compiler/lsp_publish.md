@@ -1,5 +1,5 @@
 # META
-source_lines=399
+source_lines=405
 stages=DESUGAR,MARK
 # SOURCE
 {- Which URI names a file, and what each URI shows.
@@ -194,6 +194,12 @@ retracting owner path stated =
     M.delete path stated
   else
     M.insert path statements stated
+
+-- What [uri], a document of the file at [path], was last published to hold.
+export
+shownTo : String -> String -> Ledger -> List Diag
+shownTo uri path ledger =
+  optionOr [] (lookup uri (M.getOr [] path ledger.lgShown))
 
 -- One entry per path, in first-seen order, holding every diagnostic stated for it.
 mergePaths : List (String, List Diag) -> List (String, List Diag)
@@ -445,6 +451,8 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DFunDef false "stating" ((PVar "owner") (PVar "turn") (PVar "path") (PVar "ds") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated"))) (DoExpr (EApp (EApp (EApp (EVar "M.insert") (EVar "path")) (EApp (EApp (EApp (EVar "M.insert") (EVar "owner")) (ETuple (EVar "turn") (EVar "ds"))) (EVar "statements"))) (EVar "stated")))))
 (DTypeSig false "retracting" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))))))
 (DFunDef false "retracting" ((PVar "owner") (PVar "path") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EVar "M.delete") (EVar "owner")) (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated")))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "statements")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "stated")) (EApp (EApp (EApp (EVar "M.insert") (EVar "path")) (EVar "statements")) (EVar "stated"))))))
+(DTypeSig true "shownTo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "shownTo" ((PVar "uri") (PVar "path") (PVar "ledger")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "uri")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown")))))
 (DTypeSig false "mergePaths" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "mergePaths" ((PVar "files")) (EBlock (DoLet false false (PVar "byPath") (EApp (EApp (EVar "M.groupOn") (EVar "fst")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EVar "byPath")))))) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "files")))))))
 (DTypeSig true "publications" (TyFun (TyCon "Ledger") (TyFun (TyCon "Ledger") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))
@@ -533,6 +541,8 @@ isSchemeChar c = isAlphaNumAscii c || c == '+' || c == '-' || c == '.'
 (DFunDef false "stating" ((PVar "owner") (PVar "turn") (PVar "path") (PVar "ds") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated"))) (DoExpr (EApp (EApp (EApp (EVar "M.insert") (EVar "path")) (EApp (EApp (EApp (EVar "M.insert") (EVar "owner")) (ETuple (EVar "turn") (EVar "ds"))) (EVar "statements"))) (EVar "stated")))))
 (DTypeSig false "retracting" (TyFun (TyCon "Owner") (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag"))))) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Owner")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "Diag")))))))))
 (DFunDef false "retracting" ((PVar "owner") (PVar "path") (PVar "stated")) (EBlock (DoLet false false (PVar "statements") (EApp (EApp (EVar "M.delete") (EVar "owner")) (EApp (EApp (EApp (EVar "M.getOr") (EApp (EVar "M.fromList") (EListLit))) (EVar "path")) (EVar "stated")))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "statements")) (EApp (EApp (EVar "M.delete") (EVar "path")) (EVar "stated")) (EApp (EApp (EApp (EVar "M.insert") (EVar "path")) (EVar "statements")) (EVar "stated"))))))
+(DTypeSig true "shownTo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ledger") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DFunDef false "shownTo" ((PVar "uri") (PVar "path") (PVar "ledger")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "lookup") (EVar "uri")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EFieldAccess (EVar "ledger") "lgShown")))))
 (DTypeSig false "mergePaths" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "mergePaths" ((PVar "files")) (EBlock (DoLet false false (PVar "byPath") (EApp (EApp (EVar "M.groupOn") (EVar "fst")) (EVar "files"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "M.getOr") (EListLit)) (EVar "path")) (EVar "byPath")))))) (EApp (EApp (EVar "dedupBy") (ELam ((PVar "s")) (EVar "s"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "files")))))))
 (DTypeSig true "publications" (TyFun (TyCon "Ledger") (TyFun (TyCon "Ledger") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Ledger"))))))

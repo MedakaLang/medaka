@@ -74,7 +74,7 @@ extract_function() {
   input=$2
   output=$3
   awk -v suffix="$suffix" '
-    $0 ~ ("^define i64 @.*__" suffix "\\(") { inside = 1 }
+    $0 ~ ("^define [a-z0-9 ]*@.*__" suffix "\\(") { inside = 1 }
     inside { print }
     inside && /^}/ { exit }
   ' "$input" > "$output"
@@ -193,7 +193,7 @@ ir_call_shape_ok() {
     putLimb__rw) expected='675383234 200' ;;
     *) return 1 ;;
   esac
-  actual=$(sed -n 's/.*call i64 @\([^ (]*\).*/\1/p' "$body" | cksum | awk '{ print $1 " " $2 }')
+  actual=$(sed -n 's/.*call i[0-9]* @\([^ (]*\).*/\1/p' "$body" | cksum | awk '{ print $1 " " $2 }')
   [ "$actual" = "$expected" ]
 }
 
@@ -261,11 +261,23 @@ u64_callees_ok() {
   [ "$(grep -c 'call i64 @mdk_u64__shift' "$dir.u64-bodies" || true)" -eq 0 ]
 }
 
+# Every local definition an audited body mentions is audited too, whatever width
+# it returns, and no audited body builds a closure over a lambda, whose body no
+# per-helper row would grade.
 emitted_local_closure_ok() {
   dir=$1
   prefix=$2
+  if grep -F -q '@mdk.gen.lambda.' "$dir"/*.ll; then return 1; fi
   for body in "$dir"/*.ll; do
-    sed -n "s/.*call i64 @mdk_${prefix}__\([^ (]*\).*/\1/p" "$body"
+    awk -v lead="@mdk_${prefix}__" '
+      /^define / { next }
+      {
+        while ((at = index($0, lead)) > 0) {
+          $0 = substr($0, at + length(lead))
+          match($0, /^[A-Za-z0-9_.$]*/)
+          print substr($0, 1, RLENGTH)
+        }
+      }' "$body"
   done | sort -u | while IFS= read -r callee; do
     [ -z "$callee" ] && continue
     [ -s "$dir/$callee.ll" ] || exit 1
@@ -315,14 +327,14 @@ helper_ir_ok() {
   if [ -n "$expected_allocs" ]; then
     [ "$(grep -F -c 'call ptr @mdk_alloc_atomic(' "$body" || true)" -eq "$expected_allocs" ] || return 1
   fi
-  branches=$(grep -c 'br i1' "$body" || true)
+  branches=$(grep -E -c 'br i1|^ *switch ' "$body" || true)
   comparisons=$(grep -E -c 'call i64 @mdk_value_(eq|ne|lt|le|gt|ge)\(' "$body" || true)
   hashes=$(grep -F -c 'call i64 @mdk_hash_bool(' "$body" || true)
   indices=$(grep -E -c 'call i64 @mdk_impl_(Array|zZbytes_2e_Bytes)_index\(' "$body" || true)
   sets=$(grep -E -c 'call i64 @mdk_(array|mut_bytes)__setInPlace\(' "$body" || true)
   makes=$(grep -E -c 'call i64 @mdk_(array_make|mut_bytes__make)\(' "$body" || true)
   copies=$(grep -F -c 'call i64 @mdk_array_copy(' "$body" || true)
-  total=$(grep -E -c 'call i64 @' "$body" || true)
+  total=$(grep -E -c 'call i[0-9]+ @' "$body" || true)
   [ "$branches" -eq "$expected" ] && [ "$comparisons" -eq "$expected_comparisons" ] &&
     [ "$hashes" -eq 0 ] && [ "$indices" -eq "$expected_indices" ] &&
     [ "$sets" -eq "$expected_sets" ] && [ "$makes" -eq "$expected_makes" ] &&
@@ -576,7 +588,9 @@ extract_source_decl() {
 # How many `ctEq` calls in $1 compare an argument with itself. The file is read
 # as one token stream with comments dropped, so a call split over continuation
 # lines is still one call; a column-0 line starts a new declaration, and no
-# argument is taken across it. Two arguments match when their tokens match
+# argument is taken across it. A line indented no deeper than the one before it
+# starts a new expression, so the last word of a `let` line is not applied to
+# the parenthesis or the operand that opens the next one. Two arguments match when their tokens match
 # after every parenthesis that wraps a single token or a whole argument is
 # removed, so `(digest)`, `( digest )` and `digest` are one text. A call's
 # arguments are the atoms after `ctEq`; past the `)` of a group in head
@@ -585,7 +599,14 @@ extract_source_decl() {
 # right section `(|> ctEq a)`.
 cteq_tautologies() {
   awk '
-    function push(t) { ntok++; tok[ntok] = t }
+    function push(t) { ntok++; tok[ntok] = t; line_of[ntok] = NR }
+    # Does token i open a new expression in its layout block? It does when it is
+    # the first of a line that is indented no deeper than the line before it.
+    function opens_line(i) {
+      return i > 1 && line_of[i] != line_of[i - 1] && indent[line_of[i]] <= indent[line_of[i - 1]]
+    }
+    # Is token i applied to by the token before it?
+    function applied(i) { return ends_atom(tok[i - 1]) && !opens_line(i) }
     function tokenize(s,    c, i, op) {
       while (length(s) > 0) {
         if (nest > 0) {
@@ -680,12 +701,15 @@ cteq_tautologies() {
         if (is_word(tok[q])) { s = q } else { s = open_at(q) }
         if (s == 0) { break }
         first = s
+        if (opens_line(s)) { break }
         q = s - 1
       }
       return first ? norm(first, p - 1) : ""
     }
     /^[[:space:]]*--/ && nest == 0 { next }
     {
+      match($0, /^[[:space:]]*/)
+      indent[NR] = RLENGTH
       if (nest == 0 && $0 ~ /^[^[:space:]]/) { push(";") }
       tokenize($0)
     }
@@ -703,7 +727,7 @@ cteq_tautologies() {
             if (e == 0) { break }
             arg[++nargs] = norm(j, e)
             j = e + 1
-          } else if (tok[j] == ")" && closed < opens && !ends_atom(tok[k - closed - 2])) {
+          } else if (tok[j] == ")" && closed < opens && !applied(k - closed - 1)) {
             closed++
             j++
           } else {
@@ -713,7 +737,7 @@ cteq_tautologies() {
         p = k - closed - 1
         if (nargs < 2 && p >= 1 && tok[p] == "|>") {
           if (p > 1 && tok[p - 1] == "(" && tok[j] == ")" && close_at(p - 1) == j &&
-              !ends_atom(tok[p - 2]) && starts_atom(tok[j + 1])) {
+              !applied(p - 1) && starts_atom(tok[j + 1])) {
             e = atom_end(j + 1)
             if (e > 0) { arg[++nargs] = norm(j + 1, e) }
           } else {
@@ -1335,9 +1359,8 @@ pass 'credential, JWT and session secret comparisons go only through crypto.hmac
 # argument carries a byte-domain door any more, and the formatter keeps
 # digestIs's shorter call on its declaration line. `credential_split.mdk` moves
 # that call onto a body line of its own so both sites are rewritten, as they
-# were before. Both are needed: credentialVerify's call follows a `let` whose
-# last token is a word, which the census's layout-blind tokenizer reads as an
-# application, so a partially-applied mutant there is seen only at digestIs.
+# were before. The two single-site mutants below rewrite credentialVerify's call
+# alone, which follows a `let` line ending in a word.
 awk '
   /^digestIs \(CredentialRecord _ _ digest\) derived = ctEq digest derived$/ {
     print "digestIs (CredentialRecord _ _ digest) derived ="
@@ -1521,6 +1544,25 @@ if secret_comparisons_ok "$WORK/credential_tautology_section_mutant.mdk" "$JWT" 
 fi
 pass 'credential tautological ctEq through a partial application is rejected by the secret-comparison census'
 
+for spec in \
+  'partially-applied:(ctEq digest) digest' \
+  'piped:digest |> ctEq digest' \
+  'sectioned:(|> ctEq digest) digest'
+do
+  shape=${spec%%:*}
+  mutant="$WORK/credential_single_site_$shape.mdk"
+  awk -v call="${spec#*:}" '
+    /^  ctEq digest derived$/ { print "  " call; n++; next }
+    { print }
+    END { exit !(n == 1) }
+  ' "$CREDENTIAL" > "$mutant" || fail "credentialVerify-only $shape tautology was constructed"
+  [ "$(cteq_tautologies "$mutant")" -eq 1 ] || fail "credentialVerify-only $shape tautology is counted once by the census"
+  if secret_comparisons_ok "$mutant" "$JWT" "$STORE" "$WORK/secret-credential-single-$shape"; then
+    fail "credentialVerify-only $shape tautology is rejected by the secret-comparison census"
+  fi
+  pass "credentialVerify-only $shape tautology is rejected by the secret-comparison census"
+done
+
 awk '
   /^import crypto\.hmac\.\{ctEq\}$/ {
     print
@@ -1627,6 +1669,18 @@ extract_function rawFe "$WORK/field_emit.ll" "$WORK/field-ir/rawFe.ll"
 raw_accessor_ir_ok "$WORK/field-ir/rawFe.ll" || fail 'field opaque-value accessor has only invariant representation dispatch'
 emitted_local_closure_ok "$WORK/field-ir" field_emit || fail 'field emitted local call graph is closed'
 pass 'field emitted local call graph is closed, including the raw workers'
+for planted in \
+  'call i32 @mdk_field_emit__narrowLeak__rw(i32 %x)' \
+  'store i64 ptrtoint (ptr @mdk.gen.lambda.6d..0 to i64), ptr %p'
+do
+  rm -rf "$WORK/field-ir-planted"
+  cp -R "$WORK/field-ir" "$WORK/field-ir-planted"
+  printf '  %s\n' "$planted" >> "$WORK/field-ir-planted/feAdd.ll"
+  if emitted_local_closure_ok "$WORK/field-ir-planted" field_emit; then
+    fail "an ungraded callee is rejected: $planted"
+  fi
+  pass "an ungraded callee is rejected: $planted"
+done
 u64_callees_ok "$WORK/field_emit.ll" "$WORK/field-ir" || fail 'field limb helpers make no u64 shift call and only allowlisted straight-line u64 calls'
 pass 'field limb helpers make no u64 shift call and only allowlisted straight-line u64 calls'
 extract_function subPSelect__rw "$WORK/field_emit.ll" "$WORK/select-current.ll"

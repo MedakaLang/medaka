@@ -6,14 +6,15 @@
 
 import support.util.{anyList, contains, filterList, joinWith, listLen, reverseL}
 import support.opcount.{opBump}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.effect_domain.{Param}
 import types.effect_authority.{
-  Authority(..), Authvar, GrantShape(..), authJoin, authSub, authConst,
-  authvarDefaultName, authGrantShape, authIsTop, authNorm, renderAuthorityWith
+  Authority(..), Authvar, GrantShape(..), authJoin, authJoinOnto, authSub,
+  authConst, authvarDefaultName, authGrantShape, authIsTop, authNorm,
+  renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
-import map.{Map, has, insert}
+import map.{Map, entries, has, insert}
 
 -- A label is its spelling together with the identity of the declaration it
 -- names: `OriginBuiltin` for the language's own labels, the declaring module
@@ -56,12 +57,6 @@ atomKey (Atom l _) = labelKey l
 export
 atomAuth : Atom -> Authority
 atomAuth (Atom _ a) = a
-
--- An atom as one atom per term of its authority.
-export
-atomTerms : Atom -> List Atom
-atomTerms (Atom l (AJoin (ms@(_ :: _)))) = map (Atom l) ms
-atomTerms a = [a]
 
 -- The labels whose calls the runtime holds to the bounds in force. A comment or
 -- name that says "file bound" means a bound on any of them.
@@ -209,16 +204,23 @@ atomsNorm xs = atomsFromIndex (atomIndex xs omEmpty)
 -- Rows normally contain one or two labels, where a tree would be needless
 -- allocation. Once a row grows past that fixed small case, index by the sort
 -- key. The map's in-order keys also retain the canonical rendering order.
--- `authJoin x old` deliberately matches atomInsert: a later occurrence is
--- joined into the earlier one in the same direction.
-atomIndex : List Atom -> OrdMap Atom -> OrdMap Atom
+-- A label's authorities are gathered latest first and joined at the end, a
+-- later occurrence onto the earlier ones as `atomInsert` joins them.
+atomIndex : List Atom -> OrdMap Gathered -> OrdMap Gathered
 atomIndex [] m = m
 atomIndex (x :: xs) m =
   let k = sortKey x
   let next = match omLookup k m
-    None => x
-    Some old => Atom (atomLabelOf old) (authJoin (atomAuth x) (atomAuth old))
+    None => Gathered (atomLabelOf x) [atomAuth x]
+    Some (Gathered label auths) => Gathered label (atomAuth x :: auths)
   atomIndex xs (omInsert k next m)
+
+-- One label's first spelling and the authorities it was written at.
+data Gathered = Gathered EffLabel (List Authority)
+
+joinGathered : Gathered -> Atom
+joinGathered (Gathered label [auth]) = Atom label auth
+joinGathered (Gathered label auths) = Atom label (authJoinOnto auths)
 
 atomIndexFirst : List Atom -> OrdMap Atom -> OrdMap Atom
 atomIndexFirst [] m = m
@@ -226,14 +228,8 @@ atomIndexFirst (x :: xs) m = match omLookup (sortKey x) m
   None => atomIndexFirst xs (omInsert (sortKey x) x m)
   Some _ => atomIndexFirst xs m
 
-atomsFromIndex : OrdMap Atom -> List Atom
-atomsFromIndex m = atomsFromKeys (omKeys m) m
-
-atomsFromKeys : List String -> OrdMap Atom -> List Atom
-atomsFromKeys [] _ = []
-atomsFromKeys (k :: ks) m = match omLookup k m
-  Some atom => atom :: atomsFromKeys ks m
-  None => atomsFromKeys ks m
+atomsFromIndex : OrdMap Gathered -> List Atom
+atomsFromIndex m = map (kv => joinGathered (snd kv)) (entries m)
 
 export
 atomsUnion : List Atom -> List Atom -> List Atom

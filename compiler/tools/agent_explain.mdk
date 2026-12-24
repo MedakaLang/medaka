@@ -69,6 +69,12 @@ explainAt observed place = match observed.obSites
           (map (judged observed) (filter (near place) some))
           (length some)
 
+{- | Every dispatch the check recorded for the module, each with what may be said of
+   it, or `None` where the check recorded nothing of the module. -}
+export
+explainAll : Observation -> Option (List Finding)
+explainAll observed = map (map (judged observed)) observed.obSites
+
 judged : Observation -> DispatchSite -> Finding
 judged observed site =
   Finding site (verdictOn (observed.obErrors > 0) site.dsGoal site.dsEvidence)

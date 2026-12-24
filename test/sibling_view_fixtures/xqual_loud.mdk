@@ -1,0 +1,12 @@
+-- The other module: its `step` and its function `ring` print.
+export
+step : Int -> <Stdout> Int
+step n =
+  putStrLn "step"
+  n
+
+export
+ring : Int -> <Stdout> Int
+ring n =
+  putStrLn "ring"
+  n

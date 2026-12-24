@@ -12,25 +12,32 @@ checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
-checkImplHeadRigidity : ModuleCtx -> String -> String -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
-checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> List ImplRow -> Decl -> Unit
+checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
+checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> (Map Int Unit, Map Int Unit) -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
+cohCandidates : CohEntry -> Map String CohFile -> List CohImpl
 cohClassify : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> CohImpl -> CohScan -> CohScan
+cohEntryOf : (Int, CohImpl) -> CohEntry
+cohFileFor : String -> Map String CohFile -> CohFile
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
 cohHardInScope : CohSweep -> String -> String -> Bool
 cohHardMsg : CohImpl -> List Mono -> List Mono -> String -> String -> String
+cohHeadOf : List Mono -> Option String
 cohImplIface : CohImpl -> IfaceRef
 cohImplIfaceName : CohImpl -> String
 cohImplLoc : CohImpl -> Option Loc
 cohImplOfRow : ModuleCtx -> ImplRow -> CohImpl
 cohIncomparableMsg : String -> List Mono -> List Mono -> String -> String -> String
+cohIndexDrop : CohEntry -> Map String CohFile -> Map String CohFile
+cohIndexOf : List CohEntry -> Map String CohFile
 cohIsCrossModule : String -> String -> Bool
 cohKeepFirst : Option a -> Option a -> Option a
+cohMerge : List CohEntry -> List CohEntry -> List CohEntry
 cohMutuallySubsumes : List Mono -> List Mono -> Bool
 cohPairsPrelude : String -> String -> Bool
 cohPreludeOrd : Int
@@ -39,13 +46,13 @@ cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohRanked : ModuleCtx -> ImplEnv -> CohImpl -> CohImpl -> Bool
 cohReaches : Map String (Map String Unit) -> String -> String -> Bool
+cohRefile : (List CohEntry -> List CohEntry) -> CohEntry -> Map String CohFile -> Map String CohFile
 cohRowsOf : ImplEnv -> List ImplRow
 cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 cohSameIface : IfaceRef -> IfaceRef -> Bool
 cohScan : CohSweep -> (CohImpl -> CohImpl -> Bool) -> List CohImpl -> List CohImpl -> CohScan
 cohScanDone : CohScan -> Bool
 cohScanInner : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> List CohImpl -> CohScan -> CohScan
-cohScanOuter : CohSweep -> (CohImpl -> CohImpl -> Bool) -> List CohImpl -> List CohImpl -> CohScan -> CohScan
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohStep : Mono -> Mono -> MStep Int Mono Mono
 cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool
@@ -66,7 +73,7 @@ headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List K
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
 implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
-implBodyHead : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> (List (String, Mono), SigVars, List Mono)
 implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)
@@ -128,7 +135,7 @@ substParams : List String -> List (String, Ty) -> List Ty
 superHeadCovers : List Ty -> List Ty -> Bool
 superHeadStep : Ty -> Ty -> MStep String Ty Ty
 superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
-superNamed : SuperCheck -> Ref (List (Int, String))
+superNamed : SuperCheck -> Ref TypeNames
 superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
 typeVarNames : List (String, Mono) -> List (Int, String)
 uOblIsDecidableNow : GraphCtx -> UObligation -> Bool

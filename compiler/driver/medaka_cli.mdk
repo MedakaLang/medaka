@@ -11,10 +11,8 @@ import fs.{errCode, isDir}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
 }
--- compiler/driver/medaka_cli.mdk — the native `medaka` CLI dispatcher (Phase C
--- Slice 0+1).  Compiled natively (`medaka build compiler/driver/medaka_cli.mdk -o
--- ./medaka`) this is a Medaka CLI replacing bin/main.ml's check/fmt/new
--- subcommands with no OCaml at runtime.
+-- compiler/driver/medaka_cli.mdk — the `medaka` CLI dispatcher, the entry
+-- `make medaka` compiles to `./medaka`.
 --
 --   ./medaka check <file.mdk>     type-check (parse→…→typecheck), via check.runCheck
 --   ./medaka fmt [--stdout|--check|--write] <file.mdk>   format (default: --check, read-only; --write rewrites)
@@ -130,25 +128,27 @@ import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
 import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
-  loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
-  typedFile, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, foreignFiles, projectTrust, heldTrust,
-  stdlibOwnership, EntryTrust
+  loadProgramFilesLocatedE, loadProgramFilesUsing, heldSourceOverride,
+  readOnceFault, readSourceE, readTargetE, readKeptTarget, typedFile,
+  targetSearchRoots, sourceNotUtf8Message, dropPathTriple, modIdToPath,
+  findProjectRoot, foreignFiles, projectTrust, heldTrust, stdlibOwnership,
+  EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
   cliStdlibExports,
   envelopeWithNotes,
+  entryParseErrorText,
+  loadFailureText,
   ppParseError,
 }
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  CheckFiles(..), ppDiagOrBare, loadErrorText, desugaredModPairs,
-  CheckDrive(..), CheckDump(..), frontEnd, checkFrontDrive, FrontProgram(..),
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), FrontDriveIn(..),
-  ppDiagCliSrc, parseErrDiag, ppDiagCliLines, ppDiagBuckets,
-  stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax,
-  Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
+  CheckFiles(..), ppDiagOrBare, frontProgramOf, CheckDrive(..), CheckDump(..),
+  frontEnd, checkFrontDrive, FrontProgram(..), FrontInput(..), FrontPolicy(..),
+  FrontOutput(..), FrontDriveIn(..), ppDiagCliSrc, ppDiagCliLines,
+  ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..),
+  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
   pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
   CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
   readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
@@ -535,7 +535,7 @@ dispatchSub help _ ("-h" :: _) =
   stageExit 0
 dispatchSub _ run rest = run rest
 
--- ── usage (mirrors bin/main.ml print_usage) ───────────────────────────────
+-- ── usage ─────────────────────────────────────────────────────────────────
 -- Takes Unit so the interpreter's top-level-value evaluation doesn't fire its
 -- IO eagerly (native build only runs main); native CLI prints it on demand.
 usage : Unit -> <IO> Unit
@@ -593,13 +593,11 @@ cliStdlibExportsEnv names =
 -- check.runCheck, prints schemes/diagnostics.  Mirrors check_main.mdk; exit 0
 -- (runCheck reports diagnostics in-band, like the interpreted driver).
 --
--- DRIVER-COLLAPSE Phase 4 (OPTION A): `check` now RESOLVES imports.  We load the
--- entry + its transitive imports via loadProgram (same roots/priority as run/build)
--- and route by module count: a 1-module load (no non-core imports) goes through the
--- single-file runCheck (full prelude+user scheme dump, byte-identical to the old
--- behaviour — keeps the no-import goldens green); a multi-module load goes through
--- the multi-module report (resolve + per-module-frame typecheck), so a valid
--- cross-module reference reports import-aware diagnostics instead of `UnknownModule`.
+-- `check` loads the entry and its transitive imports by the same roots and
+-- priority as run/build and routes by module count: a one-module load (no
+-- non-core imports) goes through the single-file runCheck (full prelude and user
+-- scheme dump); a multi-module load goes through the multi-module report (resolve
+-- and per-module-frame typecheck).
 checkHelpText : String
 checkHelpText = stringConcat [
   "medaka check — Type-check a file without running it\n", "\n", "Usage:\n",
@@ -736,6 +734,7 @@ runCheckCmd argv =
             runCheckJsonCmd
               CheckFiles {
                 cfParse = parseModule,
+                cfRead = _ => None,
                 cfSeed = seedCheckedLibraries dieMsg prelude,
                 cfHeads = servedHeadsUnlessProfile,
                 cfTrace = None,
@@ -747,7 +746,7 @@ runCheckCmd argv =
               csrc
               target
               stdlibDir
-          else match readVerbTarget "check" target
+          else match readKeptTarget "check" target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
             -- (line ~678): plain loadProgram uses placeholder-loc `parse`,
@@ -755,13 +754,9 @@ runCheckCmd argv =
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
             Ok tsrc =>
-              match loadProgramFilesUsing parseModule (_ => None) target roots
-                Err lerr => match parseResult tsrc
-                  Err e => dieMsg (ppParseError tsrc target e)
-                  Ok _ =>
-                    emitAbortTotal ()
-                    ePutStrLn (loadErrorText (Some stdlibDir) tsrc target lerr)
-                    stageExit 1
+              let held = heldSourceOverride target tsrc
+              match loadProgramFilesUsing parseModule held target roots
+                Err lerr => dieMsg (loadFailureText stdlibDir tsrc target lerr)
                 Ok (modsWithPath, notes) =>
                   emitOverrideNotes notes
                   let mods = map dropPathTriple modsWithPath
@@ -865,9 +860,8 @@ checkChildReport types file (Ok (code, out, err)) =
 checkChildReport _ file (Err e) =
   ePutStrLn "medaka check: \{file}: \{e}"
   False
--- G1: print the report (byte-identical stdout for no-import files:
--- diff_native_cli gate), then gate the EXIT CODE on the error predicate
--- so CI `$?` matches OCaml `check` (exit 1 on any error).
+-- Print the report, then take the exit code from the error predicate: 1 on any
+-- error, so CI reads `$?`.
 
 -- A load error (missing/cyclic import) is reported verbatim, like
 -- build/run; exit 1.  No-fixture single-file files never error here.
@@ -878,7 +872,7 @@ checkChildReport _ file (Err e) =
 -- import-resolving report.  `mods` is dependency-first, entry last.
 -- `target` is passed for positioned error output (Stage-A: file:line:col: message).
 --
--- 0.1.0 preview UX (audit #6): bare `medaka check` on a clean single-file
+-- Bare `medaka check` on a clean single-file
 -- program would dump the ~120-line prelude `=== TYPES ===` scheme corpus
 -- ahead of the user's own bindings — noisy and beginner-unfriendly. `typesMode`
 -- (the `--types` flag) opts back into that full dump, byte-identical to the
@@ -912,9 +906,7 @@ checkRoute : (Unit -> <IO> OrdMap Unit) ->
 checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
   -- One desugar per module for the whole check: resolve, the drive and the entry
   -- exhaust read these same trees.
-  let program = match modsWithPath
-    [m] => FrontFile m
-    _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)
+  let program = frontProgramOf modsWithPath []
   let front = frontEnd cliStdlibExportsEnv (checkFrontDrive
     target
     roots) FrontInput {
@@ -1127,16 +1119,13 @@ requireArgs sp argv = match parse sp argv
     Args { given = [], positionals = [], rest = [], aliases = [] }
 
 -- ── check --json ───────────────────────────────────────────────────────────
--- Mirrors OCaml's `check --json` (bin/main.ml line ~863):
---   analyze_project → all_diagnostics_to_json → print_endline → exit
--- Key ordering matches OCaml/Yojson alphabetical insertion:
+-- Keys are in alphabetical order:
 --   file entry:   file, diagnostics
 --   diagnostic:   message, range, severity, source
 --   range:        end, start
 --   position:     character, line
 
--- Run check --json: mirrors OCaml's check --json (analyze_project → JSON).
--- Loads the graph once with the located loader and runs one `frontEnd` over it
+-- Run check --json.  Loads the graph once with the located loader and runs one `frontEnd` over it
 -- (`checkJsonFileParts`), enveloped by module count as `checkRoute` reports.
 -- When the load fails, the ENTRY's parse errors are detected FIRST via
 -- parseResult; an IMPORTED module's are reported by the loader itself (#100),
@@ -1152,9 +1141,8 @@ requireArgs sp argv = match parse sp argv
 -- file-not-found diagnostic instead of falling into `checkJsonFile`'s import
 -- loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
 -- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
--- swallows the error as `""`). This guard only validates readability; the
--- content it reads is discarded and `checkJsonFile` re-reads `target` for the
--- real run with full import resolution and the CLI's stdlib file readers.
+-- swallows the error as `""`). The text read here is the text checked: the
+-- load and the rendering take it through `cfRead`, so the target is read once.
 runCheckJsonCmd : CheckFiles ->
   Bool ->
   Float ->
@@ -1165,14 +1153,15 @@ runCheckJsonCmd : CheckFiles ->
   String ->
   <IO> Unit
 runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
-  match readSourceE target
+  match readTargetE target
     Err e =>
       emitAbortTotal ()
       println (cjSourceReadJson target e)
       stageExit 1
-    Ok _ =>
+    Ok tsrc =>
+      let held = { files | cfRead = heldSourceOverride target tsrc }
       let (cj, hasErr, drive) =
-        checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts held allowInternal rsrc csrc target stdlibDir
       let refused =
         if hasErr then
           None
@@ -1221,7 +1210,7 @@ runBuildJsonCmd : Args ->
   BuildTarget ->
   <IO> Unit
 runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
-  match readSourceE input
+  match readTargetE input
     Err e =>
       println (cjSourceReadJson input e)
       stageExit 1
@@ -1283,14 +1272,15 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
                   notices
                   (envelopeWithNotes entry rep.notes envelope))
               stageExit 1
-            -- A build-stage FAILURE already carried its notes: they are
-            -- part of the rendered message, exactly as the plain CLI
-            -- prints them, inside the one R-BUILD-FAILED diagnostic.
+            -- A build-stage failure is one R-BUILD-FAILED diagnostic with the
+            -- build's notes after it, each a diagnostic of its own severity.
             None =>
+              let failure =
+                cjBuildFailedJson input (ppBuildReport { rep | notes = [] })
               println
                 (withPreludeFields
                   notices
-                  (cjBuildFailedJson input (ppBuildReport rep)))
+                  (envelopeWithNotes input rep.notes failure))
               stageExit 1
 
 -- `build --json`'s stale lines, carried in its envelope as the field each
@@ -1582,7 +1572,7 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 -- its own original codes, unchanged). `changed` is only meaningful for
 -- `FmtWrite` — every other mode returns `False` for it.
 fmtOneReport : FmtMode -> String -> <IO> (Bool, Bool)
-fmtOneReport mode file = match readSourceE file
+fmtOneReport mode file = match readForFmt mode file
   Err e =>
     ePutStrLn (sourceReadLine file e)
     (True, False)
@@ -1658,8 +1648,13 @@ firstChangedLine n (x :: xs) (y :: ys) =
   if x == y then firstChangedLine (n + 1) xs ys else n
 firstChangedLine n _ _ = n
 
+-- `fmt --write` writes the file back; the other modes read it once.
+readForFmt : FmtMode -> String -> <FileRead> Result (Option String) String
+readForFmt FmtWrite file = readTargetE file
+readForFmt _ file = readSourceE file
+
 fmtOne : FmtMode -> String -> <IO> Unit
-fmtOne mode file = match readSourceE file
+fmtOne mode file = match readForFmt mode file
   Err e => dieMsg (sourceReadLine file e)
   -- PARSE-ERROR-LOCATION Stage 1: surface a located parse error before
   -- formatSource's panicking `parse` fires a bare `parse error`.
@@ -1908,23 +1903,18 @@ runAddCmd argv =
   if code == 0 then () else stageExit code
 
 -- ── build ─────────────────────────────────────────────────────────────────
--- Mirrors bin/main.ml's `build` arm (Build_cmd.run) + build_main.mdk: parse
--- `<entry.mdk> [-o <out>]`, then drive build_cmd.runBuild (emit IR via a fresh
+-- Parse `<entry.mdk> [-o <out>]`, then drive build_cmd.runBuild (emit IR via a fresh
 -- emitter subprocess → clang + C runtime + Boehm GC → native binary).  Paths
 -- come from the environment (MEDAKA_ROOT/MEDAKA/CC) since compiler has no
 -- getcwd/executable_name extern.  MEDAKA defaults to "./medaka" so a build with
--- no MEDAKA set re-invokes THIS native binary as the emitter host (no OCaml).
+-- no MEDAKA set re-invokes this binary as the emitter host.
 -- `build`'s whole flag vocabulary, as `buildUsage` documents it.  `--release`
 -- is deliberately ABSENT — a native build is always optimized, so there is no
--- mode to select.  `runHelpText` must not cross-reference it as if `build` had
--- it (exemplar X7); S-help-truthfulness fixed the SENTENCE rather than adding
--- an arm, and test/diff_compiler_cli_help_conformance.sh property B now keeps
--- any help text from citing a `medaka <verb> --flag` that verb does not parse.
--- Under C2 a typed `build --release` reads back as a named rejection listing
--- what build really takes, instead of the argument-COUNT error it once gave.
+-- mode to select, and `runHelpText` must not cross-reference it as if `build`
+-- had it: test/diff_compiler_cli_help_conformance.sh property B keeps any help
+-- text from citing a `medaka <verb> --flag` that verb does not parse.
 -- Declaration ORDER is the `(known: …)` roster order (`rosterOf` renders every
--- name of every flag in declaration order), so it reproduces the old
--- `buildBoolFlags ++ buildValueFlags` rendering exactly.
+-- name of every flag in declaration order).
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as the input
 -- file; it is rejected as an unknown flag, like `--x`.
 buildArgSpec : ArgSpec
@@ -1946,8 +1936,7 @@ buildArgSpec =
           "build a binary that does not hold itself to its manifest with the kernel",
         value ["-o"] "PATH" "output path for the binary",
         -- `value`, not `oneOf`: the rejection sentence for a bad target is
-        -- `lookupProfile`'s own `unknown target '…' (known: …)`,
-        -- and this slice keeps every hand-written sentence verbatim.
+        -- `lookupProfile`'s own `unknown target '…' (known: …)`.
         value ["--target"] "PROFILE" "target profile to build for",
         value ["--emit-rt-obj"] "PATH" "precompile the C runtime to an object",
         value
@@ -2031,6 +2020,9 @@ runBuildPlainCmd a =
       else
         if isDir input == Ok True then
           dieMsg "medaka build: \{input}: Is a directory"
+        match readOnceFault input
+          Some why => dieMsg "medaka build: \{input}: \{why}"
+          None => ()
         let target = buildTargetOrDie a input
         perfArm perfT0
         let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
@@ -2241,22 +2233,20 @@ finishBuildArgs [input] out target = Ok (typedFile input, out, target)
 finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 
 -- ── test ──────────────────────────────────────────────────────────────────
--- Mirrors bin/main.ml's `test` arm + test_main.mdk: read <MEDAKA_ROOT>/stdlib/
--- {runtime,core}.mdk, then drive test_cmd.runTest (doctests + prop tests).
--- runTest reads the three sources itself and prints the report in-band; since
--- P0-212 a read error (prelude OR target) makes runTest return False (a file
+-- Read <MEDAKA_ROOT>/stdlib/{runtime,core}.mdk, then drive test_cmd.runTest
+-- (doctests + prop tests).
+-- runTest reads the three sources itself and prints the report in-band; a read
+-- error (prelude OR target) makes runTest return False (a file
 -- that can't even be opened is a FAILURE, not a vacuous pass — only a file
 -- that parses clean with zero doctests/props is vacuously True).  Roots mirror
 -- run: the entry's dir (user modules shadow stdlib) then MEDAKA_ROOT/stdlib.
 --
--- Target resolution (#82 row 2): mirrors `medaka lint`/`medaka fmt` — a single
--- literal-file arg keeps the EXACT original single-file path (byte-for-byte,
--- same `runTest` call), so this is backward-compatible.  A directory arg, a
+-- Target resolution mirrors `medaka lint`/`medaka fmt`: a single literal-file
+-- arg is one `runTest` call.  A directory arg, a
 -- `medaka.toml` project dir, or multiple args are expanded via the SAME
 -- `expandLintTarget`/`collectMdkFiles` walk lint/fmt use, and every resolved
 -- `.mdk` file is tested in turn, aggregating: exit nonzero iff ANY file's
--- tests failed OR couldn't be read (this is also what makes the #212 exit-0
--- bug go away for the directory/project route, not just the single-file one).
+-- tests failed OR couldn't be read.
 -- Bare `medaka test <file>` runs the native engine alone; `--native` is
 -- sugar for that same `--engines native`, never an addition to the
 -- interpreter. `--engines eval` selects the interpreter, `--engines wasm` the
@@ -2430,8 +2420,7 @@ runTestProjectCmd options report seedOpt =
 -- `medaka test` report, matching `medaka lint --json`'s flag convention (one
 -- JSON object to stdout, exit 1 iff the run failed; an aborted run writes its
 -- envelope to stderr and leaves stdout empty).  Single-file only for
--- now (mirrors this slice's scope — the directory/multi-target walk stays
--- human-text-only).
+-- now: the directory/multi-target walk stays human-text-only.
 --
 -- `mcp.mdk`'s `testReportJson` is a different envelope: medaka_test does not run
 -- the `test "…"` phase, and the JSON and human arms of `medaka test` agree on all
@@ -2452,8 +2441,8 @@ runTestJsonCmd options path =
   let r = do
     inputs <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude inputs
-    source <- readVerbTarget "test" path
-    _ <- parseTargetOrRefuse path source
+    source <- readKeptTarget "test" path
+    _ <- parseTargetOrRefuse stdlibDir path source
     let target = parsedTarget stdlibDir path source
     let _ =
       recordSelected
@@ -2479,17 +2468,23 @@ runTestJsonCmd options path =
 -- The located parse refusal the human arm prints (`runTestUnderProfile`), as an
 -- `Err`, so a parse error under `--json` never reaches the panicking
 -- `parsedTarget`.
-parseTargetOrRefuse : String -> String -> Result String Unit
-parseTargetOrRefuse target tsrc = match parseTargetResult tsrc
-  Err e => Err (ppDiagCliSrc tsrc target (parseErrDiag target e))
+parseTargetOrRefuse : String -> String -> String -> <IO> Result String Unit
+parseTargetOrRefuse stdlibDir target tsrc = match parseTargetResult tsrc
+  Err e =>
+    Err
+      (entryParseErrorText
+        stdlibDir
+        tsrc
+        target
+        (targetSearchRoots stdlibDir target)
+        e)
   Ok _ => Ok ()
 
 -- Directory/project/multi-target path: expand every target to concrete .mdk
 -- files (SAME walk as lint/fmt), then run+aggregate.  C3
 -- (docs/ops/CLI-CONFORMANCE.md §3): an empty resolved set (empty dir, or a dir
 -- with no .mdk files) is a USAGE ERROR — `(stderr, 1)`, the ONE pair every verb
--- now uses for "no .mdk files found" — and no longer the vacuous exit-0 pass it
--- would otherwise be.  A test command that ran zero tests and exited 0 is precisely the
+-- uses for "no .mdk files found".  A test command that ran zero tests and exited 0 is precisely the
 -- "didn't run looks like passed" failure the test arc exists to close.
 -- `runTest`'s single-file zero-doctest pass is a DIFFERENT case and unchanged:
 -- there a file was resolved and examined, and it had nothing to assert.
@@ -2562,8 +2557,12 @@ runDocTargets (target :: _) =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    tsrc <- readVerbTarget "doc" target
-    let _ = orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
+    tsrc <- readKeptTarget "doc" target
+    let _ =
+      orExit
+        (mapErr
+          (entryParseErrorText stdlibDir tsrc target roots)
+          (parseResult tsrc))
     Ok
       (putStr (runDoc prelude.pnRuntimeSrc prelude.pnCoreSrc tsrc target roots))
   match r
@@ -2624,7 +2623,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
   where
     go [] = Ok []
     go (target :: rest) = do
-      tsrc <- readVerbTarget "doc" target
+      tsrc <- readKeptTarget "doc" target
       match docParseError target tsrc
         Some msg => Err msg
         None =>
@@ -2680,12 +2679,11 @@ writeLibraryFile outDir name contents =
     Err msg => dieMsg (pathFailure "medaka doc:" (joinPath outDir name) msg)
 
 -- ── check-policy ───────────────────────────────────────────────────────────
--- WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md.  Mirrors bin/main.ml's `check-policy`
--- arm: parse `--allow L1,L2,… / --fn name / <file>`, load and analyze the
+-- Parse `--allow L1,L2,… / --fn name / <file>`, load and analyze the
 -- target as `manifest` does (`analyzeTarget`), read the named fn's inferred
 -- effect row, and accept (+ run on a sample request) or reject (+ print the
 -- call chain) per the policy.  We print the report and exit 0 (accept) / 1
--- (reject).  Defaults (allow "Cache,Log", fn "transform") match the oracle.
+-- (reject).  Defaults are allow "Cache,Log" and fn "transform".
 checkPolicyHelpText : String
 checkPolicyHelpText = stringConcat [
   "medaka check-policy — Check a plugin's inferred effects against an allow-list\n",
@@ -2783,11 +2781,9 @@ analyzeTarget verb target fn =
   let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
-  let tsrc = orExit (readVerbTarget verb target)
+  let tsrc = orExit (readKeptTarget verb target)
   match loadProgramFilesLocatedE (_ => None) target roots
-    Err lerr => match parseResult tsrc
-      Err e => Err (ppParseError tsrc target e)
-      Ok _ => Err (loadErrorText (Some stdlibDir) tsrc target lerr)
+    Err lerr => Err (loadFailureText stdlibDir tsrc target lerr)
     Ok modsWithPath =>
       analyzeLoaded prelude target roots stdlibDir fn modsWithPath
 
@@ -2869,7 +2865,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
             Ok analysis
 
 -- ── manifest ─────────────────────────────────────────────────────────────────
--- WS-1c of EFFECTS-CONFORMANCE-ROADMAP.md.  Emit a module's verified capability
+-- Emit a module's verified capability
 -- manifest as a TOML artifact.  Given a source file and an optional --fn name
 -- (default "main"), typechecks the file, reads the named fn's inferred effect
 -- row, and prints:
@@ -2882,7 +2878,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
 -- Labels sorted ascending (stable output).  Prefix-param → string TOML value;
 -- ⊤/Unit param → boolean `true`.
 --
--- WS-1c (deferred): Wasm custom section embedding (see
+-- The manifest is not embedded in a Wasm binary (see
 -- compiler/tools/check_policy.mdk comment + EFFECTS-SEMANTICS.md §7).
 manifestHelpText : String
 manifestHelpText = stringConcat [
@@ -3490,8 +3486,7 @@ assertLintTargetsExist targets =
 -- is the enforcement.  Yes, `files == []` already exits on the usage line — but that is
 -- an accident of "no targets means nothing to do", and a later refactor that gave the
 -- command a default corpus would silently turn `medaka snapshot --bless` into
--- bless-the-world.  OCaml's promote has a scope and deliberately no `make all`; naming
--- what you approve is the ONLY friction that survives with no CI in the loop, so it gets
+-- bless-the-world.  Naming what you approve is the ONLY friction that survives with no CI in the loop, so it gets
 -- its own guard with its own reason attached, not a side effect of another check.
 --
 -- Targets are FIXTURES (`.mdk`), never snapshot `.md` files — in either direction, for
@@ -3655,13 +3650,11 @@ snapshotStages a = match flagValue "--stages" a
       stageExit 1
       []
 
--- The hand-rolled flag and target scans are gone: `Args.positionals` is exactly
--- the non-flag args minus every value-taking flag's VALUE, and `flagValue` is
--- the first-occurrence read they performed.
+-- `Args.positionals` is exactly the non-flag args minus every value-taking
+-- flag's VALUE, and `flagValue` reads the first occurrence.
 
 -- ── repl ──────────────────────────────────────────────────────────────────
--- Mirrors bin/main.ml's `repl` arm (Repl.run) + repl_main.mdk: read
--- MEDAKA_ROOT/stdlib/{runtime,core}.mdk, init the session, then run the
+-- Read MEDAKA_ROOT/stdlib/{runtime,core}.mdk, init the session, then run the
 -- interactive REPL loop.
 --
 -- Usage text for `medaka repl --help` / `-h` — mirrors lspUsageLine's shape
@@ -3735,8 +3728,7 @@ startRepl session =
     Ok v => v
 
 -- ── lsp ───────────────────────────────────────────────────────────────────
--- Mirrors bin/main.ml's `lsp` arm (Lsp_server.run) + lsp_main.mdk: read
--- MEDAKA_ROOT/stdlib/{runtime,core}.mdk, then run the JSON-RPC-over-stdio
+-- Read MEDAKA_ROOT/stdlib/{runtime,core}.mdk, then run the JSON-RPC-over-stdio
 -- loop (initialize handshake + publishDiagnostics on didOpen/didChange).
 --
 -- Usage text for `medaka lsp --help` / `-h` — mirrors mcpUsageLine's one-line

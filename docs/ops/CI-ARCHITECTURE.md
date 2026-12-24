@@ -312,7 +312,8 @@ files the queue can read without a compiler.
   neither `pull_request` nor `merge_group` · `detect` resolved no changed files ·
   no manifest-bearing project resolved · a project named `full` or `none` · **a
   changed path that decides the scoping** (`.github/**`, `test/gates.toml`,
-  `test/preflight.sh`; `isScopingPath` in `gate_cmd.mdk`) · preflight exiting
+  `test/preflight.sh`; `isScopingPath` in `gate_cmd.mdk`) · a changed path under `runtime/` outside
+  `runtime/vm/`, which every built program links (`isLinkedRuntimePath`) · preflight exiting
   nonzero on the project paths · preflight printing `FULL` or `UNMAPPED` for them ·
   a derived gate whose registry `project` cannot be resolved · project paths that
   derived zero project gates. The scoping-path rule is what keeps the narrowing

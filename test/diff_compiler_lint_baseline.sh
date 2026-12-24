@@ -120,10 +120,13 @@ RULES="$LINT_BASELINED"
 ONLY="$LINT_ONLY"
 [ -n "$LINT_DENY" ] || { echo "could not list the gated lint rules from $MEDAKA"; exit 2; }
 
-# Every top-level directory with a tracked .mdk outside test/: the projects the
-# hook can lint.
-targets="$(git ls-files -- '*.mdk' ':(exclude)test/**' | sed -n 's,/.*,,p' | sort -u | tr '\n' ' ')"
-[ -n "$targets" ] || { echo "no lint roots found under $ROOT"; exit 2; }
+# Every .mdk outside test/, by name and not by directory: `medaka lint <dir>` walks
+# what is on disk, build output under playground/dist/ included (#4941). An untracked
+# file is linted, an ignored one is not.
+targets="$(git ls-files -co --exclude-standard -- '*.mdk' ':(exclude)test/**' | LC_ALL=C sort -u |
+  while IFS= read -r t; do [ ! -f "$t" ] || printf '%s ' "$t"; done)"
+roots="$(printf '%s' "$targets" | tr ' ' '\n' | sed -n 's,/.*,,p' | sort -u | tr '\n' ' ')"
+[ -n "$targets" ] || { echo "no lint targets found under $ROOT"; exit 2; }
 
 if [ "${1:-}" = "--write" ]; then
   # shellcheck disable=SC2086
@@ -277,8 +280,8 @@ rm -f "$log" "$crosslog"
 # ── assertion 3: the hook's allowance for a staged file outside the roots ───
 # `.githooks/pre-commit` passes over a cross-file error that involves a staged
 # file outside CROSS_ROOTS when the lint of a parent's blobs prints the same
-# error; test/precommit_cross_ratchet.awk makes that decision. Cases a-i run it
-# on lint output written here, cases j-l run the hook itself in a scratch
+# error; test/precommit_cross_ratchet.awk makes that decision. Cases a-i and m-o run
+# it on lint output written here, cases j-l and p-r run the hook itself in a scratch
 # repository, and the last row runs the awk on the real tree.
 RATCHET_AWK="$ROOT/test/precommit_cross_ratchet.awk"
 [ -f "$RATCHET_AWK" ] || { echo "FAIL: missing test/precommit_cross_ratchet.awk"; exit 1; }
@@ -367,6 +370,31 @@ ratchet_expect "i (two parents with one pair each do not cover two)" \
   "lib/q.mdk:60:1
 out/p.mdk:50:1"
 
+# With the unstaged files outside the roots linted too (`others`).
+ratchet_others() { # <staged lint output> <HEAD lint output or ""> -> the awk's decisions
+  awk -v staged=" out/p.mdk out/r.mdk " -v outroot=" out/p.mdk out/r.mdk " \
+    -v others=" out/u.mdk out/w.mdk " -v headfile="$2" -v prefix="$rdir/head/" \
+    -f "$RATCHET_AWK" "$1"
+}
+{ echo "cross-file:"; dupmsg f out/u.mdk:20:1 out/w.mdk; dupmsg f out/w.mdk:5:1 out/u.mdk; dupmsg g lib/q.mdk:5:1 out/u.mdk; } >"$rdir/m.staged"
+ratchet_expect "m (a pair no staged file is part of prints nothing)" \
+  "$(ratchet_others "$rdir/m.staged" "")" \
+  ""
+{ echo "cross-file:"; dupmsg f lib/q.mdk:20:1 "lib/r.mdk, out/u.mdk"; dupmsg f out/u.mdk:5:1 "lib/q.mdk, lib/r.mdk"; } >"$rdir/n.staged"
+ratchet_expect "n (a pair inside the roots blocks with an outside copy beside it)" \
+  "$(ratchet_others "$rdir/n.staged" "")" \
+  "B lib/q.mdk:20:1"
+# At HEAD the group is p, r, u; the staged tree has lost u, and p's blob path sorts
+# differently from its own path.
+{ echo "cross-file:"; dupmsg f out/p.mdk:9:1 out/r.mdk; dupmsg f out/r.mdk:9:1 out/p.mdk; } >"$rdir/o.staged"
+{ echo "cross-file:"
+  dupmsg f "$rdir/head/out/p.mdk:1:1" "out/u.mdk, $rdir/head/out/r.mdk"
+  dupmsg f "$rdir/head/out/r.mdk:1:1" "out/u.mdk, $rdir/head/out/p.mdk"; } >"$rdir/o.head"
+ratchet_expect "o (a group that lost a member is no new group)" \
+  "$(ratchet_others "$rdir/o.staged" "$rdir/o.head" | grep -v '^I')" \
+  "P out/p.mdk
+P out/r.mdk"
+
 # The hook itself, in a scratch repository with no roots: a/p.mdk and b/q.mdk
 # are both outside them and hold one duplicated function. `hookcase` stages
 # what its caller prepared and requires the hook's exit status and a line of
@@ -426,6 +454,17 @@ hookgit commit -q -m "an unrelated file"
 hookgit merge -q --no-commit --no-ff paired >/dev/null 2>&1
 hookcase "l (a merge bringing in a pair the merged commit has passes)" 0 "$HOOK_PASSED"
 hookgit merge --abort
+# One staged file against the committed tree: at `base` neither file has the
+# function, so the second commit is the one that copies it.
+hookgit reset -q --hard
+{ dupfn mixLeft; constfn one 1; } >"$hookrepo/a/p.mdk"
+hookcase "p (the first copy passes)" 0 "checked this run"
+hookgit commit -q -m "the first copy"
+{ dupfn mixRight; constfn two 2; } >"$hookrepo/b/q.mdk"
+hookcase "q (a copy of a committed function blocks)" 1 "Splitting the commit does not help"
+hookgit commit -q -m "the pair, one file at a time"
+constfn six 6 >"$hookrepo/c.mdk"
+hookcase "r (a pair in files this commit leaves alone passes)" 0 "checked this run"
 
 # The live row: agent-service/supervisor.mdk as the staged file outside the roots, its
 # HEAD blob as the HEAD side. It asserts no block and that every cross-file
@@ -456,5 +495,5 @@ if git cat-file -e "HEAD:$live" 2>/dev/null; then
 fi
 
 rows="$(grep -c '^\[\[entry\]\]' "$BASELINE")"
-echo "-- lint enforcement floor: ok ($rows pinned baseline row(s), $exempt_entries exempt file(s), cross-file clean, roots: $targets)"
+echo "-- lint enforcement floor: ok ($rows pinned baseline row(s), $exempt_entries exempt file(s), cross-file clean, roots: $roots)"
 exit 0

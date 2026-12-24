@@ -10,6 +10,9 @@
 #   sh test/run_gates.sh                 # all diff_compiler_*.sh, JOBS=logical CPUs
 #   sh test/run_gates.sh 'pattern*'      # only gates whose basename matches the glob
 #   JOBS=4 sh test/run_gates.sh          # cap concurrency
+#   sh test/run_gates.sh --build 'pat*'  # first build the oracles those gates read
+#                                        # (build_oracles.sh --for), then run them;
+#                                        # refuses to run without a pattern
 #
 # Exit: 0 if every selected gate passes, else 1. Per-gate exit 2 is reported as
 #       SKIP only when the skip is a GENUINE opt-in toolchain-absence (no C
@@ -49,6 +52,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Keep the build/test write-storm OUT OF RAM (/tmp is a RAM-backed tmpfs).
 . "$ROOT/test/lib_scratch.sh"
+. "$ROOT/test/lib_stale_warning.sh"
 mdk_warn_if_tmp_full
 # `nproc` first: it honours affinity masks and cgroup quotas, which the machine-wide
 # counts (hw.logicalcpu, _NPROCESSORS_ONLN) do not. macOS has no nproc.
@@ -316,6 +320,17 @@ if [ "${1:-}" = "--run-one" ]; then
   exit 0
 fi
 
+# A merged head or a fresh tree has no oracles, or old ones, and each gate that reads
+# one would report a phantom skip. With no pattern this would build for every gate.
+if [ "${1:-}" = "--build" ]; then
+  shift
+  [ "$#" -gt 0 ] || { echo "usage: $0 --build '<gate-pattern>' ..."; exit 1; }
+  sh "$ROOT/test/build_oracles.sh" --for "$@" || {
+    echo "run_gates: the oracles did not build, so no gate ran"
+    exit 1
+  }
+fi
+
 # Accept MULTIPLE patterns, so the suite can be sharded across CI jobs:
 #   sh test/run_gates.sh 'diff_compiler_lex*' 'diff_compiler_parse*'
 # Do NOT be tempted to pass a brace expansion ('diff_compiler_{lex*,parse*}') —
@@ -375,6 +390,23 @@ for pat in "$@"; do
 done
 [ -n "$gates" ] || { echo "no gates match: $*"; exit 1; }
 
+# ── STALE ./medaka: refuse to run. ───────────────────────────────────────────────
+#
+# A stale binary writes its warning to stderr on every call and adds a field to
+# every MCP reply, so a row that asserts an empty stderr or an exact reply fails
+# on build freshness alone and reads as a compiler regression. The binary
+# compares its baked source hash with the tree, so this holds in CI as well. A
+# caller that names another binary in MEDAKA chose it: its tree is not this one.
+if [ -z "${NO_STALE_CHECK:-}" ] && [ -x "$MEDAKA" ] && [ "$MEDAKA" = "$ROOT/medaka" ] &&
+  ! _stale_msg=$(MEDAKA_STRICT=1 "$MEDAKA" --version 2>&1)
+then
+  echo "STALE BINARY — REFUSING TO RUN."
+  echo "$_stale_msg"
+  echo "Rebuild it, then re-run:  make medaka"
+  echo "(Override with NO_STALE_CHECK=1 only if you know exactly why.)"
+  exit 1
+fi
+
 # ── STALE ORACLES: refuse to run. A stale oracle does not fail — it LIES. ────────
 #
 # test/bin/* are compiled probe binaries. If one predates the compiler source, every
@@ -408,12 +440,7 @@ done
 #
 # Also skipped by NO_STALE_CHECK=1 (build_oracles.sh's own internal invocations).
 if [ -z "${NO_STALE_CHECK:-}" ] && [ -z "${CI:-}" ] && [ -d "$ROOT/test/bin" ]; then
-  newest_src=0
-  for f in $(find -H "$ROOT/compiler" "$ROOT/stdlib" -name '*.mdk' -not -name '*_test.mdk'; \
-             find "$ROOT/runtime" -name '*.c' -o -name '*.h'); do
-    m=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)
-    [ "$m" -gt "$newest_src" ] && newest_src=$m
-  done
+  newest_src=$(mdk_newest_source_mtime)
 
   # Check ONLY the probes the SELECTED gates actually read — derived from the gate
   # scripts themselves (the same `test/bin/<name>` scrape build_oracles.sh --for uses),
@@ -443,8 +470,7 @@ if [ -z "${NO_STALE_CHECK:-}" ] && [ -z "${CI:-}" ] && [ -d "$ROOT/test/bin" ]; 
     b="$ROOT/test/bin/$o"
     [ -f "$b" ] || continue          # MISSING is a different failure — the phantom-skip
                                      # path below owns it, and says so in its own words.
-    m=$(stat -c %Y "$b" 2>/dev/null || stat -f %m "$b" 2>/dev/null)
-    if [ "${m:-0}" -lt "$newest_src" ]; then
+    if mdk_older_than "$b" "$newest_src"; then
       n_stale=$((n_stale + 1))
       [ "$n_stale" -le 6 ] && stale="$stale  $o
 "
@@ -678,9 +704,10 @@ FAIL: none of these gates could run — their oracle binaries are not built.
       This is NOT a compiler regression. test/bin/ is not committed, so a fresh
       clone or worktree has no oracles.
 
-      Build them:  sh test/build_oracles.sh --for 'diff_compiler_*'
+      Build them and run again:
+                   sh test/run_gates.sh --build '<gate-pattern>' ...
                    (the multicall oracle plus the few singles those gates
-                    read, ~1-2 min, foreground — the safe recipe)
+                    read, ~1-2 min, foreground)
 
       Or just what you need:
                    sh test/preflight.sh          # derives them from your diff

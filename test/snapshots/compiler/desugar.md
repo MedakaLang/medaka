@@ -1,5 +1,5 @@
 # META
-source_lines=1848
+source_lines=1802
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -798,12 +798,7 @@ doCont site pat body =
 -- a synthetic single-variant data deriver.  Generated bodies are core (no sugar),
 -- so they pass through the later passes unchanged.  Generated names are
 -- positional (`__a%d`/`__b%d`) — deterministic, matching the reference.
--- (Record derives, Arbitrary, and newtype Num/Generic remain deferred.  The old
--- note here claimed they were "not exercised by the corpus"; that was FALSE —
--- test/ported/test_eval_ported.mdk derives `Num` AND `Generic` on newtypes and
--- only passes because the bindings that use them (the generated newtype bindings)
--- are dead: no test forces them, and a top-level nullary is lazy.  `checkDerives`
--- below now reports those sites instead of dropping them silently — #421.)
+-- `checkDerives` below reports a name no deriver claims.
 expandDecl : Decl -> List Decl
 -- #1110: record UPDATE — `deriving` is consumed here, identity must survive it.
 expandDecl (d@(DData { dataName = name, dataParams = params, dataParamKinds = kinds, dataCtors = variants, dataDerives = derives })) =
@@ -884,15 +879,9 @@ deriveForData : String ->
 deriveForData name params kinds variants iface =
   lookupDeriver iface (dataDerivers name params kinds variants)
 
--- A newtype is structurally a single-constructor, single-field data type, so the
--- data derivers produce the right tagged rendering via a synthetic variant.
--- The newtype deriver table — the newtype counterpart of `dataDerivers`, and
--- likewise the single source of both the lookup and the diagnostic's copy.
--- It is deliberately SHORTER than `dataDerivers`: `Generic` (and `Num`) would
--- need their own specialized newtype derivers, which have never been
--- implemented, so a newtype cannot derive them here.  Keeping the two tables
--- separate is what stops the diagnostic from advertising `Generic` on a newtype
--- that cannot have it.
+-- Every `newtype` deriver: a newtype is a single-constructor, single-field data
+-- type, so it derives what that data type derives. `Num` has no deriver on either
+-- form (docs/guide/05-interfaces.md).
 export
 newtypeDerivers : String ->
   List String ->
@@ -901,42 +890,7 @@ newtypeDerivers : String ->
   Ty ->
   List (String, Unit -> Decl)
 newtypeDerivers name params kinds con fty =
-  let synthetic = [Variant con (ConPos [fty])]
-  [
-    (
-      "Eq",
-      _ => applyDeriveParams name params kinds (deriveEqData name synthetic),
-    ),
-    (
-      "Ord",
-      _ => applyDeriveParams name params kinds (deriveOrdData name synthetic),
-    ),
-    (
-      "Debug",
-      _ =>
-        applyDeriveParams
-          name
-          params
-          kinds
-          (deriveShowData "Debug" "debug" name synthetic),
-    ),
-    (
-      "Display",
-      _ =>
-        applyDeriveParams
-          name
-          params
-          kinds
-          (deriveShowData "Display" "display" name synthetic),
-    ),
-    -- Hashable needs no specialized newtype deriver: the synthetic variant is
-    -- ordinal 0 with one field, so the fold is `derivedHashStep 0 (hash x)` —
-    -- exactly "hash the wrapped value", which is what a newtype key should do.
-    (
-      "Hashable",
-      _ => applyDeriveParams name params kinds (deriveHashData name synthetic),
-    ),
-  ]
+  dataDerivers name params kinds [Variant con (ConPos [fty])]
 
 deriveForNewtype : String ->
   List String ->
@@ -2149,7 +2103,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "deriveForData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))))))))
 (DFunDef false "deriveForData" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants") (PVar "iface")) (EApp (EApp (EVar "lookupDeriver") (EVar "iface")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))))
 (DTypeSig true "newtypeDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl"))))))))))
-(DFunDef false "newtypeDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "con") (PVar "fty")) (EBlock (DoLet false false (PVar "synthetic") (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty")))))) (DoExpr (EListLit (ETuple (ELit (LString "Eq")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveEqData") (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Ord")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveOrdData") (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Debug")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Debug"))) (ELit (LString "debug"))) (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Display")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Display"))) (ELit (LString "display"))) (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Hashable")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveHashData") (EVar "name")) (EVar "synthetic")))))))))
+(DFunDef false "newtypeDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "con") (PVar "fty")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty")))))))
 (DTypeSig false "deriveForNewtype" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl")))))))))
 (DFunDef false "deriveForNewtype" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "con") (PVar "fty") (PVar "iface")) (EApp (EApp (EVar "lookupDeriver") (EVar "iface")) (EApp (EApp (EApp (EApp (EApp (EVar "newtypeDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))))
 (DTypeSig true "checkDerives" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
@@ -2790,7 +2744,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "deriveForData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))))))))
 (DFunDef false "deriveForData" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants") (PVar "iface")) (EApp (EApp (EVar "lookupDeriver") (EVar "iface")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))))
 (DTypeSig true "newtypeDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl"))))))))))
-(DFunDef false "newtypeDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "con") (PVar "fty")) (EBlock (DoLet false false (PVar "synthetic") (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty")))))) (DoExpr (EListLit (ETuple (ELit (LString "Eq")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveEqData") (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Ord")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveOrdData") (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Debug")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Debug"))) (ELit (LString "debug"))) (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Display")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Display"))) (ELit (LString "display"))) (EVar "name")) (EVar "synthetic"))))) (ETuple (ELit (LString "Hashable")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveHashData") (EVar "name")) (EVar "synthetic")))))))))
+(DFunDef false "newtypeDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "con") (PVar "fty")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EListLit (EApp (EApp (EVar "Variant") (EVar "con")) (EApp (EVar "ConPos") (EListLit (EVar "fty")))))))
 (DTypeSig false "deriveForNewtype" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl")))))))))
 (DFunDef false "deriveForNewtype" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "con") (PVar "fty") (PVar "iface")) (EApp (EApp (EVar "lookupDeriver") (EVar "iface")) (EApp (EApp (EApp (EApp (EApp (EVar "newtypeDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))))
 (DTypeSig true "checkDerives" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))

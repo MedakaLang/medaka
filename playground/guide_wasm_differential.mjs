@@ -248,9 +248,10 @@ async function checkExample(block, env, work) {
   const mdk = join(dir, 'main.mdk');
   writeFileSync(mdk, src);
 
-  // ORACLE — native compile + run.
+  // ORACLE — native compile + run. The entry is named as the playground names it
+  // (compile.mjs USER_PATH): an abort's location carries the path the build was given.
   const bin = join(dir, 'oracle');
-  const build = runCaptured(env.medaka, ['build', mdk, '-o', bin], dir);
+  const build = runCaptured(env.medaka, ['build', './main.mdk', '-o', bin], dir);
   if (build.code !== 0) {
     return fail(block, 'oracle-build', `${build.out}${build.err}`.trim());
   }

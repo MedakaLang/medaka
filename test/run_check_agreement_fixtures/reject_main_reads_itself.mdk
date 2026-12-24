@@ -1,0 +1,7 @@
+-- `main` reads `main` in its own body.  The read is typed at `main`'s type and
+-- has no value behind it (language-design I4): the VM failed on the `+`
+-- ("arithmetic operand is not scalar"), eval panicked, the emitter panicked.
+-- Hand-derived: REJECT on all three verbs, at `main` in the `else`.
+main =
+  let x = if length (args ()) > 5 then 0 else main
+  x + 1

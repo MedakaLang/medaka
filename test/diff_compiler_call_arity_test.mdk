@@ -314,11 +314,15 @@ exactOk b =
     && not (S.contains "@__mdk_apply" b)
     && not (S.contains "@mdk_pap_" b)
 
+-- The surplus arguments go to the closure adder3 returns, in tail position; its
+-- arity test falls back to the runtime's apply.
 overOk : String -> Bool
-overOk b = S.contains adderCall b && S.contains "call i64 @__mdk_apply" b
+overOk b =
+  S.contains adderCall b
+    && S.contains "musttail call tailcc i64 @mdk.tailapply." b
 
-noMusttail : String -> Bool
-noMusttail b = not (S.contains "musttail call" b)
+prefixNotTail : String -> Bool
+prefixNotTail b = not (S.contains "musttail \{adderCall}" b)
 
 nonTailOk : String -> Bool
 nonTailOk b =
@@ -376,35 +380,35 @@ shapesCDict () = match cdictIR ()
         "an exact constrained call is not one direct call",
     ),
     (
-      "(11) exactPrefix over-applies the define by one: direct prefix call plus __mdk_apply",
+      "(11) exactPrefix over-applies the define by one: direct prefix call, then a tail apply",
       shapeRow
         "exactPrefix"
         ir
         overOk
-        "over-application by one lacks direct prefix call plus closure apply",
+        "over-application by one lacks a direct prefix call and a tail closure apply",
     ),
     (
-      "(12) cross has a direct prefix call plus __mdk_apply",
+      "(12) cross has a direct prefix call, then a tail apply",
       shapeRow
         "cross"
         ir
         overOk
-        "over-application lacks direct prefix call plus closure apply",
+        "over-application lacks a direct prefix call and a tail closure apply",
     ),
     (
-      "(13) no musttail for an over-applied prefix in exactPrefix",
+      "(13) the over-applied prefix call is no musttail in exactPrefix",
       shapeRow
         "exactPrefix"
         ir
-        noMusttail
+        prefixNotTail
         "over-applied prefix call was marked musttail",
     ),
     (
-      "(13) no musttail for an over-applied prefix in cross",
+      "(13) the over-applied prefix call is no musttail in cross",
       shapeRow
         "cross"
         ir
-        noMusttail
+        prefixNotTail
         "over-applied prefix call was marked musttail",
     ),
     (

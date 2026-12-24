@@ -4,8 +4,7 @@
 -- where not.
 
 import frontend.ast.{
-  Ident(..), NameRef(..), Ty(..), TyConOrigin, identOriginOf, mapTyFull,
-  sameTyConHead
+  Ident(..), NameRef(..), Ty(..), TyConOrigin, identOriginOf, sameTyConHead
 }
 import types.repr.{Mono(..), Scheme(..), VecObl(..), normalize, qualifiedLabel}
 import list.{drop, take}
@@ -38,24 +37,6 @@ qualifyTypes : TypeScope -> List Mono -> List Mono
 qualifyTypes scope ts = match mistakenNames scope (fold typeOrigins omEmpty ts)
   [] => ts
   names => map (withQualified (omFromNames names omEmpty)) ts
-
--- `qualifyTypes` for written types.
-export
-qualifyWritten : TypeScope -> List Ty -> List Ty
-qualifyWritten scope ts =
-  let heads = flatMap writtenHeads ts
-  let origins = fold (acc (n, o) => noteOrigin n o acc) omEmpty heads
-  match mistakenNames scope origins
-    [] => ts
-    names =>
-      let mistaken = omFromNames names omEmpty
-      let requalify t = match t
-        TyCon { tyConName = n, tyConOrigin = o } if omHasKey n mistaken => (
-          TyCon { t | tyConName = qualifiedLabel o n },
-          True,
-        )
-        _ => (t, False)
-      map (t => fst (mapTyFull requalify t)) ts
 
 -- Every type constructor a written type names, with its declaration.
 export

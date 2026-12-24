@@ -49,7 +49,9 @@ import backend.emit_plan.{buildEmitPlan}
 import backend.llvm_symbols.{SymbolDefect}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 
-import entries.entry_support.{driveRuntime, failWith, wholeProgramConfigOfEnv}
+import entries.entry_support.{
+  driveRuntime, refuseIllTypedFile, failWith, wholeProgramConfigOfEnv
+}
 import ir.core_pass.{PassConfig}
 import support.util.{contains}
 
@@ -145,6 +147,8 @@ emitGapIsolation () =
 
 emit : List Decl -> List Decl -> List Decl -> <IO> Unit
 emit runtimeDecls preludeDecls userDecls =
+  let livePrelude = dropShadowedExp (funNamesOf userDecls) preludeDecls
+  refuseIllTypedFile runtimeDecls livePrelude userDecls
   match runEmit (wholeProgramConfigOfEnv ()) runtimeDecls preludeDecls userDecls
     Ok text => putStr text
     Err defects => refuseLlvmSymbolDefects "" defects

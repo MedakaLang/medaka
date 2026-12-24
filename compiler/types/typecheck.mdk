@@ -43,7 +43,8 @@
 -- supply the one-module entry surface.
 
 import types.invocation_basis.{
-  readInvocationView,
+  invocationViewOf,
+  seatInvocationView,
   captureModulesOf,
   invocationResolver,
   slotVariances,
@@ -69,6 +70,7 @@ import frontend.ast.{
   Decl(..),
   UsePath(..),
   UseMember(..),
+  mkIdent,
   useMemberOrigin,
   useMemberAlias,
   qualifiedLocal,
@@ -224,6 +226,7 @@ import list.{
   drop,
   take,
   last,
+  zipWith,
 }
 import support.util.{
   listLen,
@@ -393,11 +396,7 @@ import types.tc_decls.{
   tagModuleExports,
   withDeclParamKinds,
 }
-import types.tc_foreign.{
-  externDecls,
-  externSigsToMap,
-  ffiExternTypeRowsWith,
-}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_entail.{
   directSuperGoals,
 }
@@ -430,6 +429,7 @@ import types.tc_global.{
   graphCoherenceConflict,
 }
 import types.tc_module.{
+  claimModuleSymbols,
   checkBodyImpl,
   checkGraphFinish,
   checkModuleFull,
@@ -767,34 +767,18 @@ externSchemes mctx prelude decls =
   -- #2074: THIS function is the stdlib extern CATALOG builder — its one call
   -- site passes `runtimeDecls`, and `userExternSchemes` (`types/tc_module.mdk`) is the
   -- declaration-site sibling that handles the program under check.  So this is
-  -- the one seam where the set of names the emitter's `isAnyExtern` ladder will
-  -- answer for is known, and it is recorded here rather than re-derived.  See
-  -- `ffiIsBuiltinExternName` for what reads it and why.
+  -- the one seam where the set of catalog names is known, recorded here for
+  -- `catalogCallee` (`types/tc_grants.mdk`) and `ffiStampMode`.
   noteBuiltinExternNames mctx.mcGraph ds
   externSchemesGo mctx (stampTyOrigins prelude ds)
 
 -- Union, never replace: a driver may build the catalog seed more than once per
 -- process (`medaka test` runs several engines), and a later call carrying a
 -- shorter list must not shrink the set a guard is reading.
---
--- Each row records the catalog's written signature and the positions of its
--- argument binders, which `ffiCheckExternsShadow` and
--- `ffiCheckExternsCatalogRow` (#2163) both read: one map, so the two rules about
--- the same declaration cannot read two tables that fell out of step.
---
--- The signature's rows stay as written labels, not `List Atom`.  `atomsOfWritten`
--- resolves each bare label against `GraphCtx.effectDomains`, and this seam can
--- run before that registry is populated, so both sides are lifted at the check
--- seam, where the registry is the same for both.
---
--- Union means a re-seed REWRITES an existing row rather than skipping it — the two
--- seeds are the same `runtimeDecls` list, so the value is the same pair either
--- way, and preferring the later write keeps the map's contents a function of the
--- last seed rather than of call order.
 noteBuiltinExternNames : GraphCtx -> List Decl -> Unit
 noteBuiltinExternNames gctx ds =
   gctx.builtinExternNamesRef :=
-    externSigsToMap ds gctx.builtinExternNamesRef.value
+    addExternNames ds gctx.builtinExternNamesRef.value
 
 -- ── canonical checked FFI rows for backend input (#2174/#2135) ─────────────
 --
@@ -810,40 +794,33 @@ noteBuiltinExternNames gctx ds =
 --   * module emitters read `DeclEnvs.deData.deAliases`, projected at each module's
 --     own ordinal by the same visibility machinery the live typecheck used.
 --
--- The builtin subtraction is a lookup in the extern catalog `noteBuiltinExternNames`
--- seeds.  These producers run after their drive, so they read the catalog from the
--- interners, which hold the catalog of the graph record most recently minted or restored.  Lowering
--- therefore no longer independently scans `runtimeDecls` to decide whether a checked
--- declaration routes as a builtin.
+-- The module `runtime` is the catalog itself: its rows are the built-ins, which the
+-- emitters lower by their own catalog, so it has no foreign rows
+-- (`sourceExterns`).  Any other module's extern is a foreign call, whatever its name.
 -- Typed emitters use these canonical producers for checked extern facts.
 export
 checkedFfiExternTypeNames : List Decl ->
   List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNames decls =
   let denv = dataEnvFromDeclsGo 0 decls emptyDataEnv
-  ffiExternTypeRowsWith
-    interners.value.externCatalog.value
-    (aliasOwnAt 0 denv.deAliases)
-    decls
+  ffiExternTypeRowsWith (aliasOwnAt 0 denv.deAliases) decls
 
 export
 checkedFfiExternTypeNamesModules : DriveOutputs ->
   List (String, List Decl) ->
   List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNamesModules o modules =
-  flatMap
-    (checkedFfiExternTypeNamesModule interners.value.externCatalog.value o)
-    modules
+  flatMap (checkedFfiExternTypeNamesModule o) modules
 
-checkedFfiExternTypeNamesModule : OrdMap (Ty, List (String, Int)) ->
-  DriveOutputs ->
+checkedFfiExternTypeNamesModule : DriveOutputs ->
   (String, List Decl) ->
   List (String, (List (String, String), (List String, String)))
-checkedFfiExternTypeNamesModule catalog o (mid, decls) =
+checkedFfiExternTypeNamesModule _ ("runtime", _) = []
+checkedFfiExternTypeNamesModule o (mid, decls) =
   let cur = ordOfIndex mid o.doOrdIndex
   let aliases =
     aliasOwnAt cur o.doFfiAliases ++ aliasUniverseAt cur o.doFfiAliases
-  ffiExternTypeRowsWith catalog aliases decls
+  ffiExternTypeRowsWith aliases decls
 
 -- Render accumulated type errors as `TYPE ERROR: <msg>` lines (in order of
 -- occurrence — typeErrors accumulates newest-first, so reverse).
@@ -1041,12 +1018,8 @@ importFormSchemes _ path depSchemes = importFormRows path depSchemes
 -- ── import aliasing of an interface/impl METHOD ─────────────────────────────────
 -- The rewrite before inference is `renameAliasedMethods`
 -- (compiler/types/tc_scope.mdk), whose header carries the design; the restore after
--- inference is `resolveAliasMethodSpellings` below.  Module [mid]'s admissions, the
--- pairs that rewrite admitted for dispatch without the program binding them.
-admittedIn : GraphCtx -> String -> List (String, String)
-admittedIn gctx mid =
-  optionOr [] (omLookup mid gctx.graphAdmittedMethodsRef.value)
-
+-- inference is `resolveAliasMethodSpellings` below.
+--
 -- [qualified] holds the `A.mth` spellings: nothing but the method can be spelled that
 -- way, so every occurrence moves.  [members] holds the member-alias locals no own
 -- top-level value takes (`memberAliasCands`), which a local binder can still spell;
@@ -1131,19 +1104,18 @@ keepsMember _ _ = True
 -- keys on (`frontend/name_scope.mdk`), so `moduleSeedFor` can refuse to pick a winner
 -- by import order for a name the resolver has already rejected, and still
 -- accept one declaration reached through two imports. A row the form admits
--- without binding its name (a bare method row admitted for dispatch, a mangled
--- twin) carries no supplier, and core is exempt there as it is in the resolver.
+-- without binding its name (a mangled twin) carries no supplier, and core is exempt
+-- there as it is in the resolver.
 -- The key is looked up by local name, so one member list binding a local twice
 -- (`import m.{a as b, b}`) gives both rows one key and the first row wins here;
 -- the resolver rejects that occurrence by declaration all the same.
 importSeed : GraphCtx ->
   String ->
   List (String, a) ->
-  List (String, String) ->
   List Decl ->
   List (String, List (String, a)) ->
   List (String, (Option String, a))
-importSeed gctx mid coreV admitted xs0 depEnv = go xs0
+importSeed gctx mid coreV xs0 depEnv = go xs0
   where
     go [] = []
     go ((DAttrib _ d) :: rest) = go (d :: rest)
@@ -1154,42 +1126,47 @@ importSeed gctx mid coreV admitted xs0 depEnv = go xs0
       else match lookupAssoc depId depEnv
         None => go rest
         Some depSchemes =>
-          let bound = boundNames path
+          -- An alias renames every row, in order, so a row is keyed before that.
+          let aliased = isAliasPath path
+          let bound = if aliased then None else boundNames path
+          let selected rows = if aliased then rows else importFormRows path rows
           let decls =
             omFromPairs
-              (reverseL (importFormRows path (importerDefiners gctx mid depId)))
+              (reverseL (selected (importerDefiners gctx mid depId)))
               omEmpty
           let methods =
             identKeysByName
               omEmpty
-              (importFormRows path (importerMethodRows gctx mid depId))
-          map
-              (row =>
-                suppliedBy
-                  (if bindsName bound (fst row)
-                    && not (containsPair (depId, fst row) admitted) then
-                    Some (importSupplierKey depId decls methods (fst row))
-                  else
-                    None)
-                  row)
-              (importFormSchemes depEnv path depSchemes)
+              (selected (importerMethodRows gctx mid depId))
+          let keyOf name =
+            if bindsName bound name then
+              Some (importSupplierKey depId decls methods name)
+            else
+              None
+          let rows = importFormSchemes depEnv path depSchemes
+          zipWith
+              (keyed row => suppliedBy (keyOf (fst keyed)) row)
+              (if aliased then depSchemes else rows)
+              rows
             ++ go rest
     go (_ :: rest) = go rest
 
 -- The identity one import's binding of `name` is compared by: the declaration
--- it denotes.  A standalone value is `(defining module, name there)` from
--- `graphPubDefiners`, first row winning as it does there; an interface method
+-- it denotes.  A standalone value is the identity of its definer row
+-- (`graphPubDefiners`), first row winning as it does there; an interface method
 -- is the set of method declarations the import carries under that name
--- (`meExports`).  A driver without an import graph knows neither, so the
--- binding falls back to the importing module's id.  The three key shapes are
--- two, a multiple of four, and one netstring long, so no two can coincide.
+-- (`meExports`).  A row neither table knows gets the importing module's id, one
+-- netstring where an identity is four, so it is no declaration's key: two of them
+-- are two declarations, and an occurrence that takes its type from one is an
+-- internal error (`globalStanding`, `types/tc_module.mdk`).
 importSupplierKey : String ->
   OrdMap (String, String) ->
   OrdMap (List String) ->
   String ->
   String
 importSupplierKey depId decls methods name = match omLookup name decls
-  Some (defMid, origin) => "\{lenKey defMid}\{lenKey origin}"
+  Some (defMid, origin) =>
+    optionOr "" (map identKey (mkIdent NsValue (OriginModule defMid) origin))
   None => match omLookup name methods
     Some keys => joinWith "" (sortUniqS keys)
     None => lenKey depId
@@ -1199,10 +1176,12 @@ identKeysByName : OrdMap (List String) ->
   OrdMap (List String)
 identKeysByName acc [] = acc
 identKeysByName acc ((n, ident) :: rest) =
-  let seen = match omLookup n acc
-    Some keys => keys
-    None => []
+  let seen = optionOr [] (omLookup n acc)
   identKeysByName (omInsert n (identKey ident :: seen) acc) rest
+
+isAliasPath : UsePath -> Bool
+isAliasPath (UseAlias _ _) = True
+isAliasPath _ = False
 
 suppliedBy : Option String -> (String, a) -> (String, (Option String, a))
 suppliedBy mid (name, row) = (name, (mid, row))
@@ -1297,8 +1276,8 @@ foldModules plan serve base oracleAcc priorIfaces prev modules =
 -- accumulators, the record and the serve policy, and returns each module's payload,
 -- newest first.  The recursive call is a tail call: a frame waiting on the rest would
 -- keep its module's record reachable until the graph end.  Beside each module's
--- export bindings it keeps the private bindings of the drive's test subject, which
--- only the subject's sibling is seeded with (`siblingDepEnv`).
+-- export bindings it keeps the full view's bindings of the drive's test subject,
+-- which only the subject's sibling is seeded with (`siblingDepEnv`).
 workModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
   (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
@@ -1314,9 +1293,9 @@ workModules plan serve envs oracleAcc priorIfaces done prev [(mid, prog)] =
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
   let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
   ((mid, extra) :: done, serve, next)
-workModules plan serve (depEnv, privEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
+workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
-  let seen = siblingDepEnv prev mid (depEnv, privEnv)
+  let seen = siblingDepEnv prev mid (depEnv, fullEnv)
   let (own, priv, done2, serve2, next) = match step
     Some (ServeHit own priv extra policy) =>
       (own, priv, (mid, extra) :: done, Some policy, prev)
@@ -1335,16 +1314,17 @@ workModules plan serve (depEnv, privEnv) oracleAcc priorIfaces done prev ((mid, 
           let (done3, policy) = after next own priv ((mid, extra) :: done)
           (own, priv, done3, Some policy, next)
         _ => (own, priv, (mid, extra) :: done, serve, next)
-  let carried = reexportSeed prev.mcGraph plan.fpCoreV prog depEnv
+  -- First row wins: what a module declares, private or not, hides what it carries.
+  let carried = flatMap (reexportSeed prev.mcGraph plan.fpCoreV prog depEnv)
   workModules
     plan
     serve2
     (
-      (mid, own ++ carried pubUsePaths) :: depEnv,
+      (mid, own ++ carried [pubUsePaths]) :: depEnv,
       if isSubject prev mid then
-        (mid, priv ++ carried plainUsePaths) :: privEnv
+        (mid, own ++ priv ++ carried [pubUsePaths, plainUsePaths]) :: fullEnv
       else
-        privEnv,
+        fullEnv,
     )
     (match plan.fpAccumulate
       AccumulateBoth => oracleAccExtend oracleAcc (publicDataDecls prog)
@@ -1367,13 +1347,16 @@ moduleSeedFor : ModuleCtx ->
   ModuleSeed
 moduleSeedFor prev baseSeed coreV mid prog depEnv =
   let rows =
-    seedExplicitOverWild
-      (importSeed prev.mcGraph mid coreV (admittedIn prev.mcGraph mid))
-      prog
-      depEnv
+    seedExplicitOverWild (importSeed prev.mcGraph mid coreV) prog depEnv
+  let ambiguous = ambiguousImports rows
+  -- A name two declarations supply is typed from neither, so it has no declaration's
+  -- key.
+  let supplier (name, (key, _)) =
+    (name, if omHasKey name ambiguous then Some "" else key)
   seedFromBindings
     baseSeed
-    (importedBindingWinners prev rows omEmpty (ambiguousImports rows))
+    (importedBindingWinners prev rows omEmpty ambiguous)
+    (omFromPairs (reverseL (map supplier rows)) omEmpty)
 
 -- The right fold of `collect` over the payloads [done] (newest first): the last module
 -- first, the only one `collect` sees as last, onto [base].
@@ -1429,10 +1412,10 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
         freezeInterface
           gctx.crossRun
           gctx.graphRun
-          (externSigsToMap runtimeDecls omEmpty)
+          (addExternNames runtimeDecls omEmpty)
           (publishCore (coreOwnContexts coreCtx) coreSchemes.mbSchemes)
           (omMapValues (_ => ()) coreSchemes.mbStandaloneSchemes)
-          coreCtx.mcCells.invocationViewRef.value
+          (invocationViewOf coreCtx)
       match key
         Some k => seedPreludeInterface k [([join], pi)]
         None => ()
@@ -1463,7 +1446,7 @@ continueFromInterface gctx run pi =
       Ref (IdMap.union pi.piExternNames gctx.builtinExternNamesRef.value),
   }
   let mctx = initialModuleCtx restored
-  mctx.mcCells.invocationViewRef := readInvocationView pi.piInvocationView
+  seatInvocationView mctx pi.piInvocationView
   (bindings, corePub, mctx)
 
 preludePreambleMemoRef : Ref (Option (((Int, Int), String), PreludePreamble))
@@ -1503,19 +1486,16 @@ preludePreambleStore gctx k coreDecls coreRow =
   preludePreambleMemoRef := Some ((k, gctx.config.value.tcIoJoinProfile), p)
   p
 
--- [admitted]: the per-module method admissions `renameAliasedMethods` computed for
--- the drive's graph, or `omEmpty` on a drive that does not rename.  The last
--- `gpCoreCtx` is the record the core pass leaves current, which the drive's first
--- module starts from.
+-- The last `gpCoreCtx` is the record the core pass leaves current, which the drive's
+-- first module starts from.
 graphPreamble : DriveInputs ->
-  OrdMap (List (String, String)) ->
   GraphOut ->
   Option (Int, Int) ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   GraphPreamble
-graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
+graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- S-emit-interleave-leak (#2049), TREES only: THE EMIT DRIVER OWNS ITS OWN
   -- (empty) ctor oracle.  A module checked without a `CheckRunSeed` carries the
   -- previous module record's `matchOracle`, and the tree arm's core pass is one
@@ -1555,7 +1535,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
       let lineage = interners.value.lineage
       lineage.lnEvCounter := max lineage.lnEvCounter.value k
     None => ()
-  let gctx = mintGraphCtx inputs admitted
+  let gctx = mintGraphCtx inputs
   let initial = initialModuleCtx gctx
   -- #80/#201: populate effect domains ONCE over the WHOLE import graph (builtins +
   -- every `effect …` decl in core or any module), BEFORE the per-module foldModules
@@ -1597,8 +1577,8 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- An extern's signature may index a prelude head by an authority
   -- (`netSend : Socket h -> … <Net h> …`), and a name in an index slot is an
   -- authority binder only by the head's declared kind.
-  let runtimeSeed = withDeclParamKinds initial coreDecls (u =>
-    externSchemes initial (drivePrelude inputs coreDecls) runtimeDecls)
+  let runtimeSeed = withDeclParamKinds initial coreDecls modules (core =>
+    externSchemes initial (drivePrelude inputs core) runtimeDecls)
   seedAbstractRecordTypes gctx coreDecls modules
   -- #2705: BOTH arms MARK (solving is not optional), with the same sets, and each
   -- module is marked on the schedule inside `checkBodyImpl` — after any memo
@@ -1892,11 +1872,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
           prev.mcGraph.promotionHarvestRef.value
       marked
     GOutDiags => []
-  let view =
-    if omHasKey mid capture then
-      Some mctx.mcCells.invocationViewRef.value
-    else
-      None
+  let view = if omHasKey mid capture then Some (invocationViewOf mctx) else None
   (schemes, diagsPayload tree published errs warns view, mctx)
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
@@ -2127,7 +2103,6 @@ schemesPreamble inputs resolved =
   let pre =
     graphPreamble
       (withRejected inputs resolved)
-      omEmpty
       GOutDiags
       (resolvedPreludeKey resolved)
       (resolvedRuntime resolved)
@@ -2162,7 +2137,7 @@ checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
 
 -- ── serving modules from their interfaces ───────────────────────────────────
 
--- The drain and open-variable test the serve policy (`types/serve_policy.mdk`) calls.
+-- What the serve policy (`types/serve_policy.mdk`) calls.
 serveOps : ServeOps
 serveOps = ServeOps {
   soDrain =
@@ -2170,6 +2145,7 @@ serveOps = ServeOps {
       [] => rows
       findings => attachDrainFindings findings rows,
   soUnboundIds = monoUnboundIds,
+  soClaimSymbols = claimModuleSymbols,
 }
 
 -- [rows] with every row past the oldest [n] frozen: the oldest [n] were frozen when
@@ -2329,7 +2305,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- the origin name the restore writes an import downstream.
   -- Only the RESTORE (`resolveAliasMethodSpellings`) is tree-arm-only: it rewrites
   -- occurrences in trees the diags arm does not emit.
-  let (admitted, modulesAliased) =
+  let modulesAliased =
     renameAliasedMethods inputs.diSibling coreDecls0 modulesIn
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
@@ -2342,7 +2318,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- pass has to re-mint.
   let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
-    graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules
+    graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules
   let capture = captureModulesOf inputs executes
   let serve =
     map
@@ -2354,7 +2330,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
       keyed
   if isSome serve then raiseToHighWater coreCtx.mcGraph
   -- Constructor and interface lookups both observe dependency order.
-  let coreView = coreCtx.mcCells.invocationViewRef.value
+  let coreView = invocationViewOf coreCtx
   let ((modules2, perModRaw, views), served, lastCtx) =
     foldModules
       FoldPlan {
@@ -3052,13 +3028,10 @@ elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive
 -- (`dictPassModulesIfEnabled`), on every path (single elaboration mode, #157).
 --
--- Impl-body inference runs on every driver, so a standalone-shadow method call
--- INSIDE an impl body (map's `Debug`/`Eq`/`Ord`/`Display (Map k v)` bodies all call
--- standalone `toList m`) needs a recorded site.  Without it the impl-body `toList` route
--- stays at its default RNone -> eval arg-tag-dispatches a Map through the
--- no-matching-tag `keepOrAll` fallback to Foldable List's `toList = identity` ->
--- returns the Map unchanged -> `debug`/`display` recurse forever (SIGBUS on
--- `medaka test stdlib/map.mdk`).
+-- Impl-body inference runs on every driver, so a call INSIDE an impl body to a
+-- standalone that shadows a method has a recorded site.  Without one its route stays at
+-- the default RNone, and eval picks an impl by argument tag, falling back to every impl
+-- when none matches (`keepOrAll`).
 --
 -- #2705: what distinguishes this projection from the diagnostics one is no longer
 -- WHAT is solved — the same driver, the same preamble, the same worker, the same

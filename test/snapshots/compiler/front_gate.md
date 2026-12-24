@@ -1,5 +1,5 @@
 # META
-source_lines=483
+source_lines=508
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostTextAt, dirOf}
@@ -60,6 +60,7 @@ import driver.loader.{
   OverrideNote,
   dropPathTriple,
   targetSearchRoots,
+  loadProgramFilesLocatedE,
   loadProgramFilesLocatedNotesE,
   modIdToPath,
   projectTrust,
@@ -80,6 +81,32 @@ export
 ppParseError : String -> String -> ParseError -> String
 ppParseError src file e =
   ppDiagCliSrc src file (parseDiagnosticToDiag file (parseErrorDiagnostic e))
+
+-- The text of a failed load of [target], whose source is [tsrc].  A file that
+-- does not parse is named by the path the loader reached it by, as a type error
+-- in it is; a target that does not parse under any other fault prints its own
+-- parse error first.
+export
+loadFailureText : String -> String -> String -> LoadError -> <IO> String
+loadFailureText stdlibDir tsrc target (lerr@(LoadParseFailed _ _ _)) =
+  loadErrorText (Some stdlibDir) tsrc target lerr
+loadFailureText stdlibDir tsrc target lerr = match parseResult tsrc
+  Err e => ppParseError tsrc target e
+  Ok _ => loadErrorText (Some stdlibDir) tsrc target lerr
+
+-- The text of the parse error [e] of [target], for a verb that parses its target
+-- before it loads one: what `loadFailureText` prints for the load.
+export
+entryParseErrorText : String ->
+  String ->
+  String ->
+  List String ->
+  ParseError ->
+  <IO> String
+entryParseErrorText stdlibDir tsrc target roots e =
+  match loadProgramFilesLocatedE (_ => None) target roots
+    Err lerr => loadFailureText stdlibDir tsrc target lerr
+    Ok _ => ppParseError tsrc target e
 
 -- ── the `build` front-end gate ───────────────────────────────────────────────
 -- `medaka build` sets this variable on the emitter child it spawns, and
@@ -186,15 +213,13 @@ gateResolve allowInternal trusted classes rsrc csrc roots mods =
       csrc
   resolveGraph walk (map ((mid, _, p) => (mid, desugarIn mid p)) mods)
 
--- A failed load: the entry's own parse error if it has one, else the loader's
--- error.  The entry is read here, not before the load, so a valid entry is read
--- once; an entry the loader could not read fails `readSource` the same way.
+-- A failed load of [entry].  The entry is read here, not before the load, so a
+-- valid entry is read once; an entry the loader could not read fails
+-- `readSource` the same way.
 loadRefusal : String -> String -> LoadError -> <IO> String
 loadRefusal stdlibDir entry lerr = match readSource entry
   Err e => e
-  Ok tsrc => match parseResult tsrc
-    Err e => ppParseError tsrc entry e
-    Ok _ => loadErrorText (Some stdlibDir) tsrc entry lerr
+  Ok tsrc => loadFailureText stdlibDir tsrc entry lerr
 
 -- Resolve's verdict, by module count.  One module: the errors of the raw-tree
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each
@@ -495,7 +520,7 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "TrustClasses" true) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckJson" true) (mem "Diag" false) (mem "cjDiagnostic" false) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "emitOverrideNotes" false) (mem "guardedFrontWalk" false) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "siblingPairsOf" false) (mem "relDiagPath" false) (mem "hintResErrorPairs" false) (mem "mainEntryError" false) (mem "ppDiagCliLines" false) (mem "loadErrorText" false) (mem "ppDiagCliSrc" false) (mem "ppMainEntryError" false) (mem "ppResolveErrorsByFile" false) (mem "srcLinesArr" false) (mem "stdlibExportsReader" false) (mem "surfaceErrors" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "dropPathTriple" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "readSource" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "dropPathTriple" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "readSource" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false))))
@@ -503,6 +528,11 @@ fileWithNotes _ _ _ = None
 (DFunDef false "cliStdlibExports" ((PVar "stdlibDir") (PVar "names")) (EApp (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir")) (EVar "names")))
 (DTypeSig true "ppParseError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
 (DFunDef false "ppParseError" ((PVar "src") (PVar "file") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "file")) (EApp (EVar "parseErrorDiagnostic") (EVar "e")))))
+(DTypeSig true "loadFailureText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
+(DFunDef false "loadFailureText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PAs "lerr" (PCon "LoadParseFailed" PWild PWild PWild))) (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))
+(DFunDef false "loadFailureText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "lerr")) (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target")) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))))
+(DTypeSig true "entryParseErrorText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "String"))))))))
+(DFunDef false "entryParseErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "roots") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target")) (EVar "e")))))
 (DTypeSig true "frontGateEnv" (TyCon "String"))
 (DFunDef false "frontGateEnv" () (ELit (LString "MEDAKA_FRONT_GATE")))
 (DTypeSig true "frontGateAssignment" (TyFun (TyCon "Bool") (TyCon "String")))
@@ -519,7 +549,7 @@ fileWithNotes _ _ _ = None
 (DFunDef false "gateResolve" ((PVar "allowInternal") (PVar "trusted") (PVar "classes") (PVar "rsrc") (PVar "csrc") PWild (PList (PTuple (PVar "mid") PWild (PVar "raw")))) (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "guardedFrontWalk") (EVar "allowInternal")) (EVar "trusted")) (EVar "classes")) (EListLit)) (EVar "rsrc")) (EVar "csrc"))) (DoExpr (EApp (EApp (EApp (EVar "resolveFile") (EVar "walk")) (EVar "mid")) (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "raw"))))))
 (DFunDef false "gateResolve" ((PVar "allowInternal") (PVar "trusted") (PVar "classes") (PVar "rsrc") (PVar "csrc") (PVar "roots") (PVar "mods")) (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "guardedFrontWalk") (EVar "allowInternal")) (EVar "trusted")) (EVar "classes")) (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods"))) (EVar "rsrc")) (EVar "csrc"))) (DoExpr (EApp (EApp (EVar "resolveGraph") (EVar "walk")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "p"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "p"))))) (EVar "mods"))))))
 (DTypeSig false "loadRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "loadRefusal" ((PVar "stdlibDir") (PVar "entry") (PVar "lerr")) (EMatch (EApp (EVar "readSource") (EVar "entry")) (arm (PCon "Err" (PVar "e")) () (EVar "e")) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "entry")) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "entry")) (EVar "lerr")))))))
+(DFunDef false "loadRefusal" ((PVar "stdlibDir") (PVar "entry") (PVar "lerr")) (EMatch (EApp (EVar "readSource") (EVar "entry")) (arm (PCon "Err" (PVar "e")) () (EVar "e")) (arm (PCon "Ok" (PVar "tsrc")) () (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "entry")) (EVar "lerr")))))
 (DTypeSig true "resolveRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "resolveRefusal" ((PVar "stdlibDir") (PVar "entry") (PList (PTuple PWild PWild (PVar "raw"))) (PVar "resolved")) (EBlock (DoLet false false (PVar "errs") (EApp (EApp (EApp (EVar "surfaceErrors") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (EVar "raw")) (EApp (EVar "resolvedErrors") (EVar "resolved")))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EVar "None")) (arm PWild () (EBlock (DoLet false false (PVar "lines") (EApp (EVar "srcLinesArr") (EApp (EVar "entrySource") (EVar "entry")))) (DoExpr (EApp (EVar "Some") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EApp (EApp (EVar "ppDiagCliLines") (EVar "lines")) (EVar "entry"))) (EVar "errs")))))))))))
 (DFunDef false "resolveRefusal" ((PVar "stdlibDir") PWild (PVar "mods") (PVar "resolved")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "ppResolveErrorsByFile") (EApp (EApp (EVar "hintResErrorPairs") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (EApp (EApp (EVar "resolvedErrorsByFile") (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "mods"))) (EVar "resolved"))))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "text"))))))
@@ -578,7 +608,7 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "TrustClasses" true) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckJson" true) (mem "Diag" false) (mem "cjDiagnostic" false) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "emitOverrideNotes" false) (mem "guardedFrontWalk" false) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "siblingPairsOf" false) (mem "relDiagPath" false) (mem "hintResErrorPairs" false) (mem "mainEntryError" false) (mem "ppDiagCliLines" false) (mem "loadErrorText" false) (mem "ppDiagCliSrc" false) (mem "ppMainEntryError" false) (mem "ppResolveErrorsByFile" false) (mem "srcLinesArr" false) (mem "stdlibExportsReader" false) (mem "surfaceErrors" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "dropPathTriple" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "readSource" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "dropPathTriple" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "readSource" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false))))
@@ -586,6 +616,11 @@ fileWithNotes _ _ _ = None
 (DFunDef false "cliStdlibExports" ((PVar "stdlibDir") (PVar "names")) (EApp (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir")) (EVar "names")))
 (DTypeSig true "ppParseError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ParseError") (TyCon "String")))))
 (DFunDef false "ppParseError" ((PVar "src") (PVar "file") (PVar "e")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "src")) (EVar "file")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "file")) (EApp (EVar "parseErrorDiagnostic") (EVar "e")))))
+(DTypeSig true "loadFailureText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String")))))))
+(DFunDef false "loadFailureText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PAs "lerr" (PCon "LoadParseFailed" PWild PWild PWild))) (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))
+(DFunDef false "loadFailureText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "lerr")) (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target")) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "target")) (EVar "lerr")))))
+(DTypeSig true "entryParseErrorText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ParseError") (TyEffect ("IO") None (TyCon "String"))))))))
+(DFunDef false "entryParseErrorText" ((PVar "stdlibDir") (PVar "tsrc") (PVar "target") (PVar "roots") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "lerr")) () (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "target")) (EVar "lerr"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "target")) (EVar "e")))))
 (DTypeSig true "frontGateEnv" (TyCon "String"))
 (DFunDef false "frontGateEnv" () (ELit (LString "MEDAKA_FRONT_GATE")))
 (DTypeSig true "frontGateAssignment" (TyFun (TyCon "Bool") (TyCon "String")))
@@ -602,7 +637,7 @@ fileWithNotes _ _ _ = None
 (DFunDef false "gateResolve" ((PVar "allowInternal") (PVar "trusted") (PVar "classes") (PVar "rsrc") (PVar "csrc") PWild (PList (PTuple (PVar "mid") PWild (PVar "raw")))) (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "guardedFrontWalk") (EVar "allowInternal")) (EVar "trusted")) (EVar "classes")) (EListLit)) (EVar "rsrc")) (EVar "csrc"))) (DoExpr (EApp (EApp (EApp (EVar "resolveFile") (EVar "walk")) (EVar "mid")) (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "raw"))))))
 (DFunDef false "gateResolve" ((PVar "allowInternal") (PVar "trusted") (PVar "classes") (PVar "rsrc") (PVar "csrc") (PVar "roots") (PVar "mods")) (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "guardedFrontWalk") (EVar "allowInternal")) (EVar "trusted")) (EVar "classes")) (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods"))) (EVar "rsrc")) (EVar "csrc"))) (DoExpr (EApp (EApp (EVar "resolveGraph") (EVar "walk")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "p"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "p"))))) (EVar "mods"))))))
 (DTypeSig false "loadRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "loadRefusal" ((PVar "stdlibDir") (PVar "entry") (PVar "lerr")) (EMatch (EApp (EVar "readSource") (EVar "entry")) (arm (PCon "Err" (PVar "e")) () (EVar "e")) (arm (PCon "Ok" (PVar "tsrc")) () (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "ppParseError") (EVar "tsrc")) (EVar "entry")) (EVar "e"))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "tsrc")) (EVar "entry")) (EVar "lerr")))))))
+(DFunDef false "loadRefusal" ((PVar "stdlibDir") (PVar "entry") (PVar "lerr")) (EMatch (EApp (EVar "readSource") (EVar "entry")) (arm (PCon "Err" (PVar "e")) () (EVar "e")) (arm (PCon "Ok" (PVar "tsrc")) () (EApp (EApp (EApp (EApp (EVar "loadFailureText") (EVar "stdlibDir")) (EVar "tsrc")) (EVar "entry")) (EVar "lerr")))))
 (DTypeSig true "resolveRefusal" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "resolveRefusal" ((PVar "stdlibDir") (PVar "entry") (PList (PTuple PWild PWild (PVar "raw"))) (PVar "resolved")) (EBlock (DoLet false false (PVar "errs") (EApp (EApp (EApp (EVar "surfaceErrors") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (EVar "raw")) (EApp (EVar "resolvedErrors") (EVar "resolved")))) (DoExpr (EMatch (EVar "errs") (arm (PList) () (EVar "None")) (arm PWild () (EBlock (DoLet false false (PVar "lines") (EApp (EVar "srcLinesArr") (EApp (EVar "entrySource") (EVar "entry")))) (DoExpr (EApp (EVar "Some") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "ppDiagCliLines") (EVar "lines")) (EVar "entry"))) (EVar "errs")))))))))))
 (DFunDef false "resolveRefusal" ((PVar "stdlibDir") PWild (PVar "mods") (PVar "resolved")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "ppResolveErrorsByFile") (EApp (EApp (EVar "hintResErrorPairs") (EApp (EVar "cliStdlibExports") (EVar "stdlibDir"))) (EApp (EApp (EVar "resolvedErrorsByFile") (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "mods"))) (EVar "resolved"))))) (DoExpr (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "text"))))))

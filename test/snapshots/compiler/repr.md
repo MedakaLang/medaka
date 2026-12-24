@@ -1,5 +1,5 @@
 # META
-source_lines=903
+source_lines=916
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -38,6 +38,8 @@ import frontend.ast.{
   binderDomainSurface, qualifierSource, authTermsSurface, sameTyConHead
 }
 import string.{stripPrefix}
+import map as IdMap
+import map.{Map}
 import support.util.{
   anyList, listLen, filterList, isEmptyL, joinWith, sortUniqS, escStr
 }
@@ -349,9 +351,9 @@ normalizeLink cell t = match t
 export
 ppScheme : Scheme -> String
 ppScheme (Forall _ _ _ residual force t) = match openResiduals residual
-  [] => ppBinding (Ref []) (Ref 0) force t
+  [] => ppBinding (Ref noTypeNames) (Ref 0) force t
   live =>
-    let ctx = Ref []
+    let ctx = Ref noTypeNames
     let cnt = Ref 0
     let body = ppBinding ctx cnt force t
     "\{contextText [] (renderResiduals ctx cnt live)} => \{body}"
@@ -374,22 +376,19 @@ contextText classes residuals =
 -- Each residual as `lower <= upper`, under the naming context the body was
 -- rendered in, so a binder reads the same on both sides of `=>`.
 export
-renderResiduals : Ref (List (Int, String)) ->
-  Ref Int ->
-  List AuthResidual ->
-  List String
+renderResiduals : Ref TypeNames -> Ref Int -> List AuthResidual -> List String
 renderResiduals ctx cnt residual =
   sortUniqS
     (map
       (r => "\{ppAuthArg ctx cnt r.arLower} <= \{ppAuthArg ctx cnt r.arUpper}")
       residual)
 
-ppBinding : Ref (List (Int, String)) -> Ref Int -> EffRow -> Mono -> String
+ppBinding : Ref TypeNames -> Ref Int -> EffRow -> Mono -> String
 ppBinding ctx cnt force t = match rowFlat force
   ([], []) => ppGo ctx cnt 0 t
   flat => ppEffectPrefix ctx cnt flat ++ ppGo ctx cnt 2 t
 
-ppEffectPrefix : Ref (List (Int, String)) ->
+ppEffectPrefix : Ref TypeNames ->
   Ref Int ->
   (List Atom, List (Ref Effvar)) ->
   String
@@ -418,7 +417,7 @@ export
 ppSchemeCon : List VecObl -> Scheme -> String
 ppSchemeCon [] s = ppScheme s
 ppSchemeCon cons (Forall _ _ _ residual force t) =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let body = ppBinding ctx cnt force t
   let classes = sortUniqS (renderConstraintCtx ctx cnt cons)
@@ -430,10 +429,7 @@ ppSchemeCon cons (Forall _ _ _ residual force t) =
 -- An interface prints as its spelling, qualified by its declaring module only when
 -- the context holds another interface of that spelling.
 export
-renderConstraintCtx : Ref (List (Int, String)) ->
-  Ref Int ->
-  List VecObl ->
-  List String
+renderConstraintCtx : Ref TypeNames -> Ref Int -> List VecObl -> List String
 renderConstraintCtx ctx cnt xs0 = go xs0
   where
     labelOf = ifaceLabelAmong (map (o => o.voIface) xs0)
@@ -492,7 +488,7 @@ qualifiedLabel _ name = name
 export
 ppMono : Mono -> String
 ppMono t =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   ppGo ctx cnt 0 t
 
@@ -500,8 +496,40 @@ export
 letters : String
 letters = "abcdefghijklmnopqrstuvwxyz"
 
-nameOf : Ref (List (Int, String)) -> Ref Int -> Int -> String
-nameOf ctx cnt id = match lookupAssocI id !ctx
+-- The names one rendering has given its variables: by variable, the names in use, and
+-- the number the next effect variable's name is tried at, below which every one is taken.
+export data TypeNames = TypeNames {
+  tnById : Map Int String,
+  tnTaken : Map String Unit,
+  tnEffect : Int,
+}
+
+export
+noTypeNames : TypeNames
+noTypeNames =
+  TypeNames { tnById = IdMap.empty, tnTaken = IdMap.empty, tnEffect = 1 }
+
+-- The names [given] states, the first for a variable listed twice.
+export
+typeNamesOf : List (Int, String) -> TypeNames
+typeNamesOf given =
+  foldRight ((id, name) names => withTypeName id name names) noTypeNames given
+
+withTypeName : Int -> String -> TypeNames -> TypeNames
+withTypeName id name names = { names |
+  tnById = IdMap.insert id name names.tnById,
+  tnTaken = IdMap.insert name () names.tnTaken,
+}
+
+export
+typeNameOf : Int -> TypeNames -> Option String
+typeNameOf id names = IdMap.get id names.tnById
+
+nameTaken : String -> TypeNames -> Bool
+nameTaken name names = IdMap.has name names.tnTaken
+
+nameOf : Ref TypeNames -> Ref Int -> Int -> String
+nameOf ctx cnt id = match typeNameOf id !ctx
   Some s => s
   None => assignName ctx cnt id
 
@@ -510,7 +538,7 @@ nameOf ctx cnt id = match lookupAssocI id !ctx
 -- out later must skip it, or `<Net a | a>` would name two variables one way.
 -- `e` is an effect variable's (`effectNameOf`), whichever of the two is met first.
 export
-assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
+assignName : Ref TypeNames -> Ref Int -> Int -> String
 assignName ctx cnt id = go ()
   where
     go () =
@@ -521,25 +549,25 @@ assignName ctx cnt id = go ()
       if s == "e" || nameTaken s !ctx then
         go ()
       else
-        ctx := (id, s) :: !ctx
+        ctx := withTypeName id s !ctx
         s
 
 -- An effect variable's name: `e`, `e2`, `e3`, …, the first that nothing in this
 -- context answers to.
-effectNameOf : Ref (List (Int, String)) -> Int -> String
+effectNameOf : Ref TypeNames -> Int -> String
 effectNameOf ctx id =
   let key = effvarNameKey id
-  match lookupAssocI key !ctx
+  match typeNameOf key !ctx
     Some s => s
     None =>
-      let s = firstEffectName 1 !ctx
-      ctx := (key, s) :: !ctx
+      let (n, s) = firstEffectName (!ctx).tnEffect !ctx
+      ctx := { withTypeName key s !ctx | tnEffect = n + 1 }
       s
 
-firstEffectName : Int -> List (Int, String) -> String
+firstEffectName : Int -> TypeNames -> (Int, String)
 firstEffectName n used =
   let s = if n == 1 then "e" else "e\{intToString n}"
-  if nameTaken s used then firstEffectName (n + 1) used else s
+  if nameTaken s used then firstEffectName (n + 1) used else (n, s)
 
 -- The name of the constant that stands in for signature variable [id] while an
 -- instance is matched with that variable rigid.  No type or type variable can
@@ -552,7 +580,7 @@ standInId : String -> Option Int
 standInId n = andThen (stripPrefix "%sig" n) stringToInt
 
 export
-ppGo : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> String
+ppGo : Ref TypeNames -> Ref Int -> Int -> Mono -> String
 ppGo ctx cnt prec t = match normalize t
   TVar cell => ppVar ctx cnt cell
   TCon n _ => ppConName n
@@ -571,7 +599,7 @@ ppGo ctx cnt prec t = match normalize t
 -- An index argument: the top is `*`, the spelling a signature writes; any
 -- other term renders as it does after `@`.
 export
-ppAuthArg : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppAuthArg : Ref TypeNames -> Ref Int -> Authority -> String
 ppAuthArg ctx cnt q = match authNorm q
   q2 if authIsTop q2 => "*"
   AConst (PProduct (_ :: _)) => "(" ++ ppAuthority ctx cnt q ++ ")"
@@ -581,12 +609,7 @@ ppAuthArg ctx cnt q = match authNorm q
 -- `T @p` outside an arrow domain (an arrow domain renders as the named
 -- argument `(p : T)` in `ppFun`, the form a signature writes).
 export
-ppQual : Ref (List (Int, String)) ->
-  Ref Int ->
-  Int ->
-  Mono ->
-  Authority ->
-  String
+ppQual : Ref TypeNames -> Ref Int -> Int -> Mono -> Authority -> String
 ppQual ctx cnt prec inner q
   | authIsTop q = ppGo ctx cnt prec inner
   | otherwise =
@@ -594,7 +617,7 @@ ppQual ctx cnt prec inner q
 
 -- A qualifier's term as `@` reads it: a name or a string bare, a set or a
 -- product's axes in parentheses.
-ppQualTerm : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
 ppQualTerm ctx cnt q = match authNorm q
   AConst (PSet _) => "(" ++ ppAuthority ctx cnt q ++ ")"
   AConst (PProduct _) => "(" ++ ppAuthority ctx cnt q ++ ")"
@@ -603,7 +626,7 @@ ppQualTerm ctx cnt q = match authNorm q
 
 -- The authority term without a leading space, under the shared naming context.
 export
-ppAuthority : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppAuthority : Ref TypeNames -> Ref Int -> Authority -> String
 ppAuthority ctx cnt q =
   let s = renderAuthorityWith (ppAuthvarName ctx cnt) q
   if stringLength s > 0 && stringSlice 0 1 s == " " then
@@ -615,29 +638,25 @@ ppAuthority ctx cnt q =
 -- a different variable in this context; otherwise a letter from a private
 -- namespace, as an effect variable takes one.
 export
-ppAuthvarName : Ref (List (Int, String)) -> Ref Int -> Ref Authvar -> String
+ppAuthvarName : Ref TypeNames -> Ref Int -> Ref Authvar -> String
 ppAuthvarName ctx cnt cell =
   let key = authvarId cell + 2000000
-  match lookupAssocI key !ctx
+  match typeNameOf key !ctx
     Some s => s
     None => match authvarName cell
       Some n =>
         if nameTaken n !ctx then
           assignName ctx cnt key
         else
-          ctx := (key, n) :: !ctx
+          ctx := withTypeName key n !ctx
           n
       None => assignName ctx cnt key
-
-nameTaken : String -> List (Int, String) -> Bool
-nameTaken _ [] = False
-nameTaken n ((_, s) :: rest) = s == n || nameTaken n rest
 
 -- Render a row sitting in type-argument position (the `e` of `Async e a`).  Bare
 -- open tail → the row var's name (reads `Async e a`); labels → `<IO>`/`<IO | e>`;
 -- closed empty → `<>`.
 export
-ppEffArg : Ref (List (Int, String)) -> Ref Int -> EffRow -> String
+ppEffArg : Ref TypeNames -> Ref Int -> EffRow -> String
 ppEffArg ctx cnt r = match effrowNorm r
   EffRow labels tail =>
     let lbl = match labels
@@ -663,7 +682,7 @@ effvarNameKey : Int -> Int
 effvarNameKey id = id + 1000000
 
 export
-ppEffvarName : Ref (List (Int, String)) -> Ref Effvar -> String
+ppEffvarName : Ref TypeNames -> Ref Effvar -> String
 ppEffvarName ctx cell =
   joinWith
     " | "
@@ -680,13 +699,13 @@ ppEffArgFmt l t
   | otherwise = "<\{l} | \{t}>"
 
 export
-ppVar : Ref (List (Int, String)) -> Ref Int -> Ref Tyvar -> String
+ppVar : Ref TypeNames -> Ref Int -> Ref Tyvar -> String
 ppVar ctx cnt cell = match !cell
   Unbound id _ => nameOf ctx cnt id
   Link _ => "_"
 
 export
-ppApp : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> Mono -> String
+ppApp : Ref TypeNames -> Ref Int -> Int -> Mono -> Mono -> String
 ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
   -- a fully-saturated `__tupleN__` spine renders back to surface `(e1, …, eN)`
   Some ts => "(" ++ joinWith ", " (ppEach ctx cnt 0 ts) ++ ")"
@@ -696,13 +715,7 @@ ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
     wrapIf (prec > 2) "\{sa} \{sb}"
 
 export
-ppFun : Ref (List (Int, String)) ->
-  Ref Int ->
-  Int ->
-  Mono ->
-  EffRow ->
-  Mono ->
-  String
+ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppFun ctx cnt prec a eff b =
   let sa = ppDomain ctx cnt a
   let se = ppEffectPrefix ctx cnt (rowFlat eff)
@@ -712,13 +725,13 @@ ppFun ctx cnt prec a eff b =
 -- A qualified arrow domain renders as the named argument that introduces
 -- it, `(p : T)`, with the domain the binder writes, `(p : T @L*)`, so a printed
 -- scheme is the signature a user would write.
-ppDomain : Ref (List (Int, String)) -> Ref Int -> Mono -> String
+ppDomain : Ref TypeNames -> Ref Int -> Mono -> String
 ppDomain ctx cnt a = match normalize a
   -- the qualifier read through its links: a cell solved to another variable
   -- is that variable, never a fresh binder
   TQual inner q => match authNorm q
     AVar cell =>
-      if isSome (lookupAssocI (authvarId cell + 2000000) !ctx) then
+      if isSome (typeNameOf (authvarId cell + 2000000) !ctx) then
         ppGo ctx cnt 2 a
       else
         let domain = optionOr "" (map (b => b.abDomain) (authvarBinder cell))
@@ -732,7 +745,7 @@ effStr [] = ""
 effStr labels = "<" ++ renderAtoms labels ++ "> "
 
 export
-ppEach : Ref (List (Int, String)) -> Ref Int -> Int -> List Mono -> List String
+ppEach : Ref TypeNames -> Ref Int -> Int -> List Mono -> List String
 ppEach ctx cnt prec xs0 = go xs0
   where
     go [] = []
@@ -756,7 +769,7 @@ wrapIf False s = s
 -- problem.  Same shared-naming-context discipline as both, one precedence up.
 export
 ppPredArgsShared : List Mono -> String
-ppPredArgsShared ms = joinWith " " (ppEach (Ref []) (Ref 0) 3 ms)
+ppPredArgsShared ms = joinWith " " (ppEach (Ref noTypeNames) (Ref 0) 3 ms)
 
 -- Native Gap C: the arity-distinguished tuple dispatch tag (`__tuple2__`, …),
 -- byte-identical to `dispatch_keys.tupleHeadTag`.  Stamped as the RKey route tag at a
@@ -832,12 +845,12 @@ ppConName n = match tupleTagArity n
 export
 ppMonosShared : List Mono -> String
 ppMonosShared ms =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   joinWith " " (ppEachShared ctx cnt ms)
 
 export
-ppEachShared : Ref (List (Int, String)) -> Ref Int -> List Mono -> List String
+ppEachShared : Ref TypeNames -> Ref Int -> List Mono -> List String
 ppEachShared ctx cnt ms = map (ppGo ctx cnt 2) ms
 
 -- pretty-print an AST type
@@ -912,6 +925,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "renderAtoms" false) (mem "renderAtomsWith" false) (mem "Atom" true) (mem "effrowNorm" false) (mem "rowFlat" false) (mem "effvarId" false) (mem "isJoinCell" false) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "qualifierSource" false) (mem "authTermsSurface" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
+(DUse false (UseAlias ("map") "IdMap"))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "listLen" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "escStr" false))))
 (DData Public "Mono" () ((variant "TVar" (ConPos (TyApp (TyCon "Ref") (TyCon "Tyvar")))) (variant "TCon" (ConPos (TyCon "String") (TyCon "TyConOrigin"))) (variant "TRigid" (ConPos (TyCon "String"))) (variant "TApp" (ConPos (TyCon "Mono") (TyCon "Mono"))) (variant "TFun" (ConPos (TyCon "Mono") (TyCon "EffRow") (TyCon "Mono"))) (variant "TEff" (ConPos (TyCon "EffRow"))) (variant "TQual" (ConPos (TyCon "Mono") (TyCon "Authority"))) (variant "TAuth" (ConPos (TyCon "Authority")))) ())
 (DData Public "Tyvar" () ((variant "Unbound" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "Link" (ConPos (TyCon "Mono")))) ())
@@ -927,23 +942,23 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "normalizeLink" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "normalizeLink" ((PVar "cell") (PVar "t")) (EMatch (EVar "t") (arm (PCon "TVar" (PVar "c2")) () (EMatch (EUnOp "!" (EVar "c2")) (arm (PCon "Unbound" PWild PWild) () (EVar "t")) (arm (PCon "Link" (PVar "t2")) () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "normalizeLink") (EVar "c2")) (EVar "t2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Link") (EVar "r")))) (DoExpr (EVar "r")))))) (arm PWild () (EVar "t"))))
 (DTypeSig true "ppScheme" (TyFun (TyCon "Scheme") (TyCon "String")))
-(DFunDef false "ppScheme" ((PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EMatch (EApp (EVar "openResiduals") (EVar "residual")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "ppBinding") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "force")) (EVar "t"))) (arm (PVar "live") () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EListLit)) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EVar "live"))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))))
+(DFunDef false "ppScheme" ((PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EMatch (EApp (EVar "openResiduals") (EVar "residual")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "ppBinding") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "force")) (EVar "t"))) (arm (PVar "live") () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EListLit)) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EVar "live"))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))))
 (DTypeSig false "openResiduals" (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "AuthResidual"))))
 (DFunDef false "openResiduals" ((PVar "residual")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "authSub") (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper"))))) (EVar "residual")))
 (DTypeSig false "contextText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "contextText" ((PList (PVar "c")) (PList)) (EVar "c"))
 (DFunDef false "contextText" ((PVar "classes") (PVar "residuals")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "++" (EVar "classes") (EVar "residuals")))) (ELit (LString ")"))))
-(DTypeSig true "renderResiduals" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "renderResiduals" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderResiduals" ((PVar "ctx") (PVar "cnt") (PVar "residual")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthArg") (EVar "ctx")) (EVar "cnt")) (EFieldAccess (EVar "r") "arLower")))) (ELit (LString " <= "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthArg") (EVar "ctx")) (EVar "cnt")) (EFieldAccess (EVar "r") "arUpper")))) (ELit (LString ""))))) (EVar "residual"))))
-(DTypeSig false "ppBinding" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))
+(DTypeSig false "ppBinding" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))
 (DFunDef false "ppBinding" ((PVar "ctx") (PVar "cnt") (PVar "force") (PVar "t")) (EMatch (EApp (EVar "rowFlat") (EVar "force")) (arm (PTuple (PList) (PList)) () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t"))) (arm (PVar "flat") () (EBinOp "++" (EApp (EApp (EApp (EVar "ppEffectPrefix") (EVar "ctx")) (EVar "cnt")) (EVar "flat")) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "t"))))))
-(DTypeSig false "ppEffectPrefix" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyCon "String")))))
+(DTypeSig false "ppEffectPrefix" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyCon "String")))))
 (DFunDef false "ppEffectPrefix" (PWild PWild (PTuple (PList) (PList))) (ELit (LString "")))
 (DFunDef false "ppEffectPrefix" ((PVar "ctx") (PVar "cnt") (PTuple (PVar "labels") (PVar "members"))) (EBlock (DoLet false false (PVar "atoms") (EApp (EApp (EVar "renderAtomsWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "labels"))) (DoLet false false (PVar "tails") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (EApp (EVar "ppEffvarName") (EVar "ctx"))) (EVar "members")))) (DoLet false false (PVar "inside") (EIf (EBinOp "==" (EVar "atoms") (ELit (LString ""))) (EVar "tails") (EIf (EBinOp "==" (EVar "tails") (ELit (LString ""))) (EVar "atoms") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "atoms"))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "tails"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "inside"))) (ELit (LString "> "))))))
 (DTypeSig true "ppSchemeCon" (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyCon "Scheme") (TyCon "String"))))
 (DFunDef false "ppSchemeCon" ((PList) (PVar "s")) (EApp (EVar "ppScheme") (EVar "s")))
-(DFunDef false "ppSchemeCon" ((PVar "cons") (PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "classes") (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "renderConstraintCtx") (EVar "ctx")) (EVar "cnt")) (EVar "cons")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EVar "classes")) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "openResiduals") (EVar "residual")))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
-(DTypeSig true "renderConstraintCtx" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "ppSchemeCon" ((PVar "cons") (PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "classes") (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "renderConstraintCtx") (EVar "ctx")) (EVar "cnt")) (EVar "cons")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EVar "classes")) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "openResiduals") (EVar "residual")))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
+(DTypeSig true "renderConstraintCtx" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderConstraintCtx" ((PVar "ctx") (PVar "cnt") (PVar "xs0")) (ELetGroup ((lgb "labelOf" (clause () (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "voIface"))) (EVar "xs0"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "s") (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "o") "voArgs")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id")))) (EFieldAccess (EVar "o") "voIds")))) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3)))) (EFieldAccess (EVar "o") "voArgs")))))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "ifaceLabelAmong" (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelAmong" ((PVar "others") (PVar "ir")) (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "sharesSpelling") (EVar "ir"))) (EVar "others")) (EApp (EVar "qualifiedIfaceLabel") (EVar "ir")) (EFieldAccess (EVar "ir") "irName")))
@@ -956,62 +971,70 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "qualifiedLabel" ((PCon "OriginModule" (PVar "m")) (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "qualifiedLabel" (PWild (PVar "name")) (EVar "name"))
 (DTypeSig true "ppMono" (TyFun (TyCon "Mono") (TyCon "String")))
-(DFunDef false "ppMono" ((PVar "t")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t")))))
+(DFunDef false "ppMono" ((PVar "t")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t")))))
 (DTypeSig true "letters" (TyCon "String"))
 (DFunDef false "letters" () (ELit (LString "abcdefghijklmnopqrstuvwxyz")))
-(DTypeSig false "nameOf" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "nameOf" ((PVar "ctx") (PVar "cnt") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "id")))))
-(DTypeSig true "assignName" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "assignName" ((PVar "ctx") (PVar "cnt") (PVar "id")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "cnt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cnt")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "s") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "letters")) (EBinOp "++" (ELit (LString "t")) (EApp (EVar "intToString") (EVar "n"))))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "s") (ELit (LString "e"))) (EApp (EApp (EVar "nameTaken") (EVar "s")) (EUnOp "!" (EVar "ctx")))) (EApp (EVar "go") (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EBinOp "::" (ETuple (EVar "id") (EVar "s")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "s"))))))))) (EApp (EVar "go") (ELit LUnit))))
-(DTypeSig false "effectNameOf" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "effectNameOf" ((PVar "ctx") (PVar "id")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "effvarNameKey") (EVar "id"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "firstEffectName") (ELit (LInt 1))) (EUnOp "!" (EVar "ctx")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EBinOp "::" (ETuple (EVar "key") (EVar "s")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "s"))))))))
-(DTypeSig false "firstEffectName" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "String"))))
-(DFunDef false "firstEffectName" ((PVar "n") (PVar "used")) (EBlock (DoLet false false (PVar "s") (EIf (EBinOp "==" (EVar "n") (ELit (LInt 1))) (ELit (LString "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (DoExpr (EIf (EApp (EApp (EVar "nameTaken") (EVar "s")) (EVar "used")) (EApp (EApp (EVar "firstEffectName") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "used")) (EVar "s")))))
+(DData Abstract "TypeNames" () ((variant "TypeNames" (ConNamed (field "tnById" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "String"))) (field "tnTaken" (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Unit"))) (field "tnEffect" (TyCon "Int"))))) ())
+(DTypeSig true "noTypeNames" (TyCon "TypeNames"))
+(DFunDef false "noTypeNames" () (ERecordCreate "TypeNames" ((fa "tnById" (EVar "IdMap.empty")) (fa "tnTaken" (EVar "IdMap.empty")) (fa "tnEffect" (ELit (LInt 1))))))
+(DTypeSig true "typeNamesOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "TypeNames")))
+(DFunDef false "typeNamesOf" ((PVar "given")) (EApp (EApp (EApp (EVar "foldRight") (ELam ((PTuple (PVar "id") (PVar "name")) (PVar "names")) (EApp (EApp (EApp (EVar "withTypeName") (EVar "id")) (EVar "name")) (EVar "names")))) (EVar "noTypeNames")) (EVar "given")))
+(DTypeSig false "withTypeName" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "TypeNames") (TyCon "TypeNames")))))
+(DFunDef false "withTypeName" ((PVar "id") (PVar "name") (PVar "names")) (ERecordUpdate (EVar "names") ((fa "tnById" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "name")) (EFieldAccess (EVar "names") "tnById"))) (fa "tnTaken" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "name")) (ELit LUnit)) (EFieldAccess (EVar "names") "tnTaken"))))))
+(DTypeSig true "typeNameOf" (TyFun (TyCon "Int") (TyFun (TyCon "TypeNames") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "typeNameOf" ((PVar "id") (PVar "names")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "names") "tnById")))
+(DTypeSig false "nameTaken" (TyFun (TyCon "String") (TyFun (TyCon "TypeNames") (TyCon "Bool"))))
+(DFunDef false "nameTaken" ((PVar "name") (PVar "names")) (EApp (EApp (EVar "IdMap.has") (EVar "name")) (EFieldAccess (EVar "names") "tnTaken")))
+(DTypeSig false "nameOf" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "nameOf" ((PVar "ctx") (PVar "cnt") (PVar "id")) (EMatch (EApp (EApp (EVar "typeNameOf") (EVar "id")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "id")))))
+(DTypeSig true "assignName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "assignName" ((PVar "ctx") (PVar "cnt") (PVar "id")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "cnt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cnt")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "s") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "letters")) (EBinOp "++" (ELit (LString "t")) (EApp (EVar "intToString") (EVar "n"))))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "s") (ELit (LString "e"))) (EApp (EApp (EVar "nameTaken") (EVar "s")) (EUnOp "!" (EVar "ctx")))) (EApp (EVar "go") (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EApp (EApp (EApp (EVar "withTypeName") (EVar "id")) (EVar "s")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "s"))))))))) (EApp (EVar "go") (ELit LUnit))))
+(DTypeSig false "effectNameOf" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "effectNameOf" ((PVar "ctx") (PVar "id")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "effvarNameKey") (EVar "id"))) (DoExpr (EMatch (EApp (EApp (EVar "typeNameOf") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "n") (PVar "s")) (EApp (EApp (EVar "firstEffectName") (EFieldAccess (EUnOp "!" (EVar "ctx")) "tnEffect")) (EUnOp "!" (EVar "ctx")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (ERecordUpdate (EApp (EApp (EApp (EVar "withTypeName") (EVar "key")) (EVar "s")) (EUnOp "!" (EVar "ctx"))) ((fa "tnEffect" (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))) (DoExpr (EVar "s"))))))))
+(DTypeSig false "firstEffectName" (TyFun (TyCon "Int") (TyFun (TyCon "TypeNames") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "firstEffectName" ((PVar "n") (PVar "used")) (EBlock (DoLet false false (PVar "s") (EIf (EBinOp "==" (EVar "n") (ELit (LInt 1))) (ELit (LString "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (DoExpr (EIf (EApp (EApp (EVar "nameTaken") (EVar "s")) (EVar "used")) (EApp (EApp (EVar "firstEffectName") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "used")) (ETuple (EVar "n") (EVar "s"))))))
 (DTypeSig true "standInName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "standInName" ((PVar "id")) (EBinOp "++" (EBinOp "++" (ELit (LString "%sig")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ""))))
 (DTypeSig false "standInId" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "standInId" ((PVar "n")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString "%sig"))) (EVar "n"))) (EVar "stringToInt")))
-(DTypeSig true "ppGo" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "String"))))))
+(DTypeSig true "ppGo" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "String"))))))
 (DFunDef false "ppGo" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EApp (EVar "ppVar") (EVar "ctx")) (EVar "cnt")) (EVar "cell"))) (arm (PCon "TCon" (PVar "n") PWild) () (EApp (EVar "ppConName") (EVar "n"))) (arm (PCon "TRigid" (PVar "n")) () (EMatch (EApp (EVar "standInId") (EVar "n")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id"))) (arm (PCon "None") () (EApp (EVar "ppConName") (EVar "n"))))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EApp (EApp (EApp (EVar "ppApp") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "a")) (EVar "b"))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ppFun") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "a")) (EVar "eff")) (EVar "b"))) (arm (PCon "TEff" (PVar "r")) () (EApp (EApp (EApp (EVar "ppEffArg") (EVar "ctx")) (EVar "cnt")) (EVar "r"))) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EApp (EApp (EApp (EApp (EApp (EVar "ppQual") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "inner")) (EVar "q"))) (arm (PCon "TAuth" (PVar "q")) () (EApp (EApp (EApp (EVar "ppAuthArg") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
-(DTypeSig true "ppAuthArg" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DTypeSig true "ppAuthArg" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppAuthArg" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PVar "q2") ((GBool (EApp (EVar "authIsTop") (EVar "q2")))) (ELit (LString "*"))) (arm (PCon "AConst" (PCon "PProduct" (PCons PWild PWild))) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
-(DTypeSig true "ppQual" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "String")))))))
+(DTypeSig true "ppQual" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "String")))))))
 (DFunDef false "ppQual" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "inner") (PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "inner")) (EIf (EVar "otherwise") (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 2)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "inner")))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppQualTerm") (EVar "ctx")) (EVar "cnt")) (EVar "q")))) (ELit (LString "")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "ppQualTerm" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DTypeSig false "ppQualTerm" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppQualTerm" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AConst" (PCon "PSet" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AConst" (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
-(DTypeSig true "ppAuthority" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DTypeSig true "ppAuthority" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppAuthority" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "renderAuthorityWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "q"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString " ")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "s")))))
-(DTypeSig true "ppAuthvarName" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")))))
-(DFunDef false "ppAuthvarName" ((PVar "ctx") (PVar "cnt") (PVar "cell")) (EBlock (DoLet false false (PVar "key") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EMatch (EApp (EVar "authvarName") (EVar "cell")) (arm (PCon "Some" (PVar "n")) () (EIf (EApp (EApp (EVar "nameTaken") (EVar "n")) (EUnOp "!" (EVar "ctx"))) (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EBinOp "::" (ETuple (EVar "key") (EVar "n")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "n"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")))))))))
-(DTypeSig false "nameTaken" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "nameTaken" (PWild (PList)) (EVar "False"))
-(DFunDef false "nameTaken" ((PVar "n") (PCons (PTuple PWild (PVar "s")) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "s") (EVar "n")) (EApp (EApp (EVar "nameTaken") (EVar "n")) (EVar "rest"))))
-(DTypeSig true "ppEffArg" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyCon "String")))))
+(DTypeSig true "ppAuthvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")))))
+(DFunDef false "ppAuthvarName" ((PVar "ctx") (PVar "cnt") (PVar "cell")) (EBlock (DoLet false false (PVar "key") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (DoExpr (EMatch (EApp (EApp (EVar "typeNameOf") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EMatch (EApp (EVar "authvarName") (EVar "cell")) (arm (PCon "Some" (PVar "n")) () (EIf (EApp (EApp (EVar "nameTaken") (EVar "n")) (EUnOp "!" (EVar "ctx"))) (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EApp (EApp (EApp (EVar "withTypeName") (EVar "key")) (EVar "n")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "n"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")))))))))
+(DTypeSig true "ppEffArg" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyCon "String")))))
 (DFunDef false "ppEffArg" ((PVar "ctx") (PVar "cnt") (PVar "r")) (EMatch (EApp (EVar "effrowNorm") (EVar "r")) (arm (PCon "EffRow" (PVar "labels") (PVar "tail")) () (EBlock (DoLet false false (PVar "lbl") (EMatch (EVar "labels") (arm (PList) () (ELit (LString ""))) (arm (PVar "ls") () (EApp (EApp (EVar "renderAtomsWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "ls"))))) (DoLet false false (PVar "tailS") (EMatch (EVar "tail") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EVar "ppEffvarName") (EVar "ctx")) (EVar "cell"))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EMatch (EVar "tail") (arm (PCon "Some" (PVar "cell")) () (EIf (EBinOp "&&" (EApp (EVar "isJoinCell") (EVar "cell")) (EBinOp "==" (EVar "lbl") (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "tailS")) (ELit (LString ")"))) (EApp (EApp (EVar "ppEffArgFmt") (EVar "lbl")) (EVar "tailS")))) (arm (PCon "None") () (EApp (EApp (EVar "ppEffArgFmt") (EVar "lbl")) (EVar "tailS")))))))))
 (DTypeSig true "effvarNameKey" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "effvarNameKey" ((PVar "id")) (EBinOp "+" (EVar "id") (ELit (LInt 1000000))))
-(DTypeSig true "ppEffvarName" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String"))))
+(DTypeSig true "ppEffvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String"))))
 (DFunDef false "ppEffvarName" ((PVar "ctx") (PVar "cell")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "effectNameOf") (EVar "ctx")) (EApp (EVar "effvarId") (EVar "m"))))) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "cell"))))))))
 (DTypeSig true "ppEffArgFmt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ppEffArgFmt" ((PVar "l") (PVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EBinOp "==" (EVar "t") (ELit (LString "")))) (ELit (LString "<>")) (EIf (EBinOp "==" (EVar "l") (ELit (LString ""))) (EVar "t") (EIf (EBinOp "==" (EVar "t") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "l")) (ELit (LString ">"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ">"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
-(DTypeSig true "ppVar" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "String")))))
+(DTypeSig true "ppVar" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "String")))))
 (DFunDef false "ppVar" ((PVar "ctx") (PVar "cnt") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") PWild) () (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id"))) (arm (PCon "Link" PWild) () (ELit (LString "_")))))
-(DTypeSig true "ppApp" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))))
+(DTypeSig true "ppApp" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))))
 (DFunDef false "ppApp" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "a") (PVar "b")) (EMatch (EApp (EVar "tupleSpine") (EApp (EApp (EVar "TApp") (EVar "a")) (EVar "b"))) (arm (PCon "Some" (PVar "ts")) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "ts")))) (ELit (LString ")")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "sa") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "b"))) (DoExpr (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 2)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "")))))))))
-(DTypeSig true "ppFun" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))))
+(DTypeSig true "ppFun" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))))
 (DFunDef false "ppFun" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "a") (PVar "eff") (PVar "b")) (EBlock (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "ppDomain") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "se") (EApp (EApp (EApp (EVar "ppEffectPrefix") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "rowFlat") (EVar "eff")))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 1))) (EVar "b"))) (DoExpr (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 1)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "se"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "")))))))
-(DTypeSig false "ppDomain" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Mono") (TyCon "String")))))
-(DFunDef false "ppDomain" ((PVar "ctx") (PVar "cnt") (PVar "a")) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AVar" (PVar "cell")) () (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssocI") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (EUnOp "!" (EVar "ctx")))) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")) (EBlock (DoLet false false (PVar "domain") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "abDomain"))) (EApp (EVar "authvarBinder") (EVar "cell"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt")) (EVar "cell")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "inner")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "domain"))) (ELit (LString ")"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")))))
+(DTypeSig false "ppDomain" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Mono") (TyCon "String")))))
+(DFunDef false "ppDomain" ((PVar "ctx") (PVar "cnt") (PVar "a")) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AVar" (PVar "cell")) () (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "typeNameOf") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (EUnOp "!" (EVar "ctx")))) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")) (EBlock (DoLet false false (PVar "domain") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "abDomain"))) (EApp (EVar "authvarBinder") (EVar "cell"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt")) (EVar "cell")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "inner")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "domain"))) (ELit (LString ")"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")))))
 (DTypeSig true "effStr" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "effStr" ((PList)) (ELit (LString "")))
 (DFunDef false "effStr" ((PVar "labels")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "renderAtoms") (EVar "labels"))) (ELit (LString "> "))))
-(DTypeSig true "ppEach" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DTypeSig true "ppEach" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "ppEach" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "t") (PVar "ts"))) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "t"))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "ts")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "wrapIf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "wrapIf" ((PCon "True") (PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "s")) (ELit (LString ")"))))
 (DFunDef false "wrapIf" ((PCon "False") (PVar "s")) (EVar "s"))
 (DTypeSig true "ppPredArgsShared" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))
-(DFunDef false "ppPredArgsShared" ((PVar "ms")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (ELit (LInt 3))) (EVar "ms"))))
+(DFunDef false "ppPredArgsShared" ((PVar "ms")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (ELit (LInt 3))) (EVar "ms"))))
 (DTypeSig true "tupleHeadTagTc" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "tupleHeadTagTc" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "__tuple")) (EApp (EVar "intToString") (EVar "n"))) (ELit (LString "__"))))
 (DTypeSig true "spineParts" (TyFun (TyCon "Mono") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
@@ -1027,8 +1050,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppConName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ppConName" ((PVar "n")) (EMatch (EApp (EVar "tupleTagArity") (EVar "n")) (arm (PCon "Some" (PVar "k")) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "commaStr") (EBinOp "-" (EVar "k") (ELit (LInt 1))))) (ELit (LString ")")))) (arm (PCon "None") () (EVar "n"))))
 (DTypeSig true "ppMonosShared" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))
-(DFunDef false "ppMonosShared" ((PVar "ms")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "ppEachShared") (EVar "ctx")) (EVar "cnt")) (EVar "ms"))))))
-(DTypeSig true "ppEachShared" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "ppMonosShared" ((PVar "ms")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "ppEachShared") (EVar "ctx")) (EVar "cnt")) (EVar "ms"))))))
+(DTypeSig true "ppEachShared" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ppEachShared" ((PVar "ctx") (PVar "cnt") (PVar "ms")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2)))) (EVar "ms")))
 (DTypeSig true "ppTy" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "ppTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EApp (EVar "ppConName") (EVar "n")))
@@ -1067,6 +1090,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "renderAtoms" false) (mem "renderAtomsWith" false) (mem "Atom" true) (mem "effrowNorm" false) (mem "rowFlat" false) (mem "effvarId" false) (mem "isJoinCell" false) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "qualifierSource" false) (mem "authTermsSurface" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
+(DUse false (UseAlias ("map") "IdMap"))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "listLen" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "escStr" false))))
 (DData Public "Mono" () ((variant "TVar" (ConPos (TyApp (TyCon "Ref") (TyCon "Tyvar")))) (variant "TCon" (ConPos (TyCon "String") (TyCon "TyConOrigin"))) (variant "TRigid" (ConPos (TyCon "String"))) (variant "TApp" (ConPos (TyCon "Mono") (TyCon "Mono"))) (variant "TFun" (ConPos (TyCon "Mono") (TyCon "EffRow") (TyCon "Mono"))) (variant "TEff" (ConPos (TyCon "EffRow"))) (variant "TQual" (ConPos (TyCon "Mono") (TyCon "Authority"))) (variant "TAuth" (ConPos (TyCon "Authority")))) ())
 (DData Public "Tyvar" () ((variant "Unbound" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "Link" (ConPos (TyCon "Mono")))) ())
@@ -1082,23 +1107,23 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "normalizeLink" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "normalizeLink" ((PVar "cell") (PVar "t")) (EMatch (EVar "t") (arm (PCon "TVar" (PVar "c2")) () (EMatch (EUnOp "!" (EVar "c2")) (arm (PCon "Unbound" PWild PWild) () (EVar "t")) (arm (PCon "Link" (PVar "t2")) () (EBlock (DoLet false false (PVar "r") (EApp (EApp (EVar "normalizeLink") (EVar "c2")) (EVar "t2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Link") (EVar "r")))) (DoExpr (EVar "r")))))) (arm PWild () (EVar "t"))))
 (DTypeSig true "ppScheme" (TyFun (TyCon "Scheme") (TyCon "String")))
-(DFunDef false "ppScheme" ((PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EMatch (EApp (EVar "openResiduals") (EVar "residual")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "ppBinding") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "force")) (EVar "t"))) (arm (PVar "live") () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EListLit)) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EVar "live"))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))))
+(DFunDef false "ppScheme" ((PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EMatch (EApp (EVar "openResiduals") (EVar "residual")) (arm (PList) () (EApp (EApp (EApp (EApp (EVar "ppBinding") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "force")) (EVar "t"))) (arm (PVar "live") () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EListLit)) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EVar "live"))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))))
 (DTypeSig false "openResiduals" (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "AuthResidual"))))
 (DFunDef false "openResiduals" ((PVar "residual")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "authSub") (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper"))))) (EVar "residual")))
 (DTypeSig false "contextText" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "contextText" ((PList (PVar "c")) (PList)) (EVar "c"))
 (DFunDef false "contextText" ((PVar "classes") (PVar "residuals")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EBinOp "++" (EVar "classes") (EVar "residuals")))) (ELit (LString ")"))))
-(DTypeSig true "renderResiduals" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "renderResiduals" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderResiduals" ((PVar "ctx") (PVar "cnt") (PVar "residual")) (EApp (EVar "sortUniqS") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthArg") (EVar "ctx")) (EVar "cnt")) (EFieldAccess (EVar "r") "arLower")))) (ELit (LString " <= "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthArg") (EVar "ctx")) (EVar "cnt")) (EFieldAccess (EVar "r") "arUpper")))) (ELit (LString ""))))) (EVar "residual"))))
-(DTypeSig false "ppBinding" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))
+(DTypeSig false "ppBinding" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))
 (DFunDef false "ppBinding" ((PVar "ctx") (PVar "cnt") (PVar "force") (PVar "t")) (EMatch (EApp (EVar "rowFlat") (EVar "force")) (arm (PTuple (PList) (PList)) () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t"))) (arm (PVar "flat") () (EBinOp "++" (EApp (EApp (EApp (EVar "ppEffectPrefix") (EVar "ctx")) (EVar "cnt")) (EDictApp "flat")) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "t"))))))
-(DTypeSig false "ppEffectPrefix" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyCon "String")))))
+(DTypeSig false "ppEffectPrefix" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyCon "String")))))
 (DFunDef false "ppEffectPrefix" (PWild PWild (PTuple (PList) (PList))) (ELit (LString "")))
 (DFunDef false "ppEffectPrefix" ((PVar "ctx") (PVar "cnt") (PTuple (PVar "labels") (PVar "members"))) (EBlock (DoLet false false (PVar "atoms") (EApp (EApp (EVar "renderAtomsWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "labels"))) (DoLet false false (PVar "tails") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ppEffvarName") (EVar "ctx"))) (EVar "members")))) (DoLet false false (PVar "inside") (EIf (EBinOp "==" (EVar "atoms") (ELit (LString ""))) (EVar "tails") (EIf (EBinOp "==" (EVar "tails") (ELit (LString ""))) (EVar "atoms") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "atoms"))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "tails"))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "inside"))) (ELit (LString "> "))))))
 (DTypeSig true "ppSchemeCon" (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyCon "Scheme") (TyCon "String"))))
 (DFunDef false "ppSchemeCon" ((PList) (PVar "s")) (EApp (EVar "ppScheme") (EVar "s")))
-(DFunDef false "ppSchemeCon" ((PVar "cons") (PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "classes") (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "renderConstraintCtx") (EVar "ctx")) (EVar "cnt")) (EVar "cons")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EVar "classes")) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "openResiduals") (EVar "residual")))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
-(DTypeSig true "renderConstraintCtx" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "ppSchemeCon" ((PVar "cons") (PCon "Forall" PWild PWild PWild (PVar "residual") (PVar "force") (PVar "t"))) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "body") (EApp (EApp (EApp (EApp (EVar "ppBinding") (EVar "ctx")) (EVar "cnt")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "classes") (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "renderConstraintCtx") (EVar "ctx")) (EVar "cnt")) (EVar "cons")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "contextText") (EVar "classes")) (EApp (EApp (EApp (EVar "renderResiduals") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "openResiduals") (EVar "residual")))))) (ELit (LString " => "))) (EApp (EVar "$core.display") (EVar "body"))) (ELit (LString ""))))))
+(DTypeSig true "renderConstraintCtx" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "renderConstraintCtx" ((PVar "ctx") (PVar "cnt") (PVar "xs0")) (ELetGroup ((lgb "labelOf" (clause () (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EFieldAccess (EVar "o") "voIface"))) (EVar "xs0"))))) (lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "s") (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "o") "voArgs")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id")))) (EFieldAccess (EVar "o") "voIds")))) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EApp (EVar "labelOf") (EFieldAccess (EVar "o") "voIface")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3)))) (EFieldAccess (EVar "o") "voArgs")))))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "ifaceLabelAmong" (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelAmong" ((PVar "others") (PVar "ir")) (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "sharesSpelling") (EVar "ir"))) (EVar "others")) (EApp (EVar "qualifiedIfaceLabel") (EVar "ir")) (EFieldAccess (EVar "ir") "irName")))
@@ -1111,62 +1136,70 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DFunDef false "qualifiedLabel" ((PCon "OriginModule" (PVar "m")) (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "qualifiedLabel" (PWild (PVar "name")) (EVar "name"))
 (DTypeSig true "ppMono" (TyFun (TyCon "Mono") (TyCon "String")))
-(DFunDef false "ppMono" ((PVar "t")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t")))))
+(DFunDef false "ppMono" ((PVar "t")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t")))))
 (DTypeSig true "letters" (TyCon "String"))
 (DFunDef false "letters" () (ELit (LString "abcdefghijklmnopqrstuvwxyz")))
-(DTypeSig false "nameOf" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "nameOf" ((PVar "ctx") (PVar "cnt") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "id")))))
-(DTypeSig true "assignName" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "assignName" ((PVar "ctx") (PVar "cnt") (PVar "id")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "cnt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cnt")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "s") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "letters")) (EBinOp "++" (ELit (LString "t")) (EApp (EVar "intToString") (EVar "n"))))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "s") (ELit (LString "e"))) (EApp (EApp (EVar "nameTaken") (EVar "s")) (EUnOp "!" (EVar "ctx")))) (EApp (EVar "go") (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EBinOp "::" (ETuple (EVar "id") (EVar "s")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "s"))))))))) (EApp (EVar "go") (ELit LUnit))))
-(DTypeSig false "effectNameOf" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "effectNameOf" ((PVar "ctx") (PVar "id")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "effvarNameKey") (EVar "id"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "firstEffectName") (ELit (LInt 1))) (EUnOp "!" (EVar "ctx")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EBinOp "::" (ETuple (EVar "key") (EVar "s")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "s"))))))))
-(DTypeSig false "firstEffectName" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "String"))))
-(DFunDef false "firstEffectName" ((PVar "n") (PVar "used")) (EBlock (DoLet false false (PVar "s") (EIf (EBinOp "==" (EVar "n") (ELit (LInt 1))) (ELit (LString "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (DoExpr (EIf (EApp (EApp (EVar "nameTaken") (EVar "s")) (EVar "used")) (EApp (EApp (EVar "firstEffectName") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "used")) (EVar "s")))))
+(DData Abstract "TypeNames" () ((variant "TypeNames" (ConNamed (field "tnById" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "String"))) (field "tnTaken" (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Unit"))) (field "tnEffect" (TyCon "Int"))))) ())
+(DTypeSig true "noTypeNames" (TyCon "TypeNames"))
+(DFunDef false "noTypeNames" () (ERecordCreate "TypeNames" ((fa "tnById" (EVar "IdMap.empty")) (fa "tnTaken" (EVar "IdMap.empty")) (fa "tnEffect" (ELit (LInt 1))))))
+(DTypeSig true "typeNamesOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "TypeNames")))
+(DFunDef false "typeNamesOf" ((PVar "given")) (EApp (EApp (EApp (EMethodRef "foldRight") (ELam ((PTuple (PVar "id") (PVar "name")) (PVar "names")) (EApp (EApp (EApp (EVar "withTypeName") (EVar "id")) (EVar "name")) (EVar "names")))) (EVar "noTypeNames")) (EVar "given")))
+(DTypeSig false "withTypeName" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "TypeNames") (TyCon "TypeNames")))))
+(DFunDef false "withTypeName" ((PVar "id") (PVar "name") (PVar "names")) (ERecordUpdate (EVar "names") ((fa "tnById" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "name")) (EFieldAccess (EVar "names") "tnById"))) (fa "tnTaken" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "name")) (ELit LUnit)) (EFieldAccess (EVar "names") "tnTaken"))))))
+(DTypeSig true "typeNameOf" (TyFun (TyCon "Int") (TyFun (TyCon "TypeNames") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "typeNameOf" ((PVar "id") (PVar "names")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "names") "tnById")))
+(DTypeSig false "nameTaken" (TyFun (TyCon "String") (TyFun (TyCon "TypeNames") (TyCon "Bool"))))
+(DFunDef false "nameTaken" ((PVar "name") (PVar "names")) (EApp (EApp (EVar "IdMap.has") (EVar "name")) (EFieldAccess (EVar "names") "tnTaken")))
+(DTypeSig false "nameOf" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "nameOf" ((PVar "ctx") (PVar "cnt") (PVar "id")) (EMatch (EApp (EApp (EVar "typeNameOf") (EVar "id")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "id")))))
+(DTypeSig true "assignName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "assignName" ((PVar "ctx") (PVar "cnt") (PVar "id")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EVar "cnt"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cnt")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "s") (EIf (EBinOp "<" (EVar "n") (ELit (LInt 26))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "letters")) (EBinOp "++" (ELit (LString "t")) (EApp (EVar "intToString") (EVar "n"))))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "s") (ELit (LString "e"))) (EApp (EApp (EVar "nameTaken") (EVar "s")) (EUnOp "!" (EVar "ctx")))) (EApp (EVar "go") (ELit LUnit)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EApp (EApp (EApp (EVar "withTypeName") (EVar "id")) (EVar "s")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "s"))))))))) (EApp (EVar "go") (ELit LUnit))))
+(DTypeSig false "effectNameOf" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyCon "Int") (TyCon "String"))))
+(DFunDef false "effectNameOf" ((PVar "ctx") (PVar "id")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "effvarNameKey") (EVar "id"))) (DoExpr (EMatch (EApp (EApp (EVar "typeNameOf") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "n") (PVar "s")) (EApp (EApp (EVar "firstEffectName") (EFieldAccess (EUnOp "!" (EVar "ctx")) "tnEffect")) (EUnOp "!" (EVar "ctx")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (ERecordUpdate (EApp (EApp (EApp (EVar "withTypeName") (EVar "key")) (EVar "s")) (EUnOp "!" (EVar "ctx"))) ((fa "tnEffect" (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))) (DoExpr (EVar "s"))))))))
+(DTypeSig false "firstEffectName" (TyFun (TyCon "Int") (TyFun (TyCon "TypeNames") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "firstEffectName" ((PVar "n") (PVar "used")) (EBlock (DoLet false false (PVar "s") (EIf (EBinOp "==" (EVar "n") (ELit (LInt 1))) (ELit (LString "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (DoExpr (EIf (EApp (EApp (EVar "nameTaken") (EVar "s")) (EVar "used")) (EApp (EApp (EVar "firstEffectName") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "used")) (ETuple (EVar "n") (EVar "s"))))))
 (DTypeSig true "standInName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "standInName" ((PVar "id")) (EBinOp "++" (EBinOp "++" (ELit (LString "%sig")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ""))))
 (DTypeSig false "standInId" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "standInId" ((PVar "n")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "stripPrefix") (ELit (LString "%sig"))) (EVar "n"))) (EVar "stringToInt")))
-(DTypeSig true "ppGo" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "String"))))))
+(DTypeSig true "ppGo" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "String"))))))
 (DFunDef false "ppGo" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EApp (EVar "ppVar") (EVar "ctx")) (EVar "cnt")) (EVar "cell"))) (arm (PCon "TCon" (PVar "n") PWild) () (EApp (EVar "ppConName") (EVar "n"))) (arm (PCon "TRigid" (PVar "n")) () (EMatch (EApp (EVar "standInId") (EVar "n")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id"))) (arm (PCon "None") () (EApp (EVar "ppConName") (EVar "n"))))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EApp (EApp (EApp (EVar "ppApp") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "a")) (EVar "b"))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ppFun") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "a")) (EVar "eff")) (EVar "b"))) (arm (PCon "TEff" (PVar "r")) () (EApp (EApp (EApp (EVar "ppEffArg") (EVar "ctx")) (EVar "cnt")) (EVar "r"))) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EApp (EApp (EApp (EApp (EApp (EVar "ppQual") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "inner")) (EVar "q"))) (arm (PCon "TAuth" (PVar "q")) () (EApp (EApp (EApp (EVar "ppAuthArg") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
-(DTypeSig true "ppAuthArg" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DTypeSig true "ppAuthArg" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppAuthArg" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PVar "q2") ((GBool (EApp (EVar "authIsTop") (EVar "q2")))) (ELit (LString "*"))) (arm (PCon "AConst" (PCon "PProduct" (PCons PWild PWild))) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
-(DTypeSig true "ppQual" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "String")))))))
+(DTypeSig true "ppQual" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Authority") (TyCon "String")))))))
 (DFunDef false "ppQual" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "inner") (PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "inner")) (EIf (EVar "otherwise") (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 2)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "inner")))) (ELit (LString " @"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppQualTerm") (EVar "ctx")) (EVar "cnt")) (EVar "q")))) (ELit (LString "")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "ppQualTerm" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DTypeSig false "ppQualTerm" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppQualTerm" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AConst" (PCon "PSet" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AConst" (PCon "PProduct" PWild)) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm (PCon "AProduct" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q"))) (ELit (LString ")")))) (arm PWild () (EApp (EApp (EApp (EVar "ppAuthority") (EVar "ctx")) (EVar "cnt")) (EVar "q")))))
-(DTypeSig true "ppAuthority" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
+(DTypeSig true "ppAuthority" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Authority") (TyCon "String")))))
 (DFunDef false "ppAuthority" ((PVar "ctx") (PVar "cnt") (PVar "q")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "renderAuthorityWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "q"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString " ")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")) (EVar "s")))))
-(DTypeSig true "ppAuthvarName" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")))))
-(DFunDef false "ppAuthvarName" ((PVar "ctx") (PVar "cnt") (PVar "cell")) (EBlock (DoLet false false (PVar "key") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EMatch (EApp (EVar "authvarName") (EVar "cell")) (arm (PCon "Some" (PVar "n")) () (EIf (EApp (EApp (EVar "nameTaken") (EVar "n")) (EUnOp "!" (EVar "ctx"))) (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EBinOp "::" (ETuple (EVar "key") (EVar "n")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "n"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")))))))))
-(DTypeSig false "nameTaken" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Bool"))))
-(DFunDef false "nameTaken" (PWild (PList)) (EVar "False"))
-(DFunDef false "nameTaken" ((PVar "n") (PCons (PTuple PWild (PVar "s")) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "s") (EVar "n")) (EApp (EApp (EVar "nameTaken") (EVar "n")) (EVar "rest"))))
-(DTypeSig true "ppEffArg" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyCon "String")))))
+(DTypeSig true "ppAuthvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "String")))))
+(DFunDef false "ppAuthvarName" ((PVar "ctx") (PVar "cnt") (PVar "cell")) (EBlock (DoLet false false (PVar "key") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (DoExpr (EMatch (EApp (EApp (EVar "typeNameOf") (EVar "key")) (EUnOp "!" (EVar "ctx"))) (arm (PCon "Some" (PVar "s")) () (EVar "s")) (arm (PCon "None") () (EMatch (EApp (EVar "authvarName") (EVar "cell")) (arm (PCon "Some" (PVar "n")) () (EIf (EApp (EApp (EVar "nameTaken") (EVar "n")) (EUnOp "!" (EVar "ctx"))) (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ctx")) (EApp (EApp (EApp (EVar "withTypeName") (EVar "key")) (EVar "n")) (EUnOp "!" (EVar "ctx"))))) (DoExpr (EVar "n"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "assignName") (EVar "ctx")) (EVar "cnt")) (EVar "key")))))))))
+(DTypeSig true "ppEffArg" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "EffRow") (TyCon "String")))))
 (DFunDef false "ppEffArg" ((PVar "ctx") (PVar "cnt") (PVar "r")) (EMatch (EApp (EVar "effrowNorm") (EVar "r")) (arm (PCon "EffRow" (PVar "labels") (PVar "tail")) () (EBlock (DoLet false false (PVar "lbl") (EMatch (EVar "labels") (arm (PList) () (ELit (LString ""))) (arm (PVar "ls") () (EApp (EApp (EVar "renderAtomsWith") (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt"))) (EVar "ls"))))) (DoLet false false (PVar "tailS") (EMatch (EVar "tail") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EVar "ppEffvarName") (EVar "ctx")) (EVar "cell"))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EMatch (EVar "tail") (arm (PCon "Some" (PVar "cell")) () (EIf (EBinOp "&&" (EApp (EVar "isJoinCell") (EVar "cell")) (EBinOp "==" (EVar "lbl") (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "tailS")) (ELit (LString ")"))) (EApp (EApp (EVar "ppEffArgFmt") (EVar "lbl")) (EVar "tailS")))) (arm (PCon "None") () (EApp (EApp (EVar "ppEffArgFmt") (EVar "lbl")) (EVar "tailS")))))))))
 (DTypeSig true "effvarNameKey" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "effvarNameKey" ((PVar "id")) (EBinOp "+" (EVar "id") (ELit (LInt 1000000))))
-(DTypeSig true "ppEffvarName" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String"))))
+(DTypeSig true "ppEffvarName" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String"))))
 (DFunDef false "ppEffvarName" ((PVar "ctx") (PVar "cell")) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "effectNameOf") (EVar "ctx")) (EApp (EVar "effvarId") (EVar "m"))))) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "cell"))))))))
 (DTypeSig true "ppEffArgFmt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ppEffArgFmt" ((PVar "l") (PVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EBinOp "==" (EVar "t") (ELit (LString "")))) (ELit (LString "<>")) (EIf (EBinOp "==" (EVar "l") (ELit (LString ""))) (EVar "t") (EIf (EBinOp "==" (EVar "t") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EVar "l")) (ELit (LString ">"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ">"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
-(DTypeSig true "ppVar" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "String")))))
+(DTypeSig true "ppVar" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "String")))))
 (DFunDef false "ppVar" ((PVar "ctx") (PVar "cnt") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") PWild) () (EApp (EApp (EApp (EVar "nameOf") (EVar "ctx")) (EVar "cnt")) (EVar "id"))) (arm (PCon "Link" PWild) () (ELit (LString "_")))))
-(DTypeSig true "ppApp" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))))
+(DTypeSig true "ppApp" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))))
 (DFunDef false "ppApp" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "a") (PVar "b")) (EMatch (EApp (EVar "tupleSpine") (EApp (EApp (EVar "TApp") (EVar "a")) (EVar "b"))) (arm (PCon "Some" (PVar "ts")) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "ts")))) (ELit (LString ")")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "sa") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a"))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "b"))) (DoExpr (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 2)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "")))))))))
-(DTypeSig true "ppFun" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))))
+(DTypeSig true "ppFun" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "String"))))))))
 (DFunDef false "ppFun" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "a") (PVar "eff") (PVar "b")) (EBlock (DoLet false false (PVar "sa") (EApp (EApp (EApp (EVar "ppDomain") (EVar "ctx")) (EVar "cnt")) (EVar "a"))) (DoLet false false (PVar "se") (EApp (EApp (EApp (EVar "ppEffectPrefix") (EVar "ctx")) (EVar "cnt")) (EApp (EVar "rowFlat") (EVar "eff")))) (DoLet false false (PVar "sb") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 1))) (EVar "b"))) (DoExpr (EApp (EApp (EVar "wrapIf") (EBinOp ">" (EVar "prec") (ELit (LInt 1)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sa"))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "se"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "sb"))) (ELit (LString "")))))))
-(DTypeSig false "ppDomain" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Mono") (TyCon "String")))))
-(DFunDef false "ppDomain" ((PVar "ctx") (PVar "cnt") (PVar "a")) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AVar" (PVar "cell")) () (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssocI") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (EUnOp "!" (EVar "ctx")))) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")) (EBlock (DoLet false false (PVar "domain") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "abDomain"))) (EApp (EVar "authvarBinder") (EVar "cell"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt")) (EVar "cell")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "inner")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "domain"))) (ELit (LString ")"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")))))
+(DTypeSig false "ppDomain" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Mono") (TyCon "String")))))
+(DFunDef false "ppDomain" ((PVar "ctx") (PVar "cnt") (PVar "a")) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EMatch (EApp (EVar "authNorm") (EVar "q")) (arm (PCon "AVar" (PVar "cell")) () (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "typeNameOf") (EBinOp "+" (EApp (EVar "authvarId") (EVar "cell")) (ELit (LInt 2000000)))) (EUnOp "!" (EVar "ctx")))) (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")) (EBlock (DoLet false false (PVar "domain") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "abDomain"))) (EApp (EVar "authvarBinder") (EVar "cell"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "ppAuthvarName") (EVar "ctx")) (EVar "cnt")) (EVar "cell")))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "inner")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "domain"))) (ELit (LString ")"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2))) (EVar "a")))))
 (DTypeSig true "effStr" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "effStr" ((PList)) (ELit (LString "")))
 (DFunDef false "effStr" ((PVar "labels")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "renderAtoms") (EVar "labels"))) (ELit (LString "> "))))
-(DTypeSig true "ppEach" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DTypeSig true "ppEach" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "ppEach" ((PVar "ctx") (PVar "cnt") (PVar "prec") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "t") (PVar "ts"))) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (EVar "prec")) (EVar "t"))) (DoExpr (EBinOp "::" (EVar "s") (EApp (EVar "go") (EVar "ts")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "wrapIf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "wrapIf" ((PCon "True") (PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EVar "s")) (ELit (LString ")"))))
 (DFunDef false "wrapIf" ((PCon "False") (PVar "s")) (EVar "s"))
 (DTypeSig true "ppPredArgsShared" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))
-(DFunDef false "ppPredArgsShared" ((PVar "ms")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (ELit (LInt 3))) (EVar "ms"))))
+(DFunDef false "ppPredArgsShared" ((PVar "ms")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EApp (EVar "Ref") (EVar "noTypeNames"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (ELit (LInt 3))) (EVar "ms"))))
 (DTypeSig true "tupleHeadTagTc" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "tupleHeadTagTc" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "__tuple")) (EApp (EVar "intToString") (EVar "n"))) (ELit (LString "__"))))
 (DTypeSig true "spineParts" (TyFun (TyCon "Mono") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))
@@ -1182,8 +1215,8 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppConName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ppConName" ((PVar "n")) (EMatch (EApp (EVar "tupleTagArity") (EVar "n")) (arm (PCon "Some" (PVar "k")) () (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "commaStr") (EBinOp "-" (EVar "k") (ELit (LInt 1))))) (ELit (LString ")")))) (arm (PCon "None") () (EVar "n"))))
 (DTypeSig true "ppMonosShared" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))
-(DFunDef false "ppMonosShared" ((PVar "ms")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "ppEachShared") (EVar "ctx")) (EVar "cnt")) (EVar "ms"))))))
-(DTypeSig true "ppEachShared" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "ppMonosShared" ((PVar "ms")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EVar "noTypeNames"))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EVar "ppEachShared") (EVar "ctx")) (EVar "cnt")) (EVar "ms"))))))
+(DTypeSig true "ppEachShared" (TyFun (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ppEachShared" ((PVar "ctx") (PVar "cnt") (PVar "ms")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2)))) (EVar "ms")))
 (DTypeSig true "ppTy" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "ppTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EApp (EVar "ppConName") (EVar "n")))

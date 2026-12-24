@@ -16,6 +16,9 @@
 # Peer of test/wasm/diff_wasm.sh + sqlite/test/*_oracle.sh.  Reports N/M passing;
 # non-zero exit on any mismatch.  Opt-in skip (exit 2) when the toolchain
 # (wasm-tools / Node>=22 / clang) is unavailable.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

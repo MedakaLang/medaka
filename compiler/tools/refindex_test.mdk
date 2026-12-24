@@ -36,7 +36,7 @@ importedFoo src =
     impClash = hmNew (),
     impTrack = False,
   }
-  processImports sc (parse src)
+  processImports sc (parse src) []
   hmGet "\{nsVal}\{sep}foo" env
 
 test "an explicit import binds over a wildcard of the same name, in either order" = expectEach
@@ -76,7 +76,7 @@ importedCtorN src =
     impClash = hmNew (),
     impTrack = False,
   }
-  processImports sc (parse src)
+  processImports sc (parse src) []
   hmGet "\{nsCtor}\{sep}N" env
 
 -- docs/spec/SYNTAX.md's import table: a plain member or a dotted name binds the

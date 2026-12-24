@@ -33,6 +33,8 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
+  TypeNames,
+  noTypeNames,
   IfaceRef(..),
   Mono(..),
   Scheme(..),
@@ -595,6 +597,20 @@ declaredOblArgId boundIds m = match normalize m
   TVar cell if containsI (tyvarId cell) boundIds => [tyvarId cell]
   TVar _ => []
   _ => filterList (id => containsI id boundIds) (monoTyvarIds m)
+
+-- [answer], asked once for each list of variables it is given: the members of a
+-- recursive group most often quantify the same ones, and an answer that reads every
+-- goal of the group is the same for each.
+export
+oncePerVars : (List Int -> r) -> List Int -> r
+oncePerVars answer =
+  let answers = Ref Map.empty
+  ids => match IdMap.get ids answers.value
+    Some known => known
+    None =>
+      let new = answer ids
+      answers := IdMap.insert ids new answers.value
+      new
 
 -- the tyvar ids of [monos], in order, iff EVERY mono is a TVar bound by this scheme;
 -- None otherwise (a partial vector is a different predicate — never over-reject).
@@ -1591,13 +1607,13 @@ matchEqRow a b =
 export
 cohPpPair : List Mono -> List Mono -> (String, String)
 cohPpPair xs ys =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let s1 = joinWith " " (cohPpEach ctx cnt xs)
   let s2 = joinWith " " (cohPpEach ctx cnt ys)
   (s1, s2)
 
-cohPpEach : Ref (List (Int, String)) -> Ref Int -> List Mono -> List String
+cohPpEach : Ref TypeNames -> Ref Int -> List Mono -> List String
 cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 
 -- ── #609: specificity over head VECTORS (DICT-SEMANTICS §3) ─────────────────
@@ -2139,6 +2155,11 @@ spineHeadMono t = match peelQual t
 export
 locEq : Loc -> Loc -> Bool
 locEq a b = a == b
+
+-- A location's span within its file, as a table key.
+export
+locSpanKey : Loc -> List Int
+locSpanKey (Loc _ line col endLine endCol) = [line, col, endLine, endCol]
 
 -- strip leading `=>` constraints / effect rows so the walk aligns the method's
 -- value type with the occurrence mono.

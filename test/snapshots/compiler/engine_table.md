@@ -1,5 +1,5 @@
 # META
-source_lines=361
+source_lines=362
 stages=DESUGAR,MARK
 # SOURCE
 -- The per-extern engine matrix: for every `stdlib/runtime.mdk` extern, what the
@@ -24,7 +24,8 @@ stages=DESUGAR,MARK
 -- native and follows the native column.  An extern with an empty effect row
 -- is `real` wherever it is bound, unless the evaluator binds it inertly
 -- (`inertCalls`: `eval.eval`'s `pSetAbortReport` takes both strings and does
--- nothing, because a guest program must not rewrite the host's abort report).
+-- nothing, because a guest program must not rewrite the host's abort report or
+-- its output channel).
 
 import support.path.{hostTextAt}
 import backend.extern_catalog.{

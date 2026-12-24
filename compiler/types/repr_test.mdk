@@ -2,7 +2,8 @@ import test.{
   expectAll, expectEqual, expectGreaterThan, expectLessThan, expectTrue
 }
 import types.repr.{
-  Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, ppTy, spineParts
+  Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, ppTy, spineParts,
+  typeNameOf, typeNamesOf
 }
 import types.effect_rows.{EffRow(..), Effvar(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
@@ -32,9 +33,6 @@ test "application spines normalize links along the spine but leave arguments int
     expectEqual ["arg", "last"] (map ppMono args),
     expectTrue linkedArgument,
   ]
-
-extern allocBytes : Unit ->
-  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 
 spineAllocation : Int -> <IO> Float
 spineAllocation n =
@@ -118,3 +116,17 @@ test "an unapplied tuple constructor renders as it is written" =
   expectEqual
     ["(,,)", "(,,) Int"]
     [ppTy triple, ppTy (TyApp triple (tyConBuiltin "Int" None))]
+
+test "row variables are numbered past the first nine in the order they are met" =
+  let row id = EffRow [] (Some (Ref (EUnbound id 0)))
+  let unit = TRigid "Unit"
+  let arrows = foldRight (id t => TFun unit (row id) t) unit ([1..=11] ++ [3])
+  expectEqual
+    "Unit -> <e> Unit -> <e2> Unit -> <e3> Unit -> <e4> Unit -> <e5> Unit -> <e6> Unit -> <e7> Unit -> <e8> Unit -> <e9> Unit -> <e10> Unit -> <e11> Unit -> <e3> Unit"
+    (ppMono arrows)
+
+test "the first name given for a variable is the one it keeps" =
+  let names = typeNamesOf [(1, "a"), (2, "b"), (1, "c")]
+  expectEqual
+    [Some "a", Some "b", None]
+    (map (id => typeNameOf id names) [1, 2, 3])

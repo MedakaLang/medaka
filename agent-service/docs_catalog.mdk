@@ -714,6 +714,7 @@ codeEntry file s n [cell, status, meaning] =
   match status
     "live" => Ok (entry "")
     "runtime" => Ok (entry "Reported by a running program: ")
+    "host" => Ok (entry "Reported by the playground: ")
     "retired" => Ok (entry "Retired, so this release never reports it: ")
     "reserved" => Ok (entry "Reserved, so this release never reports it: ")
     _ =>

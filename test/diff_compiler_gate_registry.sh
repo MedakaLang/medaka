@@ -249,4 +249,72 @@ else
   echo "OK    check 12 regression: mismatched_blocked_because.toml reds with the class-mismatch message"
 fi
 
+# ── A merge-tier entry must name something it reads (#4819) ─────────────────
+if MEDAKA_ROOT="$FIXTMP" "$MEDAKA" gate verify \
+    --registry "$ROOT/test/gate_registry_fixtures/unselectable.toml" \
+    >"$FIXTMP/unselectable.out" 2>&1; then
+  echo "diff_compiler_gate_registry: FAIL — unselectable.toml did not red:"
+  cat "$FIXTMP/unselectable.out"
+  verify_rc=1
+elif ! grep -q 'tidy: `sources` and `corpus` are both empty' "$FIXTMP/unselectable.out" ||
+     ! grep -q 'FAIL — 1 violation(s)' "$FIXTMP/unselectable.out"; then
+  echo "diff_compiler_gate_registry: FAIL — unselectable.toml reds for the wrong reason:"
+  cat "$FIXTMP/unselectable.out"
+  verify_rc=1
+else
+  echo "OK    unselectable.toml reds with the empty-sources message, and only that"
+fi
+
+# ── `gate explain` and test/preflight.sh select from one registry by one rule ─
+#
+# The rule is written twice, in Medaka and in awk, because ci.yml's `detect` job
+# runs preflight before any compiler exists. One path for each part of the rule: a
+# directory glob, a whole-tree glob alone, a sibling test, a gate's own file (merge
+# and nightly), a corpus outside the fixture scan, a prose page and a claimed one.
+# A blast-radius path is left out: preflight widens it to the whole family.
+agree=0
+for path in \
+  compiler/types/tc_infer.mdk \
+  compiler/types/repr_test.mdk \
+  compiler/support/util_test.mdk \
+  compiler/frontend/lex_scan.mdk \
+  compiler/backend/wasm_emit.mdk \
+  compiler/tools/test_cmd.mdk \
+  compiler/unknown/x.mdk \
+  unknown_component/unmapped.mdk \
+  test/gates.toml \
+  test/run_gates.sh \
+  test/snapshots/x.md \
+  test/diff_compiler_stage_ir_scaling.sh \
+  test/arch_boundaries_test.mdk \
+  docs/spec/SYNTAX.md \
+  docs/ops/MCP.md \
+  Makefile
+do
+  printf '%s\n' "$path" >"$FIXTMP/path.txt"
+  PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$FIXTMP/path.txt" sh "$ROOT/test/preflight.sh" >"$FIXTMP/pf.out" 2>&1 || {
+    echo "diff_compiler_gate_registry: FAIL — preflight cannot derive a selection for $path:"
+    cat "$FIXTMP/pf.out"
+    verify_rc=1
+    continue
+  }
+  awk -F'"' '
+    FILENAME ~ /gates\.toml$/ { if (/^name = "/) n = $2; if (/^run = "/) name[$2] = n; next }
+    /^  (GATE|NIGHTLY) / { split($0, w, " "); print w[1], name[w[2]]; next }
+    /^  UNMAPPED / { print "UNMAPPED" }
+  ' "$ROOT/test/gates.toml" "$FIXTMP/pf.out" | LC_ALL=C sort >"$FIXTMP/pf.sel"
+  MEDAKA_ROOT="$ROOT" "$MEDAKA" gate explain "$path" 2>&1 | awk '
+    $1 == "GATE" || $1 == "NIGHTLY" { print $1, $2 }
+    $1 == "UNMAPPED" { print "UNMAPPED" }
+  ' | LC_ALL=C sort >"$FIXTMP/ex.sel"
+  if [ -s "$FIXTMP/ex.sel" ] && cmp -s "$FIXTMP/pf.sel" "$FIXTMP/ex.sel"; then
+    agree=$((agree + 1))
+  else
+    echo "diff_compiler_gate_registry: FAIL — preflight (<) and \`gate explain\` (>) select differently for $path:"
+    diff "$FIXTMP/pf.sel" "$FIXTMP/ex.sel" | sed 's/^/  /'
+    verify_rc=1
+  fi
+done
+echo "      preflight and \`gate explain\` agree on $agree path(s)"
+
 exit "$verify_rc"

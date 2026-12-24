@@ -17,31 +17,26 @@ description: >-
 inputs:
   sqlite:
     description: >-
-      'true' to also install sqlite3 — the oracle for the 22 sqlite/*.sh
-      gates. Installed unconditionally by the `gates` job (every shard, not
-      just the `sqlite` one — see that call site for why); every other job
-      leaves this 'false'.
+      'true' to also install sqlite3, the oracle for the sqlite/ and sqlite3/
+      gates. Installed unconditionally by the `gates` job (every shard: rows are
+      filled by cost, so no row owns these gates); every other job leaves this
+      'false'.
     required: false
     default: 'false'
   valgrind:
     description: >-
       'true' to also install valgrind, and strace beside it (sqlite3/test/db_open
       traces a probe's file opens, and a missing tool is a failed row) — the
-      measurement tool for
-      test/diff_compiler_ir_scaling.sh (Cachegrind, `medaka check`) and
-      test/diff_compiler_stage_ir_scaling.sh (Callgrind, per-stage). Installed by
-      the `gates` job on EVERY shard for the same reason sqlite3 is: shards are
-      scheduled by COST, not by theme, so a gate moved between shards must never
-      silently lose the tool it measures with. ⚠️ This description used to end
-      "That gate SKIPS (exit 2, 'not on PATH') rather than failing when valgrind
-      is absent, so dropping this input would not turn anything red — it would
-      quietly stop grading." That was accurate and it was the bug (#2065). Both
-      gates now hard-fail (exit 1) when valgrind is absent AND `CI` is set, so
-      dropping this input DOES turn a shard red rather than quietly stopping the
-      measurement. Precisely: the shards whose `pattern:` matches one of the two
-      gates — `sqlite` and `types` as ci.yml stands today — not "every gates
-      shard". Derive it (`grep -n ir_scaling .github/workflows/ci.yml`); shards
-      are scheduled by cost, so that mapping moves.
+      measurement tool for the Callgrind and Cachegrind gates (each names
+      `valgrind` in its `toolchain` in test/gates.toml). Installed by the `gates`
+      job on EVERY shard for the same reason sqlite3 is: shards are scheduled by
+      COST, not by theme, so a gate moved between shards must never silently lose
+      the tool it measures with. nightly.yml's `stage-ir-scaling-full` job installs
+      it too, and is the only run of test/diff_compiler_stage_ir_scaling.sh. A gate
+      that needs valgrind fails its row in CI when the tool is absent, so dropping
+      this input turns those rows red instead of quietly ending the measurement.
+      The rows holding one now:
+      `medaka gate list --json | jq -r '.[]|select(.toolchain|index("valgrind"))|"\(.shard)\t\(.name)"'`.
     required: false
     default: 'false'
   wasm:
@@ -118,7 +113,10 @@ runs:
         pkgs="clang-21 lld-21 llvm-21 libgc-dev"
         if [ "${{ inputs.sqlite }}" = "true" ]; then pkgs="$pkgs sqlite3"; fi
         if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind strace"; fi
-        sudo apt-get update -qq
+        # This fails when any one source does, and the runner image lists some that
+        # nothing here comes from: Microsoft's answers 403 at times. When a source
+        # that is needed is the one missing, the install below fails and names it.
+        sudo apt-get update -qq || echo "::warning::apt-get update: a package source did not answer"
         apt_cache="$RUNNER_TEMP/medaka-apt"
         mkdir -p "$apt_cache"
         cache_args=(-o "Dir::Cache::archives=$apt_cache" -o APT::Keep-Downloaded-Packages=true)

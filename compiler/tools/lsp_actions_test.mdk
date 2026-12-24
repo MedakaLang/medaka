@@ -1,0 +1,30 @@
+-- Tests for the pure parts of compiler/tools/lsp_actions.mdk; what the server
+-- answers is in test/diff_compiler_lsp_test.mdk.
+
+import json.{Json(..), jArray, jObject}
+import test.{expectAll, expectEqual, expectTrue, expectFalse}
+import tools.lint.{Applicability(..)}
+import tools.lsp_actions.{fixTitle, kindAsked}
+
+asking : List String -> Json
+asking kinds = jObject [("only", jArray (map JString kinds))]
+
+test "a request asks for the kinds it names and those below them" = expectAll [
+  expectTrue (kindAsked (jObject []) "quickfix"),
+  expectTrue (kindAsked (asking ["quickfix"]) "quickfix"),
+  expectTrue (kindAsked (asking ["source"]) "source.fixAll.medaka"),
+  expectTrue (kindAsked (asking ["source.fixAll"]) "source.fixAll.medaka"),
+  expectFalse (kindAsked (asking ["source.fix"]) "source.fixAll.medaka"),
+  expectFalse (kindAsked (asking ["refactor"]) "quickfix"),
+  expectFalse (kindAsked (asking []) "quickfix"),
+]
+
+test "a title says how far its fix is trusted" = expectAll [
+  expectEqual "drop it (rule-x)" (fixTitle "rule-x" "drop it" Safe),
+  expectEqual
+    "drop it (rule-x, may change behavior)"
+    (fixTitle "rule-x" "drop it" Unsafe),
+  expectEqual
+    "drop it (rule-x, a suggestion to check)"
+    (fixTitle "rule-x" "drop it" Suggest),
+]

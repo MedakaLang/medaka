@@ -53,6 +53,7 @@ import types.tc_test_support.{
   ifaceOf,
   inRootScope,
   intM,
+  messagesOf,
   boolM,
   moduleDecls,
   moduleOrdinal,
@@ -156,6 +157,68 @@ impl Sz (Pair a Int) where
 impl Sz (Pair Int b) where
   sz _ = 2
 """
+
+-- Impls of `Sz` at sixty types, then [src].
+among : String -> String
+among src =
+  base
+    ++ stringConcat
+      (map
+        (k =>
+          "\ndata D\{intToString k} = D\{intToString k}\nimpl Sz D\{intToString k} where\n  sz _ = 1\n")
+        [0..60])
+    ++ src
+
+test "an overlap is found among many impls, whatever stands first in each head" = expectAll
+  [
+    expectEqual [] (codesOver coherence (among "")),
+    expectEqual
+      ["T-CONFLICTING-IMPL"]
+      (codesOver coherence (among "impl Sz D7 where\n  sz _ = 2\n")),
+    expectEqual
+      ["T-CONFLICTING-IMPL"]
+      (codesOver
+        coherence
+        (among "impl Sz a where\n  sz _ = 1\nimpl Sz b where\n  sz _ = 2\n")),
+    expectEqual
+      []
+      (codesOver coherence (among "impl Sz a where\n  sz _ = 1\n")),
+    expectEqual
+      ["T-CONFLICTING-IMPL"]
+      (codesOver
+        coherence
+        (among
+          "impl Sz (Int -> a) where\n  sz _ = 1\nimpl Sz (Int -> b) where\n  sz _ = 2\n")),
+  ]
+
+test "two interfaces' impls of one head do not conflict" =
+  expectEqual
+    []
+    (codesOver
+      coherence
+      """
+\{base}
+interface Wt a where
+  wt : a -> Int
+impl Wt Int where
+  wt n = n
+""")
+
+test "the conflict reported of several is the one the last impl is in" =
+  let m = inRootScope (fresh ())
+  let src =
+    base
+      ++ "impl Sz Bool where\n  sz _ = 1\n"
+      ++ "impl Sz Char where\n  sz _ = 1\n"
+      ++ "impl Sz Char where\n  sz _ = 2\n"
+      ++ "impl Sz Bool where\n  sz _ = 2\n"
+  let (_, ie) = envsOf m (moduleDecls src)
+  checkCoherence m ie moduleOrdinal
+  expectEqual
+    [
+      "overlapping impls of Sz: Bool and Bool can match the same type; make them disjoint or wrap one type in a newtype",
+    ]
+    (messagesOf m)
 
 test "two impls of one head are a conflicting impl, whether the head is ground or a variable" = expectAll
   [

@@ -1,5 +1,5 @@
 # META
-source_lines=2586
+source_lines=2581
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -27,7 +27,8 @@ import driver.loader.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
-  envOr, joinNl, joinWith, setRefName, splitNl, listLen, reverseL, startsWith
+  envOr, initList, joinNl, joinWith, setRefName, splitNl, listLen, reverseL,
+  startsWith
 }
 import tools.doctest.{printedUnder}
 import string.{stripPrefix}
@@ -1089,8 +1090,7 @@ importLine nonce spellings modules owner = match (
   _ => ""
 
 moduleAlias : String -> List PlanModule -> String -> Option String
-moduleAlias nonce modules owner =
-  moduleAliasGo nonce (dropLastPlanModule modules) owner 0
+moduleAlias nonce modules owner = moduleAliasGo nonce (initList modules) owner 0
 
 moduleAliasGo : String -> List PlanModule -> String -> Int -> Option String
 moduleAliasGo nonce xs0 owner i0 = go xs0 i0
@@ -1101,11 +1101,6 @@ moduleAliasGo nonce xs0 owner i0 = go xs0 i0
         Some "NpModule_\{probeNameNonce nonce}_\{intToString i}"
       else
         go rest (i + 1)
-
-dropLastPlanModule : List PlanModule -> List PlanModule
-dropLastPlanModule [] = []
-dropLastPlanModule [_] = []
-dropLastPlanModule (x :: xs) = x :: dropLastPlanModule xs
 
 planSourceTy : String -> List PlanModule -> GenPlan -> String
 planSourceTy nonce modules x0 = go x0
@@ -2598,7 +2593,7 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -2811,13 +2806,9 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "importLine" (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importLine" ((PVar "nonce") (PVar "spellings") (PVar "modules") (PVar "owner")) (EMatch (ETuple (EApp (EApp (EApp (EVar "moduleAlias") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (EApp (EApp (EVar "ownerSpelling") (EVar "spellings")) (EVar "owner"))) (arm (PTuple (PCon "Some" (PVar "alias")) (PCon "Ok" (PVar "spelling"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "spelling"))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "")))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "moduleAlias" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "moduleAlias" ((PVar "nonce") (PVar "modules") (PVar "owner")) (EApp (EApp (EApp (EApp (EVar "moduleAliasGo") (EVar "nonce")) (EApp (EVar "dropLastPlanModule") (EVar "modules"))) (EVar "owner")) (ELit (LInt 0))))
+(DFunDef false "moduleAlias" ((PVar "nonce") (PVar "modules") (PVar "owner")) (EApp (EApp (EApp (EApp (EVar "moduleAliasGo") (EVar "nonce")) (EApp (EVar "initList") (EVar "modules"))) (EVar "owner")) (ELit (LInt 0))))
 (DTypeSig false "moduleAliasGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "moduleAliasGo" ((PVar "nonce") (PVar "xs0") (PVar "owner") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EVar "None")) (clause ((PCons (PCon "PlanModule" (PVar "name") PWild PWild) (PVar "rest")) (PVar "i")) (EIf (EBinOp "==" (EVar "name") (EVar "owner")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NpModule_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "i0"))))
-(DTypeSig false "dropLastPlanModule" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyApp (TyCon "List") (TyCon "PlanModule"))))
-(DFunDef false "dropLastPlanModule" ((PList)) (EListLit))
-(DFunDef false "dropLastPlanModule" ((PList PWild)) (EListLit))
-(DFunDef false "dropLastPlanModule" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EApp (EVar "dropLastPlanModule") (EVar "xs"))))
 (DTypeSig false "planSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "GenPlan") (TyCon "String")))))
 (DFunDef false "planSourceTy" ((PVar "nonce") (PVar "modules") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "GInt")) (ELit (LString "Int"))) (clause ((PCon "GBool")) (ELit (LString "Bool"))) (clause ((PCon "GFloat")) (ELit (LString "Float"))) (clause ((PCon "GChar")) (ELit (LString "Char"))) (clause ((PCon "GString")) (ELit (LString "String"))) (clause ((PCon "GUnit")) (ELit (LString "Unit"))) (clause ((PCon "GList" (PVar "plan"))) (EBinOp "++" (EBinOp "++" (ELit (LString "List (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "plan")))) (ELit (LString ")")))) (clause ((PCon "GArray" (PVar "plan"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Array (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "plan")))) (ELit (LString ")")))) (clause ((PCon "GOption" (PVar "plan"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Option (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "plan")))) (ELit (LString ")")))) (clause ((PCon "GResult" (PVar "err") (PVar "ok"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Result (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "err")))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "ok")))) (ELit (LString ")")))) (clause ((PCon "GTuple" (PVar "plans"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "planSourceTy") (EVar "nonce")) (EVar "modules"))) (EVar "plans"))))) (ELit (LString ")")))) (clause ((PCon "GNominal" (PVar "key") (PVar "plans"))) (EApp (EApp (EApp (EApp (EVar "nominalSourceTy") (EVar "nonce")) (EVar "modules")) (EVar "key")) (EVar "plans"))) (clause ((PCon "GCustom" (PCon "CustomPlan" PWild (PVar "carrier") PWild))) (EApp (EApp (EApp (EVar "carrierSourceTy") (EVar "nonce")) (EVar "modules")) (EVar "carrier"))))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "effectfulPlanSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "GenPlan") (TyCon "String")))))
@@ -3203,7 +3194,7 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -3416,13 +3407,9 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "importLine" (TyFun (TyCon "String") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importLine" ((PVar "nonce") (PVar "spellings") (PVar "modules") (PVar "owner")) (EMatch (ETuple (EApp (EApp (EApp (EVar "moduleAlias") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (EApp (EApp (EVar "ownerSpelling") (EVar "spellings")) (EVar "owner"))) (arm (PTuple (PCon "Some" (PVar "alias")) (PCon "Ok" (PVar "spelling"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EVar "spelling"))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "")))) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "moduleAlias" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "moduleAlias" ((PVar "nonce") (PVar "modules") (PVar "owner")) (EApp (EApp (EApp (EApp (EVar "moduleAliasGo") (EVar "nonce")) (EApp (EVar "dropLastPlanModule") (EVar "modules"))) (EVar "owner")) (ELit (LInt 0))))
+(DFunDef false "moduleAlias" ((PVar "nonce") (PVar "modules") (PVar "owner")) (EApp (EApp (EApp (EApp (EVar "moduleAliasGo") (EVar "nonce")) (EApp (EVar "initList") (EVar "modules"))) (EVar "owner")) (ELit (LInt 0))))
 (DTypeSig false "moduleAliasGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "moduleAliasGo" ((PVar "nonce") (PVar "xs0") (PVar "owner") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EVar "None")) (clause ((PCons (PCon "PlanModule" (PVar "name") PWild PWild) (PVar "rest")) (PVar "i")) (EIf (EBinOp "==" (EVar "name") (EVar "owner")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NpModule_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "i0"))))
-(DTypeSig false "dropLastPlanModule" (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyApp (TyCon "List") (TyCon "PlanModule"))))
-(DFunDef false "dropLastPlanModule" ((PList)) (EListLit))
-(DFunDef false "dropLastPlanModule" ((PList PWild)) (EListLit))
-(DFunDef false "dropLastPlanModule" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "x") (EApp (EVar "dropLastPlanModule") (EVar "xs"))))
 (DTypeSig false "planSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "GenPlan") (TyCon "String")))))
 (DFunDef false "planSourceTy" ((PVar "nonce") (PVar "modules") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "GInt")) (ELit (LString "Int"))) (clause ((PCon "GBool")) (ELit (LString "Bool"))) (clause ((PCon "GFloat")) (ELit (LString "Float"))) (clause ((PCon "GChar")) (ELit (LString "Char"))) (clause ((PCon "GString")) (ELit (LString "String"))) (clause ((PCon "GUnit")) (ELit (LString "Unit"))) (clause ((PCon "GList" (PVar "plan"))) (EBinOp "++" (EBinOp "++" (ELit (LString "List (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "plan")))) (ELit (LString ")")))) (clause ((PCon "GArray" (PVar "plan"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Array (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "plan")))) (ELit (LString ")")))) (clause ((PCon "GOption" (PVar "plan"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Option (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "plan")))) (ELit (LString ")")))) (clause ((PCon "GResult" (PVar "err") (PVar "ok"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Result (")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "err")))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "ok")))) (ELit (LString ")")))) (clause ((PCon "GTuple" (PVar "plans"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "planSourceTy") (EVar "nonce")) (EVar "modules"))) (EVar "plans"))))) (ELit (LString ")")))) (clause ((PCon "GNominal" (PVar "key") (PVar "plans"))) (EApp (EApp (EApp (EApp (EVar "nominalSourceTy") (EVar "nonce")) (EVar "modules")) (EVar "key")) (EVar "plans"))) (clause ((PCon "GCustom" (PCon "CustomPlan" PWild (PVar "carrier") PWild))) (EApp (EApp (EApp (EVar "carrierSourceTy") (EVar "nonce")) (EVar "modules")) (EVar "carrier"))))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "effectfulPlanSourceTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "GenPlan") (TyCon "String")))))

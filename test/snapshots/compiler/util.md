@@ -1,5 +1,5 @@
 # META
-source_lines=674
+source_lines=671
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{reverse, zip}
+import list.{reverse, sortBy, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -193,6 +193,7 @@ dedupBy key xs
 dedupScanLimit : Int
 dedupScanLimit = 8
 
+export
 longerThan : Int -> List a -> Bool
 longerThan _ [] = False
 longerThan n (_ :: rest) = n <= 0 || longerThan (n - 1) rest
@@ -444,18 +445,14 @@ arraySubChars chars lo hi =
 -- ── sorted-unique String list (insertion sort, dedups equal keys) ─────────
 export
 sortUniqS : List String -> List String
-sortUniqS xs = sortUniqSGo xs []
+sortUniqS [] = []
+sortUniqS [x] = [x]
+sortUniqS xs = dedupSortedS (sortBy stringCompare xs)
 
-sortUniqSGo : List String -> List String -> List String
-sortUniqSGo [] acc = acc
-sortUniqSGo (x :: xs) acc = sortUniqSGo xs (sortInsertS x acc)
-
-sortInsertS : String -> List String -> List String
-sortInsertS x [] = [x]
-sortInsertS x (y :: ys) = match stringCompare x y
-  Lt => x :: y :: ys
-  Eq => y :: ys
-  Gt => y :: sortInsertS x ys
+dedupSortedS : List String -> List String
+dedupSortedS (x :: rest@(y :: _)) =
+  if x == y then dedupSortedS rest else x :: dedupSortedS rest
+dedupSortedS xs = xs
 
 -- ── UTF-8 byte width ──────────────────────────────────────────────────────
 -- Content-Length frames count bytes; strings count codepoints — sum each
@@ -680,7 +677,7 @@ envOr name dflt = match getEnv name
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
@@ -728,7 +725,7 @@ envOr name dflt = match getEnv name
 (DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EIf (EApp (EApp (EVar "longerThan") (EVar "dedupScanLimit")) (EVar "xs")) (EApp (EApp (EApp (EVar "dedupHashed") (EVar "key")) (EVar "xs")) (EApp (EVar "Seen.new") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "dedupScanLimit" (TyCon "Int"))
 (DFunDef false "dedupScanLimit" () (ELit (LInt 8)))
-(DTypeSig false "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DTypeSig true "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
 (DFunDef false "longerThan" (PWild (PList)) (EVar "False"))
 (DFunDef false "longerThan" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "longerThan") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "dedupScanned" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -814,13 +811,12 @@ envOr name dflt = match getEnv name
 (DTypeSig false "arraySubChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Char"))))))
 (DFunDef false "arraySubChars" ((PVar "chars") (PVar "lo") (PVar "hi")) (EApp (EApp (EVar "arrayMakeWith") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "lo") (EVar "i"))) (EVar "chars")))))
 (DTypeSig true "sortUniqS" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sortUniqS" ((PVar "xs")) (EApp (EApp (EVar "sortUniqSGo") (EVar "xs")) (EListLit)))
-(DTypeSig false "sortUniqSGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sortUniqSGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "sortUniqSGo" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "sortUniqSGo") (EVar "xs")) (EApp (EApp (EVar "sortInsertS") (EVar "x")) (EVar "acc"))))
-(DTypeSig false "sortInsertS" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sortInsertS" ((PVar "x") (PList)) (EListLit (EVar "x")))
-(DFunDef false "sortInsertS" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EMatch (EApp (EApp (EVar "stringCompare") (EVar "x")) (EVar "y")) (arm (PCon "Lt") () (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys")))) (arm (PCon "Eq") () (EBinOp "::" (EVar "y") (EVar "ys"))) (arm (PCon "Gt") () (EBinOp "::" (EVar "y") (EApp (EApp (EVar "sortInsertS") (EVar "x")) (EVar "ys"))))))
+(DFunDef false "sortUniqS" ((PList)) (EListLit))
+(DFunDef false "sortUniqS" ((PList (PVar "x"))) (EListLit (EVar "x")))
+(DFunDef false "sortUniqS" ((PVar "xs")) (EApp (EVar "dedupSortedS") (EApp (EApp (EVar "sortBy") (EVar "stringCompare")) (EVar "xs"))))
+(DTypeSig false "dedupSortedS" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "dedupSortedS" ((PCons (PVar "x") (PAs "rest" (PCons (PVar "y") PWild)))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EVar "dedupSortedS") (EVar "rest")) (EBinOp "::" (EVar "x") (EApp (EVar "dedupSortedS") (EVar "rest")))))
+(DFunDef false "dedupSortedS" ((PVar "xs")) (EVar "xs"))
 (DTypeSig true "utf8CharWidth" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "utf8CharWidth" ((PVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (ELit (LInt 1)) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 2048))) (ELit (LInt 2)) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 65536))) (ELit (LInt 3)) (EIf (EVar "otherwise") (ELit (LInt 4)) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "utf8LenGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
@@ -874,7 +870,7 @@ envOr name dflt = match getEnv name
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
 (DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
@@ -922,7 +918,7 @@ envOr name dflt = match getEnv name
 (DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EIf (EApp (EApp (EVar "longerThan") (EVar "dedupScanLimit")) (EVar "xs")) (EApp (EApp (EApp (EVar "dedupHashed") (EVar "key")) (EVar "xs")) (EApp (EVar "Seen.new") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "dedupScanLimit" (TyCon "Int"))
 (DFunDef false "dedupScanLimit" () (ELit (LInt 8)))
-(DTypeSig false "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DTypeSig true "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
 (DFunDef false "longerThan" (PWild (PList)) (EVar "False"))
 (DFunDef false "longerThan" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "longerThan") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "dedupScanned" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
@@ -1008,13 +1004,12 @@ envOr name dflt = match getEnv name
 (DTypeSig false "arraySubChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyCon "Char"))))))
 (DFunDef false "arraySubChars" ((PVar "chars") (PVar "lo") (PVar "hi")) (EApp (EApp (EVar "arrayMakeWith") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "lo") (EVar "i"))) (EVar "chars")))))
 (DTypeSig true "sortUniqS" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sortUniqS" ((PVar "xs")) (EApp (EApp (EVar "sortUniqSGo") (EVar "xs")) (EListLit)))
-(DTypeSig false "sortUniqSGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sortUniqSGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "sortUniqSGo" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "sortUniqSGo") (EVar "xs")) (EApp (EApp (EVar "sortInsertS") (EVar "x")) (EVar "acc"))))
-(DTypeSig false "sortInsertS" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sortInsertS" ((PVar "x") (PList)) (EListLit (EVar "x")))
-(DFunDef false "sortInsertS" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EMatch (EApp (EApp (EVar "stringCompare") (EVar "x")) (EVar "y")) (arm (PCon "Lt") () (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys")))) (arm (PCon "Eq") () (EBinOp "::" (EVar "y") (EVar "ys"))) (arm (PCon "Gt") () (EBinOp "::" (EVar "y") (EApp (EApp (EVar "sortInsertS") (EVar "x")) (EVar "ys"))))))
+(DFunDef false "sortUniqS" ((PList)) (EListLit))
+(DFunDef false "sortUniqS" ((PList (PVar "x"))) (EListLit (EVar "x")))
+(DFunDef false "sortUniqS" ((PVar "xs")) (EApp (EVar "dedupSortedS") (EApp (EApp (EVar "sortBy") (EVar "stringCompare")) (EVar "xs"))))
+(DTypeSig false "dedupSortedS" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "dedupSortedS" ((PCons (PVar "x") (PAs "rest" (PCons (PVar "y") PWild)))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EVar "dedupSortedS") (EVar "rest")) (EBinOp "::" (EVar "x") (EApp (EVar "dedupSortedS") (EVar "rest")))))
+(DFunDef false "dedupSortedS" ((PVar "xs")) (EVar "xs"))
 (DTypeSig true "utf8CharWidth" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "utf8CharWidth" ((PVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (ELit (LInt 1)) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 2048))) (ELit (LInt 2)) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 65536))) (ELit (LInt 3)) (EIf (EVar "otherwise") (ELit (LInt 4)) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "utf8LenGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))

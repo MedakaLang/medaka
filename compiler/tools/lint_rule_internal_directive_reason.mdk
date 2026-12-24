@@ -123,15 +123,15 @@ directiveReasoned comments blocks declZips c =
   if ownReasoned then
     True
   else match parseDirective c
-    Some (Directive (DScopeLine target) _) =>
+    Some (Directive _ (DScopeLine target) _) =>
       declGapReasoned
         comments
         blocks
         declZips
         (declZipNameAt declZips target)
         (commentLine c)
-    Some (Directive (DScopeSpan _ _) _) => False
-    Some (Directive DScopeFile _) => False
+    Some (Directive _ (DScopeSpan _ _) _) => False
+    Some (Directive _ DScopeFile _) => False
     None => False
 
 -- Walk backward from `line` through a CHAIN of declarations that abut it

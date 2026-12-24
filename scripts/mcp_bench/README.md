@@ -314,6 +314,14 @@ reference solution fails. The workspace trees under `--root` are sources of one 
 a later compiler may not accept them. The second evaluation could not test a commit of main
 for that reason. Cut the workspace from the commit under test, and write the keys again.
 
+A fourth arm, `before`, runs the `medaka mcp` of an earlier release tree, named by
+`--before-root` and mounted at `/opt/medaka-before`, so that a series can set a changed
+server beside the one an earlier series measured on the same day and box. The `medaka` of
+its shell is still `install/old`. `evaluation_tasks_3.json` holds one task,
+`uses-of-record-field`, written after `medaka_find` learned to decide the uses of a record
+field and for that capability; its key is the lines that the reference solution of
+`rename-record-field` changes.
+
 `--tool-search` sets `ENABLE_TOOL_SEARCH` (`true`, `auto`, `auto:N` or `false`) in the
 trial. For any value but `false` it also adds `ToolSearch` to the trial's `--tools`:
 Claude Code loads every MCP tool upfront when that list leaves it out, whatever the

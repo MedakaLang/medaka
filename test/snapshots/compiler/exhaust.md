@@ -1,5 +1,5 @@
 # META
-source_lines=1694
+source_lines=1697
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -17,6 +17,7 @@ stages=DESUGAR,MARK
 
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{stageBump}
+import map as Map
 import frontend.ast.{
   patHasOr,
   variantName,
@@ -59,7 +60,6 @@ import frontend.ast.{
   tabKeyName,
   identityName,
   ifaceIdentity,
-  lookupTab,
   guardMissName,
 }
 import list.{drop, findMap, indexed, last, replicate, take, updateAt, zipWith}
@@ -155,21 +155,14 @@ patCtorKey _ origin c = ctorKey origin c
 -- it overrides the builtins (mirrors Hashtbl.replace's last-wins for find).
 -- (exported, with `buildOracle`, so typecheck.mdk's `checkMatchExhaustive` can reuse the
 -- same oracle + matrix machinery — see the note at the top of this file.)
--- ⚠️ `typeCtors` is the ONE table keyed by DECLARATION IDENTITY, not by a bare
--- type name (oracle-identity family leaf L1).  Its representation is an assoc
--- LIST read with `lookupTab` (FIRST match wins) rather than an `OrdMap`,
--- because `OrdMap` is String-keyed and rendering a `TabKey` to a String would
--- drag `types/registry.mdk`'s renderer — and through it `support/ordmap` — into
--- `frontend/ast.mdk`, which has zero imports.  The scan is over the TYPE count
--- (one entry per `data` decl in the graph), once per wildcard-headed column —
--- NOT over the constructor count, which is what the Maranget inner loop reads,
--- and which stays an `OrdMap` in the other three tables.
+-- `typeCtors` is the one table keyed by declaration identity (`TabKey`), not by a
+-- bare type name, so two modules' same-named types have a row each.
 --
 -- Every constructor in these tables, and every `PCon` head of a matrix
 -- (`desugarPat`), is a `ctorKey`: two modules' constructors of one name are two
 -- keys, so neither's arity, fields or siblings can answer for the other's.
 public export data Oracle = Oracle {
-  typeCtors : List (TabKey, List String),
+  typeCtors : Map.Map TabKey (List String),
   ctorArity : OrdMap Int,
   ctorFields : OrdMap (List String),  -- ctor → declared field names in order (DData ConNamed variants)
   -- ctor → every constructor of its OWN declaration.  An untyped column's
@@ -227,10 +220,8 @@ buildOracle decls =
   stageBump "exhaust.oracle"
   let prog = filter hasConstructors (map bareDecl decls)
   Oracle {
-    -- No `reverseL`/`oracleMap` here: `lookupTab` is FIRST-match-wins, so the
-    -- natural order (user data ahead of the builtins, an earlier `data` decl
-    -- ahead of a later one) IS the shadowing convention directly, rather than
-    -- emulated through a reversed last-write-wins fold.
+    -- The first row of a key is kept, so user data goes ahead of the builtins and
+    -- an earlier `data` decl ahead of a later one.
     -- The `data` and `newtype` contributions are composed per decl rather than
     -- appended as two whole passes, and the difference is load-bearing: `prog` on
     -- the Module arm is this module's own decls first, then imported/accumulated
@@ -240,8 +231,10 @@ buildOracle decls =
     -- sharing the newtype's constructor name would win the bare-name arity/type
     -- lookup — the wrong-arity false warning P0-9 records.
     typeCtors =
-      flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) prog
-        ++ builtinTypeCtors,
+      addAbsentTab
+        Map.empty
+        (flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) prog
+          ++ builtinTypeCtors),
     ctorArity =
       oracleMap
         (flatMap (d => dataArity d ++ newtypeArity d) prog ++ builtinArity),
@@ -271,7 +264,7 @@ hasConstructors _ = False
 -- rows are left out of the prefix tables so a decl appended to them still outranks
 -- them.
 export data OracleAcc = OracleAcc {
-  oaTypeCtors : List (TabKey, List String),
+  oaTypeCtors : Map.Map TabKey (List String),
   oaArity : OrdMap Int,
   oaFields : OrdMap (List String),
   oaSiblings : OrdMap (List String),
@@ -280,7 +273,7 @@ export data OracleAcc = OracleAcc {
 export
 oracleAccEmpty : OracleAcc
 oracleAccEmpty = OracleAcc {
-  oaTypeCtors = [],
+  oaTypeCtors = Map.empty,
   oaArity = omEmpty,
   oaFields = omEmpty,
   oaSiblings = omEmpty,
@@ -291,7 +284,9 @@ export
 oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
 oracleAccExtend acc ds = OracleAcc {
   oaTypeCtors =
-    acc.oaTypeCtors ++ flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds,
+    addAbsentTab
+      acc.oaTypeCtors
+      (flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds),
   oaArity =
     addAbsent acc.oaArity (flatMap (d => dataArity d ++ newtypeArity d) ds),
   oaFields = addAbsent acc.oaFields (flatMap dataCtorFields ds),
@@ -308,6 +303,13 @@ addAbsent m ((k, v) :: rest)
   | omHasKey k m = addAbsent m rest
   | otherwise = addAbsent (omInsert k v m) rest
 
+-- `addAbsent` over a table keyed by declaration identity.
+addAbsentTab : Map.Map TabKey a -> List (TabKey, a) -> Map.Map TabKey a
+addAbsentTab m [] = m
+addAbsentTab m ((k, v) :: rest)
+  | Map.has k m = addAbsentTab m rest
+  | otherwise = addAbsentTab (Map.insert k v m) rest
+
 -- `buildOracle (front ++ prefix)` for the decls [acc] covers.
 export
 buildOracleOver : OracleAcc -> List Decl -> Oracle
@@ -315,9 +317,10 @@ buildOracleOver acc front =
   stageBump "exhaust.oracle"
   Oracle {
     typeCtors =
-      flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) front
-        ++ acc.oaTypeCtors
-        ++ builtinTypeCtors,
+      fold
+        (m row => Map.insert (fst row) (snd row) m)
+        (addAbsentTab acc.oaTypeCtors builtinTypeCtors)
+        (reverseL (flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) front)),
     ctorArity =
       omFromPairs
         (reverseL (flatMap (d => dataArity d ++ newtypeArity d) front))
@@ -454,7 +457,7 @@ export
 oGetCtors : Oracle -> TabKey -> Option (List String)
 oGetCtors oracle t
   | (Some _) <- tupleArityOfName (tabKeyName t) = Some [tabKeyName t]
-  | otherwise = lookupTab t oracle.typeCtors
+  | otherwise = Map.get t oracle.typeCtors
 
 oGetArity : Oracle -> String -> Int
 oGetArity oracle c
@@ -1700,7 +1703,8 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "lookupTab" false) (mem "guardMissName" false))))
+(DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "replicate" false) (mem "take" false) (mem "updateAt" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitOnChar" false))))
@@ -1728,7 +1732,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "patCtorKey" (TyFun (TyCon "Oracle") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "patCtorKey" ((PVar "oracle") (PCon "OriginUnresolved") (PVar "c")) (EApp (EApp (EVar "optionOr") (EVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "spelledKeys"))))
 (DFunDef false "patCtorKey" (PWild (PVar "origin") (PVar "c")) (EApp (EApp (EVar "ctorKey") (EVar "origin")) (EVar "c")))
-(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool")) (field "otherwiseBound" (TyFun (TyCon "Unit") (TyCon "Bool"))) (field "rejectedCtor" (TyFun (TyCon "String") (TyCon "Bool"))) (field "spelledKeys" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "keySpelling" (TyFun (TyCon "String") (TyCon "String")))))) ())
+(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyApp (TyCon "List") (TyCon "String")))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool")) (field "otherwiseBound" (TyFun (TyCon "Unit") (TyCon "Bool"))) (field "rejectedCtor" (TyFun (TyCon "String") (TyCon "Bool"))) (field "spelledKeys" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "keySpelling" (TyFun (TyCon "String") (TyCon "String")))))) ())
 (DTypeSig true "otherwiseUnbound" (TyFun (TyCon "Unit") (TyCon "Bool")))
 (DFunDef false "otherwiseUnbound" ((PLit LUnit)) (EVar "False"))
 (DTypeSig false "builtinOracleCache" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Oracle"))))
@@ -1736,21 +1740,24 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig true "builtinOracle" (TyFun (TyCon "Unit") (TyCon "Oracle")))
 (DFunDef false "builtinOracle" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "builtinOracleCache")) (arm (PCon "Some" (PVar "oracle")) () (EVar "oracle")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "builtinOracleCache")) (EApp (EVar "Some") (EVar "oracle")))) (DoExpr (EVar "oracle"))))))
 (DTypeSig true "buildOracle" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle")))
-(DFunDef false "buildOracle" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "filter") (EVar "hasConstructors")) (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "decls")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
+(DFunDef false "buildOracle" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "filter") (EVar "hasConstructors")) (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "decls")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EApp (EApp (EVar "addAbsentTab") (EVar "Map.empty")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors")))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
 (DTypeSig false "hasConstructors" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "hasConstructors" ((PRec "DData" () false)) (EVar "True"))
 (DFunDef false "hasConstructors" ((PRec "DNewtype" () false)) (EVar "True"))
 (DFunDef false "hasConstructors" (PWild) (EVar "False"))
-(DData Abstract "OracleAcc" () ((variant "OracleAcc" (ConNamed (field "oaTypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "oaArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "oaFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "oaSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
+(DData Abstract "OracleAcc" () ((variant "OracleAcc" (ConNamed (field "oaTypeCtors" (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyApp (TyCon "List") (TyCon "String")))) (field "oaArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "oaFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "oaSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
 (DTypeSig true "oracleAccEmpty" (TyCon "OracleAcc"))
-(DFunDef false "oracleAccEmpty" () (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EListLit)) (fa "oaArity" (EVar "omEmpty")) (fa "oaFields" (EVar "omEmpty")) (fa "oaSiblings" (EVar "omEmpty")))))
+(DFunDef false "oracleAccEmpty" () (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EVar "Map.empty")) (fa "oaArity" (EVar "omEmpty")) (fa "oaFields" (EVar "omEmpty")) (fa "oaSiblings" (EVar "omEmpty")))))
 (DTypeSig true "oracleAccExtend" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "OracleAcc"))))
-(DFunDef false "oracleAccExtend" ((PVar "acc") (PVar "ds")) (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EBinOp "++" (EFieldAccess (EVar "acc") "oaTypeCtors") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "ds")))) (fa "oaArity" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "ds")))) (fa "oaFields" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaFields")) (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "ds")))) (fa "oaSiblings" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "ds")))))))
+(DFunDef false "oracleAccExtend" ((PVar "acc") (PVar "ds")) (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EApp (EApp (EVar "addAbsentTab") (EFieldAccess (EVar "acc") "oaTypeCtors")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "ds")))) (fa "oaArity" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "ds")))) (fa "oaFields" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaFields")) (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "ds")))) (fa "oaSiblings" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "ds")))))))
 (DTypeSig false "addAbsent" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "addAbsent" ((PVar "m") (PList)) (EVar "m"))
 (DFunDef false "addAbsent" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsent") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsent") (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "addAbsentTab" (TyFun (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "a"))) (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyVar "a")))))
+(DFunDef false "addAbsentTab" ((PVar "m") (PList)) (EVar "m"))
+(DFunDef false "addAbsentTab" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "Map.has") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsentTab") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsentTab") (EApp (EApp (EApp (EVar "Map.insert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "buildOracleOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle"))))
-(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front")) (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
+(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "row")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "fst") (EVar "row"))) (EApp (EVar "snd") (EVar "row"))) (EVar "m")))) (EApp (EApp (EVar "addAbsentTab") (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front"))))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EVar "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
 (DTypeSig true "oracleForPats" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Oracle"))))
 (DFunDef false "oracleForPats" ((PVar "oracle") (PVar "pats")) (ERecordUpdate (EVar "oracle") ((fa "scanOr" (EApp (EApp (EVar "anyList") (EVar "patHasOr")) (EVar "pats"))))))
 (DTypeSig false "oracleMap" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -1796,7 +1803,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "oGetCtorFields" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "oGetCtorFields" ((PVar "oracle") (PVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorFields")))
 (DTypeSig true "oGetCtors" (TyFun (TyCon "Oracle") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupTab") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EApp (EApp (EVar "Map.get") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "oGetArity" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "oGetArity" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" (PVar "a")) () (EVar "a")) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorArity"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "desugarPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Pat"))))
@@ -2267,7 +2274,8 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "lookupTab" false) (mem "guardMissName" false))))
+(DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "replicate" false) (mem "take" false) (mem "updateAt" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitOnChar" false))))
@@ -2295,7 +2303,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "patCtorKey" (TyFun (TyCon "Oracle") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "patCtorKey" ((PVar "oracle") (PCon "OriginUnresolved") (PVar "c")) (EApp (EApp (EVar "optionOr") (EVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "spelledKeys"))))
 (DFunDef false "patCtorKey" (PWild (PVar "origin") (PVar "c")) (EApp (EApp (EVar "ctorKey") (EVar "origin")) (EVar "c")))
-(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool")) (field "otherwiseBound" (TyFun (TyCon "Unit") (TyCon "Bool"))) (field "rejectedCtor" (TyFun (TyCon "String") (TyCon "Bool"))) (field "spelledKeys" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "keySpelling" (TyFun (TyCon "String") (TyCon "String")))))) ())
+(DData Public "Oracle" () ((variant "Oracle" (ConNamed (field "typeCtors" (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyApp (TyCon "List") (TyCon "String")))) (field "ctorArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ctorFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "scanOr" (TyCon "Bool")) (field "otherwiseBound" (TyFun (TyCon "Unit") (TyCon "Bool"))) (field "rejectedCtor" (TyFun (TyCon "String") (TyCon "Bool"))) (field "spelledKeys" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "keySpelling" (TyFun (TyCon "String") (TyCon "String")))))) ())
 (DTypeSig true "otherwiseUnbound" (TyFun (TyCon "Unit") (TyCon "Bool")))
 (DFunDef false "otherwiseUnbound" ((PLit LUnit)) (EVar "False"))
 (DTypeSig false "builtinOracleCache" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Oracle"))))
@@ -2303,21 +2311,24 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig true "builtinOracle" (TyFun (TyCon "Unit") (TyCon "Oracle")))
 (DFunDef false "builtinOracle" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "builtinOracleCache")) (arm (PCon "Some" (PVar "oracle")) () (EVar "oracle")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "oracle") (EApp (EVar "buildOracle") (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "builtinOracleCache")) (EApp (EVar "Some") (EVar "oracle")))) (DoExpr (EVar "oracle"))))))
 (DTypeSig true "buildOracle" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle")))
-(DFunDef false "buildOracle" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "filter") (EVar "hasConstructors")) (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "decls")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
+(DFunDef false "buildOracle" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "filter") (EVar "hasConstructors")) (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "decls")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EApp (EApp (EVar "addAbsentTab") (EVar "Map.empty")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "prog")) (EVar "builtinTypeCtors")))) (fa "ctorArity" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "prog")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EVar "oracleMap") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "prog")))) (fa "ctorSiblings" (EApp (EVar "oracleMap") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
 (DTypeSig false "hasConstructors" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "hasConstructors" ((PRec "DData" () false)) (EVar "True"))
 (DFunDef false "hasConstructors" ((PRec "DNewtype" () false)) (EVar "True"))
 (DFunDef false "hasConstructors" (PWild) (EVar "False"))
-(DData Abstract "OracleAcc" () ((variant "OracleAcc" (ConNamed (field "oaTypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "String"))))) (field "oaArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "oaFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "oaSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
+(DData Abstract "OracleAcc" () ((variant "OracleAcc" (ConNamed (field "oaTypeCtors" (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyApp (TyCon "List") (TyCon "String")))) (field "oaArity" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "oaFields" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "oaSiblings" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
 (DTypeSig true "oracleAccEmpty" (TyCon "OracleAcc"))
-(DFunDef false "oracleAccEmpty" () (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EListLit)) (fa "oaArity" (EVar "omEmpty")) (fa "oaFields" (EVar "omEmpty")) (fa "oaSiblings" (EVar "omEmpty")))))
+(DFunDef false "oracleAccEmpty" () (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EVar "Map.empty")) (fa "oaArity" (EVar "omEmpty")) (fa "oaFields" (EVar "omEmpty")) (fa "oaSiblings" (EVar "omEmpty")))))
 (DTypeSig true "oracleAccExtend" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "OracleAcc"))))
-(DFunDef false "oracleAccExtend" ((PVar "acc") (PVar "ds")) (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EBinOp "++" (EFieldAccess (EVar "acc") "oaTypeCtors") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "ds")))) (fa "oaArity" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "ds")))) (fa "oaFields" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaFields")) (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "ds")))) (fa "oaSiblings" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "ds")))))))
+(DFunDef false "oracleAccExtend" ((PVar "acc") (PVar "ds")) (ERecordCreate "OracleAcc" ((fa "oaTypeCtors" (EApp (EApp (EVar "addAbsentTab") (EFieldAccess (EVar "acc") "oaTypeCtors")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "ds")))) (fa "oaArity" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "ds")))) (fa "oaFields" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaFields")) (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "ds")))) (fa "oaSiblings" (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "ds")))))))
 (DTypeSig false "addAbsent" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "addAbsent" ((PVar "m") (PList)) (EVar "m"))
 (DFunDef false "addAbsent" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsent") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsent") (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "addAbsentTab" (TyFun (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "a"))) (TyApp (TyApp (TyCon "Map.Map") (TyCon "TabKey")) (TyVar "a")))))
+(DFunDef false "addAbsentTab" ((PVar "m") (PList)) (EVar "m"))
+(DFunDef false "addAbsentTab" ((PVar "m") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "Map.has") (EVar "k")) (EVar "m")) (EApp (EApp (EVar "addAbsentTab") (EVar "m")) (EVar "rest")) (EIf (EVar "otherwise") (EApp (EApp (EVar "addAbsentTab") (EApp (EApp (EApp (EVar "Map.insert") (EVar "k")) (EVar "v")) (EVar "m"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "buildOracleOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Oracle"))))
-(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front")) (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
+(DFunDef false "buildOracleOver" ((PVar "acc") (PVar "front")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "exhaust.oracle")))) (DoExpr (ERecordCreate "Oracle" ((fa "typeCtors" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "row")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "fst") (EVar "row"))) (EApp (EVar "snd") (EVar "row"))) (EVar "m")))) (EApp (EApp (EVar "addAbsentTab") (EFieldAccess (EVar "acc") "oaTypeCtors")) (EVar "builtinTypeCtors"))) (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataTypeCtors") (EVar "d")) (EApp (EVar "newtypeTypeCtors") (EVar "d"))))) (EVar "front"))))) (fa "ctorArity" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataArity") (EVar "d")) (EApp (EVar "newtypeArity") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaArity")) (EVar "builtinArity")))) (fa "ctorFields" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (EVar "dataCtorFields")) (EVar "front")))) (EFieldAccess (EVar "acc") "oaFields"))) (fa "ctorSiblings" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EBinOp "++" (EApp (EVar "dataSiblings") (EVar "d")) (EApp (EVar "newtypeSiblings") (EVar "d"))))) (EVar "front")))) (EApp (EApp (EVar "addAbsent") (EFieldAccess (EVar "acc") "oaSiblings")) (EApp (EApp (EDictApp "flatMap") (EVar "rowSiblings")) (EVar "builtinTypeCtors"))))) (fa "scanOr" (EVar "True")) (fa "otherwiseBound" (EVar "otherwiseUnbound")) (fa "rejectedCtor" (ELam (PWild) (EVar "False"))) (fa "spelledKeys" (EVar "omEmpty")) (fa "keySpelling" (EVar "identity")))))))
 (DTypeSig true "oracleForPats" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Oracle"))))
 (DFunDef false "oracleForPats" ((PVar "oracle") (PVar "pats")) (ERecordUpdate (EVar "oracle") ((fa "scanOr" (EApp (EApp (EVar "anyList") (EVar "patHasOr")) (EVar "pats"))))))
 (DTypeSig false "oracleMap" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "OrdMap") (TyVar "a"))))
@@ -2363,7 +2374,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "oGetCtorFields" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "oGetCtorFields" ((PVar "oracle") (PVar "c")) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorFields")))
 (DTypeSig true "oGetCtors" (TyFun (TyCon "Oracle") (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupTab") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "oGetCtors" ((PVar "oracle") (PVar "t")) (EMatch (EApp (EVar "tupleArityOfName") (EApp (EVar "tabKeyName") (EVar "t"))) (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit (EApp (EVar "tabKeyName") (EVar "t"))))) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EApp (EApp (EVar "Map.get") (EVar "t")) (EFieldAccess (EVar "oracle") "typeCtors")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "oGetArity" (TyFun (TyCon "Oracle") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "oGetArity" ((PVar "oracle") (PVar "c")) (EMatch (EApp (EVar "tupleArityOfName") (EVar "c")) (arm (PCon "Some" (PVar "a")) () (EVar "a")) (arm (PVar "$guard$miss") () (EIf (EVar "otherwise") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "c")) (EFieldAccess (EVar "oracle") "ctorArity"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "desugarPat" (TyFun (TyCon "Oracle") (TyFun (TyCon "Pat") (TyCon "Pat"))))

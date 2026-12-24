@@ -30,18 +30,21 @@
    that owns a duplicate drive is named beside its probe. Counts above 1 for
    `desugar`, `parse.prescan` and `exhaust.oracle` are pinned values, not a
    claim that they are the minimum. The lint probe builds a cold stdlib index
-   and indexes its isolated project; its counts move with the stdlib module set. -}
+   and indexes its isolated project, so it reads every source under `stdlib/`
+   once; its rows for the stages that read one (`perStdlibSource`) are written
+   less the number of those sources, and a new stdlib file moves none. -}
+import fs.{walkDir}
 import json.{Json(..), jArray, jObject, render}
 import list.{filterMap, unique, sort}
 import string.{
   byteLength,
   contains,
+  endsWith,
   lines,
   replaceFirst,
   split,
   startsWith,
   trim,
-  unlines,
   words,
 }
 import int
@@ -50,11 +53,11 @@ import test.{
   expectAll,
   expectEqual,
   expectFalse,
-  expectGolden,
   expectTrue,
   fail,
   pass,
 }
+import arch_pins_test_support.{pin}
 import test_process.{
   boundedVerbSeconds, medakaBin, spawnTimeoutSeconds, underRoot, withScratchDir
 }
@@ -415,11 +418,31 @@ lintProbe dir = match readFile (fixture "lint_probe.mdk")
     match writeFile path src
       Err e => ([], fail "could not write lint probe: \{e}")
       Ok _ =>
-        probeRowsExitEnv
-          "lint_probe"
-          0
-          ["XDG_CACHE_HOME=\{dir}/lint-index-cache"]
-          ["lint", path]
+        let (rows, clean) =
+          probeRowsExitEnv
+            "lint_probe"
+            0
+            ["XDG_CACHE_HOME=\{dir}/lint-index-cache"]
+            ["lint", path]
+        match walkDir (underRoot "stdlib")
+          Err e => (rows, fail "could not list stdlib: \{e}")
+          Ok paths =>
+            let sources = count (endsWith ".mdk") paths
+            (map (lessStdlibSources sources) rows, clean)
+
+-- The stages the cold stdlib index runs once for each source it reads.
+perStdlibSource : List String
+perStdlibSource = ["lex.pairs", "parse.positions", "parse.prescan"]
+
+-- A `lint_probe` row of one of those stages, its count less [sources].
+lessStdlibSources : Int -> String -> String
+lessStdlibSources sources row = match split "\t" row
+  [key, n] if any
+    (stage => key == "lint_probe.\{stage}")
+    perStdlibSource => match Int.parse n
+    Some total => "\{key}\t\{total - sources}"
+    None => row
+  _ => row
 
 test "stage_counts: per-verb stage counts match stage_counts.golden" = withScratchDir
   (dir =>
@@ -453,11 +476,10 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
     ]
     let allProbes = probes ++ driveProbes dir ++ lspProbes dir
     let rows = flatMap fst allProbes
-    let golden = underRoot "test/arch_goldens/stage_counts.golden"
     expectAll
       ([preludeInterfaceFresh (underRoot "stdlib/core.mdk")]
         ++ map snd allProbes
-        ++ [pinRows golden rows]))
+        ++ [pin "stage_counts.golden" rows]))
 
 -- The counts assume the prelude loads from `stdlib/core.mdki` (check family),
 -- `stdlib/core.mdke` (tree arm) and `stdlib/core.mdkd` (declarations); `interface
@@ -473,15 +495,6 @@ preludeInterfaceFresh core =
   else
     fail
       "stdlib/core.mdki, core.mdke or core.mdkd is not fresh (\{trim out}); run `make medaka`"
-
-pinRows : String ->
-  List String ->
-  <FileRead, FileWrite, Env "ARCH_PINS_WRITE"> Expectation
-pinRows path rows = match getEnv "ARCH_PINS_WRITE"
-  Some "1" => match writeFile path (unlines rows)
-    Ok _ => pass
-    Err e => fail "could not write \{path}: \{e}"
-  _ => expectGolden path (unlines rows)
 
 -- Each command exit prints the stage dump through `stageExit`.
 test "stage_counts: no raw exit in the drivers" = expectAll [

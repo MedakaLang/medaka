@@ -1,0 +1,8 @@
+main =
+  println "first"
+  enableRunStdoutFlush ()
+  stashRunStdout "STASHED\n"
+  println "second"
+  stashRunStdout ""
+  println "third"
+  panic "after-stash"

@@ -1,3 +1,4 @@
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/number.h"
 #include "vm/opcodes.h"
@@ -104,20 +105,20 @@ int vm_number_tests(void) {
   };
   for (size_t i = 0; i < sizeof(constants) / sizeof(constants[0]); ++i)
     if (!constant(constants[i].kind, constants[i].bits, constants[i].header) ||
-        !numeric_run(constants[i].kind, constants[i].bits, 0, MDK_BC_RETURN, constants[i].bits, 0)) goto fail;
+        !numeric_run(constants[i].kind, constants[i].bits, 0, MDK_BC_RETURN, constants[i].bits, 0)) FAIL();
   if (!numeric_refused(99, 0, "unsupported numeric representation") ||
       !numeric_refused(MDK_BC_KIND_U8, 256, "numeric constant exceeds its representation") ||
       !numeric_refused(MDK_BC_KIND_U16, 65536, "numeric constant exceeds its representation") ||
       !numeric_refused(MDK_BC_KIND_U32, UINT64_C(0x100000000), "numeric constant exceeds its representation") ||
       !numeric_refused(MDK_BC_KIND_I32, UINT64_C(0xffffffff80000000), "numeric constant exceeds its representation") ||
-      !numeric_refused(MDK_BC_KIND_INT, UINT64_C(0x4000000000000000), "numeric constant exceeds its representation")) goto fail;
+      !numeric_refused(MDK_BC_KIND_INT, UINT64_C(0x4000000000000000), "numeric constant exceeds its representation")) FAIL();
   if (mdk_vm_number_fits(MDK_BC_KIND_INT, UINT64_C(0x4000000000000000)) ||
       mdk_vm_number_fits(MDK_BC_KIND_INT, UINT64_C(0xbfffffffffffffff)) ||
       mdk_vm_number_fits(MDK_BC_KIND_U8, 256) ||
       mdk_vm_number_fits(MDK_BC_KIND_U16, 65536) ||
       mdk_vm_number_fits(MDK_BC_KIND_U32, UINT64_C(0x100000000)) ||
       mdk_vm_number_fits(MDK_BC_KIND_I32, UINT64_C(0xffffffff80000000)) ||
-      mdk_vm_number_fits(99, 0)) goto fail;
+      mdk_vm_number_fits(99, 0)) FAIL();
   const struct { unsigned op, kind; uint64_t a, b, expected; int cmp; } tests[] = {
     {MDK_BC_ADD, MDK_BC_KIND_U8, 255, 1, 0, 0},
     {MDK_BC_SUB, MDK_BC_KIND_U16, 0, 1, 65535, 0},
@@ -146,24 +147,24 @@ int vm_number_tests(void) {
   };
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i)
     if (!binary(tests[i].op, tests[i].kind, tests[i].a, tests[i].b, tests[i].expected, tests[i].cmp) ||
-        !numeric_run(tests[i].kind, tests[i].a, tests[i].b, tests[i].op, tests[i].expected, tests[i].cmp)) goto fail;
+        !numeric_run(tests[i].kind, tests[i].a, tests[i].b, tests[i].op, tests[i].expected, tests[i].cmp)) FAIL();
   if (!numeric_run(MDK_BC_KIND_U64, UINT64_MAX, UINT64_MAX, MDK_BC_TEST_LITERAL, 1, 1) ||
       !numeric_run(MDK_BC_KIND_U64, UINT64_MAX, UINT64_MAX - 1, MDK_BC_TEST_LITERAL, 0, 1) ||
       !numeric_run(MDK_BC_KIND_I64, UINT64_C(0x8000000000000000), UINT64_C(0x8000000000000000), MDK_BC_TEST_LITERAL, 1, 1) ||
       !numeric_run(MDK_BC_KIND_I64, UINT64_C(0x8000000000000000), UINT64_C(0x7fffffffffffffff), MDK_BC_TEST_LITERAL, 0, 1) ||
       !numeric_run(MDK_BC_KIND_FLOAT, 0, UINT64_C(0x8000000000000000), MDK_BC_TEST_LITERAL, 1, 1) ||
       !numeric_run(MDK_BC_KIND_FLOAT, UINT64_C(0x7ff8000000001234), UINT64_C(0x7ff8000000001234), MDK_BC_TEST_LITERAL, 0, 1) ||
-      !numeric_run(MDK_BC_KIND_FLOAT, 0, UINT64_C(0x3ff0000000000000), MDK_BC_TEST_LITERAL, 0, 1)) goto fail;
+      !numeric_run(MDK_BC_KIND_FLOAT, 0, UINT64_C(0x3ff0000000000000), MDK_BC_TEST_LITERAL, 0, 1)) FAIL();
   if (!numeric_run(MDK_BC_KIND_I32, UINT32_C(0x80000000), 0, MDK_BC_NEGATE, UINT32_C(0x80000000), 0) ||
       !numeric_run(MDK_BC_KIND_I64, UINT64_C(0x8000000000000000), 0, MDK_BC_NEGATE, UINT64_C(0x8000000000000000), 0) ||
       !numeric_run(MDK_BC_KIND_U8, 1, 0, MDK_BC_NEGATE, 255, 0) ||
       !numeric_run(MDK_BC_KIND_U16, 1, 0, MDK_BC_NEGATE, 65535, 0) ||
-      !numeric_run(MDK_BC_KIND_U32, 1, 0, MDK_BC_NEGATE, UINT32_MAX, 0)) goto fail;
+      !numeric_run(MDK_BC_KIND_U32, 1, 0, MDK_BC_NEGATE, UINT32_MAX, 0)) FAIL();
   mdk_vm_word out = 0; uint64_t bits;
   if (!mdk_vm_number_negate(MDK_BC_KIND_FLOAT, mdk_vm_number(MDK_BC_KIND_FLOAT, 0), &out) ||
-      !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, out, &bits) || bits != UINT64_C(0x8000000000000000)) goto fail;
+      !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, out, &bits) || bits != UINT64_C(0x8000000000000000)) FAIL();
   if (!mdk_vm_number_negate(MDK_BC_KIND_I32, mdk_vm_number(MDK_BC_KIND_I32, UINT32_C(0x80000000)), &out) ||
-      !mdk_vm_number_bits(MDK_BC_KIND_I32, out, &bits) || bits != UINT32_C(0x80000000)) goto fail;
+      !mdk_vm_number_bits(MDK_BC_KIND_I32, out, &bits) || bits != UINT32_C(0x80000000)) FAIL();
   const struct { uint64_t input, expected; } float_int[] = {
     {UINT64_C(0x7ff8000000000000), 0}, {UINT64_C(0x7ff0000000000000), UINT64_C(0x3fffffffffffffff)},
     {UINT64_C(0xfff0000000000000), UINT64_C(0xc000000000000000)},
@@ -174,16 +175,16 @@ int vm_number_tests(void) {
     {UINT64_C(0xc00e000000000000), UINT64_MAX - 2},
   };
   for (size_t i = 0; i < sizeof(float_int) / sizeof(float_int[0]); ++i)
-    if (!conversion(MDK_BC_FLOAT_TO_INT, MDK_BC_KIND_FLOAT, float_int[i].input, MDK_BC_KIND_INT, float_int[i].expected)) goto fail;
+    if (!conversion(MDK_BC_FLOAT_TO_INT, MDK_BC_KIND_FLOAT, float_int[i].input, MDK_BC_KIND_INT, float_int[i].expected)) FAIL();
   if (!conversion(MDK_BC_INT_TO_FLOAT, MDK_BC_KIND_INT, UINT64_MAX, MDK_BC_KIND_FLOAT, double_bits(-1.0)) ||
       !mdk_vm_number_conversion(MDK_BC_PI, 0, &out) || !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, out, &bits) || bits != UINT64_C(0x400921fb54442d18) ||
-      !mdk_vm_number_conversion(MDK_BC_E, 0, &out) || !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, out, &bits) || bits != UINT64_C(0x4005bf0a8b145769)) goto fail;
+      !mdk_vm_number_conversion(MDK_BC_E, 0, &out) || !mdk_vm_number_bits(MDK_BC_KIND_FLOAT, out, &bits) || bits != UINT64_C(0x4005bf0a8b145769)) FAIL();
   mdk_vm_word u64 = mdk_vm_number(MDK_BC_KIND_U64, 9);
   if (mdk_vm_number_bits(MDK_BC_KIND_FLOAT, u64, &bits) ||
       mdk_vm_number_bits(MDK_BC_KIND_U64, 3, &bits) ||
       mdk_vm_number_bits(MDK_BC_KIND_U8, mdk_vm_number(MDK_BC_KIND_INT, UINT64_MAX), &bits) ||
       mdk_vm_number_binary(MDK_BC_ADD, MDK_BC_KIND_I64, u64, u64, &out) ||
-      mdk_vm_number_conversion(MDK_BC_FLOAT_TO_INT, u64, &out)) goto fail;
+      mdk_vm_number_conversion(MDK_BC_FLOAT_TO_INT, u64, &out)) FAIL();
   return 0;
 fail:
   fprintf(stderr, "VM number primitive regression failed\n");

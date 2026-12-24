@@ -36,9 +36,10 @@ import test.{
 }
 import string.{
   lines, words, trim, startsWith, endsWith, join, contains, take, drop, indexOf,
-  stripPrefix
+  stripPrefix, splitOnce
 }
 import json as J
+import list as L
 import list.{sort, unique, lookup, head, indexed, oks, errs}
 
 -- The policy the VM side runs under: the linked path or nothing.
@@ -214,6 +215,8 @@ classProblem row eval vm = match row.class
     else if vm.stdout /= expected then
       Some
         "D1 row: the VM printed \{shown vm.stdout}, the row says \{shown expected}"
+    else if vm.stderr /= "" then
+      Some "D1 row: the VM wrote \{shown vm.stderr} to stderr"
     else
       depthLimitProblem eval
   D1Unrun =>
@@ -289,6 +292,7 @@ spawnRun : Int ->
   List String ->
   <Exec, IO, FileRead> Result String Capture
 spawnRun seconds dir out launch arguments = do
+  let started = monotonicSec ()
   (code, stdoutText, stderrText) <- boundedVerbSeconds
     seconds
     "sh"
@@ -302,7 +306,9 @@ spawnRun seconds dir out launch arguments = do
       ++ launch
       ++ [medakaBin (), "run"]
       ++ arguments)
-  Ok (Capture code stdoutText stderrText (code == alarmExit))
+  let atBound = monotonicSec () - started >= intToFloat seconds
+  -- A program may exit with the alarm's code by itself, before the bound.
+  Ok (Capture code stdoutText stderrText (code == alarmExit && atBound))
 
 -- Both engines on [program] entered at [entry], the VM's report going to
 -- [report] and each engine writing under its own directory beside it. Eval
@@ -358,21 +364,32 @@ parseRow line = match words line
     if isEmpty reasonWords then
       Err "\{key}: a row needs a reason"
     else match find (c => className c == classWord) ledgerClasses
-      Some class => rowOf key class (join " " reasonWords)
+      Some class => rowOf key class line
       None =>
         Err
           "\{key}: the class `\{classWord}` is not one of \{join ", " (map className ledgerClasses)}"
   _ => Err "malformed ledger row: \{line}"
 
--- The row of [key] with class [class] and the reason words [text]; a D1 row
--- ends its reason with ` vm-stdout: <the stdout>`, which no other class has.
+-- The row of [key] with class [class], [line] being its whole line; a D1 row
+-- ends with ` vm-stdout: <the stdout as a JSON string>`, which no other class has.
 rowOf : String -> LedgerClass -> String -> Result String (String, LedgerRow)
-rowOf key class text = match (class, indexOf " vm-stdout: " text)
-  (D1, Some at) =>
-    Ok (key, LedgerRow D1 (take at text) (Some "\{drop (at + 12) text}\n"))
-  (D1, None) => Err "\{key}: a D1 row ends its reason with ` vm-stdout: <text>`"
-  (_, Some _) => Err "\{key}: only a D1 row carries ` vm-stdout: <text>`"
-  (_, None) => Ok (key, LedgerRow class text None)
+rowOf key class line = match (class, splitOnce stdoutMarker line)
+  (D1, Some (before, quoted)) => match J.parse quoted
+    Ok (J.JString stdout) =>
+      Ok (key, LedgerRow D1 (reasonOf before) (Some stdout))
+    _ =>
+      Err
+        "\{key}: the text after `vm-stdout:` is not a JSON string: \{shown quoted}"
+  (D1, None) => Err "\{key}: a D1 row ends with ` vm-stdout: <JSON string>`"
+  (_, Some _) => Err "\{key}: only a D1 row carries ` vm-stdout: <JSON string>`"
+  (_, None) => Ok (key, LedgerRow class (reasonOf line) None)
+
+stdoutMarker : String
+stdoutMarker = " vm-stdout: "
+
+-- What follows the key and the class of a row's line.
+reasonOf : String -> String
+reasonOf text = join " " (L.drop 2 (words text))
 
 -- The ledger [text]'s rows, each parsed or the reason it is malformed.
 parsedRows : String -> List (Result String (String, LedgerRow))
@@ -539,7 +556,9 @@ loweringCounts reports =
         Some how => [how]
         None => [])
       reports
-  join ", " (map (how => "\{how} \{count (== how) named}") (unique (sort named)))
+  join
+    ", "
+    (map (how => "\{how} \{count (== how) named}") (unique (sort named)))
 
 paritySweep : String -> <Exec, IO, FileRead> Expectation
 paritySweep scratch = match (
@@ -842,6 +861,16 @@ test "a ledgered row that agrees, or diverges in another way, is a problem" =
         (gradeLedgered d1 overflow (capture 0 "dune\n" "") (Some linkedReport)),
     ),
     (
+      "D1 VM writes to stderr",
+      expectBroken
+        "to stderr"
+        (gradeLedgered
+          d1
+          overflow
+          (capture 0 "done\n" "warn\n")
+          (Some linkedReport)),
+    ),
+    (
       "D1 eval killed",
       expectBroken
         "eval was killed"
@@ -894,28 +923,36 @@ test "the ledger rejects a bad class, a missing reason or stdout, a duplicate an
   let rows =
     """
     # comment
-    a/one D1 a reason vm-stdout: 7
+    a/one D1 a reason vm-stdout: "7\\n"
     a/one D1-unrun again
     a/two J1 a reason
     a/three D1-unrun
     a/four D1 no stdout
-    a/five D1-unrun stray vm-stdout: 2
+    a/five D1-unrun stray vm-stdout: "2\\n"
+    a/six D1 a reason vm-stdout: 7
     a/gone D1-unrun no such program
     """
   expectEqual
     [
       "a/two: the class `J1` is not one of D1, D1-unrun",
       "a/three: a row needs a reason",
-      "a/four: a D1 row ends its reason with ` vm-stdout: <text>`",
-      "a/five: only a D1 row carries ` vm-stdout: <text>`",
+      "a/four: a D1 row ends with ` vm-stdout: <JSON string>`",
+      "a/five: only a D1 row carries ` vm-stdout: <JSON string>`",
+      "a/six: the text after `vm-stdout:` is not a JSON string: \"7\"",
       "a/one: more than one ledger row",
       "a/gone: a ledger row naming no program",
     ]
-    (ledgerProblems rows ["a/one", "a/two", "a/three", "a/four", "a/five"])
+    (ledgerProblems rows [
+      "a/one", "a/two", "a/three", "a/four", "a/five", "a/six"
+    ])
 
-test "a D1 row's vm-stdout is the text after the marker, with its newline" =
+test "a D1 row's vm-stdout is the string after the marker, its spaces and lines kept" =
   expectEqual
-    [("a/one", Some "(1, 2)\n")]
+    [("a/one", "a reason", Some "(1,  2) \n\n"), ("a/two", "why", Some "")]
     (map
-      ((key, row) => (key, row.vmStdout))
-      (ledgerRows "a/one D1 a reason vm-stdout: (1, 2)"))
+      ((key, row) => (key, row.reason, row.vmStdout))
+      (ledgerRows
+        """
+        a/one D1 a reason vm-stdout: "(1,  2) \\n\\n"
+        a/two D1 why vm-stdout: ""
+        """))

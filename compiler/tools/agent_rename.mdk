@@ -21,7 +21,7 @@ import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import hash_map as H
 import list.{get, indexed, reverse, sort, take, takeWhile, unique, zip}
 import string.{contains, endsWith, join, lines, split, startsWith, trim, words}
-import support.char.{isIdentChar}
+import support.char.{isDigit, isIdentChar, isUpper}
 import support.source_index.{
   indexSource, offsetToSourcePosition, sourcePositionToOffset
 }
@@ -40,7 +40,7 @@ import tools.agent_symbols.{
   coverageOf,
   declarationText,
   definitionSite,
-  identifierTokens,
+  codeTokens,
   implSites,
   implementations,
   isBuiltinName,
@@ -59,6 +59,7 @@ import tools.agent_symbols.{
   snapshotRoot,
   sourceText,
   unaccounted,
+  unknownInExamples,
   withTexts,
 }
 import tools.field_uses.{FieldCheck(..), renamedAmong, settle, undecidedAll}
@@ -79,7 +80,9 @@ public export data Refusal = Refusal {
 }
 
 -- [rnNames] says what is renamed.  [rnMentions] are the places where a comment or a
--- string holds the old name; they are not edited.  [rnExported] says other projects can
+-- string holds the old name and is not edited.  [rnStale] are those of them that name
+-- what is renamed and nothing else, [rnMarked] those of these that are written as code
+-- (`mentionsOf`), and [rnProse] the ones `withProse` edited.  [rnExported] says other projects can
 -- import what is renamed.  [rnKept] are the uses of a field of the old name that read
 -- another record, as a check found, and keep it.
 public export data Rename = Rename {
@@ -88,6 +91,9 @@ public export data Rename = Rename {
   rnNew : String,
   rnEdits : List FileEdit,
   rnMentions : List Site,
+  rnStale : List Site,
+  rnMarked : List Site,
+  rnProse : List Site,
   rnExported : Bool,
   rnKept : List Site,
 }
@@ -174,12 +180,16 @@ planRename check stdlibDir snap target new =
     let byUse = not (isEmpty undecided) || sharesKey snap targets
     verified stdlibDir snap targets (old, new) byUse edits
     let renamed = placesOf read
+    let mentions = mentionsOf snap targets old edits
     Ok Rename {
       rnNames = join " and " (map targetText targets),
       rnOld = old,
       rnNew = new,
       rnEdits = edits,
-      rnMentions = mentionsOf snap targets old,
+      rnMentions = mentions.mnAll,
+      rnStale = mentions.mnStale,
+      rnMarked = mentions.mnMarked,
+      rnProse = [],
       rnExported = any (s => s.syPublic) (symbolsAmong targets),
       rnKept = filter (s => isNone (hmGet (siteText s) renamed)) undecided,
     }
@@ -681,7 +691,7 @@ fileEdits snap isField old new path sites =
   let text = optionOr "" (sourceText snap path)
   let index = indexSource text
   let written = hmNew ()
-  each (t => hmSet (startKey t.tkLoc) t.tkText written) (identifierTokens text)
+  each (t => hmSet (startKey t.tkLoc) t.tkText written) (codeTokens text)
   let puns = punPlaces snap path old
   let part (Site _ (loc@(Loc _ sl sc el ec))) = do
     from <- sourcePositionToOffset index sl sc
@@ -1165,31 +1175,191 @@ instanceText rename i =
 
 -- ── mentions ─────────────────────────────────────────────────────────────────
 
--- Where a comment or a string holds the word.  A doctest is such a place, and it runs.
-mentionsOf : Snapshot -> List Target -> String -> List Site
-mentionsOf snap targets old =
-  if isEmpty (symbolsAmong targets) then
-    []
-  else
-    flatMap (s => mentionsIn s.scPath s.scText old) (projectSources snap)
+-- [mnAll] are the places where a comment or a string holds the word.  A doctest's
+-- expression is code, not such a place: its names are uses (`tools/doctest_code.mdk`).
+-- [mnStale] are those that name what is renamed and nothing else: a comment or the
+-- title of a `test`, in a file where every `old` of the code is renamed.  A string a
+-- program reads is never one, and neither is a title that the project's pins name a
+-- test by.  [mnMarked] are the stale ones that are written as code and not as a word of
+-- a sentence: between backticks or brackets, or a name with a capital, a digit or an
+-- underscore inside.
+data Mentions = Mentions {
+  mnAll : List Site,
+  mnStale : List Site,
+  mnMarked : List Site,
+}
 
-mentionsIn : String -> String -> String -> List Site
-mentionsIn path text old = match wordOffsets old text
-  [] => []
+mentionsOf : Snapshot -> List Target -> String -> List FileEdit -> <IO> Mentions
+mentionsOf snap targets old edits =
+  if isEmpty (symbolsAmong targets) then
+    Mentions { mnAll = [], mnStale = [], mnMarked = [] }
+  else
+    let edited = hmNew ()
+    each
+      (e =>
+        let places = hmNew ()
+        each (t => hmSet (startKey t.teAt) () places) e.feEdits
+        hmSet e.fePath places edited)
+      edits
+    let pins =
+      resultOr "" (readFile "\{snapshotRoot snap}/medaka-test-pins.toml")
+    let found =
+      map
+        (s =>
+          mentionsIn
+            (unknownInExamples snap s.scPath old)
+            (hmGet s.scPath edited)
+            pins
+            s.scPath
+            s.scText
+            old)
+        (projectSources snap)
+    Mentions {
+      mnAll = flatMap (m => m.mnAll) found,
+      mnStale = flatMap (m => m.mnStale) found,
+      mnMarked = flatMap (m => m.mnMarked) found,
+    }
+
+-- [unknown] are the places where a doctest has the word and it names nothing the index
+-- knows: no rename edits those either.  [edited] are the places the rename edits in
+-- the file, if any.
+mentionsIn : List Loc ->
+  Option (HashMap String Unit) ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Mentions
+mentionsIn unknown edited pins path text old = match wordOffsets old text
+  [] => Mentions { mnAll = [], mnStale = [], mnMarked = [] }
   offsets =>
     let index = indexSource text
     let tokens = hmNew ()
-    each (t => hmSet (startKey t.tkLoc) () tokens) (identifierTokens text)
-    filterMap
-      (from => do
-        (sl, sc) <- offsetToSourcePosition index from
-        (el, ec) <- offsetToSourcePosition index (from + stringLength old)
-        let loc = Loc "" sl sc el ec
-        if isNone (hmGet (startKey loc) tokens) then
-          Some (Site path loc)
-        else
-          None)
-      offsets
+    let code = codeTokens text
+    let isUnknown (Loc _ line col _ _) =
+      any
+        ((Loc _ sl sc el ec) =>
+          sl <= line
+            && line <= el
+            && (sc == 0 && ec == 0 || sl == line && sc == col))
+        unknown
+    each
+      (t => if not (isUnknown t.tkLoc) then hmSet (startKey t.tkLoc) () tokens)
+      code
+    let onlyRenamed = match edited
+      Some places =>
+        all
+          (t => t.tkText /= old || isSome (hmGet (startKey t.tkLoc) places))
+          code
+      None => False
+    let found =
+      filterMap
+        (from => do
+          (sl, sc) <- offsetToSourcePosition index from
+          (el, ec) <- offsetToSourcePosition index (from + stringLength old)
+          let loc = Loc "" sl sc el ec
+          if isNone (hmGet (startKey loc) tokens) then
+            Some (from, Site path loc)
+          else
+            None)
+        offsets
+    let strings = if onlyRenamed then stringSpans text else []
+    let isProse (from, _) =
+      match find ((start, end, _) => start <= from && from < end) strings
+        None => True
+        Some (start, end, True) =>
+          not (contains "name = \{stringSlice start end text}" pins)
+        Some _ => False
+    let stale = if onlyRenamed then filter isProse found else []
+    let size = stringLength old
+    let quoted (from, _) =
+      let before = stringSlice (from - 1) from text
+      let after = stringSlice (from + size) (from + size + 1) text
+      before == "`" && after == "`" || before == "[" && after == "]"
+    let marked = if isCompound old then stale else filter quoted stale
+    Mentions {
+      mnAll = map snd found,
+      mnStale = map snd stale,
+      mnMarked = map snd marked,
+    }
+
+-- Whether [name] is spelled as no word of a sentence is: with a capital, a digit or an
+-- underscore after its first letter.
+isCompound : String -> Bool
+isCompound name = match toList (stringToChars name)
+  _ :: rest => any (c => isUpper c || isDigit c || c == '_') rest
+  [] => False
+
+-- The string literals of [text]: where each starts and ends, and whether it is the
+-- title of a `test`.
+stringSpans : String -> List (Int, Int, Bool)
+stringSpans text =
+  let (tokens, offsets) = tokenizeWithOffsetPairs text
+  go TEof [] tokens offsets
+  where
+    go before spans (t :: ts) ((start, end) :: os) =
+      if isText t then
+        go t ((start, end, isTest before) :: spans) ts os
+      else
+        go t spans ts os
+    go _ spans _ _ = spans
+    isText (TString _) = True
+    isText (TInterpOpen _) = True
+    isText (TInterpMid _) = True
+    isText (TInterpEnd _) = True
+    -- Bound: the four tokens above are every one that holds the text of a string.
+    -- lint-disable-next-line rule-walker-wildcard
+    isText _ = False
+    isTest TTest = True
+    -- Bound: a title follows the one token `test`.
+    -- lint-disable-next-line rule-walker-wildcard
+    isTest _ = False
+
+{- | The mentions of [plan] that are not stale: strings a program reads, and the places
+   of files where the old word is also another name. -}
+export
+otherMentions : Rename -> List Site
+otherMentions plan =
+  let stale = placesOf plan.rnStale
+  filter (s => isNone (hmGet (siteText s) stale)) plan.rnMentions
+
+{- | [plan] with the comments and test titles edited too that name what is renamed and
+   nothing else: all of them if [all], else those written as code. -}
+export
+withProse : Bool -> Rename -> Rename
+withProse all plan = match if all then plan.rnStale else plan.rnMarked
+  [] => plan
+  stale =>
+    let byFile = hmNew ()
+    each
+      ((site@(Site path _)) =>
+        hmSet path (site :: optionOr [] (hmGet path byFile)) byFile)
+      stale
+    let done = hmNew ()
+    let widened e = match hmGet e.fePath byFile
+      None => e
+      Some sites =>
+        let index = indexSource e.feBefore
+        let part (Site _ (Loc _ sl sc el ec)) = do
+          from <- sourcePositionToOffset index sl sc
+          to <- sourcePositionToOffset index el ec
+          Some (from, to, plan.rnNew)
+        let parts = filterMap part sites
+        let kept = map (t => (t.teFrom, t.teTo, t.teNew)) e.feEdits
+        match editFile e.fePath e.feBefore (kept ++ parts)
+          Ok edit if length parts == length sites =>
+            each (s => hmSet (siteText s) () done) sites
+            edit
+          _ => e
+    let edits = map widened plan.rnEdits
+    let isDone s = isSome (hmGet (siteText s) done)
+    { plan |
+      rnEdits = edits,
+      rnMentions = filter (s => not (isDone s)) plan.rnMentions,
+      rnStale = filter (s => not (isDone s)) plan.rnStale,
+      rnMarked = filter (s => not (isDone s)) plan.rnMarked,
+      rnProse = filter isDone stale,
+    }
 
 -- The offsets at which [word] stands as a whole identifier in [text].
 wordOffsets : String -> String -> List Int

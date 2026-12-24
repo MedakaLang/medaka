@@ -6,7 +6,8 @@ from unittest.mock import patch
 import subprocess
 import sys
 
-from exercise import assert_child_exited
+from exercise import await_killed
+from processes import killed
 from protocol import validate_sequence
 
 
@@ -89,24 +90,34 @@ class LifecycleTest(unittest.TestCase):
     def test_live_child_is_not_accepted(self):
         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
         try:
-            with self.assertRaisesRegex(AssertionError, 'survived shutdown'):
-                assert_child_exited(child.pid, timeout=0.03)
+            with self.assertRaisesRegex(AssertionError, 'still running'):
+                await_killed([child.pid], timeout=0.03)
         finally:
             child.kill()
             child.wait()
 
     def test_child_reaped_during_proc_stat_read(self):
         with patch.object(Path, 'read_text', side_effect=ProcessLookupError):
-            assert_child_exited(123)
+            await_killed([123])
 
     def test_terminating_and_reaped_children_are_accepted(self):
         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
         try:
             child.terminate()
-            assert_child_exited(child.pid)
+            await_killed([child.pid])
         finally:
-            child.wait(timeout=2)
-        assert_child_exited(child.pid)
+            child.wait()
+        await_killed([child.pid])
+
+    def test_a_kill_that_has_not_run_yet_counts(self):
+        def said(pending, flags):
+            texts = {'status': f'Name:\tx\nSigPnd:\t{pending:016x}\n', 'stat': f'9 (a) b) R 1 9 9 0 -1 {flags} 0'}
+            with patch.object(Path, 'read_text', autospec=True, side_effect=lambda path: texts[path.name]):
+                return killed(9)
+        self.assertFalse(said(0, 0x400000))
+        self.assertFalse(said(1 << 14, 0x400000))  # SIGTERM can be ignored
+        self.assertTrue(said(1 << 8, 0x400000))
+        self.assertTrue(said(0, 0x400004))
 
 
 if __name__ == "__main__":

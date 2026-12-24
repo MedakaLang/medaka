@@ -18,6 +18,9 @@
 # the program's own: 0 ran, 1 a diagnostic or runtime error, 124 timeout, B1 the
 # build refused, C1 the playground compiler refused, P the WAT did not assemble.
 # The browser arm (the live page in Chrome) is tools/browser_battery.mjs.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"

@@ -1,0 +1,13 @@
+-- Starts a shell under a row whose four write elements each name a place
+-- whose directory is every file or every device: a device, a pattern on a
+-- directory of `/` that is not there, a file of `/` that is not there, and a
+-- pattern on `/`.  The shell writes the device and the one entry of `/` the
+-- pattern admits, and tries a file in another directory and one beside the
+-- device.
+main : <FileWrite "/dev/null", FileWrite "/out/*", FileWrite "/absent.txt", FileWrite "/ex*", Exec "/bin/sh", Stdout> Unit
+main =
+  let tried =
+    "echo a > /dev/null && echo the device; echo b > /exact.txt && echo the entry; echo c > /data/other.txt; echo d > /dev/shm/other; true"
+  match runCommand "/bin/sh" ["-c", tried]
+    Ok (_, out, _) => print out
+    Err e => println e

@@ -30,6 +30,7 @@ import string.{split}
 -- elaborated trees (`executedTrees`), so the program is elaborated once.
 
 import frontend.ast.{
+  noBinderId,
   Decl(..),
   Expr(..),
   Pat(..),
@@ -333,6 +334,8 @@ isWrapCall (EApp (EVar n) _) =
   n == asyncMainPinName || n == mangledName asyncModuleId asyncMainPinName
 isWrapCall (EApp (EApp (EVar bound) _) (ELam [PWild] held)) =
   isRunBound bound && isWrapCall held
+isWrapCall (EApp (ELam [PVar forced _ _] held) _) =
+  forced == asyncForcedName && isWrapCall held
 -- A shape test, not a walk: no other expression is a driver's call.
 -- lint-disable-next-line rule-walker-wildcard
 isWrapCall _ = False
@@ -439,7 +442,10 @@ definesFun n (_ :: rest) = definesFun n rest
 -- driver's result, not `Async`.
 -- The driver's call runs inside the file bounds [bounds] of `main`'s index
 -- (EFFECTS-SEMANTICS §2.3): `main` is forced before the program runs, so a
--- bound around `main`'s own body would not hold the run.
+-- bound around `main`'s own body would not hold the run.  What forcing `main`
+-- performs is in `main`'s own row and no part of its index, so `<e>` is
+-- evaluated before the bounds are entered:
+--   main = (0asyncmain => bound (_ => 0runasync 0asyncmain)) <e>
 export
 asyncWrapModules : EntryKey ->
   List (String, List String) ->
@@ -494,10 +500,25 @@ wrapAsyncEntry : EntryKey ->
   List (String, List Decl) ->
   List (String, List Decl)
 wrapAsyncEntry driver bounds = onEntry (decls =>
-  asyncPinImport driver
-    :: wrapEntryMain
-      (site body => heldRun bounds (wrapCall (EVar asyncMainPinName) site body))
-      decls)
+  asyncPinImport driver :: wrapEntryMain (drivenMain bounds) decls)
+
+-- The driver's call on the `main` body [body], inside [bounds].  With no bound
+-- the driver is applied to the body itself.
+drivenMain : List (String, List String) -> Loc -> Expr -> Expr
+drivenMain [] site body = wrapCall (EVar asyncMainPinName) site body
+drivenMain bounds site body =
+  EApp
+    (ELam
+      [PVar asyncForcedName synthLoc noBinderId]
+      (heldRun
+        bounds
+        (wrapCall (EVar asyncMainPinName) site (EVar asyncForcedName))))
+    body
+
+-- The forced `main` of a bounded `Async` entry: no source name starts with a
+-- digit.
+asyncForcedName : String
+asyncForcedName = "0asyncmain"
 
 synthLoc : Loc
 synthLoc = Loc "" 0 0 0 0

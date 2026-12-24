@@ -208,8 +208,8 @@ the worker boundary and names against its fresh base before implementation packe
 | New `tools/agent_edits.mdk` under the compiler | `preview(context, edits) -> Preview`; `rename(snapshot, handle, name) -> EditPlan` | Unchecked source writes or accepting stale handles |
 | Existing MCP/LSP adapters, new structured CLI adapter | Decode/validate arguments, call shared services, encode results | Owning semantic algorithms |
 
-`QueryContext` carries workspace, immutable snapshot, toolchain and profile;
-`QueryResult` carries provenance, completeness, payload and diagnostic data.
+The query context carries workspace, immutable snapshot, toolchain and profile;
+the query result carries provenance, completeness, payload and diagnostic data.
 Placement follows [compiler architecture](../../compiler/ARCHITECTURE.md): tools
 may consume lower layers, lower layers do not import tools; driver dispatch stays
 thin; inference does not depend on a transport. Reuse refindex, SyntaxSource and

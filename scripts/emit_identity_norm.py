@@ -41,6 +41,8 @@ def decode_llvm(s):
 
 
 SITEF = re.compile(rb'^@\.sitef\.(\d+) = ')
+SITEROWS = re.compile(rb'^@\.siterows = ')
+SITEROW = re.compile(rb'\{ i32 (\d+), ptr @\.sitef\.(\d+), i32 \d+ \}')
 SITE_CALL = re.compile(rb'^(.*call [^@]*@mdk_[A-Za-z0-9_]*_at\((?:.*, )?i64 )(\d+)\)(.*)$')
 SITE_FIRST_ARG_CALL = re.compile(rb'^(.*call [^@]*@mdk\.user\.([0-9a-f]+)\(i64 )(\d+)(,.*)$')
 # `arrayIndexAt` takes its site as a boxed Int: (site << 1) | 1.
@@ -49,17 +51,18 @@ SITE_FILE_SHIFT = 44
 
 
 def remap_site(site, rank):
-    idx = site >> SITE_FILE_SHIFT
-    if idx - 1 in rank:
-        site = ((rank[idx - 1] + 1) << SITE_FILE_SHIFT) + (site & ((1 << SITE_FILE_SHIFT) - 1))
+    fid = site >> SITE_FILE_SHIFT
+    if fid in rank:
+        site = ((rank[fid] + 1) << SITE_FILE_SHIFT) + (site & ((1 << SITE_FILE_SHIFT) - 1))
     return str(site).encode()
 
 
 def norm_llvm(data):
-    # Source locations are packed as (file index << 44) + line/col, and the file table is
-    # sorted by full path (a site's file field is table index + 1), so two trees order
-    # the same files differently. Files are renumbered by tree-relative path and the
-    # packed site immediates of `@mdk_*_at` calls and of `arrayIndexAt` rewritten to match.
+    # Source locations are packed as (file id << 44) + line/col. `@.siterows` names the
+    # `@.sitef.N` path of each id, in id order, and an id is taken from the full path, so
+    # two trees number and order the same files differently. Files are renumbered by
+    # tree-relative path, the packed site immediates of `@mdk_*_at` calls and of
+    # `arrayIndexAt` are rewritten to match, and the table is restated in that order.
     src = data.split(b'\n')
     paths = {}
     for ln in src:
@@ -67,7 +70,11 @@ def norm_llvm(data):
         sm = SITEF.match(ln)
         if m and sm:
             paths[int(sm.group(1))] = strip_roots(decode_llvm(m.group(2)).rstrip(b'\0'))
-    rank = {k: r for r, k in enumerate(sorted(paths, key=lambda k: paths[k]))}
+    order = {k: r for r, k in enumerate(sorted(paths, key=lambda k: paths[k]))}
+    rank = {}
+    for ln in src:
+        if SITEROWS.match(ln):
+            rank = {int(fid): order[int(k)] for fid, k in SITEROW.findall(ln)}
     lines = []
     sitef_at = None
     for ln in src:
@@ -77,7 +84,9 @@ def norm_llvm(data):
             if sitef_at is None:
                 sitef_at = len(lines)
             continue
-        if m:
+        if SITEROWS.match(ln):
+            ln = b'@.siterows = %d rows' % len(rank)
+        elif m:
             body = strip_roots(decode_llvm(m.group(2)))
             ln = re.sub(rb'\[\d+ x i8\]', b'[* x i8]', m.group(1)) + b' ' + repr(body).encode() + m.group(3)
         else:
@@ -91,8 +100,8 @@ def norm_llvm(data):
             ln = strip_roots(ln)
         lines.append(ln)
     if sitef_at is not None:
-        table = [b'@.sitef.%d = %s' % (rank[k], repr(paths[k]).encode())
-                 for k in sorted(paths, key=lambda k: rank[k])]
+        table = [b'@.sitef.%d = %s' % (order[k], repr(paths[k]).encode())
+                 for k in sorted(paths, key=lambda k: order[k])]
         lines[sitef_at:sitef_at] = table
     return b'\n'.join(lines)
 

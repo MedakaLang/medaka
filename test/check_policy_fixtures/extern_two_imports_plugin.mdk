@@ -1,0 +1,8 @@
+-- One extern reached through two imports is one declaration, so its call keeps its
+-- type and its effect.
+import runtime.*
+import extern_two_imports_hub.*
+
+transform s =
+  putStrLn s
+  s

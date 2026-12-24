@@ -280,6 +280,13 @@ export function fmt12g(d) {
   return out;
 }
 
+// libm pow.  Math.pow is NaN where IEEE 754 fixes 1: a base of 1 under every exponent,
+// and a base of -1 under an infinite one.
+function ieeePow(x, y) {
+  if (x === 1 || (x === -1 && Math.abs(y) === Infinity)) return 1;
+  return Math.pow(x, y);
+}
+
 // ── floatToFixed (≡ medaka_rt.c mdk_float_to_fixed) ──────────────────────────
 // Number.prototype.toFixed is NOT used: it rounds the decimal expansion half-up and
 // drops the sign of -0, and it prints 1e21 in exponent form, where C and Python
@@ -289,7 +296,8 @@ export function fmt12g(d) {
 // correctly rounded decimal of the exact value, the same as C's `%.*f`.  The sign is
 // the sign BIT, so -0.0 and a negative value that rounds to zero keep their `-`.
 const f64Scratch = new DataView(new ArrayBuffer(8));
-export function fmtFixed(k, d) {
+export function fmtFixed(digits, d) {
+  const k = Math.min(Math.max(digits, 0), 100);
   if (Number.isNaN(d)) return 'nan';
   if (d === Infinity) return 'inf';
   if (d === -Infinity) return '-inf';
@@ -320,7 +328,8 @@ export function fmtFixed(k, d) {
 // are those of the exact binary value.  The decimal exponent X of the rounded value
 // picks fixed notation (-4 <= X < p) or exponent notation (a sign and two digits at
 // least), and trailing zeros go with the point.
-export function fmtSignificant(p, d) {
+export function fmtSignificant(digits, d) {
+  const p = Math.min(Math.max(digits, 1), 100);
   if (Number.isNaN(d)) return 'nan';
   if (d === Infinity) return 'inf';
   if (d === -Infinity) return '-inf';
@@ -1075,7 +1084,7 @@ export function createHost(profile, opts = {}) {
     mdk_sin: Math.sin, mdk_cos: Math.cos, mdk_tan: Math.tan,
     mdk_asin: Math.asin, mdk_acos: Math.acos, mdk_atan: Math.atan,
     mdk_sinh: Math.sinh, mdk_cosh: Math.cosh, mdk_tanh: Math.tanh,
-    mdk_pow: Math.pow, mdk_atan2: Math.atan2, mdk_hypot: Math.hypot,
+    mdk_pow: ieeePow, mdk_atan2: Math.atan2, mdk_hypot: Math.hypot,
     // stringToFloat: the guest pushes the text through the path channel, then
     // calls mdk_str_to_float (parse AND latch the ok flag), then mdk_str_to_float_ok.
     // Two channels because Some(nan) is a legal strtod result, so NaN cannot double as

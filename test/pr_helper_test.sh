@@ -238,13 +238,13 @@ fi
 export PR_SH_SLEEP=0
 W="--interval 1 --timeout 30 --repo MedakaLang/medaka"
 
-# prrow STATE MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ARMED [DRAFT]
+# prrow STATE MERGEABLE MERGESTATE HEAD INQUEUE QUEUESTATE ARMED [DRAFT] [POSITION]
 prrow() {
-  printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${8:-false}" "$2" "$3" "$4" \
-    "$5" "$6" "${6:+2026-10-22T00:00:00Z}" "$7"
+  printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${8:-false}" "$2" "$3" "$4" \
+    "$5" "$6" "${6:+2026-10-22T00:00:00Z}" "$7" "${9:-}"
 }
 # ck NAME STATUS CONCLUSION [ISREQUIRED]
-ck() { printf 'check\t%s\t%s\t%s\t%s\t555\n' "$1" "$2" "$3" "${4:-true}"; }
+ck() { printf 'check\t%s\t%s\t%s\t%s\t555\t77\t2026-10-22T00:01:00Z\n' "$1" "$2" "$3" "${4:-true}"; }
 open_row() { prrow OPEN MERGEABLE BLOCKED h1 false '' ''; }
 
 { open_row; ck a COMPLETED SUCCESS; ck b COMPLETED SUCCESS; } >"$WORK/s"
@@ -256,6 +256,67 @@ MOCK_SNAPS="$WORK/s" run_contains "watch all required green" 0 "verdict: GREEN" 
 { open_row; ck a COMPLETED FAILURE; ck b IN_PROGRESS ''; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" run_contains "watch reports first required failure" 1 "required check failed: a (failure)" \
   watch --number 7 --required a,b $W
+
+# also <name> <needle>: the last run's output holds the needle too.
+also() {
+  if printf '%s\n' "$out" | grep -qF -e "$2"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); printf 'FAIL: %s — no "%s" in:\n%s\n' "$1" "$2" "$out" >&2
+  fi
+}
+also_not() {
+  if printf '%s\n' "$out" | grep -qF -e "$2"; then
+    fail=$((fail + 1)); printf 'FAIL: %s — unexpected "%s" in:\n%s\n' "$1" "$2" "$out" >&2
+  else
+    pass=$((pass + 1))
+  fi
+}
+# The same verdict says the run is unfinished and how to re-run it (#5055).
+also "RED names the unfinished run" "run 555 is STILL IN PROGRESS (unfinished: b)"
+also "RED says when a re-run is possible" \
+  "refused until run 555 completes: gh run watch 555 --repo MedakaLang/medaka >/dev/null; gh run rerun 555 --repo MedakaLang/medaka --failed"
+
+# Every check of the snapshot is done, but the run has jobs that are no check yet.
+{ open_row; ck a COMPLETED FAILURE; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" MOCK_RUN_STATUS=in_progress run_contains "RED asks the run whether it is done" 1 \
+  "run 555 is STILL IN PROGRESS" watch --number 7 --required a $W
+# known NUMBER SIGHTINGS TITLE [CELL...]: one row as `gh issue list` gives them.
+known() { (IFS="$(printf '\t')"; printf '%s\n' "$*"); }
+ESC="$(printf '\033')"
+MOCK_SNAPS="$WORK/s" \
+  MOCK_JOB_LOG="2026-10-22T00:08:59.1234567Z ${ESC}[36;1mrun${ESC}[0m
+2026-10-22T00:09:00.1234567Z FAILED: diff_compiler_perf_scaling check_x a-b_test_c" \
+  MOCK_KNOWN_RED="$(known 11 2 'known-red: perf_scaling DEEP'
+    known 12 1 'known-red: diff_compiler_perf_scaling_more'
+    known 13 1 'known-red: MCP replays'
+    known 14 3 'known-red: a_b/test/c flakes')" \
+  run_contains "RED names the failed gates of a shard" 1 \
+  "check a: failed gates: diff_compiler_perf_scaling check_x a-b_test_c" watch --number 7 --required a $W
+also "RED names the known-red issue of a failed gate, with its sightings" \
+  "known-red: #11 (known-red: perf_scaling DEEP): 2 sightings"
+also "the third sighting is a call to fix it" \
+  "known-red: #14 (known-red: a_b/test/c flakes): 3 sightings; flake fix due: cut it now"
+also "the RED verdict names the issues" "verdict: RED (known-red #11 #14) — PR 7"
+also_not "RED does not name an issue for another gate" "#12"
+also_not "RED does not name an unrelated known-red issue" "#13"
+also_not "RED of a finished run says nothing about progress" "STILL IN PROGRESS"
+# An issue that lists cells is about those failures of its gate, and no others.
+MOCK_SNAPS="$WORK/s" \
+  MOCK_JOB_LOG='FAILED: process_runtime
+fixture alarm(30) fired' \
+  MOCK_KNOWN_RED="$(known 21 1 'process_runtime: owner' 'alarm(30) fired' 'other'
+    known 22 1 'process_runtime: linkage' 'linkage.py')" \
+  run_contains "RED names the issue whose cell the log holds" 1 "verdict: RED (known-red #21) —" \
+  watch --number 7 --required a $W
+# An in-language shard names test files, not gates.
+MOCK_SNAPS="$WORK/s" \
+  MOCK_JOB_LOG='2026-10-22T00:09:00.1234567Z   FAIL /home/runner/work/medaka/medaka/x/y_test.mdk:3: one [native]
+2026-10-22T00:09:00.1234567Z   FAIL /home/runner/work/medaka/medaka/x/y_test.mdk:9: two [native]' \
+  MOCK_KNOWN_RED="$(known 31 1 'x/y_test.mdk:3 fails under load')" \
+  run_contains "RED names the failed test file of a shard" 1 "check a: failed gates: x/y_test.mdk" \
+  watch --number 7 --required a $W
+also "RED names the known-red issue of a test file" "verdict: RED (known-red #31) —"
 
 # A required check with no check-run yet (a `needs:` job) blocks GREEN even
 # when everything visible is green; transitions print once each.
@@ -293,6 +354,7 @@ MOCK_SNAPS="$WORK/s" run_contains "watch ignores a single CONFLICTING read" 0 "v
   prrow OPEN MERGEABLE BLOCKED h2 false '' ''; ck a QUEUED ''; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" run_contains "watch reports a moved head" 4 "head is now h2" \
   watch --number 7 --required a $W
+also "watch names the checks a push cancelled" "checks of h1 cancelled by HEAD_MOVED: a"
 
 { open_row; ck a COMPLETED CANCELLED; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" run_contains "watch reads cancelled as infra, with a rerun hint" 1 "gh run rerun 555" \
@@ -432,8 +494,58 @@ MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land reports a merged h
 { green_row; ck a COMPLETED SUCCESS; echo --
   q_row; ck a COMPLETED SUCCESS; echo --
   green_row ''; ck a COMPLETED SUCCESS; } >"$WORK/s"
-MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUN="901	completed	failure" MOCK_JOBS="gates_3=failure" run_contains \
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUN="901	completed	failure" MOCK_JOBS="gates_3	77	failure" run_contains \
   "land reports a failed merge-queue run" 3 "merge_group run 901 concluded failure: gates_3=failure" \
+  land --number 7 --required a $W
+
+# A failure that a known-red issue covers is tried once more, and only once.
+bounces() {
+  : >"$MOCK_LOG"
+  { green_row; ck a COMPLETED SUCCESS; echo --
+    q_row; ck a COMPLETED SUCCESS; echo --
+    green_row ''; ck a COMPLETED SUCCESS; echo --
+    q_row; ck a COMPLETED SUCCESS; echo --
+    "$1"; ck a COMPLETED SUCCESS; } >"$WORK/s"
+  printf '901\tcompleted\tfailure\n902\tcompleted\tfailure\n' >"$WORK/queue_runs"
+}
+# armed <name> <count>: how often the last land asked for the merge.
+armed() {
+  arms="$(grep -c 'pr merge 7' "$MOCK_LOG" || true)"
+  if [ "$arms" -eq "$2" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: $1 — $arms arm requests, expected $2" >&2
+  fi
+}
+KNOWN="$(known 41 1 'known-red: flaky_gate')"
+bounces merged_row
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" MOCK_QUEUE_RUNS="$WORK/queue_runs" MOCK_KNOWN_RED="$KNOWN" \
+  MOCK_JOBS="gates_3	77	failure" MOCK_JOB_LOG='FAILED: flaky_gate' run_contains \
+  "land re-enqueues after a known-red queue failure" 0 \
+  "merge_group run 901 failed only where a known-red issue is open (#41): gates_3=failure; re-enqueuing once" \
+  land --number 7 --required a $W
+armed "a known-red bounce" 2
+bounces green_row
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUNS="$WORK/queue_runs" MOCK_KNOWN_RED="$KNOWN" \
+  MOCK_JOBS="gates_3	77	failure" MOCK_JOB_LOG='FAILED: flaky_gate' run_contains \
+  "land stops at a second known-red queue failure" 3 \
+  "verdict: QUEUE_FAILED (known-red #41) — PR 7" land --number 7 --required a $W
+also "the second failure names both runs" \
+  "merge_group run 902 concluded failure: gates_3=failure; run 901 failed before it and was re-enqueued"
+armed "a second known-red bounce" 2
+bounces merged_row
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUNS="$WORK/queue_runs" MOCK_KNOWN_RED="$KNOWN" \
+  MOCK_JOBS="gates_3	77	failure" MOCK_JOB_LOG='FAILED: flaky_gate broken_gate' run_contains \
+  "land stops when one failed gate is not known" 3 "no known-red issue names: broken_gate" \
+  land --number 7 --required a $W
+armed "a bounce with an unknown failure" 1
+# The job that only reports on its shards is not a failure of its own.
+bounces merged_row
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" MOCK_QUEUE_RUNS="$WORK/queue_runs" \
+  MOCK_KNOWN_RED="$(known 42 1 'x/y_test.mdk flakes')" \
+  MOCK_JOBS="inlang-shard 2/5	77	failure
+inlang	78	failure" MOCK_JOB_LOG='  FAIL x/y_test.mdk:3: one [native]' run_contains \
+  "land re-enqueues when only a shard and its summary failed" 0 "is open (#42)" \
   land --number 7 --required a $W
 
 # A rejected candidate need not create a workflow. No retry is useful until
@@ -546,6 +658,26 @@ MOCK_SNAPS="$WORK/s" run_contains "land refuses a draft" 6 "gh pr ready 7" \
 MOCK_SNAPS="$WORK/s" run_contains "land reports red PR CI" 1 "verdict: RED" \
   land --number 7 --required a $W
 
+# The first entry of the queue that stays MERGEABLE past the grace is STUCK, with
+# what is known of the stall (#5048). The enqueue instant is prrow's.
+stalled_row() { prrow OPEN MERGEABLE CLEAN "$C1" true MERGEABLE '' false "$1"; }
+{ q_row; ck a COMPLETED SUCCESS; echo --
+  stalled_row 1; ck a COMPLETED SUCCESS; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUN="901	completed	success" \
+  MOCK_JOBS="soundness: started_at=2026-10-22T00:02:00Z completed_at=2026-10-22T00:09:00Z success" \
+  run_contains "land reports a queue entry that stays MERGEABLE" 6 \
+  "first in the merge queue and MERGEABLE for over 5s" land --number 7 --required a --queue-grace 5 $W
+also "the stall names the entry" "isInMergeQueue=true state=MERGEABLE position=1 enqueuedAt=2026-10-22T00:00:00Z age="
+also "the stall lists the first state seen" "Z AWAITING_CHECKS position=?"
+also "the stall lists the last state seen" "Z MERGEABLE position=1"
+also "the stall names the merge_group run" "merge_group run: 901 completed success"
+also "the stall says when the queue's jobs started" "  soundness: started_at=2026-10-22T00:02:00Z"
+also "the stall says when the head's checks started" "  a: startedAt=2026-10-22T00:01:00Z success"
+# Behind another entry, MERGEABLE is waiting for that one.
+{ stalled_row 2; ck a COMPLETED SUCCESS; } >"$WORK/s"
+MOCK_SNAPS="$WORK/s" run_contains "land waits behind another MERGEABLE entry" 7 "verdict: TIMEOUT" \
+  land --number 7 --required a --queue-grace 5 $W
+
 # ---------------------------------------------------------------------------
 # .claude/hooks/pr-wait-guard.py — routes PR polls to watch/land
 # ---------------------------------------------------------------------------
@@ -579,6 +711,159 @@ guard D Bash 'until ! pgrep -f "x"; do sleep 1; done'
 guard D Bash 'while pgrep -fa foo; do sleep 2; done'
 guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
+
+# ---------------------------------------------------------------------------
+# scripts/sprint-resync.sh — a run that reports success has re-derived and pushed
+# ---------------------------------------------------------------------------
+
+# A throwaway origin and clone whose `make medaka`, LEG A capture and snapshot check
+# are stubs. The capture stub records each run in the ignored file `derived`.
+RS="$WORK/resync"
+mkdir -p "$RS/seed/test/snapshots"
+(
+  set -e
+  cd "$RS/seed"
+  git init -q -b main .
+  git config user.email t@example.invalid
+  git config user.name t
+  printf 'medaka:\n\t@:\nsnapshot-check:\n\t@test ! -f stale\n' >Makefile
+  printf 'echo run >>derived\n' >test/capture_goldens.sh
+  printf 'derived\nstale\n' >.gitignore
+  echo base >test/snapshots/a.md
+  git add -A
+  git commit -qm base
+  git clone -q --bare . ../origin.git
+  git clone -q ../origin.git ../clone
+  echo main >test/snapshots/a.md
+  git commit -qam main
+  git push -q ../origin.git main
+  cd ../clone
+  git config user.email t@example.invalid
+  git config user.name t
+  git checkout -q -b sprint/x
+  echo sprint >test/snapshots/a.md
+  git commit -qam sprint
+) >/dev/null 2>&1 || echo "FAIL: sprint-resync fixture repository" >&2
+
+# resync <name> <expect_exit> <expect_derivations> <expect_pushed yes|no>
+resync() {
+  rm -f "$RS/clone/derived"
+  (cd "$RS/clone" && sh "$ROOT/scripts/sprint-resync.sh" sprint/x --push) >"$WORK/resync.log" 2>&1
+  rc=$?
+  derived=0
+  [ ! -f "$RS/clone/derived" ] || derived=$(($(wc -l <"$RS/clone/derived")))
+  pushed=no
+  [ "$(git -C "$RS/origin.git" rev-parse -q --verify refs/heads/sprint/x)" != "$(git -C "$RS/clone" rev-parse HEAD)" ] || pushed=yes
+  if [ "$rc $derived $pushed" = "$2 $3 $4" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL: sprint-resync $1 — want exit/derivations/pushed '$2 $3 $4', got '$rc $derived $pushed'" >&2
+    cat "$WORK/resync.log" >&2
+  fi
+}
+# The merge commit is refused by a hook, which leaves the merge in progress.
+set +e
+printf '#!/bin/sh\nexit 1\n' >"$RS/clone/.git/hooks/pre-commit"
+chmod +x "$RS/clone/.git/hooks/pre-commit"
+resync "refused merge commit" 2 0 no
+resync "merge still in progress" 2 0 no
+rm "$RS/clone/.git/hooks/pre-commit"
+git -C "$RS/clone" commit -q --no-edit
+# The branch now contains origin/main but nothing was re-derived.
+touch "$RS/clone/stale"
+resync "stale snapshots after a partial run" 4 1 no
+rm "$RS/clone/stale"
+resync "re-run after a partial run" 0 1 yes
+
+# ---------------------------------------------------------------------------
+# The two gate drivers do not grade a stale ./medaka, and the must-fail suite does
+# not call a pin its own branch wrote DRAINED.
+# ---------------------------------------------------------------------------
+
+# A throwaway tree holding the two drivers and a stub binary. The stub is stale
+# when the ignored file `stale` exists, and `run` prints one line.
+GD="$WORK/gates"
+mkdir -p "$GD/test/must_fail_fixtures/1-old"
+cp "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/lib_stale_warning.sh" \
+  "$ROOT/test/gate_native_rows.sh" \
+  "$ROOT/test/diff_compiler_must_fail.sh" "$ROOT/test/gates.toml" "$GD/test/"
+cat >"$GD/medaka" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --version) [ -z "${MEDAKA_STRICT:-}" ] || [ ! -f "$(dirname "$0")/stale" ] || { echo "stub is stale" >&2; exit 1; } ;;
+  run) echo fixed ;;
+esac
+EOF
+chmod +x "$GD/medaka"
+printf '#!/bin/sh\nexit 0\n' >"$GD/test/diff_compiler_stub.sh"
+printf 'stale\n' >"$GD/.gitignore"
+printf 'issue: 1\nwhat: a stub pin\ncmd: run a.mdk\nexit: 0\nstdout: broken\ncontrol: none stub\n' \
+  >"$GD/test/must_fail_fixtures/1-old/claim.txt"
+(
+  set -e
+  cd "$GD"
+  git init -q -b main .
+  git config user.email t@example.invalid
+  git config user.name t
+  git add -A
+  git commit -qm base
+  git update-ref refs/remotes/origin/main HEAD
+) >/dev/null 2>&1 || echo "FAIL: gate-driver fixture tree" >&2
+mkdir "$GD/test/must_fail_fixtures/2-new"
+sed 's/^issue: 1/issue: 2/' "$GD/test/must_fail_fixtures/1-old/claim.txt" >"$GD/test/must_fail_fixtures/2-new/claim.txt"
+
+# driver <name> <expect_exit> <needle> <script> [args...]
+driver() {
+  name="$1"; expect="$2"; needle="$3"; shift 3
+  out="$(env -u MEDAKA -u MEDAKA_ROOT -u NO_STALE_CHECK -u MEDAKA_STRICT sh "$@" 2>&1)"
+  rc=$?
+  if [ "$rc" -eq "$expect" ] && printf '%s\n' "$out" | grep -q -e "$needle"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL: %s — want exit %s and "%s", got exit %s:\n%s\n' "$name" "$expect" "$needle" "$rc" "$out" >&2
+  fi
+}
+driver "an old pin drains" 1 '^DRAINED    1-old ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a pin this branch adds is suspect" 1 '^SUSPECT    2-new ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a fresh binary is graded" 0 '1 passed' "$GD/test/run_gates.sh" diff_compiler_stub
+touch "$GD/stale"
+driver "must-fail refuses a stale binary" 2 '^STALE BINARY' "$GD/test/diff_compiler_must_fail.sh"
+# `--build` builds for the patterns it is given, then runs them; a stub stands in for
+# the builder, and leaves the oracle the gate asks for.
+builder=build_oracles
+cat >"$GD/test/$builder.sh" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = "--for diff_compiler_probe" ] || exit 1
+mkdir -p "$(dirname "$0")/bin" && touch "$(dirname "$0")/bin/probe_main"
+EOF
+cat >"$GD/test/diff_compiler_probe.sh" <<'EOF'
+#!/bin/sh
+[ -f "$(dirname "$0")/bin/probe_main" ] || { echo "build the oracle first"; exit 2; }
+EOF
+rm "$GD/stale"
+driver "run_gates without --build skips a gate with no oracle" 1 'phantom skip' "$GD/test/run_gates.sh" diff_compiler_probe
+driver "run_gates --build builds the oracles, then runs" 0 '1 passed' "$GD/test/run_gates.sh" --build diff_compiler_probe
+driver "run_gates --build wants a pattern" 1 '^usage' "$GD/test/run_gates.sh" --build
+driver "run_gates --build stops when the build fails" 1 'no gate ran' "$GD/test/run_gates.sh" --build diff_compiler_stub
+
+# A gate run by hand refuses an oracle older than its source, except where mtimes
+# say nothing (CI) or the caller says so.
+cp "$ROOT/test/typecheck_compiler_source.sh" "$GD/test/"
+# `medaka gate balance` reads the oracles a gate needs from the paths it spells out.
+bin="$GD/test/bin"
+mkdir -p "$GD/compiler" "$GD/stdlib" "$GD/runtime"
+printf '#!/bin/sh\n' >"$bin/diagnostics_project_main"
+chmod +x "$bin/diagnostics_project_main"
+touch -t 202001010000 "$bin/diagnostics_project_main"
+echo x >"$GD/compiler/a.mdk"
+driver "typecheck_compiler_source refuses a stale oracle" 2 '^STALE ORACLE' \
+  -c 'unset CI; sh "$0"' "$GD/test/typecheck_compiler_source.sh"
+driver "NO_STALE_CHECK=1 lets it run" 1 'mis-glob' \
+  -c 'unset CI; NO_STALE_CHECK=1 sh "$0"' "$GD/test/typecheck_compiler_source.sh"
+touch "$GD/stale"
+driver "run_gates refuses a stale binary" 1 '^STALE BINARY' "$GD/test/run_gates.sh" diff_compiler_stub
 
 # ---------------------------------------------------------------------------
 # The GitLab twin, scripts/mr.sh, has its own suite (mocked curl plus throwaway git repos). It runs here

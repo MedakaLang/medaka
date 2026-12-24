@@ -290,3 +290,31 @@ test "an empty middle section and an empty last section render no heading" =
     expectEqual 1 (count (== "## Second") (lines page)),
     expectTextContainsAll ["### `a`", "### `b`"] page,
   ]
+
+-- A page that re-exports `Walk` and, by name, its method `walk`.
+reexportingPage : ModuleDoc
+reexportingPage =
+  ModuleDoc
+    "m"
+    ""
+    [
+      DocEntry
+        "Walk"
+        "interface Walk t\n  walk : t a -> Int\n  size : t a -> Int"
+        ""
+        ""
+        KPlain
+        3,
+      DocEntry "walk" "walk : Walk t => t a -> Int" "" "" KPlain 4,
+    ]
+    []
+
+test "a method the page re-exports by name is listed once" =
+  let index = renderIndex [reexportingPage]
+  let inventory = renderInventory [reexportingPage]
+  expectAll [
+    expectEqual 1 (countOccurrences "[`walk`]" index),
+    expectEqual 1 (countOccurrences "[`size`]" index),
+    expectEqual 1 (countOccurrences "\"name\":\"walk\"" inventory),
+    expectEqual 1 (countOccurrences "\"name\":\"size\"" inventory),
+  ]

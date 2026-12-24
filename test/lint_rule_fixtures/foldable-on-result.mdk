@@ -1,0 +1,91 @@
+import json.{Json, parse}
+import list.{reverse}
+import test.{expectEqual}
+
+-- A method of `Foldable` over a signed call that returns a Result.
+jsonCount : String -> Int
+jsonCount text =
+  -- expect-next-line rule-foldable-on-result unfixed
+  length (parse text)
+
+-- The effect row of the callee does not hide its Result.
+fileCount : String -> <FileRead> Int
+fileCount path =
+  -- expect-next-line rule-foldable-on-result unfixed
+  length (readFile path)
+
+-- A function constrained by `Foldable`, its container last of two arguments.
+anyLong : String -> <FileRead> Bool
+anyLong path =
+  -- expect-next-line rule-foldable-on-result unfixed
+  any (text => stringLength text > 2) (readFile path)
+
+-- The same call written with a pipe, and with a piped argument.
+piped : String -> Int
+piped text =
+  -- expect-next-line rule-foldable-on-result unfixed
+  parse text |> length
+
+pipedTwice : String -> Int
+pipedTwice text =
+  -- expect-next-line rule-foldable-on-result unfixed
+  text |> parse |> length
+
+-- A constructor is a Result whatever it holds.
+constructed : List Int -> Bool
+constructed xs =
+  -- expect-next-line rule-foldable-on-result x2 unfixed
+  isEmpty (Ok xs : Result String (List Int)) || isEmpty (Err "x")
+
+-- An Option read as zero or one element is a documented use.
+optional : List Int -> Int
+optional xs = length (find (> 1) xs) + length (Some xs)
+
+-- The value inside is what is counted.
+matched : String -> <FileRead> Int
+matched path = match listDir path
+  Ok names => length names
+  Err _ => 0
+
+-- A Result in a position that is no container.
+notContainer : List (Result String Json) -> Bool
+notContainer results = elem (parse "") results
+
+-- A partial application of the callee is a function, not a Result.
+partial : List String -> <FileWrite "x"> Int
+partial texts = length (map (writeFile "x") texts)
+
+-- A name whose type is only inferred.
+inferred : String -> Int
+inferred text =
+  let parsed = parse text
+  length parsed
+
+-- A `length` the file binds is not the method.
+ownFold : Int -> Int
+ownFold n =
+  let length = _ => n
+  length (parse "x")
+
+-- A function over a type of its own is no fold.
+listOnly : String -> Int
+listOnly text = sizeOf (parse text)
+
+sizeOf : Result String Json -> Int
+sizeOf (Ok _) = sum (reverse [1, 2])
+sizeOf (Err _) = 0
+
+-- A directive silences the finding.
+suppressed : String -> Int
+suppressed text =
+  -- One element or none is the count this wants.
+  -- lint-disable-next-line rule-foldable-on-result
+  length (parse text)
+
+test "in a test body" =
+  -- expect-next-line rule-foldable-on-result unfixed
+  expectEqual 1 (length (parse "1"))
+
+prop "in a prop body" (n : Int) =
+  -- expect-next-line rule-foldable-on-result unfixed
+  length (Ok n) == 1

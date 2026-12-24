@@ -46,7 +46,8 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
-import types.tc_diag.{recordTypeError}
+import types.tc_diag.{recordTypeError, typeErrorsArmed}
+import types.tc_unify.{isPoisoned}
 import types.tc_env.{ieUniverse}
 import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
 import support.util.{
@@ -321,17 +322,21 @@ stampCtxOf mctx mid implDecls init goals numlits =
   }
 
 -- The spans of [goals] and of the module's admitted-set occurrences whose types
--- mention a variable of a live root (`GraphRun.liveRoots`): their evidence and
--- verdicts rest on what quiescence leaves that variable.
+-- mention a variable of a live root (`GraphRun.liveRoots`), whose evidence and verdicts
+-- rest on what quiescence leaves that variable, or a variable an error already explains
+-- (`ModuleCells.poisonedVars`), whose goal no check refuses: the error can be another
+-- module's, so this module's own list need not hold one.
 liveLocsOf : ModuleCtx -> List Obligation -> List String
 liveLocsOf mctx goals =
-  let ids = flatMap monoUnboundIds mctx.mcGraph.graphRun.liveRoots.value
-  if isEmptyL ids then
+  let roots = flatMap monoUnboundIds mctx.mcGraph.graphRun.liveRoots.value
+  if isEmptyL roots
+    && IdMap.isEmpty mctx.mcCells.poisonedVars.value
+    && not (typeErrorsArmed mctx.mcGraph ()) then
     []
   else
-    let live = fold (acc i => IdMap.insert i () acc) Map.empty ids
-    let mentions =
-      ms => anyList (m => anyList (i => IdMap.has i live) (monoUnboundIds m)) ms
+    let live = fold (acc i => IdMap.insert i () acc) Map.empty roots
+    let isLive = i => IdMap.has i live || isPoisoned mctx i
+    let mentions = ms => anyList (m => anyList isLive (monoUnboundIds m)) ms
     spanKeys
       (map (o => o.oLoc) (filterList (o => mentions (goalMonos o)) goals)
         ++ filterMap

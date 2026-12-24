@@ -1,0 +1,16 @@
+arrayMake: ([||], [|7, 7|])
+arrayMakeWith: ([||], [|0, 1, 2|])
+arraySetUnsafe: [|-4611686018427387904, 4611686018427387903|]
+arrayGetUnsafe: (-4611686018427387904, 4611686018427387903)
+arrayBlit up: [|1, 1, 2, 3, 4|]
+arrayBlit down: [|2, 3, 4, 5, 5|]
+arrayBlit nothing: ([|1, 2, 3, 4, 5|], [|1, 2, 3, 4, 5|])
+bytesToFloat64: [inf, -inf, -0.0, nan, 5e-324, 1.0]
+byteBlockMake: [||] [|0, 0|]
+byteBlockFromIntArray: [|255, 0, 255, 1, 255, 0|]
+byteBlockSetUnsafe: [|255, 0, 1, 0, 255|]
+byteBlockGetUnsafe: (255, 255)
+byteBlockCopyUnsafe: [||] [|255, 0, 1, 0, 255|]
+byteBlockBlit up: [|1, 1, 2, 3, 4|]
+byteBlockBlit down: [|2, 3, 4, 5, 5|]
+byteBlockBlit nothing: [|1, 2, 3, 4, 5|] [|1, 2, 3, 4, 5|]

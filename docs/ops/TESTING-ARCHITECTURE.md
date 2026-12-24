@@ -314,7 +314,7 @@ native arm · `PANIC-CONTAINMENT` dissolved by wave 0b under either engine ·
 | **1 — pure wraps** | the 83 gates carrying only the runner blocker: the three project `check` wrappers first (18–25 lines each), then `effect_*_domain`, then by cost (`call_arity` 185 s, `import_order` 105 s, …). **Cutting rule: one `_test.mdk` per fixture corpus or area, never one per script** — 109 of the 191 targets run under 5 s today and a clang build is ~2 s (measured, dev box: a trivial one-assertion native probe floor is 1.6–1.7 s wall; `effect_set_domain`'s post-migration delta — the native run's 2.77 s minus the reconstructed pre-migration script's 1.13 s — is ~1.6 s, matching the floor alone, because both arms run the identical 5 assertions; a gate whose pre-migration cost already exceeds the floor, like `parsec/test/check` at 1.27 s median, inflates by a smaller ratio than one near-zero, like `mq/test/check` at 152 ms, which is why the three cheapest gates in the tree are the worst-case ratio, not the worst-case absolute cost) | 83 | each PR passes the parity-plus-red rule below and deletes its script |
 | **2 — golden families as data** | the 43 `GOLDEN-ASSERT` gates plus the clone families: snapshot ×9 → one runner + 9 rows, `core_ir_X`/`eval_X` ×4 → one runner + 8 rows, lsp ×3, `_batch` ×5 folded into siblings, `cross_project` pair | 43 + ~20 | §4.3 item 6 lands first; 108 redundant goldens gone or explicitly kept; `strip_unit` count is 0 |
 | **3 — probe retirement** | the 62 `ORACLE-PROBE` rewrites: stage functions called as a library; each retires a `compiler/entries/*` probe and a `build_oracles.sh` row | 62 | `test/bin/` shrinks with each PR; `[L-PHANTOM-SKIP]` class shrinks with it |
-| **walls** | split the 13 mixed scripts (`dict_semantics` 1,643 lines, `check_cli_modules` 2,926); add the inverted-polarity field and route the 8 pins through the must-fail drain protocol; decide the 4 UNSURE (`diff_compiler_test`, `vector_provenance`, `ported`, `tmc_census`) | 25 | each becomes a wave-1/2/3 row or a `shell:*` reason |
+| **walls** | split the 13 mixed scripts (`dict_semantics` 1,643 lines, `check_cli_modules` 2,926); add the inverted-polarity field and route the 8 pins through the must-fail drain protocol; decide the 4 UNSURE (the doctest gate, since retired, `vector_provenance`, `ported`, `tmc_census`) | 25 | each becomes a wave-1/2/3 row or a `shell:*` reason |
 
 At 5–10 gates per sprint, waves 1–3 are roughly 25–45 sprints. That total is stated so
 the epic is not mistaken for a quarter's work; it competes for the same implementer
@@ -322,7 +322,7 @@ capacity as #1985's queues, none of which name testing, and none of which it blo
 
 Owner's calls the waves surface rather than decide: retire the `bootstrap_*` ladder
 (4 gates, 108 OCaml-era goldens, `compiler/BOOTSTRAP.md` milestones) or keep it as
-executable history; whether `diff_compiler_test.sh`'s OCaml-era goldens still prove
+executable history; whether the doctest gate's OCaml-era goldens still prove
 anything.
 
 **The engine is a wave-3 precondition, not a detail.** A stage called as a library runs
@@ -499,7 +499,7 @@ OCaml, Gleam, Roc, Lean 4; report G). Three findings reframe it before the list:
   precondition (§3).
 - **14 test-bearing files are run by nothing** (`stdlib/{math,time,validation,path,
   nonempty,base64,bits64,hex,fs,io,test}.mdk`, `compiler/support/{util,manifest}.mdk`,
-  `compiler/tools/gate_cost.mdk`): neither `make test` nor `diff_compiler_test.sh`
+  `compiler/tools/gate_cost.mdk`): neither `make test` nor the doctest gate
   names them. The directory walk that fixes it exists and is unused. This is wave 0b's
   derived discovery, restated as coverage debt.
 - **#431 is partly stale**: `approxEq` exists at `stdlib/math.mdk:98`; only the

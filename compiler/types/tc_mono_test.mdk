@@ -502,9 +502,6 @@ test "type syntax traversals preserve occurrence and argument order" =
     expectEqual [] (tyVarNames (TyRow [] ["ignored"] None)),
   ]
 
-extern allocBytes : Unit ->
-  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
-
 typeSyntaxSpine : Int -> Ty
 typeSyntaxSpine n = fold (t _ => TyApp t (TyVar "a")) (TyVar "head") [1..=n]
 

@@ -1,5 +1,5 @@
 # META
-source_lines=582
+source_lines=616
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -18,8 +18,9 @@ stages=DESUGAR,MARK
 --     or-pattern share ids by construction, so a scope contributes the binders
 --     of each pattern's first alternative only (`patBinders`);
 --   * a `Global i` whose `i` no declaration of the module graph provides, in
---     the namespace `i` says (`globalFaults`).  The graph's declarations are
---     the caller's predicate, so this module reads no scope;
+--     the namespace `i` says, or whose spelling the typechecker took the type of
+--     from another declaration than `i` (`globalFaults`).  Both are the caller's
+--     judgment (`GlobalStanding`), so this module reads no scope;
 --   * an `EVar` no local binder holds (clause 1).  In a module resolve accepted
 --     every variable occurrence names a declaration, so the stamp leaves none:
 --     a top-level binder of the module, a constructor, and an imported,
@@ -66,6 +67,7 @@ import frontend.ast.{
   variantFieldTys,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{reverseL}
 
 -- A violated scope invariant, with the span of the nearest enclosing `ELoc`
@@ -76,6 +78,7 @@ public export data RefFault =
   | ShadowedGlobal String (Option Loc)
   | SharedBinder String BinderId (Option Loc)
   | UndeclaredGlobal String Ident (Option Loc)
+  | MissuppliedGlobal String Ident (Option Loc)
   | UnresolvedName String (Option String) (Option Loc)
   | UnresolvedOrigin String String (Option String) (Option Loc)
 
@@ -92,7 +95,8 @@ refFaultMessage (SharedBinder n (BinderId _ i) _) =
   "internal error: two binders of one scope (`\{n}` among them) share binder #\{intToString i}"
 refFaultMessage (UndeclaredGlobal n (i@(Ident ns _ m)) _) =
   "internal error: the stamped reference `\{n}` names the \{nsLabel ns} `\{m}` of module `\{identModule i}`, which no declaration of the module graph provides"
-
+refFaultMessage (MissuppliedGlobal n (i@(Ident ns _ m)) _) =
+  "internal error: the reference `\{n}` names the \{nsLabel ns} `\{m}` of module `\{identModule i}`, but the imports did not supply its type from that declaration"
 refFaultMessage (UnresolvedName n m _) =
   "internal error: the variable `\{n}` was left unresolved in module `\{moduleLabel m}`, which resolve accepted"
 refFaultMessage (UnresolvedOrigin what n m _) =
@@ -119,6 +123,7 @@ refFaultLoc (UnstampedLocal _ l) = l
 refFaultLoc (ShadowedGlobal _ l) = l
 refFaultLoc (SharedBinder _ _ l) = l
 refFaultLoc (UndeclaredGlobal _ _ l) = l
+refFaultLoc (MissuppliedGlobal _ _ l) = l
 refFaultLoc (UnresolvedName _ _ l) = l
 refFaultLoc (UnresolvedOrigin _ _ _ l) = l
 
@@ -145,63 +150,90 @@ localRefFaults d = reverseL (bodiesFaults (declBodies d) [])
 -- The faults of one clause: its parameters bind over its body.
 export
 clauseRefFaults : List Pat -> Expr -> List RefFault
-clauseRefFaults ps body = reverseL (paramsFaults ps [] None body [])
+clauseRefFaults ps body = reverseL (paramsFaults ps noScope None body [])
 
--- The clause-3 faults of every expression body a declaration holds: each
--- `Global i` for which [declared] answers `False`.
+-- How a stamped reference stands in the module graph: its declaration is there and
+-- supplied its type, no declaration is there, or another one supplied the type.
+public export data GlobalStanding =
+  | Stands
+  | Undeclared
+  | Missupplied
+  deriving (Eq, Debug)
+
+-- The clause-3 faults of every expression body a declaration holds: each spelling
+-- of a `Global i` that [standing] does not answer `Stands` for.
 export
-localGlobalFaults : (Ident -> Bool) -> Decl -> List RefFault
-localGlobalFaults declared d =
-  reverseL (bodiesGlobalFaults declared (declBodies d) [])
+localGlobalFaults : (String -> Ident -> GlobalStanding) -> Decl -> List RefFault
+localGlobalFaults standing d =
+  reverseL (bodiesGlobalFaults standing (declBodies d) [])
 
 -- The clause-3 faults of one clause body.
 export
-clauseGlobalFaults : (Ident -> Bool) -> Expr -> List RefFault
-clauseGlobalFaults declared body = reverseL (globalFaults declared None body [])
+clauseGlobalFaults : (String -> Ident -> GlobalStanding) ->
+  Expr ->
+  List RefFault
+clauseGlobalFaults standing body = reverseL (globalFaults standing None body [])
 
-bodiesGlobalFaults : (Ident -> Bool) ->
+bodiesGlobalFaults : (String -> Ident -> GlobalStanding) ->
   List DeclBody ->
   List RefFault ->
   List RefFault
 bodiesGlobalFaults _ [] acc = acc
-bodiesGlobalFaults declared ((DeclBody _ body) :: rest) acc =
-  bodiesGlobalFaults declared rest (globalFaults declared None body acc)
+bodiesGlobalFaults standing ((DeclBody _ body) :: rest) acc =
+  bodiesGlobalFaults standing rest (globalFaults standing None body acc)
 
 -- Faults are consed onto [acc], so a caller reverses once at the end.  The
 -- walk reads no scope: a `Global` is checked wherever it stands.
-globalFaults : (Ident -> Bool) ->
+globalFaults : (String -> Ident -> GlobalStanding) ->
   Option Loc ->
   Expr ->
   List RefFault ->
   List RefFault
-globalFaults declared loc0 e0 acc0 = go loc0 e0 acc0
+globalFaults standing loc0 e0 acc0 = go loc0 e0 acc0
   where
-    go loc (ERef n (Global i)) acc = checkDeclared loc n i acc
-    go loc (EMethodAt n (Global i) _) acc = checkDeclared loc n i acc
-    go loc (EDictAt n (Global i) _) acc = checkDeclared loc n i acc
+    go loc (ERef n (Global i)) acc = checkGlobal loc n i acc
+    go loc (EMethodAt n (Global i) _) acc = checkGlobal loc n i acc
+    go loc (EDictAt n (Global i) _) acc = checkGlobal loc n i acc
     go _ (ELoc l e) acc = go (Some l) e acc
     go loc e acc = goAll loc (childExprs e) acc
-    checkDeclared loc n i acc =
-      if declared i then acc else UndeclaredGlobal n i loc :: acc
+    checkGlobal loc n i acc = match standing n i
+      Stands => acc
+      Undeclared => UndeclaredGlobal n i loc :: acc
+      Missupplied => MissuppliedGlobal n i loc :: acc
     goAll _ [] acc = acc
     goAll loc (x :: rest) acc = goAll loc rest (go loc x acc)
 
--- Every binder in scope, innermost first.  A body's scope holds a handful of
--- binders, so a cons per binder and a scan per reference allocate less than a
--- persistent map keyed by name.
-type Scope = List (String, BinderId)
+-- Every binder in scope: the latest ones innermost first, with their count, then
+-- the innermost of each name among the older ones.  Most bodies hold a handful of
+-- binders, for which a cons per binder and a scan per reference allocate less than a
+-- persistent map; `scopeRun` bounds that scan in a body that holds many.
+data Scope = Scope Int (List (String, BinderId)) (OrdMap BinderId)
+
+noScope : Scope
+noScope = Scope 0 [] omEmpty
+
+scopeRun : Int
+scopeRun = 32
+
+bindIn : (String, BinderId) -> Scope -> Scope
+bindIn nb (Scope k recent older)
+  | k < scopeRun = Scope (k + 1) (nb :: recent) older
+  | otherwise = Scope 1 [nb] (omFromPairs (reverseL recent) older)
+
+innermost : String -> Scope -> Option BinderId
+innermost n (Scope _ recent older) = go recent
+  where
+    go [] = omLookup n older
+    go ((m, b) :: rest) = if n == m then Some b else go rest
 
 holdsName : String -> Scope -> Bool
-holdsName _ [] = False
-holdsName n ((m, _) :: rest) = n == m || holdsName n rest
+holdsName n sc = isSome (innermost n sc)
 
--- Whether [b] is the innermost binder of [n]: the scope is innermost first, so
--- the first entry spelling [n] is the one a read must name.
+-- Whether [b] is the innermost binder of [n], the one a read must name.
 holdsBinder : String -> BinderId -> Scope -> Bool
-holdsBinder n b sc = go sc
-  where
-    go [] = False
-    go ((m, c) :: rest) = if n == m then b == c else go rest
+holdsBinder n b sc = match innermost n sc
+  Some c => b == c
+  None => False
 
 bodiesFaults : List DeclBody -> List RefFault -> List RefFault
 bodiesFaults [] acc = acc
@@ -209,16 +241,18 @@ bodiesFaults ((DeclBody owner body) :: rest) acc =
   bodiesFaults rest (ownerFaults owner body acc)
 
 ownerFaults : BodyOwner -> Expr -> List RefFault -> List RefFault
-ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps [] None body acc
-ownerFaults (OwnerImplMethod _ _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps noScope None body acc
+ownerFaults (OwnerImplMethod _ _ ps) body acc =
+  paramsFaults ps noScope None body acc
 ownerFaults (OwnerIfaceDefault _ _ ps) body acc =
-  paramsFaults ps [] None body acc
-ownerFaults (OwnerLetGroup _ ps) body acc = paramsFaults ps [] None body acc
-ownerFaults (OwnerTest _) body acc = walk [] None body acc
+  paramsFaults ps noScope None body acc
+ownerFaults (OwnerLetGroup _ ps) body acc =
+  paramsFaults ps noScope None body acc
+ownerFaults (OwnerTest _) body acc = walk noScope None body acc
 ownerFaults (OwnerProp _ params) body acc =
   scopedFaults
     (map ((PropParam x _ b _) => (x, b)) params)
-    []
+    noScope
     None
     body
     (tysOrigins None (map ((PropParam _ _ _ t) => t) params) acc)
@@ -244,7 +278,7 @@ scopedFaults binders sc loc body acc =
 
 insertBinders : List (String, BinderId) -> Scope -> Scope
 insertBinders [] sc = sc
-insertBinders (nb :: rest) sc = insertBinders rest (nb :: sc)
+insertBinders (nb :: rest) sc = insertBinders rest (bindIn nb sc)
 
 -- One fault per binder that repeats an earlier binder's id.
 sharedFaults : List (String, BinderId) ->
@@ -588,14 +622,16 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
-(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "MissuppliedGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DTypeSig true "refFaultMessage" (TyFun (TyCon "RefFault") (TyCon "String")))
 (DFunDef false "refFaultMessage" ((PCon "DanglingLocal" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", which is not the innermost binder of that name in scope"))))
 (DFunDef false "refFaultMessage" ((PCon "UnstampedLocal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is held by a local binder in scope but was left unstamped"))))
 (DFunDef false "refFaultMessage" ((PCon "ShadowedGlobal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was stamped as a top-level name but a local binder in scope holds it"))))
 (DFunDef false "refFaultMessage" ((PCon "SharedBinder" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: two binders of one scope (`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` among them) share binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DFunDef false "refFaultMessage" ((PCon "UndeclaredGlobal" (PVar "n") (PAs "i" (PCon "Ident" (PVar "ns") PWild (PVar "m"))) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names the "))) (EApp (EVar "$core.display") (EApp (EVar "nsLabel") (EVar "ns")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EVar "identModule") (EVar "i")))) (ELit (LString "`, which no declaration of the module graph provides"))))
+(DFunDef false "refFaultMessage" ((PCon "MissuppliedGlobal" (PVar "n") (PAs "i" (PCon "Ident" (PVar "ns") PWild (PVar "m"))) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names the "))) (EApp (EVar "$core.display") (EApp (EVar "nsLabel") (EVar "ns")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EVar "identModule") (EVar "i")))) (ELit (LString "`, but the imports did not supply its type from that declaration"))))
 (DFunDef false "refFaultMessage" ((PCon "UnresolvedName" (PVar "n") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was left unresolved in module `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleLabel") (EVar "m")))) (ELit (LString "`, which resolve accepted"))))
 (DFunDef false "refFaultMessage" ((PCon "UnresolvedOrigin" (PVar "what") (PVar "n") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was left with no declaring module in module `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleLabel") (EVar "m")))) (ELit (LString "`, which resolve accepted"))))
 (DTypeSig false "moduleLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
@@ -612,6 +648,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "refFaultLoc" ((PCon "ShadowedGlobal" PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "SharedBinder" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UndeclaredGlobal" PWild PWild (PVar "l"))) (EVar "l"))
+(DFunDef false "refFaultLoc" ((PCon "MissuppliedGlobal" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UnresolvedName" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UnresolvedOrigin" PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig true "clauseOneIn" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
@@ -624,39 +661,49 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DTypeSig true "localRefFaults" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault"))))
 (DFunDef false "localRefFaults" ((PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EVar "bodiesFaults") (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
 (DTypeSig true "clauseRefFaults" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "RefFault")))))
-(DFunDef false "clauseRefFaults" ((PVar "ps") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EListLit))))
-(DTypeSig true "localGlobalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault")))))
-(DFunDef false "localGlobalFaults" ((PVar "declared") (PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "declared")) (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
-(DTypeSig true "clauseGlobalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "RefFault")))))
-(DFunDef false "clauseGlobalFaults" ((PVar "declared") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "declared")) (EVar "None")) (EVar "body")) (EListLit))))
-(DTypeSig false "bodiesGlobalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
+(DFunDef false "clauseRefFaults" ((PVar "ps") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EListLit))))
+(DData Public "GlobalStanding" () ((variant "Stands" (ConPos)) (variant "Undeclared" (ConPos)) (variant "Missupplied" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "GlobalStanding")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Stands") (PCon "Stands")) () (EVar "True")) (arm (PTuple (PCon "Undeclared") (PCon "Undeclared")) () (EVar "True")) (arm (PTuple (PCon "Missupplied") (PCon "Missupplied")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "GlobalStanding")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Stands") () (ELit (LString "Stands"))) (arm (PCon "Undeclared") () (ELit (LString "Undeclared"))) (arm (PCon "Missupplied") () (ELit (LString "Missupplied")))))))
+(DTypeSig true "localGlobalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault")))))
+(DFunDef false "localGlobalFaults" ((PVar "standing") (PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "standing")) (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
+(DTypeSig true "clauseGlobalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "RefFault")))))
+(DFunDef false "clauseGlobalFaults" ((PVar "standing") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "standing")) (EVar "None")) (EVar "body")) (EListLit))))
+(DTypeSig false "bodiesGlobalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "bodiesGlobalFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "bodiesGlobalFaults" ((PVar "declared") (PCons (PCon "DeclBody" PWild (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "declared")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "declared")) (EVar "None")) (EVar "body")) (EVar "acc"))))
-(DTypeSig false "globalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
-(DFunDef false "globalFaults" ((PVar "declared") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EMethodAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EDictAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "checkDeclared" (clause ((PVar "loc") (PVar "n") (PVar "i") (PVar "acc")) (EIf (EApp (EVar "declared") (EVar "i")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc"))))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
-(DTypeAlias false "Scope" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))))
+(DFunDef false "bodiesGlobalFaults" ((PVar "standing") (PCons (PCon "DeclBody" PWild (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "standing")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "standing")) (EVar "None")) (EVar "body")) (EVar "acc"))))
+(DTypeSig false "globalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
+(DFunDef false "globalFaults" ((PVar "standing") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkGlobal") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EMethodAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkGlobal") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EDictAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkGlobal") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "checkGlobal" (clause ((PVar "loc") (PVar "n") (PVar "i") (PVar "acc")) (EMatch (EApp (EApp (EVar "standing") (EVar "n")) (EVar "i")) (arm (PCon "Stands") () (EVar "acc")) (arm (PCon "Undeclared") () (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc"))) (arm (PCon "Missupplied") () (EBinOp "::" (EApp (EApp (EApp (EVar "MissuppliedGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc")))))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
+(DData Private "Scope" () ((variant "Scope" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyApp (TyCon "OrdMap") (TyCon "BinderId"))))) ())
+(DTypeSig false "noScope" (TyCon "Scope"))
+(DFunDef false "noScope" () (EApp (EApp (EApp (EVar "Scope") (ELit (LInt 0))) (EListLit)) (EVar "omEmpty")))
+(DTypeSig false "scopeRun" (TyCon "Int"))
+(DFunDef false "scopeRun" () (ELit (LInt 32)))
+(DTypeSig false "bindIn" (TyFun (TyTuple (TyCon "String") (TyCon "BinderId")) (TyFun (TyCon "Scope") (TyCon "Scope"))))
+(DFunDef false "bindIn" ((PVar "nb") (PCon "Scope" (PVar "k") (PVar "recent") (PVar "older"))) (EIf (EBinOp "<" (EVar "k") (EVar "scopeRun")) (EApp (EApp (EApp (EVar "Scope") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EBinOp "::" (EVar "nb") (EVar "recent"))) (EVar "older")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "Scope") (ELit (LInt 1))) (EListLit (EVar "nb"))) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "recent"))) (EVar "older"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "innermost" (TyFun (TyCon "String") (TyFun (TyCon "Scope") (TyApp (TyCon "Option") (TyCon "BinderId")))))
+(DFunDef false "innermost" ((PVar "n") (PCon "Scope" PWild (PVar "recent") (PVar "older"))) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "older"))) (clause ((PCons (PTuple (PVar "m") (PVar "b")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EVar "b")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "recent"))))
 (DTypeSig false "holdsName" (TyFun (TyCon "String") (TyFun (TyCon "Scope") (TyCon "Bool"))))
-(DFunDef false "holdsName" (PWild (PList)) (EVar "False"))
-(DFunDef false "holdsName" ((PVar "n") (PCons (PTuple (PVar "m") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "rest"))))
+(DFunDef false "holdsName" ((PVar "n") (PVar "sc")) (EApp (EVar "isSome") (EApp (EApp (EVar "innermost") (EVar "n")) (EVar "sc"))))
 (DTypeSig false "holdsBinder" (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Scope") (TyCon "Bool")))))
-(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "m") (PVar "c")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "==" (EVar "b") (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "sc"))))
+(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (EMatch (EApp (EApp (EVar "innermost") (EVar "n")) (EVar "sc")) (arm (PCon "Some" (PVar "c")) () (EBinOp "==" (EVar "b") (EVar "c"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "bodiesFaults" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))
 (DFunDef false "bodiesFaults" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "bodiesFaults" ((PCons (PCon "DeclBody" (PVar "owner") (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "bodiesFaults") (EVar "rest")) (EApp (EApp (EApp (EVar "ownerFaults") (EVar "owner")) (EVar "body")) (EVar "acc"))))
 (DTypeSig false "ownerFaults" (TyFun (TyCon "BodyOwner") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
-(DFunDef false "ownerFaults" ((PCon "OwnerClause" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerImplMethod" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerIfaceDefault" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerLetGroup" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerTest" PWild) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerProp" PWild (PVar "params")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "scopedFaults") (EApp (EApp (EVar "map") (ELam ((PCon "PropParam" (PVar "x") PWild (PVar "b") PWild)) (ETuple (EVar "x") (EVar "b")))) (EVar "params"))) (EListLit)) (EVar "None")) (EVar "body")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EVar "map") (ELam ((PCon "PropParam" PWild PWild PWild (PVar "t"))) (EVar "t"))) (EVar "params"))) (EVar "acc"))))
+(DFunDef false "ownerFaults" ((PCon "OwnerClause" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerImplMethod" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerIfaceDefault" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerLetGroup" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerTest" PWild) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerProp" PWild (PVar "params")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "scopedFaults") (EApp (EApp (EVar "map") (ELam ((PCon "PropParam" (PVar "x") PWild (PVar "b") PWild)) (ETuple (EVar "x") (EVar "b")))) (EVar "params"))) (EVar "noScope")) (EVar "None")) (EVar "body")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EVar "map") (ELam ((PCon "PropParam" PWild PWild PWild (PVar "t"))) (EVar "t"))) (EVar "params"))) (EVar "acc"))))
 (DTypeSig false "paramsFaults" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))))
 (DFunDef false "paramsFaults" ((PVar "ps") (PVar "sc") (PVar "loc") (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "scopedFaults") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "ps"))) (EVar "sc")) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EVar "patsOrigins") (EVar "loc")) (EVar "ps")) (EVar "acc"))))
 (DTypeSig false "scopedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))))
 (DFunDef false "scopedFaults" ((PVar "binders") (PVar "sc") (PVar "loc") (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))))
 (DTypeSig false "insertBinders" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyCon "Scope"))))
 (DFunDef false "insertBinders" ((PList) (PVar "sc")) (EVar "sc"))
-(DFunDef false "insertBinders" ((PCons (PVar "nb") (PVar "rest")) (PVar "sc")) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EBinOp "::" (EVar "nb") (EVar "sc"))))
+(DFunDef false "insertBinders" ((PCons (PVar "nb") (PVar "rest")) (PVar "sc")) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EVar "bindIn") (EVar "nb")) (EVar "sc"))))
 (DTypeSig false "sharedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "sharedFaults" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "sharedFaults" ((PList PWild) PWild (PVar "acc")) (EVar "acc"))
@@ -774,14 +821,16 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
-(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "MissuppliedGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DTypeSig true "refFaultMessage" (TyFun (TyCon "RefFault") (TyCon "String")))
 (DFunDef false "refFaultMessage" ((PCon "DanglingLocal" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", which is not the innermost binder of that name in scope"))))
 (DFunDef false "refFaultMessage" ((PCon "UnstampedLocal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is held by a local binder in scope but was left unstamped"))))
 (DFunDef false "refFaultMessage" ((PCon "ShadowedGlobal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was stamped as a top-level name but a local binder in scope holds it"))))
 (DFunDef false "refFaultMessage" ((PCon "SharedBinder" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: two binders of one scope (`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` among them) share binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DFunDef false "refFaultMessage" ((PCon "UndeclaredGlobal" (PVar "n") (PAs "i" (PCon "Ident" (PVar "ns") PWild (PVar "m"))) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names the "))) (EApp (EVar "$core.display") (EApp (EVar "nsLabel") (EVar "ns")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EVar "identModule") (EVar "i")))) (ELit (LString "`, which no declaration of the module graph provides"))))
+(DFunDef false "refFaultMessage" ((PCon "MissuppliedGlobal" (PVar "n") (PAs "i" (PCon "Ident" (PVar "ns") PWild (PVar "m"))) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names the "))) (EApp (EVar "$core.display") (EApp (EVar "nsLabel") (EVar "ns")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EVar "identModule") (EVar "i")))) (ELit (LString "`, but the imports did not supply its type from that declaration"))))
 (DFunDef false "refFaultMessage" ((PCon "UnresolvedName" (PVar "n") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was left unresolved in module `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleLabel") (EVar "m")))) (ELit (LString "`, which resolve accepted"))))
 (DFunDef false "refFaultMessage" ((PCon "UnresolvedOrigin" (PVar "what") (PVar "n") (PVar "m") PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was left with no declaring module in module `"))) (EApp (EVar "$core.display") (EApp (EVar "moduleLabel") (EVar "m")))) (ELit (LString "`, which resolve accepted"))))
 (DTypeSig false "moduleLabel" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
@@ -798,6 +847,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "refFaultLoc" ((PCon "ShadowedGlobal" PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "SharedBinder" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UndeclaredGlobal" PWild PWild (PVar "l"))) (EVar "l"))
+(DFunDef false "refFaultLoc" ((PCon "MissuppliedGlobal" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UnresolvedName" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UnresolvedOrigin" PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig true "clauseOneIn" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
@@ -810,39 +860,49 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DTypeSig true "localRefFaults" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault"))))
 (DFunDef false "localRefFaults" ((PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EVar "bodiesFaults") (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
 (DTypeSig true "clauseRefFaults" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "RefFault")))))
-(DFunDef false "clauseRefFaults" ((PVar "ps") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EListLit))))
-(DTypeSig true "localGlobalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault")))))
-(DFunDef false "localGlobalFaults" ((PVar "declared") (PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "declared")) (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
-(DTypeSig true "clauseGlobalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "RefFault")))))
-(DFunDef false "clauseGlobalFaults" ((PVar "declared") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "declared")) (EVar "None")) (EVar "body")) (EListLit))))
-(DTypeSig false "bodiesGlobalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
+(DFunDef false "clauseRefFaults" ((PVar "ps") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EListLit))))
+(DData Public "GlobalStanding" () ((variant "Stands" (ConPos)) (variant "Undeclared" (ConPos)) (variant "Missupplied" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "GlobalStanding")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Stands") (PCon "Stands")) () (EVar "True")) (arm (PTuple (PCon "Undeclared") (PCon "Undeclared")) () (EVar "True")) (arm (PTuple (PCon "Missupplied") (PCon "Missupplied")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "GlobalStanding")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Stands") () (ELit (LString "Stands"))) (arm (PCon "Undeclared") () (ELit (LString "Undeclared"))) (arm (PCon "Missupplied") () (ELit (LString "Missupplied")))))))
+(DTypeSig true "localGlobalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault")))))
+(DFunDef false "localGlobalFaults" ((PVar "standing") (PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "standing")) (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
+(DTypeSig true "clauseGlobalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "RefFault")))))
+(DFunDef false "clauseGlobalFaults" ((PVar "standing") (PVar "body")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "standing")) (EVar "None")) (EVar "body")) (EListLit))))
+(DTypeSig false "bodiesGlobalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "bodiesGlobalFaults" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "bodiesGlobalFaults" ((PVar "declared") (PCons (PCon "DeclBody" PWild (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "declared")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "declared")) (EVar "None")) (EVar "body")) (EVar "acc"))))
-(DTypeSig false "globalFaults" (TyFun (TyFun (TyCon "Ident") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
-(DFunDef false "globalFaults" ((PVar "declared") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EMethodAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EDictAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkDeclared") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "checkDeclared" (clause ((PVar "loc") (PVar "n") (PVar "i") (PVar "acc")) (EIf (EApp (EVar "declared") (EVar "i")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc"))))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
-(DTypeAlias false "Scope" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))))
+(DFunDef false "bodiesGlobalFaults" ((PVar "standing") (PCons (PCon "DeclBody" PWild (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "bodiesGlobalFaults") (EVar "standing")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "globalFaults") (EVar "standing")) (EVar "None")) (EVar "body")) (EVar "acc"))))
+(DTypeSig false "globalFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
+(DFunDef false "globalFaults" ((PVar "standing") (PVar "loc0") (PVar "e0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" (PVar "i"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkGlobal") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EMethodAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkGlobal") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause ((PVar "loc") (PCon "EDictAt" (PVar "n") (PCon "Global" (PVar "i")) PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "checkGlobal") (EVar "loc")) (EVar "n")) (EVar "i")) (EVar "acc"))) (clause (PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EVar "go") (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc"))) (clause ((PVar "loc") (PVar "e") (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EApp (EVar "childExprs") (EVar "e"))) (EVar "acc")))) (lgb "checkGlobal" (clause ((PVar "loc") (PVar "n") (PVar "i") (PVar "acc")) (EMatch (EApp (EApp (EVar "standing") (EVar "n")) (EVar "i")) (arm (PCon "Stands") () (EVar "acc")) (arm (PCon "Undeclared") () (EBinOp "::" (EApp (EApp (EApp (EVar "UndeclaredGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc"))) (arm (PCon "Missupplied") () (EBinOp "::" (EApp (EApp (EApp (EVar "MissuppliedGlobal") (EVar "n")) (EVar "i")) (EVar "loc")) (EVar "acc")))))) (lgb "goAll" (clause (PWild (PList) (PVar "acc")) (EVar "acc")) (clause ((PVar "loc") (PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "goAll") (EVar "loc")) (EVar "rest")) (EApp (EApp (EApp (EVar "go") (EVar "loc")) (EVar "x")) (EVar "acc")))))) (EApp (EApp (EApp (EVar "go") (EVar "loc0")) (EVar "e0")) (EVar "acc0"))))
+(DData Private "Scope" () ((variant "Scope" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyApp (TyCon "OrdMap") (TyCon "BinderId"))))) ())
+(DTypeSig false "noScope" (TyCon "Scope"))
+(DFunDef false "noScope" () (EApp (EApp (EApp (EVar "Scope") (ELit (LInt 0))) (EListLit)) (EVar "omEmpty")))
+(DTypeSig false "scopeRun" (TyCon "Int"))
+(DFunDef false "scopeRun" () (ELit (LInt 32)))
+(DTypeSig false "bindIn" (TyFun (TyTuple (TyCon "String") (TyCon "BinderId")) (TyFun (TyCon "Scope") (TyCon "Scope"))))
+(DFunDef false "bindIn" ((PVar "nb") (PCon "Scope" (PVar "k") (PVar "recent") (PVar "older"))) (EIf (EBinOp "<" (EVar "k") (EVar "scopeRun")) (EApp (EApp (EApp (EVar "Scope") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EBinOp "::" (EVar "nb") (EVar "recent"))) (EVar "older")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "Scope") (ELit (LInt 1))) (EListLit (EVar "nb"))) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "recent"))) (EVar "older"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "innermost" (TyFun (TyCon "String") (TyFun (TyCon "Scope") (TyApp (TyCon "Option") (TyCon "BinderId")))))
+(DFunDef false "innermost" ((PVar "n") (PCon "Scope" PWild (PVar "recent") (PVar "older"))) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "older"))) (clause ((PCons (PTuple (PVar "m") (PVar "b")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EVar "b")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "recent"))))
 (DTypeSig false "holdsName" (TyFun (TyCon "String") (TyFun (TyCon "Scope") (TyCon "Bool"))))
-(DFunDef false "holdsName" (PWild (PList)) (EVar "False"))
-(DFunDef false "holdsName" ((PVar "n") (PCons (PTuple (PVar "m") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "rest"))))
+(DFunDef false "holdsName" ((PVar "n") (PVar "sc")) (EApp (EVar "isSome") (EApp (EApp (EVar "innermost") (EVar "n")) (EVar "sc"))))
 (DTypeSig false "holdsBinder" (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Scope") (TyCon "Bool")))))
-(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "m") (PVar "c")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "==" (EVar "b") (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "sc"))))
+(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (EMatch (EApp (EApp (EVar "innermost") (EVar "n")) (EVar "sc")) (arm (PCon "Some" (PVar "c")) () (EBinOp "==" (EVar "b") (EVar "c"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "bodiesFaults" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))
 (DFunDef false "bodiesFaults" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "bodiesFaults" ((PCons (PCon "DeclBody" (PVar "owner") (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "bodiesFaults") (EVar "rest")) (EApp (EApp (EApp (EVar "ownerFaults") (EVar "owner")) (EVar "body")) (EVar "acc"))))
 (DTypeSig false "ownerFaults" (TyFun (TyCon "BodyOwner") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
-(DFunDef false "ownerFaults" ((PCon "OwnerClause" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerImplMethod" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerIfaceDefault" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerLetGroup" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerTest" PWild) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EListLit)) (EVar "None")) (EVar "body")) (EVar "acc")))
-(DFunDef false "ownerFaults" ((PCon "OwnerProp" PWild (PVar "params")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "scopedFaults") (EApp (EApp (EMethodRef "map") (ELam ((PCon "PropParam" (PVar "x") PWild (PVar "b") PWild)) (ETuple (EVar "x") (EVar "b")))) (EVar "params"))) (EListLit)) (EVar "None")) (EVar "body")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "PropParam" PWild PWild PWild (PVar "t"))) (EVar "t"))) (EVar "params"))) (EVar "acc"))))
+(DFunDef false "ownerFaults" ((PCon "OwnerClause" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerImplMethod" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerIfaceDefault" PWild PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerLetGroup" PWild (PVar "ps")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerTest" PWild) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "noScope")) (EVar "None")) (EVar "body")) (EVar "acc")))
+(DFunDef false "ownerFaults" ((PCon "OwnerProp" PWild (PVar "params")) (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "scopedFaults") (EApp (EApp (EMethodRef "map") (ELam ((PCon "PropParam" (PVar "x") PWild (PVar "b") PWild)) (ETuple (EVar "x") (EVar "b")))) (EVar "params"))) (EVar "noScope")) (EVar "None")) (EVar "body")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "PropParam" PWild PWild PWild (PVar "t"))) (EVar "t"))) (EVar "params"))) (EVar "acc"))))
 (DTypeSig false "paramsFaults" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))))
 (DFunDef false "paramsFaults" ((PVar "ps") (PVar "sc") (PVar "loc") (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "scopedFaults") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "ps"))) (EVar "sc")) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EVar "patsOrigins") (EVar "loc")) (EVar "ps")) (EVar "acc"))))
 (DTypeSig false "scopedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))))
 (DFunDef false "scopedFaults" ((PVar "binders") (PVar "sc") (PVar "loc") (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))))
 (DTypeSig false "insertBinders" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyCon "Scope"))))
 (DFunDef false "insertBinders" ((PList) (PVar "sc")) (EVar "sc"))
-(DFunDef false "insertBinders" ((PCons (PVar "nb") (PVar "rest")) (PVar "sc")) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EBinOp "::" (EVar "nb") (EVar "sc"))))
+(DFunDef false "insertBinders" ((PCons (PVar "nb") (PVar "rest")) (PVar "sc")) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EVar "bindIn") (EVar "nb")) (EVar "sc"))))
 (DTypeSig false "sharedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "sharedFaults" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "sharedFaults" ((PList PWild) PWild (PVar "acc")) (EVar "acc"))

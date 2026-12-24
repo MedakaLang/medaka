@@ -27,6 +27,7 @@ import frontend.ast.{
   ConPayload(..),
   DataVis(..),
   Decl(..),
+  EffAtomTy(..),
   Field(..),
   KindAnn(..),
   TabKey(..),
@@ -180,6 +181,7 @@ tabKeyIndexHas index key = match omLookup (tabKeyName key) index
 -- under T1..T3) reading an invariant slot as covariant (#3512).  The cap
 -- below is a bound the monotone iteration cannot reach; were it reached, every
 -- entry is published invariant rather than guessed.
+export
 declEnvPolarityEntriesFix : List (TabKey, List Polarity) ->
   List Decl ->
   List (TabKey, List Polarity)
@@ -338,7 +340,7 @@ declEnvPolarityEntries tab ((DNewtype { newtypeName = n, newtypeParams = ps, new
 -- later round, like any other wrapper).
 --
 -- The entry is recorded under the ALIAS's own key, not its RHS head's, so an
--- occurrence `Cell a` resolves through `paramOccPolarities`' `TyApp` spine arm
+-- occurrence `Cell a` resolves through `paramOccurrences`' `TyApp` spine arm
 -- against `tyTabKey tyAliasOrigin "Cell"` — the same decl-borne identity
 -- `DData`/`DNewtype` use, so a same-named alias in another module cannot answer
 -- for this one.
@@ -363,7 +365,7 @@ declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 -- separated them: a head that is a type *parameter* (`data W f a = MkW (f a)`)
 -- can never become registered by iterating, because its polarity is not a fact
 -- about this declaration at all — it depends on what `f` is instantiated to at
--- each use.  See that arm's own note in `paramOccPolarities` below.
+-- each use.  See that arm's own note in `paramOccurrences` below.
 -- The table it composes against is an argument, not a module record's, and that is
 -- load-bearing: `declEnvPolarityChain` runs this over the WHOLE import graph
 -- while building the cross-module seed, at a point where the per-run ref holds
@@ -411,25 +413,35 @@ export
 variantPayload : Variant -> ConPayload
 variantPayload (Variant _ payload) = payload
 
--- Every occurrence of parameter [p] inside [t], each reported at the polarity
--- [pol] the surrounding context gives it.  `TyFun`'s DOMAIN flips (mirroring
--- `argPerformableOccs`' flip convention); `TyEffect`/`TyConstrained`/
--- `TyTuple` pass the context through.  An `Effect` parameter occurs where it is a
--- row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs it.
+-- The polarity of every occurrence of parameter [p] inside [t] (`paramOccurrences`).
 paramOccPolarities : List (TabKey, List Polarity) ->
   String ->
   Polarity ->
   Ty ->
   List Polarity
-paramOccPolarities tab p pol0 x0 = go pol0 x0
+paramOccPolarities tab p pol t = map fst (paramOccurrences tab p pol t)
+
+-- Every occurrence of parameter [p] inside [t], each reported at the polarity
+-- [pol] the surrounding context gives it, with the atoms written beside it: those of
+-- the row whose tail it is, none for an occurrence that is no tail.  `TyFun`'s DOMAIN flips (mirroring
+-- `argPerformableOccs`' flip convention); `TyEffect`/`TyConstrained`/
+-- `TyTuple` pass the context through.  An `Effect` parameter occurs where it is a
+-- row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs it.
+export
+paramOccurrences : List (TabKey, List Polarity) ->
+  String ->
+  Polarity ->
+  Ty ->
+  List (Polarity, List EffAtomTy)
+paramOccurrences tab p pol0 x0 = go pol0 x0
   where
-    go pol (TyVar n) = if n == p then [pol] else []
+    go pol (TyVar n) = if n == p then [(pol, [])] else []
     go _ (TyCon { tyConName = _ }) = []
     go pol (TyFun a b) = go (polMul pol PContra) a ++ go pol b
-    go pol (TyTuple ts) = flatMap (paramOccPolarities tab p pol) ts
-    go pol (TyEffect _ tails t) = tailOccs pol tails ++ go pol t
+    go pol (TyTuple ts) = flatMap (paramOccurrences tab p pol) ts
+    go pol (TyEffect labels tails t) = tailOccs pol labels tails ++ go pol t
     go pol (TyConstrained _ t) = go pol t
-    go pol (TyRow _ tails _) = tailOccs pol tails
+    go pol (TyRow labels tails _) = tailOccs pol labels tails
     go _ (TyAuth _ _) = []
     go pol (TyNamed _ t _) = go pol t
     go pol (TyQual t _ _) = go pol t
@@ -438,7 +450,7 @@ paramOccPolarities tab p pol0 x0 = go pol0 x0
       -- `argPerformableOccs`' spine arm, for the same reason — the head's name and
       -- its acquired identity must be read off one pattern so they cannot drift.
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        paramOccPolaritiesArgs
+        paramOccurrencesArgs
           tab
           p
           pol
@@ -474,21 +486,22 @@ paramOccPolarities tab p pol0 x0 = go pol0 x0
       -- The count is preserved rather than fabricated: `map` over the occurrences
       -- the two sides actually report, so a parameter that does not occur here
       -- still contributes nothing.
-      _ => map (q => polMul PInv q) (go pol a ++ go pol b)
-    tailOccs pol tails = map (_ => pol) (filterList (== p) tails)
+      _ => map ((q, labels) => (polMul PInv q, labels)) (go pol a ++ go pol b)
+    tailOccs pol labels tails =
+      map (_ => (pol, labels)) (filterList (== p) tails)
 
-paramOccPolaritiesArgs : List (TabKey, List Polarity) ->
+paramOccurrencesArgs : List (TabKey, List Polarity) ->
   String ->
   Polarity ->
   Option (List Polarity) ->
   Int ->
   List Ty ->
-  List Polarity
-paramOccPolaritiesArgs tab p pol headPols i0 xs0 = go i0 xs0
+  List (Polarity, List EffAtomTy)
+paramOccurrencesArgs tab p pol headPols i0 xs0 = go i0 xs0
   where
     go _ [] = []
     go i (t :: rest) =
-      paramOccPolarities tab p (polMul pol (polarityAtOr headPols i)) t
+      paramOccurrences tab p (polMul pol (polarityAtOr headPols i)) t
         ++ go (i + 1) rest
 
 -- Sign composition over {+1, -1, 0} ≅ {PCo, PContra, PInv}: commutative, `PCo`
@@ -554,21 +567,20 @@ export
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
 seedParamPolarityFixpointScoped mctx ds allDs =
   let cur = mctx.mcCells.dataParamPolarityRef.value
-  -- Index the small side: only the entries of `cur` that match a key of `allDs` matter.
-  let allKeyIndex = tabKeyIndex (declPolarityKeys allDs)
-  let curIndex =
-    tabKeyIndex
-      (map fst (filterList (e => tabKeyIndexHas allKeyIndex (fst e)) cur))
+  let curIndex = mctx.mcCells.dataParamPolarityIdxRef.value
   let fresh = filterList (d => not (declHasPolarityEntry curIndex d)) allDs
   let full = declEnvPolarityEntriesFix cur fresh
   let keyIndex = tabKeyIndex (declPolarityKeys ds)
   let kept = filterList (e => tabKeyIndexHas keyIndex (fst e)) full
   pushPolarityEntries mctx kept
 
-declHasPolarityEntry : OrdMap (List TabKey) -> Decl -> Bool
+declHasPolarityEntry : OrdMap (List (TabKey, List Polarity)) -> Decl -> Bool
 declHasPolarityEntry index d = match declPolarityKeys [d]
   [] => False
-  k :: _ => tabKeyIndexHas index k
+  k :: _ =>
+    anyList
+      (e => tabKeyEq (fst e) k)
+      (optionOr [] (omLookup (tabKeyName k) index))
 
 -- every key `declEnvPolarityEntries` would record for [ds], public or not —
 -- the input-side counterpart of `polarityPublicKeys`.

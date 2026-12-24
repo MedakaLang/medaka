@@ -136,7 +136,10 @@ for name, variables in [
 assert list((scratch / "cache").rglob("rt-*.o")), "runtime object cache never filled"
 print("inline, explicit runtime object, cache fill and cache hit submission passed")
 
-tarball = Path(run(["sh", root / "scripts/make_dist.sh", scratch / "dist"]).strip())
+# The package is made only for the compiler in it, so the agent service beside that
+# compiler is built without optimization.
+tarball = Path(run(["sh", root / "scripts/make_dist.sh", scratch / "dist"],
+                   env={**environment, "MEDAKA_CLANG_OPT": "-O0"}).strip())
 install = scratch / "install"
 install.mkdir()
 with tarfile.open(tarball) as package:
@@ -164,7 +167,10 @@ shim_dir = scratch / "failed-ar"
 shim_dir.mkdir()
 (shim_dir / "ar").write_text("#!/bin/sh\nexit 1\n")
 (shim_dir / "ar").chmod(0o755)
-fallback_env = {**environment, "PATH": str(shim_dir) + os.pathsep + environment["PATH"],
+# Without an archiver every build compiles the runtime's units again and links all of
+# them, whatever the program holds. So the program that uses no process shows the
+# fallback in each mode, and one that does is built once.
+fallback_env = {**environment, "MEDAKA_CLANG_OPT": "-O0", "PATH": str(shim_dir) + os.pathsep + environment["PATH"],
                 "MEDAKA_CACHE_DIR": str(scratch / "fallback-cache")}
 for name, variables in [
     ("inline", {"MEDAKA_NO_OBJ_CACHE": "1", "MEDAKA_RT_OBJ": ""}),
@@ -173,18 +179,13 @@ for name, variables in [
     ("cache-hit", {"MEDAKA_NO_OBJ_CACHE": "", "MEDAKA_RT_OBJ": ""}),
 ]:
     env = {**fallback_env, **variables}
-    for kind, input_source, marker in [("direct", source, "submitted native passed"),
-                                        ("indirect", indirect, "submitted native passed"),
-                                        ("ordinary", ordinary, "ordinary native passed")]:
-        binary = scratch / f"fallback-{name}-{kind}"
-        run([compiler, "build", input_source, "-o", binary], env=env)
-        startup(binary, True, marker, env)
+    binary = scratch / f"fallback-{name}"
+    run([compiler, "build", ordinary, "-o", binary], env=env)
+    startup(binary, True, "ordinary native passed", env)
 assert list((scratch / "fallback-cache").rglob("rt-*.o"))
-for name, marker in [("submitted", "submitted native passed"),
-                     ("ordinary", "ordinary native passed")]:
-    run([installed / "medaka", "build", name + ".mdk", "-o", "fallback-" + name],
-        env={**installed_env, "PATH": fallback_env["PATH"]}, cwd=outside)
-    startup(outside / ("fallback-" + name), True, marker, installed_env, outside)
+run([installed / "medaka", "build", "submitted.mdk", "-o", "fallback-submitted"],
+    env={**installed_env, "PATH": fallback_env["PATH"]}, cwd=outside)
+startup(outside / "fallback-submitted", True, "submitted native passed", installed_env, outside)
 print("failed archiver: inline, explicit, cache and installed builds passed")
 
 wrapper = scratch / "clang-fail"

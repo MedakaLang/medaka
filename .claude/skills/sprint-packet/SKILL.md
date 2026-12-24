@@ -149,12 +149,6 @@ despite the ceiling:** `medaka test <each touched compiler directory>` and
 `sh test/run_gates.sh diff_compiler_gate_registry diff_compiler_check_wrapper_callers`.
 They are not an invitation to enumerate further.
 
-**A slice that touches `compiler/**.mdk` also runs two gates `make preflight`
-does not derive**: `sh test/diff_compiler_lint_baseline.sh` and
-`sh test/typecheck_compiler_source.sh`. Name both by command. Stopgap until
-#4819 (preflight does not derive those two gates) lands; then delete it.
-`arch_boundaries` is derived and needs no hand line.
-
 **Do not enumerate the gates the diff might have moved.** That list does not
 converge (`.claude/dossier/sprint.md` has the count), and a reminder added here
 for one gate was still omitted in later sprints. The end-of-sprint unnarrowed CI run

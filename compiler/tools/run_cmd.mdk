@@ -46,23 +46,22 @@ import tools.run_policy.{
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..), programIsCore}
-import frontend.parser.{parseResult}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
   heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
-  LoadedDecls, loadedSourceOf, loadedSourceDigest, readSourceE
+  LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
 }
-import driver.front_gate.{cliStdlibExports, ppParseError}
+import driver.front_gate.{cliStdlibExports, loadFailureText}
 import driver.diagnostics.{
-  loadErrorText, preludeDriveInputs, frontEnd, FrontProgram(..), frontNamedFile,
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), ppDiagCliLines,
-  ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..), Severity(..),
-  flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf,
-  siblingPairsAt, readFileSafe, diagIsError, diagIsWarn, residualOrGeneric,
-  mainEntryError, relDiagTriple
+  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
+  FrontPolicy(..), FrontOutput(..), ppDiagCliLines, ppDiagBuckets,
+  diagOfTypeError, srcLinesArr, Diag(..), Severity(..), flushRunEnvelope,
+  readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf, siblingPairsAt,
+  readFileSafe, diagIsError, diagIsWarn, residualOrGeneric, mainEntryError,
+  relDiagTriple
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -519,7 +518,8 @@ prepareInvocation invocation sourcesMatch argv =
       rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
-      let isStdin = rawTarget == "-"
+      -- `/dev/stdin` is read the way `-` is, never as a file (`readOnceFault`).
+      let isStdin = rawTarget == "-" || rawTarget == stdinPath
       let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
@@ -587,13 +587,11 @@ prepareInvocation invocation sourcesMatch argv =
         match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
-            match readSourceE target
+            match readTargetE target
               Err (Some reason) if fileExists target =>
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
-            let _ =
-              orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)
+            runAbort (loadFailureText stdlibDir tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             if not jsonMode then emitOverrideNotes notes
@@ -677,9 +675,7 @@ prepareInvocation invocation sourcesMatch argv =
             seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
           let perfTLoad = now ()
           emitPhase perfOn "load" (perfTLoad - perfT0) target
-          let program = match modsWithPath
-            [m] => frontNamedFile m
-            _ => FrontGraph modsWithPath modsD
+          let program = frontNamedProgram modsWithPath modsD
           let executionDriver =
             EntryKey { moduleId = "async", binding = "runMain" }
           let frontOf drove =

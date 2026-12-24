@@ -37,6 +37,8 @@
    Every row also grades the vm engine: `medaka run --engine vm` must print
    the exit code and stdout `run` printed, shown as the `vm=` column. A vm
    spawn that cannot run fails its row; no row is known-red.
+   The wasm engine is not graded here: test/wasm/diff_wasm_modules.sh runs
+   the rows from x25 on and holds wasm to the native output.
 
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
@@ -1244,6 +1246,15 @@ table = [
     "NS3: two wildcards bring two constructors `T`, so the bare `T` is ambiguous on every verb, with the alias as the remedy"
     "`T` is brought into scope by both `a` and `b`; qualify it with a module alias"
     "R-AMBIGUOUS-CTOR",
+  rejectsOne
+    "i141_importer_ctor_two_explicit_records/main.mdk"
+    "NS3: two explicit `(..)` members bring two record constructors `MethodRow`, and the record expression that names it is one ambiguity (#4134)"
+    "ambiguous constructor: `MethodRow` is brought into scope by both `a` and `b`"
+    "R-AMBIGUOUS-CTOR",
+  accepts
+    "i141_importer_ctor_two_explicit_records/unused.mdk"
+    "NS3: the same two imports in a module that names neither constructor are accepted: 1"
+    "1\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
@@ -1674,26 +1685,27 @@ table = [
     "x_pr15_extern_narrow.mdk"
     "L6: a user `extern __setRef__` at a strict instance of the write's type is one located error, not a narrowing of `:=`"
     "names a runtime-generated extern"
-    "T-FFI-BUILTIN-SHADOW",
+    "T-FFI-RESERVED-NAME",
   rejectsOne
     "x_pr16_extern_export/main.mdk"
     "L6: an exported `extern __setRef__` is refused where it is declared, so no importer's `:=` is captured"
     "names a runtime-generated extern"
-    "T-FFI-BUILTIN-SHADOW",
+    "T-FFI-RESERVED-NAME",
   rejectsOne
     "x_pr17_extern_effect.mdk"
     "L6: a user `extern __setRef__` carrying an `<FFI \"c\">` row is refused, so `:=` performs no FFI"
     "names a runtime-generated extern"
-    "T-FFI-BUILTIN-SHADOW",
+    "T-FFI-RESERVED-NAME",
   rejectsOne
     "x_pr18_extern_fallthrough.mdk"
     "a user `extern __fallthrough__` is refused as `__setRef__` is: both are the runtime's generated names"
     "names a runtime-generated extern"
-    "T-FFI-BUILTIN-SHADOW",
-  accepts
+    "T-FFI-RESERVED-NAME",
+  rejectsOne
     "x_pr20_extern_catalog_type.mdk"
-    "L6: a user `extern __setRef__` at the catalog's own type types `:=` as the catalog does, so `!r` is 5"
-    "5\n",
+    "L6: a user `extern __setRef__` is refused at the runtime's own type too: the name is the runtime's"
+    "names a runtime-generated extern"
+    "T-FFI-RESERVED-NAME",
   rejectsOne
     "x_pr19_assign_applied_to_three.mdk"
     "L6: the arity error for `(r := 5) 3` names `setRef`, never the generated `$setRef`"

@@ -128,7 +128,7 @@ the tree before you act on the item.
    engines gates (the `test/gates.toml` entries carry `oracles = ["eval_autoprint_main"]`).
    Proof: `sed -n 13,15p test/lib_engines_differential.sh`.
 8. **The rest that moves.** The LEG A golden `test/selfproc_goldens/legA/eval.eval.golden`
-   (one line per eval binding), `stdlib/runtime.lextok.golden`, `docs/stdlib/index.md`,
+   (one line per eval binding), `docs/stdlib/index.md`,
    `docs/stdlib/runtime.md`, `docs/stdlib/inventory.json`, and the snapshots of every
    touched compiler file. A new wasm function can trip the function ceiling in
    `test/wasm/diff_wasm_emitted_size.sh`, so check it whenever a wasm lowering is added.

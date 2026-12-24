@@ -409,7 +409,7 @@ test "trimLeft of a multibyte head with spaces" =
 test "trim treats tab, newline, carriage return and vertical tab as space" =
   expectEqual "x" (trim "\r\n\t\u{0b}\u{0c} x \r\n")
 
-test "trim removes a no-break space" = expectEqual "x" (trim " x")
+test "trim removes a no-break space" = expectEqual "x" (trim "\u{a0}x")
 
 -- `c`, then `x`, then `c`: a code point at both ends with a letter inside.
 edged : Int -> Option String
@@ -441,7 +441,7 @@ test "trimAscii keeps an interior space and gives empty for blank input" = expec
   ]
 
 test "words splits on a no-break space and an ideographic space" =
-  expectEqual ["a", "b", "c"] (words "a b　c")
+  expectEqual ["a", "b", "c"] (words "a\u{a0}b\u{3000}c")
 
 test "trim of a single space character" =
   expectEqual ("", "", "") (trim " ", trimLeft " ", trimRight " ")
@@ -1381,7 +1381,7 @@ test "indent ends a line at a lone CR" =
   expectEqual "> a\r> b" (indent "> " "a\rb")
 
 test "indent treats Unicode whitespace-only lines as blank" =
-  expectEqual "> a\n \n　\n> b" (indent "> " "a\n \n　\nb")
+  expectEqual "> a\n\u{a0}\n\u{3000}\n> b" (indent "> " "a\n\u{a0}\n\u{3000}\nb")
 
 test "indent ends a line at each separator Python splits on" = expectEach [
   ("vt", expectEqual "> a\u{0b}> b" (indent "> " "a\u{0b}b")),

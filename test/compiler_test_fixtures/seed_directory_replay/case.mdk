@@ -1,1 +1,7 @@
-prop "seed directory replay" (x : Int) = x % 13 /= 0
+-- A type with no shrinker, so the counterexample printed is the seed's own draw.
+data Draw = Draw Int
+
+impl Arbitrary Draw where
+  arbitrary () = Draw (randomInt 0 1000000000)
+
+prop "seed directory replay" (draw : Draw) = False

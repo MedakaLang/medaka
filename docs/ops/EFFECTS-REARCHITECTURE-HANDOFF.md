@@ -94,14 +94,9 @@ it.
   instantiates to is poisoned. Poison now propagates through variable binding
   (`propagatePoison`), which is what makes an applied occurrence's result
   variable quiet too. The resolver counts interface methods as value exports,
-  and typecheck's own alias pass (`deAliasMethodImports`, run/build path only)
-  synthesizes admissions the resolver never saw: every method of an
-  alias-imported module, and a member-aliased method with its alias dropped.
-  The pass records them per module in `graphAdmittedMethodsRef`
-  (`synthesizedAdmissions`), and the import seed never counts an admission as
-  a supplier. Shadow cell I22 (`{size as sz}` beside `fmod.{size}`) is what
-  caught the first cut, which keyed on the alias import's location and missed
-  the member-alias rewrite.
+  and typecheck's own alias pass (`deAliasMethodImports`) adds an import of
+  every method of an alias-imported module, which binds no name: the import seed
+  reads the written imports only (`writtenImportsOf`).
 - *Diagnostic quality:* the new inclusion judgment had replaced several
   site-specific laundering messages with one generic sentence. It now has one
   message that names what escaped (concrete labels, or the caller's whole row)
@@ -150,7 +145,7 @@ thirteen previously red gates (`diff_compiler_check_json`,
 `diff_compiler_fmt`, `check_syntax_examples`, `diff_compiler_catch_all_census`,
 `diff_compiler_doc_stdlib_reference`, `bootstrap_typecheck`,
 `diff_compiler_check_cli_modules`, `diff_compiler_lsp`, `lsp_harness`,
-`diff_compiler_selfproc`, `diff_compiler_must_fail`) and `diff_compiler_engines`
+`diff_compiler_selfproc`, `diff_compiler_must_fail`) and `diff_compiler_engines_part*`
 (660 fixtures, 0 regressions, 0 pin failures); `make snapshot-check`;
 `make docs-links`; `make agent-doc-symbols`; `sqlite/lib/select.mdk` and
 `pds/shell/blockfile.mdk` check clean. Not run locally: the full sqlite and pds
@@ -338,7 +333,7 @@ position without evidence (every attempt was caught at a later application).
   `repr_test` 3/3, `solver_contract_test` 3/3, `check_policy_test` 2/2,
   `route_key` 38/38; domain fixture suites: param 6/6, product 8/8, builtin
   44/44.
-- `MEDAKA_REQUIRE_WASM=1 ONLY=engine/named_authority diff_compiler_engines`:
+- `MEDAKA_REQUIRE_WASM=1 ONLY=engine/named_authority sh test/lib_engines_differential.sh`:
   eval, native and wasm agree and match the absolute pin (three lines).
 - The nine typecheck-error goldens were captured from `check_main`, read
   against §4.1 before blessing, and the `ok` control's argument was corrected
@@ -1477,7 +1472,7 @@ the emitter fixpoint, `soundness`, `wasm`, `inlang`, `seed-health`,
 `ci-gen-drift`, `gate-balance`, `gate-budget` and `gate-cost` all succeeded.
 Locally on the same head: strict closure clean, whole-source typecheck PASS,
 C3a/C3b yes, matrix 28/28, 52 gates green (perf, Ir-scaling and llvm
-included). A PR run is narrowed by the change→gate map; the merge queue runs the
+included). A PR run is narrowed by the gates' own `sources`; the merge queue runs the
 whole suite.
 
 Before the recursive carrier additions: 69 binding, 26 solver, 5 value and 3 repr

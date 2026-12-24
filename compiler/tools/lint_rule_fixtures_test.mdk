@@ -131,6 +131,7 @@ fixtureNames = [
   "double-reverse",
   "duplicate-body",
   "eager-default",
+  "foldable-on-result",
   "fuse-list-pipeline",
   "hand-rolled-derivable",
   "if-max-min",
@@ -409,6 +410,42 @@ test "rule-double-reverse fixture" = fixtureHolds "double-reverse"
 
 test "rule-eager-default fixture" = fixtureHolds "eager-default"
 test "rule-duplicate-body fixture" = fixtureHolds "duplicate-body"
+
+test "rule-foldable-on-result fixture" = fixtureHolds "foldable-on-result"
+
+-- The callee that returns the Result and the function that folds it are read
+-- from the project's own modules as from the stdlib's.
+test "rule-foldable-on-result reads a project module's signatures" =
+  let proj =
+    """
+export
+rows : String -> Result String (List Int)
+rows _ = Ok [1]
+
+export
+total : Foldable t => Int -> t Int -> Int
+total start xs = fold (acc x => acc + x) start xs
+
+export
+sized : Mappable t => t Int -> Int
+sized _ = 0
+"""
+  let user =
+    """
+import proj.{rows, total, sized}
+
+counted text = total 0 (rows text)
+other text = sized (rows text)
+unsaturated text = total (rows text)
+"""
+  let flagged = do
+    rows <- declRows "proj" proj
+    lintLinesAt
+      (mkStdlibIndex "" "" [] rows)
+      "user.mdk"
+      "rule-foldable-on-result"
+      user
+  expectEqual (Ok [3]) flagged
 
 test "rule-fuse-list-pipeline fixture" = fixtureHolds "fuse-list-pipeline"
 

@@ -22,6 +22,7 @@ import types.tc_solve_check.{
   dispatchMonosOf,
   numConstrainedIds,
   funSlotTableAfterPass,
+  goalPredsOver,
   predicateSlotTableWithoutArgs,
   predicateSlotView,
   setFunConstraintEntry,
@@ -635,3 +636,42 @@ test "inferred predicate slots keep same-lead predicates distinct and collapse a
       ("Num", Some ["b"], ["b"]),
     ]
     (inferredPredicateSlotsProbe (initialModuleCtx (probeGraphCtx ())) ())
+
+-- ── a group's predicates ──────────────────────────────────────────────────
+
+-- The interfaces of the predicates `goalPredsOver` gives for each of [asks] in turn, over
+-- one group's: two on the variable 1, one on 1 and 2, one on 2, one on no variable and
+-- one over no argument.
+predsFor : List (List Int) -> List (List String)
+predsFor asks =
+  let pred name args = (ifaceOf name, args, None)
+  let over =
+    goalPredsOver
+      (fresh ())
+      [
+        pred "A" [varM 1],
+        pred "B" [varM 2],
+        pred "C" [varM 2, TApp (tconBuiltin "List") (varM 1)],
+        pred "D" [intM],
+        pred "E" [],
+        pred "F" [varM 1],
+      ]
+      []
+  map (ids => map ((iface, _, _) => iface.irName) (over ids)) asks
+
+test "the predicates given for some variables hold every one that mentions them, in the order posed" =
+  let many = map (_ => [1]) [1..=20]
+  let answers = predsFor (many ++ [[2], [1, 2], [3]])
+  let mentioning ids = match ids
+    [1] => ["A", "C", "E", "F"]
+    [2] => ["B", "C", "E"]
+    [1, 2] => ["A", "B", "C", "E", "F"]
+    _ => ["E"]
+  expectAll
+    [
+      -- a group asked about by few is not filed: each is given every predicate
+      expectEqual
+        ["A", "B", "C", "D", "E", "F"]
+        (fold (_ a => a) [] (predsFor [[1]])),
+      expectEqual (map mentioning [[1], [2], [1, 2], [3]]) (drop 19 answers),
+    ]

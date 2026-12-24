@@ -1,0 +1,86 @@
+-- What the `Float` externs answer at the edges of their domains, where IEEE 754
+-- (and C's Annex F for the functions of `math`) fixes one answer: NaN, the
+-- infinities, both zeros, halves, and the ends of the finite range.
+-- A transcendental appears only at arguments whose answer is exact, since the last
+-- digit elsewhere is the platform's own (docs/spec/WASM-SEMANTICS.md).
+
+nan : Float
+nan = 0.0 / 0.0
+
+inf : Float
+inf = 1.0 / 0.0
+
+huge : Float
+huge = 1.7976931348623157e308
+
+tiny : Float
+tiny = 5e-324
+
+row : String -> (Float -> Float) -> List Float -> <Stdout> Unit
+row name f xs = println "\{name}: \{map f xs}"
+
+row2 : String ->
+  (Float -> Float -> Float) ->
+  List (Float, Float) ->
+  <Stdout> Unit
+row2 name f xs = println "\{name}: \{map ((x, y) => f x y) xs}"
+
+special : List Float
+special = [nan, inf, -inf, 0.0, -0.0]
+
+steps : List Float
+steps =
+  special
+    ++ [
+      0.5, -0.5, 2.5, -2.5, 0.49999999999999994, 4503599627370495.5,
+      4503599627370497.0
+    ]
+
+main =
+  println "floatToString: \{map
+    floatToString
+    (special ++ [tiny, -huge, 0.1, 1e21, 1e-7])}"
+  row "floor" floor steps
+  row "ceil" ceil steps
+  row "round" round steps
+  row "trunc" trunc steps
+  row "log2" log2 (special ++ [-1.0, 1.0, 8.0, tiny])
+  row "log10" log10 (special ++ [-1.0, 1.0, 1000.0])
+  row "exp" exp (special ++ [1000.0, -1000.0])
+  row "cosh" cosh (special ++ [1000.0, -1000.0])
+  row "sinh" sinh (special ++ [1000.0, -1000.0])
+  row "tan" tan special
+  -- The double nearest pi/2 lies below the pole, so the tangent is large and finite.
+  println "tan near a pole: \{let t = tan 1.5707963267948966 in t > 1e16 && t < 1e17}"
+  row2 "pow" pow [
+    (nan, 0.0), (1.0, nan), (1.0, inf), (-1.0, inf), (-1.0, -inf), (nan, 1.0),
+    (2.0, nan), (0.0, -1.0), (-0.0, -1.0), (-0.0, -2.0), (-0.0, 3.0),
+    (-8.0, 0.5), (-8.0, 3.0), (0.5, inf), (0.5, -inf), (2.0, -inf),
+    (-inf, 3.0), (-inf, -3.0), (2.0, 1024.0), (2.0, -1074.0), (2.0, -1080.0)
+  ]
+  row2 "hypot" hypot [
+    (inf, nan), (nan, -inf), (nan, 1.0), (0.0, -0.0), (-3.0, 4.0),
+    (huge, huge), (tiny, 0.0)
+  ]
+  row2 "atan2" atan2 [
+    (0.0, 0.0), (-0.0, 0.0), (0.0, -0.0), (-0.0, -0.0), (0.0, -1.0),
+    (-0.0, -1.0), (1.0, 0.0), (-1.0, -0.0), (inf, inf), (inf, -inf),
+    (1.0, inf), (-1.0, inf), (1.0, -inf), (nan, 1.0), (1.0, nan)
+  ]
+  row2 "floatRem" floatRem [
+    (1.0, 0.0), (0.0, 0.0), (inf, 2.0), (5.5, inf), (-5.5, -inf), (-6.0, 3.0),
+    (6.0, -4.0), (-7.5, 2.0), (-0.0, 1.0), (huge, tiny), (nan, 1.0),
+    (1.0, nan)
+  ]
+  println "intBitsToFloat: \{map
+    intBitsToFloat
+    [
+      0, 1, 4607182418800017408, intMaxBound, intMinBound, -4503599627370496,
+      -1
+    ]}"
+  println "hashFloat: \{[
+    hashFloat 0.0 == hashFloat (-0.0),
+    hashFloat nan == hashFloat (0.0 - nan),
+    hashFloat inf /= hashFloat (-inf),
+    all (h => h >= 0) (map hashFloat (special ++ [tiny, huge, -huge])),
+  ]}"

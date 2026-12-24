@@ -1,0 +1,12 @@
+-- One of two modules that `xqual` and its test sibling import.  The subject
+-- aliases this one, so neither its `step` nor its method `ring` is a name the
+-- sibling reads through the subject.
+export
+step : Int -> Int
+step n = n
+
+export interface Ring a where
+  ring : a -> Int
+
+export impl Ring Int where
+  ring n = n

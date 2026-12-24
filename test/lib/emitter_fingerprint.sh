@@ -37,7 +37,7 @@ hash_stream() {
 # Run with $ROOT as cwd.
 #
 # The walker is skipped outright (not just on failure) when compiler/medaka.toml
-# grows a `[dependencies]` section: it models `findInRoots` only, so a declared
+# grows a `[dependencies]` section: it models a search of the source roots only, so a declared
 # cross-project dep would resolve to a root it never searches and it would
 # UNDER-report the closure — the one direction that is unsafe.
 fp_full_file_list() {

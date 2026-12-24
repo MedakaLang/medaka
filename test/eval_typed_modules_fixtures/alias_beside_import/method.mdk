@@ -1,0 +1,5 @@
+export interface Pick a where
+  pick : a -> String
+
+export impl Pick Int where
+  pick _ = "method"
