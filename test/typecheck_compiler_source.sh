@@ -812,7 +812,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 # it. That is exactly the false positive the remedy predicts — "a pattern that
 # legitimately BINDS the origin is the expected first false positive; list it, and
 # the list stays the audit" — so they are listed rather than the filter widened.
-# NONE OF THEM CONSTRUCTS A `TCon` — that is the property, and it is checked by the
+# BUT FOR THE DECODER'S, NONE OF THEM CONSTRUCTS A `TCon` — that is the property, and it is checked by the
 # exact-set comparison, not by counting.
 #
 # ⚠️ THIS LINE SAID "NONE of the seven" AND THEN ENUMERATED EIGHT FUNCTIONS, two
@@ -862,8 +862,9 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     whether a type is the builtin `String`.
 #   `runtimeTypeOf`, `appliedRuntimeType` (`compiler/types/runtime_types.mdk`): the
 #     run-time representation of a head, by its identity.
-#   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The decoder's
-#     construction goes through `tconFrom` with the origin the file holds.
+#   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The
+#     decoder's `Ok (z, TCon name origin)` does construct: it carries the origin the
+#     file holds, and the module sits below `tc_mono`, so it cannot call `tconFrom`.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -875,6 +876,7 @@ TCon n o => Some (headKeyOfCon o n)
 TCon n o => noteOrigin n o acc
 TCon n o => if omHasKey n names then TRigid (qualifiedLabel o n) else t
 TCon n o => sameTyConHead n o \"String\" OriginBuiltin
+Ok (z, TCon name origin)
 runtimeTypeOf isCell (TCon n o) = headRuntimeType isCell n o
 appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
 monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]

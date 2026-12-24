@@ -114,7 +114,6 @@ import types.interface_frame.{
   headerOf, keyFields, noGate, readKeyFields, sha256Hex
 }
 import types.prelude_interface.{PreludeInterface(..), InterfaceKey(..)}
-import types.tc_mono.{tconFrom}
 import types.publish.{
   PubScheme(..), ZState(..), LiveCell(..), emptyZonk, zonkMono, zonkRow,
   zonkAuthority, zonkVecObl, freezePub, liveCells
@@ -832,7 +831,7 @@ decMono z path (node@(SList [SAtom "tv", i, l])) = do
 decMono z path (SList [SAtom "con", n, o]) = do
   name <- expectAtom (at path "con" 1) n
   origin <- decOrigin (at path "con" 2) o
-  Ok (z, tconFrom origin name)
+  Ok (z, TCon name origin)
 decMono z path (SList [SAtom "rigid", n]) =
   map (name => (z, TRigid name)) (expectAtom (at path "rigid" 1) n)
 decMono z path (SList [SAtom "app", f, a]) = do
