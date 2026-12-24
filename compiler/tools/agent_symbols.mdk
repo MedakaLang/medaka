@@ -81,7 +81,7 @@ import tools.refindex.{
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
 import tools.doctest_code.{doctestSources, doctestTokens, withDoctests}
-import tools.source_tokens.{identifiersAmong, lastLineOf}
+import tools.source_tokens.{identifierTokens, identifiersAmong, lastLineOf}
 import tools.token_account.{
   accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
@@ -318,6 +318,28 @@ keptSnapshots = 2
 -- that is no project, such as a home directory holding one loose file.
 walkLimit : Int
 walkLimit = 100000
+
+{- | The projects below [snap]'s own, which it does not search, with a file whose text
+   [holds] accepts.  The files are read and nothing of them is kept, so a call that
+   found nothing in [snap] can ask where else to look: a session's directory is often
+   above the project it works on. -}
+export
+othersWith : Snapshot -> (String -> Bool) -> <IO> List String
+othersWith snap holds =
+  let closed dir = fileExists "\{dir}/medaka.toml"
+  let accepted path = match readFile path
+    Ok text => holds text
+    Err _ => False
+  filter
+    (dir => any accepted (fst (enumerateWithin walkLimit closed dir)))
+    snap.snOthers
+
+{- | Whether [word] is an identifier of the source [text], outside its comments and
+   strings. -}
+export
+hasIdentifier : String -> String -> Bool
+hasIdentifier word text =
+  contains word text && any (t => t.tkText == word) (identifierTokens text)
 
 -- The snapshot of the project the file or directory [path] is in, over the library at
 -- [stdlibDir], as its files are now.  The session's own snapshot answers when no file

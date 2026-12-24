@@ -1,5 +1,5 @@
 # META
-source_lines=1822
+source_lines=1844
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -85,7 +85,7 @@ import tools.refindex.{
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
 import tools.doctest_code.{doctestSources, doctestTokens, withDoctests}
-import tools.source_tokens.{identifiersAmong, lastLineOf}
+import tools.source_tokens.{identifierTokens, identifiersAmong, lastLineOf}
 import tools.token_account.{
   accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
@@ -322,6 +322,28 @@ keptSnapshots = 2
 -- that is no project, such as a home directory holding one loose file.
 walkLimit : Int
 walkLimit = 100000
+
+{- | The projects below [snap]'s own, which it does not search, with a file whose text
+   [holds] accepts.  The files are read and nothing of them is kept, so a call that
+   found nothing in [snap] can ask where else to look: a session's directory is often
+   above the project it works on. -}
+export
+othersWith : Snapshot -> (String -> Bool) -> <IO> List String
+othersWith snap holds =
+  let closed dir = fileExists "\{dir}/medaka.toml"
+  let accepted path = match readFile path
+    Ok text => holds text
+    Err _ => False
+  filter
+    (dir => any accepted (fst (enumerateWithin walkLimit closed dir)))
+    snap.snOthers
+
+{- | Whether [word] is an identifier of the source [text], outside its comments and
+   strings. -}
+export
+hasIdentifier : String -> String -> Bool
+hasIdentifier word text =
+  contains word text && any (t => t.tkText == word) (identifierTokens text)
 
 -- The snapshot of the project the file or directory [path] is in, over the library at
 -- [stdlibDir], as its files are now.  The session's own snapshot answers when no file
@@ -1847,7 +1869,7 @@ sliceLines rows first last =
 (DUse true (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
 (DUse true (UseGroup ("tools" "doctest_code") ((mem "codeTokens" false))))
 (DUse false (UseGroup ("tools" "doctest_code") ((mem "doctestSources" false) (mem "doctestTokens" false) (mem "withDoctests" false))))
-(DUse false (UseGroup ("tools" "source_tokens") ((mem "identifiersAmong" false) (mem "lastLineOf" false))))
+(DUse false (UseGroup ("tools" "source_tokens") ((mem "identifierTokens" false) (mem "identifiersAmong" false) (mem "lastLineOf" false))))
 (DUse false (UseGroup ("tools" "token_account") ((mem "accountFile" false) (mem "applyMoves" false) (mem "memberTokens" false) (mem "newAccounts" false) (mem "placeKey" false))))
 (DData Public "Source" () ((variant "Source" (ConNamed (field "scPath" (TyCon "String")) (field "scModule" (TyCon "String")) (field "scText" (TyCon "String")) (field "scLibrary" (TyCon "Bool"))))) ())
 (DData Abstract "Snapshot" () ((variant "Snapshot" (ConNamed (field "snId" (TyCon "String")) (field "snRoot" (TyCon "String")) (field "snIndex" (TyCon "PackedIndex")) (field "snImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "snImports" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snSources" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Source"))) (field "snByReal" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snSymbols" (TyApp (TyCon "Array") (TyCon "Symbol"))) (field "snByKey" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Symbol")))) (field "snUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "snOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "snDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "snWhole" (TyCon "Bool")) (field "snAliases" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snRenames" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site")))) (field "snExampleLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site")))) (field "snFiles" (TyCon "Files")) (field "snWritten" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))) (field "snChecks" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Checked"))) (field "snReaders" (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Site"))))) (field "snLines" (TyApp (TyCon "Recent") (TyApp (TyCon "Array") (TyCon "String")))) (field "snTokens" (TyApp (TyCon "Recent") (TyApp (TyCon "List") (TyCon "Tok")))) (field "snChars" (TyApp (TyCon "Recent") (TyCon "Text"))) (field "snKept" (TyCon "Kept"))))) ())
@@ -1895,6 +1917,10 @@ sliceLines rows first last =
 (DFunDef false "keptSnapshots" () (ELit (LInt 2)))
 (DTypeSig false "walkLimit" (TyCon "Int"))
 (DFunDef false "walkLimit" () (ELit (LInt 100000)))
+(DTypeSig true "othersWith" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "othersWith" ((PVar "snap") (PVar "holds")) (EBlock (DoLet false true (PVar "closed") (ELam ((PVar "dir")) (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))))) (DoLet false true (PVar "accepted") (ELam ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "holds") (EVar "text"))) (arm (PCon "Err" PWild) () (EVar "False"))))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "dir")) (EApp (EApp (EVar "any") (EVar "accepted")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "enumerateWithin") (EVar "walkLimit")) (EVar "closed")) (EVar "dir")))))) (EFieldAccess (EVar "snap") "snOthers")))))
+(DTypeSig true "hasIdentifier" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "hasIdentifier" ((PVar "word") (PVar "text")) (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "word")) (EVar "text")) (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EVar "word")))) (EApp (EVar "identifierTokens") (EVar "text")))))
 (DTypeSig true "openSnapshot" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Snapshot"))))))
 (DFunDef false "openSnapshot" ((PVar "session") (PVar "stdlibDir") (PVar "path")) (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "path"))))
 (DTypeSig true "rootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
@@ -2188,7 +2214,7 @@ sliceLines rows first last =
 (DUse true (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
 (DUse true (UseGroup ("tools" "doctest_code") ((mem "codeTokens" false))))
 (DUse false (UseGroup ("tools" "doctest_code") ((mem "doctestSources" false) (mem "doctestTokens" false) (mem "withDoctests" false))))
-(DUse false (UseGroup ("tools" "source_tokens") ((mem "identifiersAmong" false) (mem "lastLineOf" false))))
+(DUse false (UseGroup ("tools" "source_tokens") ((mem "identifierTokens" false) (mem "identifiersAmong" false) (mem "lastLineOf" false))))
 (DUse false (UseGroup ("tools" "token_account") ((mem "accountFile" false) (mem "applyMoves" false) (mem "memberTokens" false) (mem "newAccounts" false) (mem "placeKey" false))))
 (DData Public "Source" () ((variant "Source" (ConNamed (field "scPath" (TyCon "String")) (field "scModule" (TyCon "String")) (field "scText" (TyCon "String")) (field "scLibrary" (TyCon "Bool"))))) ())
 (DData Abstract "Snapshot" () ((variant "Snapshot" (ConNamed (field "snId" (TyCon "String")) (field "snRoot" (TyCon "String")) (field "snIndex" (TyCon "PackedIndex")) (field "snImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "snImports" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snSources" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Source"))) (field "snByReal" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snSymbols" (TyApp (TyCon "Array") (TyCon "Symbol"))) (field "snByKey" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Symbol")))) (field "snUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "snOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "snDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "snWhole" (TyCon "Bool")) (field "snAliases" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snRenames" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site")))) (field "snExampleLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site")))) (field "snFiles" (TyCon "Files")) (field "snWritten" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))) (field "snChecks" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Checked"))) (field "snReaders" (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Site"))))) (field "snLines" (TyApp (TyCon "Recent") (TyApp (TyCon "Array") (TyCon "String")))) (field "snTokens" (TyApp (TyCon "Recent") (TyApp (TyCon "List") (TyCon "Tok")))) (field "snChars" (TyApp (TyCon "Recent") (TyCon "Text"))) (field "snKept" (TyCon "Kept"))))) ())
@@ -2236,6 +2262,10 @@ sliceLines rows first last =
 (DFunDef false "keptSnapshots" () (ELit (LInt 2)))
 (DTypeSig false "walkLimit" (TyCon "Int"))
 (DFunDef false "walkLimit" () (ELit (LInt 100000)))
+(DTypeSig true "othersWith" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "othersWith" ((PVar "snap") (PVar "holds")) (EBlock (DoLet false true (PVar "closed") (ELam ((PVar "dir")) (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))))) (DoLet false true (PVar "accepted") (ELam ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "holds") (EVar "text"))) (arm (PCon "Err" PWild) () (EVar "False"))))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "dir")) (EApp (EApp (EDictApp "any") (EVar "accepted")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "enumerateWithin") (EVar "walkLimit")) (EVar "closed")) (EVar "dir")))))) (EFieldAccess (EVar "snap") "snOthers")))))
+(DTypeSig true "hasIdentifier" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "hasIdentifier" ((PVar "word") (PVar "text")) (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "word")) (EVar "text")) (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EVar "word")))) (EApp (EVar "identifierTokens") (EVar "text")))))
 (DTypeSig true "openSnapshot" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Snapshot"))))))
 (DFunDef false "openSnapshot" ((PVar "session") (PVar "stdlibDir") (PVar "path")) (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "path"))))
 (DTypeSig true "rootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))

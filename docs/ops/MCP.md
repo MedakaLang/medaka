@@ -293,6 +293,14 @@ are on disk at the call. What a name means is the reference index's answer
   directory below with its own `medaka.toml`, unless the project depends on it, reads
   its imports from its own place. In the compiler's repository, whose root is no
   project, search with `file: "compiler"`.
+- **A name the project of a call does not declare is looked for below it.** A
+  session's directory is often above the project it works on. When a `name`, or a
+  `query` that is a part of a name, comes with no `file` and finds nothing, the
+  files of the projects below are read for it, as text: with the name in one
+  project, that project answers, and a rename by `name` is of it; with the name in
+  several, the error names them and none is opened. A word of a comment or a string
+  is no name. From the root of the compiler's repository,
+  `medaka_find {"name": "checkScope"}` answers from `compiler`.
 
 **Memory (#850).** The server keeps the last snapshot of up to two projects: the text
 of every file and the index packed into flat arrays, not the parsed trees. After a
