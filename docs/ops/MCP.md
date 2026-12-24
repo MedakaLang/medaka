@@ -48,7 +48,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
 | `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
-| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests and property tests. It leaves the file's `test` blocks out: `summary.skipped` counts them, and while there are any `summary.ok` is `null` unless something failed |
+| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does. `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
 symbol up, and `what` is `"uses"`, `"definition"` or `"impls"`. Otherwise it
@@ -235,11 +235,21 @@ are on disk at the call. What a name means is the reference index's answer
   | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
   | `fileLimitReached` | files past the number one call reads |
   | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
-  | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines |
+  | `possibleFieldUses`, `possibleUses` | accesses to a field of this name that may be another record's, or the read of a `Ref`: how many, and their places with the source lines. Given only where a check could not decide them (below) |
   | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
   | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
   | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
 
+- **The uses of a record field are decided by a check.** Where a file reaches two
+  fields of one name, the index cannot say which a `r.name` reads. `medaka_find`
+  then asks the compiler, as `medaka_rename` does: it checks the project with the
+  field under another name, in memory, and the places that become errors are the
+  field's. They are listed with the others, and `otherRecordsUses` counts the places
+  that were another record's. Nothing is written. The first such call of a session
+  checks the project (tens of seconds on a large one), a later one takes a few
+  seconds, and the same question of unchanged sources is answered from memory.
+  While the project has errors of its own the check decides nothing, and the
+  answer is the `possibleUses` one above.
 - **Every identifier of the project is accounted for** (`compiler/tools/token_account.mdk`).
   Each one is matched to what the index recorded; one that is left over is an
   `unresolvedNames` entry when it is spelled as the symbol asked about. `compiler/tools/token_account_test.mdk`
@@ -287,7 +297,10 @@ A row's `status` is `impl` (with the impl's `requires` and what answered each), 
 caller supplies the impl; `constraint` is its index among those of the declaration `of`
 names, the index a call's `call_constraint` rows have), `builtin`, `not_decided` (with
 `unmet`: the goal, the reason and the candidate impls), or `withheld`. Type variables have
-the names the declaration around the use writes. In a program with errors only `not_decided`
+the names the declaration around the use writes. A goal writes a type by its name alone,
+and two modules may declare a type of one name, so `goalTypes` gives the module of each
+type a module declares, and the text says it after the goal, the prelude's left out:
+``goal `Eq Entry` (`Entry` of module `stock`)``. In a program with errors only `not_decided`
 rows say more than `withheld`, which shows no goal either, since an error can change what
 the compiler chose anywhere; `errorCount` and `withheldBecause` say so. A `superinterfaces`
 entry can be `not_carried`: the call does not read it, which says nothing about whether it
@@ -392,11 +405,11 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_check` of a change, or with `dependents` | `{"files": [{"file", "diagnostics"}], "projects": [{"root", "files", "dependentCount", "entries", "unchecked", "untyped", "tests", "warningsLeftOut", "profile"}]}`, with the same `"format"` and `"lint"` |
 | `"format"` | `{"clean", "written", "files": [{"file", "changed"?, "runs"?, "failed"?}]}`: `runs` counts the runs of lines that changed, `failed` says why a file was left as it was |
 | `"lint"` | `{"files": [{"file", "diagnostics"}]}` |
-| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `doctests`, `properties`, `tests` (`{"name", "line", "status"}`, with `expected`, `actual`, `detail`, `issue` and `pin` where it did not pass), `summary` (the text form's `note` is left out) |
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
-| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "incomplete"?}`; the misses and ambiguities of a definition |
+| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has neither other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
 | `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
@@ -676,7 +689,7 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   `medaka test` defaults to, so the two agree on a file (#3441); it costs one
   clang build per call. Pass `engine: "eval"` for the interpreter, whose
   results must be reported as "passes under eval," never an unqualified
-  "passes" (#81). The engine runs the doctests and the property tests alike. The
+  "passes" (#81). The engine runs the doctests, the property tests and the `test` blocks alike. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
 - **The ranges of a `medaka_find` outline are line-granular**: `character` is
