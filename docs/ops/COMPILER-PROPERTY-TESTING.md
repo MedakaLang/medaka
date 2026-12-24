@@ -314,7 +314,10 @@ detail_lines = ["left = [1], right = []"]
 failure = "false"
 ```
 
-`detail_lines` holds the lines of the counterexample as the run prints it.
+`detail_lines` holds the lines of the counterexample as the run prints it. A path
+of a file in the project is written relative to the project root, as `file` is,
+however the run spells it: `medaka test` reads the target's relative and absolute
+spellings of the root as the same path.
 
 For a `test` declaration, use `kind = "test"`, `failure = "assertion"`, and
 leave out `seed` and `cases`; `detail_lines` is then an array containing the exact

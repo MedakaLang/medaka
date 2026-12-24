@@ -1,0 +1,17 @@
+import string as Str
+import float.{toFixed, toSignificant}
+
+-- Bounds past 2^30 and past 2^32, on both sides of a string: each is clamped to
+-- the string, and none wraps into it.
+main =
+  let far = 4611686018427387903
+  let wrap = 4294967297
+  println (Str.take far "héllo")
+  println (Str.drop far "héllo" == "")
+  println (Str.take (0 - far) "héllo" == "")
+  println (Str.drop (0 - far) "héllo")
+  println (Str.sliceClamped (0 - wrap) wrap "héllo")
+  println (Str.sliceClamped wrap (wrap + 1) "héllo" == "")
+  println (Str.sliceClamped (0 - far) 2 "héllo")
+  println (toFixed (0 - far) 2.0)
+  println (toSignificant (0 - wrap) 2.0)

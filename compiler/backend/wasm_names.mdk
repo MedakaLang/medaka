@@ -47,8 +47,11 @@ ubImpl (CImplEntry m a b (CImplDefault t k i sym pos pats body)) =
       (map (ubPat omEmpty) pats)
       (ubExpr (ubExtend omEmpty pats) body))
 
+-- Whether a nested binding of [x] is renamed.  A dictionary parameter is not: a
+-- route names it, and `ubExpr` rewrites no route.  A temporary a lowering makes
+-- (`$rf$<label>`, `$cl`) nests in itself as a user's name does, so it is.
 ubShadowable : String -> Bool
-ubShadowable x = not (startsWith "$" x)
+ubShadowable x = not (startsWith "$dict" x)
 
 -- the name a binder introduced now gets
 ubNew : OrdMap Int -> String -> String

@@ -210,6 +210,10 @@ ruleNameTestEqualInTrue : String
 ruleNameTestEqualInTrue = "rule-test-equal-in-true"
 
 export
+ruleNameShellInterpolation : String
+ruleNameShellInterpolation = "rule-shell-interpolation"
+
+export
 ruleNamePreludeShadow : String
 ruleNamePreludeShadow = "rule-prelude-shadow"
 

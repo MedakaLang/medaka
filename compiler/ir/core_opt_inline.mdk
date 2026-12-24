@@ -159,13 +159,13 @@ data Callee = Callee {
   ceUnwraps : Bool,
 }
 
--- What the pass reads at every site.  [fresh] numbers the inlinings, so each
--- one's binders get their own suffix; [trial] is set while a P5 trial builds its
--- block, and a call nested in that block is then inlined without being judged on
--- its own, since the trial judges the whole.  Inside a trial, [path] keys the
--- body being walked and [ordinal] counts the calls met in it, so each nested
--- call has a key that names the same call in every run of the trial; [refused]
--- holds the keys a run refuses (`trialCall`).
+-- What the pass reads at every site.  [round] and [fresh], which numbers the
+-- inlinings, give each one's binders their own suffix; [trial] is set while a
+-- P5 trial builds its block, and a call nested in that block is then inlined
+-- without being judged on its own, since the trial judges the whole.  Inside a
+-- trial, [path] keys the body being walked and [ordinal] counts the calls met
+-- in it, so each nested call has a key that names the same call in every run of
+-- the trial; [refused] holds the keys a run refuses (`trialCall`).
 data Inliner = Inliner {
   inReach : InlineReach,
   inCallees : OrdMap Callee,
@@ -179,6 +179,7 @@ data Inliner = Inliner {
   inForeign : Ref (OrdMap (Option Callee)),
   inForeignDict : Ref (OrdMap (Option (Int, Callee))),
   inForeignEntries : Ref (OrdMap (Option Callee)),
+  inRound : String,
   inFresh : Ref Int,
   inTrial : Ref Bool,
   inPath : String,
@@ -200,7 +201,20 @@ inlineCallsFor : InlineReach ->
   Option BinderTypeTable ->
   CProgram ->
   CProgram
-inlineCallsFor reach noInline table (prog@(CProgram _ _ _ _ _ declFacts)) =
+inlineCallsFor = inlineRound ""
+
+-- `inlineCallsFor` for a program an earlier round may have rewritten.  Each
+-- round numbers its sites from zero, so no two rounds over one program may share
+-- a [round]: a binder one leaves could otherwise capture a name in an argument
+-- the other binds.
+export
+inlineRound : String ->
+  InlineReach ->
+  List String ->
+  Option BinderTypeTable ->
+  CProgram ->
+  CProgram
+inlineRound round reach noInline table (prog@(CProgram _ _ _ _ _ declFacts)) =
   let facts = programFacts table prog
   let inliner = Inliner {
     inReach = reach,
@@ -213,6 +227,7 @@ inlineCallsFor reach noInline table (prog@(CProgram _ _ _ _ _ declFacts)) =
     inForeign = Ref omEmpty,
     inForeignDict = Ref omEmpty,
     inForeignEntries = Ref omEmpty,
+    inRound = round,
     inFresh = Ref 0,
     inTrial = Ref False,
     inPath = "",
@@ -949,10 +964,11 @@ unsettled inliner depth spent scope fail callee args =
   budget := !budget + 1
   let n = !inliner.inFresh
   inliner.inFresh := n + 1
-  let (params, body) = expansion "$inl\{intToString n}" callee
+  let suffix = "\{inlineMarker}\{inliner.inRound}\{intToString n}"
+  let (params, body) = expansion suffix callee
   let inner = bindPats params scope
   callBlock
-    "$inl\{intToString n}"
+    suffix
     (if takesUnwrap inliner callee then None else Some fail)
     params
     args
@@ -979,30 +995,37 @@ settle facts scope block =
     other => other
 
 -- A block of one expression is that expression.  A `let` of a block whose other
--- statements bind only names an inlining renamed (each carries `inlineMarker`, so
--- no other binder in the block can be captured or shadowed) is the block's
--- statements and a `let` of its last expression.
+-- statements bind only names an inlining renamed (each carries `inlineMarker`),
+-- none read by the statements after the `let`, is the block's statements and a
+-- `let` of its last expression.  An inlined body may shadow its own binder, and
+-- both then carry one name, so such a read is of the outer one.
 tidy : Ref Int -> CExpr -> CExpr
 tidy moved (CBlock [CSExpr e]) =
   moved := !moved + 1
   e
-tidy moved (CBlock stmts) =
-  if any floats stmts then
-    moved := !moved + 1
-    CBlock (flatMap floated stmts)
-  else
-    CBlock stmts
+tidy moved (CBlock stmts) = CBlock (floated moved stmts)
 tidy _ e = e
 
-floats : CStmt -> Bool
-floats (CSLet False _ (CBlock inner)) = isSome (floatable inner)
-floats _ = False
+floated : Ref Int -> List CStmt -> List CStmt
+floated _ [] = []
+floated moved ((stmt@(CSLet False pat (CBlock inner))) :: rest) =
+  let after = floated moved rest
+  match floatable inner
+    Some (lead, e) if not (readsBinders lead pat rest) =>
+      moved := !moved + 1
+      lead ++ (CSLet False pat e :: after)
+    _ => stmt :: after
+floated moved (stmt :: rest) = stmt :: floated moved rest
 
-floated : CStmt -> List CStmt
-floated (stmt@(CSLet False pat (CBlock inner))) = match floatable inner
-  Some (lead, e) => lead ++ [CSLet False pat e]
-  None => [stmt]
-floated stmt = [stmt]
+-- [rest], which follows a `let` of [pat], reads a name that [lead] binds.
+readsBinders : List CStmt -> Pat -> List CStmt -> Bool
+readsBinders lead pat rest =
+  let bound = omFromNames (flatMap stmtBinders lead) omEmpty
+  any (x => omHasKey x bound) (freeNames (patBinders pat) (CBlock rest))
+
+stmtBinders : CStmt -> List String
+stmtBinders (CSLet _ pat _) = patBinders pat
+stmtBinders _ = []
 
 -- The statements before the last expression of a block, and that expression,
 -- when there is at least one statement before it and each binds renamed names.

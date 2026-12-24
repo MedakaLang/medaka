@@ -1825,7 +1825,7 @@ then `chmod +x` the file.
 These constructs previously existed (or were briefly floated in this file) and no
 longer parse. Each has a dedicated, located parser diagnostic — the parser doesn't
 just choke, it names the removal and points at a replacement. Tree-wide gate:
-`test/check_removed_constructs.sh`.
+`test/check_removed_constructs_test.mdk`.
 
 | removed | replacement |
 |---|---|

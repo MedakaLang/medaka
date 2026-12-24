@@ -1191,7 +1191,7 @@ test "an expected native abort pin preserves later ordinary test execution" =
           "engine = \"native\"",
           "issue = 3857",
           "failure = \"error\"",
-          "detail_lines = [\"native test run ended (probe exit 1) — ./verdict.mdk:4:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match; the abort happened while this test was running\"]",
+          "detail_lines = [\"native test run ended (probe exit 1) — verdict.mdk:4:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match; the abort happened while this test was running\"]",
         ],
       ),
     ]

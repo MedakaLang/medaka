@@ -22,6 +22,7 @@ import tools.test_pins.{
   classifyPin,
   pinVerdictPassed,
   pinVerdictDetail,
+  underProjectRoot,
 }
 
 public export data GradedProp = GradedProp PropResult (Option PinVerdict)
@@ -37,9 +38,19 @@ gradeProp : TargetPins -> PropResult -> GradedProp
 gradeProp pins raw =
   let verdict =
     map
-      (pin => classifyPin pin (propObservation raw))
+      (pin => classifyPin pin (located pins (propObservation raw)))
       (targetPin pins PropPin (propResultName raw) (propResultEngine raw))
   GradedProp raw verdict
+
+-- The observation as a pin records it: its paths relative to the project.
+located : TargetPins -> PinObservation -> PinObservation
+located pins observation = match observation
+  PinPassed => PinPassed
+  PinLawFailure detail => PinLawFailure (relative detail)
+  PinAssertionFailure detail => PinAssertionFailure (relative detail)
+  PinRuntimeError detail => PinRuntimeError (relative detail)
+  where
+    relative = underProjectRoot pins.rootSpellings
 
 propObservation : PropResult -> PinObservation
 propObservation raw = match propResultStatus raw
@@ -59,7 +70,7 @@ gradeTest : TargetPins -> (String, String, Int, ExResult) -> GradedTest
 gradeTest pins (engine, name, line, raw) =
   let verdict =
     map
-      (pin => classifyPin pin (testObservation raw))
+      (pin => classifyPin pin (located pins (testObservation raw)))
       (targetPin pins TestPin name engine)
   GradedTest engine name line raw verdict
 

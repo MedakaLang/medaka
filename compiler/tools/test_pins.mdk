@@ -21,6 +21,7 @@ import string.{
   trim,
   lines,
 }
+import char.{isAlphaNumAscii}
 import int as Int
 import list.{reverse}
 
@@ -49,8 +50,14 @@ public export data TestPin = Pin {
 export type PinIndex = OrdMap TestPin
 
 -- The known-red ledger as it applies to one target: its canonical path under the
--- project root, the selector a pin names it by, and the project's pins.
-public export data TargetPins = TargetPins { file : String, index : PinIndex }
+-- project root, the selector a pin names it by, the project's pins, and the
+-- spellings of the project root, each with its final `/`, that a path in a
+-- failure's detail may begin with.
+public export data TargetPins = TargetPins {
+  file : String,
+  index : PinIndex,
+  rootSpellings : List String,
+}
 
 public export data PinObservation =
   | PinPassed
@@ -465,6 +472,38 @@ uniqueDeclaredNames file kind xs0 seen0 = go xs0 seen0
         go rest (omInsert name () seen)
 
 -- ── Observations and reporting ─────────────────────────────────────────────
+
+{- | [detail] with each path under the project root written relative to it, as
+   a pin's `file` is, so one pin holds however the target was named.
+
+   > underProjectRoot ["/w/app/", "app/"] "app/a.mdk:2:3 and /w/app/lib/b.mdk"
+   "a.mdk:2:3 and lib/b.mdk"
+   > underProjectRoot ["app/"] "myapp/a.mdk and x/app/b.mdk"
+   "myapp/a.mdk and x/app/b.mdk" -}
+export
+underProjectRoot : List String -> String -> String
+underProjectRoot roots detail = fold withoutRoot detail roots
+
+-- [detail] without [root] where it begins a path.
+withoutRoot : String -> String -> String
+withoutRoot detail root = match split root detail
+  [] => detail
+  first :: rest => stringConcat (first :: restored first rest)
+  where
+    restored _ [] = []
+    restored before (piece :: rest) =
+      (if endsInPath before then root ++ piece else piece)
+        :: restored (if piece == "" then root else piece) rest
+
+-- Whether a path could run on from the end of [text].
+endsInPath : String -> Bool
+endsInPath text =
+  let n = stringLength text
+  n > 0 && inPath (stringToChars (stringSlice (n - 1) n text))
+  where
+    inPath cs =
+      let c = arrayGetUnsafe 0 cs
+      isAlphaNumAscii c || charCode c > 127 || elem c ['/', '.', '-', '_', '~']
 
 export
 classifyPin : TestPin -> PinObservation -> PinVerdict

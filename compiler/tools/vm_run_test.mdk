@@ -4,10 +4,12 @@ import test_process.{
 }
 import test.{
   Expectation, expectEqual, expectAll, expectEach, expectTextContainsAll, fail,
-  expectOkThen, expectNotEqual, pass, expectErrContains, expectTrue
+  expectOkThen, expectNotEqual, pass, expectErrContains, expectTrue,
+  expectAtLeast, labelFail
 }
 import json.{parse}
-import string.{contains, lines, join}
+import list.{drop, last, partition}
+import string.{contains, lines, join, split, startsWith}
 import frontend.parser as P
 import frontend.desugar.{desugarIn}
 import frontend.ast.{Decl}
@@ -1326,6 +1328,70 @@ test "VM JSON perf notices survive success and abort without prose" = withScratc
       check "main = 42\n" 0 "42\n",
       check "main = panic \"bad\"\n" 1 "",
     ])
+
+-- A program that ends the process itself leaves the driver no return to report
+-- from, and the report is still whole: one total row, after the failure, then the
+-- `[stage]` lines.
+endingPrograms : List (String, String, Int, String)
+endingPrograms = [
+  ("returns", "main = println 7\n", 0, ""),
+  ("panics", "main = panic \"boom\"\n", 1, "[E-PANIC]"),
+  (
+    "divides by zero",
+    "main = println (1 / length ([] : List Int))\n",
+    1,
+    "[E-DIV-ZERO]",
+  ),
+  ("exits", "main = exit 3\n", 3, ""),
+  (
+    "overflows the stack",
+    "deep : Int -> Int\ndeep n = 1 + deep (n + 1)\n\nmain = println (deep 0)\n",
+    1,
+    "[E-STACK-OVERFLOW]",
+  ),
+]
+
+reportedWhole : String ->
+  String ->
+  (String, String, Int, String) ->
+  <IO> Expectation
+reportedWhole dir engine (name, source, status, failure) =
+  let path = "\{dir}/main.mdk"
+  match writeFile path source
+    Err reason => fail reason
+    Ok () => match boundedVerb "env" [
+      "MEDAKA_PERF=1",
+      "MEDAKA_STAGE_COUNTS=1",
+      underRoot "medaka",
+      "run",
+      "--engine=\{engine}",
+      path,
+    ]
+      Err reason => fail reason
+      Ok (code, _, err) =>
+        let rows = filter (/= "") (split "\n" err)
+        let (stages, before) = partition (startsWith "[stage]\t") rows
+        labelFail
+          "\{name} under \{engine}"
+          (expectAll
+            [
+              expectEqual status code,
+              expectTextContainsAll [failure] err,
+              expectAtLeast 5 (length stages),
+              -- The stage lines are the last, and the total row is right above them.
+              expectEqual stages (drop (length before) rows),
+              expectEqual 1 (count (startsWith "[perf] total\t") before),
+              expectEqual
+                (Some True)
+                (map (startsWith "[perf] total\t") (last before)),
+            ])
+
+test "a run that ends in its program still prints its total and stage counts" = withScratchDir
+  (dir =>
+    expectAll
+      (flatMap
+        (engine => map (reportedWhole dir engine) endingPrograms)
+        ["vm", "eval"]))
 
 -- ── a program prepared against a package ─────────────────────────────────────
 

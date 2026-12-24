@@ -1,0 +1,242 @@
+{- | Tree-wide gate for uses of constructs removed from Medaka's surface syntax,
+   over every git-tracked `.mdk`, fixtures included: the pre-commit hook and the
+   lint skip `test/`, and a removed construct never reaches a lint rule, since the
+   file no longer parses.
+
+   Covered: `record`, `function`, backtick infix, `let mut`, let-else, named impls,
+   `default impl`, `@Name` impl hints and `bench`.
+
+   Proves: the (file, construct) pairs `medaka check --json` and the source show
+   are exactly those of test/CHECK-REMOVED-CONSTRUCTS-LEDGER.txt, each with a
+   reason. A pair the ledger lacks is a new use; a pair the tree lacks is a
+   fixture deleted or a diagnostic lost.
+
+   A construct with a diagnostic of its own is read off that diagnostic. The two
+   without one, let-else and `@Name`, are read off the source lines of a file whose
+   parse already failed with the general code, so they label a failure and never
+   make one: the same text in a comment or in a file that parses is not a finding.
+
+   Does NOT prove: that a file with another parse error holds no removed construct
+   after it. Files are checked `MEDAKA_TEST_JOBS` at a time. -}
+
+import list.{chunks, findMap, sort, zipWith}
+import string.{contains, join, lines, split, startsWith, trim, words}
+import test.{
+  Expectation(..), expectErrContains, expectAll, expectAtLeast, expectEach,
+  expectEqual, expectNoFindings, fail
+}
+import test_process.{medakaBin, testJobs, underRoot}
+
+ledgerPath : String
+ledgerPath = "test/CHECK-REMOVED-CONSTRUCTS-LEDGER.txt"
+
+-- The words of each parser diagnostic that names one removed construct.
+removalDiagnostics : List (String, String)
+removalDiagnostics = [
+  ("`let mut` has been removed", "let_mut"),
+  ("`record` is not a keyword", "record_keyword"),
+  ("`function` is not a keyword", "function_keyword"),
+  ("Medaka has no infix backticks", "backtick_infix"),
+  ("`default impl` has been removed", "default_impl"),
+  (
+    "named impls (`impl name of Iface`) have been removed",
+    "named_impl",
+  ),
+  ("`bench` has been removed", "bench_keyword"),
+]
+
+-- The construct the parser named in a `check --json` report.
+namedConstruct : String -> Option String
+namedConstruct report =
+  map snd (find ((text, _) => contains text report) removalDiagnostics)
+
+-- Whether the report holds a parse failure that has no code of its own.
+failedToParse : String -> Bool
+failedToParse report = contains "\"code\":\"P-PARSE\"" report
+
+-- The removed construct a file holds, from its report. The source is read only for
+-- a parse failure the parser did not name: a file it could not decode has none.
+constructIn : (Unit -> <e> Result String String) ->
+  String ->
+  <e> Result String (Option String)
+constructIn source report = match namedConstruct report
+  Some construct => Ok (Some construct)
+  None if failedToParse report => map sourceConstruct (source ())
+  None => Ok None
+
+sourceConstruct : String -> Option String
+sourceConstruct source =
+  let ls = lines source
+  if any holdsLetElse ls then
+    Some "let_else"
+  else
+    findMap
+      (line => if holdsNameHint line then Some "at_name_hint" else None)
+      ls
+
+-- `let PAT = EXPR else DEFAULT`; an `if` on the line pairs its `else` with `then`.
+holdsLetElse : String -> Bool
+holdsLetElse line = match words line
+  "let" :: rest => elem "else" rest && not (elem "then" rest)
+  _ => False
+
+-- ` @Name` after another word, before any comment.  `x@pat` and an attribute that
+-- opens its line are legal.
+holdsNameHint : String -> Bool
+holdsNameHint line = match split "--" line
+  code :: _ => match words code
+    _ :: rest => any opensName rest
+    [] => False
+  [] => False
+
+opensName : String -> Bool
+opensName word = match toList (stringToChars word)
+  '@' :: c :: _ => charIsAlpha c || c == '_'
+  _ => False
+
+test "a removed construct is read off its diagnostic, or off a failed parse's source" =
+  let general = "{\"code\":\"P-PARSE\",\"message\":\"unexpected\"}"
+  let holds expected report source =
+    expectEqual (Ok expected) (constructIn (_ => Ok source) report)
+  expectEach [
+    (
+      "its own diagnostic",
+      holds (Some "let_mut") "`let mut` has been removed" "",
+    ),
+    (
+      "let-else",
+      holds (Some "let_else") general "  let Some x = o else 0\n",
+    ),
+    (
+      "an if on a let's line",
+      holds None general "let x = if c then a else b\n",
+    ),
+    (
+      "an impl hint",
+      holds (Some "at_name_hint") general "x = f @Name y\n",
+    ),
+    (
+      "an as-pattern, an attribute and a comment",
+      holds None general "@inline\nf xs@(x :: _) = x -- see @Name\n",
+    ),
+    (
+      "a file no text can be read from",
+      expectEqual
+        (Ok None)
+        (constructIn (_ => Err "not valid UTF-8") "{\"code\":\"R-NOT-UTF8\"}"),
+    ),
+    (
+      "a parse failure whose source cannot be read",
+      expectEqual (Err "gone") (constructIn (_ => Err "gone") general),
+    ),
+    (
+      "a file that parses",
+      holds None "{\"files\":[]}" "let x = y else z\n",
+    ),
+  ]
+
+-- The findings of one batch of files, and what kept a file from being judged.
+data Scan = Scan { found : List (String, String), faults : List String }
+
+scanBatch : List String -> <IO> Scan
+scanBatch files =
+  let argvs = map (file => ["check", "--json", underRoot file]) files
+  let runs = runCommandBatch (medakaBin ()) (testJobs ()) argvs
+  let judged = zipWith judge files runs
+  Scan {
+    found = flatMap (resultOr []) judged,
+    faults = flatMap (result (fault => [fault]) (_ => [])) judged,
+  }
+
+judge : String ->
+  Result String (Int, String, String) ->
+  <IO> Result String (List (String, String))
+judge file (Err e) = Err "\{file}: \{e}"
+judge file (Ok (code, out, err))
+  | code /= 0 && code /= 1 =
+    Err "\{file}: `medaka check --json` exited \{code}: \{trim err}"
+  | code == 0 = Ok []
+  | otherwise =
+    bimap
+      (e => "\{file}: \{e}")
+      (option [] (construct => [(file, construct)]))
+      (constructIn (_ => readFile (underRoot file)) out)
+
+ledgerRows : String -> List (List String)
+ledgerRows text =
+  lines text
+    |> filter (line => trim line /= "" && not (startsWith "#" (trim line)))
+    |> map (split "\t")
+
+pairOf : List String -> List (String, String)
+pairOf [file, construct, reason]
+  | trim reason /= "" = [(file, construct)]
+pairOf _ = []
+
+pairText : (String, String) -> String
+pairText (file, construct) = "\{file}\t\{construct}"
+
+-- Whether the pairs [found] in the tree are those of the ledger's text.
+gradeFound : List String -> String -> Expectation
+gradeFound found ledger =
+  let rows = ledgerRows ledger
+  let expected = sort (map pairText (flatMap pairOf rows))
+  expectAll [
+    expectNoFindings
+      "ledger rows without a path, a construct and a reason, split by tabs"
+      (Ok (map (join "\t") (filter (row => isEmpty (pairOf row)) rows))),
+    expectNoFindings
+      "new uses of a removed construct (rewrite them, or give a fixture that pins the diagnostic a row in \{ledgerPath})"
+      (Ok (filter (row => not (elem row expected)) found)),
+    expectNoFindings
+      "rows of \{ledgerPath} the tree no longer shows (the fixture is gone, or its diagnostic changed)"
+      (Ok (filter (row => not (elem row found)) expected)),
+  ]
+
+test "a new use, a stale row and a row without its reason are each red" =
+  let ledger = "# a comment\n\na.mdk\tlet_mut\tpins the diagnostic\n"
+  let red found text words =
+    expectErrContains words (toResult (gradeFound found text))
+  expectEach [
+    ("the ledger's pair", gradeFound ["a.mdk\tlet_mut"] ledger),
+    (
+      "a new use",
+      red ["a.mdk\tlet_mut", "b.mdk\tlet_else"] ledger "b.mdk\tlet_else",
+    ),
+    ("a stale row", red [] ledger "no longer shows"),
+    ("no reason", red [] "a.mdk\tlet_mut\n" "a construct and a reason"),
+  ]
+
+toResult : Expectation -> Result String Unit
+toResult (Pass _ _) = Ok ()
+toResult (Fail message _ _) = Err message
+
+gradeTree : List String -> String -> <IO> Expectation
+gradeTree files ledger =
+  let scans = map scanBatch (chunks 256 files)
+  expectAll
+    [
+      -- A broken listing would scan nothing; the tree holds several thousand files.
+      expectAtLeast 4000 (length files),
+      expectNoFindings
+        "files no verdict was reached on"
+        (Ok (flatMap (scan => scan.faults) scans)),
+      gradeFound (sort (flatMap (scan => map pairText scan.found) scans)) ledger,
+    ]
+
+test "the tree's removed constructs are the ledger's" = match runCommand "git" [
+  "-C",
+  underRoot ".",
+  "-c",
+  "core.quotePath=false",
+  "ls-files",
+  "*.mdk",
+]
+  Err e => fail "git ls-files: \{e}"
+  Ok (0, out, _) => match readFile (underRoot ledgerPath)
+    Err e => fail "cannot read \{ledgerPath}: \{e}"
+    Ok ledger =>
+      gradeTree
+        (filter (file => file /= "" && fileExists (underRoot file)) (lines out))
+        ledger
+  Ok (code, _, err) => fail "git ls-files exited \{code}: \{err}"

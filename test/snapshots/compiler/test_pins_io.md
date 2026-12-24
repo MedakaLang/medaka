@@ -1,5 +1,5 @@
 # META
-source_lines=104
+source_lines=127
 stages=DESUGAR,MARK
 # SOURCE
 -- Filesystem context for the typed known-red ledger. The pure schema lives in
@@ -11,10 +11,15 @@ import driver.loader.{findProjectRoot}
 import fs.{isFile}
 import support.util.{contains, filterList}
 import tools.test_pins.{TestPin, parsePins}
-import string.{drop, startsWith}
+import list.{unique}
+import string.{drop, startsWith, stripSuffix}
 
+-- `contextSpellings` is the root as a failure's text may write it before a file
+-- of the project, each with its final `/`: canonically, as the loader finds it
+-- from the target as typed, and as the target itself was typed.
 public export data PinContext = PinContext {
   contextRoot : String,
+  contextSpellings : List String,
   contextFile : String,
   contextPins : List TestPin,
 }
@@ -28,12 +33,25 @@ ledgerName = "medaka-test-pins.toml"
 -- error. contextFile is the canonical root-relative selector.
 export
 loadPinContext : String -> <IO> Result String PinContext
-loadPinContext target =
+loadPinContext target = do
   let targetPath = canonicalOrSelf target
   let targetDir = dirOf targetPath
-  match findProjectRoot targetDir
-    Some root => loadAtRoot (canonicalOrSelf root) targetPath
-    None => loadAtRoot (canonicalOrSelf targetDir) targetPath
+  context <- loadAtRoot
+    (canonicalOrSelf (optionOr targetDir (findProjectRoot targetDir)))
+    targetPath
+  Ok ({ context | contextSpellings = rootSpellings target context })
+
+rootSpellings : String -> PinContext -> <IO> List String
+rootSpellings target context =
+  let typedDir = dirOf target
+  let found = optionOr typedDir (findProjectRoot typedDir)
+  let typed = optionOr "" (stripSuffix context.contextFile target)
+  unique
+    (filterList (/= "") [
+      joinPath context.contextRoot "",
+      joinPath found "",
+      typed,
+    ])
 
 loadAtRoot : String -> String -> <IO> Result String PinContext
 loadAtRoot root target = do
@@ -41,8 +59,12 @@ loadAtRoot root target = do
   let ledger = joinPath root ledgerName
   match ledgerPresent root ledger
     Err err => Err err
-    Ok False =>
-      Ok PinContext { contextRoot = root, contextFile = file, contextPins = [] }
+    Ok False => Ok PinContext {
+      contextRoot = root,
+      contextSpellings = [],
+      contextFile = file,
+      contextPins = [],
+    }
     Ok True => do
       _ <- relativeToRoot root (canonicalOrSelf ledger)
       match readFile ledger
@@ -54,6 +76,7 @@ loadAtRoot root target = do
           _ <- validatePinFiles root pins
           Ok PinContext {
             contextRoot = root,
+            contextSpellings = [],
             contextFile = file,
             contextPins = filterList (pin => pin.pinFile == file) pins,
           }
@@ -113,14 +136,17 @@ validatePinFiles root (pin :: rest) = do
 (DUse false (UseGroup ("fs") ((mem "isFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TestPin" false) (mem "parsePins" false))))
-(DUse false (UseGroup ("string") ((mem "drop" false) (mem "startsWith" false))))
-(DData Public "PinContext" () ((variant "PinContext" (ConNamed (field "contextRoot" (TyCon "String")) (field "contextFile" (TyCon "String")) (field "contextPins" (TyApp (TyCon "List") (TyCon "TestPin")))))) ())
+(DUse false (UseGroup ("list") ((mem "unique" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false) (mem "startsWith" false) (mem "stripSuffix" false))))
+(DData Public "PinContext" () ((variant "PinContext" (ConNamed (field "contextRoot" (TyCon "String")) (field "contextSpellings" (TyApp (TyCon "List") (TyCon "String"))) (field "contextFile" (TyCon "String")) (field "contextPins" (TyApp (TyCon "List") (TyCon "TestPin")))))) ())
 (DTypeSig false "ledgerName" (TyCon "String"))
 (DFunDef false "ledgerName" () (ELit (LString "medaka-test-pins.toml")))
 (DTypeSig true "loadPinContext" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PinContext")))))
-(DFunDef false "loadPinContext" ((PVar "target")) (EBlock (DoLet false false (PVar "targetPath") (EApp (EVar "canonicalOrSelf") (EVar "target"))) (DoLet false false (PVar "targetDir") (EApp (EVar "dirOf") (EVar "targetPath"))) (DoExpr (EMatch (EApp (EVar "findProjectRoot") (EVar "targetDir")) (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EVar "loadAtRoot") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "targetPath"))) (arm (PCon "None") () (EApp (EApp (EVar "loadAtRoot") (EApp (EVar "canonicalOrSelf") (EVar "targetDir"))) (EVar "targetPath")))))))
+(DFunDef false "loadPinContext" ((PVar "target")) (ELet false (PVar "targetPath") (EApp (EVar "canonicalOrSelf") (EVar "target")) (ELet false (PVar "targetDir") (EApp (EVar "dirOf") (EVar "targetPath")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "loadAtRoot") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "optionOr") (EVar "targetDir")) (EApp (EVar "findProjectRoot") (EVar "targetDir"))))) (EVar "targetPath"))) (ELam ((PVar "context")) (EApp (EVar "Ok") (ERecordUpdate (EVar "context") ((fa "contextSpellings" (EApp (EApp (EVar "rootSpellings") (EVar "target")) (EVar "context")))))))))))
+(DTypeSig false "rootSpellings" (TyFun (TyCon "String") (TyFun (TyCon "PinContext") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "rootSpellings" ((PVar "target") (PVar "context")) (EBlock (DoLet false false (PVar "typedDir") (EApp (EVar "dirOf") (EVar "target"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "optionOr") (EVar "typedDir")) (EApp (EVar "findProjectRoot") (EVar "typedDir")))) (DoLet false false (PVar "typed") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "stripSuffix") (EFieldAccess (EVar "context") "contextFile")) (EVar "target")))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EListLit (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "context") "contextRoot")) (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "found")) (ELit (LString ""))) (EVar "typed")))))))
 (DTypeSig false "loadAtRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PinContext"))))))
-(DFunDef false "loadAtRoot" ((PVar "root") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EVar "target"))) (ELam ((PVar "file")) (ELet false (PVar "ledger") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "ledgerName")) (EMatch (EApp (EApp (EVar "ledgerPresent") (EVar "root")) (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextFile" (EVar "file")) (fa "contextPins" (EListLit)))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EApp (EVar "canonicalOrSelf") (EVar "ledger")))) (ELam (PWild) (EMatch (EApp (EVar "readFile") (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ledger"))) (ELit (LString ": cannot read known-red ledger: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "ledger")) (EVar "err")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parsePins") (EVar "src"))) (ELam ((PVar "pins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "validatePinFiles") (EVar "root")) (EVar "pins"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextFile" (EVar "file")) (fa "contextPins" (EApp (EApp (EVar "filterList") (ELam ((PVar "pin")) (EBinOp "==" (EFieldAccess (EVar "pin") "pinFile") (EVar "file")))) (EVar "pins"))))))))))))))))))))
+(DFunDef false "loadAtRoot" ((PVar "root") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EVar "target"))) (ELam ((PVar "file")) (ELet false (PVar "ledger") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "ledgerName")) (EMatch (EApp (EApp (EVar "ledgerPresent") (EVar "root")) (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextSpellings" (EListLit)) (fa "contextFile" (EVar "file")) (fa "contextPins" (EListLit)))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EApp (EVar "canonicalOrSelf") (EVar "ledger")))) (ELam (PWild) (EMatch (EApp (EVar "readFile") (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ledger"))) (ELit (LString ": cannot read known-red ledger: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "ledger")) (EVar "err")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parsePins") (EVar "src"))) (ELam ((PVar "pins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "validatePinFiles") (EVar "root")) (EVar "pins"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextSpellings" (EListLit)) (fa "contextFile" (EVar "file")) (fa "contextPins" (EApp (EApp (EVar "filterList") (ELam ((PVar "pin")) (EBinOp "==" (EFieldAccess (EVar "pin") "pinFile") (EVar "file")))) (EVar "pins"))))))))))))))))))))
 (DTypeSig false "ledgerPresent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))))
 (DFunDef false "ledgerPresent" ((PVar "root") (PVar "ledger")) (EIf (EApp (EVar "fileExists") (EVar "ledger")) (EApp (EVar "Ok") (EVar "True")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": cannot inspect known-red ledger: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "root")) (EVar "err")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "names")) () (EIf (EApp (EApp (EVar "contains") (EVar "ledgerName")) (EVar "names")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ledger"))) (ELit (LString ": cannot read known-red ledger")))) (EApp (EVar "Ok") (EVar "False")))))))
 (DTypeSig false "relativeToRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -135,14 +161,17 @@ validatePinFiles root (pin :: rest) = do
 (DUse false (UseGroup ("fs") ((mem "isFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TestPin" false) (mem "parsePins" false))))
-(DUse false (UseGroup ("string") ((mem "drop" false) (mem "startsWith" false))))
-(DData Public "PinContext" () ((variant "PinContext" (ConNamed (field "contextRoot" (TyCon "String")) (field "contextFile" (TyCon "String")) (field "contextPins" (TyApp (TyCon "List") (TyCon "TestPin")))))) ())
+(DUse false (UseGroup ("list") ((mem "unique" false))))
+(DUse false (UseGroup ("string") ((mem "drop" false) (mem "startsWith" false) (mem "stripSuffix" false))))
+(DData Public "PinContext" () ((variant "PinContext" (ConNamed (field "contextRoot" (TyCon "String")) (field "contextSpellings" (TyApp (TyCon "List") (TyCon "String"))) (field "contextFile" (TyCon "String")) (field "contextPins" (TyApp (TyCon "List") (TyCon "TestPin")))))) ())
 (DTypeSig false "ledgerName" (TyCon "String"))
 (DFunDef false "ledgerName" () (ELit (LString "medaka-test-pins.toml")))
 (DTypeSig true "loadPinContext" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PinContext")))))
-(DFunDef false "loadPinContext" ((PVar "target")) (EBlock (DoLet false false (PVar "targetPath") (EApp (EVar "canonicalOrSelf") (EVar "target"))) (DoLet false false (PVar "targetDir") (EApp (EVar "dirOf") (EVar "targetPath"))) (DoExpr (EMatch (EApp (EVar "findProjectRoot") (EVar "targetDir")) (arm (PCon "Some" (PVar "root")) () (EApp (EApp (EVar "loadAtRoot") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (EVar "targetPath"))) (arm (PCon "None") () (EApp (EApp (EVar "loadAtRoot") (EApp (EVar "canonicalOrSelf") (EVar "targetDir"))) (EVar "targetPath")))))))
+(DFunDef false "loadPinContext" ((PVar "target")) (ELet false (PVar "targetPath") (EApp (EVar "canonicalOrSelf") (EVar "target")) (ELet false (PVar "targetDir") (EApp (EVar "dirOf") (EVar "targetPath")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "loadAtRoot") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "optionOr") (EVar "targetDir")) (EApp (EVar "findProjectRoot") (EVar "targetDir"))))) (EVar "targetPath"))) (ELam ((PVar "context")) (EApp (EVar "Ok") (ERecordUpdate (EVar "context") ((fa "contextSpellings" (EApp (EApp (EVar "rootSpellings") (EVar "target")) (EVar "context")))))))))))
+(DTypeSig false "rootSpellings" (TyFun (TyCon "String") (TyFun (TyCon "PinContext") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "rootSpellings" ((PVar "target") (PVar "context")) (EBlock (DoLet false false (PVar "typedDir") (EApp (EVar "dirOf") (EVar "target"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "optionOr") (EVar "typedDir")) (EApp (EVar "findProjectRoot") (EVar "typedDir")))) (DoLet false false (PVar "typed") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "stripSuffix") (EFieldAccess (EVar "context") "contextFile")) (EVar "target")))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EListLit (EApp (EApp (EVar "joinPath") (EFieldAccess (EVar "context") "contextRoot")) (ELit (LString ""))) (EApp (EApp (EVar "joinPath") (EVar "found")) (ELit (LString ""))) (EVar "typed")))))))
 (DTypeSig false "loadAtRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PinContext"))))))
-(DFunDef false "loadAtRoot" ((PVar "root") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EVar "target"))) (ELam ((PVar "file")) (ELet false (PVar "ledger") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "ledgerName")) (EMatch (EApp (EApp (EVar "ledgerPresent") (EVar "root")) (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextFile" (EVar "file")) (fa "contextPins" (EListLit)))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EApp (EVar "canonicalOrSelf") (EVar "ledger")))) (ELam (PWild) (EMatch (EApp (EVar "readFile") (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ledger"))) (ELit (LString ": cannot read known-red ledger: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "ledger")) (EVar "err")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parsePins") (EVar "src"))) (ELam ((PVar "pins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "validatePinFiles") (EVar "root")) (EVar "pins"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextFile" (EVar "file")) (fa "contextPins" (EApp (EApp (EVar "filterList") (ELam ((PVar "pin")) (EBinOp "==" (EFieldAccess (EVar "pin") "pinFile") (EVar "file")))) (EVar "pins"))))))))))))))))))))
+(DFunDef false "loadAtRoot" ((PVar "root") (PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EVar "target"))) (ELam ((PVar "file")) (ELet false (PVar "ledger") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "ledgerName")) (EMatch (EApp (EApp (EVar "ledgerPresent") (EVar "root")) (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EVar "err"))) (arm (PCon "Ok" (PCon "False")) () (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextSpellings" (EListLit)) (fa "contextFile" (EVar "file")) (fa "contextPins" (EListLit)))))) (arm (PCon "Ok" (PCon "True")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "relativeToRoot") (EVar "root")) (EApp (EVar "canonicalOrSelf") (EVar "ledger")))) (ELam (PWild) (EMatch (EApp (EVar "readFile") (EVar "ledger")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ledger"))) (ELit (LString ": cannot read known-red ledger: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "ledger")) (EVar "err")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parsePins") (EVar "src"))) (ELam ((PVar "pins")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "validatePinFiles") (EVar "root")) (EVar "pins"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "PinContext" ((fa "contextRoot" (EVar "root")) (fa "contextSpellings" (EListLit)) (fa "contextFile" (EVar "file")) (fa "contextPins" (EApp (EApp (EVar "filterList") (ELam ((PVar "pin")) (EBinOp "==" (EFieldAccess (EVar "pin") "pinFile") (EVar "file")))) (EVar "pins"))))))))))))))))))))
 (DTypeSig false "ledgerPresent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Bool"))))))
 (DFunDef false "ledgerPresent" ((PVar "root") (PVar "ledger")) (EIf (EApp (EVar "fileExists") (EVar "ledger")) (EApp (EVar "Ok") (EVar "True")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ": cannot inspect known-red ledger: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "root")) (EVar "err")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "names")) () (EIf (EApp (EApp (EVar "contains") (EVar "ledgerName")) (EVar "names")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ledger"))) (ELit (LString ": cannot read known-red ledger")))) (EApp (EVar "Ok") (EVar "False")))))))
 (DTypeSig false "relativeToRoot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
