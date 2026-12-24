@@ -1,0 +1,40 @@
+#!/bin/sh
+# bu_all.sh: the edit cases over the scratch copy, each against an emission from nothing.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk; P=$T/compiler/frontend/parse_engine.mdk; F=$T/compiler/tools/fmt.mdk
+base() { cp $S/util.mdk.orig $U; cp $S/parse_engine.mdk.orig $P; cp $S/fmt.mdk.orig $F; }
+base
+sh $S/bu_run.sh warm warm
+echo "stored: $(ls $S/bu.snap/u | grep -c '\.ll$') IR files, $(ls $S/bu.snap/u | grep -c '\.keys$') weak keys"
+sh $S/bu_run.sh nochange stat
+echo "== e1 comment in a hub (support/util)"; sed -i '1i -- a note that changes nothing' $U; sh $S/bu_case.sh e1; base
+echo "== e2 body of a function only its module calls (editRow)"; sed -i 's/(left + 1)/(1 + left)/' $U; sh $S/bu_case.sh e2; base
+echo "== e3 body of a small function many units call (maxI)"; sed -i 's/^maxI a b = if a >= b then a else b$/maxI a b = if b <= a then a else b/' $U; sh $S/bu_case.sh e3; base
+echo "== e4 body of an impl method (DeferredMappable ParserE)"; sed -i 's/^  deferMap f pa = ParserE (ctx pos => mapPR f (runPWith ctx pa pos))$/  deferMap f pa = ParserE (ctx pos => let r = runPWith ctx pa pos in mapPR f r)/' $P; cmp -s $P $S/parse_engine.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh e4; base
+echo "== e5 a new exported function in a hub"; printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $U; sh $S/bu_case.sh e5; base
+echo "== e6 body in a leaf (tools/fmt)"; sed -i 's/panic "parse error"/panic "parse error "/' $F; sh $S/bu_case.sh e6; base
+echo "== e7 a small function grows past the limit (maxI)"; python3 -I - "$U" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a='maxI a b = if a >= b then a else b\n'
+assert s.count(a)==1
+body='maxI a b =\n'+''.join('  let t%d = a + b + %d\n'%(i,i) for i in range(60))+'  if a >= b then a + (t0 - t0) + '+' + '.join('(t%d - t%d)'%(i,i) for i in range(1,60))+' else b\n'
+open(p,'w').write(s.replace(a,body))
+PY
+sh $S/bu_case.sh e7; base
+echo "== e8 a small exported function comes to call a private one"; python3 -I - "$U" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a='maxI a b = if a >= b then a else b\n'
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,'maxI a b = if a >= b then a else probeHidden b\n')+'\nprobeHidden : Int -> Int\nprobeHidden n = editDistance "a" "b" + n - 1\n')
+PY
+sh $S/bu_case.sh e8; base
+echo "== s1 back and forth: e3, then the base again, over the same stores"
+sed -i 's/^maxI a b = if a >= b then a else b$/maxI a b = if b <= a then a else b/' $U; sh $S/bu_run.sh s1a stat; base
+ls $S/bu.inc.u | grep '\.ll$' | sort > $S/bu.mid.lst
+sh $S/bu_run.sh s1b cont
+ls $S/bu.inc.u | grep '\.ll$' | sort > $S/bu.end.lst
+echo "  lowered going back: $(comm -13 $S/bu.mid.lst $S/bu.end.lst | grep -vc '^prog-')"
+sed 's#.*/##' $S/prof.bu.s1b/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.warm/units/manifest > $S/bu.mb; cmp -s $S/bu.ma $S/bu.mb && echo "  back at the base keys" || echo "  KEYS DIFFER FROM BASE"
+uptime

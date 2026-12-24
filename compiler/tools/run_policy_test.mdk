@@ -321,14 +321,14 @@ test "a write grant that admits an imported module or a manifest is remarked" = 
   [
     expectEqual
       [
-        "`FileWrite` admits files the program is made of (`lib/x.mdk`, `medaka.toml`): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
+        "`FileWrite` admits files the program is made of (\"lib/x.mdk\", \"medaka.toml\"): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
       ]
       (loadedUnder
         ["lib/*", "medaka.toml"]
         ["lib/x.mdk", "/opt/medaka/stdlib/list.mdk", "medaka.toml"]),
     expectEqual
       [
-        "`FileWrite` admits files the program is made of (`a/1.mdk`, `a/2.mdk`, `a/3.mdk` and 2 more): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
+        "`FileWrite` admits files the program is made of (\"a/1.mdk\", \"a/2.mdk\", \"a/3.mdk\" and 2 more): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
       ]
       (loadedUnder
         ["a/*"]
@@ -360,7 +360,7 @@ machineUnder written = machineRemarks (absoluteIn
 
 machineRemarkOf : String -> String -> String
 machineRemarkOf what path =
-  "`FileWrite` admits \{what} (`\{path}`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant"
+  "`FileWrite` admits \{what} (\"\{path}\"): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant"
 
 test "a write grant that admits the cache, the library or the compiler is remarked" = expectEach
   [
@@ -421,7 +421,7 @@ test "a test run is told that the kernel does not hold what a test starts" = exp
   [
     expectEqual
       [
-        "`FileWrite` admits this policy file (`pol.toml`): a run can change what the next run is granted; keep the policy outside every write grant",
+        "`FileWrite` admits this policy file (\"pol.toml\"): a run can change what the next run is granted; keep the policy outside every write grant",
         "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux",
       ]
       (testRemarksOf [
@@ -429,6 +429,11 @@ test "a test run is told that the kernel does not hold what a test starts" = exp
         ("FileWrite", Elements ["pol.toml"]),
       ]),
     expectEqual [] (testRemarksOf [("FileRead", Elements ["in/*"])]),
+    expectEqual
+      [
+        "`FileRead` \"in/*.txt\" is the one name it spells: only a `*` that ends an element makes a pattern",
+      ]
+      (testRemarksOf [("FileRead", Elements ["in/*.txt"])]),
   ]
 
 remarksOf : List (String, Grant) -> List String
@@ -481,8 +486,8 @@ test "a write grant that admits the policy or the source is remarked" = expectAl
   [
     expectEqual
       [
-        "`FileWrite` admits this policy file (`pol.toml`): a run can change what the next run is granted; keep the policy outside every write grant",
-        "`FileWrite` admits the program's source file (`main.mdk`): a run can change the program the next run starts; keep the source outside every write grant",
+        "`FileWrite` admits this policy file (\"pol.toml\"): a run can change what the next run is granted; keep the policy outside every write grant",
+        "`FileWrite` admits the program's source file (\"main.mdk\"): a run can change the program the next run starts; keep the source outside every write grant",
       ]
       (remarksOf [("FileWrite", Elements ["pol.toml", "main.mdk"])]),
     expectEqual
@@ -494,7 +499,8 @@ test "a write grant that admits the policy or the source is remarked" = expectAl
       (length (remarksOf [("FileWrite", Elements ["/home/u/proj/pol.toml"])])),
     expectEqual
       1
-      (length
+      (count
+        (contains "admits this policy file")
         (remarksOn "/home/u/proj/pol.toml" None [
           ("FileWrite", Elements ["*.toml", "pol.toml"]),
         ])),
@@ -509,11 +515,83 @@ test "a write grant apart from the policy and the source is not remarked" = expe
     expectEqual [] (remarksOn "pol.toml" None [("FileWrite", Elements [])]),
   ]
 
+test "a `Net` URL pattern is remarked when its `*` ends the host" = expectAll [
+  expectEqual
+    [
+      "`Net` \"https://a.com*\" is a text prefix, and also admits a host such as \"https://a.com.other.net\"; grant the exact host names",
+    ]
+    (remarksOf [("Net", Elements ["https://a.com*"])]),
+  expectEqual
+    []
+    (remarksOf [
+      (
+        "Net",
+        Elements [
+          "https://a.com/api/*",
+          "https://*",
+          "*",
+          "a.com:80*",
+          "a.com:*",
+          "https://a.com?q=*",
+          "https://[::1]*",
+          "2001:db8:*",
+          "2001:db80*",
+        ],
+      ),
+    ]),
+]
+
+test "a `:` ends the host of a bare host and of no URL" =
+  expectEqual
+    [
+      "`Net` \"https://a.com:8080*\" is a text prefix, and also admits a URL such as \"https://a.com:8080@other.net\", whose host is `other.net`; end the pattern after the `/` that follows the host",
+    ]
+    (remarksOf [("Net", Elements ["https://a.com:8080*", "a.com:8080*"])])
+
+test "an address pattern that stops inside a group is remarked" =
+  expectEqual
+    [
+      "`Net` \"2001:db8*\" is a text prefix that stops inside a group of an address, and also admits an address that begins \"2001:db8f\"; end the pattern at a `:`, or grant the exact addresses",
+      "`Net` \"[2001:db8*\" is a text prefix that stops inside a group of an address, and also admits an address that begins \"[2001:db8f\"; end the pattern at a `:`, or grant the exact addresses",
+    ]
+    (remarksOf [("Net", Elements ["2001:db8*", "[2001:db8*", "2001:db8::*"])])
+
+test "a `*` that is an ordinary character is remarked" = expectAll [
+  expectEqual
+    [
+      "`Net` \"*.a.com\" is the one name it spells: only a `*` that ends an element makes a pattern",
+    ]
+    (remarksOf [("Net", Elements ["*.a.com"])]),
+  expectEqual
+    [
+      "`Net` \"*.a.com\" is the one name it spells: only a `*` that ends an element makes a pattern",
+    ]
+    (remarksOf [("Net", Axes [("Host", Some ["*.a.com"])])]),
+  expectEqual
+    [
+      "`FileRead` \"in/**\" is a pattern by its last `*` alone: a `*` before the end of an element is an ordinary character",
+    ]
+    (remarksOf [("FileRead", Elements ["in/**", "in/*", "", "*"])]),
+  expectEqual
+    [
+      "`Env` \"HOME*\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable",
+    ]
+    (remarksOf [("Env", Elements ["HOME*", "PATH", "HOME*"])]),
+  expectEqual [] (remarksOf [("Var", Elements ["a*b", "a*"])]),
+]
+
+test "a remark writes a character a reader cannot see as its escape" =
+  expectEqual
+    [
+      "`FileRead` \"in/\\u202e*x\" is the one name it spells: only a `*` that ends an element makes a pattern",
+    ]
+    (remarksOf [("FileRead", Elements ["in/\u{202e}*x"])])
+
 test "a `Net` host pattern is remarked once, on the key and on the axis" = expectAll
   [
     expectEqual
       [
-        "`Net` \"api.example.com*\" is a text prefix, and also admits a host such as `api.example.com.other.net`; grant the exact host names",
+        "`Net` \"api.example.com*\" is a text prefix, and also admits a host such as \"api.example.com.other.net\"; grant the exact host names",
       ]
       (remarksOf [("Net", Elements ["api.example.com*"])]),
     expectEqual
@@ -902,7 +980,7 @@ test "a manifest is remarked on where a grant hands authority on" = expectEach [
       (remarks =>
         length remarks == 1
           && opens
-            "`FileWrite` admits the program's source file (`main.mdk`)"
+            "`FileWrite` admits the program's source file (\"main.mdk\")"
             remarks)
       (notesOn "FileWrite = \"main*\"\n"),
   ),

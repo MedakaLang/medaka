@@ -381,6 +381,7 @@ unitKnobs = [
   "MEDAKA_UNIT_BODY_LIMIT",
   "MEDAKA_UNIT_COMPILER",
   "MEDAKA_UNIT_JOBS",
+  "MEDAKA_UNIT_READ_CHECK",
   "MEDAKA_UNIT_ROUNDTRIP",
   "MEDAKA_UNIT_SITES",
   "MEDAKA_UNIT_STORE",
@@ -1002,12 +1003,19 @@ edits = [
     "spare : Int -> Int\nspare n = n + 2\n\nexport\nbig : Int -> Int\nbig n = spare n +"
     "circle square n=2 box-name/box-tag/6/822/2"
     (Some 1),
-  -- a small body is handed on, and with it the private function it calls
+  -- a small body is handed on, and with it the private function it calls, to
+  -- the units that call it: the entry calls `describe`, and `mid` calls `plain`
   Edit
-    "a new private function that a small body calls"
+    "a new private function that a small body the entry alone calls calls"
     "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
     "spare : Int -> Int\nspare n = n + 2\n\nexport\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString (spare n)"
     "circle square n=4 box-name/box-tag/6/820/2"
+    (Some 1),
+  Edit
+    "a new private function that a small body the importer calls calls"
+    "export\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else n\n"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else spare n - 2\n"
+    baseOutput
     (Some 2),
   -- `later` is small, so `shapes` hands on its body, which names its local
   -- function: the edit must not rename that one
@@ -1017,6 +1025,43 @@ edits = [
     "    pace k = if k < 0 then pace (k + 1) else k\n    walk k = if k <= 0 then 0 else pace k"
     baseOutput
     (Some 1),
+  -- what `shapes` tells of one function is read by that function's name, so a
+  -- function the importer does not name is no part of what it is lowered from
+  Edit
+    "a new exported function"
+    "export\nscale"
+    "export\nspare : Int -> Int\nspare n = n + 2\n\nexport\nscale"
+    baseOutput
+    (Some 1),
+  Edit
+    "the signature of a function the importer does not name"
+    "later : Int -> Int"
+    "later : (Ord a, Num a) => a -> a"
+    baseOutput
+    (Some 1),
+  -- a definition with no parameter whose signature writes no context is told
+  -- the same way: its importers are checked against the signature alone
+  Edit
+    "a new exported value the importer does not name"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = [7, 8]\n\nexport\nscale"
+    baseOutput
+    (Some 1),
+  -- `mid` calls `plain`, which now takes two dictionaries
+  Edit
+    "the signature of a function the importer calls"
+    "plain : Int -> Int"
+    "plain : (Ord a, Num a) => a -> a"
+    baseOutput
+    (Some 2),
+  -- an importer is checked against the signature of every name it writes,
+  -- whichever module it means by it: `mid` binds `parts`
+  Edit
+    "a new exported function of a name the importer binds"
+    "export\nscale"
+    "export\nparts : Int -> Int\nparts n = n + 2\n\nexport\nscale"
+    baseOutput
+    (Some 2),
 ]
 
 -- Build the sources at [work] over its warm store and check what the program
@@ -1071,6 +1116,103 @@ test "unit build: a stored unit is reused exactly when what it reads is unchange
             expectEach
               (("the empty store", expectEqual "\{baseOutput}\n" out)
                 :: editRows work edits))
+
+test "unit build: a unit lowers the same against what it read by name alone" = withScratchDir
+  (work => match writeTree work [
+    ("shapes.mdk", shapesSrc),
+    ("mid.mdk", midSrc),
+    ("main.mdk", entrySrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      let checked = "\{work}/checked.bin"
+      let sets = ["MEDAKA_UNIT_READ_CHECK=1"]
+      match unitBuildWith sets "\{work}/store" "\{work}/main.mdk" checked
+        Err e => fail e
+        Ok () => expectEqual (Ok "\{baseOutput}\n") (printed checked))
+
+-- # A signature read through a function that has none
+
+-- `through` has no signature, so its type is the type of what it calls: `user`
+-- is checked against `far`'s signature, a function of a module it does not
+-- import and whose name it does not write.  `through` is too large for `near`
+-- to hand on its body, and a list of integers and a list of strings are one
+-- type to the emitter, so nothing `near` tells of `through` by name changes
+-- with the signature: its row, its symbol and its emitter facts stay as they
+-- were.  A `user` kept from before prints an address.
+farSrc : String
+farSrc = """
+export
+far : Int -> List Int
+far n = [n + 1]
+"""
+
+nearSrc : String
+nearSrc =
+  """
+import far.{far}
+
+export
+through n =
+  let a = n + 1
+  let b = if a > 3 then a * 2 else a + 5
+  let c = if b > 7 then b - a else b + a
+  let d = if c > 11 then c * 3 - b else c + b + a
+  let e = if d > 13 then d - c + b else d + c - a
+  let f = if e > 17 then e * 2 - d else e + d + c
+  far (n + (f - f))
+"""
+
+userSrc : String
+userSrc =
+  """
+import near.{through}
+
+export
+shown : Unit -> String
+shown () = debug (through 1)
+"""
+
+userMainSrc : String
+userMainSrc =
+  """
+import user.{shown}
+
+main : <IO> Unit
+main = println (shown ())
+"""
+
+test "unit build: a unit follows a signature it reads through an unsigned function" = withScratchDir
+  (work => match writeTree work [
+    ("far.mdk", farSrc),
+    ("near.mdk", nearSrc),
+    ("user.mdk", userSrc),
+    ("main.mdk", userMainSrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      match unitBuild "\{work}/store" "\{work}/main.mdk" "\{work}/base.bin"
+        Err e => fail e
+        Ok () => expectEach [
+          (
+            "the empty store",
+            expectEqual (Ok "[2]\n") (printed "\{work}/base.bin"),
+          ),
+          (
+            "the signature changes its result",
+            match writeTree work [
+              (
+                "far.mdk",
+                replaceAll
+                  "far : Int -> List Int\nfar n = [n + 1]"
+                  "far : Int -> List String\nfar n = [intToString (n + 1)]"
+                  farSrc,
+              ),
+            ]
+              Err e => fail e
+              Ok () => warmBuild work "[\"2\"]" (Some 3),
+          ),
+        ])
 
 -- # A unit and its module's test sibling
 
@@ -1254,12 +1396,12 @@ cameBy : String -> Came
 cameBy err =
   if contains "units: no module changed" err then
     FromRecord
-  else if contains "units: shapes changed" err then
+  else if contains "and no other unit is lowered again" err then
     FromPart
   else
     FromWhole
 
--- One edit of `shapes.mdk` and how the emission after it comes by its units.
+-- One edit of a source and how the emission after it comes by its units.
 data RecordEdit = RecordEdit String String String Came
 
 recordEdits : List RecordEdit
@@ -1314,19 +1456,125 @@ recordEdits = [
     "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
     "spare : Int -> Int\nspare n = n + 2\n\nexport\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString (spare n)"
     FromWhole,
+  -- Each row is an edit of the sources the row before it left, so a row that
+  -- says what one edit does follows one that left the first sources, or an
+  -- edit no unit read.
+  RecordEdit "the first sources again" "scale = 3" "scale = 3" FromWhole,
+  -- a signature that stands alone is told by its name, which no unit here
+  -- reads
+  RecordEdit
+    "a new function"
+    "export\nscale"
+    "export\nextra : Int -> Int\nextra n = n\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "the signature of a function no other module names"
+    "later : Int -> Int"
+    "later : (Ord a, Num a) => a -> a"
+    FromPart,
+  RecordEdit
+    "a function no other module names is no longer exported"
+    "export\nlater : Int -> Int"
+    "later : Int -> Int"
+    FromPart,
+  -- a definition with no parameter whose signature writes no context: its
+  -- body is no part of what an importer is checked against
+  RecordEdit
+    "a new value no other module names"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = [7, 8]\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "the body of that value"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = [7, 9, 11]\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "that body is no longer a value"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = map (+ scale) [7, 9, 11]\n\nexport\nscale"
+    FromPart,
+  RecordEdit "the first sources once more" "scale = 3" "scale = 3" FromPart,
+  -- a use of a name whose signature writes a context takes a dictionary, and
+  -- the definition says whether that is a value
+  RecordEdit
+    "a new value whose signature writes a context"
+    "export\nscale"
+    "export\nnought : Num a => a\nnought = 0\n\nexport\nscale"
+    FromWhole,
+  RecordEdit "the first sources after it" "scale = 3" "scale = 3" FromWhole,
+  -- `mid` calls `plain` and binds `parts`, so it read both names
+  RecordEdit
+    "the signature of a function the importer calls"
+    "plain : Int -> Int"
+    "plain : (Ord a, Num a) => a -> a"
+    FromWhole,
+  RecordEdit
+    "the first sources a second time"
+    "scale = 3"
+    "scale = 3"
+    FromWhole,
+  RecordEdit
+    "a new function of a name the importer binds"
+    "export\nscale"
+    "export\nparts : Int -> Int\nparts n = n + 2\n\nexport\nscale"
+    FromWhole,
+  RecordEdit "the first sources a third time" "scale = 3" "scale = 3" FromWhole,
+  -- `mid` imports `big` by name, and is refused once it is not exported; the
+  -- record stays the one of the first sources
+  RecordEdit
+    "a function the importer names is no longer exported"
+    "export\nbig : Int -> Int"
+    "big : Int -> Int"
+    FromWhole,
   -- from here the module declares something else, and no part is tried
+  RecordEdit
+    "a new function with no signature"
+    "export\nscale"
+    "export\nextra n = n + 1\n\nexport\nscale"
+    FromWhole,
   RecordEdit "a value changed" "scale = 3" "scale = 4" FromWhole,
   RecordEdit
     "constructors reordered"
     "  | Circle\n  | Square\n"
     "  | Square\n  | Circle\n"
     FromWhole,
-  RecordEdit
-    "a new function"
-    "export\nscale"
-    "export\nextra : Int -> Int\nextra n = n\n\nexport\nscale"
-    FromWhole,
   RecordEdit "a body that does not check" "+ 40" "+ \"x\"" FromWhole,
+  RecordEdit "the first sources a last time" "scale = 3" "scale = 3" FromWhole,
+]
+
+midImport : String
+midImport =
+  "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned}"
+
+-- Edits of `mid.mdk`, which `main` imports, over the first `shapes.mdk`: what
+-- the import of a module says to the modules that import it.
+importEdits : List RecordEdit
+importEdits = [
+  -- `early` is too big for `shapes` to hand on its body, so `mid` hands on
+  -- nothing of it either
+  RecordEdit
+    "a function listed in an import, for a function the module keeps to itself"
+    midImport
+    "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned, early}\n\nspare : Int -> Int\nspare n = early n"
+    FromPart,
+  RecordEdit
+    "a function listed in an import, for a new function with a signature"
+    midImport
+    "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned, early}\n\nexport\nviaEarly : Int -> Int\nviaEarly n = early n"
+    FromPart,
+  -- the type of a function with no signature is read through the import
+  RecordEdit
+    "a function listed in an import, for a new function with no signature"
+    midImport
+    "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned, later}\n\nexport\nviaLater n = later n"
+    FromWhole,
+  RecordEdit "the first import again" midImport midImport FromWhole,
+  RecordEdit
+    "another module imported"
+    midImport
+    "\{midImport}\nimport list.{reverse}"
+    FromWhole,
 ]
 
 -- The unit files [names] of the stores [a] and [b] hold the same.
@@ -1350,15 +1598,16 @@ sameUnits a b names =
       names)
 
 recordRow : String ->
+  (String, String) ->
   Int ->
   RecordEdit ->
   <Exec, IO, FileRead, FileWrite> Expectation
-recordRow work n (RecordEdit _ from to came) =
+recordRow work (file, source) n (RecordEdit _ from to came) =
   let recorded = "\{work}/recorded"
   let whole = "\{work}/whole"
   let tag = "dir\{intToString n}"
   let emitted = do
-    _ <- writeTree work [("shapes.mdk", replaceAll from to shapesSrc)]
+    _ <- writeTree work [(file, replaceAll from to source)]
     a <- emitOver work recorded tag []
     b <- emitOver work whole tag ["MEDAKA_UNIT_PART=0"]
     Ok (a, b)
@@ -1380,14 +1629,17 @@ recordRow work n (RecordEdit _ from to came) =
           labelFail "the diagnostics" (expectEqual wholeErr err),
       ]
 
+-- The rows of [edits], each an edit of the file and first source [subject],
+-- their directories numbered from [n].
 recordRows : String ->
+  (String, String) ->
   Int ->
   List RecordEdit ->
   <Exec, IO, FileRead, FileWrite> List (String, Expectation)
-recordRows _ _ [] = []
-recordRows work n ((edit@(RecordEdit label _ _ _)) :: rest) =
-  let row = recordRow work n edit
-  (label, row) :: recordRows work (n + 1) rest
+recordRows _ _ _ [] = []
+recordRows work subject n ((edit@(RecordEdit label _ _ _)) :: rest) =
+  let row = recordRow work subject n edit
+  (label, row) :: recordRows work subject (n + 1) rest
 
 test "unit emit: an emission from the record leaves what an emission of the whole leaves" = withScratchDir
   (work => match writeTree work [
@@ -1407,7 +1659,8 @@ test "unit emit: an emission from the record leaves what an emission of the whol
                 expectAtLeast 3 (length listed),
               ],
             )
-            :: recordRows work 0 recordEdits))
+            :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
+              ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
 
 -- # Lowering in several processes
 

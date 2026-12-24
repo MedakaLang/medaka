@@ -758,12 +758,21 @@ reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
   memory: the file's text and the prelude's are the same, and the files it imports
   answer its questions about their names as they did. An entry that is absent, cut
   short, changed where it was kept (each ends in a SHA-256 of itself), of another
-  text, of another set of files, or written by a compiler built from other sources is
-  not used, and its file is indexed.
-- **A compiler built from other sources reads nothing of the store**, so the first
-  call after a `make medaka` that followed an edit to `compiler/` or `stdlib/`
-  indexes every file again. So does the first call after a file is added to the
-  project or removed from it.
+  text, of another set of files, or written by a compiler whose index code was built
+  from other sources is not used, and its file is indexed.
+- **A compiler built again reads the store when its index code is the same.** An
+  entry is made by `compiler/tools/agent_symbols.mdk` and the modules it imports,
+  about 90 files of the compiler and the library: the front end, the loader and the
+  index itself, and no checker or code generator. A compiler names itself by a
+  digest of those sources, so after an edit elsewhere and `make medaka` the first
+  call takes what the store holds and indexes the files that changed. An edit to
+  one of those files, or a file added to the project or removed from it, indexes
+  every file again.
+- A compiler can say this of itself only while its sources are the ones it was built
+  from, so any `medaka` command that finds them unchanged records the digest in
+  `.medaka/index-maker` at the repository root, and a server that starts after the
+  next edit reads it there. A compiler with no record names itself by all its
+  sources, and reads only what a compiler of exactly those wrote.
 - What a call indexed is written after its answer is sent, so no call waits for the
   store.
 - A project with fewer than 32 files of its own has no store: indexing it takes less

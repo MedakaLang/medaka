@@ -3268,3 +3268,44 @@ public export data SiblingPair = SiblingPair {
   spSibling : String,
   spSubject : String,
 }
+
+-- The prelude method each operator is written for.  The typechecker routes an
+-- operator through these (`types/tc_occurrence.mdk`), and a tool that lists the uses
+-- of a method counts the operators that call it (`tools/agent_symbols.mdk`).
+
+-- The `Num` method an arithmetic operator calls.
+export
+arithDispatchMethod : String -> Option String
+arithDispatchMethod "+" = Some "add"
+arithDispatchMethod "-" = Some "sub"
+arithDispatchMethod "*" = Some "mul"
+arithDispatchMethod "/" = Some "div"
+arithDispatchMethod "%" = Some "rem"
+arithDispatchMethod _ = None
+
+-- The method a comparison or `++` calls: `Eq`'s, `Ord`'s, or `Semigroup`'s `append`.
+export
+binopMethod : String -> Option String
+binopMethod "==" = Some "eq"
+binopMethod "/=" = Some "eq"
+binopMethod "<" = Some "lt"
+binopMethod ">" = Some "gt"
+binopMethod "<=" = Some "lte"
+binopMethod ">=" = Some "gte"
+binopMethod "++" = Some "append"
+binopMethod _ = None
+
+-- The class method a binary operator dispatches through: the arithmetic methods
+-- (`arithDispatchMethod`) first, then the comparison/append ones (`binopMethod`).  The two
+-- operator sets are disjoint, so the order does not change any answer.
+export
+binopDispatchMethod : String -> Option String
+binopDispatchMethod op = match arithDispatchMethod op
+  Some method => Some method
+  None => binopMethod op
+
+-- Unary minus is `Num`'s `negate`.  `!` calls no method: it reads a `Ref`.
+export
+unopMethod : String -> Option String
+unopMethod "-" = Some "negate"
+unopMethod _ = None

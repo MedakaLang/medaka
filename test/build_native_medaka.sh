@@ -123,6 +123,19 @@ BUILDER_DIR="$ROOT/.medaka/builder"
 BUILDER="$BUILDER_DIR/medaka_emitter"
 BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
 BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
+# THE BUILDER'S GENERATION. A one-stage build is as fast as its builder is: the unit
+# store's keys, the program record and the front end's stores are the builder's, not
+# this tree's. A change that makes a compiler build faster therefore reaches a tree
+# only when its builder is replaced, which nothing does but a two-stage build, and a
+# tree whose builder prints this tree's IR never takes one. Such a change raises
+# BUILDER_GENERATION. A kept builder of an earlier generation is replaced by the next
+# build that may leave one (a later one stays: a tree switched back to an older
+# branch builds with it as well): the tree takes the box's builder of this generation
+# (BUILDER_KEY), or goes two stages, of which the old builder still does the first
+# (see STAGE A BY THE BUILDER). One build pays for it; the builder's stores are
+# keyed on its identity, so the new one's start empty.
+BUILDER_GENERATION=2
+BUILDER_GENERATION_STAMP="$BUILDER_DIR/generation"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.
 PKG_KEEP_DIR="$ROOT/.medaka/package"
@@ -793,7 +806,7 @@ CLI_KEY_ONE=""
 # (builder_sources_on_main, test/lib/builder_share.sh). The key holds the link and
 # toolchain the binary was built with, because it has to run here.
 BUILDER_TAIL="$(cache_tag "${CLI_OPT:--O2}")-$(cache_tag "$PCG_MODE")-gc$GC_LINK-$FP_TOOLCHAIN"
-BUILDER_KEY="builder-$(cache_tag "$FP_CODEGEN")-$BUILDER_TAIL"
+BUILDER_KEY="builder-g$BUILDER_GENERATION-$(cache_tag "$FP_CODEGEN")-$BUILDER_TAIL"
 
 # builder_put: store $OUT, the kept package and its key as the entry $BUILDER_KEY,
 # unless there is one. One archive, so that a tree takes all of it or none.
@@ -852,6 +865,7 @@ builder_take() {
     fi
     chmod +x "$_bt/medaka_emitter" && mv "$_bt/medaka_emitter" "$BUILDER" \
       && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
+      && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
       && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
   fi
   rm -rf "$_bt"
@@ -1076,6 +1090,18 @@ builder_same_passes() {
   [ "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" = "$FP_BACKEND" ]
 }
 
+# BUILDER_OLD: the kept builder is of an earlier generation, or of none (see THE
+# BUILDER'S GENERATION), in a build that may leave a builder behind.
+BUILDER_OLD=0
+BUILDER_KEPT_GENERATION="$(cat "$BUILDER_GENERATION_STAMP" 2>/dev/null)"
+case "$BUILDER_KEPT_GENERATION" in
+  ''|*[!0-9]*) BUILDER_KEPT_GENERATION=0 ;;
+esac
+if [ -x "$BUILDER" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
+   && [ "$BUILDER_KEPT_GENERATION" -lt "$BUILDER_GENERATION" ]; then
+  BUILDER_OLD=1
+fi
+
 # codegen_unvouched: the builder's code generator is not this tree's, and nothing
 # yet says the two print the same package from these sources.
 BUILDER_SAME_PASSES=0
@@ -1089,10 +1115,11 @@ codegen_unvouched() {
 # Not when two stages were asked for, and not in CI, which keeps no builder.
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
-   && [ "$BUILDER_SAME_PASSES" != "1" ] \
+   && { [ "$BUILDER_SAME_PASSES" != "1" ] || [ "$BUILDER_OLD" = "1" ]; } \
    && [ -n "$CACHE_DIR" ] && [ -f "$CACHE_DIR/$BUILDER_KEY.bin" ]; then
   if builder_take; then
     BUILDER_SAME_PASSES=1
+    BUILDER_OLD=0
     echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
   fi
 fi
@@ -1103,7 +1130,11 @@ ONE_STAGE=0
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
    && [ -s "$PKG_KEEP_DIR/package.o" ] && [ -x "$BUILDER" ]; then
-  ONE_STAGE=1
+  if [ "$BUILDER_OLD" = "1" ]; then
+    echo "builder: the kept builder is of generation $BUILDER_KEPT_GENERATION and this tree's builds want $BUILDER_GENERATION, so this build takes two stages and leaves a new one."
+  else
+    ONE_STAGE=1
+  fi
 fi
 [ "$ONE_STAGE" = "1" ] || cold_start
 
@@ -2750,9 +2781,10 @@ fi
 if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
    && [ "$CLI_FP" = "$FP_COMPILER" ] \
    && grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
-  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" \
+  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" "$BUILDER_GENERATION_STAMP" \
     && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
     && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
+    && printf '%s\n' "$BUILDER_GENERATION" > "$BUILDER_GENERATION_STAMP" \
     && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" \
     && echo "builder: $OUT is kept as the builder of the one-stage builds after this one."
   # ...and of other trees with this code generator, when its sources are main's

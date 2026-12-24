@@ -11,8 +11,8 @@
 --
 -- A store is for one scope: the compiler that wrote the entries and the set of
 -- files they were made over (`tools/agent_symbols.mdk`, `filesKey`).  The compiler is
--- named by the sources it was built from, so one built again from the same
--- sources reads what its predecessor wrote.
+-- named by the sources its index code was built from, so one built again after an
+-- edit to other code reads what its predecessor wrote.
 --
 -- It is a directory of the project, `<root>/.medaka/mcp-index/<view>/<scope>`, with
 -- one file for each source, and a project of fewer than `storeFloor` files has
@@ -30,6 +30,7 @@ import support.char.{isHexDigit}
 import support.path.{canonicalOrSelf}
 import support.util.{envOr}
 import tools.index_entry.{Extra, decodeEntry, encodeEntry}
+import tools.index_maker.{makerOf}
 import tools.refindex.{Held}
 import tools.run_cache.{binaryIdentity}
 
@@ -73,7 +74,7 @@ openStore stdlibDir root files own =
       None
   do
     path <- dir
-    maker <- makerOf ()
+    maker <- writerOf ()
     Some (storeIn path "\{maker} \{files}")
 
 -- The store for the scope [scope] under the directory [view].
@@ -91,12 +92,13 @@ storeIn view scope = Store {
 scopeName : String -> String
 scopeName scope = hashStringHex scope
 
--- What says which compiler wrote an entry: the fingerprint of the sources it was
--- built from, or for a compiler that has none its file as it stands.
-makerOf : Unit -> <IO> Option String
-makerOf _ = match buildFingerprint ()
+-- What says which compiler wrote an entry: the sources its index code was built
+-- from (`tools/index_maker.mdk`), or for a compiler that says nothing of its sources
+-- its file as it stands.
+writerOf : Unit -> <IO> Option String
+writerOf _ = match buildFingerprint ()
   "" => binaryIdentity ()
-  fingerprint => Some "sources \{fingerprint}"
+  baked => Some (makerOf baked)
 
 -- The file of the entry of [path].  A name is the hash of the path, which the entry
 -- repeats: two paths of one name cost each other a miss.

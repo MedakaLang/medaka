@@ -157,7 +157,10 @@ literal has such a row, and its manifest shows the `*`. Grant exact names. The
 check also says nothing of the port, or of whether the program dials or
 listens: `Net "localhost"` admits every port of that name, either way.
 
-The same check runs in a built binary and under `medaka run`. The tree
+The same check runs in a built binary and under `medaka run`, with one
+exception: `medaka run` opens no socket. A program that reaches a socket
+built-in is refused before it starts, whatever its policy grants, so the host
+check is a built binary's. The tree
 evaluator, `medaka run --engine eval`, compares text where the others compare
 bytes, and so it refuses every path that passes through a name that is not valid
 UTF-8.
@@ -298,8 +301,9 @@ to the elements, by the runtime.
 - `Exec` granted whole lets a started program read any file: the kernel has no
   right to execute a file apart from the right to read it. List the programs
   to keep their reads inside `FileRead`.
-- `Net` is all or nothing for a started program. The hosts a policy names
-  bound the run's own calls only.
+- `Net` is all or nothing for a started program. The hosts a row or a policy
+  names bound the program's own calls only, and `medaka run` makes none: it
+  opens no socket.
 - Every run may read the system's directories (`/usr`, `/bin`, `/sbin`,
   `/lib*`, `/etc`, `/proc`, `/sys`, and the directory `/etc/resolv.conf` links
   to) and use `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
@@ -437,7 +441,8 @@ about elements as warnings, on every run. A note refuses nothing.
 | `FileRead` by element beside `Exec` with no element | a started program can read any file. |
 | an exact `FileWrite` element beside `Exec` | a started program can write every file in that directory. |
 | an exact `FileRead` element that a `FileWrite` element admits, beside `Exec` | a started program can read every file in that directory. |
-| a `Net` pattern with no `/` before its `*` | the pattern also admits a host in another domain. |
+| a `Net` pattern whose `*` ends the host, with no port, path or query after the host | the pattern also admits a host in another domain. |
+| a `*` before the end of a `FileRead`, `FileWrite`, `Exec` or `Net` element, or any `*` in an `Env` element | that `*` is an ordinary character: only a final `*` makes a pattern, and `Env` takes exact names. |
 
 The notes read the manifest and the path of the source file, and nothing else
 of the host. `run --policy` and `test --policy` know the machine they run on,
@@ -509,14 +514,28 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   inherits the working directory, the environment and the standard input of a
   caller that uses `runCommand`, which reads the child's output back through two
   temporary files under `/tmp`, or two unnamed files where it can make none,
-  and needs no file label to do it. Granting
+  and needs no file label to do it. Under the kernel's profile it inherits no
+  other open file: a descriptor the caller was itself started with is closed
+  in the child, so a path such as `/dev/fd/7` in its arguments names nothing
+  there. The caller keeps the descriptor, and `/proc` stays readable under
+  every profile: a pipe or another object with no file name that the caller
+  holds open is still within the child's reach through the caller's entry
+  there, where a named file is judged by its name and refused. Where no
+  profile holds the caller the child inherits them all, as it opens any file
+  by name there. A child started by the `process` module with
+  `Inherit`, which `spawnOptions` starts from, shares the caller's standard
+  streams, so a program with `Exec` and no `Stdout` can still put text on
+  standard output through the program it starts. The working directory given
+  to such a child is entered with no file label, and the error says whether
+  that path exists and whether it is a directory. Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
   (`PYTHONPATH`, `GIT_SSH_COMMAND`). The variables by which the loader and the
   C library load code into a program (`LD_*`, `DYLD_*`, `GCONV_PATH`) are
   refused, unless the caller was itself started with the same value, so
-  `Exec "/usr/bin/true"` runs only `true`. Those three are a list and not a
+  `Exec "/usr/bin/true"` runs only `true`. That exception tells a program with
+  `Exec` and no `Env` whether one of those variables has the value it tried. Those three are a list and not a
   rule: a library can read a variable of its own that names code to load, and
   a program that uses such a library is one the caller can hand code to.
 - **A program the run may write.** A write grant and an `Exec` grant that share
@@ -534,7 +553,7 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   the program. Under a policy only `--allow-internal` on the host's own command
   line lifts the refusal.
 - **Running with no policy.** `medaka run` with no `--policy` performs whatever
-  `main`'s row says, except that it starts no subprocess. The row is still
+  `main`'s row says, except that it starts no subprocess and opens no socket. The row is still
   accurate; nobody has compared it with anything.
 - **`medaka test`.** A `test` block, a doctest and a property are built into a
   real binary and run with no policy, so a test performs whatever its row
@@ -575,6 +594,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   program's whole environment, so reading it takes `FileRead` and not `Env`. A
   bound that names a directory of your own leaves `/proc` out; a bare `FileRead`
   covers it.
+- **Where the program was started.** `canonicalizePath` answers with a file's
+  full path, so a program that may read any relative name learns the directory
+  it was started in, without the `Env` label that `currentDir` takes.
 - **File names that lead to a standard stream.** Writing to `/dev/stdout` or
   `/dev/stderr` is a file write, so it takes `FileWrite` and not `Stdout` or
   `Stderr`, and reading `/dev/stdin` takes `FileRead` and not `Stdin`. A bound

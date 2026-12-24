@@ -1,5 +1,5 @@
 # META
-source_lines=3270
+source_lines=3287
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -825,12 +825,6 @@ public export data EffParamTy =
   | EPName String
   | EPSet (List String)
   | EPProduct (List (String, EffParamTy))
-  -- A qualifier's literal read in a named label's domain, `@FileRead "a/*"`.
-  -- A qualifier names no label of its own, and a path, a program name and
-  -- text each compare one pattern their own way (EFFECTS-SEMANTICS §4.1), so
-  -- the label says which. The identity is the label's, acquired by resolve as
-  -- an atom's is.
-  | EPIn String TyConOrigin String
 
 export
 effAtomBare : String -> EffAtomTy
@@ -1229,7 +1223,6 @@ effParamSurface _ (EPName n) = " " ++ n
 effParamSurface esc (EPSet xs) = " " ++ effSetSurface esc xs
 effParamSurface esc (EPProduct axes) =
   " " ++ join " " (map (a => "\{fst a}=\{effAxisSurface esc (snd a)}") axes)
-effParamSurface esc (EPIn l _ s) = " \{l} \{esc s}"
 
 effAxisSurface : (String -> String) -> EffParamTy -> String
 effAxisSurface esc (EPLit s) = esc s
@@ -1374,7 +1367,7 @@ export
 effParamNames : EffParamTy -> List String
 effParamNames (EPName n) = [n]
 effParamNames (EPProduct axes) = flatMap (a => effParamNames (snd a)) axes
-effParamNames (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
+effParamNames (EPTop | EPLit _ | EPSet _) = []
 
 -- The names a written authority term refers to.
 export
@@ -1385,23 +1378,6 @@ authTermNames ps =
       EPName n => [n]
       _ => [])
     ps
-
--- The labels a written qualifier reads a literal under.
-export
-qualTermLabels : List EffParamTy -> List String
-qualTermLabels ps =
-  flatMap
-    (p => match p
-      EPIn l _ _ => [l]
-      _ => [])
-    ps
-
--- A labelled literal as the parameter its label's own atom would write: the
--- form the domain's readers take.
-export
-unlabelledTerm : EffParamTy -> EffParamTy
-unlabelledTerm (EPIn _ _ s) = EPLit s
-unlabelledTerm p = p
 
 -- The arrow associates right, so only a LEFT operand that is itself an arrow
 -- needs parentheses: `Effect -> Type -> Type` prints bare, and `(Type ->
@@ -3272,6 +3248,47 @@ public export data SiblingPair = SiblingPair {
   spSibling : String,
   spSubject : String,
 }
+
+-- The prelude method each operator is written for.  The typechecker routes an
+-- operator through these (`types/tc_occurrence.mdk`), and a tool that lists the uses
+-- of a method counts the operators that call it (`tools/agent_symbols.mdk`).
+
+-- The `Num` method an arithmetic operator calls.
+export
+arithDispatchMethod : String -> Option String
+arithDispatchMethod "+" = Some "add"
+arithDispatchMethod "-" = Some "sub"
+arithDispatchMethod "*" = Some "mul"
+arithDispatchMethod "/" = Some "div"
+arithDispatchMethod "%" = Some "rem"
+arithDispatchMethod _ = None
+
+-- The method a comparison or `++` calls: `Eq`'s, `Ord`'s, or `Semigroup`'s `append`.
+export
+binopMethod : String -> Option String
+binopMethod "==" = Some "eq"
+binopMethod "/=" = Some "eq"
+binopMethod "<" = Some "lt"
+binopMethod ">" = Some "gt"
+binopMethod "<=" = Some "lte"
+binopMethod ">=" = Some "gte"
+binopMethod "++" = Some "append"
+binopMethod _ = None
+
+-- The class method a binary operator dispatches through: the arithmetic methods
+-- (`arithDispatchMethod`) first, then the comparison/append ones (`binopMethod`).  The two
+-- operator sets are disjoint, so the order does not change any answer.
+export
+binopDispatchMethod : String -> Option String
+binopDispatchMethod op = match arithDispatchMethod op
+  Some method => Some method
+  None => binopMethod op
+
+-- Unary minus is `Num`'s `negate`.  `!` calls no method: it reads a `Ref`.
+export
+unopMethod : String -> Option String
+unopMethod "-" = Some "negate"
+unopMethod _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -3359,7 +3376,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "tyConIdsConflict" ((PVar "o1") (PVar "o2")) (EMatch (ETuple (EApp (EVar "identOriginOf") (EVar "o1")) (EApp (EVar "identOriginOf") (EVar "o2"))) (arm (PTuple (PCon "Some" (PVar "i1")) (PCon "Some" (PVar "i2"))) () (EBinOp "/=" (EVar "i1") (EVar "i2"))) (arm PWild () (EVar "False"))))
 (DData Public "Ty" () ((variant "TyCon" (ConNamed (field "tyConName" (TyCon "String")) (field "tyConLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "tyConOrigin" (TyCon "TyConOrigin")))) (variant "TyVar" (ConPos (TyCon "String"))) (variant "TyApp" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyFun" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyTuple" (ConPos (TyApp (TyCon "List") (TyCon "Ty")))) (variant "TyEffect" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))) (variant "TyConstrained" (ConPos (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Ty"))) (variant "TyNamed" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "EffAtomTy")))) (variant "TyQual" (ConPos (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyRow" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyAuth" (ConPos (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "EffAtomTy" () ((variant "EffAtomTy" (ConNamed (field "eatLabel" (TyCon "String")) (field "eatOrigin" (TyCon "TyConOrigin")) (field "eatParam" (TyCon "EffParamTy")) (field "eatLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "eatPattern" (TyCon "Bool"))))) ())
-(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String")))) ())
+(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))) ())
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3560,7 +3577,6 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "effParamSurface" (PWild (PCon "EPName" (PVar "n"))) (EBinOp "++" (ELit (LString " ")) (EVar "n")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs"))))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "effAxisSurface") (EVar "esc")) (EApp (EVar "snd") (EVar "a"))))) (ELit (LString ""))))) (EVar "axes")))))
-(DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "esc") (EVar "s")))) (ELit (LString ""))))
 (DTypeSig false "effAxisSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EApp (EVar "esc") (EVar "s")))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs")))
@@ -3592,14 +3608,9 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "effParamNames" (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "effParamNames" ((PCon "EPName" (PVar "n"))) (EListLit (EVar "n")))
 (DFunDef false "effParamNames" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EApp (EVar "effParamNames") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
-(DFunDef false "effParamNames" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
+(DFunDef false "effParamNames" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild))) (EListLit))
 (DTypeSig true "authTermNames" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "authTermNames" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPName" (PVar "n")) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))) (EVar "ps")))
-(DTypeSig true "qualTermLabels" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "qualTermLabels" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPIn" (PVar "l") PWild PWild) () (EListLit (EVar "l"))) (arm PWild () (EListLit))))) (EVar "ps")))
-(DTypeSig true "unlabelledTerm" (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))
-(DFunDef false "unlabelledTerm" ((PCon "EPIn" PWild PWild (PVar "s"))) (EApp (EVar "EPLit") (EVar "s")))
-(DFunDef false "unlabelledTerm" ((PVar "p")) (EVar "p"))
 (DTypeSig false "kindAnnArg" (TyFun (TyCon "KindAnn") (TyCon "String")))
 (DFunDef false "kindAnnArg" ((PAs "k" (PCon "KindArrow" PWild PWild))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "k")))) (ELit (LString ")"))))
 (DFunDef false "kindAnnArg" ((PVar "k")) (EApp (EVar "kindAnnSource") (EVar "k")))
@@ -3985,6 +3996,27 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapKvsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapKvsB" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "k2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "k"))) (DoLet false false (PTuple (PVar "v2") (PVar "c2")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "v"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c3")) (EApp (EApp (EVar "mapKvsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "k2") (EVar "v2")) (EVar "rest2")) (EBinOp "||" (EBinOp "||" (EVar "c1") (EVar "c2")) (EVar "c3"))))))
 (DData Public "SiblingPair" () ((variant "SiblingPair" (ConNamed (field "spSibling" (TyCon "String")) (field "spSubject" (TyCon "String"))))) ())
+(DTypeSig true "arithDispatchMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "+"))) (EApp (EVar "Some") (ELit (LString "add"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "-"))) (EApp (EVar "Some") (ELit (LString "sub"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "*"))) (EApp (EVar "Some") (ELit (LString "mul"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "/"))) (EApp (EVar "Some") (ELit (LString "div"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "%"))) (EApp (EVar "Some") (ELit (LString "rem"))))
+(DFunDef false "arithDispatchMethod" (PWild) (EVar "None"))
+(DTypeSig true "binopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "binopMethod" ((PLit (LString "=="))) (EApp (EVar "Some") (ELit (LString "eq"))))
+(DFunDef false "binopMethod" ((PLit (LString "/="))) (EApp (EVar "Some") (ELit (LString "eq"))))
+(DFunDef false "binopMethod" ((PLit (LString "<"))) (EApp (EVar "Some") (ELit (LString "lt"))))
+(DFunDef false "binopMethod" ((PLit (LString ">"))) (EApp (EVar "Some") (ELit (LString "gt"))))
+(DFunDef false "binopMethod" ((PLit (LString "<="))) (EApp (EVar "Some") (ELit (LString "lte"))))
+(DFunDef false "binopMethod" ((PLit (LString ">="))) (EApp (EVar "Some") (ELit (LString "gte"))))
+(DFunDef false "binopMethod" ((PLit (LString "++"))) (EApp (EVar "Some") (ELit (LString "append"))))
+(DFunDef false "binopMethod" (PWild) (EVar "None"))
+(DTypeSig true "binopDispatchMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "binopDispatchMethod" ((PVar "op")) (EMatch (EApp (EVar "arithDispatchMethod") (EVar "op")) (arm (PCon "Some" (PVar "method")) () (EApp (EVar "Some") (EVar "method"))) (arm (PCon "None") () (EApp (EVar "binopMethod") (EVar "op")))))
+(DTypeSig true "unopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unopMethod" ((PLit (LString "-"))) (EApp (EVar "Some") (ELit (LString "negate"))))
+(DFunDef false "unopMethod" (PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -4072,7 +4104,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "tyConIdsConflict" ((PVar "o1") (PVar "o2")) (EMatch (ETuple (EApp (EVar "identOriginOf") (EVar "o1")) (EApp (EVar "identOriginOf") (EVar "o2"))) (arm (PTuple (PCon "Some" (PVar "i1")) (PCon "Some" (PVar "i2"))) () (EBinOp "/=" (EVar "i1") (EVar "i2"))) (arm PWild () (EVar "False"))))
 (DData Public "Ty" () ((variant "TyCon" (ConNamed (field "tyConName" (TyCon "String")) (field "tyConLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "tyConOrigin" (TyCon "TyConOrigin")))) (variant "TyVar" (ConPos (TyCon "String"))) (variant "TyApp" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyFun" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyTuple" (ConPos (TyApp (TyCon "List") (TyCon "Ty")))) (variant "TyEffect" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))) (variant "TyConstrained" (ConPos (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Ty"))) (variant "TyNamed" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "EffAtomTy")))) (variant "TyQual" (ConPos (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyRow" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyAuth" (ConPos (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "EffAtomTy" () ((variant "EffAtomTy" (ConNamed (field "eatLabel" (TyCon "String")) (field "eatOrigin" (TyCon "TyConOrigin")) (field "eatParam" (TyCon "EffParamTy")) (field "eatLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "eatPattern" (TyCon "Bool"))))) ())
-(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String")))) ())
+(DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))) ())
 (DTypeSig true "effAtomBare" (TyFun (TyCon "String") (TyCon "EffAtomTy")))
 (DFunDef false "effAtomBare" ((PVar "l")) (ERecordCreate "EffAtomTy" ((fa "eatLabel" (EVar "l")) (fa "eatOrigin" (EVar "OriginUnresolved")) (fa "eatParam" (EVar "EPTop")) (fa "eatLoc" (EVar "None")) (fa "eatPattern" (EVar "False")))))
 (DTypeSig true "patBoundNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -4273,7 +4305,6 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "effParamSurface" (PWild (PCon "EPName" (PVar "n"))) (EBinOp "++" (ELit (LString " ")) (EVar "n")))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs"))))
 (DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (ELit (LString " ")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "fst") (EVar "a")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "effAxisSurface") (EVar "esc")) (EApp (EVar "snd") (EVar "a"))))) (ELit (LString ""))))) (EVar "axes")))))
-(DFunDef false "effParamSurface" ((PVar "esc") (PCon "EPIn" (PVar "l") PWild (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "esc") (EVar "s")))) (ELit (LString ""))))
 (DTypeSig false "effAxisSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPLit" (PVar "s"))) (EApp (EVar "esc") (EVar "s")))
 (DFunDef false "effAxisSurface" ((PVar "esc") (PCon "EPSet" (PVar "xs"))) (EApp (EApp (EVar "effSetSurface") (EVar "esc")) (EVar "xs")))
@@ -4305,14 +4336,9 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "effParamNames" (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "effParamNames" ((PCon "EPName" (PVar "n"))) (EListLit (EVar "n")))
 (DFunDef false "effParamNames" ((PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EApp (EVar "effParamNames") (EApp (EVar "snd") (EVar "a"))))) (EVar "axes")))
-(DFunDef false "effParamNames" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
+(DFunDef false "effParamNames" ((POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild))) (EListLit))
 (DTypeSig true "authTermNames" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "authTermNames" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPName" (PVar "n")) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))) (EVar "ps")))
-(DTypeSig true "qualTermLabels" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "qualTermLabels" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EMatch (EVar "p") (arm (PCon "EPIn" (PVar "l") PWild PWild) () (EListLit (EVar "l"))) (arm PWild () (EListLit))))) (EVar "ps")))
-(DTypeSig true "unlabelledTerm" (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))
-(DFunDef false "unlabelledTerm" ((PCon "EPIn" PWild PWild (PVar "s"))) (EApp (EVar "EPLit") (EVar "s")))
-(DFunDef false "unlabelledTerm" ((PVar "p")) (EVar "p"))
 (DTypeSig false "kindAnnArg" (TyFun (TyCon "KindAnn") (TyCon "String")))
 (DFunDef false "kindAnnArg" ((PAs "k" (PCon "KindArrow" PWild PWild))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "k")))) (ELit (LString ")"))))
 (DFunDef false "kindAnnArg" ((PVar "k")) (EApp (EVar "kindAnnSource") (EVar "k")))
@@ -4698,3 +4724,24 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapKvsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapKvsB" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "k2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "k"))) (DoLet false false (PTuple (PVar "v2") (PVar "c2")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "v"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c3")) (EApp (EApp (EVar "mapKvsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EVar "k2") (EVar "v2")) (EVar "rest2")) (EBinOp "||" (EBinOp "||" (EVar "c1") (EVar "c2")) (EVar "c3"))))))
 (DData Public "SiblingPair" () ((variant "SiblingPair" (ConNamed (field "spSibling" (TyCon "String")) (field "spSubject" (TyCon "String"))))) ())
+(DTypeSig true "arithDispatchMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "+"))) (EApp (EVar "Some") (ELit (LString "add"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "-"))) (EApp (EVar "Some") (ELit (LString "sub"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "*"))) (EApp (EVar "Some") (ELit (LString "mul"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "/"))) (EApp (EVar "Some") (ELit (LString "div"))))
+(DFunDef false "arithDispatchMethod" ((PLit (LString "%"))) (EApp (EVar "Some") (ELit (LString "rem"))))
+(DFunDef false "arithDispatchMethod" (PWild) (EVar "None"))
+(DTypeSig true "binopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "binopMethod" ((PLit (LString "=="))) (EApp (EVar "Some") (ELit (LString "eq"))))
+(DFunDef false "binopMethod" ((PLit (LString "/="))) (EApp (EVar "Some") (ELit (LString "eq"))))
+(DFunDef false "binopMethod" ((PLit (LString "<"))) (EApp (EVar "Some") (ELit (LString "lt"))))
+(DFunDef false "binopMethod" ((PLit (LString ">"))) (EApp (EVar "Some") (ELit (LString "gt"))))
+(DFunDef false "binopMethod" ((PLit (LString "<="))) (EApp (EVar "Some") (ELit (LString "lte"))))
+(DFunDef false "binopMethod" ((PLit (LString ">="))) (EApp (EVar "Some") (ELit (LString "gte"))))
+(DFunDef false "binopMethod" ((PLit (LString "++"))) (EApp (EVar "Some") (ELit (LString "append"))))
+(DFunDef false "binopMethod" (PWild) (EVar "None"))
+(DTypeSig true "binopDispatchMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "binopDispatchMethod" ((PVar "op")) (EMatch (EApp (EVar "arithDispatchMethod") (EVar "op")) (arm (PCon "Some" (PVar "method")) () (EApp (EVar "Some") (EVar "method"))) (arm (PCon "None") () (EApp (EVar "binopMethod") (EVar "op")))))
+(DTypeSig true "unopMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "unopMethod" ((PLit (LString "-"))) (EApp (EVar "Some") (ELit (LString "negate"))))
+(DFunDef false "unopMethod" (PWild) (EVar "None"))

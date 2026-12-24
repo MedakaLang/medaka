@@ -92,7 +92,7 @@ import array.{partitionPoint}
 import list.{last, sortBy}
 import hex as Hex
 import bytes as B
-import support.char.{isUpper, isIdentChar}
+import support.char.{hiddenAlone, hiddenInSource, isUpper, isIdentChar}
 import frontend.lex_literal.{readCharacter, readByteLiteral}
 import string as S
 
@@ -931,50 +931,6 @@ escapeByteLit n = match charFromCode n
 
 byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
-
--- Written raw, the character cannot be seen in source, moves the text around
--- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),
--- the soft hyphen, the zero width space, a directional mark or control, a line
--- or paragraph separator, the word joiner and the invisible operators, the
--- byte order mark, an interlinear annotation character, the object
--- replacement and replacement characters. The printer writes a literal from its
--- value, so this decides the spelling whatever the author wrote. The ranges
--- are tests in the function, not a table: a top-level value of this module is
--- initialised after the globals of modules that reach the printer.
-export
-hiddenInSource : Int -> Bool
-hiddenInSource n
-  | n < 127 = n < 32
-  | n < 160 = True
-  | otherwise =
-    n == 0xAD
-      || n == 0x61C
-      || n == 0x180E
-      || n == 0x200B
-      || within 0x200E 0x200F n
-      || within 0x2028 0x202E n
-      || within 0x2060 0x206F n
-      || n == 0xFEFF
-      || within 0xFFF9 0xFFFD n
-
--- Also hidden when it is a char literal's whole content, though it belongs
--- raw in running text: a space other than U+0020, a joiner (emoji sequences,
--- Indic and Persian text), a variation selector, a tag character.
-hiddenAlone : Int -> Bool
-hiddenAlone n =
-  hiddenInSource n
-    || n == 0xA0
-    || n == 0x1680
-    || within 0x2000 0x200A n
-    || within 0x200C 0x200D n
-    || n == 0x202F
-    || n == 0x205F
-    || n == 0x3000
-    || within 0xFE00 0xFE0F n
-    || within 0xE0000 0xE0FFF n
-
-within : Int -> Int -> Int -> Bool
-within lo hi n = n >= lo && n <= hi
 
 -- `\u{...}` with an even number of hex digits.
 unicodeEscape : Int -> String

@@ -23,6 +23,7 @@ import tools.packed_index.{
   TokenRow(..), defsOf, importSitesOf, looseUsesOf, packedTexts, tokenRowsIn,
   usesOf
 }
+import tools.doc.{docsAbove}
 import tools.index_entry.{decodeEntry, encodeEntry}
 import tools.index_store.{storeIn}
 import tools.refindex.{Held(..), ImplSite(..)}
@@ -758,7 +759,10 @@ test "a name's definition, references, implementations and search follow its bin
             [("size : Shape -> Int", "")]
             (map
               (d => (d.dtSignature, d.dtDoc))
-              (detailsOf snap (toList (at "main.mdk: ^size : Shape -> Int")))),
+              (detailsOf
+                docsAbove
+                snap
+                (toList (at "main.mdk: ^size : Shape -> Int")))),
         ),
         (
           "a type's doc",
@@ -766,7 +770,10 @@ test "a name's definition, references, implementations and search follow its bin
             ["A flat figure."]
             (map
               (d => trim d.dtDoc)
-              (detailsOf snap (toList (at "main.mdk: size : ^Shape -> Int")))),
+              (detailsOf
+                docsAbove
+                snap
+                (toList (at "main.mdk: size : ^Shape -> Int")))),
         ),
         (
           "a function's body is its signature and every clause",

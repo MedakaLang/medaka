@@ -1,5 +1,5 @@
 # META
-source_lines=118
+source_lines=169
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared ASCII Char -> Bool predicates for the self-hosted compiler stages.
@@ -120,6 +120,57 @@ startsIdent : String -> Bool
 startsIdent s =
   let cs = stringToChars (stringSlice 0 1 s)
   arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
+
+-- Written raw, the character cannot be seen in source, moves the text around
+-- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),
+-- the soft hyphen, the zero width space, a directional mark or control, a line
+-- or paragraph separator, the word joiner and the invisible operators, the
+-- byte order mark, an interlinear annotation character, the object
+-- replacement and replacement characters. The printer writes a literal
+-- from its value, so this decides the spelling whatever the author wrote, and
+-- a manifest writes a path or a host with it. The ranges are tests in the
+-- function, not a table: a top-level value of a module is initialised after
+-- the globals of the modules that reach it.
+export
+hiddenInSource : Int -> Bool
+hiddenInSource n
+  | n < 127 = n < 32
+  | n < 160 = True
+  | otherwise =
+    n == 0xAD
+      || n == 0x61C
+      || n == 0x180E
+      || n == 0x200B
+      || n >= 0x200E && n <= 0x200F
+      || n >= 0x2028 && n <= 0x202E
+      || n >= 0x2060 && n <= 0x206F
+      || n == 0xFEFF
+      || n >= 0xFFF9 && n <= 0xFFFD
+
+-- Also hidden when it is a char literal's whole content, though it belongs
+-- raw in running text: a space other than U+0020, a joiner (emoji sequences,
+-- Indic and Persian text), a variation selector, a tag character, and the
+-- letters that draw as a blank (the Hangul fillers, the blank Braille
+-- pattern).
+export
+hiddenAlone : Int -> Bool
+hiddenAlone n =
+  hiddenInSource n
+    || n == 0xA0
+    || n == 0x34F
+    || n >= 0x115F && n <= 0x1160
+    || n == 0x1680
+    || n >= 0x180B && n <= 0x180F
+    || n >= 0x2000 && n <= 0x200A
+    || n >= 0x200C && n <= 0x200D
+    || n == 0x202F
+    || n == 0x205F
+    || n == 0x2800
+    || n == 0x3000
+    || n == 0x3164
+    || n >= 0xFE00 && n <= 0xFE0F
+    || n == 0xFFA0
+    || n >= 0xE0000 && n <= 0xE0FFF
 # DESUGAR
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DTypeSig true "isSp" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -163,6 +214,10 @@ startsIdent s =
 (DFunDef false "endsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EApp (EVar "startsIdent") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s"))))))
 (DTypeSig false "startsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
+(DTypeSig true "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8206))) (EBinOp "<=" (EVar "n") (ELit (LInt 8207))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8232))) (EBinOp "<=" (EVar "n") (ELit (LInt 8238))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8288))) (EBinOp "<=" (EVar "n") (ELit (LInt 8303))))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65529))) (EBinOp "<=" (EVar "n") (ELit (LInt 65533))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 847)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4447))) (EBinOp "<=" (EVar "n") (ELit (LInt 4448))))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 6155))) (EBinOp "<=" (EVar "n") (ELit (LInt 6159))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8192))) (EBinOp "<=" (EVar "n") (ELit (LInt 8202))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8204))) (EBinOp "<=" (EVar "n") (ELit (LInt 8205))))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 10240)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EBinOp "==" (EVar "n") (ELit (LInt 12644)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65024))) (EBinOp "<=" (EVar "n") (ELit (LInt 65039))))) (EBinOp "==" (EVar "n") (ELit (LInt 65440)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 917504))) (EBinOp "<=" (EVar "n") (ELit (LInt 921599))))))
 # MARK
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DTypeSig true "isSp" (TyFun (TyCon "Char") (TyCon "Bool")))
@@ -206,3 +261,7 @@ startsIdent s =
 (DFunDef false "endsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EApp (EVar "startsIdent") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s"))))))
 (DTypeSig false "startsIdent" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsIdent" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")))))))
+(DTypeSig true "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8206))) (EBinOp "<=" (EVar "n") (ELit (LInt 8207))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8232))) (EBinOp "<=" (EVar "n") (ELit (LInt 8238))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8288))) (EBinOp "<=" (EVar "n") (ELit (LInt 8303))))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65529))) (EBinOp "<=" (EVar "n") (ELit (LInt 65533))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 847)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 4447))) (EBinOp "<=" (EVar "n") (ELit (LInt 4448))))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 6155))) (EBinOp "<=" (EVar "n") (ELit (LInt 6159))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8192))) (EBinOp "<=" (EVar "n") (ELit (LInt 8202))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 8204))) (EBinOp "<=" (EVar "n") (ELit (LInt 8205))))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 10240)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EBinOp "==" (EVar "n") (ELit (LInt 12644)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65024))) (EBinOp "<=" (EVar "n") (ELit (LInt 65039))))) (EBinOp "==" (EVar "n") (ELit (LInt 65440)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 917504))) (EBinOp "<=" (EVar "n") (ELit (LInt 921599))))))

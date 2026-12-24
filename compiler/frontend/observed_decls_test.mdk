@@ -2,7 +2,7 @@
 
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, labelFail}
 import frontend.desugar.{desugarIn}
-import frontend.observed_decls.{observedDecls}
+import frontend.observed_decls.{ObservedParts, observedDecls, observedParts}
 import frontend.parser.{parse}
 import string.{replaceAll}
 import support.ordmap.{omEmpty, omFromNames}
@@ -47,6 +47,17 @@ twice n = n * 2
 
 hidden : Int -> String
 hidden n = intToString n
+
+export
+bound : Int
+bound = 6
+
+export
+least : Ord a => a -> a
+least = minOf
+
+minOf : Ord a => a -> a
+minOf x = min x x
 """
 
 seen : String -> String
@@ -77,6 +88,12 @@ test "another module reads no line and no signed function's body" = expectAll [
     "a comment"
     (expectUnseen "public export data Box" "-- a box\npublic export data Box"),
   labelFail "a signed function's body" (expectUnseen "\"n=\"" "\"m=\""),
+  labelFail
+    "the body of a definition with no parameter whose signature writes no context"
+    (expectUnseen "bound = 6" "bound = 7"),
+  labelFail
+    "that body when it stops being a value"
+    (expectUnseen "bound = 6" "bound = defaultSize 2"),
 ]
 
 test "another module reads types, unsigned bodies and parameterless impl methods" = expectAll
@@ -91,6 +108,9 @@ test "another module reads types, unsigned bodies and parameterless impl methods
     labelFail
       "a parameterless impl method's body"
       (expectSeen "_ => \"box\"" "_ => \"crate\""),
+    labelFail
+      "the body of a definition with no parameter whose signature writes a context"
+      (expectSeen "least = minOf" "least = x => minOf x"),
   ]
 
 test "another module reads no name the module keeps to itself" = expectAll [
@@ -147,3 +167,181 @@ test "a test sibling reads the names the module keeps to itself" = expectAll [
     "the sibling's text holds the importer's"
     (expectNotEqual (seenBySibling observedSource) (seen observedSource)),
 ]
+
+-- `observedParts`: the same text with the signatures that are read by name
+-- taken out of it.
+
+partsOf : String -> ObservedParts
+partsOf text = observedParts omEmpty "m" (desugarIn "m" (parse text))
+
+partsSource : String
+partsSource =
+  """
+export
+describe : Int -> String
+describe n = "n=" ++ intToString n
+
+export
+helped : Int -> Int
+helped n = n + 1
+
+export
+unsigned n = helped n
+
+export
+limit : Int
+limit = 6
+
+export
+least : Ord a => a -> a
+least = helper
+
+helper : Ord a => a -> a
+helper x = min x x
+
+hidden : Int -> String
+hidden n = intToString n
+"""
+
+test "a signature stands alone when no body another module reads names it" = expectAll
+  [
+    labelFail
+      "the exported names whose definition is not read, less the one an unsigned body calls"
+      (expectEqual
+        ["describe", "limit"]
+        (map fst (partsOf partsSource).opSigned)),
+    labelFail
+      "a signature that stands alone is no part of the rest"
+      (expectEqual
+        (partsOf partsSource).opRest
+        (partsOf
+          (replaceAll
+            "describe : Int -> String"
+            "describe : Int -> Int"
+            partsSource)).opRest),
+    labelFail
+      "and its own text follows it"
+      (expectNotEqual
+        (partsOf partsSource).opSigned
+        (partsOf
+          (replaceAll
+            "describe : Int -> String"
+            "describe : Int -> Int"
+            partsSource)).opSigned),
+    labelFail
+      "a new exported function leaves the rest and the other signatures"
+      (expectEqual
+        ((partsOf partsSource).opRest, ["describe", "limit", "extra"])
+        (
+          (partsOf
+            (partsSource
+              ++ "\nexport\nextra : Int -> Int\nextra n = n\n")).opRest,
+          map
+            fst
+            (partsOf
+              (partsSource
+                ++ "\nexport\nextra : Int -> Int\nextra n = n\n")).opSigned,
+        )),
+    labelFail
+      "the signature of a function an unsigned body calls stays in the rest"
+      (expectNotEqual
+        (partsOf partsSource).opRest
+        (partsOf
+          (replaceAll
+            "helped : Int -> Int"
+            "helped : Int -> Bool"
+            partsSource)).opRest),
+    labelFail
+      "the bodies the rest keeps mention the names they are read against"
+      (expectEqual
+        ["helped"]
+        (filter (== "helped") (partsOf partsSource).opMentions)),
+  ]
+
+test "no signature stands alone in a module whose test sibling the program holds" =
+  expectEqual
+    []
+    (observedParts
+      (omFromNames ["m", "m_test"] omEmpty)
+      "m"
+      (desugarIn "m" (parse partsSource))).opSigned
+
+-- An import in what another module reads: the modules, and of the functions
+-- it lists those a declaration the other module reads writes.
+
+importingSource : String
+importingSource =
+  """
+import far.{Far, reach, measure as width, used}
+import wide.*
+
+export
+through n = used n
+
+export
+signed : Int -> Far
+signed n = reach (width n)
+"""
+
+reExportingSource : String
+reExportingSource =
+  """
+export import far.{reach}
+
+export
+signed : Int -> Int
+signed n = n
+"""
+
+seenImporting : String -> String -> String
+seenImporting from to = seen (replaceAll from to importingSource)
+
+test "another module reads of an import its modules and the functions a read declaration writes" = expectAll
+  [
+    labelFail
+      "a function listed for a signed function's body"
+      (expectEqual
+        (seen importingSource)
+        (seenImporting "reach, " "reach, extra, ")),
+    labelFail
+      "a function no longer listed, that a signed function's body called"
+      (expectEqual (seen importingSource) (seenImporting "reach, " "")),
+    labelFail
+      "a function listed under another name, for a signed function's body"
+      (expectEqual
+        (seen importingSource)
+        (seenImporting "measure as width" "measure as span")),
+    labelFail
+      "the function an unsigned body calls, no longer listed"
+      (expectNotEqual (seen importingSource) (seenImporting ", used" "")),
+    labelFail
+      "the function an unsigned body calls, listed as another's name"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting ", used" ", other as used")),
+    labelFail
+      "a type listed"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "Far, " "Far, Near, ")),
+    labelFail
+      "a type listed with its constructors"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "Far, " "Far(..), ")),
+    labelFail
+      "another module imported"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "import wide.*" "import wide.*\nimport more.{reach}")),
+    labelFail
+      "a module's names listed where every one was imported"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "import wide.*" "import wide.{reach}")),
+    labelFail
+      "a re-exported import that lists one function more"
+      (expectNotEqual
+        (seen reExportingSource)
+        (seen (replaceAll "reach" "reach, extra" reExportingSource))),
+  ]

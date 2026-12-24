@@ -1,0 +1,23 @@
+#!/bin/sh
+# bu_round3b.sh: more by-name cases, the read check over the whole compiler, then the
+# earlier rounds again.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk; L=$T/stdlib/list.mdk
+base() { cp $S/util.mdk.orig $U; cp $S/list.mdk.orig $L; }
+base
+echo "== read check: every unit lowered again against what it read by name alone"
+D=$S/prof.bu.chk; rm -rf $D $S/bu.chk.m $S/bu.chk.u; mkdir -p $D/units $S/bu.chk.m $S/bu.chk.u
+( cd $T && env MEDAKA_UNIT_READ_CHECK=1 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$S/bu.chk.u MEDAKA_UNIT_COMPILER=ab-compare \
+  MEDAKA_MODULE_STORE=$S/bu.chk.m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=3 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  nice -n 5 systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 \
+  $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err )
+echo "  rc=$? units stored: $(ls $S/bu.chk.u | grep -c '\.ll$') | $(grep -v '^warning: this' $D/err | head -3 | cut -c1-200)"
+sed 's#.*/##' $D/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.warm/units/manifest > $S/bu.mb; cmp -s $S/bu.ma $S/bu.mb && echo "  the keys of an unchecked emission" || echo "  KEYS DIFFER FROM AN UNCHECKED EMISSION"
+rm -rf $S/bu.chk.m $S/bu.chk.u
+sh $S/bu_run.sh warm warm
+echo "== n6 a new exported wrapper of a method (head debug)"; printf '\nexport\nprobeShow : Int -> String\nprobeShow n = debug n\n' >> $U; sh $S/bu_case.sh n6; base
+echo "== n8 a new exported function of a name many modules bind (acc)"; printf '\nexport\nacc : Int -> Int\nacc n = n + n\n' >> $U; sh $S/bu_case.sh n8; base
+echo "== n9 a new exported function in a stdlib module nearly every module sees (list)"; printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $L; cmp -s $L $S/list.mdk.orig && echo "  EDIT NOT APPLIED"; sh $S/bu_case.sh n9; base
+uptime
+BIN=$BIN sh $S/bu_all.sh
+BIN=$BIN sh $S/bu_round2.sh

@@ -1,0 +1,16 @@
+#!/bin/sh
+# bu_case.sh <label>: with the edit already applied to the scratch tree, emit over the
+# snapshot stores and from nothing, and compare what the two leave: every unit's IR
+# file by name and bytes, and the entry's IR.
+L="$1"; S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+sh $S/bu_run.sh $L stat
+ls $S/bu.snap/u | grep '\.ll$' | sort > $S/bu.before.lst; ls $S/bu.inc.u | grep '\.ll$' | sort > $S/bu.after.lst
+echo "  units lowered: $(comm -13 $S/bu.before.lst $S/bu.after.lst | grep -vc '^prog-')"
+[ "${NOFULL:-}" = 1 ] && exit 0
+sh $S/bu_run.sh $L.full full
+A=$S/prof.bu.$L; B=$S/prof.bu.$L.full; bad=0
+sed 's#.*/##' $A/units/manifest > $S/bu.ma; sed 's#.*/##' $B/units/manifest > $S/bu.mb
+cmp -s $S/bu.ma $S/bu.mb || { echo "  MANIFEST KEYS DIFFER: $(diff $S/bu.ma $S/bu.mb | grep -c '^<') lines"; bad=1; }
+n=0; paste $A/units/manifest $B/units/manifest | while read a b; do cmp -s "$a" "$b" || echo "  UNIT IR DIFFERS: $a"; done | head -5
+cmp -s $A/out.ll $B/out.ll || { echo "  ENTRY IR DIFFERS"; bad=1; }
+[ $bad = 0 ] && echo "  same as from nothing: $(wc -l < $A/units/manifest) units and the entry"

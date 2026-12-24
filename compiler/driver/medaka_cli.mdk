@@ -194,6 +194,7 @@ import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{checkChangedText, runMcpServer}
+import tools.index_maker.{noteMaker}
 import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
@@ -471,6 +472,9 @@ runNamedVerb () =
   stageCountInit ()
   let sources = buildSources ()
   checkSourceStaleness sources (args ())
+  -- The one moment this is known of a compiler: later its sources are edited, and a
+  -- server that starts then finds its index code named here.
+  if sources == MatchingSources then noteMaker (buildFingerprint ())
   runCli sources
   stageDump ()
 

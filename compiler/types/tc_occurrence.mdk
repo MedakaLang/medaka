@@ -145,6 +145,9 @@ import types.tc_shadow.{
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
 import frontend.ast.{
+  arithDispatchMethod,
+  binopMethod,
+  unopMethod,
   methodLevelConstraints,
   FieldAssign(..),
   ImplSource,
@@ -1398,15 +1401,6 @@ recordBinopSite mctx node op dref m = match binopMethod op
 -- prelude Num declaration is present; UObligation remains the checker channel.
 -- Without the prelude, the same method arm retains the scalar deferred stamp.
 -- Non-arithmetic operators use the legacy comparison/append recorder.
-export
-arithDispatchMethod : String -> Option String
-arithDispatchMethod "+" = Some "add"
-arithDispatchMethod "-" = Some "sub"
-arithDispatchMethod "*" = Some "mul"
-arithDispatchMethod "/" = Some "div"
-arithDispatchMethod "%" = Some "rem"
-arithDispatchMethod _ = None
-
 -- [node] is the operator's own node, whose route cell [dref] is.
 export
 recordBinopGoals : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
@@ -1445,40 +1439,6 @@ recordBinopGoals mctx node op dref m = match arithDispatchMethod op
     else
       pushArithGoal mctx node dref m (freshEvId mctx ())
   None => recordBinopSite mctx node op dref m
-
--- Roadmap #18a: `++` is the surface operator for `Semigroup`'s `append`, so it
--- joins the comparison operators on the recordBinopSite/resolveBinopSites seam —
--- a ground non-builtin operand (a user `impl Semigroup MyRope`) gets its route
--- stamped and rewriteBinopExpr turns the EBinOp into an `EMethodAt "append"`
--- application.  The builtin String/List appends never route (binopBuiltinHead) —
--- see the recursion note there.
-export
-binopMethod : String -> Option String
-binopMethod "==" = Some "eq"
-binopMethod "/=" = Some "eq"
-binopMethod "<" = Some "lt"
-binopMethod ">" = Some "gt"
-binopMethod "<=" = Some "lte"
-binopMethod ">=" = Some "gte"
-binopMethod "++" = Some "append"
-binopMethod _ = None
-
--- The class method a binary operator dispatches through: the arithmetic methods
--- (`arithDispatchMethod`) first, then the comparison/append ones (`binopMethod`).  The two
--- operator sets are disjoint, so the order does not change any answer.
-export
-binopDispatchMethod : String -> Option String
-binopDispatchMethod op = match arithDispatchMethod op
-  Some method => Some method
-  None => binopMethod op
-
--- Roadmap #18c: `-` (unary minus) is the surface operator for `Num`'s `negate`,
--- joining `++`/comparisons on the record*Site/resolve*Sites/rewrite*Expr seam.
--- `!` never routes — Bool negation is not a typeclass method.
-export
-unopMethod : String -> Option String
-unopMethod "-" = Some "negate"
-unopMethod _ = None
 
 -- The EUnOp analogue of recordBinopGoals: stash a pending unop site for `-`
 -- (nothing for `!`).  `-` is `Num`'s `negate`, so like binary arithmetic it carries

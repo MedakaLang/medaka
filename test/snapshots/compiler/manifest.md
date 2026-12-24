@@ -1,5 +1,5 @@
 # META
-source_lines=591
+source_lines=624
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -32,7 +32,7 @@ import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
   chars, toUpperAscii, join
 }
-import support.char.{isControlChar}
+import support.char.{hiddenAlone, isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{escOneHex2}
 
@@ -372,6 +372,39 @@ controlsEscaped text = stringConcat (map spelled (chars text))
       let inner = L.drop 1 (chars quoted)
       fromChars (L.take (length inner - 1) inner)
 
+{- | [text] as a TOML basic string, its quotes included. A control character
+   is written as its escape, and so is every character a reader cannot see
+   (`hiddenAlone`): the string is read by whoever grants what it names, and a
+   direction override or a zero-width character makes it display as other
+   text.
+
+   > tomlQuoted "in/a b.txt"
+   "\"in/a b.txt\""
+
+   > tomlQuoted "a\u{202e}b\u{9b}"
+   "\"a\\u202eb\\u009b\""
+
+   > tomlQuoted "\u{e0061}"
+   "\"\\U000e0061\"" -}
+export
+tomlQuoted : String -> String
+tomlQuoted text = "\"\{stringConcat (map tomlChar (chars text))}\""
+
+tomlChar : Char -> String
+tomlChar c
+  | c == '\\' = "\\\\"
+  | c == '"' = "\\\""
+  | isControlChar c || hiddenAlone (charCode c) = codeEscape (charCode c)
+  | otherwise = fromChars [c]
+
+-- TOML's escape for the code point [n]: four hexadecimal digits, or eight
+-- where four do not hold it.
+codeEscape : Int -> String
+codeEscape n
+  | n < 0x10000 = "\\u\{escOneHex2 (n / 256)}\{escOneHex2 (n % 256)}"
+  | otherwise =
+    "\\U00\{escOneHex2 (n / 65536)}\{escOneHex2 (n / 256 % 256)}\{escOneHex2 (n % 256)}"
+
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}
 export
@@ -598,7 +631,7 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parseKeepingRepeats" false))))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "chars" false) (mem "toUpperAscii" false) (mem "join" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
+(DUse false (UseGroup ("support" "char") ((mem "hiddenAlone" false) (mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
 (DData Public "Opener" () ((variant "OpensString" (ConPos (TyCon "String"))) (variant "OpensArray" (ConPos (TyCon "String")))) ())
@@ -654,6 +687,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EVar "map") (EVar "charCode")) (EApp (EApp (EVar "find") (EVar "isControlChar")) (EApp (EVar "chars") (EVar "value")))))
 (DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EVar "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "chars") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EVar "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "spelled")) (EApp (EVar "chars") (EVar "text"))))))
+(DTypeSig true "tomlQuoted" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "tomlQuoted" ((PVar "text")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "tomlChar")) (EApp (EVar "chars") (EVar "text")))))) (ELit (LString "\""))))
+(DTypeSig false "tomlChar" (TyFun (TyCon "Char") (TyCon "String")))
+(DFunDef false "tomlChar" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (ELit (LString "\\\"")) (EIf (EBinOp "||" (EApp (EVar "isControlChar") (EVar "c")) (EApp (EVar "hiddenAlone") (EApp (EVar "charCode") (EVar "c")))) (EApp (EVar "codeEscape") (EApp (EVar "charCode") (EVar "c"))) (EIf (EVar "otherwise") (EApp (EVar "fromChars") (EListLit (EVar "c"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "codeEscape" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codeEscape" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 65536))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\u")) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "/" (EVar "n") (ELit (LInt 256)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256)))))) (ELit (LString ""))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\U00")) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "/" (EVar "n") (ELit (LInt 65536)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "%" (EBinOp "/" (EVar "n") (ELit (LInt 256))) (ELit (LInt 256)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256)))))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "manifestThere" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -703,7 +742,7 @@ linesOfKey inSection key ls = go "" ls
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "parseKeepingRepeats" false))))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "lines" false) (mem "trimAscii" false) (mem "drop" false) (mem "fromChars" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "chars" false) (mem "toUpperAscii" false) (mem "join" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isControlChar" false))))
+(DUse false (UseGroup ("support" "char") ((mem "hiddenAlone" false) (mem "isControlChar" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escOneHex2" false))))
 (DData Public "Opener" () ((variant "OpensString" (ConPos (TyCon "String"))) (variant "OpensArray" (ConPos (TyCon "String")))) ())
@@ -759,6 +798,12 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "controlIn" ((PVar "value")) (EApp (EApp (EMethodRef "map") (EVar "charCode")) (EApp (EApp (EDictApp "find") (EVar "isControlChar")) (EApp (EVar "chars") (EVar "value")))))
 (DTypeSig true "controlsEscaped" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "controlsEscaped" ((PVar "text")) (ELetGroup ((lgb "spelled" (clause ((PVar "c")) (EIf (EApp (EVar "isControlChar") (EVar "c")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "TString") (EApp (EVar "fromChars") (EListLit (EVar "c")))) (EMethodRef "display")) (EVar "unquoted")) (EApp (EVar "fromChars") (EListLit (EVar "c")))))) (lgb "unquoted" (clause ((PVar "quoted")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "L.drop") (ELit (LInt 1))) (EApp (EVar "chars") (EVar "quoted")))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EVar "L.take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "inner")) (ELit (LInt 1)))) (EVar "inner")))))))) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "spelled")) (EApp (EVar "chars") (EVar "text"))))))
+(DTypeSig true "tomlQuoted" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "tomlQuoted" ((PVar "text")) (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "tomlChar")) (EApp (EVar "chars") (EVar "text")))))) (ELit (LString "\""))))
+(DTypeSig false "tomlChar" (TyFun (TyCon "Char") (TyCon "String")))
+(DFunDef false "tomlChar" ((PVar "c")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (ELit (LString "\\\\")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (ELit (LString "\\\"")) (EIf (EBinOp "||" (EApp (EVar "isControlChar") (EVar "c")) (EApp (EVar "hiddenAlone") (EApp (EVar "charCode") (EVar "c")))) (EApp (EVar "codeEscape") (EApp (EVar "charCode") (EVar "c"))) (EIf (EVar "otherwise") (EApp (EVar "fromChars") (EListLit (EVar "c"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "codeEscape" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "codeEscape" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 65536))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\u")) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "/" (EVar "n") (ELit (LInt 256)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256)))))) (ELit (LString ""))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\U00")) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "/" (EVar "n") (ELit (LInt 65536)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "%" (EBinOp "/" (EVar "n") (ELit (LInt 256))) (ELit (LInt 256)))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escOneHex2") (EBinOp "%" (EVar "n") (ELit (LInt 256)))))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "readManifestAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
 (DFunDef false "readManifestAt" ((PVar "dir")) (EApp (EApp (EVar "resultOr") (EVar "None")) (EApp (EVar "tryReadManifestAt") (EVar "dir"))))
 (DTypeSig true "manifestThere" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
