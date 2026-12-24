@@ -1048,9 +1048,9 @@ drivePrelude inputs core =
 -- is served exactly when that is what its file was checked against.
 -- `ServingWithin` is `RecordingWithFiles` for a drive over part of a graph, the
 -- modules resolve did not reject; its last field is the whole graph's modules in
--- drive order.  A module is keyed as the last recording drive of the whole graph
--- keyed it, a module left out standing in the key with the rows it gave that
--- drive, so what that drive recorded is served.  A module checked is not
+-- drive order.  A module is keyed as a recording drive of the whole graph keys it,
+-- a module left out standing in the key with the rows it gave the last recording
+-- drive it was in, so what such a drive recorded is served.  A module checked is not
 -- recorded: it was checked without the modules left out, whose impls and
 -- interfaces a recording must have seen.
 -- lint-disable-next-line rule-clone-type

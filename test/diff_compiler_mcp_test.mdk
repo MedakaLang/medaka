@@ -2751,13 +2751,64 @@ outsideRepositoryRun dir =
     Ok [answer] => expectAll [
       expectEqual (Some (JBool True)) (answerIsError answer),
       expectTextContainsAll
-        ["not in a git repository", "Pass `paths`."]
+        ["not in a git repository", "Pass `paths`", "`dependents: true`"]
         (resultText answer),
     ]
     Ok _ => fail "expected one answer"
 
 test "mcp medaka_check with no argument outside a repository asks for paths" =
   withScratchDir outsideRepositoryRun
+
+namedFilesRun : String -> <Exec, IO, FileRead> Expectation
+namedFilesRun dir =
+  let lib = jArray [JString "lib.mdk"]
+  let definitionAt members =
+    ("medaka_find", jObject (("what", JString "definition") :: members))
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" "export count : String\ncount = \"one\"\n"
+    _ <- writeOk
+      "\{dir}/main.mdk"
+      "import lib as L\n\nmain = println (L.count + 1)\n"
+    sessionAnswers dir [
+      ("medaka_check", jObject [("paths", lib)]),
+      ("medaka_check", jObject [("paths", lib), ("dependents", JBool False)]),
+      definitionAt [("name", JString "L.count"), ("file", JString "main.mdk")],
+      definitionAt [
+        ("file", JString "main.mdk"),
+        ("line", JInt 3),
+        ("col", JInt 1),
+        ("symbol", JString "count"),
+      ],
+    ]
+  match staged
+    Err e => fail e
+    Ok [withDependents, alone, byAlias, byNameAndColumn] => expectEach [
+      (
+        "a file of a project is checked with the file that depends on it",
+        expectTextContainsAll
+          ["and the 1 file that depends on it", "main.mdk:3:"]
+          (resultText withDependents),
+      ),
+      (
+        "and alone when the caller says so",
+        expectFalse (contains "main.mdk" (resultText alone)),
+      ),
+      (
+        "a qualifier that an import of the file binds names its module",
+        expectTextContainsAll ["lib.mdk", "count : String"] (resultText byAlias),
+      ),
+      (
+        "a name with a column that is not its own is found by the name",
+        expectTextContainsAll
+          ["lib.mdk", "count : String"]
+          (resultText byNameAndColumn),
+      ),
+    ]
+    Ok _ => fail "expected four answers"
+
+test "mcp medaka_check of a project's file checks its dependents, and medaka_find takes an import's qualifier and a name with a column" =
+  withScratchDir namedFilesRun
 
 listedTools : String -> <Exec, IO, FileRead> Expectation
 listedTools dir =
@@ -3131,7 +3182,9 @@ renameEqualNamesRun dir =
         ),
         (
           "every file still checks",
-          expectEqual "No diagnostics in 4 files.\n" (resultText checked),
+          expectTextContainsAll
+            ["Checked 4 files", "no errors."]
+            (resultText checked),
         ),
         (
           "the named field is renamed",

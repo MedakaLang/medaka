@@ -537,8 +537,8 @@ renamed stdlibDir snap dryRun plan check =
     let said = match mentions
       [] => []
       _ =>
-        "`\{plan.rnOld}` stays as it is in \{counted mentioned "comment or string place"} (a doctest among them would fail):"
-          :: map (m => "  \{mentionText m}") mentions
+        "`\{plan.rnOld}` stays as it is in \{counted mentioned "comment or string place"}, which no rename edits (a doctest among them would fail). The first:"
+          :: map (m => "  \{mentionText m}") (take mostSaid mentions)
     let kept = match plan.rnKept
       [] => []
       uses => [
@@ -551,17 +551,17 @@ renamed stdlibDir snap dryRun plan check =
         "Would rename \{subject}: \{size}. Every use still means what it meant."
           :: report.drLines
             ++ kept
-            ++ said
             ++ [
               "Nothing was written (`dryRun`). To make the change, apply all of:",
             ]
             ++ flatMap fileEditLines files
+            ++ said
       [] =>
         "Renamed \{subject}: \{size}, written. Every use still means what it meant."
           :: report.drLines
+            ++ ("Files written:" :: map editedLine edits)
             ++ kept
             ++ said
-            ++ ("Files written:" :: map editedLine edits)
       _ =>
         "RENAMED IN PART: \{subject}. \{counted (length failures) "file"} of \{intToString (length edits)} could not be written and are as they were; the others are renamed, so the project does not check until these are done:"
           :: map ((path, why) => "  \{path}: \{why}") failures
@@ -572,6 +572,11 @@ renamed stdlibDir snap dryRun plan check =
       isError = not (isEmpty failures),
       notices = [],
     }
+
+-- How many of the places that keep the old word the answer's text shows; its
+-- document holds more.
+mostSaid : Int
+mostSaid = 10
 
 -- A mention with the line it is on.
 mentionText : Json -> String

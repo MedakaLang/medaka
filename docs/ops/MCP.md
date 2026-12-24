@@ -124,7 +124,8 @@ a tool error. The server continues handling subsequent requests.
 - **Changed** means the `.mdk` files under the server's working directory that differ
   from the commit `since` (default `HEAD`; `origin/main` covers a branch's whole
   change), and those git neither tracks nor ignores. A deleted file is not one.
-  Outside a git repository the call is an argument error that says to pass `paths`.
+  Outside a git repository the call is an argument error that says to pass `paths`,
+  the files edited, which are checked with their dependents.
   With nothing changed the answer starts `Nothing to check:`.
 - **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
   the stdlib, is checked with every file of its project that depends on it, in one
@@ -166,8 +167,12 @@ a tool error. The server continues handling subsequent requests.
   nothing is written.
 - **`lint: true`** adds the style findings of the files after `Style: `.
 
-`dependents: true` with `file` or `paths` checks those files the same way, without the
-`Changed:` line. A change of `area` that one caller no longer fits answers like this:
+`file` or `paths` checks those files the same way, without the `Changed:` line, when
+they are in a project: `dependents` is then true unless the call says `false`, which
+checks each file alone with what it imports. A file under no manifest is checked
+alone. The check of a project is the one a session repeats cheaply: it serves the
+modules whose source and imports did not change from the check before, where a
+check of a file alone starts over. A change of `area` that one caller no longer fits answers like this:
 
 ```
 Changed: shapes.mdk
@@ -182,11 +187,17 @@ prints the same text and exits 1 when the text holds an error. It takes no file 
 no other flag.
 
 **Position addressing (#849).** Where a tool takes a position, give `line` plus
-exactly one of `col` or `symbol` (a name to locate on that line, so a caller that
+`col` or `symbol` (a name to locate on that line, so a caller that
 can't count characters reliably doesn't have to). `symbol` is resolved server-side
 against the identifier tokens of the queried line, so a word in a comment or a string
 is not one; a name matching more than one identifier on the line reports each match
-rather than guessing. A miss (an off-identifier `col`, a `symbol` absent from the
+rather than guessing. With both, the name decides and `col` chooses among its places
+on the line, the nearest, so a column counted from 1 still finds the name.
+
+**Names.** A `name` may be written with its module, its owner or a kind before it
+(`map.get`, `Gate.name`, `field Gate.name`). With `file`, it may also be written as
+that file writes it: under `import map as M`, `M.get` is `map.get`, and so is the
+qualifier any import binds, `HashMap.get` for `hash_map`. A miss (an off-identifier `col`, a `symbol` absent from the
 line, or a `line` past EOF) is an actionable result naming the identifiers on that
 line, never an empty or `null` result.
 

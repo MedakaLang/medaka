@@ -55,7 +55,7 @@ import json.{
   asObject,
 }
 import hash_map as H
-import list.{unique}
+import list.{head, sortOn, unique}
 import string.{stripCR, stripPrefix, byteLength}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
@@ -65,7 +65,9 @@ import tools.change_check.{Toolchain(..)}
 import tools.mcp_edits.{renameDescription, renameReply, renameSchema}
 import tools.text_edits.{lineEdits}
 import tools.mcp_summary.{counted, diagnosticsSummary}
-import tools.mcp_changed.{Changed(..), changedFiles, checkWithDependents}
+import tools.mcp_changed.{
+  Changed(..), changedFiles, checkWithDependents, inProject
+}
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, findSchema, identifiersOnLine,
   implementationsReply, referencesReply, searchReply
@@ -393,7 +395,7 @@ export
 serverInstructions : String
 serverInstructions = joinWith " " [
   "The Medaka compiler, as tools, for work on `.mdk` files.",
-  "After an edit, call medaka_check with no argument: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
+  "After an edit, call medaka_check with no argument, or with the `paths` you edited where there is no git repository: it checks those files and every file that depends on them in one process, and a later call checks only what changed since, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
   "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
   "medaka_rename renames in the whole project and writes the files, checked.",
   "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
@@ -433,7 +435,7 @@ mcpTools : List McpTool
 mcpTools = [
   McpTool
     "medaka_check"
-    "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths` or `source`."
+    "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths`, checked with the files that depend on them, or `source`."
     medakaCheckSchema
     (proposing runCheckTool),
   McpTool
@@ -644,7 +646,7 @@ medakaCheckSchema = jObject [
           ("items", jObject [("type", JString "string")]),
           (
             "description",
-            JString "Several .mdk files, each with what it imports.",
+            JString "Several .mdk files.",
           ),
         ],
       ),
@@ -655,7 +657,7 @@ medakaCheckSchema = jObject [
           (
             "description",
             JString
-              "With `file` or `paths`: also check the files that depend on them. The answer says which it did not reach.",
+              "With `file` or `paths`: also check the files of the project that depend on them, as the default is where they are in a project. The answer says which it did not reach. `false` checks each file alone, with what it imports.",
           ),
         ],
       ),
@@ -766,7 +768,7 @@ runCheckTool session toolchain args = match (
     match changedFiles "." (optionOr "HEAD" (fieldStr "since" args))
       Err why =>
         toolArgError
-          "medaka_check: no `paths` were given, and \{why}. Pass `paths`."
+          "medaka_check: no `paths` were given, and \{why}, so which files changed is not known. Pass `paths`: the files you edited, and `dependents: true` to check every file that depends on them too."
       Ok [] =>
         succeeded
           (PlainText
@@ -867,8 +869,13 @@ checkAsked session toolchain args paths = match firstUnreadable paths
   Some (path, e) => cannotReadFile "medaka_check" path e
   None =>
     let files = distinctFiles paths
+    -- A session's check of a project serves what its last one recorded, and a check
+    -- of a file alone does not, so the project's is the default.
+    let dependents = match get "dependents" args
+      Some (JBool asked) => asked
+      _ => any (inProject toolchain.tcStdlibDir) files
     withStyle False toolchain args files (() =>
-      if fieldBoolOr "dependents" False args then
+      if dependents then
         checkChanged session toolchain args [] files
       else match checkedAlone toolchain paths
         Err reply => reply
@@ -1001,7 +1008,7 @@ checkChanged session toolchain args said files =
               ("files", jArray files),
               ("projects", jArray found.cdProjects),
             ]),
-        isError = hasManifestFault body,
+        isError = manifestFaultAmong files,
         notices = notices,
       }
 
@@ -1037,12 +1044,14 @@ hasManifestFault : String -> Bool
 hasManifestFault document = match parse document
   Err _ => False
   Ok doc =>
-    any
-      (file =>
-        any
-          (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
-          (option [] toList (andThen (get "diagnostics" file) asArray)))
-      (option [] toList (andThen (get "files" doc) asArray))
+    manifestFaultAmong (option [] toList (andThen (get "files" doc) asArray))
+
+-- Whether one of the `{"file", "diagnostics"}` entries [files] holds such a fault.
+manifestFaultAmong : List Json -> Bool
+manifestFaultAmong = any (file =>
+  any
+    (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+    (option [] toList (andThen (get "diagnostics" file) asArray)))
 
 -- [paths] without a second spelling of a file.
 distinctFiles : List String -> <IO> List String
@@ -1209,10 +1218,19 @@ typeAt runtimeSrc coreSrc stdlibDir args = match (
   (Some path, Some line) => match readFile path
     Err e => TypeRefused (cannotReadFile "medaka_explain" path e)
     Ok src => match (fieldInt "col" args, fieldSymbol args)
-      (Some _, Some _) =>
-        TypeRefused
-          (toolArgError
-            "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string), not both")
+      -- The name decides and the column chooses among its places on the line, so
+      -- a column counted another way still finds the name.
+      (Some col, Some symbol) =>
+        let nearest =
+          head (sortOn (c => abs (c - col)) (symbolColumns src line symbol))
+        typeAtOneCol
+          runtimeSrc
+          coreSrc
+          stdlibDir
+          path
+          src
+          line
+          (optionOr col nearest)
       (None, None) =>
         TypeRefused
           (toolArgError
