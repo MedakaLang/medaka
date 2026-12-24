@@ -1,0 +1,35 @@
+-- `outer` and `inner` name their parameters alike and in opposite order, and
+-- `inner` is small only once its `if` is decided.  So `outer` is inlined in one
+-- round and `inner` in the next, inside the block that binds `outer`'s `x`: the
+-- `x` of `inner` must not capture the read of the other.
+entry : Int -> Int
+entry n = outer (n * 3) (n + 1) + 1
+
+outer : Int -> Int -> Int
+outer x y = inner y x * 2
+
+inner : Int -> Int -> Int
+inner x y =
+  if 1 < 2 then
+    x * 10 + y
+  else
+    x * y * x * y * x * y * x * y * x * y * x * y * x * y
+
+-- Three parameters, rotated.
+entry3 : Int -> String
+entry3 n = outer3 (n + 1) (n + 2) (n + 3)
+
+outer3 : Int -> Int -> Int -> String
+outer3 x y z = "<" ++ inner3 y z x ++ ">"
+
+inner3 : Int -> Int -> Int -> String
+inner3 x y z =
+  if 2 < 1 then
+    debug [x, y, z, x, y, z, x, y, z, x, y, z, x, y, z, x, y, z]
+  else
+    debug x ++ debug y ++ debug z
+
+main =
+  -- x = 9, y = 4: (4 * 10 + 9) * 2 + 1
+  println (entry (stringLength "abc"))
+  println (entry3 (stringLength "abc"))

@@ -1,0 +1,36 @@
+-- Each function binds a local that spells one of its own parameters and reads the
+-- parameter afterwards.  Inlining gives the body's binders one suffix, so the
+-- local's `let` may not move to where it would capture that later read.
+pick : Int -> Int -> Int
+pick f x =
+  let g =
+    let f = x * 5
+    f * f
+  g + f
+
+apply : (Int -> Int) -> Int -> Int
+apply f x =
+  let (a, b) =
+    let f = x + 100
+    (f * 2, f + x)
+  f a - b
+
+nested : Int -> Int -> Int
+nested x y =
+  let p =
+    let x = y * 2
+    let q =
+      let y = x * x
+      y - 1
+    q + y
+  p * 1000 + x * 10 + y
+
+main =
+  let k = stringLength "abc"
+  -- (3 * 5) ^ 2 + 4, then (2 * 5) ^ 2 + 300
+  println (pick (k + 1) k)
+  println (pick (k * 100) (k - 1))
+  -- (4 + 100) * 2 * 3 - (104 + 4)
+  println (apply (x => x * k) (k + 1))
+  -- (8 * 8 - 1 + 4) * 1000 + 6 * 10 + 4
+  println (nested (k * 2) (k + 1))
