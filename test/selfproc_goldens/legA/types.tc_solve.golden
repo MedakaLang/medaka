@@ -21,7 +21,7 @@ determineSweeps : ModuleCtx -> Map String Unit -> GoalWindow -> Int -> Unit
 dictAppEntry : Obligation -> List PendingDictApp
 dictAppsIn : List Obligation -> List PendingDictApp
 dictAppsSince : GraphCtx -> Int -> List PendingDictApp
-distinctOpenGoals : GraphCtx -> List UObligation -> List UObligation
+distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
 enclosingVarIds : Option Int -> List Mono -> List Int
 evCell : EvDest -> Ref Route
 exactReturnBlockers : List Mono -> List SolverBlocker
@@ -106,6 +106,7 @@ numAnchorObservationView : NumAnchorTestObservation -> (String, Bool, Bool, Stri
 numericReturnRoute : Route -> List Route -> Route
 occurrenceDispatchMonos : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
 outerRigidIds : Option Int -> List Mono -> Map String Unit -> Map String Unit
+posing : UObligation -> List Mono -> List PosedPredicate -> Option (List PosedPredicate, Bool)
 prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
 pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit
@@ -113,6 +114,7 @@ pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -
 recDictAppEntry : Obligation -> List RecDictApp
 refileDeterminedRows : ModuleCtx -> Unit -> Unit
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit
+refileIn : GraphCtx -> GoalWindow -> List Int -> Ref (Map Int (List Int)) -> Unit
 repeatedGoalPairs : List Ty -> List Mono -> List (Mono, Mono)
 reqToObligation : ModuleCtx -> List (String, Mono) -> Require -> (IfaceRef, List Mono)
 residualSelectionStable : ModuleCtx -> List Int -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> Bool
@@ -127,7 +129,6 @@ routesOfMonosTop : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef ->
 routesOfMonosTopV : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -> List (List Mono) -> List Route
 rowHeadSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
-sameScopedGoal : (UObligation, List Mono) -> (UObligation, List Mono) -> Bool
 sameTraceEvId : EvId -> EvId -> Bool
 siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UObligation -> Bool
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool

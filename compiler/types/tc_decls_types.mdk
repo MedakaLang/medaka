@@ -180,7 +180,8 @@ import frontend.ast.{
   variantName,
 }
 import types.repr.{
-  IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy, ppTyAtom
+  noTypeNames, IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy,
+  ppTyAtom
 }
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import support.ordmap.{omHasKey}
@@ -2185,7 +2186,10 @@ authArgOf mctx etbl tvs l pat (TyAuth ps loc) =
             (exactInPatternSlotMsg
               (effLabelName l)
               (authTermsSurface escStr [lit])
-              (ppAuthArg (Ref []) (Ref 0) (AConst (extendParam written)))))
+              (ppAuthArg
+                (Ref noTypeNames)
+                (Ref 0)
+                (AConst (extendParam written)))))
       ()
       lits
   authJoinAll (map (authTermOf mctx etbl tvs l pat) ps)

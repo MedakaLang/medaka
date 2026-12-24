@@ -651,7 +651,7 @@ allowedRefs = [
   "Ref Tyvar",
   "Ref Effvar",
   "Ref Authvar",
-  "Ref (List (Int, String))",
+  "Ref TypeNames",
   "Ref Int",
 ]
 

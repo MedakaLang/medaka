@@ -9,9 +9,10 @@
 # its root for --llvm (make -C <tree> medaka), test/bin/wasm_emit_modules_main for --wat
 # (sh test/wasm/build_wasm_oracle.sh --modules-only). Every input file is taken from
 # <head-tree>; each arm emits it with its OWN emitter, runtime.mdk, core.mdk and stdlib/,
-# so the arms differ only in the compiler that emits. The root list puts the head tree's
-# compiler/ before the arm's own for every entry, so a compiler module an entry imports
-# resolves from the head tree on both arms.
+# so the arms differ only in the compiler that emits. A compiler module an entry imports
+# is read from the head tree's compiler/ on both arms, and the arm's own is no root: with
+# two trees offering `frontend.ast`, a loader names each module by its path, and the base
+# arm's symbols would then differ from the head's (whose two roots are one directory).
 #
 # Corpus dirs are relative to <head-tree> (an absolute one is used as is); default test/engine_fixtures test/dict_fixtures
 # (test/wasm/fixtures_modules for --wat). Every *.mdk directly in a corpus dir is an entry;
@@ -101,15 +102,15 @@ done
 [ "$SELF" = 1 ] && printf '%s\n' "$B/compiler/driver/medaka_cli.mdk" >> "$LIST"
 
 # One emit: <bin> <arm-tree> <entry> <out-prefix> <head-tree> <ext>. Roots mirror
-# build_cmd.mdk's emitArgsBase: the entry's own dir, the head tree's compiler/ (for
-# every entry, not only --self; both arms resolve a compiler import from the head),
-# then compiler/ and stdlib/ of the emitting arm.
+# build_cmd.mdk's emitArgsBase, except that the one compiler/ is the head tree's: the
+# entry's own dir, that compiler/ (for every entry, not only --self), then stdlib/ of
+# the emitting arm.
 cat > "$OUT/emit_one.sh" <<'EOS'
 #!/bin/sh
 bin="$1"; tree="$2"; entry="$3"; pre="$4"; head="$5"; ext="$6"
 dir=$(dirname "$entry")
 "$tree/$bin" "$tree/stdlib/runtime.mdk" "$tree/stdlib/core.mdk" "$entry" \
-  "$dir" "$head/compiler" "$tree/compiler" "$tree/stdlib" > "$pre.$ext" 2> "$pre.err"
+  "$dir" "$head/compiler" "$tree/stdlib" > "$pre.$ext" 2> "$pre.err"
 echo $? > "$pre.code"
 EOS
 

@@ -88,6 +88,7 @@ import types.publish.{tcCode, tcLoc, tcMsg}
 import types.tc_state.{wAll}
 import support.diag_codes.{codeText}
 import support.ordmap.{omEmpty, omKeys, omLookup}
+import map as IdMap
 import support.util.{contains, listLen}
 import list.{findIndex, range, reverse, sort, zip}
 import string.{split}
@@ -723,11 +724,12 @@ test "the residuals of one member are those its index owns, in order" =
     [True, False]
     (map
       (r => r.arExact)
-      (residualsOf 1 [
-        (1, residual True),
-        (2, residual True),
-        (1, residual False),
-      ]))
+      (residualsOf
+        1
+        (IdMap.fromList [
+          (1, [residual True, residual False]),
+          (2, [residual True]),
+        ])))
 
 -- ── the law preconditions ─────────────────────────────────────────────────
 

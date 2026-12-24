@@ -49,6 +49,7 @@ import types.tc_types.{
   PredicateSlot,
 }
 import types.tc_mono.{
+  locSpanKey,
   authCellsIn,
   authRowCells,
   cellIdSet,
@@ -154,6 +155,7 @@ import types.effect_rows.{
   rowHasSummary,
 }
 import types.repr.{
+  noTypeNames,
   AuthResidual(..),
   Mono(..),
   Scheme(..),
@@ -1467,7 +1469,7 @@ authorityFailureMsg : ModuleCtx ->
   Option Authority ->
   String
 authorityFailureMsg mctx name label origin lower upper written =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
   let hi = ppAuthority ctx cnt upper
@@ -2751,7 +2753,7 @@ tagLitLocsWithRoot mctx id kind xs0 = go xs0
     go ((mv, l) :: rest) =
       if sameRootId id mv then
         mctx.mcCells.numlitCtxTags :=
-          (l, kind) :: mctx.mcCells.numlitCtxTags.value
+          IdMap.insert (locSpanKey l) kind mctx.mcCells.numlitCtxTags.value
       go rest
 
 -- The arrow a callee presents, introduced when its shape is still unknown.

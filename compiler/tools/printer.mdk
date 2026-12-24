@@ -448,13 +448,14 @@ setComments : List PComment -> Int -> Unit
 setComments cs bound =
   commentsRef := cs
   commentBoundRef := bound
-  declBoundRef := bound
+  declBoundRef := (bound, False)
   commentsUsedRef := 0
 
--- the declaration-level bound: a sequence whose own bound is this one has
--- nothing after it in the declaration
-declBoundRef : Ref Int
-declBoundRef = Ref 0
+-- the declaration-level bound, or the closing line of the bracketed literal being
+-- printed (`withinBrackets`): a sequence whose own bound is this one has nothing after
+-- it there.  The flag is set while the next sequence printed is that literal's elements.
+declBoundRef : Ref (Int, Bool)
+declBoundRef = Ref (0, False)
 
 -- The comments the last print did not place (and clear them).
 export
@@ -544,8 +545,18 @@ withBound b mk =
   commentBoundRef := saved
   d
 
+-- Build the sub-document of a literal whose closing bracket is on line `close`: its
+-- comments are the ones above that line, those after its last element included.
+withinBrackets : Int -> (Unit -> Doc) -> Doc
+withinBrackets close mk =
+  let saved = !declBoundRef
+  if close > 0 then declBoundRef := (close, True)
+  let d = withBound close mk
+  declBoundRef := saved
+  d
+
 -- Build a sub-document inside which NO unit claims a comment: an `if`
--- condition, a guard, a scrutinee, a let-in right-hand side, a map key.  A
+-- condition, a guard, an unbracketed scrutinee, a let-in right-hand side, a map key.  A
 -- comment inside one of those cannot be given its own line without splitting
 -- the construct's keyword from its operand, so it stays pending and the
 -- declaration falls back to its source text.
@@ -689,9 +700,14 @@ exprPiece e = match exprSpan e
 -- comment after its LAST piece belongs to it only when indented STRICTLY
 -- deeper than its first piece — one at the same column documents the
 -- enclosing sequence's next unit (the next list element, say), whose first
--- token shares that column.
+-- token shares that column.  In a literal whose closing bracket bounds its comments
+-- (`withinBrackets`) nothing follows its last piece, so there the column is enough.
 pieceDocs : (Bool -> Doc) -> List Piece -> List PieceOut
-pieceDocs sepAfter ps = pieceDocsGo sepAfter (firstPieceCol ps + 1) 0 ps
+pieceDocs sepAfter ps =
+  let (bound, bracketed) = !declBoundRef
+  declBoundRef := (bound, False)
+  let deeper = if bracketed then 0 else 1
+  pieceDocsGo sepAfter (firstPieceCol ps + deeper) 0 ps
 
 -- A statement-level sequence (statements, arms, guards, methods, clauses):
 -- one line per piece, so a trailing standalone comment AT the pieces' column
@@ -737,7 +753,7 @@ pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
       commentBoundRef := bound
       let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
       let dangling =
-        if claim && isLast && s > 0 && nextStart == !declBoundRef then
+        if claim && isLast && s > 0 && nextStart == fst !declBoundRef then
           popDanglingBefore nextStart dangCol
         else
           []
@@ -1969,8 +1985,13 @@ ifBranch kw b
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
-  let (s, _, _, _) = exprSpan sc
-  let scD = noClaimDoc (_ => withBound s (_ => matchScrutineeDoc sc))
+  let (s, _, en, _) = exprSpan sc
+  let mk = _ => matchScrutineeDoc sc
+  let scD =
+    if isDelimitedBody sc then
+      withinBrackets en mk
+    else
+      noClaimDoc (_ => withBound s mk)
   Cat (text "match ") (Cat scD (printMatchArms arms))
 
 -- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
@@ -1982,8 +2003,9 @@ printMatch sc arms =
 -- which the next run reads as a forced break, so both runs must reach the one
 -- layout: flat on the separator's line, flat one step below it, or hugged on
 -- the separator's line (`AltBelow`).
--- It is printed with no comment in reach (`printMatch`).  One inside it moves to
--- the first arm, where the next run finds it, and one of an arm is not its own.
+-- A bracketed literal keeps the comments between its brackets (`printMatch`).  Any
+-- other scrutinee is printed with no comment in reach: one inside it moves to the
+-- first arm, where the next run finds it, and one of an arm is not its own.
 matchScrutineeDoc : Expr -> Doc
 matchScrutineeDoc sc =
   let d = printExpr precTop sc
