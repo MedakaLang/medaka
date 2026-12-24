@@ -252,7 +252,9 @@ What to know when something looks off:
 
 - The box's `./medaka` and CI's are two links of one source. A defect that shows only on
   the box may be the unit path: rebuild with `MEDAKA_BUILD_UNITS=0` and compare before
-  suspecting the change.
+  suspecting the change. `sh test/selfcompile_unit_build.sh` (nightly, about five minutes
+  here) builds the CLI from units into a scratch path and compares the IR it prints for
+  the compiler with the emitter's.
 - The first build after a two-stage build lowers every unit, since a unit's key holds the
   compiler that lowered it. The build lowers in two processes, which peak near 6 GB
   together; `MEDAKA_UNIT_JOBS=4` is 16 s faster there and peaks near 10 GB.
