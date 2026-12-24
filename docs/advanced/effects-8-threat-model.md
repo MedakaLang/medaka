@@ -517,8 +517,12 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   and needs no file label to do it. Under the kernel's profile it inherits no
   other open file: a descriptor the caller was itself started with is closed
   in the child, so a path such as `/dev/fd/7` in its arguments names nothing
-  there. Where no profile holds the caller it inherits them all, as it opens
-  any file by name there. A child started by the `process` module with
+  there. The caller keeps the descriptor, and `/proc` stays readable under
+  every profile: a pipe or another object with no file name that the caller
+  holds open is still within the child's reach through the caller's entry
+  there, where a named file is judged by its name and refused. Where no
+  profile holds the caller the child inherits them all, as it opens any file
+  by name there. A child started by the `process` module with
   `Inherit`, which `spawnOptions` starts from, shares the caller's standard
   streams, so a program with `Exec` and no `Stdout` can still put text on
   standard output through the program it starts. The working directory given

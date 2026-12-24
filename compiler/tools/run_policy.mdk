@@ -35,7 +35,7 @@
 -- array is one set on a Set domain and one entry per element on any other.
 
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
-import string.{join, split}
+import string.{chars, join, split}
 import char.{isDigit}
 import list.{findMap, head, init, last, reverse, take, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
@@ -48,6 +48,7 @@ import types.effect_param_decode.{dtopIn, effectParamProblems, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
 import support.util.{lookupAssoc, endsWith, contains}
+import support.char.{isHexDigit}
 import support.manifest.{tomlQuoted}
 import map as M
 
@@ -685,7 +686,7 @@ policyFileRemarks : (String -> String) -> RunPolicy -> List String
 policyFileRemarks absolute policy =
   if writeAdmits absolute policy policy.file then
     [
-      "`FileWrite` admits this policy file (`\{policy.file}`): a run can change what the next run is granted; keep the policy outside every write grant",
+      "`FileWrite` admits this policy file (\{tomlQuoted policy.file}): a run can change what the next run is granted; keep the policy outside every write grant",
     ]
   else
     []
@@ -694,7 +695,7 @@ policyFileRemarks absolute policy =
 sourceRemarks : (String -> String) -> Option String -> RunPolicy -> List String
 sourceRemarks absolute (Some source) policy
   | writeAdmits absolute policy source = [
-    "`FileWrite` admits the program's source file (`\{source}`): a run can change the program the next run starts; keep the source outside every write grant",
+    "`FileWrite` admits the program's source file (\{tomlQuoted source}): a run can change the program the next run starts; keep the source outside every write grant",
   ]
   | otherwise = []
 sourceRemarks _ None _ = []
@@ -760,6 +761,7 @@ testRemarks absolute policy =
   execWriteRemarks absolute policy
     ++ policyFileRemarks absolute policy
     ++ hostRemarks policy
+    ++ starRemarks policy
     ++ started
 
 -- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
@@ -775,20 +777,51 @@ grantedHosts policy =
     _ => []
 
 -- A `Net` pattern whose `*` follows a complete host says nothing of other
--- hosts: the host ends at a `/`, `?` or `#`, at the `:` of a port and at the
--- `]` of a bracketed address.  The `//` after a URL's scheme ends no host, and
--- a pattern that is the whole of the host is no bound on it to mistake.
+-- hosts.  The host ends at a `/`, `?` or `#` and at the `]` of a bracketed
+-- address; in a bare host it ends at the `:` of a port.  In a URL a `:` ends
+-- no host, since `user:password@` may stand before one.  An address written
+-- in hexadecimal groups is complete where a group is.  The `//` after a URL's
+-- scheme ends no host, and a pattern that is the whole of the host is no
+-- bound on it to mistake.
 hostRemarks : RunPolicy -> List String
-hostRemarks policy =
-  let open pattern =
-    let host = afterScheme pattern
-    host /= "*"
-      && endsWith "*" host
-      && not
-        (any
-          (mark => isSome (stringIndexOf mark host))
-          ["/", "?", "#", ":", "]"])
-  map hostRemark (unique (filter open (grantedHosts policy)))
+hostRemarks policy = filterMap hostRemarkOf (unique (grantedHosts policy))
+
+hostRemarkOf : String -> Option String
+hostRemarkOf pattern =
+  let host = afterScheme pattern
+  let stem = stringSlice 0 (stringLength host - 1) host
+  let closed =
+    any (mark => isSome (stringIndexOf mark host)) ["/", "?", "#", "]"]
+  if host == "*" || not (endsWith "*" host) || closed then
+    None
+  else if isNone (stringIndexOf ":" host) then
+    Some (hostRemark pattern)
+  else if groupsOnly stem then
+    if endsInsideGroup stem then Some (addressRemark pattern) else None
+  else if host /= pattern then
+    Some (userinfoRemark pattern)
+  else
+    None
+
+-- Whether [stem] is hexadecimal groups and `:` alone, after the `[` that may
+-- open an address: the text of an IPv6 address, or of its beginning.
+groupsOnly : String -> Bool
+groupsOnly stem =
+  let bare =
+    if stringStartsWith "[" stem then
+      stringSlice 1 (stringLength stem) stem
+    else
+      stem
+  bare /= "" && all (c => isHexDigit c || c == ':') (chars bare)
+
+-- Whether [stem] stops inside a group: one to three digits after its last
+-- `:`.  A fourth digit completes the group, and so does the `:` itself.
+endsInsideGroup : String -> Bool
+endsInsideGroup stem =
+  let digits = match last (split ":" stem)
+    Some group => stringLength group
+    None => 0
+  digits >= 1 && digits <= 3
 
 -- A URL without its scheme, `a.com/x` of `https://a.com/x`; any other text as
 -- it is.
@@ -814,7 +847,8 @@ starRemarks policy =
       runtimeBoundLabels
     ++ map
       envStarRemark
-      (filter (element => isSome (stringIndexOf "*" element)) (named "Env"))
+      (unique
+        (filter (element => isSome (stringIndexOf "*" element)) (named "Env")))
 
 -- Whether [element] has a `*` before its last character.
 innerStar : String -> Bool
@@ -832,6 +866,17 @@ starRemark label element
 envStarRemark : String -> String
 envStarRemark element =
   "`Env` \{tomlQuoted element} is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable"
+
+addressRemark : String -> String
+addressRemark pattern =
+  let longer = tomlQuoted "\{stringSlice 0 (stringLength pattern - 1) pattern}f"
+  "`Net` \{tomlQuoted pattern} is a text prefix that stops inside a group of an address, and also admits an address that begins \{longer}; end the pattern at a `:`, or grant the exact addresses"
+
+userinfoRemark : String -> String
+userinfoRemark pattern =
+  let other =
+    tomlQuoted "\{stringSlice 0 (stringLength pattern - 1) pattern}@other.net"
+  "`Net` \{tomlQuoted pattern} is a text prefix, and also admits a URL such as \{other}, whose host is `other.net`; end the pattern after the `/` that follows the host"
 
 hostRemark : String -> String
 hostRemark pattern =

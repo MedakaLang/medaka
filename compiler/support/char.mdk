@@ -145,17 +145,25 @@ hiddenInSource n
 
 -- Also hidden when it is a char literal's whole content, though it belongs
 -- raw in running text: a space other than U+0020, a joiner (emoji sequences,
--- Indic and Persian text), a variation selector, a tag character.
+-- Indic and Persian text), a variation selector, a tag character, and the
+-- letters that draw as a blank (the Hangul fillers, the blank Braille
+-- pattern).
 export
 hiddenAlone : Int -> Bool
 hiddenAlone n =
   hiddenInSource n
     || n == 0xA0
+    || n == 0x34F
+    || n >= 0x115F && n <= 0x1160
     || n == 0x1680
+    || n >= 0x180B && n <= 0x180F
     || n >= 0x2000 && n <= 0x200A
     || n >= 0x200C && n <= 0x200D
     || n == 0x202F
     || n == 0x205F
+    || n == 0x2800
     || n == 0x3000
+    || n == 0x3164
     || n >= 0xFE00 && n <= 0xFE0F
+    || n == 0xFFA0
     || n >= 0xE0000 && n <= 0xE0FFF

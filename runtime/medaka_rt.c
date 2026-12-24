@@ -7511,9 +7511,16 @@ extern char **environ;
  * program is executed; the two the child's output goes to lose the mark where
  * they are copied onto its standard streams.
  *
- * With no profile the started program opens any file by name, and a
- * descriptor adds nothing to that: it is inherited as any program's is, so a
- * path such as `/dev/fd/7` handed on in the arguments still names a file. */
+ * With no profile of its own the started program opens any file this process
+ * can, and a descriptor adds nothing to that: it is inherited as any
+ * program's is, so a path such as `/dev/fd/7` handed on in the arguments
+ * still names a file.  A process started inside as many profiles as the
+ * kernel stacks takes none of its own and is in this case too.
+ *
+ * The mark acts in the started program alone: this process keeps the
+ * descriptor, and one on a pipe or another object with no file name stays
+ * within reach through this process's entry under /proc, which every profile
+ * leaves readable and where the kernel has no name to judge. */
 static void mdk_cmd_keep_standard(void) {
 #ifdef __linux__
   if (!mdk_confined) return;
@@ -7522,7 +7529,8 @@ static void mdk_cmd_keep_standard(void) {
 #endif
   DIR *open_now = opendir("/proc/self/fd");
   if (!open_now) {
-    /* Neither the call nor the list: every number a descriptor may have. */
+    /* Neither the call nor the list: every number up to the limit on open
+     * files, and 65536 at most. */
     long most = sysconf(_SC_OPEN_MAX);
     if (most < 0 || most > 65536) most = 65536;
     for (int fd = STDERR_FILENO + 1; fd < most; fd++) {
