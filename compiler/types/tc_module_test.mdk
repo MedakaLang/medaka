@@ -14,6 +14,7 @@
 
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
+import frontend.resolved_check.{GlobalStanding(..)}
 import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
@@ -40,7 +41,8 @@ import types.tc_types.{siteFor, MethodSchemeRow(..)}
 import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
 import types.tc_decls.{ifaceMethodSchemeRows}
 import types.tc_elab.{drivenEvidence}
-import support.ordmap.{omEmpty, omFromNames}
+import support.ordmap.{omEmpty, omFromNames, omFromPairs}
+import types.registry.{identKey}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{TcDiag(..), tcCode}
 import types.tc_decls.{
@@ -55,12 +57,12 @@ import types.tc_test_support.{
 }
 import types.tc_types.{
   DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleBindings,
-  ModuleCtx
+  ModuleCtx, ModuleSeed(..)
 }
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
-  externSchemesGo, findOverlayDecl, importDefinersOf, overlayScanOne,
-  settleClosedBody
+  externSchemesGo, findOverlayDecl, globalStanding, importDefinersOf,
+  overlayScanOne, settleClosedBody
 }
 import types.tc_stamp.{drainStampQueue}
 import support.util.{joinWith, lookupAssoc, orElseOpt}
@@ -1066,3 +1068,79 @@ test "an unresolved variable in a module resolve rejected is no internal stamp e
           (any (== codeText TInternalStamp) (errorsRejecting ["m"] src)),
       ))
       unresolvedShapes)
+
+-- ── the declaration a stamped reference is typed from ─────────────────────
+
+-- How `main` types an occurrence spelled `f` that resolve stamped as [n] of module
+-- [owner] in the namespace [ns], when its imports gave `f` the row [row].
+standingOf : Ns -> String -> String -> Option (Option String) -> GlobalStanding
+standingOf ns owner n row =
+  let m = fresh ()
+  m.mcCells.currentModuleRef := "main"
+  let rows = match row
+    Some key => [("f", key)]
+    None => []
+  m.mcCells.seedOut :=
+    { plainModuleSeed [] | msSuppliers = Some (omFromPairs rows omEmpty) }
+  match mkIdent ns (OriginModule owner) n
+    Some i => globalStanding m "f" i
+    None => Undeclared
+
+-- The key of the declaration `f` of module [owner].
+suppliedBy : Ns -> String -> Option String
+suppliedBy ns owner = map identKey (mkIdent ns (OriginModule owner) "f")
+
+test "an imported name is typed from the declaration resolve bound it to" =
+  expectEach
+    (map
+      ((label, want, got) => (label, expectEqual want got))
+      [
+        (
+          "its own row",
+          Stands,
+          standingOf NsValue "a" "f" (Some (suppliedBy NsValue "a")),
+        ),
+        (
+          "another module's row",
+          Missupplied,
+          standingOf NsValue "a" "f" (Some (suppliedBy NsValue "b")),
+        ),
+        (
+          "a value's row under a method",
+          Missupplied,
+          standingOf NsMethod "a" "f" (Some (suppliedBy NsValue "a")),
+        ),
+        (
+          "a row two declarations supply",
+          Missupplied,
+          standingOf NsValue "a" "f" (Some (Some "")),
+        ),
+        ("no row", Missupplied, standingOf NsValue "a" "f" None),
+        (
+          "a row that binds nothing",
+          Missupplied,
+          standingOf NsValue "a" "f" (Some None),
+        ),
+        (
+          "a prelude row under an alias",
+          Stands,
+          standingOf NsMethod "core" "f" (Some None),
+        ),
+        ("no row for its own", Stands, standingOf NsValue "main" "f" None),
+        (
+          "no row for the prelude's",
+          Stands,
+          standingOf NsValue "core" "f" None,
+        ),
+        (
+          "no row for a built-in",
+          Stands,
+          standingOf NsValue "runtime" "f" None,
+        ),
+        (
+          "an import's row over the prelude's",
+          Missupplied,
+          standingOf NsValue "core" "f" (Some (suppliedBy NsValue "b")),
+        ),
+        ("a constructor", Stands, standingOf NsCtor "a" "f" None),
+      ])

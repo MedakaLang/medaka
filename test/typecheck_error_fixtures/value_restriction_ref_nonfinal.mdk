@@ -4,8 +4,6 @@
 -- The old rule tested only the last spine argument for non-expansiveness, so a
 -- `Ref` anywhere else was never examined and the binding generalized -- a cell
 -- written at one type could be read at another.
--- Prelude-free (bare-HM driver A must reject it too), hence the local `Flag`.
-extern Ref : a -> Ref a
 data Flag = On
 data BR a = BR (Ref a) Flag
 b = BR (Ref (x => x)) On

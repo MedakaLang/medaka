@@ -86,7 +86,7 @@ and from `stdlib/time.mdk` `now`, `monotonic`, `elapsedSince`, `sleep` and
 from `stdlib/time/date_time.mdk` `now`. Their wasm disposition is `WASM-GAP` in
 `test/CAPABILITY-EXCEPTIONS.txt` (**read**), tracked by #2426 and by the
 label-grain ratchet #3666. The failure is the `unbound variable` fallthrough in
-`compiler/backend/wasm_emit.mdk` (`gapUnboundLTy` and its ref-mode peer),
+`compiler/backend/wasm_emit.mdk` (`missLTy` and its ref-mode peer),
 the #380/#3667 class.
 
 Two more things stand between a visitor and a running async program, both on
@@ -365,7 +365,7 @@ what it names as observable differences that are not meaning changes:
   `medaka run` installs the real-clock table (`ioExternBindings`,
   `pMonotonicSecIO`/`pSleepMsIO`; **read**; the sleep probe ran correctly
   under `run`, **measured**). The engines gate's eval arm is the pure table
-  (`compiler/entries/eval_autoprint_main.mdk` → `evalModulesOutput`, **read**),
+  (`compiler/entries/eval_autoprint_main.mdk` → `evalModulesOutputFacts`, **read**),
   so a sleep-bearing fixture cannot live in `test/engine_fixtures/`; it goes
   in `test/async_fixtures/`, whose gate gains a wasm arm (§6.3). This is a
   consequence of the interpreter-purity ruling, stated, not a request to

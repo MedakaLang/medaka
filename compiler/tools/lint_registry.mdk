@@ -47,6 +47,7 @@ import tools.lint_rule_unused_param as UnusedParam
 import tools.lint_rule_unused_local as UnusedLocal
 import tools.lint_rule_let_underscore_unit as LetUnderscoreUnit
 import tools.lint_rule_discarded_result as DiscardedResult
+import tools.lint_rule_foldable_on_result as FoldableOnResult
 import tools.lint_rule_accumulator_append as AccumulatorAppend
 import tools.lint_rule_reslice_in_loop as ResliceInLoop
 import tools.lint_rule_list_as_set as ListAsSet
@@ -98,6 +99,7 @@ perFileRules = [
   PreferAssignOp.rule,
   LetUnderscoreUnit.rule,
   DiscardedResult.rule,
+  FoldableOnResult.rule,
   PromissoryReader.rule,
   OrElseStaircase.rule,
   CloneType.rule,

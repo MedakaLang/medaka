@@ -32,6 +32,9 @@
 # it, and still FAILS on any fixture that emits+validates+runs but byte-DIFFERS — so it
 # locks in correctness for whatever the modules path CAN do while making the remaining
 # MVP gap explicit.  A fixture that fully passes is an `ok`.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -45,18 +48,11 @@ FIXDIR="$ROOT/test/wasm/fixtures_modules"
 RUNJS="$ROOT/test/wasm/run.js"
 CC="${CC:-clang}"
 
-# Dictionary/instance-resolution `gap` messages of wasm_emit.mdk (layer-15 "no impl of
-# method", F10 dispatch-arm arity, W5 dict param / forwarded dict / RNone witness /
-# CDict over unknown function, E23 CDict value over unknown function).  Derived from
-# every gap call site, not guessed; documented MVP feature gaps (unsupported node/op/
-# extern, native-only FFI, out-of-slice RNone/RScalar routes) are NOT in this set.
-is_dict_resolution_failure() {
-  grep -qE "no impl of method '|no method table for instance '|is not a slot of interface '|has no single callee|dispatch arm for '|dict param '.*' not in scope|forwarded dict '.*' not in scope|RNone route as a dict witness|CDict (value )?over unknown function" "$1"
-}
-
-# A tolerated GAP is a `gap`-helper panic that is not a resolution failure.
+# A tolerated GAP is a panic of wasm_emit.mdk's own `gap` helper: a construct whose lowering
+# is unwritten.  A lookup that found nothing (a dictionary, an instance, a slot) reports
+# through `miss`, without the prefix, and is a FAIL.
 is_tolerated_gap() {
-  grep -q 'wasm_emit gap — ' "$1" && ! is_dict_resolution_failure "$1"
+  grep -q 'wasm_emit gap — ' "$1"
 }
 
 # Classifier probe: `--classify <emit.err>` prints GAP or FAIL for a seeded emit error.
@@ -79,10 +75,7 @@ if [ "${1:-}" = "--one" ]; then
   elif ! "$EMITBIN" "$RUNTIME" "$CORE" "$entry" "$root" "$STDLIB" > "$wat" 2>"$WORKDIR/$name.emit.err"; then
     # Only a message produced by wasm_emit.mdk's own `gap` helper (the literal
     # substring "wasm_emit gap — ", emitted by every documented known-gap panic)
-    # is a tolerated GAP, and not even every such message: a dictionary/instance
-    # RESOLUTION failure (see is_dict_resolution_failure) reports a dispatch the
-    # emitter should have resolved, not a missing MVP feature, so it is a FAIL.
-    # Any other emit-time panic (e.g. a hard closure-check panic, S4) is a real
+    # is a tolerated GAP.  Any other emit-time panic (e.g. a hard closure-check panic, S4) is a real
     # FAIL too — classifying it as GAP would silently hide the exact regression
     # class this gate exists to catch loudly.
     if is_tolerated_gap "$WORKDIR/$name.emit.err"; then
@@ -258,6 +251,13 @@ NODE_ABS="$(command -v "$NODE" 2>/dev/null || echo "$NODE")"
   for f in "$ROOT"/test/sibling_view_fixtures/p*_test.mdk "$ROOT"/test/sibling_view_fixtures/counter_test.mdk; do
     [ -f "$f" ] || continue
     printf '%s\t%s\t%s\n' "sibling_view_$(basename "$f")" "$f" "$(dirname "$f")"
+  done
+  # The shadow-semantics fixtures whose names reach a prelude standalone through
+  # imports and aliases (x25 on): test/diff_compiler_shadow_semantics_test.mdk pins
+  # what native prints for each, and wasm must print the same.
+  for f in "$ROOT"/test/shadow_fixtures/x2[5-9]_*/main.mdk "$ROOT"/test/shadow_fixtures/x[3-9][0-9]_*/main.mdk; do
+    [ -f "$f" ] || continue
+    printf '%s\t%s\t%s\n' "shadow_$(basename "$(dirname "$f")")" "$f" "$(dirname "$f")"
   done
   # An entry file whose name is not a WAT identifier: its module id is part of
   # every type word it declares (`café(1).Mod5`, #1397), and the emitted type

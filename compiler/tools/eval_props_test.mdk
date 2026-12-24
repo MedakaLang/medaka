@@ -430,9 +430,7 @@ expectIsolated want (Ok (code, report)) = expectAll [
     (expectTextContainsAll
       ["batch aborted", "body boundary proof"]
       (detailOf "panics" report)),
-  labelFail
-    (render report)
-    (expectTextContainsAll ["counterexample: n = 0"] (detailOf "fails" report)),
+  labelFail (render report) (expectEqual "n = 0" (detailOf "fails" report)),
   labelFail
     (render report)
     (expectEqual "20 tests passed" (detailOf "passes" report)),
@@ -507,9 +505,7 @@ expectNeighbours name proof (Ok (code, report)) = expectAll [
   labelFail
     (render report)
     (expectTextContainsAll [proof] (detailOf name report)),
-  labelFail
-    (render report)
-    (expectTextContainsAll ["counterexample: n = 0"] (detailOf "fails" report)),
+  labelFail (render report) (expectEqual "n = 0" (detailOf "fails" report)),
 ]
 
 test "a panicking generator in the middle of the file leaves its neighbours' verdicts" = withFixture

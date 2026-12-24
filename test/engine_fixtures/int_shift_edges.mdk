@@ -23,3 +23,7 @@ main =
   println (shiftRight intMinBound 62)
   println (shiftRight intMinBound 63)
   println (shiftRight 12345 0)
+  println (intShiftLeft 3 62)
+  println (intShiftLeft (-1) 100)
+  println (intShiftRight (-5) 63)
+  println (intShiftRight intMinBound 62)

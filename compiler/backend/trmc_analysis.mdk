@@ -1284,38 +1284,17 @@ export
 dispCallsRoot : (String -> String) -> String -> CExpr -> Bool
 dispCallsRoot cf root e = contains root (allCallHeads cf e)
 
+-- Every variable [e] mentions, canonicalized by [cf], in source order.
 export
 allCallHeads : (String -> String) -> CExpr -> List String
-allCallHeads cf (CVar f _) = [cf f]
-allCallHeads cf (CApp f args _) =
-  allCallHeads cf f ++ flatMap (allCallHeads cf) args
-allCallHeads cf (CLam _ b) = allCallHeads cf b
-allCallHeads cf (CLet _ _ e1 e2) = allCallHeads cf e1 ++ allCallHeads cf e2
-allCallHeads cf (CLetGroup binds b) =
-  flatMap (bd => dispBindHeads cf bd) binds ++ allCallHeads cf b
-allCallHeads cf (CBlock stmts) = flatMap (allCallHeadsStmt cf) stmts
-allCallHeads cf (CIf c t f) =
-  allCallHeads cf c ++ allCallHeads cf t ++ allCallHeads cf f
-allCallHeads cf (CBinPrim _ l r _ _) = allCallHeads cf l ++ allCallHeads cf r
-allCallHeads cf (CUnOp _ x _ _) = allCallHeads cf x
-allCallHeads cf (CMatch s arms) =
-  allCallHeads cf s ++ flatMap (allArmHeads cf) arms
-allCallHeads cf (CDecision s arms _) =
-  allCallHeads cf s ++ flatMap (allArmHeads cf) arms
-allCallHeads cf (CTuple es) = flatMap (allCallHeads cf) es
-allCallHeads cf (CList es) = flatMap (allCallHeads cf) es
-allCallHeads cf (CArray es) = flatMap (allCallHeads cf) es
-allCallHeads cf (CRecord _ fs) =
-  flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
-allCallHeads cf (CFieldAccess x _ _ _) = allCallHeads cf x
-allCallHeads cf (CRecordUpdate _ base fs) =
-  allCallHeads cf base ++ flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
-allCallHeads cf (CVariantUpdate _ base fs) =
-  allCallHeads cf base ++ flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
-allCallHeads cf (CRangeList lo hi _) = allCallHeads cf lo ++ allCallHeads cf hi
-allCallHeads cf (CRangeArray lo hi _) = allCallHeads cf lo ++ allCallHeads cf hi
-allCallHeads cf (CStatic e) = allCallHeads cf e
-allCallHeads _ (CLit _ | CMethod _ _ | CDict _ _) = []
+allCallHeads cf e =
+  reverseL
+    (foldExpr
+      (acc x => match x
+        CVar f _ => cf f :: acc
+        _ => acc)
+      []
+      e)
 
 -- every function [e] references with dictionaries, which `allCallHeads` leaves out.
 dictHeads : (String -> String) -> CExpr -> List String
@@ -1331,17 +1310,6 @@ dispBindDictHeads : (String -> String) -> CBind -> List String
 dispBindDictHeads cf (CBind _ clauses _ _) =
   flatMap (c => dictHeads cf (clauseBodyOf c)) clauses
 
--- an arm's heads, INCLUDING its guard expressions (a guard runs before the arm
--- body is selected — a group-fn reference there is just as live as one in the body).
-allArmHeads : (String -> String) -> CArm -> List String
-allArmHeads cf (CArm _ guards body) =
-  flatMap (dispGuardHeads cf) guards ++ allCallHeads cf body
-allArmHeads cf (CArmAlt _ guards _) = flatMap (dispGuardHeads cf) guards
-
-dispGuardHeads : (String -> String) -> CGuard -> List String
-dispGuardHeads cf (CGBool c) = allCallHeads cf c
-dispGuardHeads cf (CGBind _ e) = allCallHeads cf e
-
 -- every head referenced anywhere in a bind's clause bodies (pass-0 table for the
 -- external-entry + helper-closure checks).
 dispBindHeads : (String -> String) -> CBind -> List String
@@ -1355,14 +1323,6 @@ dispImplEntryHeads cf (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) =
   allCallHeads cf body
 dispImplEntryHeads cf (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
   allCallHeads cf body
-
-allCallHeadsStmt : (String -> String) -> CStmt -> List String
-allCallHeadsStmt cf (CSExpr e) = allCallHeads cf e
-allCallHeadsStmt cf (CSLet _ _ e) = allCallHeads cf e
-allCallHeadsStmt cf (CSAssign _ e) = allCallHeads cf e
-
-dispFieldExpr : CField -> CExpr
-dispFieldExpr (CField _ _ e) = e
 
 -- grow the group.  The worklist is a two-list FIFO queue (front/back, back held
 -- reversed) and the accepted-member list is built by PREPEND (`accRev`, reversed once

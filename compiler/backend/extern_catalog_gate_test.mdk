@@ -21,7 +21,7 @@ import backend.emit_target.{profileColumn}
    divergence for months, #346). So each one needs exactly one verdict:
      TOTAL     the domain is total, the reason says why
      BOUNDARY  `<key,...>  <reason>`: each key `corpus/name` names a fixture
-               in one of the four engine corpora with a value pin, and the
+               in one of the five engine corpora with a value pin, and the
                fixture source names the extern
      PENDING   `#<issue>  <reason>`: edge domain, cells not yet authored; a
                counted, green state that keeps the residual visible
@@ -320,6 +320,7 @@ fixtureDir "llvm" = Some "test/llvm_fixtures"
 fixtureDir "llvmT" = Some "test/llvm_fixtures_typed"
 fixtureDir "wasm" = Some "test/wasm/fixtures"
 fixtureDir "wasmT" = Some "test/wasm/fixtures_typed"
+fixtureDir "engine" = Some "test/engine_fixtures"
 fixtureDir _ = None
 
 wordChars : String
@@ -356,7 +357,7 @@ keyCell : String ->
   <IO, FileRead> List String
 keyCell root ext key corpus name = match fixtureDir corpus
   None => [
-    "`\{ext}` BOUNDARY key `\{key}`: unknown corpus prefix (want llvm, llvmT, wasm or wasmT)",
+    "`\{ext}` BOUNDARY key `\{key}`: unknown corpus prefix (want llvm, llvmT, wasm, wasmT or engine)",
   ]
   Some dir =>
     let fixture = "\{root}/\{dir}/\{name}.mdk"
@@ -943,7 +944,7 @@ test "BOUNDARY keys: a fixture needs a pin and must name the extern" = withScrat
             (keyFindings dir "sqrt" "llvm/other"),
           expectEqual
             [
-              "`sqrt` BOUNDARY key `nope/cell`: unknown corpus prefix (want llvm, llvmT, wasm or wasmT)",
+              "`sqrt` BOUNDARY key `nope/cell`: unknown corpus prefix (want llvm, llvmT, wasm, wasmT or engine)",
             ]
             (keyFindings dir "sqrt" "nope/cell"),
           expectEqual [] (keyFindings dir "other" "llvm/other"),

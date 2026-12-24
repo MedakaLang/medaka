@@ -153,7 +153,7 @@ parseTestIntFlag nm a = match flagValue nm a
     Some n => Ok (Some n)
     None => Err "\{nm} requires an integer value, got `\{s}`"
 
--- `--cases 0`/`--cases -3` parse as integers but `findFailure`'s `run >
+-- `--cases 0`/`--cases -3` parse as integers but `findFailurePlanned`'s `run >
 -- maxTests` guard makes any `n <= 0` an instant vacuous pass (0 draws,
 -- exit 0) — reject non-positive `--cases` the same "named + located" way
 -- as an unparseable one, instead of silently degrading to a vacuous green.

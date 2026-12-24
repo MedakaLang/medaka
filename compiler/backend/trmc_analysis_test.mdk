@@ -1,6 +1,7 @@
 -- Structural regressions for the Core free-variable walk used by shared TRMC
 -- analysis and LLVM closure capture.
 
+import string.{toUpper}
 import test.{Expectation, expectAll, expectEqual}
 import frontend.ast.{
   Addr(..), Lit(..), Loc(..), Pat(..), Route(..), noDeclLoc, noBinderId
@@ -15,7 +16,7 @@ import ir.core_ir.{
   mkApp,
   synthBind,
 }
-import backend.trmc_analysis.{SelfRef(..), freeVars, trmcEligible}
+import backend.trmc_analysis.{SelfRef(..), allCallHeads, freeVars, trmcEligible}
 
 loc : Loc
 loc = Loc "" 1 0 1 0
@@ -140,4 +141,18 @@ test "TRMC rejects a hidden self-call but keeps an ordinary capture eligible" = 
   [
     trmcEligibleWith (CVar "xs" AGlobal),
     trmcIneligibleWith (mkApp (CVar "loop" AGlobal) [CVar "xs" AGlobal]),
+  ]
+
+test "allCallHeads lists every mention in source order, bound names and guards included" =
+  let guarded = CMatch (CVar "scrut" AGlobal) [
+    CArm
+      (PVar "p" loc noBinderId)
+      [CGBool (CVar "guard" AGlobal)]
+      (CVar "p" AGlobal),
+  ]
+  expectAll [
+    expectEqual
+      ["OUTER", "P", "G", "Q", "G", "P", "SECONDOUTER", "G", "AFTER"]
+      (allCallHeads toUpper multiClauseGroup),
+    expectEqual ["scrut", "guard", "p"] (allCallHeads identity guarded),
   ]

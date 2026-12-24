@@ -1,0 +1,57 @@
+-- What the `Array` and `ByteBlock` externs answer at the edges of their domains:
+-- a length of zero, the first and last index, regions that overlap or are empty,
+-- and values outside a byte. An index outside a block or an array is not in the
+-- domain of an `Unsafe` extern or of a blit, which check nothing; a negative length
+-- and an offset past the bytes stop the program, which
+-- `test/wasm_host_probes_test.mdk` holds on every engine.
+
+shown : ByteBlock -> String
+shown b = debug (byteBlockToIntArray b)
+
+blitted : Int -> Int -> Int -> Array Int
+blitted from to len =
+  let a = [|1, 2, 3, 4, 5|]
+  arrayBlit a from a to len
+  a
+
+blockBlitted : Int -> Int -> Int -> String
+blockBlitted from to len =
+  let b = byteBlockFromIntArray [|1, 2, 3, 4, 5|]
+  byteBlockBlit b from b to len
+  shown b
+
+main =
+  println "arrayMake: \{debug (arrayMake 0 7, arrayMake 2 7)}"
+  println "arrayMakeWith: \{debug (arrayMakeWith 0 (i => i), arrayMakeWith 3 (i => i))}"
+  let ends = arrayMake 2 0
+  arraySetUnsafe 0 intMinBound ends
+  arraySetUnsafe 1 intMaxBound ends
+  println "arraySetUnsafe: \{debug ends}"
+  println "arrayGetUnsafe: \{debug (arrayGetUnsafe 0 ends, arrayGetUnsafe 1 ends)}"
+  println "arrayBlit up: \{debug (blitted 0 1 4)}"
+  println "arrayBlit down: \{debug (blitted 1 0 4)}"
+  println "arrayBlit nothing: \{debug (blitted 5 5 0, blitted 0 5 0)}"
+  let floatAt = bytes at => bytesToFloat64 bytes at
+  println "bytesToFloat64: \{[
+    floatAt [|0x7f, 0xf0, 0, 0, 0, 0, 0, 0|] 0,
+    floatAt [|0xff, 0xf0, 0, 0, 0, 0, 0, 0|] 0,
+    floatAt [|0x80, 0, 0, 0, 0, 0, 0, 0|] 0,
+    floatAt [|0xff, 0xf8, 0, 0, 0, 0, 0, 1|] 0,
+    floatAt [|0, 0, 0, 0, 0, 0, 0, 1|] 0,
+    floatAt [|9, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0|] 1,
+  ]}"
+  println "byteBlockMake: \{shown (byteBlockMake 0)} \{shown (byteBlockMake 2)}"
+  let wide =
+    byteBlockFromIntArray [|255, 256, -1, 4294967297, intMaxBound, intMinBound|]
+  println "byteBlockFromIntArray: \{shown wide}"
+  let stored = byteBlockMake 5
+  byteBlockSetUnsafe 0 (-1) stored
+  byteBlockSetUnsafe 1 256 stored
+  byteBlockSetUnsafe 2 4294967297 stored
+  byteBlockSetUnsafe 4 intMaxBound stored
+  println "byteBlockSetUnsafe: \{shown stored}"
+  println "byteBlockGetUnsafe: \{debug (byteBlockGetUnsafe 0 stored, byteBlockGetUnsafe 4 stored)}"
+  println "byteBlockCopyUnsafe: \{shown (byteBlockCopyUnsafe 0 stored)} \{shown (byteBlockCopyUnsafe 5 stored)}"
+  println "byteBlockBlit up: \{blockBlitted 0 1 4}"
+  println "byteBlockBlit down: \{blockBlitted 1 0 4}"
+  println "byteBlockBlit nothing: \{blockBlitted 5 5 0} \{blockBlitted 0 5 0}"

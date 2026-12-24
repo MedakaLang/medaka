@@ -1,0 +1,10 @@
+-- An import that names a method takes its place over a wildcard's function of the
+-- same name, whether or not the module also writes the qualified spelling.
+import qualified_method_wild.*
+import qualified_method_iface.{label}
+
+qualified n = QualifiedMethodIface.label n
+
+transform n = label (n + 1)
+
+quiet n = QualifiedMethodWild.label n

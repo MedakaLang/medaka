@@ -16,8 +16,8 @@
 #   needs a `Hooks-Field: <reason>` trailer; a rise in any other golden needs
 #   `Arch-Pin-Raise: <basename>: <reason>`, one per golden that rose. A closure golden
 #   (`closure.*.golden`) needs one per added line, so its trailer count must reach the rise.
-#   The rise rule has a second copy, `risenRows` in test/arch_boundaries_test.mdk, which
-#   `pin` uses to name the trailer a failing re-pin needs; keep the two equal.
+#   The rise rule has a second copy, `risenRows` in test/arch_pins_test_support.mdk, which
+#   `pin` uses to name the trailers a re-pin needs; keep the two equal.
 #
 # Trailers are read from commit messages of the range, never a PR body: a
 # merge_group run has no PR body. A trailer is a column-0 line whose reason is
@@ -170,6 +170,12 @@ pin_count() { # $1 = golden basename; counts the trailers pin_reason would accep
   grep -cE "^Arch-Pin-Raise:[[:space:]]+$pat:[[:space:]]+[^[:space:]<]" "$TMP/msgs"
 }
 
+# The trailers closure golden $1 needs, one per rise in $TMP/diff. A reason that
+# starts with `<` is refused, so none of them passes unedited.
+closure_trailers() {
+  awk -F "$TAB" -v b="$1" '$1 == "rise" { print "    Arch-Pin-Raise: " b ": <why it now reaches " $2 ">" }' "$TMP/diff"
+}
+
 # ── Check B ────────────────────────────────────────────────────────────────
 git ls-tree --name-only "$HEAD" "$GOLD/" 2>/dev/null | grep '\.golden$' > "$TMP/goldens"
 while IFS= read -r g; do
@@ -222,13 +228,18 @@ while IFS= read -r g; do
       else
         echo "arch-ratchet: FAIL: $g rose by $added line(s) but $named Arch-Pin-Raise trailer(s) name it; need one per added line:" >&2
         grep "^rise$TAB" "$TMP/diff" | sed "s/^rise$TAB/    /" >&2
-        echo "  add one commit-message trailer per added line, exact format:" >&2
-        echo "    Arch-Pin-Raise: $b: <reason>" >&2
+        echo "  add one commit-message trailer per added line, each reason written:" >&2
+        closure_trailers "$b" >&2
         status=1
       fi
     else
       echo "arch-ratchet: FAIL: $g rose without a commit-message trailer ($need):" >&2
       grep "^rise$TAB" "$TMP/diff" | sed "s/^rise$TAB/    /" >&2
+      case "$b" in
+        closure.*.golden)
+          echo "  add one per added line, each reason written:" >&2
+          closure_trailers "$b" >&2 ;;
+      esac
       status=1
     fi
   else

@@ -111,17 +111,22 @@ registry rows =
       ++ rows
       ++ ["<!-- registry:end -->", "| `X-NOT` | live | outside |"])
 
-test "a code no longer reported says so" =
+test "a code the compiler does not report says so" =
   expectEqual
     (Ok [
       ("E-A", 5, "a thing"),
       ("E-B", 6, "Retired, so this release never reports it: old"),
+      ("E-C", 7, "Reported by the playground: a page"),
     ])
     (map
       (map (e => (e.id, e.line, e.summary)))
       (codeEntries
         "codes.md"
-        (registry ["| `E-A` | live | a thing |", "| `E-B` | retired | old |"])))
+        (registry [
+          "| `E-A` | live | a thing |",
+          "| `E-B` | retired | old |",
+          "| `E-C` | host | a page |",
+        ])))
 
 test "a registry that cannot be read is refused, not skipped" = expectAll [
   expectErrContains
@@ -172,7 +177,7 @@ test "there is an entry for each live code the compiler defines" = onCheckout
             not
               (Str.startsWith "Retired" e.summary
                 || Str.startsWith "Reserved" e.summary
-                || Str.startsWith "Reported by a running" e.summary))
+                || Str.startsWith "Reported by " e.summary))
           (ofKind DiagnosticCode catalog)
       expectAll [
         expectAtLeast 200 (length defined),

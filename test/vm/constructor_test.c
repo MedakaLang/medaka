@@ -1,3 +1,4 @@
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/opcodes.h"
 #include "vm/value.h"
@@ -155,7 +156,7 @@ static int measured_cells(void) {
 }
 
 int vm_constructor_tests(void) {
-  if (!builder_projection() || !measured_cells()) goto fail;
+  if (!builder_projection() || !measured_cells()) FAIL();
   const struct { const char *type, *name; unsigned ord, arity; mdk_vm_word header; } rows[] = {
     {"Option", "Some", 0, 1, MDK_TAG_SOME}, {"Option", "None", 1, 0, MDK_TAG_NONE},
     {"Result", "Ok", 0, 1, MDK_TAG_OK}, {"Result", "Err", 1, 1, MDK_TAG_ERR},
@@ -165,13 +166,13 @@ int vm_constructor_tests(void) {
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
     if (!run(fixture(rows[i].type, rows[i].name, rows[i].ord, rows[i].arity, 0), rows[i].header, rows[i].arity, 0) ||
         !run(fixture(rows[i].type, rows[i].name, rows[i].ord, rows[i].arity, 1), rows[i].header, rows[i].arity, 1) ||
-        (rows[i].arity && !run(fixture(rows[i].type, rows[i].name, rows[i].ord, 1, 2), rows[i].header, 1, 2))) goto fail;
+        (rows[i].arity && !run(fixture(rows[i].type, rows[i].name, rows[i].ord, 1, 2), rows[i].header, 1, 2))) FAIL();
   }
   for (unsigned mode = 0; mode < 3; ++mode) {
-    if (!run(fixture("Local", "Value", 0, 1, mode), INT64_C(17) * MDK_TAG_SHIFT, 1, mode)) goto fail;
-    if (mode != 2 && !run(fixture("Local", "Empty", 7, 0, mode), INT64_C(17) * MDK_TAG_SHIFT + 7, 0, mode)) goto fail;
+    if (!run(fixture("Local", "Value", 0, 1, mode), INT64_C(17) * MDK_TAG_SHIFT, 1, mode)) FAIL();
+    if (mode != 2 && !run(fixture("Local", "Empty", 7, 0, mode), INT64_C(17) * MDK_TAG_SHIFT + 7, 0, mode)) FAIL();
   }
-  if (!run(definitions(0), 0, 0, 2)) goto fail;
+  if (!run(definitions(0), 0, 0, 2)) FAIL();
   const struct { unsigned mode; const char *reason; } bad[] = {
     {1, "planned type identity names distinct types"},
     {2, "type has conflicting planned identities"},
@@ -185,45 +186,45 @@ int vm_constructor_tests(void) {
     {12, "constructor header collides with reserved layout"},
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
-    if (!refused(definitions(bad[i].mode), bad[i].reason)) goto fail;
+    if (!refused(definitions(bad[i].mode), bad[i].reason)) FAIL();
   object checked = fixture("Local", "Value", 0, 1, 4);
-  if (!run(checked, INT64_C(17) * MDK_TAG_SHIFT, 1, 4)) goto fail;
+  if (!run(checked, INT64_C(17) * MDK_TAG_SHIFT, 1, 4)) FAIL();
   checked.b[checked.code + 19] = 1;
-  if (!refused(checked, "source site out of bounds")) goto fail;
+  if (!refused(checked, "source site out of bounds")) FAIL();
   checked.b[checked.code + 14] = MDK_BC_RETURN;
   checked.b[checked.code + 15] = MDK_BC_VARIANT_CHECK;
   checked.b[checked.code + 16] = 1;
   checked.b[checked.code + 19] = 0;
   checked.b[checked.code + 20] = 1;
   checked.b[checked.code + 23] = 0;
-  if (!refused(checked, "source site out of bounds")) goto fail;
+  if (!refused(checked, "source site out of bounds")) FAIL();
   object o = fixture("Option", "Some", 0, 1, 0); o.b[o.type_name] = 'X';
-  if (!refused(o, "unsupported type identity")) goto fail;
+  if (!refused(o, "unsupported type identity")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.ctor_name] = 'X';
-  if (!refused(o, "constructor metadata disagrees with runtime ABI")) goto fail;
+  if (!refused(o, "constructor metadata disagrees with runtime ABI")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.ordinal] = 1;
-  if (!refused(o, "constructor metadata disagrees with runtime ABI")) goto fail;
+  if (!refused(o, "constructor metadata disagrees with runtime ABI")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.arity] = 0;
-  if (!refused(o, "constructor metadata disagrees with runtime ABI")) goto fail;
+  if (!refused(o, "constructor metadata disagrees with runtime ABI")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.type_ref] = 1;
-  if (!refused(o, "constructor type reference is invalid")) goto fail;
+  if (!refused(o, "constructor type reference is invalid")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.ctor_constant] = 0;
-  if (!refused(o, "constructor constant names a non-constructor")) goto fail;
+  if (!refused(o, "constructor constant names a non-constructor")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.count] = 0;
-  if (!refused(o, "constructor field count disagrees with metadata")) goto fail;
+  if (!refused(o, "constructor field count disagrees with metadata")) FAIL();
   o = fixture("Option", "Some", 0, 1, 0); o.b[o.code + 1] = 1;
-  if (!refused(o, "constant is not a literal")) goto fail;
-  if (!run(switch_fixture(1, 0), 0, 0, 2) || !run(switch_fixture(0, 0), 0, 0, 2)) goto fail;
+  if (!refused(o, "constant is not a literal")) FAIL();
+  if (!run(switch_fixture(1, 0), 0, 0, 2) || !run(switch_fixture(0, 0), 0, 0, 2)) FAIL();
   o = switch_fixture(0, 0);
   const unsigned char fallback[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_DUP, MDK_BC_DROP, MDK_BC_DUP, MDK_BC_DROP};
   memcpy(o.b + o.code, fallback, sizeof(fallback));
-  if (!run(o, 0, 0, 3)) goto fail;
+  if (!run(o, 0, 0, 3)) FAIL();
   o = switch_fixture(1, 1);
-  if (!refused(o, "duplicate switch constructor")) goto fail;
+  if (!refused(o, "duplicate switch constructor")) FAIL();
   o = switch_fixture(1, 0); o.b[o.count] = 1;
-  if (!refused(o, "target is not an instruction start")) goto fail;
+  if (!refused(o, "target is not an instruction start")) FAIL();
   o = switch_fixture(0, 0); o.b[o.count] = 9;
-  if (!refused(o, "inconsistent stack height at join")) goto fail;
+  if (!refused(o, "inconsistent stack height at join")) FAIL();
   return 0;
 fail:
   fprintf(stderr, "VM constructor regression failed\n"); return 1;

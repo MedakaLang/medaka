@@ -51,8 +51,7 @@ import frontend.ast.{
   LetBind(..),
   Pat(..),
   UsePath(..),
-  UseMember,
-  useMemberOrigin,
+  UseMember(..),
   useMemberLocal,
   DeriveRef,
   deriveRefName,
@@ -63,7 +62,7 @@ import types.repr.{Scheme(..), ppScheme}
 import types.publish.{pubSchemes}
 import frontend.resolve.{internalExterns}
 import support.util.{
-  zipL, joinWith, reverseL, escStr, splitNl, lookupAssoc, startsWith
+  zipL, joinWith, reverseL, escStr, splitNl, lookupAssoc, startsWith, dedupBy
 }
 import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
@@ -73,6 +72,7 @@ import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
+import map as M
 import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
 import string as Str
@@ -807,131 +807,123 @@ derivingEntries bare decl line schemes tbl (tyName, params, kinds, derives, shap
       [(name, DocEntry name sigStr "" doc (declKind decl) line)]
   own ++ derivedEntries tyName params kinds shape line derives
 
--- ── re-exports (hole (a)) ───────────────────────────────────────────────────
--- `export import core.{Filterable, filter, filterMap}` (`stdlib/list.mdk:8`,
--- the tree's only re-export today) parses to `DUse True (UseGroup path members)`
--- and rendered NOTHING before this slice: `renderSig` had no `DUse` arm, so
--- `list`'s page silently omitted three names its users reach through it.
---
--- Expansion is one entry per member (like `allLetgroupEntries`, not `renderSig`,
--- which is one-entry-per-decl by construction), under the member's LOCAL name
--- (`useMemberLocal` — its alias if written `a as b`).
---
--- THE RULE, decided after measuring rather than assuming: `docSchemesFor`
--- returns `publishedEntrySchemes`, the importing module's OWN top-level schemes, and
--- a re-export is not a top-level binding there — so a re-exported name has no
--- LOCAL scheme to render (measured: `medaka check --types stdlib/list.mdk`
--- lists none of `Filterable`/`filter`/`filterMap`).  The local lookup is still
--- tried first (it costs nothing and is right if a future resolve change starts
--- registering re-exports locally); when it misses we resolve the ORIGIN
--- module's own schemes through the same `projectEntrySchemes` machinery
--- (`originSchemeTable`, computed once per page in `computeModuleDoc` because
--- it is IO) and render the real signature — `medaka check --types
--- stdlib/core.mdk` does list `filter`/`filterMap`, so the origin lookup hits
--- where the local one cannot (#2421).
---
--- Only when BOTH miss does the entry fall back to documenting the re-export by
--- name and origin — `Filterable : re-export of core.Filterable`.  That arm is
--- still reachable and still correct: a re-exported INTERFACE or TYPE name has
--- no value scheme anywhere by construction, so there is no signature to find,
--- and naming the origin is a true statement about the module's surface rather
--- than an inferred signature we cannot justify.
+-- ── re-exports ──────────────────────────────────────────────────────────────
+-- `export import m.{a, b as c}` documents one entry per member, under the name
+-- the member has here.  A re-export is not a top-level binding of the page's
+-- module, so its signature is read from the module it comes from: the type its
+-- author wrote (an interface method's joined with the interface's own
+-- constraint), or the declaration of a type or interface.  A value nobody
+-- annotated renders its inferred scheme.  Only a name with none of these, and a
+-- type or interface re-exported under another name, whose declaration names
+-- something this page's reader cannot write, is documented by its origin alone.
+
+-- What a module of re-exported names says of them: the written surface of each
+-- name it declares, and its inferred schemes.
+data Origin = Origin {
+  originSurface : M.Map String Surface,
+  originSchemes : List (String, Scheme),
+}
+
+-- `Method` carries the interface's head as a constraint, `Filterable f`.
+data Surface = Written Ty | Method String Ty | Declared Decl
+
+noOrigin : Origin
+noOrigin = Origin { originSurface = M.empty, originSchemes = [] }
+
 reexportEntries : Int ->
-  List (String, Scheme) ->
   List CommentRow ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   (List String, List UseMember) ->
   List (String, DocEntry)
-reexportEntries line schemes tbl origins (path, members) =
+reexportEntries line tbl origins (path, members) =
   let doc = findDocForLine tbl line
   let originMod = joinWith "." path
-  reexportEntriesGo
-    originMod
-    members
-    schemes
-    (originSchemesOf originMod origins)
-    doc
-    line
-
-reexportEntriesGo : String ->
-  List UseMember ->
-  List (String, Scheme) ->
-  List (String, Scheme) ->
-  String ->
-  Int ->
-  List (String, DocEntry)
-reexportEntriesGo originMod xs0 schemes originSchemes doc line = go xs0
-  where
-    go [] = []
-    go (m :: rest) =
+  let origin = optionOr noOrigin (lookupAssoc originMod origins)
+  map
+    (m =>
       let local = useMemberLocal m
-      let origin = useMemberOrigin m
-      let sigStr = match lookupScheme local schemes
-        Some s => "\{local} : \{ppScheme s}"
-        None => match lookupScheme origin originSchemes
-          Some s => "\{local} : \{ppScheme s}"
-          None => "\{local} : re-export of \{originMod}.\{origin}"
-      (local, DocEntry local sigStr "" doc KPlain line) :: go rest
+      let sig = reexportSig originMod origin m
+      (local, DocEntry local sig "" doc KPlain line))
+    members
 
--- The origin-module scheme table: dotted module id -> that module's own
--- top-level schemes, for every `export import m.{…}` in the page's raw decls.
--- Built once per page (a re-export names at most a handful of modules, and the
--- tree has exactly one such decl today), keyed by the dotted path so two
--- re-exports from the same module share one load.
-originSchemesOf : String ->
-  List (String, List (String, Scheme)) ->
-  List (String, Scheme)
-originSchemesOf _ [] = []
-originSchemesOf mid ((m, ss) :: rest)
-  | mid == m = ss
-  | otherwise = originSchemesOf mid rest
+reexportSig : String -> Origin -> UseMember -> String
+reexportSig originMod origin m =
+  -- An `export import` cannot rename, so this is also the name of the origin's
+  -- own declaration.
+  let name = useMemberLocal m
+  let byOrigin = "\{name} : re-export of \{originMod}.\{name}"
+  match M.get name origin.originSurface
+    Some (Written ty) => "\{name} : \{ppTyDoc ty}"
+    Some (Method goal ty) => "\{name} : \{constrainedBy goal (ppTyDoc ty)}"
+    Some (Declared decl) =>
+      optionOr
+        byOrigin
+        (map snd (renderSig False (asReexported m decl) origin.originSchemes))
+    None => match lookupScheme name origin.originSchemes
+      Some s => "\{name} : \{ppScheme s}"
+      None => byOrigin
 
-originSchemeTable : String ->
+-- A type re-exported without `(..)` leaves its constructors behind.
+asReexported : UseMember -> Decl -> Decl
+asReexported (UseMember _ False _ _) (decl@(DData { dataName = _ })) =
+  DData { decl | dataVis = VisAbstract }
+asReexported _ decl = decl
+
+-- The written surface of each name [decls] declares.  An interface method with
+-- a default body is listed twice, the written type first, so the first stands.
+surfacesOf : List Decl -> M.Map String Surface
+surfacesOf decls =
+  fold
+    (acc (name, surface) =>
+      if M.has name acc then acc else M.insert name surface acc)
+    M.empty
+    (concatMapDoc declSurfaces decls)
+
+declSurfaces : Decl -> List (String, Surface)
+declSurfaces (DAttrib _ decl) = declSurfaces decl
+declSurfaces (DTypeSig _ name ty _) = [(name, Written ty)]
+declSurfaces (DExtern (ExternDecl { edName = name, edTy = ty, ... })) =
+  [(name, Written ty)]
+declSurfaces (decl@(DInterface { name, typarams, methods })) =
+  let goal = joinWith " " (name :: typarams)
+  (name, Declared decl)
+    :: map ((IfaceMethod method ty _ _) => (method, Method goal ty)) methods
+declSurfaces (decl@(DData { dataName = name })) = [(name, Declared decl)]
+declSurfaces (decl@(DNewtype { newtypeName = name })) = [(name, Declared decl)]
+declSurfaces (decl@(DTypeAlias { tyAliasName = name })) =
+  [(name, Declared decl)]
+declSurfaces _ = []
+
+-- Dotted module id -> what that module says of its names, for every
+-- `export import m.{…}` in the page's raw decls.
+originTable : String ->
   String ->
   List String ->
   List Decl ->
-  <IO> List (String, List (String, Scheme))
-originSchemeTable runtimeSrc coreSrc roots xs0 = go xs0
-  where
-    go [] = []
-    go (d :: ds) =
-      let rest = go ds
-      match useGroupOf d
-        None => rest
-        Some (path, _) =>
-          let mid = joinWith "." path
-          if hasOriginEntry mid rest then
-            rest
-          else
-            (mid, originModuleSchemes runtimeSrc coreSrc roots path) :: rest
+  <IO> List (String, Origin)
+originTable runtimeSrc coreSrc roots decls =
+  map
+    (path => (joinWith "." path, originOf runtimeSrc coreSrc roots path))
+    (dedupBy (joinWith ".") (map fst (filterMap useGroupOf decls)))
 
-hasOriginEntry : String -> List (String, List (String, Scheme)) -> Bool
-hasOriginEntry _ [] = False
-hasOriginEntry mid ((m, _) :: rest)
-  | mid == m = True
-  | otherwise = hasOriginEntry mid rest
-
--- Typecheck the ORIGIN module as its own entry point and hand back its own
--- top-level schemes.  Deliberately QUIET where `docSchemesFor` is loud: an
--- origin module that cannot be found or loaded costs a re-export line its
--- signature (the `re-export of` fallback), never the page.  `core` is the one
--- origin in the tree and it is the implicit prelude, so it is NEVER a member
--- of the importing module's loaded graph (`loader.mdk:389` drops it) — which
--- is exactly why its schemes have to be resolved by a separate entry load
--- rather than picked out of the page's own multi-module check.
-originModuleSchemes : String ->
-  String ->
-  List String ->
-  List String ->
-  <IO> List (String, Scheme)
-originModuleSchemes runtimeSrc coreSrc roots path =
+-- Quiet where `docSchemesFor` is loud: an origin module that cannot be found or
+-- loaded costs a re-export line its signature, never the page.  `core` is the
+-- implicit prelude, so it is never a member of the importing module's loaded
+-- graph; an origin's schemes come from a load of its own.
+originOf : String -> String -> List String -> List String -> <IO> Origin
+originOf runtimeSrc coreSrc roots path =
   match findOriginFile roots (joinWith "/" path)
-    None => []
-    Some p =>
-      match (projectEntrySchemes
-        (freshLoad (_ => None) p roots runtimeSrc coreSrc))
-        None => []
-        Some ss => pubSchemes ss
+    None => noOrigin
+    Some p => Origin {
+      originSurface = match map parseResult (readSource p)
+        Ok (Ok decls) => surfacesOf decls
+        _ => M.empty,
+      originSchemes =
+        match (projectEntrySchemes
+          (freshLoad (_ => None) p roots runtimeSrc coreSrc))
+          None => []
+          Some ss => pubSchemes ss,
+    }
 
 findOriginFile : List String -> String -> <IO> Option String
 findOriginFile [] _ = None
@@ -941,7 +933,7 @@ findOriginFile (r :: rs) rel =
 
 -- Match a re-exporting `export import m.{a, b}`, returning (path, members).
 -- Only `UseGroup` re-exports name members; `export import m.*` / `m as A` name
--- none individually and are deliberately left alone (there are none in the tree).
+-- none individually and are left alone.
 useGroupOf : Decl -> Option (List String, List UseMember)
 useGroupOf (DUse True (UseGroup path members) _) = Some (path, members)
 useGroupOf _ = None
@@ -952,7 +944,7 @@ extractEntries : Bool ->
   List Decl ->
   List DeclPos ->
   List (String, Scheme) ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   List Comment ->
   List DocEntry
 extractEntries bare decls positions schemes origins comments =
@@ -968,7 +960,7 @@ extractFold : Bool ->
   List (String, String) ->
   List (Decl, DeclPos) ->
   List (String, Scheme) ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   List CommentRow ->
   List DocEntry ->
   S.Set String ->
@@ -1031,14 +1023,14 @@ multiEntriesFor : Bool ->
   Decl ->
   Int ->
   List (String, Scheme) ->
-  List (String, List (String, Scheme)) ->
+  List (String, Origin) ->
   List CommentRow ->
   Option (List (String, DocEntry))
 multiEntriesFor bare decl line schemes origins tbl = match letgroupOf decl
   Some (isPub, bindings) =>
     Some (allLetgroupEntries isPub bindings line schemes tbl)
   None => match useGroupOf decl
-    Some pm => Some (reexportEntries line schemes tbl origins pm)
+    Some pm => Some (reexportEntries line tbl origins pm)
     None => map (derivingEntries bare decl line schemes tbl) (derivesOf decl)
 
 -- Add each letgroup extra if its name is unseen (first wins).
@@ -1202,16 +1194,26 @@ renderDocProse doc =
     let segs = docSegments (splitNl doc)
     joinWith "\n\n" (map renderDocSegment segs)
 
--- The module's own header: the comment block starting at the FIRST comment
--- in the file (contiguous by line — stops at the first line with no comment),
--- independent of whether it is adjacent to the first decl (it usually isn't —
--- this file's own header, lines 1-16, is followed by a blank line before the
--- first `import`).  `tbl` is the same (line, text) assoc list `findDocForLine`
--- reads; comments arrive from `collectComments` in ascending source order.
-moduleHeaderFrom : List CommentRow -> String
-moduleHeaderFrom [] = ""
-moduleHeaderFrom ((startLine, text, b) :: rest) =
-  markedDoc (collectHeaderLines ((startLine, text, b) :: rest) startLine)
+-- The module's own header: the comment block starting at the first comment in
+-- the file (contiguous by line, so it stops at the first line with no comment),
+-- when a gap separates it from [firstDecl], the line of the first declaration
+-- that is not an import.  A block directly above that declaration is its doc,
+-- whether or not the declaration is public, and one below it heads nothing.
+moduleHeaderFrom : Option Int -> List CommentRow -> String
+moduleHeaderFrom _ [] = ""
+moduleHeaderFrom firstDecl (tbl@((startLine, _, _) :: _)) =
+  let rows = collectHeaderLines tbl startLine
+  if any (startLine + length rows >= _) firstDecl then "" else markedDoc rows
+
+firstDeclLine : List Decl -> List DeclPos -> Option Int
+firstDeclLine decls positions =
+  zipDoc decls positions
+    |> find ((decl, _) => not (isPlainImport decl))
+    |> map ((_, pos) => declPosLine pos)
+
+isPlainImport : Decl -> Bool
+isPlainImport (DUse isPub _ _) = not isPub
+isPlainImport _ = False
 
 collectHeaderLines : List CommentRow -> Int -> List CommentRow
 collectHeaderLines tbl line = match lookupLineLast tbl line
@@ -1499,10 +1501,10 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
   let positions = positionsDecls (snd parsed)
   let comments = collectComments src
   let schemes = docSchemesFor runtimeSrc coreSrc filename roots rawDecls
-  let origins = originSchemeTable runtimeSrc coreSrc roots rawDecls
+  let origins = originTable runtimeSrc coreSrc roots rawDecls
   let moduleName = docModuleName roots filename
   let tbl = buildCommentTbl comments
-  let header = moduleHeaderFrom tbl
+  let header = moduleHeaderFrom (firstDeclLine rawDecls positions) tbl
   let primitiveLayer = preludeOnlyModule moduleName
   let entries =
     dropInternalExterns
@@ -1516,24 +1518,9 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
         comments)
   ModuleDoc
     moduleName
-    (dedupHeader header entries)
+    header
     (insertSections (sectionsFrom tbl) entries)
     (declaredTypeNames rawDecls)
-
--- When the header comment sits directly above the FIRST decl with no gap
--- (no blank line — e.g. `test/doc_fixtures/multiline.mdk`), `findDocForLine`
--- (unchanged extraction logic) legitimately attaches that SAME comment block
--- to that decl's own doc too — so the naive header would render identical
--- text twice, once as the lead paragraph and once as the first entry's own
--- doc.  Drop the header in that one case; keep it whenever it differs (the
--- usual case, a gap before the first decl — `stdlib/list.mdk`, this file).
-dedupHeader : String -> List DocEntry -> String
-dedupHeader header entries =
-  if header /= "" && header == firstEntryDoc entries then "" else header
-
-firstEntryDoc : List DocEntry -> String
-firstEntryDoc [] = ""
-firstEntryDoc ((DocEntry _ _ _ doc _ _) :: _) = doc
 
 export
 renderModulePage : ModuleDoc -> String
@@ -1820,6 +1807,7 @@ inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
         exportedNames
         (filter (e => not (isSection e) && not (isImpl e)) entries))
   let held = heldAliases moduleName exported
+  let headed = headedNames entries
   concatMapDoc
     (e =>
       if isSection e then
@@ -1827,7 +1815,7 @@ inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
       else
         map
           (inventoryJson moduleName (inventoryAnchor tbl entries e) held)
-          (inventoryRows e))
+          (inventoryRows headed e))
     entries
 
 -- One name of the inventory.  `call` is the call shape the page prints under a
@@ -1858,9 +1846,10 @@ inventoryKindName InvInterface = "interface"
 inventoryKindName InvMethod = "method"
 inventoryKindName InvInstance = "instance"
 
--- An entry's own row, then one for each method of an interface.
-inventoryRows : DocEntry -> List InventoryRow
-inventoryRows (e@(DocEntry name sig head doc _ _)) =
+-- An entry's own row, then one for each method of an interface that [headed],
+-- the names with a heading on the page, lacks.
+inventoryRows : S.Set String -> DocEntry -> List InventoryRow
+inventoryRows headed (e@(DocEntry name sig head doc _ _)) =
   let prose = renderDocProse doc
   let own = InventoryRow {
     name = name,
@@ -1871,7 +1860,7 @@ inventoryRows (e@(DocEntry name sig head doc _ _)) =
     doc = prose,
     within = None,
   }
-  own :: map (methodInventoryRow name prose) (typedMethods sig)
+  own :: map (methodInventoryRow name prose) (unheadedMethods headed sig)
 
 inventoryKind : DocEntry -> InventoryKind
 inventoryKind (DocEntry _ _ _ _ KTypeDecl _) = InvType
@@ -2016,24 +2005,40 @@ renderIndexModule (ModuleDoc name header entries _) =
   let summaryBlock = if summary == "" then "" else summary ++ "\n\n"
   let listed = filter (e => not (isImpl e) && not (isSection e)) entries
   let tbl = pageAnchors name entries
-  let links = joinWith "\n" (map (renderIndexLink name tbl) listed)
+  let links =
+    joinWith "\n" (map (renderIndexLink name tbl (headedNames entries)) listed)
   "\{head}\{summaryBlock}\{links}\n\n"
 
-renderIndexLink : String -> AnchorTable -> DocEntry -> String
-renderIndexLink moduleName tbl e = match e
+renderIndexLink : String -> AnchorTable -> S.Set String -> DocEntry -> String
+renderIndexLink moduleName tbl headed e = match e
   DocEntry name sig _ _ _ _ =>
     let target = "\{moduleName}.md#\{anchorOf tbl e}"
     joinWith
       "\n"
       ("- [`\{name}`](\{target})\{indexSignature name sig}"
-        :: indexMethodRows target sig)
+        :: indexMethodRows headed target sig)
 
 -- The rows of an interface's methods, each typed as a function of that name
--- is and linked to the interface.  A method is on no page heading of its own,
--- so without a row a search of the index for `andThen` or `fold` finds
--- nothing, or finds another module's function of the same name.
-indexMethodRows : String -> String -> List String
-indexMethodRows target sig = map (methodRow target) (typedMethods sig)
+-- is and linked to the interface.  A method is on no page heading of its own
+-- unless the page re-exports it by name, so without a row a search of the index
+-- for `andThen` or `fold` finds nothing, or finds another module's function of
+-- the same name.
+indexMethodRows : S.Set String -> String -> String -> List String
+indexMethodRows headed target sig =
+  map (methodRow target) (unheadedMethods headed sig)
+
+-- The names a page gives a heading: every entry's but a section's or an
+-- instance's.
+headedNames : List DocEntry -> S.Set String
+headedNames entries =
+  entries
+    |> filter (e => not (isImpl e) && not (isSection e))
+    |> map ((DocEntry name _ _ _ _ _) => name)
+    |> S.fromList
+
+unheadedMethods : S.Set String -> String -> List (String, String)
+unheadedMethods headed sig =
+  filter ((name, _) => not (S.has name headed)) (typedMethods sig)
 
 -- The methods an interface's rendered declaration lists, each with its type as
 -- a function of that name has it.  Empty for any other declaration.

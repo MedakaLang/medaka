@@ -1552,6 +1552,18 @@ test "a glob re-export of the subject carries the exported view and raises no er
         (rejectedWith ["R-UNBOUND"])
         (siblingFixture "rxgleak_test.mdk"),
     ),
+    (
+      "an alias the subject also binds is typed from the sibling's own import",
+      expectEqual
+        (rejectedWith ["T-EFFECT-LEAK", "T-EFFECT-LEAK"])
+        (siblingFixture "xqual_test.mdk"),
+    ),
+    (
+      "a private declaration of the subject hides the one its re-export carries",
+      expectEqual
+        (rejectedWith ["T-EFFECT-LEAK", "T-EFFECT-LEAK"])
+        (siblingFixture "xhide_test.mdk"),
+    ),
   ]
 
 -- The codes `analyzeProjectKeyed` buckets for one fixture: the drive the LSP and

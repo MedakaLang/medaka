@@ -88,11 +88,17 @@ reachedExternChains roots builtins core modules =
 public export data ReachRoots = EmittedRoots | DispatchedRoots | StartupRoots
 
 -- The module id the runtime's declarations are scoped under when a reach reads
--- them as a unit of their own.  No import path spells it, so a user module named
--- `runtime` keeps its own names apart from the built-ins.
+-- them as a unit of their own.  Neither an import path nor a file name spells it, so
+-- a user module named `runtime` keeps its own names apart from the built-ins.
 export
 runtimeUnit : String
-runtimeUnit = "<runtime>"
+runtimeUnit = "<runtime>/"
+
+-- Whether [mid] of a route declares the built-ins: the runtime as a unit of its own,
+-- or as the module `runtime` a program imports, whose id no other module has.
+export
+declaresBuiltins : String -> Bool
+declaresBuiltins mid = mid == runtimeUnit || mid == "runtime"
 
 -- The same chains with each name's module, `""` for a name no module of the
 -- program declares (a prelude binding or a method name), reached from `roots`.

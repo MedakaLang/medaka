@@ -21,10 +21,10 @@ merely equal each other.
 
 One file per pinned fixture: `test/engine_value_pins/<corpus>/<name>.pin`,
 where `<corpus>/<name>` is exactly the gate's own key namespace (`llvm/`,
-`llvmT/`, `wasm/`, `wasmT/` — see `lib_engines_differential.sh`'s `--one` worker,
+`llvmT/`, `wasm/`, `wasmT/`, `engine/` — see `lib_engines_differential.sh`'s `--one` worker,
 the `case "$f" in ... key=...` block). The corpus prefix is load-bearing there
 for the same reason it's load-bearing here: 18 basenames collide across the
-four corpora as *different* fixtures.
+corpora as *different* fixtures.
 
 A `.pin` file's content is the **exact expected stdout, byte-for-byte**
 (including trailing newline if the golden has one — verify with `od -c`, not

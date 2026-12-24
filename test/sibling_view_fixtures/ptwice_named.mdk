@@ -1,0 +1,4 @@
+-- What the sibling names `chime`: a value of another type.
+export
+bell : Int -> String
+bell _ = "bell"

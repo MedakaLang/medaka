@@ -229,6 +229,20 @@ snapshot of the project: the text of its files and of the library it reads, as t
 are on disk at the call. What a name means is the reference index's answer
 (`compiler/tools/refindex.mdk`), never a match by spelling.
 
+- A **`query` of several words, or a type,** is a search by words: the declarations
+  whose name, signature and doc comment together hold the words, in the project and
+  the library unless `scope` says otherwise (`join strings separator`,
+  `List a -> Int -> Option a`). A word is an identifier of two letters or more, in any
+  case, so a type variable and an arrow are none, and a small word such as `the` is
+  left out. It is held as a whole word: a plural for its singular, and a part of a
+  camel-case name for the name, so `lines` is in `readLines` and `time` is not in
+  `timed`. A type, a query with an arrow, is looked for in signatures alone, the
+  shortest first. The answer is the declarations that hold every word, those with more
+  of them in the name first, then in the signature; when none holds all, those that
+  hold the most, if that is half or more. The library's private declarations are left
+  out. A query of one word is a part of a name first, and a search by words when no
+  name holds it. The document then carries `matchedWords`, `wordsHeld` and
+  `inSignature` (`compiler/tools/word_search.mdk`).
 - A **`handle`** (`<snapshot>:<number>:<name>`) from a search names one symbol.
   Treat it as opaque. Once a file of the project or its library has changed, or
   in another server, it is refused with the search to repeat.
@@ -337,6 +351,12 @@ answer.
   document (`files`), not in the text. Should a file fail to be written, the answer
   is an error that names it: the other files are renamed already, so the project
   does not check until that one is done, and the edits of every file follow.
+- **A rename writes a formatted file formatted.** A longer name moves a line past the
+  width, so a file that was formatted before the rename, and that the edits alone
+  would leave otherwise, is written as the formatter writes it; `formatted` lists
+  those files and the text names them. A file that was not formatted before keeps
+  the edits alone, and so does a byte-pinned one. Under `dryRun` the same list says
+  which files to format after applying the edits.
 - **`medaka_check` with `fix`** formats each file where it is, and says which changed.
   A byte-pinned file, and formatted text that would not parse, are left as they are
   and make the result an error; the other files are formatted all the same.
@@ -649,9 +669,6 @@ left to other calls, so with a limit of 1 jobs are refused. At most 8 jobs wait 
 A job keeps its first 50 failures, 2000 characters of any text, and reads at most 8 MiB
 of report per file. A finished job is kept for an hour, the last 20 of them. No job
 outlives its connection.
-
-A job is no truer than `medaka test`: doctests that need a module's own identity through
-an import can be wrong (#1223).
 
 #### Which compiler it was
 

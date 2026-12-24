@@ -10,8 +10,8 @@ ir.core_ir_eval DUse	1
 ir.dce DUse	2
 ir.sexp DUse	2
 ir.sexp UseMember	3
-tools.doc DUse	3
-tools.doc UseMember	4
+tools.doc DUse	2
+tools.doc UseMember	6
 tools.doctest DUse	3
 tools.fmt DUse	1
 tools.lint_dup DUse	1
@@ -53,7 +53,7 @@ types.tc_init DUse	2
 types.tc_mark DUse	1
 types.tc_module DUse	16
 types.tc_module UseMember	3
-types.tc_scope DUse	15
+types.tc_scope DUse	14
 types.tc_scope UseMember	6
 types.tc_stamp UseMember	1
 types.tc_state DUse	1

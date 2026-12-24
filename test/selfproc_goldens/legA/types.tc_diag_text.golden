@@ -34,7 +34,7 @@ authorityParamAsRowMsg : String -> String -> String
 authorityParamAsTypeMsg : String -> String -> String
 authorityPathRefusal : Authority -> Authority -> Option PathRefusal
 authorityTermAsTypeMsg : List EffParamTy -> String
-authorityTermTextIn : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+authorityTermTextIn : Ref TypeNames -> Ref Int -> Authority -> String
 backticked : String -> String
 bangOnBoolHelp : String
 bangOnBoolMsg : String
@@ -96,8 +96,6 @@ exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
 existentialFieldReadMsg : String -> String -> String
 existentialScopeMsg : Option String -> String
-externGrantMsg : String -> String -> String
-ffiArrowNote : Int -> Int -> String
 fieldBinderMsg : String -> String
 fieldDeclDescr : (String, RecordInfo) -> String
 fieldDeclTypeName : (String, RecordInfo) -> String

@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 #define _POSIX_C_SOURCE 200809L
+#include "fail.h"
 #include "vm/vm.h"
 #include "vm/value.h"
 #include "vm/number.h"
@@ -127,15 +128,8 @@ static int slice_boundaries(mdk_vm_word input) {
   if (!slice->invoke(fish, &out, NULL) || !equals_string(out, "\xf0\x9f\x90\x9f", 4)) return 0;
   mdk_vm_word empty[] = {15, 15, input};
   if (!slice->invoke(empty, &out, NULL) || !equals_string(out, "", 0)) return 0;
+  /* Offsets that bound no slice are the runtime's panic, not an adapter failure. */
   const mdk_vm_word invalid[][2] = {
-    {3, 1},       /* reversed */
-    {-1, 1},      /* negative start */
-    {1, -1},      /* negative end */
-    {1, 17},      /* end beyond byte length */
-    {17, 17},     /* start beyond byte length */
-    {5, 7},       /* start inside U+00E9 */
-    {1, 9},       /* end inside U+1F41F */
-    {INT64_MAX, INT64_MAX}, /* huge valid tagged Ints */
     {0, 1},       /* start is not a tagged Int */
     {1, 0},       /* end is not a tagged Int */
   };
@@ -520,12 +514,16 @@ static int output_boundary(const char *name, int to_stderr, int newline) {
   return to_stderr ? out_len == 0 && err_len == (ssize_t)length && !memcmp(stderr_bytes, expected, length) :
     err_len == 0 && out_len == (ssize_t)length && !memcmp(stdout_bytes, expected, length);
 }
-/* The abort report slots are private to the runtime, so inertness is read off
-   an abort: a real `setAbortReport` would put the note after the panic line (or
-   the template in its place); the adapter leaves the plain panic line alone. */
-static int abort_report_inert(void) {
-  const mdk_vm_extern *call = lookup("setAbortReport");
-  if (!call) return 0;
+/* The abort report slots and the stdout stash are private to the runtime, so
+   inertness is read off an abort: a real `setAbortReport` would put the note
+   after the panic line (or the template in its place), and a real
+   `stashRunStdout` armed by `enableRunStdoutFlush` would write its chunk to
+   stdout, which is the same pipe here; the adapters leave the plain panic line
+   alone. */
+static int run_hooks_inert(void) {
+  const mdk_vm_extern *call = lookup("setAbortReport"), *stash = lookup("stashRunStdout"),
+    *enable = lookup("enableRunStdoutFlush");
+  if (!call || !stash || !enable) return 0;
   int err[2];
   if (pipe(err)) return 0;
   if (fflush(NULL)) { close(err[0]); close(err[1]); return 0; }
@@ -533,8 +531,10 @@ static int abort_report_inert(void) {
   pid_t child = fork();
   if (child == 0) {
     GC_atfork_child();
-    if (dup2(err[1], STDERR_FILENO) < 0) _exit(2);
+    if (dup2(err[1], STDERR_FILENO) < 0 || dup2(err[1], STDOUT_FILENO) < 0) _exit(2);
     close(err[0]); close(err[1]);
+    mdk_vm_word unit = 1, chunk = mdk_runtime_string("guest chunk"), done;
+    if (!enable->invoke(&unit, &done, NULL) || !stash->invoke(&chunk, &done, NULL)) _exit(3);
     mdk_vm_word args[] = {mdk_runtime_string("guest note"), mdk_runtime_string("{\"x\":1}")}, result;
     if (!call->invoke(args, &result, NULL) || result != 1) _exit(3);
     mdk_panic_source(mdk_runtime_string("boom"), NULL);
@@ -550,6 +550,7 @@ static int abort_report_inert(void) {
   if (length <= 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 0 || WEXITSTATUS(status) == 3) return 0;
   bytes[length] = 0;
   return strstr((char *)bytes, "[E-PANIC]: boom") && !strstr((char *)bytes, "guest note") &&
+    !strstr((char *)bytes, "guest chunk") &&
     !strstr((char *)bytes, "\"x\"");
 }
 static int output_boundaries(void) {
@@ -605,25 +606,25 @@ done:
 }
 
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !abort_report_inert()) goto fail;
-  if (!append_rows()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !run_hooks_inert()) FAIL();
+  if (!append_rows()) FAIL();
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
-  if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
+  if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) FAIL();
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||
-      !refuse(fixture("netTcpConnect", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) goto fail;
+      !refuse(fixture("netTcpConnect", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) FAIL();
   object bad = valid; bad.b[bad.code + 6] = 1;
-  if (!refuse(bad, "reference is not a runtime extern")) goto fail;
+  if (!refuse(bad, "reference is not a runtime extern")) FAIL();
   bad = valid; bad.b[bad.code + 10] = 0;
-  if (!refuse(bad, "runtime extern arity mismatch")) goto fail;
+  if (!refuse(bad, "runtime extern arity mismatch")) FAIL();
   bad = valid; bad.b[bad.code + 14] = 1;
-  if (!refuse(bad, "source site out of bounds")) goto fail;
+  if (!refuse(bad, "source site out of bounds")) FAIL();
   bad = fixture("floatToString", MDK_BC_KIND_INT, 42);
   mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(bad.b, bad.n, &fault);
-  if (!p) goto fail;
+  if (!p) FAIL();
   mdk_vm_result result = {0};
   int ok = mdk_vm_run(p, 0, (mdk_vm_limits){100, 20, 100}, &result, &fault);
   mdk_vm_program_destroy(p); mdk_vm_result_destroy(&result);
-  if (ok || !fault.reason || strcmp(fault.reason, "invalid runtime extern value")) goto fail;
+  if (ok || !fault.reason || strcmp(fault.reason, "invalid runtime extern value")) FAIL();
   return 0;
 fail:
   fprintf(stderr, "VM runtime extern regression failed\n"); return 1;

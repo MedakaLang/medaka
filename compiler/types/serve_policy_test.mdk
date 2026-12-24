@@ -309,7 +309,11 @@ test "a read-only drive checks the subject of a test sibling even when the cache
 -- ── the state ───────────────────────────────────────────────────────────────
 
 ops : ServeOps
-ops = ServeOps { soDrain = _ ds => ds, soUnboundIds = _ => [] }
+ops = ServeOps {
+  soDrain = _ ds => ds,
+  soUnboundIds = _ => [],
+  soClaimSymbols = _ _ _ => True,
+}
 
 -- A graph record of a real drive, its configuration the one under test.
 graphOfDrive : Unit -> GraphCtx

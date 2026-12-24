@@ -56,6 +56,7 @@ import driver.loader.{
   OverrideNote,
   dropPathTriple,
   targetSearchRoots,
+  loadProgramFilesLocatedE,
   loadProgramFilesLocatedNotesE,
   modIdToPath,
   projectTrust,
@@ -76,6 +77,32 @@ export
 ppParseError : String -> String -> ParseError -> String
 ppParseError src file e =
   ppDiagCliSrc src file (parseDiagnosticToDiag file (parseErrorDiagnostic e))
+
+-- The text of a failed load of [target], whose source is [tsrc].  A file that
+-- does not parse is named by the path the loader reached it by, as a type error
+-- in it is; a target that does not parse under any other fault prints its own
+-- parse error first.
+export
+loadFailureText : String -> String -> String -> LoadError -> <IO> String
+loadFailureText stdlibDir tsrc target (lerr@(LoadParseFailed _ _ _)) =
+  loadErrorText (Some stdlibDir) tsrc target lerr
+loadFailureText stdlibDir tsrc target lerr = match parseResult tsrc
+  Err e => ppParseError tsrc target e
+  Ok _ => loadErrorText (Some stdlibDir) tsrc target lerr
+
+-- The text of the parse error [e] of [target], for a verb that parses its target
+-- before it loads one: what `loadFailureText` prints for the load.
+export
+entryParseErrorText : String ->
+  String ->
+  String ->
+  List String ->
+  ParseError ->
+  <IO> String
+entryParseErrorText stdlibDir tsrc target roots e =
+  match loadProgramFilesLocatedE (_ => None) target roots
+    Err lerr => loadFailureText stdlibDir tsrc target lerr
+    Ok _ => ppParseError tsrc target e
 
 -- ── the `build` front-end gate ───────────────────────────────────────────────
 -- `medaka build` sets this variable on the emitter child it spawns, and
@@ -182,15 +209,13 @@ gateResolve allowInternal trusted classes rsrc csrc roots mods =
       csrc
   resolveGraph walk (map ((mid, _, p) => (mid, desugarIn mid p)) mods)
 
--- A failed load: the entry's own parse error if it has one, else the loader's
--- error.  The entry is read here, not before the load, so a valid entry is read
--- once; an entry the loader could not read fails `readSource` the same way.
+-- A failed load of [entry].  The entry is read here, not before the load, so a
+-- valid entry is read once; an entry the loader could not read fails
+-- `readSource` the same way.
 loadRefusal : String -> String -> LoadError -> <IO> String
 loadRefusal stdlibDir entry lerr = match readSource entry
   Err e => e
-  Ok tsrc => match parseResult tsrc
-    Err e => ppParseError tsrc entry e
-    Ok _ => loadErrorText (Some stdlibDir) tsrc entry lerr
+  Ok tsrc => loadFailureText stdlibDir tsrc entry lerr
 
 -- Resolve's verdict, by module count.  One module: the errors of the raw-tree
 -- surface passes (`surfaceErrors`), against the entry file.  A graph: each

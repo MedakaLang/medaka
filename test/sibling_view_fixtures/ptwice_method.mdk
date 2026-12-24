@@ -1,0 +1,6 @@
+-- Declares `chime` as a method.
+export interface Chime a where
+  chime : a -> Int
+
+export impl Chime Int where
+  chime _ = 1

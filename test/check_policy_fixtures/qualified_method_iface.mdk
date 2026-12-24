@@ -1,0 +1,8 @@
+-- A method that performs an effect, for qualified_method_plugin.mdk.
+export interface Labelled a where
+  label : a -> <Stdout> String
+
+export impl Labelled Int where
+  label _ =
+    putStrLn "the method runs"
+    "method"

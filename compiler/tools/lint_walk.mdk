@@ -84,6 +84,7 @@ import support.util.{
   joinNl,
   isEmptyL,
   isNonEmptyL,
+  sortUniqS,
   reverseL,
   splitNl,
   joinWith,
@@ -93,6 +94,7 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
+import set as S
 import list.{take, drop, indexed, last, unique, uniqueBy}
 import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
@@ -172,7 +174,7 @@ import tools.lint_shared.{
   commentBlocks,
   declLocList,
   proseComments,
-  sortUniqS,
+  ruleNameDirectiveReason,
   zipDeclPos,
 }
 import tools.lint_fix.{demoteOverComments}
@@ -1714,22 +1716,32 @@ lintSourceTriple : StdlibIndex ->
   String ->
   String ->
   <IO> (String, String, List Diag, Positions, List Decl)
-lintSourceTriple idx disable only deny path src = match lintParseSource src
-  Err e => (path, src, [parseErrDiag path e], Positions [] [] 0 [], [])
-  Ok (decls, pos) =>
-    let facts = mkFileFactsAt path src decls pos
-    let allFindings =
-      applySuppressionsDirs
-        (factDirectives facts)
-        (lintProgramFacts idx (selectRules only disable) path facts pos decls)
-    let findings = applyFindingFilters disable only deny allFindings
-    (
-      path,
-      src,
-      map findingToDiag (demoteOverComments path src findings),
-      pos,
-      decls,
-    )
+lintSourceTriple idx disable only deny path src =
+  match lintSourceFindings idx disable only deny path src
+    Err e => (path, src, [parseErrDiag path e], Positions [] [] 0 [], [])
+    Ok (findings, pos, decls) =>
+      (path, src, map findingToDiag findings, pos, decls)
+
+-- What the rules find in `src` as the file at `path`, which need not hold it: an
+-- editor's buffer is linted before it is saved.  Each fix has the applicability
+-- `--fix` would act on.
+export
+lintSourceFindings : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  <IO> Result ParseError (List Finding, Positions, List Decl)
+lintSourceFindings idx disable only deny path src = do
+  (decls, pos) <- lintParseSource src
+  let facts = mkFileFactsAt path src decls pos
+  let allFindings =
+    applySuppressionsDirs
+      (factDirectives facts)
+      (lintProgramFacts idx (selectRules only disable) path facts pos decls)
+  let findings = applyFindingFilters disable only deny allFindings
+  Ok (demoteOverComments path src findings, pos, decls)
 
 -- `lintFileDiagTripleParsed`, dropping the parse — the shape every existing
 -- caller that does not need the project-rule tier's inputs still wants.
@@ -1818,10 +1830,26 @@ applySuppressions facts findings =
 -- exists to skip).  `applySuppressions` is this function plus the parse, so the
 -- cached and uncached paths share ONE suppression implementation and cannot
 -- drift apart.
+--
+-- A directive that `rule-directive-reason` itself reports silences no finding of
+-- that rule, its own included: otherwise a directive naming the rule would
+-- excuse every directive in the file, itself first, without a stated reason.
 export
 applySuppressionsDirs : List Directive -> List Finding -> List Finding
 applySuppressionsDirs dirs findings =
-  filterList (f => not (isSuppressed dirs f)) findings
+  let reported =
+    findings
+      |> filterList (f => f.rule == ruleNameDirectiveReason)
+      |> filterMap findingLineNo
+      |> S.fromList
+  let standing = filterList (d => not (S.has (directiveLine d) reported)) dirs
+  filterList
+    (f =>
+      if f.rule == ruleNameDirectiveReason then
+        not (isSuppressed standing f)
+      else
+        not (isSuppressed dirs f))
+    findings
 
 -- Project-rule variant: findings anchor to DIFFERENT files, so a single `src`
 -- cannot cover them.  Given each file's source (`(path, src)`), silence every
@@ -1879,7 +1907,7 @@ isSuppressed : List Directive -> Finding -> Bool
 isSuppressed dirs f = anyList (dirCoversFinding f) dirs
 
 dirCoversFinding : Finding -> Directive -> Bool
-dirCoversFinding f (Directive scope names) =
+dirCoversFinding f (Directive _ scope names) =
   (isEmptyL names || contains f.rule names)
     && scopeMatches (findingLineNo f) scope
 
@@ -1889,6 +1917,9 @@ scopeMatches (Some line) (DScopeLine l) = line == l
 scopeMatches None (DScopeLine _) = False
 scopeMatches (Some line) (DScopeSpan a b) = a <= line && line <= b
 scopeMatches None (DScopeSpan _ _) = False
+
+directiveLine : Directive -> Int
+directiveLine (Directive line _ _) = line
 
 findingLineNo : Finding -> Option Int
 findingLineNo f = map ((Loc _ l _ _ _) => l) f.loc

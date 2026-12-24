@@ -1,0 +1,10 @@
+-- `chime` is `ptwice_named.bell` here: a named import beats what the wildcard
+-- carries, and `Ptwice.count` beside it changes nothing.  Accepted.
+import ptwice.*
+import ptwice_named.{bell as chime}
+import test.{expectEqual}
+
+test "the named import is what runs" =
+  expectEqual ("bell", 2) (chime 0, Ptwice.count 1)
+
+main = println (debug (chime 0, Ptwice.count 1))

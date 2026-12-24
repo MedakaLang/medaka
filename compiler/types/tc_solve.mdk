@@ -74,6 +74,7 @@ import types.tc_mono.{
   cohOverlap,
   cohOverlapGo,
   dedupI,
+  headTyconNameMono,
   headsUnifier,
   matchEqMono,
   matchOneSided,
@@ -1632,21 +1633,33 @@ goalWindowOf gctx obls =
       obls
     else
       filterList (o => o.pred.iface.irName /= "Num") obls
-  let goals = indexed (distinctOpenGoals gctx constraining)
+  let posed = indexed (distinctOpenGoals gctx constraining)
+  let goals = map ((i, (o, _)) => (i, o)) posed
+  let byVar = fold (m (i, o) => fileGoal gctx i o m) Map.empty goals
   GoalWindow {
     gwGoals = goals,
     gwByIndex = fold (m (i, o) => IdMap.insert i o m) Map.empty goals,
-    gwByVar = Ref (fold (m (i, o) => fileGoal gctx i o m) Map.empty goals),
+    gwByVar = Ref byVar,
+    gwPredsByVar = Ref (if allList ((_, (_, isNew)) => isNew) posed then
+      byVar
+    else
+      fold
+        (m (i, (o, isNew)) => if isNew then fileGoal gctx i o m else m)
+        Map.empty
+        posed),
   }
 
--- [obls] in order, each open predicate once per scope: a commit made for one goal
--- answers every other that poses the same predicate, and the sibling test gives them
--- one verdict.  A closed goal has no variable for either to reach.
+-- [obls] in order, each open predicate once per scope, with whether it is the first
+-- goal of the window to pose that predicate: a commit made for one goal answers every
+-- other that poses the same predicate, and the sibling test gives them one verdict.  A
+-- closed goal has no variable for either to reach.
 --
 -- PERF: a long chain of one operator, or a long list literal, poses one predicate per
 -- element on one variable, and each goal in the window is tested against every
--- sibling on its variables.
-distinctOpenGoals : GraphCtx -> List UObligation -> List UObligation
+-- sibling on its variables.  A group of N functions poses one in N scopes, or N of one
+-- interface at N types over one variable, so a goal is compared only with those of its
+-- variables and its heads.
+distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
 distinctOpenGoals gctx obls = go Map.empty obls
   where
     go _ [] = []
@@ -1654,16 +1667,42 @@ distinctOpenGoals gctx obls = go Map.empty obls
       let args = uOblArgs gctx o
       match flatMap monoUnboundIds args
         [] => go seen rest
-        id :: _ =>
-          let onVar = optionOr [] (IdMap.get id seen)
-          if anyListM (g => sameScopedGoal g (o, args)) onVar then
-            go seen rest
-          else
-            o :: go (IdMap.insert id ((o, args) :: onVar) seen) rest
+        ids =>
+          let key = (ids, predicateHeads o.pred.iface args)
+          match posing o args (optionOr [] (Map.get key seen))
+            None => go seen rest
+            Some (alike, isNew) =>
+              (o, isNew) :: go (Map.insert key alike seen) rest
 
-sameScopedGoal : (UObligation, List Mono) -> (UObligation, List Mono) -> Bool
-sameScopedGoal (g, gArgs) (o, oArgs) =
-  g.uoScope == o.uoScope && walkGoalSame g.pred.iface gArgs o.pred.iface oArgs
+-- The names one predicate shares with every other `walkGoalSame` calls the same: the
+-- interface's and each argument's head constructor's.
+predicateHeads : IfaceRef -> List Mono -> List String
+predicateHeads iface args =
+  iface.irName :: map (a => optionOr "" (headTyconNameMono a)) args
+
+-- A predicate and the scopes that pose it.
+data PosedPredicate = PosedPredicate IfaceRef (List Mono) (Map ScopeId Unit)
+
+-- The predicates [posed] with [o] among them, and whether its predicate is a new one;
+-- none when its scope poses it already.
+posing : UObligation ->
+  List Mono ->
+  List PosedPredicate ->
+  Option (List PosedPredicate, Bool)
+posing o args posed = go posed
+  where
+    go [] = Some (
+      [PosedPredicate o.pred.iface args (IdMap.insert o.uoScope () Map.empty)],
+      True,
+    )
+    go ((p@(PosedPredicate iface pArgs scopes)) :: rest)
+      | not (walkGoalSame iface pArgs o.pred.iface args) =
+        map ((others, isNew) => (p :: others, isNew)) (go rest)
+      | IdMap.has o.uoScope scopes = None
+      | otherwise = Some (
+        PosedPredicate iface pArgs (IdMap.insert o.uoScope () scopes) :: rest,
+        False,
+      )
 
 fileGoal : GraphCtx ->
   Int ->
@@ -1685,13 +1724,22 @@ goalsOnVar window id = optionOr [] (IdMap.get id window.gwByVar.value)
 -- committed goal's variables.
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit
 refileGoals gctx window oldIds =
-  window.gwByVar :=
+  refileIn gctx window oldIds window.gwByVar
+  refileIn gctx window oldIds window.gwPredsByVar
+
+refileIn : GraphCtx ->
+  GoalWindow ->
+  List Int ->
+  Ref (Map Int (List Int)) ->
+  Unit
+refileIn gctx window oldIds table =
+  table :=
     fold
       (acc i => match IdMap.get i window.gwByIndex
         Some g => fileGoal gctx i g acc
         None => acc)
-      window.gwByVar.value
-      (dedupI (flatMap (goalsOnVar window) oldIds))
+      table.value
+      (dedupI (flatMap (id => optionOr [] (IdMap.get id table.value)) oldIds))
 
 -- [row]'s head, freshened, unified with [args] in a scratch substitution with
 -- every variable in [rigidIds] held rigid; the substitution, or None.
@@ -1719,7 +1767,10 @@ siblingsStaySatisfiable mctx window subst =
     (i => match IdMap.get i window.gwByIndex
       Some s => siblingStaysSatisfiable mctx scratch bound s
       None => True)
-    (dedupI (flatMap (goalsOnVar window) bound))
+    (dedupI
+      (flatMap
+        (id => optionOr [] (IdMap.get id window.gwPredsByVar.value))
+        bound))
 
 -- A sibling the commit leaves open stays satisfiable, and a closed one needs an
 -- instance whose head matches it.  A sibling with fewer arguments than some

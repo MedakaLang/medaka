@@ -7,7 +7,7 @@
    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
 
 import frontend.ast.{
-  Decl(..), Loc(..), TyConOrigin(..), Lit(..), Pat(..), TabKey
+  Decl(..), Loc(..), TyConOrigin(..), Lit(..), Pat(..), TabKey, tabKeyName
 }
 import frontend.exhaust.{
   DeadAlt(..),
@@ -31,6 +31,7 @@ import frontend.parser.{parse, parseLocated}
 import support.diag_codes.{DiagCode(..)}
 import fs.{fixtureFiles}
 import list.{sort, take}
+import map as Map
 import path.{dirname, stem}
 import string.{endsWith, indexOf, lines, trim, unlines}
 import support.util.{joinWith}
@@ -365,7 +366,7 @@ export
 oracleTables : Oracle ->
   (List (TabKey, List String), List (String, Option Int), List (String, Option (List String)), List (String, Option (List String)))
 oracleTables o = (
-  o.typeCtors,
+  Map.entries o.typeCtors,
   tableOf o.ctorArity,
   tableOf o.ctorFields,
   tableOf o.ctorSiblings,
@@ -406,6 +407,21 @@ test "an oracle built over an accumulated prefix is the oracle of the concatenat
       (oracleTables (buildOracleOver oracleAccEmpty [])),
     expectEqual (Some 2) (omLookup "Bin" (buildOracleOver acc front).ctorArity),
     expectEqual (Some 1) (omLookup "Bin" (buildOracleOver acc []).ctorArity),
+  ]
+
+test "of two declarations of one type name the first one's constructors stand" =
+  let first = parse "data T = A | B\n"
+  let second = parse "data T = C\n"
+  let ctorsOf o =
+    map
+      snd
+      (filter (row => tabKeyName (fst row) == "T") (Map.entries o.typeCtors))
+  let acc = oracleAccExtend (oracleAccExtend oracleAccEmpty first) second
+  expectAll [
+    expectEqual [["A", "B"]] (ctorsOf (buildOracle (first ++ second))),
+    expectEqual [["C"]] (ctorsOf (buildOracle (second ++ first))),
+    expectEqual [["A", "B"]] (ctorsOf (buildOracleOver acc [])),
+    expectEqual [["C"]] (ctorsOf (buildOracleOver acc second)),
   ]
 
 -- ── or-patterns, read natively ────────────────────────────────────────────

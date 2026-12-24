@@ -345,8 +345,7 @@ every run by `test/diff_compiler_project_enrolment.sh`, so enrolment drift reds 
 than going quiet. ⚠️ **An unenrolled project is not merely untested — an UNMAPPED non-prose
 path widens every PR run to the FULL suite** ([W-THIRD-CONSUMER]), so the map gap costs the
 most expensive possible answer while proving nothing. `demo/` and `playground/` have no
-manifest and are NOT projects; preflight derives their gates per-path instead
-(`_gates_for_path`), from which gate scripts actually reference them.
+manifest and are NOT projects; the rows of test/gates.toml that read them name them.
 
 ## [W-GH-WRITE-VERIFY] — full rule text
 

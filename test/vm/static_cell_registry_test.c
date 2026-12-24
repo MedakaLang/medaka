@@ -70,6 +70,8 @@ int mdk_program_main(int argc, char **argv) {
           "large shuffled segment size");
     CHECK(mdk_static_cell_bytes(many_cells[i] + 1) == 0, "large segment interior");
   }
+  CHECK(mdk_static_cell_bytes(tuple) == 24 && mdk_static_cell_bytes(short_tuple) == 16,
+        "cells of the earlier segments");
   CHECK(mdk_vm_tuple(word(tuple), 2), "registered tuple");
   CHECK(!mdk_vm_tuple(word(short_tuple), 2), "short tuple");
   CHECK(!mdk_vm_tuple(word(unregistered), 2), "unregistered tuple");

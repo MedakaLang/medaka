@@ -9,11 +9,21 @@
 // by medaka_lang.js's tokenTable):
 //   keyword comment string character number typeName constructor variableName
 //   operator punctuation bool escape interpolation typeVar effectLabel effectVar
+//   declKeyword interface moduleName field attribute
 //
 // typeVar is a lowercase identifier in type position; effectLabel an uppercase
 // name inside a `< … >` row or the name after `effect`; effectVar a lowercase
 // name inside a row (`e` in `<e>`, `<Clock | e>`).  Like typeName, all three
 // are positional guesses.
+//
+// declKeyword is a keyword that opens or modifies a declaration or a clause of
+// one (`data`, `import`, `deriving`); keyword is the rest. interface is the name
+// after `interface`/`impl`, each head of a `requires` or `deriving` list, and
+// each head of a constraint before `=>`. moduleName is a qualifier (`M` in
+// `M.get`), an import's path and its alias. field is a record field: after `.`
+// on a value, and before `=` or `:` in braces, with the punned names beside one.
+// attribute is `@` with the name or the string after it (`@inline`, `@Store`,
+// `@"127.0.0.1"`), but not the `@` of an as-pattern (`xs@(x :: _)`).
 //
 // typeName vs constructor is a POSITIONAL guess, not a parse: an uppercase
 // identifier is a type in type position and a constructor everywhere else.
@@ -48,6 +58,10 @@
 //                  expression position (an ascription or signature), else null. A
 //                  `)` that closes below it, a keyword like `in`/`then`/`else`, or an
 //                  arithmetic operator / `,` at that depth ends the type position.
+//   ifaceNext    : true when the next uppercase name is an interface
+//   ifaceList    : pdepth of the `requires`/`deriving` list being read, else null
+//   delims       : the open delimiters pdepth counts, innermost last
+//   lineLast     : `last` of the previous line that held a token
 
 // The keyword set, mirroring lex_scan.mdk's `keywordOrIdent` table.  True/False are
 // NOT here — they lex as TUpper (uppercase), handled as `bool` below.  Derive the
@@ -63,6 +77,13 @@ export const KEYWORDS = new Set([
   'newtype', 'prop', 'test', 'bench', 'effect', 'internal', 'function',
 ]);
 
+// The keywords that belong to declarations rather than to expressions.
+const DECL_KEYWORDS = new Set([
+  'data', 'type', 'newtype', 'interface', 'impl', 'import', 'export', 'public',
+  'effect', 'extern', 'requires', 'deriving', 'default', 'internal', 'prop',
+  'test', 'bench',
+]);
+
 // Multi-char operators, longest-first so a plain string match never truncates a
 // longer operator (lex_scan.mdk scanOp).
 const OP3 = ['...'];
@@ -72,7 +93,7 @@ const OP1_SET = '+-*/%<>=:.|!?@~^&$';   // single-char operator chars
 const PUNCT_SET = '()[],;';             // delimiters (not braces — see below)
 
 export function startState() {
-  return { blockComment: 0, strKind: null, interpStack: [], typePos: false, decl: null, ctorNext: false, last: null, depth: 0, angle: 0, effHead: false, imp: false, pdepth: 0, ascAt: null, sigColon: false };
+  return { blockComment: 0, strKind: null, interpStack: [], typePos: false, decl: null, ctorNext: false, last: null, depth: 0, angle: 0, effHead: false, imp: false, pdepth: 0, ascAt: null, sigColon: false, ifaceNext: false, ifaceList: null, delims: [], lineLast: null };
 }
 
 export function copyState(s) {
@@ -83,6 +104,7 @@ export function copyState(s) {
     typePos: s.typePos, decl: s.decl, ctorNext: s.ctorNext,
     last: s.last, depth: s.depth, angle: s.angle,
     effHead: s.effHead, imp: s.imp, pdepth: s.pdepth, ascAt: s.ascAt, sigColon: s.sigColon,
+    ifaceNext: s.ifaceNext, ifaceList: s.ifaceList, delims: s.delims.slice(), lineLast: s.lineLast,
   };
 }
 
@@ -93,6 +115,7 @@ export function token(stream, state) {
   if (type !== null && type !== 'comment') {
     state.last = (type === 'operator' || type === 'punctuation')
       ? stream.string.slice(stream.start, stream.pos) : null;
+    state.lineLast = state.last;
   }
   return type;
 }
@@ -186,7 +209,64 @@ function closeAscription(state) {
 // A `)` `]` `}` that closes the delimiter an ascription was opened inside ends it.
 function closeDelim(state) {
   if (state.pdepth > 0) state.pdepth--;
+  state.delims.pop();
   if (state.typePos && state.ascAt !== null && state.pdepth < state.ascAt) closeAscription(state);
+}
+
+function openDelim(state, c) {
+  state.pdepth++;
+  state.delims.push(c);
+}
+
+// Whether the uppercase name just read heads a constraint: only its arguments
+// stand between it and a `=>`, or a `,` or `)` of a parenthesised constraint list
+// that `=>` follows. An argument (`Tree` in `Display Tree =>`, `List` in
+// `Display (List a) =>`) is not a head, so what precedes the name matters too.
+function headsConstraint(stream, state) {
+  const before = stream.string.slice(0, stream.start);
+  if (!/(?:^|[:(,>])\s*$/.test(before)) return false;
+  const listed = /[(,]\s*$/.test(before);
+  let open = before.length, up = 0;
+  if (listed) {
+    while (open > 0) {
+      const c = before[--open];
+      if (c === ')') up++;
+      else if (c === '(' && up-- === 0) break;
+    }
+    if (/[A-Za-z0-9_')]\s*$/.test(before.slice(0, open))) return false;
+  }
+  const rest = stream.string.slice(stream.pos);
+  let depth = 0;
+  for (let i = 0; i < rest.length; i++) {
+    const c = rest[i];
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') {
+      if (depth-- === 0) return listed && /^\)\s*=>/.test(rest.slice(i));
+    } else if (depth === 0) {
+      if (rest.startsWith('=>', i)) return true;
+      if (!/[A-Za-z0-9_',\s]/.test(c)) return false;
+    }
+  }
+  return false;
+}
+
+// Whether the lowercase name just read is a record field. After a `.` it is one
+// unless a module qualifier precedes (`M.get`). In braces it is one before `=` or
+// `:`, and beside such a field a bare name is punned; a brace whose line shows no
+// field (`Set { a, b }`) may hold elements.
+function isField(stream, state) {
+  const before = stream.string.slice(0, stream.start);
+  const owner = /([A-Za-z_][A-Za-z0-9_']*|[)\]}])\.$/.exec(before);
+  if (owner) return !/^[A-Z]/.test(owner[1]);
+  if (state.imp || state.interpStack.length > 0) return false;
+  if (state.delims[state.delims.length - 1] !== '{') return false;
+  const opens = /\S/.test(before) ? /[{,|]\s*$/.test(before)
+    : state.lineLast === '{' || state.lineLast === ',' || state.lineLast === '|';
+  if (!opens) return false;
+  const rest = stream.string.slice(stream.pos);
+  if (/^\s*(?:=(?![=>])|:(?!:))/.test(rest)) return true;
+  const body = before.slice(before.lastIndexOf('{') + 1) + rest.split('}')[0];
+  return /^\s*[,}]/.test(rest) && /[a-z_][A-Za-z0-9_']*\s*=(?![=>])|\.\.\./.test(body);
 }
 
 function tokenCode(stream, state) {
@@ -195,7 +275,7 @@ function tokenCode(stream, state) {
     // one continues the current declaration (type position only inside a
     // data body — an impl/interface body is expressions again).
     const indented = stream.peek() === ' ' || stream.peek() === '\t';
-    if (!indented) { state.decl = null; state.ctorNext = false; state.pdepth = 0; }
+    if (!indented) { state.decl = null; state.ctorNext = false; state.pdepth = 0; state.delims = []; }
     const open = state.depth > 0 && (state.last === ',' || state.last === '(' ||
                                      state.last === '<' || state.last === '{');
     // A line ending in `:` carries type position only when that `:` closed a
@@ -205,6 +285,7 @@ function tokenCode(stream, state) {
       (state.last === '->' || (state.last === ':' && state.sigColon) || state.last === '>' || open ||
        stream.match(/^\s*->/, false) !== null);
     if (!carry) { state.depth = 0; state.angle = 0; state.ascAt = null; }
+    if (!indented || state.lineLast !== ',') { state.ifaceNext = false; state.ifaceList = null; }
     state.last = null;
     state.effHead = false; state.imp = carry ? state.imp : false;
     state.typePos = carry || state.decl === 'data' || state.decl === 'alias';
@@ -244,16 +325,23 @@ function tokenCode(stream, state) {
     return 'operator';
   }
 
+  // attribute, or a parameter's authority binder: a `@` glued to a name is an
+  // as-pattern
+  if (c === '@' && !/[A-Za-z0-9_']$/.test(stream.string.slice(0, stream.pos)) &&
+      stream.match(/^@(?:[A-Za-z_][A-Za-z0-9_]*|"[^"\\]*")/)) return 'attribute';
+
   // uppercase identifier (TUpper): types / constructors; True/False are bools
   if (c >= 'A' && c <= 'Z') {
     const w = stream.match(/^[A-Za-z0-9_]+/)[0];
     if (w === 'True' || w === 'False') return 'bool';
     if (state.effHead) { state.effHead = false; return 'effectLabel'; }
+    if (/^\.[A-Za-z_]/.test(stream.string.slice(stream.pos, stream.pos + 2))) return 'moduleName';
+    if (state.imp && /\bas\s+$/.test(stream.string.slice(0, stream.start))) return 'moduleName';
     if (state.angle > 0) return 'effectLabel';
     if (state.ctorNext) { state.ctorNext = false; state.typePos = true; return 'constructor'; }
+    if (state.ifaceNext) { state.ifaceNext = false; return 'interface'; }
+    if (state.typePos && headsConstraint(stream, state)) return 'interface';
     if (state.typePos) return 'typeName';
-    // `M.get`: a module alias, neither a type nor a constructor — keep it neutral.
-    if (stream.peek() === '.' && /^\.[A-Za-z_]/.test(stream.string.slice(stream.pos, stream.pos + 2))) return 'typeName';
     return 'constructor';
   }
 
@@ -274,10 +362,14 @@ function tokenCode(stream, state) {
       if (w === 'effect') state.effHead = true;
       if (w === 'import') state.imp = true;
       if (state.ascAt !== null && ASCRIPTION_END.has(w)) closeAscription(state);
-      return 'keyword';
+      state.ifaceNext = w === 'interface' || w === 'impl' || w === 'requires' || w === 'deriving';
+      state.ifaceList = w === 'requires' ? state.pdepth : w === 'deriving' ? state.pdepth + 1 : null;
+      return DECL_KEYWORDS.has(w) ? 'declKeyword' : 'keyword';
     }
     if (state.angle > 0) return 'effectVar';
-    // a record field name (`{ x : Int }`) is followed by `:`; it is not a type variable
+    if (state.imp && state.delims.length === 0) return 'moduleName';
+    if (isField(stream, state)) return 'field';
+    // a named parameter (`(path : String)`) is followed by `:`; it is not a type variable
     if (state.typePos && !state.imp && !stream.match(/^\s*:(?!:)/, false)) return 'typeVar';
     return 'variableName';
   }
@@ -294,12 +386,13 @@ function tokenCode(stream, state) {
   // plain delimiters
   if (PUNCT_SET.indexOf(c) >= 0) {
     stream.next();
-    if (c === '(' || c === '[') state.pdepth++;
+    if (c === '(' || c === '[') openDelim(state, c);
     else if (c === ')' || c === ']') closeDelim(state);
     if (state.typePos) {
       if (c === '(' || c === '[') state.depth++;
       else if (c === ')' || c === ']') state.depth = Math.max(0, state.depth - 1);
     }
+    if (c === ',' && state.pdepth === state.ifaceList) state.ifaceNext = true;
     if (c === ',' && state.typePos && state.ascAt !== null && state.pdepth === state.ascAt && state.angle === 0) closeAscription(state);
     return 'punctuation';
   }
@@ -308,7 +401,7 @@ function tokenCode(stream, state) {
   if (c === '{' || c === '}') {
     stream.next();
     const top = state.interpStack[state.interpStack.length - 1];
-    if (!top) { if (c === '{') state.pdepth++; else closeDelim(state); }
+    if (!top) { if (c === '{') openDelim(state, c); else closeDelim(state); }
     if (!top && c === '{') state.ctorNext = false;
     if (!top && state.typePos) state.depth = Math.max(0, state.depth + (c === '{' ? 1 : -1));
     if (top) {

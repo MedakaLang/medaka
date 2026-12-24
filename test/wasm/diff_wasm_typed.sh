@@ -267,7 +267,7 @@ for required in \
     exit 1
   }
 done
-if grep -E '^[[:space:]]*(let _ = )?setRef (emit|\(progEmit prog\))\.(trapImportNeeded|useValueCmp|useStrSearch|useStrLeaf) True' "$WASM_SRC" >/dev/null; then
+if grep -E '^[[:space:]]*(let _ = )?(setRef )?(emit|\(progEmit prog\))\.(trapImportNeeded|useValueCmp|useStrSearch|useStrLeaf) (:= )?True' "$WASM_SRC" >/dev/null; then
   echo "FAIL WASM-DEMAND-RENDER: body emission mutates physical prerequisites"
   exit 1
 fi
@@ -277,7 +277,7 @@ for pair in \
   'UseCharClass:useCharClass' 'UseCharFromCode:useCharFromCode' \
   'UseFloatHash:useFloatHash' 'UseFileBytes:useFileBytes'; do
   use="${pair%%:*}"; cell="${pair#*:}"
-  has_wasm_pin "noteWasmUse emit $use = setRef emit.$cell True" || {
+  has_wasm_pin "noteWasmUse emit $use = emit.$cell := True" || {
     echo "FAIL WASM-DEMAND-SEED: missing $use seed"
     exit 1
   }
@@ -371,7 +371,7 @@ has_wasm_pin 'patName prog binding _ =' &&
   echo "FAIL H2B5-PATNAME-STRUCTURAL: patName fallback is not routed through the explicit binding name"
   exit 1
 }
-if grep -E 'let (saved|old|prior|previous)[A-Za-z0-9_]*[[:space:]]*=[[:space:]]*progBinding|setRef emit\.[a-zA-Z]*[bB]inding[A-Za-z]* ' "$WASM_SRC" >/dev/null; then
+if grep -E 'let (saved|old|prior|previous)[A-Za-z0-9_]*[[:space:]]*=[[:space:]]*progBinding|setRef emit\.[a-zA-Z]*[bB]inding[A-Za-z]* |emit\.[a-zA-Z]*[bB]inding[A-Za-z]* :=' "$WASM_SRC" >/dev/null; then
   echo "FAIL H2B5-NO-RESTORE: current-binding save/restore is forbidden"
   exit 1
 fi
@@ -386,8 +386,8 @@ for required in \
   'emitDataSegs : WasmEmit -> List String' \
   'emitLitRef : Prog -> Lit -> List String' \
   'let i = !emit.nextStringSegmentId' \
-  'setRef emit.nextStringSegmentId (i + 1)' \
-  'setRef emit.stringSegments ((i, bytes) :: !emit.stringSegments)' \
+  'emit.nextStringSegmentId := i + 1' \
+  'emit.stringSegments := (i, bytes) :: !emit.stringSegments' \
   'reverseL !emit.stringSegments' \
   'emitProgram input plan cp = emitProgramWith (freshWasmEmit WGapStrict) input plan cp' \
   'emitProgramRecord input plan cp =' \

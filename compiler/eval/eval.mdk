@@ -76,6 +76,7 @@ import types.dispatch_keys.{
 }
 import types.expr_loc.{noTrapLoc, isNoLoc, exprStartLoc}
 import types.disposition.{DispositionTable, InstanceShape(..), inheritorsOf}
+import types.runtime_abi.{runtimeAbi}
 import types.program_facts.{
   ProgramFacts(..),
   emptyFacts,
@@ -597,13 +598,14 @@ lookupFramesOpt (frame :: rest) name = match lookupFrameCell frame name
   Some cell => Some (readCell cell name)
   None => lookupFramesOpt rest name
 
+foreignCallMessage : String -> String
+foreignCallMessage name =
+  "capability error: `\{name}` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`"
+
 lookupFrames : List (EnvFrame (Value e)) -> String -> <e> Value e
 lookupFrames [] name =
   if contains name !ffiExternNamesRef then
-    panic
-      ("capability error: `"
-        ++ name
-        ++ "` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`")
+    panic (foreignCallMessage name)
   else
     panic ("unbound identifier: " ++ name)
 lookupFrames (frame :: rest) name = match lookupFrameCell frame name
@@ -3448,18 +3450,20 @@ pPutStrLn : Value e -> <e> Value e
 pPutStrLn (VString s) = appendOutput (s ++ "\n")
 pPutStrLn _ = panic "putStrLn: not a String"
 
+-- The three run-driver hooks are inert for a guest program: it must not rewrite
+-- the host's output channel or its abort report, so none calls the C function.
+-- `backend.native_call_plan.inertCalls` names them for the VM.
 pStashRunStdout : Value e -> <e> Value e
-pStashRunStdout (VString s) = let _ = stashRunStdout s in VUnit
+pStashRunStdout (VString _) = VUnit
 pStashRunStdout _ = panic "stashRunStdout: not a String"
 
--- Inert, unlike pStashRunStdout: a guest program under the interpreter must
--- not rewrite the host's abort report, so this never calls the C function.
 pSetAbortReport : Value e -> Value e -> <e> Value e
 pSetAbortReport (VString _) (VString _) = VUnit
 pSetAbortReport _ _ = panic "setAbortReport: not a String"
 
 pEnableRunStdoutFlush : Value e -> <e> Value e
-pEnableRunStdoutFlush _ = let _ = enableRunStdoutFlush () in VUnit
+pEnableRunStdoutFlush VUnit = VUnit
+pEnableRunStdoutFlush _ = panic "enableRunStdoutFlush: expected Unit"
 
 pDiscard : Value e -> <e> Value e
 pDiscard _ = VUnit
@@ -4384,21 +4388,11 @@ pArrayFill v (VArray a) =
 pArrayFill _ _ = panic "arrayFill: not an Array"
 
 -- arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
--- Copies len elements from src[srcOff..] into dst[dstOff..] in place.
--- Mirrors OCaml Array.blit semantics (memmove; handles overlapping regions).
-blitGo : Array (Value e) -> Int -> Array (Value e) -> Int -> Int -> <e> Unit
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-blitGo src srcOff dst dstOff len
-  | len <= 0 = ()
-  | otherwise =
-    let v = arrayGetUnsafe srcOff src
-    arraySetUnsafe dstOff v dst
-    blitGo src (srcOff + 1) dst (dstOff + 1) (len - 1)
-
+-- Copies len elements from src[srcOff..] into dst[dstOff..] in place; the two
+-- regions may overlap in one array.
 pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
 pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
-  blitGo src srcOff dst dstOff len
+  arrayBlit src srcOff dst dstOff len
   VUnit
 pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 
@@ -4410,13 +4404,15 @@ pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 lowByte : Int -> Int
 lowByte n = bitAnd n 255
 
+-- [n] where it can be a block's length, else the panic the native allocator raises.
+blockLength : Int -> <e> Int
+blockLength n
+  | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
+  | otherwise = n
+
 -- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
 pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) =
-  if n < 0 then
-    panic "byteBlockMake: invalid buffer length"
-  else
-    VByteBlock (arrayMake n 0)
+pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
 pByteBlockMake _ = panic "byteBlockMake: bad operands"
 
 pByteBlockLength : Value e -> <e> Value e
@@ -4437,7 +4433,7 @@ pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
 -- fresh block, sharing nothing with the source (freeze's engine half).
 pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
 pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
-  VByteBlock (arrayMakeWith n (i => arrayGetUnsafe i b))
+  VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
 pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
 
 -- byteBlockBlit : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Unit — copies
@@ -4803,6 +4799,7 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fu
       let modCtors = collectCtors decls
       let localCells =
         map (n => (n, Ref VUnit)) (map fst grps ++ map fst modCtors)
+          ++ foreignCells mid decls
       -- Bound: [fullsSoFar] holds one entry per subject module of the graph (a module
       -- that has a test sibling), and the lookup inside importsMapFor runs only for a
       -- test sibling.
@@ -4828,14 +4825,7 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fu
             ++ [fileTagFrame, runtimeFrame])
       let exportsUnder =
         v =>
-          moduleExports
-            v
-            coreExports
-            exportsSoFar
-            globalFrame
-            runtimeFrame
-            localCells
-            decls
+          moduleExports v coreExports exportsSoFar globalFrame localCells decls
       ModInfo mid decls grps localCells menv
         :: go
           (withSubjectFull sibling mid (exportsUnder FullView) fullsSoFar)
@@ -4853,11 +4843,10 @@ moduleExports : ExportView ->
   ModExports (Value e) ->
   List (String, ModExports (Value e)) ->
   EnvFrame (Value e) ->
-  EnvFrame (Value e) ->
   List (String, Ref (Value e)) ->
   List Decl ->
   ModExports (Value e)
-moduleExports view coreExports exportsMap globalFrame runtimeFrame localCells decls =
+moduleExports view coreExports exportsMap globalFrame localCells decls =
   let ctorsByType = ctorsByTypeUnder view decls
   let valueNames = omFromNames (directUnder view nsValues decls) omEmpty
   let ctorNames = omFromNames (flatMap snd ctorsByType) omEmpty
@@ -4866,7 +4855,6 @@ moduleExports view coreExports exportsMap globalFrame runtimeFrame localCells de
   let visible = c => omHasKey (fst c) valueNames || omHasKey (fst c) ctorNames
   ModExports
     (filterList visible localCells
-      ++ publicExternCells (frameCells runtimeFrame) valueNames decls
       ++ methodCellsOf (frameCells globalFrame) methodNames decls
       ++ flatMap (reexport coreExports exportsMap) (carriedPaths view decls))
     ctorsByType
@@ -4898,27 +4886,18 @@ withSubjectFull : List SiblingPair ->
 withSubjectFull siblings mid full fulls =
   if isSubjectIn siblings mid then (mid, full) :: fulls else fulls
 
--- Runtime externs retain one canonical cell. An exported extern must expose that
--- cell under an import spelling, rather than allocate a module-local placeholder
--- that would never receive the primitive value.
-publicExternCells : List (String, Ref (Value e)) ->
-  OrdMap Unit ->
-  List Decl ->
-  List (String, Ref (Value e))
-publicExternCells globalCells valueNames decls =
-  let names =
-    filterList (n => omHasKey n valueNames) (externDeclNamesOfDecls decls)
-  match names
-    [] => []
-    _ => publicExternCellsGo (omFromPairs (reverseL globalCells) omEmpty) names
-
-publicExternCellsGo : OrdMap (Ref (Value e)) ->
-  List String ->
-  List (String, Ref (Value e))
-publicExternCellsGo _ [] = []
-publicExternCellsGo cells (n :: rest) = match omLookup n cells
-  Some cell => (n, cell) :: publicExternCellsGo cells rest
-  None => publicExternCellsGo cells rest
+-- The cells of the externs module [mid] declares under a built-in's name, ahead of
+-- the shared frame that holds the built-in: such an extern is a foreign call, which
+-- this engine cannot make.  An extern of any other name has no cell, and
+-- `lookupFrames` refuses it with the same message.  The module `runtime` declares
+-- the built-ins themselves.
+export
+foreignCells : String -> List Decl -> List (String, Ref (Value e))
+foreignCells "runtime" _ = []
+foreignCells _ decls =
+  externDeclNamesOfDecls decls
+    |> filterList (n => isSome (runtimeAbi n))
+    |> map (n => (n, Ref (VPrim (_ => panic (foreignCallMessage n)))))
 
 -- A module exports the methods of its own exported interfaces.
 --

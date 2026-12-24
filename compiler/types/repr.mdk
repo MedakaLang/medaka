@@ -34,6 +34,8 @@ import frontend.ast.{
   binderDomainSurface, qualifierSource, authTermsSurface, sameTyConHead
 }
 import string.{stripPrefix}
+import map as IdMap
+import map.{Map}
 import support.util.{
   anyList, listLen, filterList, isEmptyL, joinWith, sortUniqS, escStr
 }
@@ -345,9 +347,9 @@ normalizeLink cell t = match t
 export
 ppScheme : Scheme -> String
 ppScheme (Forall _ _ _ residual force t) = match openResiduals residual
-  [] => ppBinding (Ref []) (Ref 0) force t
+  [] => ppBinding (Ref noTypeNames) (Ref 0) force t
   live =>
-    let ctx = Ref []
+    let ctx = Ref noTypeNames
     let cnt = Ref 0
     let body = ppBinding ctx cnt force t
     "\{contextText [] (renderResiduals ctx cnt live)} => \{body}"
@@ -370,22 +372,19 @@ contextText classes residuals =
 -- Each residual as `lower <= upper`, under the naming context the body was
 -- rendered in, so a binder reads the same on both sides of `=>`.
 export
-renderResiduals : Ref (List (Int, String)) ->
-  Ref Int ->
-  List AuthResidual ->
-  List String
+renderResiduals : Ref TypeNames -> Ref Int -> List AuthResidual -> List String
 renderResiduals ctx cnt residual =
   sortUniqS
     (map
       (r => "\{ppAuthArg ctx cnt r.arLower} <= \{ppAuthArg ctx cnt r.arUpper}")
       residual)
 
-ppBinding : Ref (List (Int, String)) -> Ref Int -> EffRow -> Mono -> String
+ppBinding : Ref TypeNames -> Ref Int -> EffRow -> Mono -> String
 ppBinding ctx cnt force t = match rowFlat force
   ([], []) => ppGo ctx cnt 0 t
   flat => ppEffectPrefix ctx cnt flat ++ ppGo ctx cnt 2 t
 
-ppEffectPrefix : Ref (List (Int, String)) ->
+ppEffectPrefix : Ref TypeNames ->
   Ref Int ->
   (List Atom, List (Ref Effvar)) ->
   String
@@ -414,7 +413,7 @@ export
 ppSchemeCon : List VecObl -> Scheme -> String
 ppSchemeCon [] s = ppScheme s
 ppSchemeCon cons (Forall _ _ _ residual force t) =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let body = ppBinding ctx cnt force t
   let classes = sortUniqS (renderConstraintCtx ctx cnt cons)
@@ -426,10 +425,7 @@ ppSchemeCon cons (Forall _ _ _ residual force t) =
 -- An interface prints as its spelling, qualified by its declaring module only when
 -- the context holds another interface of that spelling.
 export
-renderConstraintCtx : Ref (List (Int, String)) ->
-  Ref Int ->
-  List VecObl ->
-  List String
+renderConstraintCtx : Ref TypeNames -> Ref Int -> List VecObl -> List String
 renderConstraintCtx ctx cnt xs0 = go xs0
   where
     labelOf = ifaceLabelAmong (map (o => o.voIface) xs0)
@@ -488,7 +484,7 @@ qualifiedLabel _ name = name
 export
 ppMono : Mono -> String
 ppMono t =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   ppGo ctx cnt 0 t
 
@@ -496,8 +492,40 @@ export
 letters : String
 letters = "abcdefghijklmnopqrstuvwxyz"
 
-nameOf : Ref (List (Int, String)) -> Ref Int -> Int -> String
-nameOf ctx cnt id = match lookupAssocI id !ctx
+-- The names one rendering has given its variables: by variable, the names in use, and
+-- the number the next effect variable's name is tried at, below which every one is taken.
+export data TypeNames = TypeNames {
+  tnById : Map Int String,
+  tnTaken : Map String Unit,
+  tnEffect : Int,
+}
+
+export
+noTypeNames : TypeNames
+noTypeNames =
+  TypeNames { tnById = IdMap.empty, tnTaken = IdMap.empty, tnEffect = 1 }
+
+-- The names [given] states, the first for a variable listed twice.
+export
+typeNamesOf : List (Int, String) -> TypeNames
+typeNamesOf given =
+  foldRight ((id, name) names => withTypeName id name names) noTypeNames given
+
+withTypeName : Int -> String -> TypeNames -> TypeNames
+withTypeName id name names = { names |
+  tnById = IdMap.insert id name names.tnById,
+  tnTaken = IdMap.insert name () names.tnTaken,
+}
+
+export
+typeNameOf : Int -> TypeNames -> Option String
+typeNameOf id names = IdMap.get id names.tnById
+
+nameTaken : String -> TypeNames -> Bool
+nameTaken name names = IdMap.has name names.tnTaken
+
+nameOf : Ref TypeNames -> Ref Int -> Int -> String
+nameOf ctx cnt id = match typeNameOf id !ctx
   Some s => s
   None => assignName ctx cnt id
 
@@ -506,7 +534,7 @@ nameOf ctx cnt id = match lookupAssocI id !ctx
 -- out later must skip it, or `<Net a | a>` would name two variables one way.
 -- `e` is an effect variable's (`effectNameOf`), whichever of the two is met first.
 export
-assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
+assignName : Ref TypeNames -> Ref Int -> Int -> String
 assignName ctx cnt id = go ()
   where
     go () =
@@ -517,25 +545,25 @@ assignName ctx cnt id = go ()
       if s == "e" || nameTaken s !ctx then
         go ()
       else
-        ctx := (id, s) :: !ctx
+        ctx := withTypeName id s !ctx
         s
 
 -- An effect variable's name: `e`, `e2`, `e3`, …, the first that nothing in this
 -- context answers to.
-effectNameOf : Ref (List (Int, String)) -> Int -> String
+effectNameOf : Ref TypeNames -> Int -> String
 effectNameOf ctx id =
   let key = effvarNameKey id
-  match lookupAssocI key !ctx
+  match typeNameOf key !ctx
     Some s => s
     None =>
-      let s = firstEffectName 1 !ctx
-      ctx := (key, s) :: !ctx
+      let (n, s) = firstEffectName (!ctx).tnEffect !ctx
+      ctx := { withTypeName key s !ctx | tnEffect = n + 1 }
       s
 
-firstEffectName : Int -> List (Int, String) -> String
+firstEffectName : Int -> TypeNames -> (Int, String)
 firstEffectName n used =
   let s = if n == 1 then "e" else "e\{intToString n}"
-  if nameTaken s used then firstEffectName (n + 1) used else s
+  if nameTaken s used then firstEffectName (n + 1) used else (n, s)
 
 -- The name of the constant that stands in for signature variable [id] while an
 -- instance is matched with that variable rigid.  No type or type variable can
@@ -548,7 +576,7 @@ standInId : String -> Option Int
 standInId n = andThen (stripPrefix "%sig" n) stringToInt
 
 export
-ppGo : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> String
+ppGo : Ref TypeNames -> Ref Int -> Int -> Mono -> String
 ppGo ctx cnt prec t = match normalize t
   TVar cell => ppVar ctx cnt cell
   TCon n _ => ppConName n
@@ -567,7 +595,7 @@ ppGo ctx cnt prec t = match normalize t
 -- An index argument: the top is `*`, the spelling a signature writes; any
 -- other term renders as it does after `@`.
 export
-ppAuthArg : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppAuthArg : Ref TypeNames -> Ref Int -> Authority -> String
 ppAuthArg ctx cnt q = match authNorm q
   q2 if authIsTop q2 => "*"
   AConst (PProduct (_ :: _)) => "(" ++ ppAuthority ctx cnt q ++ ")"
@@ -577,12 +605,7 @@ ppAuthArg ctx cnt q = match authNorm q
 -- `T @p` outside an arrow domain (an arrow domain renders as the named
 -- argument `(p : T)` in `ppFun`, the form a signature writes).
 export
-ppQual : Ref (List (Int, String)) ->
-  Ref Int ->
-  Int ->
-  Mono ->
-  Authority ->
-  String
+ppQual : Ref TypeNames -> Ref Int -> Int -> Mono -> Authority -> String
 ppQual ctx cnt prec inner q
   | authIsTop q = ppGo ctx cnt prec inner
   | otherwise =
@@ -590,7 +613,7 @@ ppQual ctx cnt prec inner q
 
 -- A qualifier's term as `@` reads it: a name or a string bare, a set or a
 -- product's axes in parentheses.
-ppQualTerm : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
 ppQualTerm ctx cnt q = match authNorm q
   AConst (PSet _) => "(" ++ ppAuthority ctx cnt q ++ ")"
   AConst (PProduct _) => "(" ++ ppAuthority ctx cnt q ++ ")"
@@ -599,7 +622,7 @@ ppQualTerm ctx cnt q = match authNorm q
 
 -- The authority term without a leading space, under the shared naming context.
 export
-ppAuthority : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppAuthority : Ref TypeNames -> Ref Int -> Authority -> String
 ppAuthority ctx cnt q =
   let s = renderAuthorityWith (ppAuthvarName ctx cnt) q
   if stringLength s > 0 && stringSlice 0 1 s == " " then
@@ -611,29 +634,25 @@ ppAuthority ctx cnt q =
 -- a different variable in this context; otherwise a letter from a private
 -- namespace, as an effect variable takes one.
 export
-ppAuthvarName : Ref (List (Int, String)) -> Ref Int -> Ref Authvar -> String
+ppAuthvarName : Ref TypeNames -> Ref Int -> Ref Authvar -> String
 ppAuthvarName ctx cnt cell =
   let key = authvarId cell + 2000000
-  match lookupAssocI key !ctx
+  match typeNameOf key !ctx
     Some s => s
     None => match authvarName cell
       Some n =>
         if nameTaken n !ctx then
           assignName ctx cnt key
         else
-          ctx := (key, n) :: !ctx
+          ctx := withTypeName key n !ctx
           n
       None => assignName ctx cnt key
-
-nameTaken : String -> List (Int, String) -> Bool
-nameTaken _ [] = False
-nameTaken n ((_, s) :: rest) = s == n || nameTaken n rest
 
 -- Render a row sitting in type-argument position (the `e` of `Async e a`).  Bare
 -- open tail → the row var's name (reads `Async e a`); labels → `<IO>`/`<IO | e>`;
 -- closed empty → `<>`.
 export
-ppEffArg : Ref (List (Int, String)) -> Ref Int -> EffRow -> String
+ppEffArg : Ref TypeNames -> Ref Int -> EffRow -> String
 ppEffArg ctx cnt r = match effrowNorm r
   EffRow labels tail =>
     let lbl = match labels
@@ -659,7 +678,7 @@ effvarNameKey : Int -> Int
 effvarNameKey id = id + 1000000
 
 export
-ppEffvarName : Ref (List (Int, String)) -> Ref Effvar -> String
+ppEffvarName : Ref TypeNames -> Ref Effvar -> String
 ppEffvarName ctx cell =
   joinWith
     " | "
@@ -676,13 +695,13 @@ ppEffArgFmt l t
   | otherwise = "<\{l} | \{t}>"
 
 export
-ppVar : Ref (List (Int, String)) -> Ref Int -> Ref Tyvar -> String
+ppVar : Ref TypeNames -> Ref Int -> Ref Tyvar -> String
 ppVar ctx cnt cell = match !cell
   Unbound id _ => nameOf ctx cnt id
   Link _ => "_"
 
 export
-ppApp : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> Mono -> String
+ppApp : Ref TypeNames -> Ref Int -> Int -> Mono -> Mono -> String
 ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
   -- a fully-saturated `__tupleN__` spine renders back to surface `(e1, …, eN)`
   Some ts => "(" ++ joinWith ", " (ppEach ctx cnt 0 ts) ++ ")"
@@ -692,13 +711,7 @@ ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
     wrapIf (prec > 2) "\{sa} \{sb}"
 
 export
-ppFun : Ref (List (Int, String)) ->
-  Ref Int ->
-  Int ->
-  Mono ->
-  EffRow ->
-  Mono ->
-  String
+ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppFun ctx cnt prec a eff b =
   let sa = ppDomain ctx cnt a
   let se = ppEffectPrefix ctx cnt (rowFlat eff)
@@ -708,13 +721,13 @@ ppFun ctx cnt prec a eff b =
 -- A qualified arrow domain renders as the named argument that introduces
 -- it, `(p : T)`, with the domain the binder writes, `(p : T @L*)`, so a printed
 -- scheme is the signature a user would write.
-ppDomain : Ref (List (Int, String)) -> Ref Int -> Mono -> String
+ppDomain : Ref TypeNames -> Ref Int -> Mono -> String
 ppDomain ctx cnt a = match normalize a
   -- the qualifier read through its links: a cell solved to another variable
   -- is that variable, never a fresh binder
   TQual inner q => match authNorm q
     AVar cell =>
-      if isSome (lookupAssocI (authvarId cell + 2000000) !ctx) then
+      if isSome (typeNameOf (authvarId cell + 2000000) !ctx) then
         ppGo ctx cnt 2 a
       else
         let domain = optionOr "" (map (b => b.abDomain) (authvarBinder cell))
@@ -728,7 +741,7 @@ effStr [] = ""
 effStr labels = "<" ++ renderAtoms labels ++ "> "
 
 export
-ppEach : Ref (List (Int, String)) -> Ref Int -> Int -> List Mono -> List String
+ppEach : Ref TypeNames -> Ref Int -> Int -> List Mono -> List String
 ppEach ctx cnt prec xs0 = go xs0
   where
     go [] = []
@@ -752,7 +765,7 @@ wrapIf False s = s
 -- problem.  Same shared-naming-context discipline as both, one precedence up.
 export
 ppPredArgsShared : List Mono -> String
-ppPredArgsShared ms = joinWith " " (ppEach (Ref []) (Ref 0) 3 ms)
+ppPredArgsShared ms = joinWith " " (ppEach (Ref noTypeNames) (Ref 0) 3 ms)
 
 -- Native Gap C: the arity-distinguished tuple dispatch tag (`__tuple2__`, …),
 -- byte-identical to `dispatch_keys.tupleHeadTag`.  Stamped as the RKey route tag at a
@@ -828,12 +841,12 @@ ppConName n = match tupleTagArity n
 export
 ppMonosShared : List Mono -> String
 ppMonosShared ms =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   joinWith " " (ppEachShared ctx cnt ms)
 
 export
-ppEachShared : Ref (List (Int, String)) -> Ref Int -> List Mono -> List String
+ppEachShared : Ref TypeNames -> Ref Int -> List Mono -> List String
 ppEachShared ctx cnt ms = map (ppGo ctx cnt 2) ms
 
 -- pretty-print an AST type

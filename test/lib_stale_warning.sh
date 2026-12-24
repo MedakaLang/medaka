@@ -143,3 +143,39 @@ mdk_snapshot_section_stale_reason() {
   rm -rf "$_sr_scratch"
   mdk_classify_diff "$_sr_got" "$_sr_want"
 }
+
+# ── A stale ORACLE (test/bin/*) ──────────────────────────────────────────────
+#
+# test/run_gates.sh and the gates that are run by hand ask one question: is the
+# probe binary older than the source it is built from?
+
+# mdk_newest_source_mtime
+# Echoes the newest mtime among the files an oracle is built from.
+mdk_newest_source_mtime() {
+  {
+    find -H "$ROOT/compiler" "$ROOT/stdlib" -name '*.mdk' -not -name '*_test.mdk'
+    find "$ROOT/runtime" -name '*.c' -o -name '*.h'
+  } | tr '\n' '\0' | xargs -0 sh -c \
+    'stat -c %Y "$@" 2>/dev/null || stat -f %m "$@" 2>/dev/null' sh |
+    awk '$1 > newest { newest = $1 } END { print newest + 0 }'
+}
+
+# mdk_older_than <file> <mtime>
+mdk_older_than() {
+  _mdk_m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)
+  [ "${_mdk_m:-0}" -lt "$2" ]
+}
+
+# mdk_refuse_stale_oracle <oracle name>
+# For a gate run outside run_gates.sh: exits 2 when test/bin/<name> is older than
+# its source. Silent under CI, where the oracle cache is keyed by content and mtimes
+# say nothing, and under NO_STALE_CHECK=1.
+mdk_refuse_stale_oracle() {
+  [ -z "${NO_STALE_CHECK:-}" ] && [ -z "${CI:-}" ] || return 0
+  mdk_older_than "$ROOT/test/bin/$1" "$(mdk_newest_source_mtime)" || return 0
+  echo "STALE ORACLE — REFUSING TO RUN: test/bin/$1 is older than its source, so its"
+  echo "verdict would be about a compiler that no longer exists. Rebuild it, then re-run:"
+  echo "    FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $1"
+  echo "(Override with NO_STALE_CHECK=1 only if you know exactly why.)"
+  exit 2
+}

@@ -47,8 +47,8 @@ policies and `check-policy` handle it with no new machinery, and it is part of
 the `IO` join. A program whose manifest has no `FileLink` contains no call that
 makes a link, and a policy can refuse it. There is no run-time part.
 
-The name was chosen over `Links` and `Symlink` because the built-in labels read
-as actions (`FileRead`, `FileWrite`), and over `FileRedirect` for length. A
+The name was chosen over "Links" and "Symlink" because the built-in labels read
+as actions (`FileRead`, `FileWrite`), and over "FileRedirect" for length. A
 manifest prints its keys in order, so it sits beside the other two file labels.
 
 ### Step 2. Moving a link is the same effect

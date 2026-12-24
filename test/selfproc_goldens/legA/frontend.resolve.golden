@@ -30,7 +30,6 @@ bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String,
 bestOfNames : SugQuery -> List String -> Option String
 bestOfPool : SugQuery -> List SugCand -> Option String
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
-bindsPrimitive : Env -> NameRung -> Ident -> Bool
 bitsAtMost : Int -> Int -> Bool
 buildEnv : NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
 buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
@@ -135,7 +134,7 @@ expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMembe
 exportedTypeNames : List Decl -> List String
 exportedValueNames : List Decl -> List String
 externNames : List Decl -> List String
-externSpelling : Decl -> List String
+externSites : List Decl -> List (String, Option Loc)
 externWithBodyErrors : List String -> List Decl -> List ResError
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldOwnerIndexOver : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))

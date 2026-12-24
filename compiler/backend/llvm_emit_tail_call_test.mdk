@@ -42,6 +42,28 @@ sumLambdaPair =
 sumLambdaNum : Num a => a -> Int -> a
 sumLambdaNum = acc n => if n == 0 then acc else sumLambdaNum (acc + 1) (n - 1)
 
+-- Parameters split between the clause and the lambda it returns: the tail call has
+-- more arguments than the clause has parameters.
+sumSplit : Int -> Int -> Int
+sumSplit acc = n => if n == 0 then acc else sumSplit (acc + n) (n - 1)
+
+sumSplitNum : Num a => a -> Int -> a
+sumSplitNum acc = n => if n == 0 then acc else sumSplitNum (acc + 1) (n - 1)
+
+-- Two split functions that call each other, one with two parameters in its clause.
+splitEven : Int -> Int -> Int
+splitEven n = b => if n == 0 then b else splitOdd (n - 1) b 1
+
+splitOdd : Int -> Int -> Int -> Int
+splitOdd n b = c => if n == 0 then 0 - b else splitEven (n - 1) (b * c)
+
+interface SplitSum a where
+  splitSum : a -> Int -> Int -> Int
+
+impl SplitSum Bool where
+  splitSum b acc =
+    n => if n == 0 then acc else splitSum (not b) (acc + n) (n - 1)
+
 -- A function value an initialiser computes keeps its closure; its tail call goes
 -- through the global that holds it.
 sumPicked : Int -> Int -> Int
@@ -222,6 +244,14 @@ test "a self tail call of a function written as a lambda value" = expectAll [
   expectEqual triangle (sumLambdaPair (0, depth)),
   expectEqual depth (sumLambdaNum 0 depth),
 ]
+
+test "a tail call of a function whose parameters a clause and a lambda share" = expectAll
+  [
+    expectEqual triangle (sumSplit 0 depth),
+    expectEqual depth (sumSplitNum 0 depth),
+    expectEqual 1 (splitEven depth 1),
+    expectEqual triangle (splitSum True 0 depth),
+  ]
 
 test "a tail call through a function value an initialiser computed" =
   expectEqual triangle (sumPicked 0 depth)
@@ -612,9 +642,6 @@ countFloatSteps x step n acc =
 
 test "self tail call with Float parameters and an Int result" =
   expectEqual depth (countFloatSteps 0.0 1.0 depth 0)
-
-extern allocBytes : Unit ->
-  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 
 floatLoopAllocation : Int -> <IO> Float
 floatLoopAllocation n =

@@ -9,13 +9,13 @@ stages=DESUGAR,MARK
 import frontend.ast.{Loc(..), Pat(..), FieldAssign(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, allList, filterList, reverseL, joinWith}
+import support.util.{
+  listLen, allList, filterList, reverseL, joinWith, sortUniqS
+}
 import hash_map.{HashMap, new, insertInPlace, has, getOr}
 import ir.sexp.{exprSexp, patSexp}
 import tools.lint_core.{DupClause(..), Finding(..), noFix}
-import tools.lint_shared.{
-  lineLoc, isCtorName, ruleNameDuplicateBody, sortUniqS, unwrapLoc
-}
+import tools.lint_shared.{lineLoc, isCtorName, ruleNameDuplicateBody, unwrapLoc}
 
 -- minimum body complexity (count of AST nodes) to be eligible.  Calibrated so the
 -- real stdlib/compiler libraries stay quiet absent genuine duplication.
@@ -401,11 +401,11 @@ dupOccLe a b = match stringCompare (occFile a) (occFile b)
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Pat" true) (mem "FieldAssign" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "allList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "allList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false) (mem "patSexp" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "DupClause" true) (mem "Finding" true) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "isCtorName" false) (mem "ruleNameDuplicateBody" false) (mem "sortUniqS" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "isCtorName" false) (mem "ruleNameDuplicateBody" false) (mem "unwrapLoc" false))))
 (DTypeSig false "dupComplexityThreshold" (TyCon "Int"))
 (DFunDef false "dupComplexityThreshold" () (ELit (LInt 10)))
 (DTypeSig false "structuralKey" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "String"))))
@@ -507,11 +507,11 @@ dupOccLe a b = match stringCompare (occFile a) (occFile b)
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Pat" true) (mem "FieldAssign" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "allList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "allList" false) (mem "filterList" false) (mem "reverseL" false) (mem "joinWith" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DUse false (UseGroup ("ir" "sexp") ((mem "exprSexp" false) (mem "patSexp" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "DupClause" true) (mem "Finding" true) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "isCtorName" false) (mem "ruleNameDuplicateBody" false) (mem "sortUniqS" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "isCtorName" false) (mem "ruleNameDuplicateBody" false) (mem "unwrapLoc" false))))
 (DTypeSig false "dupComplexityThreshold" (TyCon "Int"))
 (DFunDef false "dupComplexityThreshold" () (ELit (LInt 10)))
 (DTypeSig false "structuralKey" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "String"))))

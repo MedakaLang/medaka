@@ -1133,6 +1133,26 @@ interface G a where
   ),
 ]
 
+test "a module declares an extern name once" = expectAll [
+  expectEqual
+    ["duplicate definition of `f`; rename this extern"]
+    (locatedMessages
+      """
+extern f : Int -> <FFI "c"> Int
+extern g : Int -> <FFI "c"> Int
+extern f : Int -> <FFI "c"> Int
+"""),
+  expectEqual
+    []
+    (locatedMessages
+      """
+extern f : Int -> <FFI "c"> Int
+  bind c "labs"
+extern g : Int -> <FFI "c"> Int
+  bind c "labs"
+"""),
+]
+
 test "an impl's clauses are contiguous, and an interface member has one signature" = expectEach
   [
     (

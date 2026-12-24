@@ -1,0 +1,2 @@
+-- The process's status is the code's low byte: 4294967299 is 2^32 + 3.
+main = exit 4294967299

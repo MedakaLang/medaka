@@ -3,7 +3,7 @@
 import frontend.ast.{Loc(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, filterList, reverseL, joinWith}
+import support.util.{listLen, filterList, reverseL, joinWith, sortUniqS}
 import hash_map.{HashMap, new, insertInPlace, has, getOr}
 import tools.lint_core.{
   Category(..),
@@ -20,7 +20,7 @@ import tools.lint_core.{
   factDupClauses,
   noFix,
 }
-import tools.lint_shared.{lineLoc, ruleNameDuplicateBody, sortUniqS}
+import tools.lint_shared.{lineLoc, ruleNameDuplicateBody}
 
 export
 rule : Rule

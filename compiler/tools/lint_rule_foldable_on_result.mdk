@@ -1,0 +1,194 @@
+-- lint rule rule-foldable-on-result: a function of a `Foldable` container called on a Result, which it reads as a container of one element or none. Match on the Result, or propagate its error, and call the function on the value inside.
+
+import driver.diagnostics.{Severity(..)}
+import frontend.ast.{Constraint(..), Decl, Expr(..), Loc, Ty(..)}
+import frontend.ast_walk.{ExprKind(..)}
+import frontend.parser.{Positions(..)}
+import list.{indexed}
+import tools.lint_calls.{
+  DiscardClass(..),
+  Verdict(..),
+  discardClass,
+  headRows,
+  headVerdict,
+  lastSegment,
+}
+import tools.lint_core.{
+  Category(..),
+  Ctx,
+  FileFacts,
+  Finding(..),
+  Fixability(..),
+  Need(..),
+  Ratchet(..),
+  Rule,
+  RuleMeta(..),
+  Scope(..),
+  StdlibIndex,
+  Visitor(..),
+  factScopes,
+  mkVisitorRule,
+  noFix,
+  projectIndexOf,
+}
+import tools.lint_index.{IndexRow(..), ProjectIndex, RowKind(..), rowSig}
+import tools.lint_scope.{FileScopes}
+import tools.lint_shared.{
+  factFilePath, nodeLoc, ruleNameFoldableOnResult, unwrapLoc
+}
+
+export
+rule : Rule
+rule =
+  mkVisitorRule
+    RuleMeta {
+      name = ruleNameFoldableOnResult,
+      summary =
+        "a function of a `Foldable` container (`length`, `any`, `fold`, `sum`, ...) called on a Result, which holds one element or none. Match on the Result or propagate its error first",
+      doc =
+        "`Result e` is `Foldable`: an `Ok` holds one element and an `Err` holds none. So `length (parseRows text)`, where `parseRows` returns `Result String (List Row)`, typechecks and answers 1 or 0, never the number of rows, and a failure reads as an empty container. The call is reported when the function takes its container by a `Foldable` constraint (a method of `Foldable`, or a function signed `Foldable t => ...`) and the argument in that position is an `Ok` or `Err`, or a saturated call whose declared result is a `Result`; a call written with `|>` is read the same way. A name, a field and any other expression whose type is only inferred are not reported, and neither is an `Option`, whose reading as zero or one element is a documented use.\n\nBefore:\n  println (length (parseRows text))\nAfter:\n  match parseRows text\n    Ok rows => println (length rows)\n    Err e => ePutStrLn e",
+      category = Suspicious,
+      scope = Universal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [NeedsScopes, NeedsProjectIndex],
+    }
+    ruleFoldableOnResult
+    None
+
+ruleFoldableOnResult : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Visitor
+ruleFoldableOnResult idx path facts _ _ =
+  let ix = projectIndexOf idx
+  let scopes = factScopes facts
+  let file = factFilePath facts path
+  [OnExpr [KApp, KBinOp] (foldableCall ix scopes file)]
+
+-- The findings of the call [e], one at most.  A partial application is not a
+-- call: the application that saturates it is visited on its own.
+foldableCall : ProjectIndex ->
+  FileScopes ->
+  String ->
+  Ctx ->
+  Expr ->
+  List Finding
+foldableCall ix scopes file ctx e =
+  let (hd, args) = callSpine e []
+  if not (any mayBeResult args) then
+    []
+  else match headRows ix scopes file hd
+    Ok [row] if mayFold row => match rowSig row
+      Some ty if length (paramTypes ty) == length args
+        && any
+          (foldsResult ix scopes file (foldableSlots row ty))
+          (indexed args) => [finding (calledAs hd) (nodeLoc ctx e)]
+      _ => []
+    _ => []
+
+-- Whether [row] is of a kind that can take a container it folds: asked before
+-- its signature, which is decoded on every read.
+mayFold : IndexRow -> Bool
+mayFold row = match row.ixrKind
+  RkMethod => row.ixrModule == "core" && row.ixrParent == "Foldable"
+  RkValue => True
+  _ => False
+
+foldsResult : ProjectIndex ->
+  FileScopes ->
+  String ->
+  List Int ->
+  (Int, Expr) ->
+  Bool
+foldsResult ix scopes file slots (i, arg) =
+  elem i slots && isResult ix scopes file arg
+
+-- The head of a call and its arguments, `x |> f a` read as `f a x` and an
+-- annotated call as the call.
+callSpine : Expr -> List Expr -> (Expr, List Expr)
+callSpine e args = match unwrapLoc e
+  EApp f x => callSpine f (x :: args)
+  EBinOp "|>" x f _ => callSpine f (x :: args)
+  EAnnot inner _ if isEmpty args => callSpine inner args
+  _ => (e, args)
+
+-- Whether [arg] has the shape of a call, the one shape `isResult` answers for:
+-- asked first, because it reads no index.
+mayBeResult : Expr -> Bool
+mayBeResult arg = match unwrapLoc arg
+  EApp _ _ => True
+  EBinOp "|>" _ _ _ => True
+  EAnnot inner _ => mayBeResult inner
+  _ => False
+
+-- Whether [arg] is an `Ok` or `Err` of the prelude, or a saturated call whose
+-- declared result is a `Result`.
+isResult : ProjectIndex -> FileScopes -> String -> Expr -> Bool
+isResult ix scopes file arg =
+  let (hd, args) = callSpine arg []
+  match headRows ix scopes file hd
+    Ok [IndexRow { ixrKind = RkCtor, ixrModule = "core", ixrParent = "Result", ... }] =>
+      True
+    _ => match headVerdict ix scopes file hd (length args)
+      Discard ty => discardClass ty == ClassResult
+      Abstain _ => False
+
+-- The positions of the arguments a function of the type [ty] takes as a
+-- container it folds.  A method of `Foldable` applies one variable to an
+-- argument, the interface's own; a function names the variable in its
+-- constraint.
+foldableSlots : IndexRow -> Ty -> List Int
+foldableSlots row ty = match row.ixrKind
+  RkMethod => slotsOf (const True) ty
+  _ => match foldedVars ty
+    [] => []
+    vars => slotsOf (v => elem v vars) ty
+
+slotsOf : (String -> Bool) -> Ty -> List Int
+slotsOf wanted ty =
+  filterMap
+    ((i, param) => match appliedVar param
+      Some v if wanted v => Some i
+      _ => None)
+    (indexed (paramTypes ty))
+
+-- The type variable a parameter type applies, as `t` in `t a`.
+appliedVar : Ty -> Option String
+appliedVar (TyApp (TyVar v) _) = Some v
+appliedVar _ = None
+
+foldedVars : Ty -> List String
+foldedVars (TyConstrained cs _) = filterMap foldedVar cs
+foldedVars _ = []
+
+foldedVar : Constraint -> Option String
+foldedVar c = match c.constraintArgs
+  [TyVar v] if lastSegment c.constraintHead == "Foldable" => Some v
+  _ => None
+
+-- The parameter types of a signature, outermost first.
+paramTypes : Ty -> List Ty
+paramTypes (TyConstrained _ t) = paramTypes t
+paramTypes (TyNamed _ t _) = paramTypes t
+paramTypes (TyEffect _ _ t) = paramTypes t
+paramTypes (TyFun a b) = a :: paramTypes b
+paramTypes _ = []
+
+calledAs : Expr -> String
+calledAs hd = match unwrapLoc hd
+  EVar name => name
+  _ => "this call"
+
+finding : String -> Option Loc -> Finding
+finding name loc = Finding {
+  rule = ruleNameFoldableOnResult,
+  message =
+    "`\{name}` reads a Result as a container of one element (`Ok`) or none (`Err`), never the value inside. Match on the Result, or propagate its error, and call `\{name}` on the value",
+  severity = SevWarning,
+  loc = loc,
+  fix = noFix,
+}

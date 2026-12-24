@@ -445,16 +445,12 @@ test "target_fixtures: a reached extern needs a binding for the target's host" =
       "check"
       ["--target", "wasmgc/node"]
       "ffi_two.mdk",
+    targetCase "run_refuses_catalog_name" "run" [] "ffi_catalog_name.mdk",
     targetCase
-      "run_accepts_catalog_redecl"
-      "run"
-      ["--allow-internal"]
-      "ffi_catalog_redecl.mdk",
-    targetCase
-      "node_accepts_catalog_redecl"
+      "node_refuses_catalog_name"
       "check"
-      ["--allow-internal", "--target", "wasmgc/node"]
-      "ffi_catalog_redecl.mdk",
+      ["--target", "wasmgc/node"]
+      "ffi_catalog_name.mdk",
     targetCase
       "browser_accepts_ffi_dual"
       "check"

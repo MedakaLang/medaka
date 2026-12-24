@@ -20,6 +20,9 @@
 # exactly that binary and would otherwise pay ~2.6x for binaries its runner never opens.
 # --typed-only builds only wasm_emit_typed_main for targeted diff_wasm_typed.sh recovery.
 # The default remains unchanged and builds all three for the `wasm:` job's full gate set.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 MODE=all

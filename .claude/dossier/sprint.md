@@ -91,10 +91,6 @@ round to a packet that demanded byte equality at `4:12` where the drive now repo
 Phase 1 sprint 6 had two in-language test reds in `compiler/types` found only at the queue. The
 gate-registry pair: sprint 7 had two ledger reds found only by the unnarrowed run.
 
-**The two compiler gates preflight does not derive.** vis-test-split S-sinks-public items 5 and
-18, and R35 migration's `lint_baseline` red. Tool fix: #4819 (preflight does not derive
-diff_compiler_lint_baseline or typecheck_compiler_source).
-
 **Do not enumerate the gates the diff might have moved.** That list does not converge: across the
 sprint record the unnamed gate was a snapshot/LEG-A bless ten times, `registry_keying_ratchet.sh`
 six, `selfcompile_fixpoint` three, `docs-index`/`docs-links` four, plus lextok, doctest goldens

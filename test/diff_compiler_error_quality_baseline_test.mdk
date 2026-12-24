@@ -12,7 +12,8 @@ import list.{sort}
 import path.{basename, dirname, stem}
 import string.{endsWith, lines, replaceAll, startsWith, toLowerAscii, unlines}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqualText, fail
+  Expectation(..), expectAll, expectAtLeast, expectEach, expectEqualText,
+  expectTextContainsAll, fail
 }
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, underRoot}
 
@@ -83,7 +84,24 @@ row p =
           "cmd: medaka \{sub}\nexit: \{intToString code}\n---\n\{body}"
       match readFile golden
         Err e => fail "\{rel}: no golden \{golden}: \{e}"
-        Ok text => expectEqualText (stripNewlines text) actual
+        Ok text =>
+          recaptureHint stage rel (expectEqualText (stripNewlines text) actual)
+
+{- A mismatch with the command that rewrites its record.  A `resolve` record can
+   list every stdlib module, or every one that exports a name, so a new stdlib
+   file moves it with no change to a message. -}
+recaptureHint : String -> String -> Expectation -> Expectation
+recaptureHint stage rel (Fail msg want got) =
+  let listing =
+    if stage == "resolve" then
+      " (a list of stdlib modules in it moves when a stdlib file is added)"
+    else
+      ""
+  Fail
+    "\{rel}: \{msg}\nif the new text is right\{listing}, re-capture it: sh test/error_quality_fixtures/capture.sh, then git diff test/error_quality_fixtures"
+    want
+    got
+recaptureHint _ _ result = result
 
 test "error-quality baseline: every fixture matches its committed .out record" =
   match fixtures ()
@@ -92,3 +110,38 @@ test "error-quality baseline: every fixture matches its committed .out record" =
       expectAtLeast 102 (length paths),
       expectEach (map (p => (p, row p)) paths),
     ]
+
+{- | The refusal `check` gives [spelling] from inside the fixture directory [stage]. -}
+checkedAs : String -> String -> <Exec, IO> Result String String
+checkedAs stage spelling = match boundedVerbSeconds 60 "sh" [
+  "-c",
+  "cd \"$1\" && shift && exec \"$@\"",
+  "medaka",
+  "\{corpus ()}/\{stage}",
+  medakaBin (),
+  "check",
+  spelling,
+]
+  Err e => Err "\{spelling}: could not spawn: \{e}"
+  Ok (1, out, err) => Ok (err ++ out)
+  Ok (code, out, err) =>
+    Err "\{spelling}: exited \{intToString code}, want 1: \{err}\{out}"
+
+{- A file named `./f.mdk` and `f.mdk` is one file, so the diagnostics name it alike. -}
+sameUnderDot : String -> String -> <Exec, IO> Expectation
+sameUnderDot stage file = match (
+  checkedAs stage file,
+  checkedAs stage "./\{file}",
+)
+  (Ok bare, Ok dotted) => expectAll [
+    expectTextContainsAll ["error: "] bare,
+    expectEqualText bare dotted,
+  ]
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+
+test "error-quality baseline: a ./ on the target changes no diagnostic, alone or in a module graph" = expectEach
+  [
+    ("one file", sameUnderDot "typecheck" "if_branch_mismatch.mdk"),
+    ("a module graph", sameUnderDot "eval" "multimod_type_error.mdk"),
+  ]

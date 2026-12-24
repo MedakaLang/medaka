@@ -4,12 +4,13 @@
 -- own model of the spec clause. Nothing here decides an expected verdict.
 
 import types.tc_types.{StepKeys(..)}
+import support.char.{isIdentChar}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import list.{drop, filter, indexed, reverse, take}
 import string.{fromChars, join, toChars}
-import char.{isAlphaNumAscii, isLowerAscii, isSpace}
+import char.{isLowerAscii, isSpace}
 import test.{
   expectSatisfies,
   Expectation,
@@ -423,7 +424,7 @@ typeTokens text = tokensFrom (toList (toChars text)) [] []
 tokensFrom : List Char -> List Char -> List String -> List String
 tokensFrom [] word acc = reverse (flushWord word acc)
 tokensFrom (c :: rest) word acc =
-  if isAlphaNumAscii c || c == '_' || c == '\'' then
+  if isIdentChar c then
     tokensFrom rest (c :: word) acc
   else if isSpace c then
     tokensFrom rest [] (flushWord word acc)

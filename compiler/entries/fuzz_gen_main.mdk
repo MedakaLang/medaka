@@ -68,6 +68,7 @@ import support.util.{listLen, maxI}
 
 -- ── small list helpers (no nth/listInit in prelude) ─────────────────────────
 nthL : Int -> List a -> a
+nthL _ [] = panic "nthL: empty list"
 nthL _ (x :: []) = x
 nthL n (x :: xs) = if n <= 0 then x else nthL (n - 1) xs
 
@@ -237,6 +238,7 @@ lookupInScope ctx t = match filterScopeTy t (ctxScope ctx)
   x :: _ => Some (fst x)
 
 findAdtGo : String -> List Gadt -> Gadt
+findAdtGo name [] = panic "findAdt: no ADT named \{name}"
 findAdtGo name (a :: rest) =
   if adtName a == name then a else findAdtGo name rest
 

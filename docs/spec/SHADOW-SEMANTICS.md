@@ -109,8 +109,8 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   of `r := v` is the runtime's `setRef` extern under the generated name `$setRef`
   (`setRefName`), declared in `runtime.mdk` as `__setRef__` and renamed by desugar like
   the guard sentinel `$fallthrough`; no program can bind it, so a user, imported, parameter
-  or local `setRef` leaves `r := v` alone. A module that declares one of the two with
-  `export extern` exports no value by it.
+  or local `setRef` leaves `r := v` alone, and an `extern` of either `runtime.mdk`
+  spelling outside `runtime.mdk` is refused (`T-FFI-RESERVED-NAME`).
 - **L7 (operators).** An operator denotes its prelude method; no bare binding changes it.
 - **L8 (reaching a hidden method).** A method hidden by rungs 1-4 is reached through a
   module alias (`import core as C`, then `C.m`) or a member alias

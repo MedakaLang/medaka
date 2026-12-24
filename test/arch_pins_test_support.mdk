@@ -1,0 +1,118 @@
+{- | The goldens of `test/arch_goldens/`: comparing one, re-capturing it, and naming
+   the commit trailers `test/arch_ratchet.sh` asks for when one rises. -}
+import list.{filterMap, unique}
+import map as M
+import set as S
+import string.{join, split, startsWith, stripSuffix, toChars, unlines}
+import char.{isDigit}
+import int
+import test.{Expectation(..), expectGolden, fail, pass}
+import test_process.{underRoot}
+
+-- A `name<TAB>count` row, as `iscount` in `test/arch_ratchet.sh` Check B reads it.
+countRow : String -> Option (String, Int)
+countRow l = match split "\t" l
+  [k, n] =>
+    if k /= "" && n /= "" && all isDigit (toList (toChars n)) then
+      map (c => (k, c)) (Int.parse n)
+    else
+      None
+  _ => None
+
+-- The rows of `new` that rise against `old`: the key of a count row whose count
+-- grew (absent reads as 0), or a non-count row absent from `old`. This is the rule
+-- of `test/arch_ratchet.sh` Check B, which holds the other copy; keep them equal.
+-- Of several count rows with one key the last decides, on either side, as the
+-- awk's array assignment does; non-count rows (an empty row included) are a set.
+export
+risenRows : List String -> List String -> List String
+risenRows old new =
+  let oldCounts = M.fromList (filterMap countRow old)
+  let newCounts = M.entries (M.fromList (filterMap countRow new))
+  let oldItems = S.fromList (filter (l => isNone (countRow l)) old)
+  let countRose = (k, n) => n > M.getOr 0 k oldCounts
+  let itemRose = l => isNone (countRow l) && not (S.has l oldItems)
+  map fst (filter countRose newCounts) ++ filter itemRose (unique new)
+
+-- The rows of a golden's text as Check B's `sed`/`awk` read them: split at each
+-- newline, with no row after a final newline (`lines` would yield a trailing
+-- empty row, and drops a `\r` the awk keeps).
+export
+fileRows : String -> List String
+fileRows "" = []
+fileRows text = split "\n" (optionOr text (stripSuffix "\n" text))
+
+-- The trailer lines the commit that re-pins golden `name` needs when `new` rises
+-- against `old`, ready to paste; empty when nothing rose. `arch_ratchet.sh` wants
+-- one trailer per added row of a `closure.*.golden`, so each of those names its
+-- row. A reason that starts with `<` is refused there: each one is to be written.
+export
+trailerLines : String -> List String -> List String -> List String
+trailerLines name old new = match risenRows old new
+  [] => []
+  _ if name == "hooks.golden" => ["Hooks-Field: <reason>"]
+  risen if startsWith "closure." name =>
+    map (row => "Arch-Pin-Raise: \{name}: <why it now reaches \{row}>") risen
+  _ => ["Arch-Pin-Raise: \{name}: <reason>"]
+
+-- The heading and the lines of `trailerLines`, or nothing.
+export
+trailerHint : String -> List String -> List String -> List String
+trailerHint name old new = match trailerLines name old new
+  [] => []
+  trailers =>
+    "\{name} rose; its commit message needs, each reason written:"
+      :: map (t => "    \{t}") trailers
+
+-- A golden mismatch's failure with the trailer lines a rising re-pin needs and
+-- the command that re-pins. A `Pass`, a missing golden (an initial pin, not a
+-- rise) and a fall-only mismatch come back unchanged.
+export
+withTrailerHint : String ->
+  Option (List String) ->
+  List String ->
+  Expectation ->
+  Expectation
+withTrailerHint name (Some old) rows (Fail msg e a) =
+  match trailerHint name old rows
+    [] => Fail msg e a
+    hints =>
+      Fail (join "\n" ([msg] ++ hints ++ ["re-pin with ARCH_PINS_WRITE=1"])) e a
+withTrailerHint _ _ _ result = result
+
+-- The golden's rows on disk, none when it is absent.
+goldenOnDisk : String -> <IO> Option (List String)
+goldenOnDisk path = match readFile path
+  Ok text => Some (fileRows text)
+  Err _ => None
+
+-- The golden's rows at the last commit, so a second re-capture before the commit
+-- still names every trailer; those on disk when the commit has none.
+committedGolden : String -> String -> <IO> Option (List String)
+committedGolden name path =
+  let blob = "HEAD:test/arch_goldens/\{name}"
+  match runCommand "git" ["-C", underRoot "", "show", blob]
+    Ok (0, out, _) => Some (fileRows out)
+    _ => goldenOnDisk path
+
+{- | Compares `rows` with `test/arch_goldens/<name>`. Under `ARCH_PINS_WRITE=1` it
+   writes them there instead, and a rise is then a failure that lists the commit
+   trailers: the runner drops what a passing test prints. -}
+export
+pin : String -> List String -> <IO> Expectation
+pin name rows =
+  let path = underRoot "test/arch_goldens/\{name}"
+  match getEnv "ARCH_PINS_WRITE"
+    Some "1" =>
+      let old = optionOr rows (committedGolden name path)
+      match writeFile path (unlines rows)
+        Ok _ => match trailerHint name old rows
+          [] => pass
+          hints => fail (join "\n" ("rewritten: \{path}" :: hints))
+        Err e => fail "could not write \{path}: \{e}"
+    _ =>
+      withTrailerHint
+        name
+        (goldenOnDisk path)
+        rows
+        (expectGolden path (unlines rows))

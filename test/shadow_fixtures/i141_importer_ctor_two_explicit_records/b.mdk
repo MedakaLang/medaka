@@ -1,0 +1,4 @@
+public export data EvidenceRow = MethodRow {
+  goal : Int,
+  name : String,
+}

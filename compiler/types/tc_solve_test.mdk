@@ -17,8 +17,10 @@ import frontend.ast.{ImplSource(..), Loc(..), Route(..)}
 import frontend.parser.{parse}
 import types.effect_rows.{EffRow(..), pureRow}
 import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
+import types.tc_env.{builtinClassOrigin}
 import types.tc_types.{
-  GoalKind(..), GoalWindow(..), GraphCtx(..), ImplRow(..), InstRef(..),
+  BuiltinClass(..), BuiltinClasses(..), CrossRun(..), GoalKind(..),
+  GoalWindow(..), GraphCtx(..), ImplRow(..), InstRef(..),
   MethodPredicateSlot(..), MethodReturnMemoView(..), MethodReturnRequest,
   MethodReturnTraceEntry(..), ModuleCtx(..), Obligation(..), PredicateSlot(..),
   PredicateSlotArgs(..), TraceSink
@@ -30,6 +32,7 @@ import types.tc_state.{initialModuleCtx, probeGraphCtx}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys}
 import support.util.{joinNl, listLen}
 import types.tc_solve.{
+  builtinClassPresent,
   collectByParam,
   enclosingVarIds,
   goalKindName,
@@ -640,6 +643,30 @@ test "a goal window holds each open predicate once, in order, and no closed goal
       window.gwGoals
   expectEqual ["Ord a", "Ord a", "Eq a", "Ord List a", "Ord a"] shown
 
+-- Predicates over one variable that differ in a head, or only below it, stay apart, and
+-- one posed again in another scope is no new predicate.
+test "a goal window tells predicates over one variable apart" =
+  let m = fresh ()
+  let a = freshVar m ()
+  let list = t => TApp (tconBuiltin "List") t
+  let array = t => TApp (tconBuiltin "Array") t
+  let eq = ifaceOf "Eq"
+  let goals = [
+    oblOver eq [list a],
+    oblOver eq [array a],
+    oblOver eq [list (list a)],
+    oblOver eq [list (array a)],
+    oblOver (ifaceOf "Ord") [list a],
+    oblOver eq [list a],
+    { oblOver eq [array a] | uoScope = ScopeId 1 },
+  ]
+  let window = goalWindowOf m.mcGraph goals
+  let onVar = table => sort (flatMap (g => g) (IdMap.values table))
+  expectAll [
+    expectEqual [0, 1, 2, 3, 4, 5] (onVar window.gwByVar.value),
+    expectEqual [0, 1, 2, 3, 4] (onVar window.gwPredsByVar.value),
+  ]
+
 -- A literal records a `Num` goal even where no prelude declares the class.  No instance
 -- answers it, and it must not refute the candidates of the goals beside it.
 test "with no `Num` class a literal's goal is no part of the window" =
@@ -650,3 +677,47 @@ test "with no `Num` class a literal's goal is no part of the window" =
     oblOver (ifaceOf "Fmt") [a],
   ]
   expectEqual ["Fmt"] (map ((_, o) => o.pred.iface.irName) window.gwGoals)
+
+-- ── which of the prelude's operator classes are there ─────────────────────
+
+moduleOf : TyConOrigin -> String
+moduleOf (OriginModule m) = m
+moduleOf _ = ""
+
+-- In a program with the whole prelude all four answers are `True` together, so a class
+-- that read another's answer would show nowhere else.
+test "each operator class answers for itself, its presence and its origin" =
+  let gctx = probeGraphCtx ()
+  let none = { gctx.crossRun.builtinClassesRef.value |
+    bcNumPresent = False,
+    bcEqPresent = False,
+    bcOrdPresent = False,
+    bcSemigroupPresent = False,
+    bcNum = OriginModule "num",
+    bcEq = OriginModule "eq",
+    bcOrd = OriginModule "ord",
+    bcSemigroup = OriginModule "semigroup",
+  }
+  let classes = [BNum, BEq, BOrd, BSemigroup]
+  let present =
+    table =>
+      gctx.crossRun.builtinClassesRef := table
+      map (builtinClassPresent gctx) classes
+  expectAll [
+    expectEqual [False, False, False, False] (present none),
+    expectEqual
+      [True, False, False, False]
+      (present { none | bcNumPresent = True }),
+    expectEqual
+      [False, True, False, False]
+      (present { none | bcEqPresent = True }),
+    expectEqual
+      [False, False, True, False]
+      (present { none | bcOrdPresent = True }),
+    expectEqual
+      [False, False, False, True]
+      (present { none | bcSemigroupPresent = True }),
+    expectEqual
+      ["num", "eq", "ord", "semigroup"]
+      (map (c => moduleOf (builtinClassOrigin gctx c)) classes),
+  ]

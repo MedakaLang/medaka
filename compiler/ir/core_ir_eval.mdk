@@ -121,6 +121,7 @@ import eval.eval.{
   moduleCoreExports,
   ffiExternNamesRef,
   externDeclNamesOfDecls,
+  foreignCells,
   oneModuleFacts,
   initScope,
 }
@@ -191,6 +192,7 @@ cevalField env (CField k _ e) = (k, ceval env e)
 
 litValue : Lit -> Value e
 litValue (LInt n) = VInt n
+litValue (LByte n) = VInt n
 litValue (LFloat f) = VFloat f
 litValue (LU64 hi lo) = VU64 hi lo
 litValue (LI64 hi lo) = VI64 hi lo
@@ -522,7 +524,7 @@ cevalProgram facts decls (CProgram groups ctorArs ctorToType implEntries _ _) =
   ctorToTypeRef := ctorToType
   let ctors = map ctorBinding ctorArs
   let externs = externBindings ()
-  let bound = externs ++ externAliases omEmpty externs
+  let bound = externs ++ externAliases (n => contains n cellExterns) externs
   let allNames =
     map fst boolSeeds
       ++ map fst bound
@@ -763,7 +765,7 @@ cevalModules facts preludeDecls0 modules0 =
   let globalCells = map (n => (n, Ref VUnit)) globalNames
   let globalFrame = indexedFrame globalCells
   let runtimeFrame =
-    indexedFrame (runtimeCellsOf (externs ++ externAliases shadowed externs))
+    indexedFrame (runtimeCellsOf (externs ++ externAliases (_ => True) externs))
   let privateCells = map (cBindName >> (n => (n, Ref VUnit))) preludePrivate
   let globalEnv =
     EvalEnv facts (globalFramesWith privateCells globalFrame ++ [runtimeFrame])
@@ -804,8 +806,9 @@ cevalModules facts preludeDecls0 modules0 =
 
 -- The catalog externs whose global cell a method dispatcher or a constructor
 -- overwrites. A `CVar` carries no reference, so a catalog reference to one of
--- them is renamed to the extern's own symbol before lowering, and only the
--- runtime frame binds that symbol: the Core-IR half of `eval`'s `ERef` arm.
+-- them, or one an import spells otherwise than the extern, is renamed to the
+-- extern's own symbol before lowering, and only the runtime frame binds that
+-- symbol: the Core-IR half of `eval`'s `ERef` arm.
 catalogShadowedIn : List Decl -> List String -> OrdMap Unit
 catalogShadowedIn decls externNames =
   let held =
@@ -813,20 +816,20 @@ catalogShadowedIn decls externNames =
   omFromNames (filterList (n => omHasKey n held) externNames) omEmpty
 
 catalogRef : OrdMap Unit -> Expr -> Expr
-catalogRef shadowed (ERef _ (Global (i@(Ident NsValue _ n))))
-  | identModule i == "runtime" && omHasKey n shadowed =
+catalogRef shadowed (ERef x (Global (i@(Ident NsValue _ n))))
+  | identModule i == "runtime" && (x /= n || omHasKey n shadowed) =
     ERef (runtimeExternSymbol n) (Global i)
 catalogRef _ e = e
 
--- The externs lowered code names by symbol: the [shadowed] ones, and the two a
--- recursive local value's cell is made of.
-externAliases : OrdMap Unit -> List (String, Value e) -> List (String, Value e)
-externAliases shadowed externs =
+-- The externs lowered code may name by symbol, those [named] admits, each under
+-- its symbol. A recursive local value's cell is made of two (`cellExterns`).
+externAliases : (String -> Bool) ->
+  List (String, Value e) ->
+  List (String, Value e)
+externAliases named externs =
   map
     ((n, v) => (runtimeExternSymbol n, v))
-    (filterList
-      ((n, _) => omHasKey n shadowed || contains n cellExterns)
-      externs)
+    (filterList ((n, _) => named n) externs)
 
 -- pass 1: lower + allocate each module's local cells and build its env (imports
 -- resolved against already-processed modules, since loader order is
@@ -867,6 +870,7 @@ cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFram
       let modCtors = collectCtors decls
       let localCells =
         map (n => (n, Ref VUnit)) (map cBindName cbinds ++ map fst modCtors)
+          ++ foreignCells mid decls
       let imports =
         importFrameOf
           (moduleCoreExports coreExports localCells decls)
@@ -890,14 +894,7 @@ cBuildModInfos facts disp reqCounts arities globalFrame privateCells runtimeFram
       -- through to the bare-name global frame, which every module's ctors share.
       let exportsUnder =
         v =>
-          moduleExports
-            v
-            coreExports
-            exportsSoFar
-            globalFrame
-            runtimeFrame
-            localCells
-            decls
+          moduleExports v coreExports exportsSoFar globalFrame localCells decls
       CModInfo mid decls cbinds cimpls localCells menv
         :: go
           (withSubjectFull

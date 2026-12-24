@@ -45,6 +45,7 @@ import types.tc_types.{
   PredicateSlot,
 }
 import types.tc_mono.{
+  oncePerVars,
   authRoots,
   authRowRoots,
   containerParamScalarArg,
@@ -180,6 +181,7 @@ import types.tc_solve.{
 }
 import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
+  localAbsSlots,
   callOblsWindow,
   checkWrittenContext,
   gateRefutesSigned,
@@ -254,9 +256,8 @@ import types.tc_groups.{
   localIsValue,
   deferQuantified,
   recordSchemeContext,
-  registerSchemeObligations,
   residualsOf,
-  schemeContext,
+  inferredContext,
   sccProtectedSignatureIds,
   sigConstraintArgTys,
   sigConstraints,
@@ -268,6 +269,7 @@ import types.tc_pat.{
   openExistentialScope,
   patOpensExistentials,
   recordLetBindType,
+  recordHoverBinder,
   recordLocalBind,
   settlePatLits,
   takeOpenedExistentials,
@@ -296,6 +298,7 @@ import types.tc_infer_records.{
   valueReadWaits,
 }
 import frontend.ast.{
+  isWildPat,
   OpPlace(..),
   stripLocE,
   noDeclLoc,
@@ -376,6 +379,7 @@ import frontend.exhaust.{
   headKey,
   isKeyedPat,
   noteHeadCtor,
+  oGetCtors,
   oracleForPats,
   patHasRange,
   patUnreachable,
@@ -821,7 +825,12 @@ blockRecLet env x xloc bid e =
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
 
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
@@ -859,7 +868,12 @@ blockLet env (PVar x xloc bid) e =
       t  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   -- WS-2: α scope-seed — bindings are immutable, so the prefix is stable.
   seedAlphaLets (extendLocalVar env x sch) x e
 blockLet env pat e =
@@ -2443,7 +2457,12 @@ inferRecLet outer want x xloc bid e1 e2 =
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   inferTails
     (envAt
       outer.teDyn.dcModule.mcLoc
@@ -2458,7 +2477,7 @@ inferRecLet outer want x xloc bid e1 e2 =
 inferRecursiveValue : TcEnv ->
   String ->
   Expr ->
-  (Mono, List (Int, AuthResidual))
+  (Mono, Map Int (List AuthResidual))
 inferRecursiveValue env name expr =
   beginEffectSummaryScope env.teDyn.dcModule ()
   let arity = sourceBindingArity expr
@@ -2530,10 +2549,20 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   let callOblsDelta = callOblsWindow mctx callN0
   -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
-  -- beside pushDictApp), reaching schemeContext via forwardedVecObls; re-deriving it
-  -- would be a redundant second source.
+  -- beside pushDictApp), reaching `inferredContext` with the other call obligations;
+  -- re-deriving it would be a redundant second source.
+  registerLocalContext mctx x sch (inferredContext mctx callOblsDelta addedObls)
+
+-- Defer a local binding's quantified variables, and keep and return the context
+-- its scheme generalized under, which [contextOver] gives for its variables.
+registerLocalContext : ModuleCtx ->
+  String ->
+  Scheme ->
+  (List Int -> List VecObl) ->
+  List VecObl
+registerLocalContext mctx x sch contextOver =
   deferQuantified mctx sch
-  let context = schemeContext mctx [] [] callOblsDelta addedObls x sch
+  let context = contextOver (schemeIds sch)
   recordSchemeContext mctx omEmpty x context
   context
 
@@ -2604,7 +2633,7 @@ inferLetBody : TcEnv ->
   Option Loc ->
   Pat ->
   Mono ->
-  List (Int, AuthResidual) ->
+  Map Int (List AuthResidual) ->
   Expr ->
   Expr ->
   Int ->
@@ -2623,7 +2652,12 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   inferTails
     (envAt bodyLoc (seedAlphaLets (extendLocalVar env x sch) x e1))
     want
@@ -2958,10 +2992,13 @@ warnedAt loc (TcDiag code _ at _ _ _) =
 
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchRedundant mctx scrutTy arms =
+  let oracle = armsOracle mctx arms
+  let col0 = matchCol0Type scrutTy
   checkRedundantGo
     mctx
-    (armsOracle mctx arms)
-    (matchCol0Type scrutTy)
+    oracle
+    col0
+    (map (t => map listLen (oGetCtors oracle t)) col0)
     []
     omEmpty
     False
@@ -2987,18 +3024,19 @@ armsOracle mctx arms =
 checkRedundantGo : ModuleCtx ->
   Oracle ->
   Option TabKey ->
+  Option (Option Int) ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   List Arm ->
   Unit
-checkRedundantGo mctx oracle col0 p0 h0 o0 l0 = go p0 h0 o0 l0
+checkRedundantGo mctx oracle col0 width p0 h0 o0 l0 = go p0 h0 o0 l0
   where
     go _ _ _ [] = ()
     go prec heads offCol ((Arm pat gs body) :: rest) =
       let dp = desugarPat mctx.mcCells.matchOracle.value pat
       let warn = pushMatchWarning mctx (orElseLoc (exprLoc body) mctx.mcLoc)
-      if armUnreachable oracle col0 prec heads offCol dp then
+      if armUnreachable oracle col0 width prec heads offCol dp then
         warn WUnreachableArm unreachableArmWarning
       else if not (patHasRange pat) then
         -- A range is not in the covered matrix, so alternatives beside one cannot be
@@ -3030,16 +3068,28 @@ pushMatchWarning mctx loc code msg =
 -- `heads` is the set of head keys of the preceding contributing rows and `offCol`
 -- records whether any of them has a head without a key.  Erring towards `True` only
 -- costs the fast path and falls back to the exact check, never an answer.
+--
+-- A wildcard arm is reachable while some constructor of the scrutinee's type heads no
+-- preceding row.  [width] is the constructor count of that type, `Some None` for a
+-- type with no constructor set, whose keyed rows (literals) never cover it, and `None`
+-- where the scrutinee's type is unknown.
 armUnreachable : Oracle ->
   Option TabKey ->
+  Option (Option Int) ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   Pat ->
   Bool
-armUnreachable oracle col0 prec heads offCol dp = match headKey dp
+armUnreachable oracle col0 width prec heads offCol dp = match headKey dp
   Some key if not offCol && not (omHasKey key heads) => False
+  None if not offCol && isWildPat dp && headsLeaveRoom width heads => False
   _ => patUnreachable oracle col0 prec dp
+
+headsLeaveRoom : Option (Option Int) -> OrdMap Unit -> Bool
+headsLeaveRoom (Some (Some n)) heads = omSize heads < n
+headsLeaveRoom (Some None) _ = True
+headsLeaveRoom None _ = False
 
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
 armIsUnguarded : List Guard -> Bool
@@ -3261,14 +3311,21 @@ processLetGroup env binds =
   -- reject, closing the orphaned-local-constraint S0 (#827).  See registerLocalScheme.
   -- Dict-slot forwarding rides callOblsDelta's PCallSlot obligations (see
   -- registerLocalScheme).
-  registerSchemeObligations
-    env.teDyn.dcModule
-    omEmpty
-    []
-    []
-    callOblsDelta
-    addedObls
-    schemes
+  let contextOver =
+    oncePerVars (inferredContext env.teDyn.dcModule callOblsDelta addedObls)
+  each
+    ((LetBind name _ loc _, (_, member)) => match lookupVar genv name
+      Some sch =>
+        let context =
+          registerLocalContext env.teDyn.dcModule name sch contextOver
+        recordHoverBinder
+          env.teDyn.dcModule
+          name
+          (Some loc)
+          (schemeMono member)
+          context
+      None => ())
+    (zipL binds placeholders)
   registerLocalGroupAbs genv oblN0 callN0 (zipL binds lscopes)
   genv
 

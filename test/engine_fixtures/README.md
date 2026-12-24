@@ -42,8 +42,8 @@ fills with the interpreter-only fixtures it lifts up to the backends.
 2. **CORPUS union** — `"$ROOT"/test/engine_fixtures/*.mdk` is appended to the `ls`
    that builds `CORPUS`.
 
-No CI change is needed: the `engines` shard selects the gate by name
-(`pattern: 'diff_compiler_engines'` in `.github/workflows/ci.yml`), and this is the
+No CI change is needed: the three `diff_compiler_engines_part*` gates
+(`test/gates.toml`) split one corpus between them, and this is the
 same gate — its corpus simply grew. `diff_compiler_ci_shard_coverage.sh` (gates →
 shards) and `diff_compiler_fixture_corpus_coverage.sh` (corpora → gates) both stay
 green: no new gate script, and this directory has a live consumer.

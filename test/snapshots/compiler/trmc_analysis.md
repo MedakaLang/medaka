@@ -1,5 +1,5 @@
 # META
-source_lines=1764
+source_lines=1724
 stages=DESUGAR,MARK
 # SOURCE
 -- TRMC eligibility analysis (TRMC-DESIGN.md §"Phase 1 scope" + §"Backend portability").
@@ -1288,38 +1288,17 @@ export
 dispCallsRoot : (String -> String) -> String -> CExpr -> Bool
 dispCallsRoot cf root e = contains root (allCallHeads cf e)
 
+-- Every variable [e] mentions, canonicalized by [cf], in source order.
 export
 allCallHeads : (String -> String) -> CExpr -> List String
-allCallHeads cf (CVar f _) = [cf f]
-allCallHeads cf (CApp f args _) =
-  allCallHeads cf f ++ flatMap (allCallHeads cf) args
-allCallHeads cf (CLam _ b) = allCallHeads cf b
-allCallHeads cf (CLet _ _ e1 e2) = allCallHeads cf e1 ++ allCallHeads cf e2
-allCallHeads cf (CLetGroup binds b) =
-  flatMap (bd => dispBindHeads cf bd) binds ++ allCallHeads cf b
-allCallHeads cf (CBlock stmts) = flatMap (allCallHeadsStmt cf) stmts
-allCallHeads cf (CIf c t f) =
-  allCallHeads cf c ++ allCallHeads cf t ++ allCallHeads cf f
-allCallHeads cf (CBinPrim _ l r _ _) = allCallHeads cf l ++ allCallHeads cf r
-allCallHeads cf (CUnOp _ x _ _) = allCallHeads cf x
-allCallHeads cf (CMatch s arms) =
-  allCallHeads cf s ++ flatMap (allArmHeads cf) arms
-allCallHeads cf (CDecision s arms _) =
-  allCallHeads cf s ++ flatMap (allArmHeads cf) arms
-allCallHeads cf (CTuple es) = flatMap (allCallHeads cf) es
-allCallHeads cf (CList es) = flatMap (allCallHeads cf) es
-allCallHeads cf (CArray es) = flatMap (allCallHeads cf) es
-allCallHeads cf (CRecord _ fs) =
-  flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
-allCallHeads cf (CFieldAccess x _ _ _) = allCallHeads cf x
-allCallHeads cf (CRecordUpdate _ base fs) =
-  allCallHeads cf base ++ flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
-allCallHeads cf (CVariantUpdate _ base fs) =
-  allCallHeads cf base ++ flatMap (f => allCallHeads cf (dispFieldExpr f)) fs
-allCallHeads cf (CRangeList lo hi _) = allCallHeads cf lo ++ allCallHeads cf hi
-allCallHeads cf (CRangeArray lo hi _) = allCallHeads cf lo ++ allCallHeads cf hi
-allCallHeads cf (CStatic e) = allCallHeads cf e
-allCallHeads _ (CLit _ | CMethod _ _ | CDict _ _) = []
+allCallHeads cf e =
+  reverseL
+    (foldExpr
+      (acc x => match x
+        CVar f _ => cf f :: acc
+        _ => acc)
+      []
+      e)
 
 -- every function [e] references with dictionaries, which `allCallHeads` leaves out.
 dictHeads : (String -> String) -> CExpr -> List String
@@ -1335,17 +1314,6 @@ dispBindDictHeads : (String -> String) -> CBind -> List String
 dispBindDictHeads cf (CBind _ clauses _ _) =
   flatMap (c => dictHeads cf (clauseBodyOf c)) clauses
 
--- an arm's heads, INCLUDING its guard expressions (a guard runs before the arm
--- body is selected — a group-fn reference there is just as live as one in the body).
-allArmHeads : (String -> String) -> CArm -> List String
-allArmHeads cf (CArm _ guards body) =
-  flatMap (dispGuardHeads cf) guards ++ allCallHeads cf body
-allArmHeads cf (CArmAlt _ guards _) = flatMap (dispGuardHeads cf) guards
-
-dispGuardHeads : (String -> String) -> CGuard -> List String
-dispGuardHeads cf (CGBool c) = allCallHeads cf c
-dispGuardHeads cf (CGBind _ e) = allCallHeads cf e
-
 -- every head referenced anywhere in a bind's clause bodies (pass-0 table for the
 -- external-entry + helper-closure checks).
 dispBindHeads : (String -> String) -> CBind -> List String
@@ -1359,14 +1327,6 @@ dispImplEntryHeads cf (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body)) =
   allCallHeads cf body
 dispImplEntryHeads cf (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
   allCallHeads cf body
-
-allCallHeadsStmt : (String -> String) -> CStmt -> List String
-allCallHeadsStmt cf (CSExpr e) = allCallHeads cf e
-allCallHeadsStmt cf (CSLet _ _ e) = allCallHeads cf e
-allCallHeadsStmt cf (CSAssign _ e) = allCallHeads cf e
-
-dispFieldExpr : CField -> CExpr
-dispFieldExpr (CField _ _ e) = e
 
 -- grow the group.  The worklist is a two-list FIFO queue (front/back, back held
 -- reversed) and the accepted-member list is built by PREPEND (`accRev`, reversed once
@@ -2072,49 +2032,16 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig true "dispCallsRoot" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispCallsRoot" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EApp (EVar "contains") (EVar "root")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e"))))
 (DTypeSig true "allCallHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CVar" (PVar "f") PWild)) (EListLit (EApp (EVar "cf") (EVar "f"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "f")) (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "args"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CLam" PWild (PVar "b"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "b")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e1")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e2"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "bd")) (EApp (EApp (EVar "dispBindHeads") (EVar "cf")) (EVar "bd")))) (EVar "binds")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "b"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeadsStmt") (EVar "cf"))) (EVar "stmts")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "c")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "t"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "f"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "l")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "r"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "x")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CMatch" (PVar "s") (PVar "arms"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "s")) (EApp (EApp (EVar "flatMap") (EApp (EVar "allArmHeads") (EVar "cf"))) (EVar "arms"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CDecision" (PVar "s") (PVar "arms") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "s")) (EApp (EApp (EVar "flatMap") (EApp (EVar "allArmHeads") (EVar "cf"))) (EVar "arms"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "es")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CList" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "es")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CArray" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "es")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRecord" PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "f")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "dispFieldExpr") (EVar "f"))))) (EVar "fs")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CFieldAccess" (PVar "x") PWild PWild PWild)) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "x")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "base")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "f")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "dispFieldExpr") (EVar "f"))))) (EVar "fs"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "base")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "f")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "dispFieldExpr") (EVar "f"))))) (EVar "fs"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "lo")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "hi"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "lo")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "hi"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DFunDef false "allCallHeads" (PWild (POr (PCon "CLit" PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (EListLit))
+(DFunDef false "allCallHeads" ((PVar "cf") (PVar "e")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "x")) (EMatch (EVar "x") (arm (PCon "CVar" (PVar "f") PWild) () (EBinOp "::" (EApp (EVar "cf") (EVar "f")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EListLit)) (EVar "e"))))
 (DTypeSig false "dictHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dictHeads" ((PVar "cf") (PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "x")) (EMatch (EVar "x") (arm (PCon "CDict" (PVar "f") PWild) () (EBinOp "::" (EApp (EVar "cf") (EVar "f")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EListLit)) (EVar "e")))
 (DTypeSig false "dispBindDictHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispBindDictHeads" ((PVar "cf") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "dictHeads") (EVar "cf")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
-(DTypeSig false "allArmHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "allArmHeads" ((PVar "cf") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "dispGuardHeads") (EVar "cf"))) (EVar "guards")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body"))))
-(DFunDef false "allArmHeads" ((PVar "cf") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EVar "flatMap") (EApp (EVar "dispGuardHeads") (EVar "cf"))) (EVar "guards")))
-(DTypeSig false "dispGuardHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "dispGuardHeads" ((PVar "cf") (PCon "CGBool" (PVar "c"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "c")))
-(DFunDef false "dispGuardHeads" ((PVar "cf") (PCon "CGBind" PWild (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
 (DTypeSig false "dispBindHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispBindHeads" ((PVar "cf") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
 (DTypeSig false "dispImplEntryHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
-(DTypeSig false "allCallHeadsStmt" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "allCallHeadsStmt" ((PVar "cf") (PCon "CSExpr" (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DFunDef false "allCallHeadsStmt" ((PVar "cf") (PCon "CSLet" PWild PWild (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DFunDef false "allCallHeadsStmt" ((PVar "cf") (PCon "CSAssign" PWild (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DTypeSig false "dispFieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
-(DFunDef false "dispFieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig false "dispGrow" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))))
 (DFunDef false "dispGrow" (PWild PWild PWild PWild PWild PWild PWild (PList) (PList) (PVar "accRev") PWild PWild (PVar "doomed")) (ETuple (EApp (EVar "Some") (EApp (EVar "reverseL") (EVar "accRev"))) (EVar "doomed")))
 (DFunDef false "dispGrow" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PList) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EApp (EVar "reverseL") (EVar "back"))) (EListLit)) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "doomed")))
@@ -2466,49 +2393,16 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig true "dispCallsRoot" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispCallsRoot" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EApp (EVar "contains") (EVar "root")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e"))))
 (DTypeSig true "allCallHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CVar" (PVar "f") PWild)) (EListLit (EApp (EVar "cf") (EVar "f"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "f")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "args"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CLam" PWild (PVar "b"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "b")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CLet" PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e1")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e2"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "bd")) (EApp (EApp (EVar "dispBindHeads") (EVar "cf")) (EVar "bd")))) (EVar "binds")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "b"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeadsStmt") (EVar "cf"))) (EVar "stmts")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "c")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "t"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "f"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "l")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "r"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "x")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CMatch" (PVar "s") (PVar "arms"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "s")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allArmHeads") (EVar "cf"))) (EVar "arms"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CDecision" (PVar "s") (PVar "arms") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "s")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allArmHeads") (EVar "cf"))) (EVar "arms"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CTuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "es")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CList" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "es")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CArray" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "allCallHeads") (EVar "cf"))) (EVar "es")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRecord" PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "f")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "dispFieldExpr") (EVar "f"))))) (EVar "fs")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CFieldAccess" (PVar "x") PWild PWild PWild)) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "x")))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "base")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "f")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "dispFieldExpr") (EVar "f"))))) (EVar "fs"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "fs"))) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "base")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "f")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "dispFieldExpr") (EVar "f"))))) (EVar "fs"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "lo")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "hi"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "lo")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "hi"))))
-(DFunDef false "allCallHeads" ((PVar "cf") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DFunDef false "allCallHeads" (PWild (POr (PCon "CLit" PWild) (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (EListLit))
+(DFunDef false "allCallHeads" ((PVar "cf") (PVar "e")) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "x")) (EMatch (EVar "x") (arm (PCon "CVar" (PVar "f") PWild) () (EBinOp "::" (EApp (EVar "cf") (EVar "f")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EListLit)) (EVar "e"))))
 (DTypeSig false "dictHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dictHeads" ((PVar "cf") (PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "x")) (EMatch (EVar "x") (arm (PCon "CDict" (PVar "f") PWild) () (EBinOp "::" (EApp (EVar "cf") (EVar "f")) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EListLit)) (EVar "e")))
 (DTypeSig false "dispBindDictHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispBindDictHeads" ((PVar "cf") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "dictHeads") (EVar "cf")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
-(DTypeSig false "allArmHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "allArmHeads" ((PVar "cf") (PCon "CArm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "dispGuardHeads") (EVar "cf"))) (EVar "guards")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body"))))
-(DFunDef false "allArmHeads" ((PVar "cf") (PCon "CArmAlt" PWild (PVar "guards") PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "dispGuardHeads") (EVar "cf"))) (EVar "guards")))
-(DTypeSig false "dispGuardHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "dispGuardHeads" ((PVar "cf") (PCon "CGBool" (PVar "c"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "c")))
-(DFunDef false "dispGuardHeads" ((PVar "cf") (PCon "CGBind" PWild (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
 (DTypeSig false "dispBindHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispBindHeads" ((PVar "cf") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses")))
 (DTypeSig false "dispImplEntryHeads" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
 (DFunDef false "dispImplEntryHeads" ((PVar "cf") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild PWild (PVar "body")))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "body")))
-(DTypeSig false "allCallHeadsStmt" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "CStmt") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "allCallHeadsStmt" ((PVar "cf") (PCon "CSExpr" (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DFunDef false "allCallHeadsStmt" ((PVar "cf") (PCon "CSLet" PWild PWild (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DFunDef false "allCallHeadsStmt" ((PVar "cf") (PCon "CSAssign" PWild (PVar "e"))) (EApp (EApp (EVar "allCallHeads") (EVar "cf")) (EVar "e")))
-(DTypeSig false "dispFieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
-(DFunDef false "dispFieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig false "dispGrow" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyTuple (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))))))))))))
 (DFunDef false "dispGrow" (PWild PWild PWild PWild PWild PWild PWild (PList) (PList) (PVar "accRev") PWild PWild (PVar "doomed")) (ETuple (EApp (EVar "Some") (EApp (EVar "reverseL") (EVar "accRev"))) (EVar "doomed")))
 (DFunDef false "dispGrow" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "fnSet") (PVar "claimed") (PVar "root") (PList) (PVar "back") (PVar "accRev") (PVar "accSet") (PVar "parents") (PVar "doomed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispGrow") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "fnSet")) (EVar "claimed")) (EVar "root")) (EApp (EVar "reverseL") (EVar "back"))) (EListLit)) (EVar "accRev")) (EVar "accSet")) (EVar "parents")) (EVar "doomed")))

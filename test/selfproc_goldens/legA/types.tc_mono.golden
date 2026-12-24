@@ -37,7 +37,7 @@ cohGoR : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool
 cohOccurs : Ref (List (Int, Mono)) -> Int -> Mono -> Bool
 cohOverlap : List Mono -> List Mono -> Bool
 cohOverlapGo : Ref (List (Int, Mono)) -> List (Mono, Mono) -> Bool
-cohPpEach : Ref (List (Int, String)) -> Ref Int -> List Mono -> List String
+cohPpEach : Ref TypeNames -> Ref Int -> List Mono -> List String
 cohPpPair : List Mono -> List Mono -> (String, String)
 cohResolve : Ref (List (Int, Mono)) -> Mono -> Mono
 collectAuthvarIds : List Mono -> List Int
@@ -101,6 +101,7 @@ keepIdsIn : List Int -> Mono -> List Int
 litType : Lit -> Mono
 liveTailId : Ref Effvar -> Int
 locEq : Loc -> Loc -> Bool
+locSpanKey : Loc -> List Int
 lookupBy : (a -> a -> Bool) -> a -> List (a, b) -> Option b
 matchCol0Type : Mono -> Option TabKey
 matchEqAuth : Authority -> Authority -> Bool
@@ -147,6 +148,7 @@ nthMono : Int -> List Mono -> Option Mono
 nthTy : Int -> List Ty -> Option Ty
 oblArgKey : Mono -> String
 oblArgKeyNaming : (Int -> String) -> Mono -> String
+oncePerVars : (List Int -> a) -> List Int -> a
 patVarsListTc : List Pat -> List String
 patVarsTc : Pat -> List String
 peelArrows : Int -> Mono -> List Mono

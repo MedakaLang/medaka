@@ -369,6 +369,32 @@ ensure_in shallow
 [ "$ens_rc" -eq 0 ] && [ ! -s "$ENS/fetch.log" ] && pass=$((pass + 1)) \
   || { fail=$((fail + 1)); echo "FAIL: ensure fetched a commit the clone already has: $(cat "$ENS/fetch.log")" >&2; }
 
+# Check B on a closure golden: a rise lists one trailer per added row, naming it, and an unedited one is refused.
+AR="$WORK/ratchet"
+git_quiet init -q "$AR"
+mkdir -p "$AR/compiler/types" "$AR/test/arch_goldens"
+printf 'x = 1\n' > "$AR/compiler/types/typecheck.mdk"
+printf 'a\n' > "$AR/test/arch_goldens/closure.m.golden"
+git_quiet -C "$AR" add -A && git_quiet -C "$AR" commit -q -m base
+AR_BASE="$(git -C "$AR" rev-parse HEAD)"
+printf 'a\nb\nc\n' > "$AR/test/arch_goldens/closure.m.golden"
+# ratchet_says MESSAGE WANT_RC WANT_LINES: commit the two added rows with that message; the FAIL's trailer lines
+ratchet_says() {
+  git_quiet -C "$AR" reset -q --soft "$AR_BASE"
+  git_quiet -C "$AR" add -A && git_quiet -C "$AR" commit -q -m "$1"
+  ar_out="$(env -u GITHUB_EVENT_NAME ARCH_RATCHET_BASE="$AR_BASE" sh "$ARCH_SH" "$AR" 2>&1)"; ar_rc=$?
+  ar_lines="$(printf '%s\n' "$ar_out" | sed -n 's/^    \(Arch-Pin-Raise: .*\)$/\1/p')"
+  if [ "$ar_rc" -eq "$2" ] && [ "$ar_lines" = "$3" ]; then pass=$((pass + 1)); else
+    fail=$((fail + 1)); printf 'FAIL: arch_ratchet on "%s" (exit %s, want %s):\n%s\n' "$1" "$ar_rc" "$2" "$ar_out" >&2; fi
+}
+AR_WANT='Arch-Pin-Raise: closure.m.golden: <why it now reaches b>
+Arch-Pin-Raise: closure.m.golden: <why it now reaches c>'
+ratchet_says "no trailer" 1 "$AR_WANT"
+ratchet_says "$AR_WANT" 1 "$AR_WANT"
+ratchet_says "Arch-Pin-Raise: closure.m.golden: b holds the table" 1 "$AR_WANT"
+ratchet_says "Arch-Pin-Raise: closure.m.golden: b holds the table
+Arch-Pin-Raise: closure.m.golden: b imports c" 0 ""
+
 # ============================================================ land
 reset_mock; put_mr 1 merged "$HEAD_SHA" not_open false false true "$MERGE_SHA"; put_pl 1 701 success "$MERGE_SHA" refs/merge-requests/7/train
 check "land MERGED when the head is on main" 0 "is an ancestor of main" land --iid 7 $W

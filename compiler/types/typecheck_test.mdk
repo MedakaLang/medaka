@@ -142,7 +142,7 @@ import support.util.{
 }
 import list.{get, last, unique, sort, reverse, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
-import types.publish.{TcReport(..)}
+import types.publish.{ppPubScheme, TcReport(..)}
 import types.tc_dispatch_evidence.{dispatchTrace}
 import types.tc_solve_test.{
   finishMethodReturnTrace,
@@ -6946,3 +6946,143 @@ main = g mkW
         (mid, _, "T-FIELD-POSITION-DIFFERS", _) => [mid]
         _ => [])
       (ioJoinErrors diags))
+
+-- The prelude checked as the program: it declares the kinds the extern catalog's
+-- signatures index by, and no prelude comes before it.
+sockPrelude : List Decl
+sockPrelude =
+  desugar
+    (parse
+      (joinNl [
+        "public export data Ordering = Lt | Eq | Gt",
+        "export interface Foldable t where",
+        "  count : t a -> Int",
+        "export extern data Sock (h : Authority Net)",
+      ]))
+
+sockCatalog : String -> List Decl
+sockCatalog sig = desugar (parse "extern sockSend : \{sig}")
+
+-- What armed the gate of a drive over [sockPrelude] as its own only module.
+preludeEntryErrors : String -> List String
+preludeEntryErrors sig =
+  let resolved = resolveGraph (openWalk (sockCatalog sig) sockPrelude) [
+    ("__user__", sockPrelude),
+  ]
+  map
+    ((_, d) => tcMsg d)
+    (stickyTypeErrorDiags
+      (snd (checkModulesEntryReportOut defaultDriveInputs resolved)))
+
+test "the prelude as the entry gives the extern catalog its declared kinds" = expectAll
+  [
+    expectEqual [] (preludeEntryErrors "Sock h -> <Net h> Int"),
+    -- An argument that is no authority still binds none.
+    expectNotEqual [] (preludeEntryErrors "Ordering -> <Net h> Int"),
+  ]
+
+-- ── what a declaration guarantees of an Effect parameter ──────────────────
+
+-- A callback a constructor takes is run by whoever supplies it, so the labels beside the
+-- parameter there say nothing of what a value of the type performs.
+test "an occurrence no value performs neither adds to nor takes from a declaration's guarantee" =
+  let demand =
+    "data Demand (e : Effect) = Demand ((Unit -> <Stdout | e> Unit) -> Unit)"
+  let both =
+    "data Q (e : Effect) = Q (Unit -> <Stdout | e> Unit) ((Unit -> <e> Unit) -> Unit)"
+  let launders = ["T-EFFECT-ARG-UNCOVERED", "T-EFFECT-LAUNDER"]
+  expectEach [
+    (
+      "an argument no value of which performs the row",
+      expectChecks
+        (joinNl [
+          demand,
+          "useless : Demand e -> (Unit -> <e> Unit)",
+          "useless _ = _ => ()",
+        ]),
+    ),
+    (
+      "a result whose performing field supplies the label",
+      expectChecks
+        (joinNl [
+          both,
+          "mk : (Unit -> <Stdout | e> Unit) -> Q e",
+          "mk f = Q f (_ => ())",
+        ]),
+    ),
+    (
+      "the performing field read back at the bare row",
+      expectRejectedWith
+        launders
+        (joinNl [
+          both,
+          "unslot : Q e -> (Unit -> <e> Unit)",
+          "unslot (Q f _) = f",
+        ]),
+    ),
+    (
+      "a consumer in the result handed the callback at the bare row",
+      expectRejectedWith
+        ["T-EFFECT-LAUNDER"]
+        (joinNl [
+          "data Take (e : Effect) = Take ((Unit -> <e> Unit) -> Unit)",
+          "feed : (Unit -> <Stdout | e> Unit) -> (Int, Take e -> Unit)",
+          "feed f = (0, (Take k) => k f)",
+        ]),
+    ),
+    (
+      "a result with a second field that performs the bare row",
+      expectRejectedWith
+        ["T-EFFECT-ARG-UNCOVERED"]
+        (joinNl [
+          "data D (e : Effect) = D (Unit -> <Stdout | e> Unit) (Unit -> <e> Unit)",
+          "mk : (Unit -> <Stdout | e> Unit) -> (Unit -> <e> Unit) -> D e",
+          "mk f g = D f g",
+        ]),
+    ),
+  ]
+
+-- ── the literal gate and a drive with no prelude ──────────────────────────
+
+schemesOver : String -> String -> (List String, List String)
+schemesOver core src =
+  let resolved =
+    resolveFile
+      (openWalk [] (desugar (parse core)))
+      "literals"
+      (desugar (parseLocated src))
+  let (errors, _) = checkOneDiags defaultDriveInputs resolved
+  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs resolved
+  (map tcMsg errors, map ((n, p) => "\{n} : \{ppPubScheme p}") schemes)
+
+-- A literal is `fromInt n` at the prelude's `Num`, its dictionary asked for where the
+-- literal stands, and an `Int` where there is no `Num`: with no operator beside it, its own
+-- gate is the only one that decides.
+test "a literal alone takes its Num from the prelude and is an Int without one" =
+  let (errors, trace, _) = arithmeticTraceObserved "g x = [1, x]\n"
+  let literal = filter (view => view.ntvOrigin == (1, 7, 1, 8)) trace
+  expectAll [
+    expectEqual [] errors,
+    expectEqual [NPTProduced, NPTChecked, NPTReturn] (numericStages literal),
+    expectEqual ([], ["nums : List Int"]) (schemesOver "" "nums = [1, 2]"),
+  ]
+
+test "with no prelude an operator checks, and constrains nothing" =
+  expectEqual
+    (
+      [],
+      [
+        "plus : a -> a -> a",
+        "same : a -> a -> Bool",
+        "less : a -> a -> Bool",
+        "join : a -> a -> a",
+      ],
+    )
+    (schemesOver
+      ""
+      (joinNl [
+        "plus x y = x + y",
+        "same x y = x == y",
+        "less x y = x < y",
+        "join x y = x ++ y",
+      ]))

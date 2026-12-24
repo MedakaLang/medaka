@@ -28,10 +28,10 @@
 # synthetic root importing the CLI and every entry (see "Passes 1+2" below): the
 # per-entry fan-out it replaced re-checked the shared closure 73 times.
 #
-# WARNING-severity diagnostics (e.g. the internal-only `arrayGetUnsafe` notes,
-# non-exhaustive-match warnings) do NOT fail this gate — only `error`/`error@` is
-# treated as failing, mirroring the `<severity>:` convention documented in
-# compiler/entries/diagnostics_project_main.mdk's own output format.
+# WARNING-severity diagnostics (e.g. the internal-only `arrayGetUnsafe` notes) do
+# NOT fail this gate, except a non-exhaustive match, function, guard or binding, which is a missing
+# arm in the compiler (#1239). The severities are the `<severity>:` convention
+# documented in compiler/entries/diagnostics_project_main.mdk's own output format.
 #
 # ⚠️ SLOW ORACLE, NOT SLOW GATE: the compiled oracle runs in ~75s over the
 # aggregate closure (~400 modules, no incremental caching) — seconds-fast relative to
@@ -45,7 +45,8 @@
 # Exit:  0 clean (zero error-severity diagnostics, entries count > 0);
 #        1 an error-severity diagnostic was found (offending FILE + lines printed),
 #          the oracle crashed, an entry was not analysed, or the entries glob matched zero files;
-#        2 oracle missing (build it first: FORCE=1 JOBS=1 sh test/build_oracles.sh),
+#        2 oracle missing, or older than its source outside CI (build it first:
+#          FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one diagnostics_project_main),
 #          or ./medaka + ./medaka_emitter missing for pass 3 (run `make medaka`).
 #
 # ⚠️ TWO DRIVERS, NOT ONE (issue #1811). Passes 1 and 2 below run the CHECK
@@ -70,6 +71,8 @@ ENTRY="compiler/driver/medaka_cli.mdk"
   echo "SKIP: build the oracle first: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$SELF") (missing $SELF)"
   exit 2
 }
+. "$ROOT/test/lib_stale_warning.sh"
+mdk_refuse_stale_oracle "$(basename "$SELF")"
 
 # ── Passes 1+2: ONE aggregate closure (medaka_cli + every compiler/entries/*.mdk) ──
 # Typechecking each entry as its own root re-checked the shared ~300-module compiler
@@ -138,14 +141,14 @@ if [ "$status" -ne 0 ]; then
 fi
 
 # Bucket the flat "## FILE <path>" / "<severity>[@line:col]: <message>" stream
-# by file, then report only files carrying at least one error-severity line.
+# by file, then report only files carrying at least one failing line.
 errors="$(printf '%s\n' "$out" | awk '
   /^## FILE / { file = $0; next }
-  /^error(@|:)/ { print file; print; next }
+  /^error(@|:)/ || /^warning[^ ]*: (non-exhaustive |guards may not be exhaustive|refutable binding pattern)/ { print file; print; next }
 ')"
 
 if [ -n "$errors" ]; then
-  echo "FAIL: compiler source has type errors (medaka_cli.mdk + entries closure):"
+  echo "FAIL: compiler source has type errors or non-exhaustive matches (medaka_cli.mdk + entries closure):"
   echo "$errors"
   exit 1
 fi
@@ -636,9 +639,9 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # pattern and record fixtures add one line here rather than one per fixture.
 # `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
 # module name an explanation shows; without a module the name is left out.
-tc_originun_allowed="OriginBuiltin | OriginUnresolved => None,
+tc_originun_allowed="(\"no origin\", OriginUnresolved, 1),
+OriginBuiltin | OriginUnresolved => None,
 OriginUnresolved => \"<unresolved>\"
-OriginUnresolved => [TkBare NsIface ir.irName]
 bcEq = OriginUnresolved,
 bcNum = OriginUnresolved,
 bcOrd = OriginUnresolved,
@@ -812,7 +815,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 # it. That is exactly the false positive the remedy predicts — "a pattern that
 # legitimately BINDS the origin is the expected first false positive; list it, and
 # the list stays the audit" — so they are listed rather than the filter widened.
-# NONE OF THEM CONSTRUCTS A `TCon` — that is the property, and it is checked by the
+# BUT FOR THE DECODER'S, NONE OF THEM CONSTRUCTS A `TCon` — that is the property, and it is checked by the
 # exact-set comparison, not by counting.
 #
 # ⚠️ THIS LINE SAID "NONE of the seven" AND THEN ENUMERATED EIGHT FUNCTIONS, two
@@ -856,6 +859,15 @@ echo "checking #1110 Mono.TCon mint set ..."
 #   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
 #     origin to look up how many arguments the type takes, for the words of a
 #     T-IMPL-TOO-SPECIFIC already raised.
+#   `noteOrigin` and `qualifiedLabel` (`compiler/types/type_spelling.mdk`): which
+#     type names a message must qualify, and the qualified spelling.
+#   `sameTyConHead n o "String" OriginBuiltin` (`compiler/types/effect_infer.mdk`):
+#     whether a type is the builtin `String`.
+#   `runtimeTypeOf`, `appliedRuntimeType` (`compiler/types/runtime_types.mdk`): the
+#     run-time representation of a head, by its identity.
+#   `monoNode` (`compiler/types/interface_sexp.mdk`): the encoder. The
+#     decoder's `Ok (z, TCon name origin)` does construct: it carries the origin the
+#     file holds, and the module sits below `tc_mono`, so it cannot call `tconFrom`.
 #   `TCon name (OriginModule m) => [(name, m)]`  — `declaredTypes`
 #     (`compiler/types/tc_dispatch_evidence.mdk`): which module declares each type a
 #     recorded goal names, for the words of `medaka_explain`. It READS the origin of
@@ -868,7 +880,15 @@ echo "checking #1110 Mono.TCon mint set ..."
 # seventh" while the list already held more than that — an ordinal is a count.)
 mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
+TCon n o => noteOrigin n o acc
+TCon n o => if omHasKey n names then TRigid (qualifiedLabel o n) else t
+TCon n o => sameTyConHead n o \"String\" OriginBuiltin
+Ok (z, TCon name origin)
+runtimeTypeOf isCell (TCon n o) = headRuntimeType isCell n o
+appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
+monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
 TCon n o =>
+(TCon n o, args) =>
 TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
@@ -889,10 +909,11 @@ tconFrom o n = TCon n o
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin
 tconUnresolved n = TCon n OriginUnresolved"
 # #2586: `Mono` and its renderers live in compiler/types/repr.mdk since the first
-# extraction; the declaration line is there, the mints stay in typecheck, and
-# `mainIsAsyncNow` reads its origin in entry_outcome.mdk. One set over all three
-# files, so every `TCon` mint or origin-binding pattern is graded.
-mono_tcon_actual=$(cat "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk "$ROOT/compiler/types/repr.mdk" "$ROOT/compiler/types/entry_outcome.mdk" \
+# extraction; the declaration line is there, the mints are in tc_mono, and the
+# readers are spread over the layer. One set over every module of compiler/types
+# but the tests, so every `TCon` mint or origin-binding pattern is graded, an
+# interface decoder's included (#4390).
+mono_tcon_actual=$(find "$ROOT/compiler/types" -name '*.mdk' ! -name '*_test.mdk' -exec cat {} + \
   | grep -wE 'TCon' \
   | sed 's/^[[:space:]]*//' \
   | grep -vE '^--' \
@@ -937,11 +958,11 @@ echo "  ok: $mono_tcon_mints Mono.TCon mint(s) + $mono_tcon_pats origin-binding 
 # the module's scope, compiler/frontend/name_scope.mdk) gives builtin heads the LOWEST
 # rung, under prelude, imports and the module's own declarations. What closes the gap is
 # a different fact -- `primitiveTypes` is ALSO the duplicate-type seed
-# (`duplicateErrors`'s `typeSeed = primitiveTypes ++ …`, unconditional), so no module
+# (`duplicateErrors` rejects one unconditionally), so no module
 # can declare a TYPE of one of these names and the higher layers are empty at those
 # keys. Measured: `data List a = …` -> `Duplicate type: List`.
 #
-# ⚠️ Only the TYPE namespace: `primitiveTypes` does not seed `ifaceSeed`, so
+# ⚠️ Only the TYPE namespace: `primitiveTypes` is not checked against interface names, so
 # `interface Int a where …` is accepted (measured, exit 0). It cannot collide here
 # because an interface occurrence asks the scope in the interface namespace while the
 # builtin layer answers only the type namespace -- witness
@@ -1752,7 +1773,7 @@ fi
 # Passes 1 and 2 run ONE driver: `analyzeProject` / `diagnostics_project_main` —
 # the same pass `medaka check` uses.  `medaka run` / `medaka build` do NOT use it
 # alone: they run a SECOND typecheck through `elaborateModules`, which first runs
-# `buildStandaloneShadowsGraph` + `prePassDictArg` over the WHOLE graph (mangled,
+# `buildStandaloneShadowsGraph` + the argument-dictionary rewrite over the WHOLE graph (mangled,
 # graph-global) and only then typechecks.  A type error that only that rewrite
 # derives is invisible to passes 1 and 2 by construction — `check` exits 0 while
 # `run`/`build` exit 1 with "type error … detected during elaboration" (#1812).

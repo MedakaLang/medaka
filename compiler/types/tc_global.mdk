@@ -173,6 +173,7 @@ import types.tc_unify.{
   exitLevel,
   freshTvMap,
   instantiateMethodTracked,
+  poisonVars,
   rowInto,
   settlePatLitsDeclared,
   unifyInto,
@@ -284,11 +285,13 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy,
-  ppTyAtom, qualifiedIfaceLabel
+  TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI,
+  normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
-import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup, OrdMap}
+import support.ordmap.{
+  omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, OrdMap
+}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
 import support.util.{
@@ -304,7 +307,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
 }
-import list.{drop, get, partition, range, reverse, zip}
+import list.{drop, get, indexed, partition, range, reverse, zip}
 import string.{join}
 import types.effect_authority.{Authority(..)}
 import types.effect_rows.{EffRow(..), effrowNorm}
@@ -772,29 +775,112 @@ cohScan : CohSweep ->
   List CohImpl ->
   List CohImpl ->
   CohScan
-cohScan sweep ranked impls fixed =
-  cohScanOuter sweep ranked impls fixed (CohScan None None)
-
-cohScanOuter : CohSweep ->
-  (CohImpl -> CohImpl -> Bool) ->
-  List CohImpl ->
-  List CohImpl ->
-  CohScan ->
-  CohScan
-cohScanOuter sweep ranked xs0 fixed acc0 = go xs0 acc0
+cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) (CohScan None None)
   where
-    go [] acc = acc
-    go (e :: rest) acc
+    entries = map cohEntryOf (indexed impls)
+    fixedIndex = cohIndexOf (map cohEntryOf (indexed fixed))
+    go [] _ acc = acc
+    go (e :: rest) later acc
       | cohScanDone acc = acc
       | otherwise =
+        let after = cohIndexDrop e later
+        let own = cohScanInner sweep ranked e.ceImpl (cohCandidates e after) acc
         go
           rest
-          (cohScanInner
-            sweep
-            ranked
-            e
-            fixed
-            (cohScanInner sweep ranked e rest acc))
+          after
+          (cohScanInner sweep ranked e.ceImpl (cohCandidates e fixedIndex) own)
+
+-- An impl with what the index files it under: its place in the scan, its interface's
+-- spelling, and the head of its first argument, `None` for one that may overlap any
+-- head (`cohHeadOf`).
+data CohEntry = CohEntry {
+  cePlace : Int,
+  ceIface : String,
+  ceHead : Option String,
+  ceImpl : CohImpl,
+}
+
+-- One interface's impls in scan order: all of them, those with no head, and those with
+-- one by it.
+data CohFile = CohFile {
+  cfAll : List CohEntry,
+  cfHeadless : List CohEntry,
+  cfByHead : OrdMap (List CohEntry),
+}
+
+cohEntryOf : (Int, CohImpl) -> CohEntry
+cohEntryOf (place, e@(CohImpl iface tys _ _)) = CohEntry {
+  cePlace = place,
+  ceIface = iface.irName,
+  ceHead = cohHeadOf tys,
+  ceImpl = e,
+}
+
+-- The outermost type constructor of an impl's first argument.  `cohOverlap` refuses two
+-- impls whose heads here differ, so only the other pairs need asking.
+cohHeadOf : List Mono -> Option String
+cohHeadOf [] = None
+cohHeadOf (t :: _) = go t
+  where
+    go m = match peelQual (normalize m)
+      TVar _ => None
+      TCon n _ => Some n
+      TRigid n => Some n
+      TApp f _ => go f
+      TFun _ _ _ => Some "->"
+      TEff _ => Some "<>"
+      TAuth _ => Some "@"
+      TQual a _ => go a
+
+cohIndexOf : List CohEntry -> OrdMap CohFile
+cohIndexOf entries =
+  fold (acc e => cohRefile (e :: _) e acc) omEmpty (reverseL entries)
+
+-- [index] without [e], the first impl of every list that holds it.
+cohIndexDrop : CohEntry -> OrdMap CohFile -> OrdMap CohFile
+cohIndexDrop = cohRefile (drop 1)
+
+-- [index] with [f] applied to each list [e] belongs in.
+cohRefile : (List CohEntry -> List CohEntry) ->
+  CohEntry ->
+  OrdMap CohFile ->
+  OrdMap CohFile
+cohRefile f e index =
+  let file = cohFileFor e.ceIface index
+  let filed = match e.ceHead
+    None =>
+      CohFile { file | cfAll = f file.cfAll, cfHeadless = f file.cfHeadless }
+    Some h => CohFile { file |
+      cfAll = f file.cfAll,
+      cfByHead =
+        omInsert h (f (optionOr [] (omLookup h file.cfByHead))) file.cfByHead,
+    }
+  omInsert e.ceIface filed index
+
+cohFileFor : String -> OrdMap CohFile -> CohFile
+cohFileFor iface index =
+  optionOr
+    CohFile { cfAll = [], cfHeadless = [], cfByHead = omEmpty }
+    (omLookup iface index)
+
+-- The impls of [index] that [e] may overlap, in scan order.
+cohCandidates : CohEntry -> OrdMap CohFile -> List CohImpl
+cohCandidates e index =
+  let file = cohFileFor e.ceIface index
+  match e.ceHead
+    None => map (c => c.ceImpl) file.cfAll
+    Some h =>
+      map
+        (c => c.ceImpl)
+        (cohMerge (optionOr [] (omLookup h file.cfByHead)) file.cfHeadless)
+
+-- Two lists in scan order as one.
+cohMerge : List CohEntry -> List CohEntry -> List CohEntry
+cohMerge [] ys = ys
+cohMerge xs [] = xs
+cohMerge (x :: xs) (y :: ys)
+  | x.cePlace <= y.cePlace = x :: cohMerge xs (y :: ys)
+  | otherwise = y :: cohMerge (x :: xs) ys
 
 -- both classes already witnessed ⇒ nothing later can change what is reported.
 cohScanDone : CohScan -> Bool
@@ -1113,15 +1199,18 @@ pushCoherenceWarning mctx loc msg =
 -- in decl order, with no transform between the driver's stamp and this scan.
 export
 checkCoherence : ModuleCtx -> ImplEnv -> Int -> Unit
-checkCoherence mctx env cur =
-  match (cohScan
-    CohSweepOwn
-    (cohRanked mctx env)
-    (reverse (map (cohImplOfRow mctx) (cohRowsOwnedBy cur env)))
-    (map (cohImplOfRow mctx) (cohPreludeRows env)))
-    CohScan hard soft =>
-      cohPushHard mctx hard
-      cohPushSoft mctx soft
+checkCoherence mctx env cur = match (cohScan
+  CohSweepOwn
+  (cohRanked mctx env)
+  (reverse (map (cohImplOfRow mctx) own))
+  (map (cohImplOfRow mctx) (filterList sharesIface (cohPreludeRows env))))
+  CohScan hard soft =>
+    cohPushHard mctx hard
+    cohPushSoft mctx soft
+  where
+    own = cohRowsOwnedBy cur env
+    ifaces = omFromNames (map (r => (ieRowIface r).irName) own) omEmpty
+    sharesIface r = omHasKey (ieRowIface r).irName ifaces
 
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushHard _mctx None = ()
@@ -1140,13 +1229,12 @@ cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
 -- imports), as it is for dispatch; a row counts only when its own interface identity
 -- is the super's `superOrigin`, never a same-spelled interface.
 --
--- The row list is bound here, once: it is O(rows), and the existence test runs per
--- (impl x super).
+-- The rows are listed only for a super goal no instance answers: listing them costs the
+-- whole graph's impls, and nearly every goal has an instance.
 export
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperImpls mctx userDecls ce ie cur =
-  let rows = ieRowsAll ie
-  each (checkImplSuperContexts mctx userDecls ce cur rows) userDecls
+  each (checkImplSuperContexts mctx userDecls ce cur ie) userDecls
 
 -- DICT-SEMANTICS §3, the declaration rule for supers: a dictionary for `C ts` carries
 -- one for each direct super `D` of `C` at the same arguments, built by the instance
@@ -1166,16 +1254,16 @@ checkImplSuperContexts : ModuleCtx ->
   List Decl ->
   ClassEnv ->
   Int ->
-  List ImplRow ->
+  ImplEnv ->
   Decl ->
   Unit
 -- Bound: top level, not a local `go`: `test/catch_all_census.ledger` lists top-level
 -- functions only, so a local walker would hide the wildcard arm over `Decl` from the
 -- audit that visits every catch-all when an AST constructor is added.
 -- lint-disable-next-line rule-threaded-invariant
-checkImplSuperContexts mctx decls ce cur rows (DAttrib _ d) =
-  checkImplSuperContexts mctx decls ce cur rows d
-checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
+checkImplSuperContexts mctx decls ce cur ie (DAttrib _ d) =
+  checkImplSuperContexts mctx decls ce cur ie d
+checkImplSuperContexts mctx decls ce cur ie (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
   let (derived, loc) = match implSource
     WrittenImpl at => (False, at)
     DerivedImpl _ => (True, derivedImplDeclLoc decls tys)
@@ -1209,7 +1297,7 @@ checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOri
         (_ sup => match argsOf sup
           Some supArgs =>
             let supRef = superIfaceRef sup
-            let covered = _ => superRowExists rows subst sup
+            let covered = _ => superRowExists (ieRowsAll ie) subst sup
             checkSuperInstanceContext mctx check supRef supArgs covered
           None => ())
         ()
@@ -1297,8 +1385,8 @@ superRowExists rows subst (Super { superHead = n, superParams = ps, superOrigin 
   listLen tys /= listLen ps || superImplExists rows (ifaceTabKey so n) n tys
 
 -- The printed-name table a super-context finding renders its goals with.
-superNamed : SuperCheck -> Ref (List (Int, String))
-superNamed sc = Ref (map (p => (snd p, fst p)) sc.scRoots)
+superNamed : SuperCheck -> Ref TypeNames
+superNamed sc = Ref (typeNamesOf (map (p => (snd p, fst p)) sc.scRoots))
 
 -- The super is named by its spelling, as the checked impl's own interface is, so
 -- the text is the same on every verb and at every head.  A derived impl's remedy is
@@ -1485,7 +1573,7 @@ substParams (p :: rest) subst = match lookupAssoc p subst
   None => substParams rest subst
 
 -- does an `impl superName <head>` covering [goal] exist among [rows]?  [rows] are
--- `IE`'s rows, bound once by `checkSuperImpls`; [superKey] is the super's identity and
+-- `IE`'s rows in the reader's scope; [superKey] is the super's identity and
 -- [superName] its bare spelling.
 --
 -- It compares the identity leg, never the buckets.  `ieInsertRow` indexes every row
@@ -1822,21 +1910,22 @@ inferUserImplBodies env allProg ce cur decls =
   wPushAll env.teDyn.dcModule.mcCells.obls (reverseL keptCall)
   ()
 
--- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias in the head
--- is reported here, and says nothing of the type its writer meant, so the bodies are
--- checked at any type there: it is an open variable no goal is reported on.
-implBodyHead : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
-implBodyHead mctx tys =
+-- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
+-- in the head has its own report, and says nothing of the type its writer meant, so the
+-- bodies are checked at any type there: it is an open variable no goal is reported on.
+implBodyHead : ModuleCtx ->
+  IfaceRef ->
+  List Ty ->
+  (List (String, Mono), SigVars, List Mono)
+implBodyHead mctx iface tys =
   let written = implHeadMonos mctx tys
-  match openedHead mctx.mcGraph.declEnvsRef.value.deData.deAliases tys
+  match openedHead mctx iface tys
     None => written
     Some opened =>
       let names = flatMap tyVarNames tys
       let (tvMap, headSig, headMonos) = implHeadScope mctx opened
       let (own, unknown) = partition (b => contains (fst b) names) tvMap
-      mctx.mcCells.poisonedVars :=
-        flatMap (b => monoUnboundIds (snd b)) unknown
-          ++ mctx.mcCells.poisonedVars.value
+      poisonVars mctx (flatMap (b => monoUnboundIds (snd b)) unknown)
       (own, headSig, headMonos)
 
 -- The impls of [decls], each with the span a check in it that names no construct
@@ -1896,7 +1985,8 @@ inferPlainImpl env ce cur iface tys methods source =
   -- The head's variables live at a level of their own, below the module's
   -- bindings and above each body, so one that leaves the impl shows it.
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) = implBodyHead env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) =
+    implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
@@ -1947,7 +2037,8 @@ inferRequiresImpl : TcEnv ->
   Unit
 inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) = implBodyHead env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) =
+    implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
@@ -2234,7 +2325,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
       checkImplHeadRigidity
         env.teDyn.dcModule
         subject
-        (writtenIfaceHere env.teDyn.dcModule iface).wiName
+        iface
         site
         headBefore
         pins
@@ -2857,7 +2948,7 @@ headVarNarrowed before after (name, root0) = match lookupAssoc name after
 -- head admits and the body does not reaches the body with a value of another type.
 checkImplHeadRigidity : ModuleCtx ->
   String ->
-  String ->
+  IfaceRef ->
   ImplBodySite ->
   List (String, HeadVarRoot) ->
   PinWatch ->
@@ -2874,7 +2965,7 @@ checkImplHeadRigidity mctx subject iface site before pins loc =
         (narrowsImplHeadMsg
           subject
           narrowed
-          (narrowedImplHead iface site)
+          (narrowedImplHead (writtenIfaceHere mctx iface).wiName site)
           (not (anyList (rowInPartialType mctx) site.ibHeadMonos)))
 
 -- Whether [m] applies a type to fewer arguments than it takes, one of them a row.
@@ -2946,7 +3037,11 @@ narrowedImplHead iface site =
         TypeVarRoot id => (id, n)
         RowVarRoot id => (effvarNameKey id, n))
       (implHeadVarRoots (implHeadVars site))
-  join " " ("impl" :: iface :: ppEach (Ref named) (Ref 0) 3 site.ibHeadMonos)
+  join
+    " "
+    ("impl"
+      :: iface
+      :: ppEach (Ref (typeNamesOf named)) (Ref 0) 3 site.ibHeadMonos)
 
 -- The constraint axis of W3-inst: every predicate this body leaves on head variables
 -- must be given by the impl.  Each goal mentioning a head variable is reduced through
@@ -3103,7 +3198,7 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   let ids = flatMap monoUnboundIds args
   let headIds = map snd roots
   let named = map (p => (snd p, fst p)) roots
-  let rendered = ppEach (Ref named) (Ref 0) 3 args
+  let rendered = ppEach (Ref (typeNamesOf named)) (Ref 0) 3 args
   let written = writtenIfaceHere mctx iface
   let pred = "\{written.wiName} \{join " " rendered}"
   if isEmptyL ids || not (anyList (i => containsI i headIds) ids) then

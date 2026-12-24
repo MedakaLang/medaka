@@ -17,7 +17,10 @@ without an import. This module holds what is specific to lists.
 ### `Filterable`
 
 ```
-Filterable : re-export of core.Filterable
+interface Filterable f
+  filterMap : (a -> <e> Option b) -> f a -> <e> f b
+  filter : (a -> <e> Bool) -> f a -> <e> f a
+  filter : _
 ```
 
 Re-exported from the prelude so that `list.filter` and `list.filterMap`
@@ -26,7 +29,7 @@ resolve when the module is imported qualified.
 ### `filter`
 
 ```
-filter : (a -> <e> Bool) -> b a -> <e> b a
+filter : Filterable f => (a -> <e> Bool) -> f a -> <e> f a
 ```
 
 Re-exported from the prelude so that `list.filter` and `list.filterMap`
@@ -35,7 +38,7 @@ resolve when the module is imported qualified.
 ### `filterMap`
 
 ```
-filterMap : (a -> <e> Option b) -> c a -> <e> c b
+filterMap : Filterable f => (a -> <e> Option b) -> f a -> <e> f b
 ```
 
 Re-exported from the prelude so that `list.filter` and `list.filterMap`

@@ -9,6 +9,7 @@ import support.util.{
   compareDecMag,
   generatedExternSpelling,
   sentinelExternName,
+  sortUniqS,
 }
 import support.char.{containsWord}
 import list.{take}
@@ -145,3 +146,19 @@ test "containsWord finds a name only where it is a word of its own" = expectAll
       ]),
     expectEqual [] (filter (containsWord "aa") ["aaa", "aaaa", "xaa"]),
   ]
+
+test "sortUniqS gives each string once, in order" = expectAll [
+  expectEqual [] (sortUniqS []),
+  expectEqual ["a"] (sortUniqS ["a", "a", "a"]),
+  expectEqual
+    ["", "B", "a", "ab", "b"]
+    (sortUniqS ["b", "a", "", "ab", "B", "a", ""]),
+]
+
+prop "sortUniqS holds the members of its argument in strictly rising order" (xs : List String) =
+  let sorted = sortUniqS xs
+  all (x => elem x sorted) xs && all (x => elem x xs) sorted && rising sorted
+
+rising : List String -> Bool
+rising (x :: rest@(y :: _)) = x < y && rising rest
+rising _ = True

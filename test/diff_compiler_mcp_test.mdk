@@ -2580,6 +2580,112 @@ nearNamesRun dir =
 test "mcp medaka_find answers a part of a name, a module's qualifier and an unused library name" =
   withScratchDir nearNamesRun
 
+wordSearchLib : String
+wordSearchLib =
+  """{- | Greets a visitor by name.
+
+   The greeting is short. -}
+export
+greet : String -> String
+greet who = "hi " ++ who
+
+-- | How many visitors a room takes.
+export
+capacity : Int -> Int
+capacity rooms = rooms * 4
+
+-- a note for whoever maintains this, about visitors
+tally : Int -> Int
+tally n = n
+"""
+
+query : String -> (String, Json)
+query text = ("medaka_find", jObject [("query", JString text)])
+
+-- Several words describe a declaration: they are looked for in names, signatures and
+-- doc comments, of the library too.  One word is first a part of a name.
+wordSearchRun : String -> <Exec, IO, FileRead> Expectation
+wordSearchRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" wordSearchLib
+    sessionAnswers dir [
+      query "greets visitor",
+      query "visitor",
+      query "Array a -> Array b zip",
+      query "tall",
+      query "visitor zzzqq",
+      query "yyyqq zzzqq",
+      query "visit time",
+    ]
+  match staged
+    Err e => fail e
+    Ok [described, oneWord, typed, part, half, nothing, whole] => expectEach [
+      (
+        "words of a doc comment",
+        expectTextContainsAll
+          [
+            "1 declaration with `greets`, `visitor` in the name, the signature or the doc comment, 1 here.",
+            "greet (value) in lib",
+            "doc: Greets a visitor by name.",
+          ]
+          (resultText described),
+      ),
+      (
+        "one word that no name holds: the doc comments, and no plain comment",
+        expectAll [
+          expectTextContainsAll
+            [
+              "2 declarations with `visitor` in the name",
+              "greet (value) in lib",
+              "capacity (value) in lib",
+            ]
+            (resultText oneWord),
+          expectEqual False (contains "tally" (resultText oneWord)),
+        ],
+      ),
+      (
+        "a type, in the library without a scope",
+        expectTextContainsAll
+          ["zip (value) in array", "zip : Array a -> Array b -> Array (a, b)"]
+          (resultText typed),
+      ),
+      (
+        "a part of a name is a search by name",
+        expectTextContainsAll
+          ["1 symbol found, 1 here.", "tally (value, private) in lib"]
+          (resultText part),
+      ),
+      (
+        "no declaration with every word: those with the most",
+        expectTextContainsAll
+          [
+            "No declaration has all of `visitor`, `zzzqq` in the name, the signature or the doc comment. 2 declarations with 1 of them, 2 here.",
+            "greet (value) in lib",
+          ]
+          (resultText half),
+      ),
+      (
+        "words nothing holds",
+        expectTextContainsAll
+          [
+            "No declaration has `yyyqq`, `zzzqq` in the name, the signature or the doc comment.",
+          ]
+          (resultText nothing),
+      ),
+      (
+        "a word is held whole: `visit` is not in `visitor`, nor `time` in `timed`",
+        expectEqual
+          False
+          (contains "greet (value)" (resultText whole)
+            || contains "timed (value)" (resultText whole)),
+      ),
+    ]
+    Ok _ => fail "expected seven answers"
+
+test "mcp medaka_find searches names, signatures and doc comments by words" =
+  withScratchDir wordSearchRun
+
 importHintLib : String
 importHintLib =
   """export shout : String -> String
@@ -3501,6 +3607,86 @@ renameProseRun dir =
 
 test "mcp medaka_rename edits the doctests, comments and test titles that name the binder" =
   withScratchDir renameProseRun
+
+-- A longer name moves a line past the width.  The file that was formatted is written
+-- formatted; the one that was not keeps the text of the edits alone.
+renameFormatsRun : String -> <Exec, IO, FileRead> Expectation
+renameFormatsRun dir =
+  let rename dry = (
+    "medaka_rename",
+    jObject [
+      ("name", JString "total"),
+      ("newName", JString "totalOfTheTwo"),
+      ("dryRun", JBool dry),
+    ],
+  )
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/sums.mdk"
+      "export\ntotal : Int -> Int -> Int\ntotal a b = a + b\n\nexport\ngrand : Int\ngrand = total (total 1000000 2000000) (total (total 3000000 4000000) 5000000)\n"
+    _ <- writeOk
+      "\{dir}/loose.mdk"
+      "import sums.{total}\n\nexport loose : Int\nloose   =   total 1 2\n"
+    answers <- sessionAnswers dir [
+      rename True,
+      rename False,
+      (
+        "medaka_check",
+        jObject [("paths", jArray [JString "sums.mdk", JString "loose.mdk"])],
+      ),
+    ]
+    sums <- readFile "\{dir}/sums.mdk"
+    loose <- readFile "\{dir}/loose.mdk"
+    Ok (answers, sums, loose)
+  match staged
+    Err e => fail e
+    Ok ([planned, wrote, checked], sums, loose) => expectEach [
+      (
+        "a dry run says which files the edits leave unformatted",
+        expectTextContainsAll
+          [
+            "The new name moves lines past the width in 1 file formatted now. Format after applying the edits (medaka_check with `fix`):",
+            "sums.mdk",
+          ]
+          (resultText planned),
+      ),
+      (
+        "the rename says which it formatted",
+        expectAll [
+          expectTextContainsAll
+            [
+              "8 edits in 2 files, written.",
+              "The new name moved lines past the width in 1 file formatted before the rename. Written formatted:",
+            ]
+            (resultText wrote),
+          expectFalse
+            (contains "Written formatted: loose.mdk" (resultText wrote)),
+        ],
+      ),
+      (
+        "the formatted file is formatted",
+        expectEqual
+          "export\ntotalOfTheTwo : Int -> Int -> Int\ntotalOfTheTwo a b = a + b\n\nexport\ngrand : Int\ngrand =\n  totalOfTheTwo\n    (totalOfTheTwo 1000000 2000000)\n    (totalOfTheTwo (totalOfTheTwo 3000000 4000000) 5000000)\n"
+          sums,
+      ),
+      (
+        "the file that was not formatted has the edits alone",
+        expectEqual
+          "import sums.{totalOfTheTwo}\n\nexport loose : Int\nloose   =   totalOfTheTwo 1 2\n"
+          loose,
+      ),
+      (
+        "the project checks",
+        expectTextContainsAll
+          ["Checked 2 files", "no errors."]
+          (resultText checked),
+      ),
+    ]
+    Ok _ => fail "expected three answers"
+
+test "mcp medaka_rename writes a formatted file formatted" =
+  withScratchDir renameFormatsRun
 
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String

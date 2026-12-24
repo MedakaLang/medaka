@@ -14,7 +14,7 @@
 -- Stages timed (per invocation):
 --   parse-prelude   parse + desugar core.mdk (fixed setup cost, subtracted out)
 --   parse           lex + parse + desugar the target file
---   eval            evalModulesOutput  — the TREE-WALKER over [("target", decls)],
+--   eval            evalModulesOutputFacts — the TREE-WALKER over [("target", decls)],
 --                   forcing `main` for its effects and CAPTURING the output string
 --                   (forced via stringLength so it is not left a thunk)
 --   ceval           cevalModulesOutput — the CORE-IR evaluator over the SAME input,
@@ -98,7 +98,7 @@ runStaged on csrc tsrc =
     declsOp
     (opSnap () - oP0)
   let modules = ("target", targetDecls) :: []
-  -- eval: the TREE-WALKER. evalModulesOutput forces `main` and captures stdout;
+  -- eval: the TREE-WALKER. evalModulesOutputFacts forces `main` and captures stdout;
   -- stringLength forces the captured string so the whole evaluation is realized
   -- inside the timed region (Medaka is strict, but a returned String is otherwise
   -- only forced by a consumer — here the consumer is this length probe).

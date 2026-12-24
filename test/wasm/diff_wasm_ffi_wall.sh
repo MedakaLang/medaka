@@ -27,6 +27,9 @@
 # Exit: 0 if every shape walls (or builds) as expected; 1 on any divergence;
 # 2 if the oracle binary isn't built (toolchain-skip, mirroring the other wasm
 # gates' opt-in-skip convention).
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

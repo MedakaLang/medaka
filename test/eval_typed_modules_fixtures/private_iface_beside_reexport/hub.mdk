@@ -1,0 +1,9 @@
+-- The private interface's `area` is this module's alone: an importer's `area` is
+-- the one re-exported from `shapes`.
+export import shapes.*
+
+interface Local a where
+  area : a -> String
+
+impl Local Bool where
+  area b = debug b

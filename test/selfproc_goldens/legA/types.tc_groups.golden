@@ -23,11 +23,10 @@ checkSigsTooGeneral : ModuleCtx -> List (String, Ty, List (String, Mono)) -> Uni
 clauseIsNonFunction : FunClause -> Bool
 clauseIsValue : TcEnv -> FunClause -> Bool
 clauseRefs : (List Pat, Expr) -> List String
-clauseRefsUnder : Map String Unit -> (List Pat, Expr) -> List String
+clauseRefsUnder : Map String Unit -> (List Pat, Expr) -> List String -> List String
 clausesAreValue : TcEnv -> List FunClause -> Bool
 clausesDenoteValue : ModuleCtx -> Map String Unit -> String -> List (List Pat, Expr) -> Bool
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
-clausesRefsUnder : Map String Unit -> List FunClause -> List String
 clausesSpanLoc : List FunClause -> Option Loc
 componentKey : List OpenGoal -> List (Ref Tyvar) -> String
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
@@ -60,21 +59,21 @@ fieldAssignEVars : FieldAssign -> List String
 filterNonSelf : String -> List String -> List String
 fixedSibling : Int -> List (Int, String) -> Option String
 followRequireGoal : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
-forwardedVecObls : ModuleCtx -> Bool -> List Int -> List (IfaceRef, List Mono, Option Loc) -> List VecObl
-freeArmEVars : Map String Unit -> Arm -> List String
-freeEVars : Map String Unit -> Expr -> List String
-freeFieldEVars : Map String Unit -> FieldAssign -> List String
-freeGuardArmEVars : Map String Unit -> GuardArm -> List String
-freeGuardsEVars : Map String Unit -> List Guard -> Expr -> List String
-freeInterpEVars : Map String Unit -> InterpPart -> List String
-freeKvEVars : Map String Unit -> (Expr, Expr) -> List String
-freeLetBindEVars : Map String Unit -> LetBind -> List String
-freeName : Map String Unit -> String -> List String
-freeStmtsEVars : Map String Unit -> List DoStmt -> List String
+freeArmEVars : Map String Unit -> Arm -> List String -> List String
+freeEVars : Map String Unit -> Expr -> List String -> List String
+freeEach : (a -> List String -> List String) -> List a -> List String -> List String
+freeFieldEVars : Map String Unit -> FieldAssign -> List String -> List String
+freeGuardArmEVars : Map String Unit -> GuardArm -> List String -> List String
+freeGuardsEVars : Map String Unit -> List Guard -> Expr -> List String -> List String
+freeInterpEVars : Map String Unit -> InterpPart -> List String -> List String
+freeKvEVars : Map String Unit -> (Expr, Expr) -> List String -> List String
+freeLetBindEVars : Map String Unit -> LetBind -> List String -> List String
+freeName : Map String Unit -> String -> List String -> List String
+freeStmtsEVars : Map String Unit -> List DoStmt -> List String -> List String
 funClauseEVars : FunClause -> List String
 genBindingRestricted : DynCtx -> Map Int Unit -> List AuthResidual -> Bool -> EffRow -> Mono -> Scheme
 genLocalBinding : DynCtx -> GoalMarks -> List AuthResidual -> Bool -> Mono -> Scheme
-generalizeGroup : TcEnv -> GoalMarks -> List (Int, AuthResidual) -> List (LetBind, (String, Scheme)) -> TcEnv
+generalizeGroup : TcEnv -> GoalMarks -> Map Int (List AuthResidual) -> List (LetBind, (String, Scheme)) -> TcEnv
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
@@ -92,6 +91,7 @@ ifaceMethodEVars : IfaceMethod -> List String
 implDeclMethods : Decl -> List (List ImplMethod)
 implMethodEVars : ImplMethod -> List String
 implRowMethods : ModuleCtx -> DeclEnvModule -> ImplRow -> Option (List ImplMethod)
+inferredContext : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List Int -> List VecObl
 instanceMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (List Pat, Expr))
 instanceMethodIsValue : ModuleCtx -> String -> IfaceRef -> List Mono -> Bool
 interpEVars : InterpPart -> List String
@@ -146,18 +146,18 @@ requireGoalAt : UObligation -> List Int -> (IfaceRef, List Mono) -> List UObliga
 requireGoalsBelow : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 residualOblArgs : List Int -> List Mono -> List Mono
 residualVecObls : ModuleCtx -> Bool -> List Int -> IfaceRef -> List Mono -> Option Loc -> List VecObl
-residualsOf : Int -> List (Int, AuthResidual) -> List AuthResidual
+residualsOf : Int -> Map Int (List AuthResidual) -> List AuthResidual
 sameInstance : InstRef -> InstRef -> Bool
 sccProtectedSignatureIds : List (String, Ty, List (String, Mono)) -> Map String Unit
-sccSchemes : TcEnv -> List (String, Ty) -> Bool -> List (Int, AuthResidual) -> Int -> List (ScopedMember, Option Obstacle) -> List (String, Scheme)
-schemeContext : ModuleCtx -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> String -> Scheme -> List VecObl
-schemeObligationsOf : ModuleCtx -> Bool -> List Int -> List UObligation -> List VecObl
+sccSchemes : TcEnv -> List (String, Ty) -> Bool -> Map Int (List AuthResidual) -> Int -> List (ScopedMember, Option Obstacle) -> List (String, Scheme)
+schemeContext : ModuleCtx -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> (List Int -> List VecObl) -> String -> Scheme -> List VecObl
 sectionEVars : Section -> List String
 sharedSchemeIds : List Scheme -> List Int
 sigConstraintArgTys : Ty -> List (List Ty)
 sigConstraints : Ty -> List (IfaceRef, List String)
 sigTvMapUnboundIds : (String, Ty, List (String, Mono)) -> List Int
 sigVarFixedBy : List (Int, String) -> List (String, Mono) -> Option (String, String)
+signatureRecovers : ModuleCtx -> ScopedMember -> Bool
 slotConstraintsOf : Ty -> List Constraint
 takesEvidence : Expr -> Bool
 tyVarArgNames : List Ty -> List String

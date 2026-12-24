@@ -23,7 +23,7 @@
    Each ordering is reduced to a one-line signature, and it is the signature
    that must be invariant:
 
-   `check=<exit>;codes=<sorted,comma>;schemes=<dump>;run=<exit>:<stdout>;build=<exit>/<exec-exit>:<stdout>`
+   `check=<exit>;codes=<sorted,comma>;schemes=<dump>;run=<exit>:<stdout>;build=<exit>/<exec-exit>:<stdout>;wasm=<exit>/<exec-exit>:<stdout>`
 
    - `check=` is `medaka check --json`'s exit code, kept exactly, because a
      change from 1 to 2 is also a change.
@@ -42,9 +42,10 @@
      observable that can see "exit 0, same printed value, but the binding was
      inferred at a different type" — what a different declaration winning
      looks like when the values happen to coincide.
-   - `run=` and `build=` are two observations of the backend, not two of the
-     front end, which `run` and `build` share. They can disagree: two engines
-     have picked opposite winners for the same source. Both are graded.
+   - `run=`, `build=` and `wasm=` are three observations of the backends, not of
+     the front end, which the three share. They can disagree: two engines
+     have picked opposite winners for the same source. All are graded. `wasm=`
+     is `medaka build --target wasmgc/node` and node running its module.
 
    Deliberately excluded, each because comparing it manufactures a false red:
    diagnostic message TEXT (`R-AMBIGUOUS-CTOR` names the colliding modules in
@@ -52,7 +53,7 @@
    `control-ambiguous-ctor-reject-invariant` so the exclusion is itself
    graded — the row still fails if the verdict or the code becomes
    order-dependent); diagnostic RANGES (permuting clauses of unequal line
-   count moves every line below them); `run`/`build` STDERR (runtime panics
+   count moves every line below them); `run`/`build`/`wasm` STDERR (runtime panics
    are not uniformly location-free and the build log embeds the source path);
    the ORDER of diagnostics, hence the sort; and the emitted IR.
 
@@ -116,7 +117,9 @@
    feeds all three; the failure message names which axis each row failed on,
    so an emitter-verdict regression is legible on its own. -}
 
-import compiler_cli_test_support.{emitterBin, inFreshDirOf, spawnEach, stageRun}
+import compiler_cli_test_support.{
+  emitterBin, inFreshDirOf, spawnEach, stageRun, wasmEnvPrefix
+}
 import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
 import list.{
@@ -277,8 +280,13 @@ schemeLine : String -> Bool
 schemeLine line = isMatch schemeLineRe line
 
 {- | One ordering's graded observations: its signature, its emitter-verdict
-   signature, and whether its `build` produced a binary. -}
-data Trial = Trial { sigText : String, emitText : String, madeBinary : Bool }
+   signature, and whether each of its builds produced something that ran. -}
+data Trial = Trial {
+  sigText : String,
+  emitText : String,
+  madeBinary : Bool,
+  madeModule : Bool,
+}
 
 -- The argv `boundedInTree` gives a spawn in the tree under test: the `env`
 -- prefix names MEDAKA_ROOT and MEDAKA_EMITTER, so a batch row and a serial
@@ -308,6 +316,8 @@ data Work = Work {
   workBuildCode : Int,
   workHasBinary : Bool,
   workExec : Option (Int, String),
+  workWasmCode : Int,
+  workWasmExec : Option (Int, String),
 }
 
 freshWork : String -> String -> Work
@@ -322,6 +332,8 @@ freshWork dir entry = Work {
   workBuildCode = 0,
   workHasBinary = False,
   workExec = None,
+  workWasmCode = 0,
+  workWasmExec = None,
 }
 
 workPathOf : Work -> String
@@ -329,6 +341,9 @@ workPathOf w = "\{w.workDir}/\{w.workEntry}"
 
 workBinOf : Work -> String
 workBinOf w = "\{w.workDir}/.bin"
+
+workWasmOf : Work -> String
+workWasmOf w = "\{w.workDir}/.wasm"
 
 gradeJson : Work ->
   List (Result String (Int, String, String)) ->
@@ -379,6 +394,31 @@ gradeExec w [r] = match r
   Ok (code, out, _) => Ok ({ w | workExec = Some (code, out) })
 gradeExec _ _ = Err "internal: an ordering had too many binary results"
 
+gradeWasmBuild : Work ->
+  List (Result String (Int, String, String)) ->
+  <Exec, FileRead, IO> Result String Work
+gradeWasmBuild w [r] = match r
+  Err e => Err "`medaka build --target wasmgc/node` could not run: \{e}"
+  Ok (code, _, _) => Ok ({ w | workWasmCode = code })
+gradeWasmBuild _ _ = Err "internal: an ordering had no wasm build result"
+
+-- The module runs only when its build exited 0.
+wasmExecSpawns : String -> Work -> List (String, List String)
+wasmExecSpawns root w =
+  if w.workWasmCode == 0 then
+    [("node", ["\{root}/test/wasm/run.js", workWasmOf w])]
+  else
+    []
+
+gradeWasmExec : Work ->
+  List (Result String (Int, String, String)) ->
+  <Exec, FileRead, IO> Result String Work
+gradeWasmExec w [] = Ok w
+gradeWasmExec w [r] = match r
+  Err e => Err "node could not run: \{e}"
+  Ok (code, out, _) => Ok ({ w | workWasmExec = Some (code, out) })
+gradeWasmExec _ _ = Err "internal: an ordering had too many wasm results"
+
 emitSpawns : String -> String -> Work -> List (String, List String)
 emitSpawns root emitter w =
   let roots = [
@@ -393,19 +433,22 @@ emitSpawns root emitter w =
 -- The signature of one ordering, as `check`, `run` and `build` observed it.
 signatureOf : Work -> String
 signatureOf w =
-  let execCode = match w.workExec
-    Some (c, _) => intToString c
-    None => "-"
-  let execOut = match w.workExec
-    Some (_, o) => escapeCell o
-    None => ""
   let codes = codesIn w.workJson
   let schemes = escapeCell (schemeDump w.workCheckOut)
   let checkCells =
     "check=\{intToString w.workJsonCode};codes=\{codes};schemes=\{schemes}"
   let runCells = "run=\{intToString w.workRunCode}:\{escapeCell w.workRunOut}"
-  let buildCells = "build=\{intToString w.workBuildCode}/\{execCode}:\{execOut}"
-  "\{checkCells};\{runCells};\{buildCells}"
+  let buildCells = "build=\{builtCell w.workBuildCode w.workExec}"
+  let wasmCells = "wasm=\{builtCell w.workWasmCode w.workWasmExec}"
+  "\{checkCells};\{runCells};\{buildCells};\{wasmCells}"
+
+-- A build's exit code, then the exit code and stdout of what it built, `-` when it
+-- built nothing.
+builtCell : Int -> Option (Int, String) -> String
+builtCell built exec = match exec
+  Some (code, out) =>
+    "\{intToString built}/\{intToString code}:\{escapeCell out}"
+  None => "\{intToString built}/-:"
 
 -- The emitter's verdict is read only when the emitter ran at all.
 gradeEmitted : Work ->
@@ -420,10 +463,11 @@ gradeEmitted w [r] = match r
       sigText = sig,
       emitText = "\{checkCell sig};emit=\{intToString code}:\{ir}",
       madeBinary = isSome w.workExec,
+      madeModule = isSome w.workWasmExec,
     }
 gradeEmitted _ _ = Err "internal: an ordering had no emitter result"
 
--- Every ordering of one group, through the five verbs and the emitter, each
+-- Every ordering of one group, through the six verbs and the emitter, each
 -- verb one batch over the orderings still standing.
 runWorks : List (Result String Work) ->
   <Exec, FileRead, IO> List (Result String Trial)
@@ -431,6 +475,7 @@ runWorks works =
   let bin = medakaBin ()
   let root = medakaRoot ()
   let emitter = emitterBin ()
+  let wasmBuild = wasmEnvPrefix () ++ [bin, "build", "--target", "wasmgc/node"]
   let s1 =
     stage
       (spawnEach perSpawnSeconds (w => [
@@ -461,7 +506,16 @@ runWorks works =
       s3
   let s5 =
     stage (spawnEach perSpawnSeconds (execSpawns root emitter)) gradeExec s4
-  stage (spawnEach perSpawnSeconds (emitSpawns root emitter)) gradeEmitted s5
+  let s6 =
+    stage
+      (spawnEach perSpawnSeconds (w => [
+        ("env", wasmBuild ++ [workPathOf w, "-o", workWasmOf w]),
+      ]))
+      gradeWasmBuild
+      s5
+  let s7 =
+    stage (spawnEach perSpawnSeconds (wasmExecSpawns root)) gradeWasmExec s6
+  stage (spawnEach perSpawnSeconds (emitSpawns root emitter)) gradeEmitted s7
 
 -- The `check=` cell of a signature, which is what the emitter-verdict
 -- classification is computed against.
@@ -483,6 +537,7 @@ data Case = Case {
   sigs : List String,
   emitSigs : List String,
   anyBuilt : Bool,
+  anyModule : Bool,
   anyEmitted : Bool,
   wantCodes : String,
   broken : String,
@@ -497,6 +552,7 @@ brokenCase unit why = Case {
   sigs = [],
   emitSigs = [],
   anyBuilt = False,
+  anyModule = False,
   anyEmitted = False,
   wantCodes = "",
   broken = why,
@@ -592,6 +648,7 @@ runCase scratch unit =
                   sigs = sort (unique (map (t => t.sigText) trials)),
                   emitSigs = sort (unique (map (t => t.emitText) trials)),
                   anyBuilt = any (t => t.madeBinary) trials,
+                  anyModule = any (t => t.madeModule) trials,
                   anyEmitted =
                     any (t => contains "emit=0:ir" t.emitText) trials,
                   wantCodes = specField "codes" spec,
@@ -826,6 +883,13 @@ witnessFailures cases =
       [
         "  the BUILD arm produced no executable anywhere in the corpus — it graded nothing",
       ]
+  let noModule =
+    if any (c => c.anyModule) cases then
+      []
+    else
+      [
+        "  the WASM arm ran no module anywhere in the corpus — it graded nothing",
+      ]
   let noEmit =
     if any (c => c.anyEmitted) cases then
       []
@@ -833,7 +897,7 @@ witnessFailures cases =
       [
         "  the EMITTER-VERDICT arm never observed emit=0:ir anywhere in the corpus — it graded nothing",
       ]
-  noBuild ++ noEmit
+  noBuild ++ noModule ++ noEmit
 
 -- The permutation census, so a red run says how much was actually evaluated
 -- and which cases ran a shrunken ordering set.

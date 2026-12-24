@@ -323,17 +323,21 @@ static void mdk_sort_static_cells(struct mdk_static_cell *cells, size_t count,
   free(scratch);
 }
 
-void mdk_register_static_cells(const void *rows, long long count) {
-  if (count == 0) return;
-  if (count < 0 || !rows || (uint64_t)count >
-      (SIZE_MAX - sizeof(struct mdk_static_segment)) / sizeof(struct mdk_static_cell)) abort();
-  size_t size = sizeof(struct mdk_static_segment) + (size_t)count * sizeof(struct mdk_static_cell);
-  struct mdk_static_segment *segment = malloc(size);
-  if (!segment) abort();
-  memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
+static struct mdk_static_segment *mdk_new_static_segment(size_t count) {
+  if (count > (SIZE_MAX - sizeof(struct mdk_static_segment)) / sizeof(struct mdk_static_cell))
+    abort();
+  struct mdk_static_segment *segment =
+      malloc(sizeof(*segment) + count * sizeof(struct mdk_static_cell));
+  if (segment) segment->count = count;
+  return segment;
+}
+
+/* Sorts the rows `segment` holds by address, checks each and drops repeats. */
+static void mdk_order_static_segment(struct mdk_static_segment *segment) {
+  size_t count = segment->count;
   uintptr_t first = (uintptr_t)segment->cells[0].address, varying = 0;
   int ordered = 1;
-  for (size_t i = 0; i < (size_t)count; ++i) {
+  for (size_t i = 0; i < count; ++i) {
     struct mdk_static_cell *cell = segment->cells + i;
     uintptr_t address = (uintptr_t)cell->address;
     varying |= address ^ first;
@@ -342,18 +346,53 @@ void mdk_register_static_cells(const void *rows, long long count) {
         (uint64_t)cell->words > (uint64_t)LLONG_MAX / sizeof(long long) ||
         (uint64_t)cell->words > (UINTPTR_MAX - address) / sizeof(long long)) abort();
   }
-  if (!ordered) mdk_sort_static_cells(segment->cells, (size_t)count, varying);
+  if (!ordered) mdk_sort_static_cells(segment->cells, count, varying);
   size_t used = 0;
-  for (size_t i = 0; i < (size_t)count; ++i) {
+  for (size_t i = 0; i < count; ++i) {
     struct mdk_static_cell cell = segment->cells[i];
     if (used && segment->cells[used - 1].address == cell.address) {
       if (segment->cells[used - 1].words != cell.words) abort();
     } else segment->cells[used++] = cell;
   }
   segment->count = used;
+}
+
+void mdk_register_static_cells(const void *rows, long long count) {
+  if (count == 0) return;
+  if (count < 0 || !rows) abort();
+  struct mdk_static_segment *segment = mdk_new_static_segment((size_t)count);
+  if (!segment) abort();
+  memcpy(segment->cells, rows, (size_t)count * sizeof(struct mdk_static_cell));
+  mdk_order_static_segment(segment);
   segment->next = atomic_load_explicit(&mdk_static_segments, memory_order_relaxed);
   while (!atomic_compare_exchange_weak_explicit(&mdk_static_segments, &segment->next,
           segment, memory_order_release, memory_order_relaxed)) {}
+}
+
+/* The registered cells as one segment. A program linked from units registers a
+   segment a unit, and a miss would search them all, so the first lookup after a
+   registration replaces the list with its merge. The segments merged stay
+   allocated: another thread may be reading them. The list itself answers when
+   there is no memory for the merge or another thread changed the list. */
+static const struct mdk_static_segment *mdk_merged_static_segments(void) {
+  struct mdk_static_segment *head =
+      atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+  if (!head || !head->next) return head;
+  size_t count = 0;
+  for (const struct mdk_static_segment *s = head; s; s = s->next) count += s->count;
+  struct mdk_static_segment *merged = mdk_new_static_segment(count);
+  if (!merged) return head;
+  struct mdk_static_cell *to = merged->cells;
+  for (const struct mdk_static_segment *s = head; s; s = s->next) {
+    memcpy(to, s->cells, s->count * sizeof(*to));
+    to += s->count;
+  }
+  mdk_order_static_segment(merged);
+  merged->next = NULL;
+  if (atomic_compare_exchange_strong_explicit(&mdk_static_segments, &head, merged,
+          memory_order_acq_rel, memory_order_acquire)) return merged;
+  free(merged);
+  return head;
 }
 
 static long long mdk_find_static_cell(const struct mdk_static_segment *segment, uintptr_t key) {
@@ -382,6 +421,7 @@ long long mdk_static_cell_bytes(const void *address) {
   struct static_cell_lookup *row = &recent[((key >> 3) ^ (key >> 7)) & 15];
   const struct mdk_static_segment *head =
       atomic_load_explicit(&mdk_static_segments, memory_order_acquire);
+  if (head && head->next) head = mdk_merged_static_segments();
   if (row->head == head && row->key == GC_HIDE_POINTER(address)) return row->bytes;
   long long bytes = mdk_find_static_cell(head, key);
   *row = (struct static_cell_lookup){head, GC_HIDE_POINTER(address), bytes};

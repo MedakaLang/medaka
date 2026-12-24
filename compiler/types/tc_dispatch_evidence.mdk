@@ -31,7 +31,9 @@ import types.dispatch_evidence.{
 }
 import types.evidence.{EvidenceBinderId(..), ScopeId}
 import types.expr_loc.{isNoLoc}
-import types.repr.{IfaceRef(..), Mono(..), normalize, ppGo, ppTyAtom}
+import types.repr.{
+  TypeNames, typeNamesOf, IfaceRef(..), Mono(..), normalize, ppGo, ppTyAtom
+}
 import types.route_key.{ifaceWordOf}
 import types.runtime_ops.{arithmeticTag}
 import types.scopes as Scopes
@@ -80,7 +82,7 @@ data Recorder = Recorder {
 }
 
 -- The type-variable names of one site's record, shared by every goal it renders.
-data VarNames = VarNames (Ref (List (Int, String))) (Ref Int)
+data VarNames = VarNames (Ref TypeNames) (Ref Int)
 
 -- One site being read: the module's recorder, the site's scope and its variable names.
 data Reader = Reader {
@@ -251,7 +253,10 @@ siteOf rc o use =
 declaredNames : Recorder -> List Int -> List DeclarationNote -> VarNames
 declaredNames rc chain notes =
   let named = flatMap (note => filterMap variableName note.dnVars) notes
-  let names = VarNames (Ref (uniqueBy (a b => snd a == snd b) named)) (Ref 0)
+  let names =
+    VarNames
+      (Ref (typeNamesOf (uniqueBy (a b => snd a == snd b) named)))
+      (Ref 0)
   let givens =
     flatMap (scope => optionOr [] (IntMap.get scope rc.rcScopeGivens)) chain
   let _ = map (entry => renderGoal names (givenGoal entry.geSlot)) givens

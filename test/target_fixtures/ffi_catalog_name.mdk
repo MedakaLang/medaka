@@ -1,0 +1,4 @@
+-- A foreign declaration spelled like the prelude's `log` owes its host a binding.
+extern log : Float -> <FFI "c"> Float
+
+main = println (log 1.0)

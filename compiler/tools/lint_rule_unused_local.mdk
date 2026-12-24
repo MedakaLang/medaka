@@ -1,4 +1,4 @@
--- lint rule rule-unused-local: a `let` binder that nothing reads. Delete the binding, or use it; rename it `_name`, or drop the binder, to say it is intentionally unused.
+-- lint rule rule-unused-local: a `let` or `<-` binder that nothing reads. Delete the binding, or use it; rename it `_name`, or drop the binder, to say it is intentionally unused.
 
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{Decl}
@@ -27,9 +27,9 @@ rule =
   mkRule
     RuleMeta {
       name = ruleNameUnusedLocal,
-      summary = "a `let` binder that nothing reads",
+      summary = "a `let` or `<-` binder that nothing reads",
       doc =
-        "A `let` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` in `do` code and a bare statement elsewhere. Only plain and `do` `let` binders are checked; parameter, lambda, match-arm and `<-` bind binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.\n\nBefore:\n  let total = sum xs\n  count xs\nAfter:\n  count xs",
+        "A `let` or `<-` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` or `_ <-` in `do` code and a bare statement elsewhere. Only `let` binders and the `<-` binders of a `do` block are checked; parameter, lambda, match-arm and guard binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.\n\nBefore:\n  let total = sum xs\n  count xs\nAfter:\n  count xs",
       category = Style,
       scope = Universal,
       ratchet = Gated,
@@ -49,13 +49,15 @@ ruleUnusedLocal : StdlibIndex ->
 ruleUnusedLocal _ _ facts _ _ =
   map
     localFinding
-    (filter (b => b.binderKind == BLet) (unusedBinders (factScopes facts)))
+    (filter
+      (b => b.binderKind == BLet || b.binderKind == BDoBind)
+      (unusedBinders (factScopes facts)))
 
 localFinding : Binder -> Finding
 localFinding b = Finding {
   rule = ruleNameUnusedLocal,
   message =
-    "'\{b.binderName}' is bound by a `let` but never read. Either the bound expression is dead work and the binding can be deleted, or a use of '\{b.binderName}' is missing; name it '_\{b.binderName}' to keep it on purpose, or when only the effect is wanted drop the binder (a bare statement; `let _ =` in `do` code)",
+    "'\{b.binderName}' is bound but never read. Either the bound expression is dead work and the binding can be deleted, or a use of '\{b.binderName}' is missing; name it '_\{b.binderName}' to keep it on purpose, or when only the effect is wanted drop the binder (a bare statement; `let _ =` or `_ <-` in `do` code)",
   severity = SevWarning,
   loc = Some b.binderSpan,
   fix = noFix,
