@@ -30,7 +30,7 @@ stampDeclFile path (DFunDef pub n ps e site bid) =
 stampDeclFile path (DLetGroup r binds) =
   DLetGroup r (map (stampBindFile path) binds)
 stampDeclFile path (DAttrib attrs d) = DAttrib attrs (stampDeclFile path d)
-stampDeclFile _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DNewtype {})) =
+stampDeclFile _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DNewtype {})) =
   d
 
 stampBindFile : String -> LetBind -> LetBind
@@ -65,7 +65,7 @@ withSiteFile _ l = l
 (DFunDef false "stampDeclFile" ((PVar "path") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EVar "e")) (EApp (EApp (EVar "withSiteFile") (EVar "path")) (EVar "site"))) (EVar "bid")))
 (DFunDef false "stampDeclFile" ((PVar "path") (PCon "DLetGroup" (PVar "r") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "r")) (EApp (EApp (EVar "map") (EApp (EVar "stampBindFile") (EVar "path"))) (EVar "binds"))))
 (DFunDef false "stampDeclFile" ((PVar "path") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "stampDeclFile") (EVar "path")) (EVar "d"))))
-(DFunDef false "stampDeclFile" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DInterface" () false) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DFunDef false "stampDeclFile" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampBindFile" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "stampBindFile" ((PVar "path") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "withSiteFile") (EVar "path")) (EVar "site"))) (EVar "bid")))
 (DTypeSig false "stampSiteFile" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -92,7 +92,7 @@ withSiteFile _ l = l
 (DFunDef false "stampDeclFile" ((PVar "path") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EVar "e")) (EApp (EApp (EVar "withSiteFile") (EVar "path")) (EVar "site"))) (EVar "bid")))
 (DFunDef false "stampDeclFile" ((PVar "path") (PCon "DLetGroup" (PVar "r") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "r")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampBindFile") (EVar "path"))) (EVar "binds"))))
 (DFunDef false "stampDeclFile" ((PVar "path") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "stampDeclFile") (EVar "path")) (EVar "d"))))
-(DFunDef false "stampDeclFile" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DInterface" () false) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DFunDef false "stampDeclFile" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampBindFile" (TyFun (TyCon "String") (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "stampBindFile" ((PVar "path") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "withSiteFile") (EVar "path")) (EVar "site"))) (EVar "bid")))
 (DTypeSig false "stampSiteFile" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))

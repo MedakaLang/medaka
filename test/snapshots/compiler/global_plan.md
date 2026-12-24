@@ -144,7 +144,7 @@ initialisedModules plan =
   filterList (row => isNonEmptyL row.values) plan.moduleOrder
 
 -- The carried order keeps only the values this program holds, because a reach
--- filter (`wasm_reach.wasmReachFilter`) drops values after the facts were
+-- pass (`wasm_reach.wasmReachPass`) drops values after the facts were
 -- lowered.
 moduleOrderOf : DeclFacts -> List String -> List ModuleInit
 moduleOrderOf facts values = match facts.factInitOrder

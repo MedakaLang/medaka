@@ -54,10 +54,10 @@ requestStems () =
     (paths => sort (map stem (filter (endsWith ".jsonl") paths)))
     (fixtureFiles (queryDir ()))
 
--- The corpus has eight fixtures today; a corpus that silently shrank is red.
+-- The corpus has nine fixtures today; a corpus that silently shrank is red.
 -- Growing it is expected: add the pair and raise this.
 declaredFixtureFloor : Int
-declaredFixtureFloor = 8
+declaredFixtureFloor = 9
 
 test "medaka_find uses: golden MCP transcripts for every query fixture" =
   match requestStems ()

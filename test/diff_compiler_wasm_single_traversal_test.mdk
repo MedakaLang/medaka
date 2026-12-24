@@ -719,7 +719,35 @@ main =
           dir ++ "/playground-product.mdk",
         ])
         "__MEDAKA_ANALYZE__",
+      declaredRowRefused dir,
     ]
+
+-- The playground's target refusal names the row `main` declares, as `medaka check
+-- --target` does, and not the narrower one its body performs.
+declaredRowRefused : String -> <IO, Exec, FileWrite> Expectation
+declaredRowRefused dir =
+  let path = "\{dir}/playground-declared.mdk"
+  let source =
+    "main : <Exec> Result String (Int, String, String)\nmain = runCommand \"ls\" []\n"
+  let ran = do
+    _ <- writeFile path source
+    boundedVerbSeconds
+      180
+      "env"
+      (strictArgs (dir ++ "/playground_main") [
+        "analyze",
+        underRoot "stdlib/runtime.mdk",
+        underRoot "stdlib/core.mdk",
+        path,
+      ])
+  match ran
+    Err e => fail e
+    Ok (_, out, _) =>
+      expectTextContainsAll
+        [
+          "`main` performs <Exec>, and the target `wasmgc/browser-worker` does not grant Exec",
+        ]
+        out
 
 test "current entry routes preserve values, physical ABIs, first traps and named baseline refusals" =
   match getEnv "MEDAKA_CUTOVER_ARTIFACT_DIR"

@@ -204,11 +204,6 @@ extendPolarityTable : List (TabKey, List Polarity) ->
 extendPolarityTable entries (tab, idx) =
   (entries ++ tab, fold pushIndexed idx (reverseL entries))
 
--- Prepend one entry, so it shadows an older entry for the same type.
-export
-pushPolarityEntry : ModuleCtx -> (TabKey, List Polarity) -> Unit
-pushPolarityEntry mctx entry = pushPolarityEntries mctx [entry]
-
 -- Prepend [entries] in order, ahead of the current table.
 export
 pushPolarityEntries : ModuleCtx -> List (TabKey, List Polarity) -> Unit

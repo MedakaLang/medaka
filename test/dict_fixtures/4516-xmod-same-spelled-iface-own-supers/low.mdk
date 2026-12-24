@@ -1,0 +1,14 @@
+-- `Rank` here has the super `Lo`.
+import shape.{Box(..), Lo(..), lo}
+
+export interface Rank a requires Lo a where
+  rank : a -> Int
+
+impl Rank Box where
+  rank _ = 10
+
+through : Rank a => a -> Int
+through x = rank x + lo x
+
+export lowValue : Int
+lowValue = through Box

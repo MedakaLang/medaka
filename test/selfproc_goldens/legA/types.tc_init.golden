@@ -18,8 +18,6 @@ componentMembers : Map String Int -> List InitNode -> Map Int (List InitNode) ->
 constrainedOf : ModuleCtx -> Map String Unit
 cycleViolation : Option MayReach -> Map String Unit -> Map String String -> InitNode -> List InitViolation
 declaresImpl : List Decl -> Bool
-defaultNode : String -> String -> String -> List FunClause -> RawNode
-defaultReachKey : String -> String -> String
 dictRef : InitWalk -> WalkCtx -> Map String Unit -> String -> Option EvId -> List InitMention -> List InitMention
 directLambda : Expr -> Option (List Pat, Expr)
 dispatchClosureOf : DeclEnvs -> String -> Map String (List String)

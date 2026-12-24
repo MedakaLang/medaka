@@ -124,7 +124,7 @@ endsInBool (TyCon { tyConName = n }) = n == "Bool"
 endsInBool _ = False
 
 propBodyOf : Decl -> List Expr
-propBodyOf (DProp _ _ _ body) = [body]
+propBodyOf (DProp _ _ _ _ body) = [body]
 propBodyOf (DAttrib _ d) = propBodyOf d
 propBodyOf _ = []
 
@@ -198,7 +198,7 @@ headNames scopes e = match unwrapLoc e
 (DFunDef false "endsInBool" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EBinOp "==" (EVar "n") (ELit (LString "Bool"))))
 (DFunDef false "endsInBool" (PWild) (EVar "False"))
 (DTypeSig false "propBodyOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "propBodyOf" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "propBodyOf" ((PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
 (DFunDef false "propBodyOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "propBodyOf") (EVar "d")))
 (DFunDef false "propBodyOf" (PWild) (EListLit))
 (DTypeSig false "allBodies" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Expr"))))
@@ -249,7 +249,7 @@ headNames scopes e = match unwrapLoc e
 (DFunDef false "endsInBool" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EBinOp "==" (EVar "n") (ELit (LString "Bool"))))
 (DFunDef false "endsInBool" (PWild) (EVar "False"))
 (DTypeSig false "propBodyOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "propBodyOf" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "propBodyOf" ((PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
 (DFunDef false "propBodyOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "propBodyOf") (EVar "d")))
 (DFunDef false "propBodyOf" (PWild) (EListLit))
 (DTypeSig false "allBodies" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Expr"))))

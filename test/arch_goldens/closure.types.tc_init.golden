@@ -34,3 +34,4 @@ types.tc_env
 types.tc_mono
 types.tc_state
 types.tc_types
+types.type_spelling

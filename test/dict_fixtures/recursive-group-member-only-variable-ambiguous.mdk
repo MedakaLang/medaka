@@ -1,0 +1,13 @@
+-- DICT-SEMANTICS §4.1 G5 and §3 OD3: `wide` and `nar` are one group, and `j x ys`
+-- mentions `ys`'s element type, which only `wide`'s type mentions.  A use of `nar`
+-- therefore poses `J Int (List ?c)` with a `?c` nothing fixes.  Two impls unify with
+-- it, so no type chooses between them: T-AMBIGUOUS-INSTANCE, not T-NO-IMPL.
+interface J a c where
+  j : a -> c -> String
+impl J Int (List Char) where
+  j _ _ = "chars"
+impl J Int (List String) where
+  j _ _ = "strings"
+wide n x ys = if n == 0 then j x ys else nar (n - 1) x
+nar n x = if n == 0 then "nar" else wide (n - 1) x []
+main = println (nar 1 (1 : Int))

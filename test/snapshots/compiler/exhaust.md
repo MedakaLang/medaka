@@ -1,5 +1,5 @@
 # META
-source_lines=1695
+source_lines=1694
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -1464,7 +1464,6 @@ doStmtBinds (DoExpr e) = collectLetBinds e
 doStmtBinds (DoBind _ e) = collectLetBinds e
 doStmtBinds (DoLet _ _ _ e _) = collectLetBinds e
 doStmtBinds (DoAssign _ e) = collectLetBinds e
-doStmtBinds (DoFieldAssign _ _ e) = collectLetBinds e
 
 interpBinds : InterpPart -> List LetBind
 interpBinds (InterpStr _) = []
@@ -1654,8 +1653,8 @@ declBodyWarnings oracle (DImpl { methods, ... }) =
 declBodyWarnings oracle (DInterface { methods, ... }) =
   flatMap (checkNamedGroup oracle) (groupByName (ifaceDefaultClauses methods))
     ++ flatMap (ifaceMethodWarnings oracle) methods
-declBodyWarnings oracle (DProp _ _ _ body) = letGroupWarnings oracle body
-declBodyWarnings oracle (DTest _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DProp _ _ _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DTest _ _ _ body) = letGroupWarnings oracle body
 declBodyWarnings oracle (DAttrib _ d) = declBodyWarnings oracle d
 declBodyWarnings _ _ = []
 
@@ -2189,7 +2188,6 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "doStmtBinds" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "doStmtBinds" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "doStmtBinds" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
-(DFunDef false "doStmtBinds" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DTypeSig false "interpBinds" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "interpBinds" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpBinds" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
@@ -2245,8 +2243,8 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkLetBind") (EVar "oracle"))) (EApp (EApp (EVar "flatMap") (EVar "collectLetBindInner")) (EVar "binds"))))
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PRec "DImpl" ((rf "methods" None)) true)) (EBlock (DoLet false false (PVar "clauses") (EApp (EVar "implClauses") (EVar "methods"))) (DoLet false false (PVar "split") (EApp (EVar "splitNames") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "Some") (EApp (EVar "fst") (EVar "c"))))) (EVar "clauses")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "cs"))) (EApp (EApp (EApp (EVar "inOneRun") (EVar "split")) (EVar "name")) (EApp (EApp (EApp (EVar "checkGroup") (EVar "oracle")) (EVar "name")) (EVar "cs"))))) (EApp (EVar "groupByName") (EVar "clauses"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "implMethodBodyWarnings") (EVar "oracle"))) (EVar "methods"))))))
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "checkNamedGroup") (EVar "oracle"))) (EApp (EVar "groupByName") (EApp (EVar "ifaceDefaultClauses") (EVar "methods")))) (EApp (EApp (EVar "flatMap") (EApp (EVar "ifaceMethodWarnings") (EVar "oracle"))) (EVar "methods"))))
-(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DProp" PWild PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
-(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DTest" PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
+(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
+(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DTest" PWild PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declBodyWarnings") (EVar "oracle")) (EVar "d")))
 (DFunDef false "declBodyWarnings" (PWild PWild) (EListLit))
 (DTypeSig false "implClauses" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))
@@ -2757,7 +2755,6 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "doStmtBinds" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "doStmtBinds" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "doStmtBinds" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
-(DFunDef false "doStmtBinds" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DTypeSig false "interpBinds" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "interpBinds" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpBinds" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
@@ -2813,8 +2810,8 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkLetBind") (EVar "oracle"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBindInner")) (EVar "binds"))))
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PRec "DImpl" ((rf "methods" None)) true)) (EBlock (DoLet false false (PVar "clauses") (EApp (EVar "implClauses") (EVar "methods"))) (DoLet false false (PVar "split") (EApp (EVar "splitNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "Some") (EApp (EVar "fst") (EVar "c"))))) (EVar "clauses")))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "cs"))) (EApp (EApp (EApp (EVar "inOneRun") (EVar "split")) (EVar "name")) (EApp (EApp (EApp (EVar "checkGroup") (EVar "oracle")) (EVar "name")) (EVar "cs"))))) (EApp (EVar "groupByName") (EVar "clauses"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "implMethodBodyWarnings") (EVar "oracle"))) (EVar "methods"))))))
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkNamedGroup") (EVar "oracle"))) (EApp (EVar "groupByName") (EApp (EVar "ifaceDefaultClauses") (EVar "methods")))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ifaceMethodWarnings") (EVar "oracle"))) (EVar "methods"))))
-(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DProp" PWild PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
-(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DTest" PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
+(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
+(DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DTest" PWild PWild PWild (PVar "body"))) (EApp (EApp (EVar "letGroupWarnings") (EVar "oracle")) (EVar "body")))
 (DFunDef false "declBodyWarnings" ((PVar "oracle") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declBodyWarnings") (EVar "oracle")) (EVar "d")))
 (DFunDef false "declBodyWarnings" (PWild PWild) (EListLit))
 (DTypeSig false "implClauses" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))))))

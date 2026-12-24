@@ -296,11 +296,11 @@ allCtors = [
   "Pat.PWild", "Pat.PLit", "Pat.PCon", "Pat.PCons", "Pat.PTuple", "Pat.PList",
   "Pat.PAs", "Pat.PRng", "Pat.PRec", "Pat.PAnn", "RecPatField.RecPatField",
   "Guard.GBool", "Guard.GBind", "Arm.Arm", "DoStmt.DoExpr", "DoStmt.DoBind",
-  "DoStmt.DoLet", "DoStmt.DoAssign", "DoStmt.DoFieldAssign",
-  "InterpPart.InterpStr", "InterpPart.InterpExpr", "GuardArm.GuardArm",
-  "FieldAssign.FieldAssign", "Section.SecBare", "Section.SecRight",
-  "Section.SecLeft", "FunClause.FunClause", "LetBind.LetBind", "Expr.ELit",
-  "Expr.EVar", "Expr.EApp", "Expr.ELam", "Expr.ELet", "Expr.EMatch", "Expr.EIf",
+  "DoStmt.DoLet", "DoStmt.DoAssign", "InterpPart.InterpStr",
+  "InterpPart.InterpExpr", "GuardArm.GuardArm", "FieldAssign.FieldAssign",
+  "Section.SecBare", "Section.SecRight", "Section.SecLeft",
+  "FunClause.FunClause", "LetBind.LetBind", "Expr.ELit", "Expr.EVar",
+  "Expr.EApp", "Expr.ELam", "Expr.ELet", "Expr.EMatch", "Expr.EIf",
   "Expr.EBinOp", "Expr.EUnOp", "Expr.EInfix", "Expr.EFieldAccess",
   "Expr.ETuple", "Expr.EListLit", "Expr.EArrayLit", "Expr.ERangeList",
   "Expr.ERangeArray", "Expr.ESlice", "Expr.ELetGroup", "Expr.ESection",
@@ -383,7 +383,7 @@ handBody =
     EMethodAt "n" (Global builtinIdent) (EvId "" 5),
     EDictAt "d" (Local (BinderId "m" 3)) (EvId "m" 6),
     EDictAt "h" (Global ownIdent) (EvId "" 7),
-    EDo False [DoAssign "x" e, DoFieldAssign "r" ["f"] e],
+    EDo False [DoAssign "x" e],
     ERecordCreate "R" (OriginModule "m") [FieldAssign "f" e],
     EVariantUpdate "V" OriginBuiltin e [FieldAssign "f" e],
     ELam
@@ -850,12 +850,6 @@ dumpDoStmt (DoLet a0 a1 a2 a3 a4) = SList [
 ]
 dumpDoStmt (DoAssign a0 a1) =
   SList [SAtom "ctor:DoStmt.DoAssign", dumpString a0, dumpExpr a1]
-dumpDoStmt (DoFieldAssign a0 a1 a2) = SList [
-  SAtom "ctor:DoStmt.DoFieldAssign",
-  dumpString a0,
-  dumpList dumpString a1,
-  dumpExpr a2,
-]
 
 dumpInterpPart : InterpPart -> SExp
 dumpInterpPart (InterpStr a0) =
@@ -1186,15 +1180,21 @@ dumpDecl (DEffect a0 a1 a2 a3 a4 a5) = SList [
   dumpTyConOrigin a4,
   dumpOpt dumpLoc a5,
 ]
-dumpDecl (DProp a0 a1 a2 a3) = SList [
+dumpDecl (DProp a0 a1 a2 a3 a4) = SList [
   SAtom "ctor:Decl.DProp",
   dumpBool a0,
   dumpString a1,
   dumpList dumpPropParam a2,
+  dumpLoc a3,
+  dumpExpr a4,
+]
+dumpDecl (DTest a0 a1 a2 a3) = SList [
+  SAtom "ctor:Decl.DTest",
+  dumpBool a0,
+  dumpString a1,
+  dumpLoc a2,
   dumpExpr a3,
 ]
-dumpDecl (DTest a0 a1 a2) =
-  SList [SAtom "ctor:Decl.DTest", dumpBool a0, dumpString a1, dumpExpr a2]
 dumpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKinds = a4, supers = a5, methods = a6, ifaceOrigin = a7, ifaceNameLoc = a8 }) = SList
   [
     SAtom "ctor:Decl.DInterface",

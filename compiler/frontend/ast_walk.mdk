@@ -186,7 +186,6 @@ stmtExprs (DoExpr e) = [e]
 stmtExprs (DoBind _ e) = [e]
 stmtExprs (DoLet _ _ _ e _) = [e]
 stmtExprs (DoAssign _ e) = [e]
-stmtExprs (DoFieldAssign _ _ e) = [e]
 
 letBindExprs : LetBind -> List Expr
 letBindExprs (LetBind _ clauses _ _) = map ((FunClause _ body) => body) clauses
@@ -278,7 +277,6 @@ mapDoStmt g (DoExpr e) = DoExpr (g e)
 mapDoStmt g (DoBind p e) = DoBind p (g e)
 mapDoStmt g (DoLet m r p e site) = DoLet m r p (g e) site
 mapDoStmt g (DoAssign x e) = DoAssign x (g e)
-mapDoStmt g (DoFieldAssign x fs e) = DoFieldAssign x fs (g e)
 
 mapInterp : (Expr -> Expr) -> InterpPart -> InterpPart
 mapInterp _ (InterpStr s) = InterpStr s
@@ -305,8 +303,9 @@ mapDeclBodies f (d@(DInterface { methods, ... })) =
   DInterface { d | methods = map (mapIfaceMethod f) methods }
 mapDeclBodies f (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (mapImplMethod f) methods }
-mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
-mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
+mapDeclBodies f (DProp pub name params loc body) =
+  DProp pub name params loc (f body)
+mapDeclBodies f (DTest pub name loc body) = DTest pub name loc (f body)
 mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
 mapDeclBodies f (DLetGroup pub binds) = DLetGroup pub (map (mapLetBind f) binds)
 mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
@@ -330,8 +329,9 @@ declBodies (DFunDef _ name ps body _ _) = [DeclBody (OwnerClause name ps) body]
 declBodies (DData { dataName = _, ... }) = []
 declBodies (DUse _ _ _) = []
 declBodies (DEffect _ _ _ _ _ _) = []
-declBodies (DProp _ name params body) = [DeclBody (OwnerProp name params) body]
-declBodies (DTest _ name body) = [DeclBody (OwnerTest name) body]
+declBodies (DProp _ name params _ body) =
+  [DeclBody (OwnerProp name params) body]
+declBodies (DTest _ name _ body) = [DeclBody (OwnerTest name) body]
 declBodies (DInterface { ifaceOrigin = _, name, methods, ... }) =
   flatMap (ifaceDefaultBody name) methods
 declBodies (DImpl { implOrigin = _, iface, methods, ... }) =
@@ -359,9 +359,6 @@ letGroupBodies (LetBind name clauses _ _) =
 
 -- First ELoc span in a pre-order traversal of an expr (None if the subtree has
 -- no ELoc wrapper).  Pre-order so it matches map_expr's outermost-first order.
--- Exported for `tools/test_runner.mdk`'s `exprLine`, which needs exactly this
--- deep-pre-order judgment to locate a `test "…"`/`prop "…"` body whose head is
--- a `let`/`match`/lambda and therefore carries no `ELoc` of its own.
 export
 firstExprLoc : Expr -> Option Loc
 firstExprLoc (ELoc l _) = Some l
@@ -421,4 +418,3 @@ stmtLoc (DoExpr e) = firstExprLoc e
 stmtLoc (DoBind _ e) = firstExprLoc e
 stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
 stmtLoc (DoAssign _ e) = firstExprLoc e
-stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e

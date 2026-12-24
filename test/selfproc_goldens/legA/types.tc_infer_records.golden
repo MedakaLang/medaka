@@ -38,11 +38,11 @@ instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordUpdate : ModuleCtx -> String -> RecordInfo -> List String -> RecordUpdateAt
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyFieldDecls : ModuleCtx -> String -> String -> List (String, RecordInfo)
-knownReceiver : Mono -> Option String
+knownReceiver : ModuleCtx -> Mono -> Option String
 lookupRecordForReceiver : ModuleCtx -> Mono -> String -> Option RecordInfo
 mentionsAuthority : List Int -> Mono -> Bool
 narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String -> Bool
-noOwnerFieldMsg : String -> Mono -> String
+noOwnerFieldMsg : ModuleCtx -> String -> Mono -> String
 onlyProduces : ModuleCtx -> List Int -> Mono -> Bool
 ownerDeclMatches : ModuleCtx -> Ident -> List String -> List (String, RecordInfo)
 ownerDeclOfReceiver : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)

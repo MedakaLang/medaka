@@ -3900,6 +3900,7 @@ propNameFor _ t = stringLitFor t
 
 parseProp : Bool -> Parser Decl
 parseProp pub = defer
+  ctx <- contextP
   propPos <- getPos
   expectTok TProp
   t <- peekP
@@ -3908,7 +3909,7 @@ parseProp pub = defer
   expectTok TEqual
   body <- parseBody
   skipNewlines
-  deferPure (DProp pub name params body)
+  deferPure (DProp pub name params (locOfSpan ctx propPos (propPos + 1)) body)
 
 propParam : Parser PropParam
 propParam = defer
@@ -3939,12 +3940,13 @@ parseTest pub = defer
   parseTestRest pub testPos t
 
 parseTestRest : Bool -> Int -> Token -> Parser Decl
-parseTestRest pub _ (TString _) = defer
+parseTestRest pub testPos (TString _) = defer
+  ctx <- contextP
   name <- stringLitP
   expectTok TEqual
   body <- parseBody
   skipNewlines
-  deferPure (DTest pub name body)
+  deferPure (DTest pub name (locOfSpan ctx testPos (testPos + 1)) body)
 parseTestRest _ testPos (TInterpOpen _) =
   fatalAtP (interpolatedNameMsg "test") testPos
 parseTestRest _ testPos _ = fatalProblemAtP (ReservedKeyword "test") testPos

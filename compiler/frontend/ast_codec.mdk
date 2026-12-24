@@ -462,8 +462,6 @@ tagDoLet : Unit -> Int
 tagDoLet () = 2
 tagDoAssign : Unit -> Int
 tagDoAssign () = 3
-tagDoFieldAssign : Unit -> Int
-tagDoFieldAssign () = 4
 
 -- InterpPart
 tagInterpStr : Unit -> Int
@@ -829,12 +827,6 @@ sexpDoStmt (DoLet a0 a1 a2 a3 a4) = SList [
 ]
 sexpDoStmt (DoAssign a0 a1) =
   SList [tagAtom (tagDoAssign ()), sexpString a0, sexpExpr a1]
-sexpDoStmt (DoFieldAssign a0 a1 a2) = SList [
-  tagAtom (tagDoFieldAssign ()),
-  sexpString a0,
-  sexpList sexpString a1,
-  sexpExpr a2,
-]
 
 sexpInterpPart : InterpPart -> SExp
 sexpInterpPart (InterpStr a0) = SList [tagAtom (tagInterpStr ()), sexpString a0]
@@ -1113,15 +1105,21 @@ sexpDecl (DEffect a0 a1 a2 a3 a4 a5) = SList [
   sexpTyConOrigin a4,
   sexpOpt sexpLoc a5,
 ]
-sexpDecl (DProp a0 a1 a2 a3) = SList [
+sexpDecl (DProp a0 a1 a2 a3 a4) = SList [
   tagAtom (tagDProp ()),
   sexpBool a0,
   sexpString a1,
   sexpList sexpPropParam a2,
+  sexpLoc a3,
+  sexpExpr a4,
+]
+sexpDecl (DTest a0 a1 a2 a3) = SList [
+  tagAtom (tagDTest ()),
+  sexpBool a0,
+  sexpString a1,
+  sexpLoc a2,
   sexpExpr a3,
 ]
-sexpDecl (DTest a0 a1 a2) =
-  SList [tagAtom (tagDTest ()), sexpBool a0, sexpString a1, sexpExpr a2]
 sexpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKinds = a4, supers = a5, methods = a6, ifaceOrigin = a7, ifaceNameLoc = a8 }) = SList
   [
     tagAtom (tagDInterface ()),
@@ -1640,11 +1638,6 @@ readDoStmtTagged t cur
     let a0 = readString cur
     let a1 = readExpr cur
     DoAssign a0 a1
-  | t == tagDoFieldAssign () =
-    let a0 = readString cur
-    let a1 = cursorList readString cur
-    let a2 = readExpr cur
-    DoFieldAssign a0 a1 a2
   | otherwise = cursorFail cur dfltDoStmt
 
 readInterpPart : SexpCursor -> InterpPart
@@ -2165,13 +2158,15 @@ readDeclTagged t cur
     let a0 = readBool cur
     let a1 = readString cur
     let a2 = cursorList readPropParam cur
-    let a3 = readExpr cur
-    DProp a0 a1 a2 a3
+    let a3 = readLoc cur
+    let a4 = readExpr cur
+    DProp a0 a1 a2 a3 a4
   | t == tagDTest () =
     let a0 = readBool cur
     let a1 = readString cur
-    let a2 = readExpr cur
-    DTest a0 a1 a2
+    let a2 = readLoc cur
+    let a3 = readExpr cur
+    DTest a0 a1 a2 a3
   | t == tagDInterface () =
     let a0 = readBool cur
     let a1 = readBool cur

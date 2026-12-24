@@ -48,6 +48,11 @@ diagnostic follows these rules; the corpus was swept to them on 2026-10-05.
 7. **Plurals are count-correct:** `1 argument`, `2 arguments`, never `argument(s)`.
 8. **Warnings** take the same shape. The renderer strips a `Warning: ` prefix inside the
    text; nothing may rely on it.
+9. **A type name is bare unless it would be read as another type.** It takes its module
+   (`mb.Unit2`, `core.Option Int`) where one message names two declarations of that
+   spelling, or where the name means a different declaration in the module being checked.
+   `compiler/types/type_spelling.mdk` holds the rule; `check --types`, `medaka doc` and
+   hover print by it too.
 
 Canonical heads. Tests and docs pin these; a new diagnostic in the same family reuses
 the head rather than inventing a sibling:

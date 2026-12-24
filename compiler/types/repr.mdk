@@ -839,7 +839,7 @@ ppEachShared ctx cnt ms = map (ppGo ctx cnt 2) ms
 -- pretty-print an AST type
 export
 ppTy : Ty -> String
-ppTy (TyCon { tyConName = n }) = n
+ppTy (TyCon { tyConName = n }) = ppConName n
 ppTy (TyVar n) = n
 ppTy (TyApp a b) = "\{ppTy a} \{ppTyAtom b}"
 ppTy (TyFun a b) = "\{ppTyFunArg a} -> \{ppTy b}"

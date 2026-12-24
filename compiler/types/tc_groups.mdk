@@ -102,7 +102,8 @@ import types.tc_env.{
   seedAlphaLets,
 }
 import types.tc_diag.{
-  boundaryOwnsOpen, pushTypeError, pushTypeErrorAt, pushTypeErrorOnceAt
+  boundaryOwnsOpen, ppTypeHere, pushTypeError, pushTypeErrorAt,
+  pushTypeErrorOnceAt
 }
 import types.route_key.{ifaceWordOf}
 import types.tc_unify.{
@@ -1445,7 +1446,6 @@ doStmtEVars (DoExpr e) = allEVars e
 doStmtEVars (DoLet _ _ _ e _) = allEVars e
 doStmtEVars (DoBind _ e) = allEVars e
 doStmtEVars (DoAssign _ e) = allEVars e
-doStmtEVars (DoFieldAssign _ _ e) = allEVars e
 
 fieldAssignEVars : FieldAssign -> List String
 fieldAssignEVars (FieldAssign _ e) = allEVars e
@@ -1575,8 +1575,6 @@ freeStmtsEVars bound ((DoBind p e) :: rest) =
   freeEVars bound e ++ freeStmtsEVars (namesToSet (patVarsTc p) bound) rest
 freeStmtsEVars bound ((DoAssign x e) :: rest) =
   freeEVars bound e ++ freeStmtsEVars (namesToSet [x] bound) rest
-freeStmtsEVars bound ((DoFieldAssign _ _ e) :: rest) =
-  freeEVars bound e ++ freeStmtsEVars bound rest
 
 export
 depGraphMap : List String ->
@@ -2000,7 +1998,7 @@ checkSigTooGeneral mctx name ty tvs =
         mctx
         TTypeTooGeneral
         (firstTyLoc ty)
-        (groundedSigVarMsg vname name actual)
+        (groundedSigVarMsg vname name (ppTypeHere mctx actual))
     None =>
       if hasDupI tvarIds then
         pushTypeError mctx TTypeTooGeneral (sigTooGeneralMsg name ty)
@@ -2417,9 +2415,9 @@ export
 declRefNames : Decl -> List String
 declRefNames (DAttrib _ d) = declRefNames d
 declRefNames (DFunDef _ _ ps body _ _) = clauseRefsUnder omEmpty (ps, body)
-declRefNames (DProp _ _ params body) =
+declRefNames (DProp _ _ params _ body) =
   freeEVars (namesToSet (propParamNamesTc params) omEmpty) body
-declRefNames (DTest _ _ body) = freeEVars omEmpty body
+declRefNames (DTest _ _ _ body) = freeEVars omEmpty body
 declRefNames (DLetGroup _ binds) = flatMap (freeLetBindEVars omEmpty) binds
 declRefNames (DImpl { methods, ... }) = flatMap implMethodEVars methods
 declRefNames (DInterface { methods, ... }) = flatMap ifaceMethodEVars methods

@@ -1,4 +1,4 @@
-import backend.dispatch_reach.{reachClosedProgram}
+import backend.dispatch_reach.{reachProgram}
 import frontend.ast.{Addr(..), Route(..), Lit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
@@ -22,7 +22,7 @@ selected : List String ->
   (List String, List String)
 selected roots binds impls =
   let (CProgram kept _ _ entries _ _) =
-    reachClosedProgram roots (CProgram binds [] [] impls [] noDeclFacts)
+    reachProgram roots (CProgram binds [] [] impls [] noDeclFacts)
   (map ((CBind name _ _ _) => name) kept, map entryKey entries)
 
 test "closed reach retains whole instances and follows unused slot dependencies" =

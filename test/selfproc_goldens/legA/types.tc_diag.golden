@@ -17,6 +17,7 @@ noImplHintNamed : ModuleCtx -> IfaceRef -> Mono -> Option String
 noteExprPart : ModuleCtx -> Loc -> Loc -> Unit
 noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
+ppTypeHere : ModuleCtx -> Mono -> String
 pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
 pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> List (List Ty) -> Unit
 pushNamingIface : ModuleCtx -> DiagCode -> Option Loc -> WrittenIface -> String -> Unit
@@ -41,6 +42,9 @@ sameMethodElsewhere : ModuleCtx -> IfaceRef -> List Mono -> Option (IfaceRef, St
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool
+typeScopeHere : ModuleCtx -> String -> TyConOrigin -> Bool
+typeScopeIn : GraphCtx -> String -> String -> TyConOrigin -> Bool
+typesHere : ModuleCtx -> List Mono -> List Mono
 unimportedImplHint : ModuleCtx -> String -> String -> Option String
 wholeExprOf : ModuleCtx -> Loc -> Loc
 writtenIfaceHere : ModuleCtx -> IfaceRef -> WrittenIface

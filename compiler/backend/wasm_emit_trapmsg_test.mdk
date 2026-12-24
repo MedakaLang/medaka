@@ -4,7 +4,8 @@
 -- `emitProgramRecord` as `compiler/entries/wasm_emit_modules_main.mdk` does for its
 -- lowered program.  A coded trap writes its stderr line through `$trapmsg_K`
 -- helpers, one per distinct fixed text: each helper body is a run of
--- `i32.const <byte>` / `call $mdk_write_err_byte` pairs.  The tests decode those
+-- `i64.const <word>` / `call $mdk_write_err_word` pairs, a word holding up to seven
+-- bytes of the text, low byte first.  The tests decode those
 -- bodies back to text and compare them with the stderr line the language spec
 -- gives, so the expectations are the spec's, not a capture of the emitter.
 
@@ -14,16 +15,20 @@ import test.{expectAll, expectAtLeast, expectEqual, labelFail}
 import string.{fromChars, lines, stripPrefix}
 import int as Int
 
--- the bytes one helper body writes: each `i32.const N` line contributes the byte N
+-- the characters one helper body writes, from its `i64.const N` lines
 bodyChars : List String -> List Char
-bodyChars [] = []
-bodyChars (l :: rest) = match stripPrefix "    i32.const " l
-  Some n => match Int.parse n
-    Some b => match charFromCode b
-      Some c => c :: bodyChars rest
-      None => bodyChars rest
-    None => bodyChars rest
-  None => bodyChars rest
+bodyChars body =
+  flatMap
+    (l =>
+      wordChars
+        (optionOr 0 (andThen (stripPrefix "    i64.const " l) Int.parse)))
+    body
+
+-- the characters packed in one word, up to its first zero byte
+wordChars : Int -> List Char
+wordChars 0 = []
+wordChars word =
+  optionOr '?' (charFromCode (word % 256)) :: wordChars (word / 256)
 
 -- (helper number, the text its body writes), in definition order
 helperTexts : String -> List (String, String)

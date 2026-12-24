@@ -542,7 +542,7 @@ forgedRow fs = match runVerb 120 ["test", "--native", fs]
         requireText
           "native_test_forged_sentinel.mdk"
           (out ++ err)
-          "ok   \{fs}:23: an operand spelling the transcript's own sentinel lines",
+          "ok   \{fs}:22: an operand spelling the transcript's own sentinel lines",
         forbidText
           "native_test_forged_sentinel.mdk"
           (out ++ err)
@@ -1242,7 +1242,7 @@ test "eval worker: a passing file's body stderr reaches stderr" =
         expectAll [
           requireText "stderr" err "stderr from a",
           forbidText "stderr" err "stderr from b",
-          requireText "stdout" out "ok   \{path}:4: a writes to stderr [eval]",
+          requireText "stdout" out "ok   \{path}:3: a writes to stderr [eval]",
         ]
 
 -- An eval `test` draws what the base draws on the seed, whether or not the file

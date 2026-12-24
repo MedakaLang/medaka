@@ -1,0 +1,12 @@
+-- #4516, §8 I4: this module's `Rank` has the super `Lo`, so its context does not give
+-- `hi`, whatever `high.Rank` requires.
+import shape.{Lo(..), Hi(..), hi}
+import high
+
+interface Rank a requires Lo a where
+  rank : a -> Int
+
+through : Rank a => a -> Int
+through x = rank x + hi x
+
+main = println 1

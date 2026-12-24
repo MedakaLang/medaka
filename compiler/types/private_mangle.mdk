@@ -1521,14 +1521,15 @@ renameDecl rm (d@(DInterface { methods, ... })) =
   DInterface { d | methods = map (renameIfaceMethod rm) methods }
 renameDecl rm (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (renameImplMethod rm) methods }
-renameDecl rm (DProp pub name params body) =
+renameDecl rm (DProp pub name params loc body) =
   DProp
     pub
     name
     (map (renamePropParam rm) params)
+    loc
     (renameScoped rm (boundOfListPM (propParamNamesPM params)) body)
-renameDecl rm (DTest pub name body) =
-  DTest pub name (renameScoped rm omEmpty body)
+renameDecl rm (DTest pub name loc body) =
+  DTest pub name loc (renameScoped rm omEmpty body)
 renameDecl rm (DLetGroup pub binds) =
   DLetGroup pub (map (renameLetBindDef rm) binds)
 -- DATA / NEWTYPE definition sites: rename the constructor names (which the
@@ -1848,9 +1849,6 @@ renameStmts rm bound ((DoLet m r p e site) :: rest) =
     :: renameStmts rm after rest
 renameStmts rm bound ((DoAssign x e) :: rest) =
   DoAssign (renameUseName rm bound x) (renameScoped rm bound e)
-    :: renameStmts rm bound rest
-renameStmts rm bound ((DoFieldAssign x fs e) :: rest) =
-  DoFieldAssign (renameUseName rm bound x) fs (renameScoped rm bound e)
     :: renameStmts rm bound rest
 
 letBindNamesPM : List LetBind -> List String

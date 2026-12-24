@@ -46,7 +46,7 @@ import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
-import types.tc_decls.{kindIsDeclared, registerData}
+import types.tc_decls.{kindIsDeclared, registerAllData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
   buildClassEnvGo,
@@ -340,7 +340,7 @@ export
 declareData : String -> ModuleCtx -> TcEnv -> String -> TcEnv
 declareData mid m env src =
   let ds = map (declaredAsData mid) (parse src)
-  let registered = fold registerData env ds
+  let registered = registerAllData env ds
   m.mcGraph.crossRun.universeRecordPop :=
     insertRecordPop m ds m.mcGraph.crossRun.universeRecordPop.value
   registered

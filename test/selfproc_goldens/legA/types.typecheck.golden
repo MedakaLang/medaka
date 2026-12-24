@@ -86,7 +86,7 @@ elaborateModulesWithSchemes : DriveInputs -> Bool -> ResolvedProgram -> (ElabRes
 elaborateOne : DriveInputs -> ResolvedProgram -> List Decl
 elaborateOneFacts : DriveInputs -> ResolvedProgram -> (List Decl, ProgramFacts)
 entryReport : DriveInputs -> Bool -> Option (Int, Int) -> ResolvedProgram -> TcReport
-entryReportFromDiags : List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> String
+entryReportFromDiags : TcReport -> String
 entryReportOut : DriveInputs -> Bool -> Option (Int, Int) -> ResolvedProgram -> (TcReport, DriveOutputs)
 entrySplit : TcReport -> (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
 externSchemes : ModuleCtx -> (Ns -> String -> Option NameRef) -> List Decl -> List (String, Scheme)
@@ -129,7 +129,6 @@ reexportSeed : GraphCtx -> List (String, a) -> List Decl -> List (String, List (
 reexportSeedOf : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
 renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 resolveAliasMethodSpellings : GraphCtx -> (String, List Decl) -> (String, List Decl)
-schemeLines : List (String, PubScheme) -> List String
 schemesPreamble : DriveInputs -> ResolvedProgram -> (List (String, List Decl), GraphPreamble)
 seedAbstractRecordTypes : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
 serveOps : ServeOps

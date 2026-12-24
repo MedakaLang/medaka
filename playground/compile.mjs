@@ -359,7 +359,7 @@ export async function compile(source, opts = {}) {
 
 // analyze: the diagnostics-only sibling of compile().  Same guest, same front
 // end, same diagnostics — the guest stops where compile() would start wasm
-// codegen (no lowerProgramEmit / wasmReachFilter / emitProgram), because the
+// codegen (no lowerProgramEmit / wasmReachPass / emitProgram), because the
 // editor's live-squiggle path throws the WAT away: 596ms of a 769ms clean compile
 // was emit nobody read (#2442).  Diagnostic CONTENT is byte-identical to what
 // compile() reports for the same program; only the marker differs.

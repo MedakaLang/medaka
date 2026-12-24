@@ -134,7 +134,9 @@ test "an unresolved variable in a let body is a fault" =
 test "an unresolved variable in a test body is a fault" =
   expectEqual
     [unresolvedText]
-    (map refFaultMessage (localRefFaults (DTest False "t" (EVar "g"))))
+    (map
+      refFaultMessage
+      (localRefFaults (DTest False "t" noDeclLoc (EVar "g"))))
 
 test "an unresolved variable in a clause body is a fault" =
   expectEqual

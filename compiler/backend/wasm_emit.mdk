@@ -131,7 +131,7 @@ import ir.core_walk.{armChildren, guardBinders, patBinders}
 --     the `WasmStr` family.  ePutStr/ePutStrLn (stderr byte-write import) — CLOSED
 --     (`WasmEmit.useEPut`).  RNG + remaining externs → W8, CLOSED there.
 --   * Refutable pattern guards (`p <- e`) in a match arm — STILL a gap (both
---     tail and non-tail arms `gapL`, ~line 6494/7310/7318; ledgered live as
+--     tail and non-tail arms `gapLP`, ~line 6494/7310/7318; ledgered live as
 --     `llvm/guard_refut_ctor` in test/engine_divergence.txt).
 --   * A CLetGroup — CLOSED, W9 (`emitLetGroupWith`).
 --
@@ -399,6 +399,7 @@ import backend.wasm_text_coverage.{
   finishCheckedText, checkCheckedFragment
 }
 import backend.wasm_preamble.{
+  textWords,
   preambleHeadLines,
   plannedImportLines,
   plannedHelperLines,
@@ -444,7 +445,6 @@ data WasmEmit = WasmEmit {
   externFacts : OrdMap ExternDeclFact,
   gapMode : WGapMode,
   gapLog : Ref (List String),
-  curGapBind : Ref String,
   stringSegments : Ref (List (Int, List Int)),
   nextStringSegmentId : Ref Int,
   -- the segment of each distinct literal payload, keyed by `strSegKey` (an OrdMap,
@@ -528,9 +528,6 @@ data WasmEmit = WasmEmit {
   useStrJoin : Ref Bool,
   tupleArities : Ref (List Int),
   wDispGroups : Ref (List DispGroup),
-  -- the W7 scratch locals (`__rli2`, ...) the function being emitted references, each
-  -- name mapped to its depth suffix; see w7ScopeOpen.
-  w7Used : Ref (OrdMap Int),
 }
 
 freshWasmEmit : WGapMode -> WasmEmit
@@ -539,7 +536,6 @@ freshWasmEmit mode = WasmEmit {
   externFacts = omEmpty,
   gapMode = mode,
   gapLog = Ref [],
-  curGapBind = Ref "?",
   stringSegments = Ref [],
   nextStringSegmentId = Ref 0,
   strSegIds = Ref omEmpty,
@@ -596,7 +592,6 @@ freshWasmEmit mode = WasmEmit {
   useStrJoin = Ref False,
   tupleArities = Ref [],
   wDispGroups = Ref [],
-  w7Used = Ref omEmpty,
 }
 
 -- Declaration-derived facts are indexed once for each emission.
@@ -724,7 +719,10 @@ data Prog =
 -- (`progInFn`, `progForBinding`, `progWithTrmc`, `progWithDisp`), so there is no
 -- state to restore, and a lifted lambda or let-group member starts without its
 -- encloser's TMC loop, dispatch group or clause site however it was reached.  A
--- lifted lambda keeps citing its encloser's binding name.
+-- lifted lambda keeps citing its encloser's binding name, and its gaps count
+-- against its encloser's census binding.  `localSlots`, `localTypes`, `nextLocal`
+-- and `w7Used` accumulate over that one body, so each function's `Prog` starts
+-- them empty.
 data FnCtx = FnCtx {
   trmc : WTrmcCtx,
   disp : WDispCtx,
@@ -734,6 +732,11 @@ data FnCtx = FnCtx {
   localSlots : Ref (OrdMap LocalSlot),
   localTypes : Ref (List WasmRepr),
   nextLocal : Ref Int,
+  -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to
+  -- its depth suffix; see `w7Local`
+  w7Used : Ref (OrdMap Int),
+  -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`)
+  censusBinding : String,
   -- arms whose body an or-pattern candidate shares, by index
   orBlocks : OrdMap OrArm,
 }
@@ -748,6 +751,8 @@ freshFnCtx () = FnCtx {
   localSlots = Ref omEmpty,
   localTypes = Ref [],
   nextLocal = Ref 0,
+  w7Used = Ref omEmpty,
+  censusBinding = "?",
   orBlocks = omEmpty,
 }
 
@@ -773,6 +778,7 @@ progInFn : Prog -> Prog
 progInFn prog = progWithFnCtx prog { freshFnCtx () |
   binding = (progFnCtx prog).binding,
   origin = (progFnCtx prog).origin,
+  censusBinding = (progFnCtx prog).censusBinding,
 }
 
 -- [progInFn prog] for the binding [name] at [loc], whose first clause is at [site].
@@ -781,6 +787,7 @@ progForBinding name loc site prog = progWithFnCtx prog { freshFnCtx () |
   site = site,
   binding = name,
   origin = bindingOrigin name loc,
+  censusBinding = (progFnCtx prog).censusBinding,
 }
 
 -- [prog] with its physical definitions and uses attributed to [label], for a
@@ -788,6 +795,11 @@ progForBinding name loc site prog = progWithFnCtx prog { freshFnCtx () |
 progWithOrigin : String -> Prog -> Prog
 progWithOrigin label prog =
   progWithFnCtx prog { progFnCtx prog | origin = SymbolOrigin label "" 0 0 }
+
+-- [prog] with its gap census events attributed to [name].
+progWithCensus : String -> Prog -> Prog
+progWithCensus name prog =
+  progWithFnCtx prog { progFnCtx prog | censusBinding = name }
 
 -- The binding name the body being emitted with [prog] cites in a gap message.
 progBinding : Prog -> String
@@ -1210,11 +1222,9 @@ canonFn prog n =
 gapEventsOfW : WasmEmit -> List String
 gapEventsOfW emit = reverseL !emit.gapLog
 
-setGapBindingOfW : WasmEmit -> String -> Unit
-setGapBindingOfW emit name = setRef emit.curGapBind name
-
-noteGapW : WasmEmit -> String -> Unit
-noteGapW emit reason = noteGapAtW emit !emit.curGapBind reason
+noteGapW : Prog -> String -> Unit
+noteGapW prog reason =
+  noteGapAtW (progEmit prog) (progFnCtx prog).censusBinding reason
 
 noteGapAtW : WasmEmit -> String -> String -> Unit
 noteGapAtW emit binding reason =
@@ -1222,14 +1232,14 @@ noteGapAtW emit binding reason =
 
 -- typed gap-tolerant variants, one per return shape the `gap` call sites need.
 -- Each records (census mode) or panics (default), returning a placeholder.
-gapL : WasmEmit -> String -> List String
-gapL emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in []
+gapLP : Prog -> String -> List String
+gapLP prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in []
   WGapStrict => gap reason
 
-gapLTy : WasmEmit -> String -> (List String, WTy)
-gapLTy emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in ([], WInt)
+gapLTy : Prog -> String -> (List String, WTy)
+gapLTy prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in ([], WInt)
   WGapStrict => gap reason
 
 -- an unresolved name is an OBSERVATION ("this lookup found nothing"), not a
@@ -1246,46 +1256,40 @@ gapLTy emit reason = match emit.gapMode
 -- while every OTHER gap call site here is a genuine, verified codegen-coverage
 -- gap (an exhaustive match with no arm for the node/op/extern shape) and keeps
 -- the `gap` wording, which is accurate for that case.
-gapUnboundL : WasmEmit -> String -> List String
-gapUnboundL emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in []
-  WGapStrict => panic reason
-
-gapUnboundLTy : WasmEmit -> String -> (List String, WTy)
-gapUnboundLTy emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in ([], WInt)
-  WGapStrict => panic reason
-
-gapS : WasmEmit -> String -> String
-gapS emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in "0"
-  WGapStrict => gap reason
-
-gapSInt : WasmEmit -> String -> (String, Int)
-gapSInt emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in ("0", 0)
-  WGapStrict => gap reason
-
-gapOptE : WasmEmit -> String -> Option CExpr
-gapOptE emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in None
-  WGapStrict => gap reason
-
-gapL2 : WasmEmit -> String -> (List String, Env)
-gapL2 emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in ([], envEmpty)
-  WGapStrict => gap reason
-
-gapL3 : WasmEmit -> String -> (List String, List String, Env)
-gapL3 emit reason = match emit.gapMode
-  WGapRecord => let _ = noteGapW emit reason in ([], [], envEmpty)
-  WGapStrict => gap reason
-
-gapLP : Prog -> String -> List String
-gapLP prog reason = gapL (progEmit prog) reason
-
 gapUnboundLP : Prog -> String -> List String
-gapUnboundLP prog reason = gapUnboundL (progEmit prog) reason
+gapUnboundLP prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in []
+  WGapStrict => panic reason
+
+gapUnboundLTy : Prog -> String -> (List String, WTy)
+gapUnboundLTy prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in ([], WInt)
+  WGapStrict => panic reason
+
+gapSP : Prog -> String -> String
+gapSP prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in "0"
+  WGapStrict => gap reason
+
+gapSIntP : Prog -> String -> (String, Int)
+gapSIntP prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in ("0", 0)
+  WGapStrict => gap reason
+
+gapOptE : Prog -> String -> Option CExpr
+gapOptE prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in None
+  WGapStrict => gap reason
+
+gapL2P : Prog -> String -> (List String, Env)
+gapL2P prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in ([], envEmpty)
+  WGapStrict => gap reason
+
+gapL3P : Prog -> String -> (List String, List String, Env)
+gapL3P prog reason = match (progEmit prog).gapMode
+  WGapRecord => let _ = noteGapW prog reason in ([], [], envEmpty)
+  WGapStrict => gap reason
 
 -- The fallthrough for a runtime extern wasm does not lower.  The extern check
 -- (`refuseUnprovidedExternsW`) has already refused it in strict mode and
@@ -1295,18 +1299,6 @@ unprovidedExternW : WasmEmit -> String -> List String
 unprovidedExternW emit name = match emit.gapMode
   WGapRecord => []
   WGapStrict => panic (unrefusedExternMessage WasmBackend name)
-
-gapSP : Prog -> String -> String
-gapSP prog reason = gapS (progEmit prog) reason
-
-gapSIntP : Prog -> String -> (String, Int)
-gapSIntP prog reason = gapSInt (progEmit prog) reason
-
-gapL2P : Prog -> String -> (List String, Env)
-gapL2P prog reason = gapL2 (progEmit prog) reason
-
-gapL3P : Prog -> String -> (List String, List String, Env)
-gapL3P prog reason = gapL3 (progEmit prog) reason
 
 -- ── W7 collection state ──────────────────────────────────────────────────────
 -- Which collection reps the program actually uses (gates their type-section decls,
@@ -1865,7 +1857,7 @@ emitUniqueProgram emit input plan (cp@(CProgram groups ctorArs ctorTypes impls _
 -- WITHOUT requiring a `main`.  Mirrors emitProgram's Prog/state setup (the same
 -- W7 scans + Prog build), but forces the ref path (the whole compiler graph is
 -- ADT/string/closure-heavy, so ref-mode is the representative path) and never
--- calls the main-requiring emitRefMain.  Each binding is wrapped with setGapBindingOfW
+-- calls the main-requiring emitRefMain.  Each binding is emitted with progWithCensus,
 -- so a recorded gap is attributed to its source binding.
 export
 emitProgramGaps : WasmEmitInput ->
@@ -1944,8 +1936,10 @@ emitFnsGapsW prog fragments xs0 = go xs0
   where
     go [] = ()
     go ((CBind name cs site bid) :: rest) =
-      setGapBindingOfW (progEmit prog) ("fn " ++ name)
-      let lines = emitRefFnBind prog (CBind name cs site bid)
+      let lines =
+        emitRefFnBind
+          (progWithCensus ("fn " ++ name) prog)
+          (CBind name cs site bid)
       setRef fragments (lines :: !fragments)
       go rest
 
@@ -1954,8 +1948,8 @@ emitImplsGapsW prog fragments xs0 = go xs0
   where
     go [] = ()
     go ((g@(ImplG method headTag _ _ _ _)) :: rest) =
-      setGapBindingOfW (progEmit prog) "impl \{method}@\{headTag}"
-      let lines = emitImplGroup prog g
+      let lines =
+        emitImplGroup (progWithCensus "impl \{method}@\{headTag}" prog) g
       setRef fragments (lines :: !fragments)
       go rest
 
@@ -1964,8 +1958,7 @@ emitValsGapsW prog fragments xs0 = go xs0
   where
     go [] = ()
     go (b :: rest) =
-      setGapBindingOfW (progEmit prog) ("val " ++ bindName b)
-      let lines = emitRefValInit prog b
+      let lines = emitRefValInit (progWithCensus ("val " ++ bindName b) prog) b
       setRef fragments (lines :: !fragments)
       go rest
 
@@ -2089,25 +2082,25 @@ printFor prog WFloat =
     prog
     "scalar-mode main produced a Float — internal mode mismatch (Float forces ref-mode)"
 
-emitLitI32 : WasmEmit -> Lit -> (List String, WTy)
+emitLitI32 : Prog -> Lit -> (List String, WTy)
 -- layer-17 §2.1: scalar mode is now uniformly i64 (Int/Bool/Unit all i64 0/1/value)
 -- so >2^30 Int arithmetic computes in i64 and never truncates.
 emitLitI32 _ (LInt n) = (["i64.const " ++ intToString n], WInt)
 emitLitI32 _ (LByte n) = (["i64.const " ++ intToString n], WInt)
 emitLitI32 _ (LBool b) = ([if b then "i64.const 1" else "i64.const 0"], WBool)
 emitLitI32 _ LUnit = (["i64.const 0"], WUnit)
-emitLitI32 emit (LFloat _) =
+emitLitI32 prog (LFloat _) =
   gapLTy
-    emit
+    prog
     "Float literal (boxed (struct f64)) is deferred — no scalar Float fixture"
-emitLitI32 emit (LString _) =
-  gapLTy emit "String literal (the (array i8) rep) is W6"
-emitLitI32 emit (LChar _) =
-  gapLTy emit "Char literal is W6 (string/unicode slice)"
-emitLitI32 emit (LU64 _ _) =
-  gapLTy emit "U64 literal (a boxed $u64 cell) needs ref-mode"
-emitLitI32 emit (LI64 _ _) =
-  gapLTy emit "I64 literal (a boxed $i64 cell) needs ref-mode"
+emitLitI32 prog (LString _) =
+  gapLTy prog "String literal (the (array i8) rep) is W6"
+emitLitI32 prog (LChar _) =
+  gapLTy prog "Char literal is W6 (string/unicode slice)"
+emitLitI32 prog (LU64 _ _) =
+  gapLTy prog "U64 literal (a boxed $u64 cell) needs ref-mode"
+emitLitI32 prog (LI64 _ _) =
+  gapLTy prog "I64 literal (a boxed $i64 cell) needs ref-mode"
 
 rawProgramW : Prog -> Bool
 rawProgramW prog = not (emitDemandW (progEmit prog)).useRef
@@ -2641,10 +2634,8 @@ emitRefInit prog plan groups =
       :: "__init"
       :: map (row => moduleInitW row.module) rows)
   let moduleFns = flatMap (emitRefModuleInit prog bindMap) rows
-  let mainW7Outer = w7ScopeOpen (progEmit prog)
   let mainLines = emitRefMain mainProg plan groups
-  let mainW7Used = w7ScopeClose (progEmit prog) mainW7Outer
-  let mainBodies = match findMain (progEmit prog) groups
+  let mainBodies = match findMain prog groups
     Some body => [body]
     None => []
   let mainLocals =
@@ -2654,7 +2645,7 @@ emitRefInit prog plan groups =
     map (l => "  " ++ localDeclRef l) (dedupKeep mainLocals)
       ++ map (l => "  " ++ syntheticDecl l) (scratchLocals mainDepth)
       ++ ["  " ++ guardDecl]
-  let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainW7Used mainDepth)
+  let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainProg mainDepth)
   -- `start` runs only the value initialisers; `main` is the exported
   -- `mdk_main`, which every host calls after instantiation.  A module
   -- instantiated without that call runs no `main`.  A suspending
@@ -2686,9 +2677,7 @@ emitRefModuleInit : Prog -> OrdMap CBind -> ModuleInit -> List String
 emitRefModuleInit prog bindMap row =
   let initProg = progWithOrigin "value initialization" (progInFn prog)
   let binds = moduleInitBinds bindMap row.values
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let valInit = flatMap (emitRefValInit initProg) binds
-  let w7Used = w7ScopeClose (progEmit prog) w7Outer
   let valLocals =
     if rawProgramW prog then [] else flatMap collectBindLocals binds
   let valDepth =
@@ -2697,7 +2686,7 @@ emitRefModuleInit prog bindMap row =
     map (l => "  " ++ localDeclRef l) (dedupKeep valLocals)
       ++ map (l => "  " ++ syntheticDecl l) (scratchLocals valDepth)
       ++ ["  " ++ guardDecl]
-  let w7Decls = map ("  " ++ _) (w7LocalDecls w7Used valDepth)
+  let w7Decls = map ("  " ++ _) (w7LocalDecls initProg valDepth)
   ["  (func $" ++ moduleInitW row.module]
     ++ numericDeclsW initProg
     ++ rawScratchW initProg
@@ -2734,7 +2723,7 @@ emitRefValInit prog _ = gapLP prog "value binding must be a nullary clause"
 -- in this slice).  In ref-mode an Int/Bool result is an i31 immediate, so unbox via
 -- `i31.get_s` / `i31.get_u`.
 emitRefMain : Prog -> EmitPlan -> List CBind -> List String
-emitRefMain prog plan groups = match findMain (progEmit prog) groups
+emitRefMain prog plan groups = match findMain prog groups
   Some body =>
     let value = emitValueW prog envEmpty 0 body
     let instrs = valueLines value
@@ -2940,8 +2929,7 @@ emitRefFnBind outer (CBind name clauses bindLoc _) =
   let arity = clauseArityOf clauses
   let params =
     if rawProgramW prog then match clauses
-      [CClause pats _] =>
-        map (p => WSource (patName (progEmit prog) name p)) pats
+      [CClause pats _] => map (p => WSource (patName prog name p)) pats
       _ => synthWParams arity
     else
       clauseParamNames clauses arity
@@ -2990,7 +2978,6 @@ emitOrdinaryFnW : Prog ->
   List CClause ->
   List String
 emitOrdinaryFnW prog name params arity clauses =
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let bodyLines =
     if rawProgramW prog then match clauses
       [CClause pats body] =>
@@ -3030,7 +3017,7 @@ emitOrdinaryFnW prog name params arity clauses =
     "  (func $\{userFnW name}\{joinWith "" paramDecls} (result \{physicalType (programReprW prog)})"
   let localDecls =
     guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-  let w7Decls = w7LocalDecls (w7ScopeClose (progEmit prog) w7Outer) depth
+  let w7Decls = w7LocalDecls prog depth
   let fnDef =
     [sig]
       ++ numericDeclsW prog
@@ -4444,7 +4431,6 @@ emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
   match wTrmcImplTry prog method key fnName arity clauses
     Some tmcDef => tmcDef
     None =>
-      let w7Outer = w7ScopeOpen (progEmit prog)
       let bodyLines = emitClausesImpl prog fnName params arity clauses
       let allLocals = clauseLocals clauses
       let extraLocals =
@@ -4455,10 +4441,7 @@ emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
         "  (func $\{fnName}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
       let localDecls =
         guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-      let w7Decls =
-        w7LocalDecls
-          (w7ScopeClose (progEmit prog) w7Outer)
-          (clausesMaxDepth clauses)
+      let w7Decls = w7LocalDecls prog (clausesMaxDepth clauses)
       [sig]
         ++ map ("  " ++ _) (localDecls ++ w7Decls)
         ++ indent bodyLines
@@ -4523,7 +4506,7 @@ emitValueW prog env0 d app0 = go env0 app0
   where
     go _env (CLit l) =
       if rawProgramW prog then
-        let (lines, ty) = emitLitI32 (progEmit prog) l
+        let (lines, ty) = emitLitI32 prog l
         WasmValue (rawReprW ty) lines
       else
         WasmValue WBoxEq (emitLitRef prog l)
@@ -4798,7 +4781,7 @@ emitVarRef prog env d x =
     else
       fst
         (gapUnboundLTy
-          (progEmit prog)
+          prog
           ("unbound variable '"
             ++ externDisplayW (progEmit prog) x
             ++ "' (scalar mode: not a local, global value, or known function)"))
@@ -4932,7 +4915,8 @@ arrayEtaScratchLocals = [
 ]
 
 emitExternEtaDefine : Prog -> String -> String -> Int -> List String
-emitExternEtaDefine prog lamName name arity =
+emitExternEtaDefine outer lamName name arity =
+  let prog = progInFn outer
   let params = synthParams arity
   let argPrologue = flatMap argLoadPosition (range 0 arity)
   let argVars = map (p => CVar p AGlobal) params
@@ -4943,9 +4927,6 @@ emitExternEtaDefine prog lamName name arity =
   -- `$__aex*`/`$__raarr*` scratch locals (loop counter, size, result $arr, list cursor,
   -- closure/init/value cells, i64 reinterpret accumulator), which the synthesized eta
   -- (func …) must declare itself (its localLines otherwise only cover the param locals).
-  -- the eta declares its own fixed scratch set (arrayEtaScratchLocals), so its body's
-  -- W7 references must not land in the function whose codegen reached it.
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let key = runtimeNameW prog name
   let family = externFamilyW (progEmit prog) key
   let call = match family
@@ -4963,11 +4944,10 @@ emitExternEtaDefine prog lamName name arity =
         noDeclLoc
         key
         argVars
-  let used = w7ScopeClose (progEmit prog) w7Outer
   let arrayScratch = match family
     Some WasmArray => arrayEtaScratchLocals
     Some WasmByteBlock => arrayEtaScratchLocals
-    _ => w7LocalDecls used 0
+    _ => w7LocalDecls prog 0
   let localLines = map wParamLocal (synthWParams arity) ++ arrayScratch
   [
       "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
@@ -5096,7 +5076,7 @@ emitIntBinRef prog env d op l r tag site =
     if intOpCanOverflow op && not (isTaggedFixedHead tag) then
       intChkCall prog op site
     else
-      [wasmBinOp64 (progEmit prog) op]
+      [wasmBinOp64 prog op]
         ++ (if rawProgramW prog
           && isTaggedFixedHead tag
           && intOpCanOverflow op then
@@ -5122,7 +5102,7 @@ emitIntBinRef prog env d op l r tag site =
   else if isCmpOp op then
     li
       ++ ri
-      ++ [wasmBinOp64 (progEmit prog) op]
+      ++ [wasmBinOp64 prog op]
       ++ (if rawProgramW prog then ["i64.extend_i32_u"] else ["ref.i31"])
   else
     li ++ ri ++ opInstrs ++ fixedWidthWrapW tag op ++ seamOut
@@ -5171,10 +5151,7 @@ emitI64BinRef prog env d op l r site =
   let li = emitRefExpr prog env d l ++ unboxI64W
   let ri = emitRefExpr prog env d r ++ unboxI64W
   let instr =
-    if op == "/" then
-      rtCallW prog "mdk_i64_div" 2
-    else
-      wasmBinOp64 (progEmit prog) op
+    if op == "/" then rtCallW prog "mdk_i64_div" 2 else wasmBinOp64 prog op
   if op == "/" || op == "%" then
     li
       ++ ri
@@ -5255,7 +5232,7 @@ trapOperands : Prog ->
   List String ->
   List String
 trapOperands prog d first second writeFirst =
-  let saved = w7Local (progEmit prog) WN.WTrapOperand d
+  let saved = w7Local prog WN.WTrapOperand d
   first
     ++ second
     ++ ["local.set " ++ saved]
@@ -5307,15 +5284,14 @@ wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
 -- ── B5: coded runtime-trap helpers (RUNTIME-TRAP-UNIFY-DESIGN §3 (5), §7 forks 1-2) ──
 -- The WasmGC peer of the native traps: emit the same coded stderr line the interpreter
 -- and medaka_rt.c produce — `runtime error [E-CODE]: <message>\n` — then `unreachable`.
--- The bytes are streamed to stderr via the mdk_write_err_byte host import, FULLY
--- UNROLLED (one i32.const/call pair per byte): no $str value, no data segment, no
--- ref-mode dependency, so the SAME helper works in scalar AND ref mode and only the
+-- The text is written to stderr through `$mdk_write_err_word`, its bytes packed into
+-- i64 constants (`textWords`): no $str value, no data segment, no ref-mode
+-- dependency, so the SAME helper works in scalar AND ref mode and only the byte
 -- import (not the $str runtime) is forced.  `unreachable` is stack-polymorphic, so the
 -- sequence validates as any result type (mirroring the bare `unreachable` it replaces).
--- Records this event on WasmEmit so emit{Ref,Scalar}Program declares host import.
-trapByteInstr : WasmEmit -> Int -> List String
-trapByteInstr emit b =
-  ["i32.const " ++ intToString b, trapCallW emit "mdk_write_err_byte" 1]
+trapWordInstr : WasmEmit -> Int -> List String
+trapWordInstr emit word =
+  ["i64.const " ++ intToString word, trapCallW emit "mdk_write_err_word" 1]
 
 -- `call $<name>` of a runtime helper or host import from a coded trap
 trapCallW : WasmEmit -> String -> Int -> String
@@ -5326,7 +5302,7 @@ wasmTrapBytes : WasmEmit -> String -> List String
 wasmTrapBytes emit text = if text == "" then [] else trapMsgCall emit text
 
 -- Stream the coded-trap text [text] by calling its `$trapmsg_K` helper.  The
--- helper holds the unrolled byte-writes once per DISTINCT text, so a message repeated
+-- helper holds the word writes once per DISTINCT text, so a message repeated
 -- at many trap sites costs one body plus a call per site.  The helper takes and
 -- leaves nothing, so the `call` is stack-neutral exactly as the pairs were; the
 -- caller still supplies any `unreachable`.  Helper bodies are assembled by
@@ -5339,7 +5315,9 @@ trapMsgCall emit text = match omLookup text !emit.trapMsgIds
     setRef emit.trapMsgIds (omInsert text k !emit.trapMsgIds)
     let def =
       ["  (func $trapmsg_" ++ intToString k]
-        ++ map ("    " ++ _) (flatMap (trapByteInstr emit) (strBytesW text))
+        ++ map
+          ("    " ++ _)
+          (flatMap (trapWordInstr emit) (textWords (strBytesW text)))
         ++ ["  )"]
     setRef emit.trapMsgFns (reverseL def ++ !emit.trapMsgFns)
     registerW
@@ -6162,7 +6140,7 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
       operand
         ++ wasmTrapBytes (progEmit prog) "runtime error [\{code}]: "
         ++ ["ref.cast (ref $str)", rtCallW prog "mdk_eprint_str" 1]
-        ++ trapByteInstr (progEmit prog) 10
+        ++ trapWordInstr (progEmit prog) 10
         ++ ["unreachable"]
     indexTrap operand =
       wasmTrapNum (progEmit prog) EIndexOob "index " operand " out of bounds"
@@ -6735,9 +6713,9 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
           (callLocation ()
             ++ wasmTrapBytes emit "runtime error [\{ESliceOob}]: slice ["
             ++ writeInt
-            ++ flatMap (trapByteInstr emit) (strBytesW ".."))
+            ++ flatMap (trapWordInstr emit) (textWords (strBytesW "..")))
         ++ writeInt
-        ++ trapByteInstr emit (charCode ']')
+        ++ trapWordInstr emit (charCode ']')
         ++ wasmTrapBytes emit " out of bounds\n"
         ++ ["unreachable"]
     go "sliceError" _ =
@@ -6925,8 +6903,8 @@ emitArrayExternRef prog _env _d "arrayLength" _ =
   gapLP prog "wasm W10: arrayLength takes exactly one argument"
 -- idx is the FIRST arg, the array the SECOND.  Cast arr, unbox idx, array.get.
 emitArrayExternRef prog env d "arrayGetUnsafe" [i, a] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let iL = w7Local prog WN.W7Aexi d
   emitRefExpr prog env d i
     ++ emitRefExpr prog env d a
     ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
@@ -6937,8 +6915,8 @@ emitArrayExternRef prog _env _d "arrayGetUnsafe" _ =
   gapLP prog "wasm W10: arrayGetUnsafe takes exactly two arguments"
 -- size FIRST, init SECOND.  array.new takes (init, size) from the stack.
 emitArrayExternRef prog env d "arrayMake" [n, init] =
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
-  let vL = w7Local (progEmit prog) WN.W7Aexv d
+  let nL = w7Local prog WN.W7Aexn d
+  let vL = w7Local prog WN.W7Aexv d
   emitRefExpr prog env d n
     ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d init
@@ -6947,9 +6925,9 @@ emitArrayExternRef prog env d "arrayMake" [n, init] =
 emitArrayExternRef prog _env _d "arrayMake" _ =
   gapLP prog "wasm W10: arrayMake takes exactly two arguments"
 emitArrayExternRef prog env d "arrayCopy" [a] =
-  let srcL = w7Local (progEmit prog) WN.W7Aexarr d
-  let dstL = w7Local (progEmit prog) WN.W7Raarr d
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
+  let srcL = w7Local prog WN.W7Aexarr d
+  let dstL = w7Local prog WN.W7Raarr d
+  let nL = w7Local prog WN.W7Aexn d
   emitRefExpr prog env d a
     ++ ["ref.cast (ref $arr)", "local.set " ++ srcL]
     ++ [
@@ -6980,9 +6958,9 @@ emitArrayExternRef prog _env _d "arrayCopy" _ =
   gapLP prog "wasm W10: arrayCopy takes exactly one argument"
 -- idx, val, arr.  array.set takes (arrayref, index, value); result Unit (i31 0).
 emitArrayExternRef prog env d "arraySetUnsafe" [i, v, a] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
-  let vL = w7Local (progEmit prog) WN.W7Aexv d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let iL = w7Local prog WN.W7Aexi d
+  let vL = w7Local prog WN.W7Aexv d
   emitRefExpr prog env d i
     ++ emitRefExpr prog env d v
     ++ emitRefExpr prog env d a
@@ -6995,10 +6973,10 @@ emitArrayExternRef prog _env _d "arraySetUnsafe" _ =
 -- size FIRST, f SECOND.  Alloc size slots (init 0), then loop i=0..n-1:
 -- array.set arr i (apply f [i]).  f is applied via the universal $__mdk_apply.
 emitArrayExternRef prog env d "arrayMakeWith" [n, f] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
-  let fL = w7Local (progEmit prog) WN.W7Aexf d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let iL = w7Local prog WN.W7Aexi d
+  let nL = w7Local prog WN.W7Aexn d
+  let fL = w7Local prog WN.W7Aexf d
   emitRefExpr prog env d n
     ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d f
@@ -7039,11 +7017,11 @@ emitArrayExternRef prog _env _d "arrayMakeWith" _ =
 -- count the list (a $C_Cons chain ending in an i31 Nil), alloc that many slots,
 -- walk the chain again filling cells in order.  Two-pass over a $C_Cons cursor.
 emitArrayExternRef prog env d "arrayFromList" [lst] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
-  let curL = w7Local (progEmit prog) WN.W7Aexlst d
-  let headL = w7Local (progEmit prog) WN.W7Aexv d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let iL = w7Local prog WN.W7Aexi d
+  let nL = w7Local prog WN.W7Aexn d
+  let curL = w7Local prog WN.W7Aexlst d
+  let headL = w7Local prog WN.W7Aexv d
   -- pass 1: length.  cursor = lst; while not i31: n++, cursor = tail.
   emitRefExpr prog env d lst
     ++ ["local.tee " ++ headL, "local.set " ++ curL]
@@ -7104,11 +7082,11 @@ emitArrayExternRef prog _env _d "arrayFromList" _ =
 -- dst, dstOff, len.  Wasm array.copy takes: [dst, dstOff, src, srcOff, len] (all i32).
 -- Int args (offsets/len) are i31 small ints; unbox with i31.get_s to i32.  Result = Unit.
 emitArrayExternRef prog env d "arrayBlit" [src, srcOff, dst, dstOff, len] =
-  let srcL = w7Local (progEmit prog) WN.W7Aexarr d
-  let dstL = w7Local (progEmit prog) WN.W7Raarr d
-  let soL = w7Local (progEmit prog) WN.W7Aexf d
-  let doL = w7Local (progEmit prog) WN.W7Aexv d
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
+  let srcL = w7Local prog WN.W7Aexarr d
+  let dstL = w7Local prog WN.W7Raarr d
+  let soL = w7Local prog WN.W7Aexf d
+  let doL = w7Local prog WN.W7Aexv d
+  let nL = w7Local prog WN.W7Aexn d
   emitRefExpr prog env d src
     ++ emitRefExpr prog env d srcOff
     ++ emitRefExpr prog env d dst
@@ -7130,10 +7108,10 @@ emitArrayExternRef prog _env _d "arrayBlit" _ =
 -- stage-A: arrayFill val arr — sets every element of arr to val via a loop.
 -- Uses the $__aex* W7 scratch locals (w7Local).
 emitArrayExternRef prog env d "arrayFill" [val, arr] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
-  let vL = w7Local (progEmit prog) WN.W7Aexv d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let iL = w7Local prog WN.W7Aexi d
+  let nL = w7Local prog WN.W7Aexn d
+  let vL = w7Local prog WN.W7Aexv d
   emitRefExpr prog env d val
     ++ emitRefExpr prog env d arr
     ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
@@ -7171,8 +7149,8 @@ emitArrayExternRef prog _env _d "arrayFill" _ =
 -- byte 7 = bits&0xFF) into a fresh 8-element $arr, each byte a boxed Int.  Matches
 -- runtime/medaka_rt.c:mdk_float_to_bytes64 exactly (cell[i+1] = byte at (bits>>(8*(7-i)))&0xFF).
 emitArrayExternRef prog env d "floatToBytes64" [f] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let bitsL = w7Local (progEmit prog) WN.W7Aexbits d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let bitsL = w7Local prog WN.W7Aexbits d
   emitRefExpr prog env d f
     ++ [
       "ref.cast (ref $float)",
@@ -7196,9 +7174,9 @@ emitArrayExternRef prog _env _d "floatToBytes64" _ =
 -- $arr starting at index `off`, assemble an i64 (byte at off+0 → bits 56..63), then
 -- f64.reinterpret_i64 + box into a $float.  Matches runtime/medaka_rt.c:mdk_bytes_to_float64.
 emitArrayExternRef prog env d "bytesToFloat64" [arr, off] =
-  let arrL = w7Local (progEmit prog) WN.W7Aexarr d
-  let offL = w7Local (progEmit prog) WN.W7Aexi d
-  let bitsL = w7Local (progEmit prog) WN.W7Aexbits d
+  let arrL = w7Local prog WN.W7Aexarr d
+  let offL = w7Local prog WN.W7Aexi d
+  let bitsL = w7Local prog WN.W7Aexbits d
   emitRefExpr prog env d arr
     ++ emitRefExpr prog env d off
     ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ offL]
@@ -7245,8 +7223,8 @@ emitByteBlockExternRef prog env d "byteBlockLength" [b] =
 emitByteBlockExternRef prog _env _d "byteBlockLength" _ =
   gapLP prog "wasm: byteBlockLength takes exactly one argument"
 emitByteBlockExternRef prog env d "byteBlockGetUnsafe" [i, b] =
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
-  let bL = w7Local (progEmit prog) WN.W7Aexv d
+  let iL = w7Local prog WN.W7Aexi d
+  let bL = w7Local prog WN.W7Aexv d
   bbIntArg prog env d i
     ++ emitRefExpr prog env d b
     ++ ["local.set " ++ bL, "local.set " ++ iL]
@@ -7258,9 +7236,9 @@ emitByteBlockExternRef prog _env _d "byteBlockGetUnsafe" _ =
 -- explicit mask is what makes the 0..255 domain READABLE here rather than a
 -- property of the array type; both agree with native's (unsigned char) cast.
 emitByteBlockExternRef prog env d "byteBlockSetUnsafe" [i, v, b] =
-  let iL = w7Local (progEmit prog) WN.W7Aexi d
-  let vL = w7Local (progEmit prog) WN.W7Aexn d
-  let bL = w7Local (progEmit prog) WN.W7Aexv d
+  let iL = w7Local prog WN.W7Aexi d
+  let vL = w7Local prog WN.W7Aexn d
+  let bL = w7Local prog WN.W7Aexv d
   bbIntArg prog env d i
     ++ bbIntArg prog env d v
     ++ emitRefExpr prog env d b
@@ -7282,11 +7260,11 @@ emitByteBlockExternRef prog _env _d "byteBlockCopyUnsafe" _ =
 -- unboxes on reload: the family's scratch set holds two i32 locals, not three.
 -- The copy is overlap-safe by the WasmGC spec, matching native's memmove.
 emitByteBlockExternRef prog env d "byteBlockBlit" [src, srcOff, dst, dstOff, len] =
-  let srcL = w7Local (progEmit prog) WN.W7Aexv d
-  let dstL = w7Local (progEmit prog) WN.W7Aexf d
-  let soL = w7Local (progEmit prog) WN.W7Aexlst d
-  let doL = w7Local (progEmit prog) WN.W7Aexi d
-  let nL = w7Local (progEmit prog) WN.W7Aexn d
+  let srcL = w7Local prog WN.W7Aexv d
+  let dstL = w7Local prog WN.W7Aexf d
+  let soL = w7Local prog WN.W7Aexlst d
+  let doL = w7Local prog WN.W7Aexi d
+  let nL = w7Local prog WN.W7Aexn d
   emitRefExpr prog env d src
     ++ emitRefExpr prog env d srcOff
     ++ emitRefExpr prog env d dst
@@ -7447,7 +7425,7 @@ emitLateHeadApp : Prog ->
   CallEndW ->
   List String
 emitLateHeadApp prog env d head args end =
-  let argsL = w7Local (progEmit prog) WN.W7Oargs d
+  let argsL = w7Local prog WN.W7Oargs d
   emitArgsArray prog env d args
     ++ ["local.set " ++ argsL]
     ++ head
@@ -8147,7 +8125,6 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
   let loopLbl = labelName WN.WTmcLoop 0
   let exitLbl = labelName WN.WTmcExit 0
   let isBuiltinList = wTrmcBuildsBuiltinList prog self arity clauses
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let tprog =
     progWithTrmc
       (WTrmcOn self arity pslots ctorSet isBuiltinList loopLbl exitLbl)
@@ -8209,10 +8186,7 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
   let scratch = scratchLocals (clausesMaxDepth clauses)
   let localDecls =
     guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-  let w7Decls =
-    w7LocalDecls
-      (w7ScopeClose (progEmit prog) w7Outer)
-      (clausesMaxDepth clauses)
+  let w7Decls = w7LocalDecls prog (clausesMaxDepth clauses)
   defineFnW prog funcSym (FuncParams (listLen params))
   let sig =
     "  (func $\{funcSym}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
@@ -8445,7 +8419,6 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
   -- call it makes to `scan` is arity-5.  It also carries the MEMBER SET so spine
   -- cons leaves targeting a non-root member return_call that member directly.
   let rootArity = fnParamCountW prog root
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let dprog =
     progWithDisp
       (WDispOn root loopName rootArity (dispMembersOf grp) (dispEntriesOf grp))
@@ -8470,10 +8443,7 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
   let tmcLocal = ["(local " ++ wTrmcTempL 0 ++ " (ref null eq))"]
   let localDecls =
     guardDecl :: map localDeclRef extraLocals ++ map syntheticDecl scratch
-  let w7Decls =
-    w7LocalDecls
-      (w7ScopeClose (progEmit prog) w7Outer)
-      (clausesMaxDepth clauses)
+  let w7Decls = w7LocalDecls prog (clausesMaxDepth clauses)
   marker
     ++ [sig]
     ++ map ("  " ++ _) (tmcLocal ++ localDecls ++ w7Decls)
@@ -9069,12 +9039,19 @@ emitLamDefine : Prog ->
   Env ->
   CExpr ->
   List String
-emitLamDefine prog lamName pats captured capEnv body =
+emitLamDefine outer lamName pats captured capEnv body =
+  -- A lifted lambda is an INDEPENDENT function: it must NOT inherit the enclosing
+  -- fn's TMC loop context nor a dispatch-group context, so it is emitted
+  -- with `progInFn`.
+  -- emitLamDefine can run while one of those is LIVE (a cons-tail clause body whose
+  -- lead-field / recomputed-arg builds a closure is emitted under a live trmc context),
+  -- and without clearing it the lambda body's tail leaves would emit `$__tmc_*` /
+  -- `$tmcloop` references that this lambda never declares as locals → invalid wasm.
+  let prog = progInFn outer
   let arity = listLen pats
   -- each param i: load $args[i] into a synthetic local `$__lp<i>`, then bind its
   -- (possibly-destructuring) pattern against that local, as a clause head does.
   let synthPs = synthWParams arity
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let capPrologue = flatMap capLoadAt (zipIdx captured 0)
   let argLoads = flatMap argLoadPosition (range 0 arity)
   let missLabel = labelName WN.WClause 0
@@ -9097,14 +9074,7 @@ emitLamDefine prog lamName pats captured capEnv body =
     "ref.cast (ref $clos)",
     "local.set \{syntheticLocalName WN.WSelfClosure 0}",
   ]
-  -- A lifted lambda is an INDEPENDENT function: it must NOT inherit the enclosing
-  -- fn's TMC loop context nor a dispatch-group context, so its body is emitted
-  -- with `progInFn`.
-  -- emitLamDefine can run while one of those is LIVE (a cons-tail clause body whose
-  -- lead-field / recomputed-arg builds a closure is emitted under a live trmc context),
-  -- and without clearing it the lambda body's tail leaves would emit `$__tmc_*` /
-  -- `$tmcloop` references that this lambda never declares as locals → invalid wasm.
-  let bodyLines = emitRefTail (progInFn prog) bodyEnv arity body
+  let bodyLines = emitRefTail prog bodyEnv arity body
   -- A parameter pattern that can miss is tested ahead of its bindings.
   let paramsAndBody =
     if isEmpty paramTests then
@@ -9114,8 +9084,7 @@ emitLamDefine prog lamName pats captured capEnv body =
         ++ indent (paramTests ++ paramBinds ++ bodyLines)
         ++ ["end"]
         ++ wasmNonexhTrap (progEmit prog) 0
-  let w7Decls =
-    w7LocalDecls (w7ScopeClose (progEmit prog) w7Outer) (maxRefDepth body)
+  let w7Decls = w7LocalDecls prog (maxRefDepth body)
   [
       "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
     ]
@@ -9351,7 +9320,6 @@ emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc
   -- synthetic names: this member also declares its group captures and sibling
   -- names as locals, so a source-named param could collide with either.
   let params = synthWParams arity
-  let w7Outer = w7ScopeOpen (progEmit prog)
   let capPrologue = flatMap capLoadAt (zipIdx groupCaps 0)
   let memberRebuilds = liftedMemberRebuilds prog gid groupCaps binds
   let argPrologue = flatMap argLoadPosition (range 0 arity)
@@ -9373,9 +9341,7 @@ emitLgLifted prog gid names groupCaps groupEnv binds (CBind name clauses bindLoc
       ++ map localDeclRef (groupCaps ++ bodyLocals)
       ++ map syntheticDecl scratch
       ++ [guardDecl]
-      ++ w7LocalDecls
-        (w7ScopeClose (progEmit prog) w7Outer)
-        (clausesMaxDepth clauses)
+      ++ w7LocalDecls memberProg (clausesMaxDepth clauses)
   let setup = [
     "local.get \{syntheticLocalName WN.WAbiSelf 0}",
     "ref.cast (ref $clos)",
@@ -9487,9 +9453,9 @@ emitRangeListRef : Prog -> Env -> Int -> CExpr -> CExpr -> Bool -> List String
 emitRangeListRef prog env d lo hi incl =
   let loI = emitRefExpr prog env d lo ++ [unboxIntW prog]
   let hiI = emitRefExpr prog env d hi ++ [unboxIntW prog]
-  let accL = w7Local (progEmit prog) WN.W7Rlacc d
-  let iL = w7Local (progEmit prog) WN.W7Rli d
-  let loL = w7Local (progEmit prog) WN.W7Rllo d
+  let accL = w7Local prog WN.W7Rlacc d
+  let iL = w7Local prog WN.W7Rli d
+  let loL = w7Local prog WN.W7Rllo d
   -- count = (incl ? hi+1 : hi) - lo ; clamped at 0 by the loop guard.
   let adj = if incl then ["i64.const 1", "i64.add"] else []
   -- bounds first (left to right), then stash lo, init acc=Nil, i = count-1,
@@ -9537,10 +9503,10 @@ emitRangeArrayRef : Prog -> Env -> Int -> CExpr -> CExpr -> Bool -> List String
 emitRangeArrayRef prog env d lo hi incl =
   let loI = emitRefExpr prog env d lo ++ [unboxIntW prog]
   let hiI = emitRefExpr prog env d hi ++ [unboxIntW prog]
-  let arrL = w7Local (progEmit prog) WN.W7Raarr d
-  let iL = w7Local (progEmit prog) WN.W7Rai d
-  let loL = w7Local (progEmit prog) WN.W7Ralo d
-  let cntL = w7Local (progEmit prog) WN.W7Racnt d
+  let arrL = w7Local prog WN.W7Raarr d
+  let iL = w7Local prog WN.W7Rai d
+  let loL = w7Local prog WN.W7Ralo d
+  let cntL = w7Local prog WN.W7Racnt d
   -- the bound and count arithmetic is i64, as in emitRangeListRef; the slot index
   -- stays i32, the width `array.new`/`array.set` take.
   let adj = if incl then ["i64.const 1", "i64.add"] else []
@@ -9699,7 +9665,7 @@ emitUpdateCopy : Prog ->
   List CField ->
   List String
 emitUpdateCopy prog env d ctor base fields =
-  let bL = w7Local (progEmit prog) WN.W7Rub d
+  let bL = w7Local prog WN.W7Rub d
   let baseI =
     emitRefExpr prog env d base
       ++ [
@@ -10442,24 +10408,24 @@ collectValNames groups = map bindName (filterList isValBind groups)
 bindName : CBind -> String
 bindName (CBind n _ _ _) = n
 
-findMain : WasmEmit -> List CBind -> Option CExpr
+findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
 findMain _ ((CBind "main" [CClause [] body] _ _) :: _) = Some body
-findMain emit ((CBind "main" _ _ _) :: _) =
-  gapOptE emit "`main` must be a nullary value (main = ...)"
-findMain emit (_ :: rest) = findMain emit rest
+findMain prog ((CBind "main" _ _ _) :: _) =
+  gapOptE prog "`main` must be a nullary value (main = ...)"
+findMain prog (_ :: rest) = findMain prog rest
 
 -- the let-bound locals inside a binding's (single, nullary) clause body.
 collectBindLocals : CBind -> List String
 collectBindLocals (CBind _ [CClause _ body] _ _) = collectExprLocals body
 collectBindLocals _ = []
 
-patName : WasmEmit -> String -> Pat -> String
+patName : Prog -> String -> Pat -> String
 patName _ _ (PVar x _ _) = x
 patName _ _ PWild = "_"
-patName emit binding _ =
-  gapS
-    emit
+patName prog binding _ =
+  gapSP
+    prog
     ("only PVar/PWild parameters (pattern params are inner-match material) [in "
       ++ binding
       ++ "]")
@@ -10534,46 +10500,30 @@ collectStmtLocals (CSAssign _ ex) = collectExprLocals ex
 -- The range/index/slice/record-update/array-extern/divisor-guard codegen uses
 -- depth-keyed scratch locals ($__rli<d> etc.) with specific WAT types (i32 counters,
 -- (ref $arr) array temps, (ref eq) accumulators).  Each site names its local through
--- `w7Local`, which records the name in `w7Used`, and a function declares exactly the
--- W7 locals its own body recorded.  A local is a stack slot in every frame of its
--- function on some engines (Firefox), so declaring every W7 local in every function
--- multiplied frame sizes and overflowed deep but legitimate recursion (#3882).
---
--- A function's emitter brackets the codegen of its body with `w7ScopeOpen` and
--- `w7ScopeClose`.  The pair saves and restores the enclosing function's set, because
--- a lifted lambda or let-group member is emitted while its parent's body is
--- being emitted.
+-- `w7Local`, which records the name in the `w7Used` of the function being emitted,
+-- and a function declares exactly the W7 locals its own body recorded.  A local is a
+-- stack slot in every frame of its function on some engines (Firefox), so declaring
+-- every W7 local in every function multiplied frame sizes and overflowed deep but
+-- legitimate recursion (#3882).
 
 -- the `$`-prefixed name of the W7 scratch local `stem` at depth suffix `sfx`, recorded
 -- as referenced by the function being emitted.
-w7Local : WasmEmit -> WN.WasmGeneratedFamily -> Int -> String
-w7Local emit family depth =
+w7Local : Prog -> WN.WasmGeneratedFamily -> Int -> String
+w7Local prog family depth =
   let name = WN.wasmName (WN.WSyntheticLocal family depth)
-  setRef emit.w7Used (omInsert name depth !emit.w7Used)
+  let ctx = progFnCtx prog
+  setRef ctx.w7Used (omInsert name depth !ctx.w7Used)
   "$" ++ name
 
--- start recording a new function's W7 locals; returns the enclosing function's set,
--- which `w7ScopeClose` restores.
-w7ScopeOpen : WasmEmit -> OrdMap Int
-w7ScopeOpen emit =
-  let outer = !emit.w7Used
-  setRef emit.w7Used omEmpty
-  outer
-
--- the W7 locals recorded since the matching `w7ScopeOpen`; restores `outer`.
-w7ScopeClose : WasmEmit -> OrdMap Int -> OrdMap Int
-w7ScopeClose emit outer =
-  let used = !emit.w7Used
-  setRef emit.w7Used outer
-  used
-
--- The `(local …)` lines for the W7 locals in `used`, over depths 0..maxDepth (the
--- bound `maxRefDepth` already computes for $__rf<d>) and through the deepest depth a
--- recorded local names, in depth-major then `w7LocalKinds` order.  A site's emit depth
--- can pass `maxRefDepth` (a leaf operand of an array extern under nested matches
--- reports no depth of its own), so the recorded depths bound the declarations too.
-w7LocalDecls : OrdMap Int -> Int -> List String
-w7LocalDecls used maxDepth =
+-- The `(local …)` lines for the W7 locals the body emitted with [prog] recorded, over
+-- depths 0..maxDepth (the bound `maxRefDepth` already computes for $__rf<d>) and
+-- through the deepest depth a recorded local names, in depth-major then `w7LocalKinds`
+-- order.  A site's emit depth can pass `maxRefDepth` (a leaf operand of an array
+-- extern under nested matches reports no depth of its own), so the recorded depths
+-- bound the declarations too.
+w7LocalDecls : Prog -> Int -> List String
+w7LocalDecls prog maxDepth =
+  let used = (progFnCtx prog).w7Used.value
   if omSize used == 0 then
     []
   else
@@ -10592,7 +10542,7 @@ w7LocalsAtDepth used d =
 
 -- the divisor-guard scratch local of a concrete `/`/`%` at depth `d`.
 divrLocal : Prog -> Int -> String
-divrLocal prog d = w7Local (progEmit prog) WN.W7Divr d
+divrLocal prog d = w7Local prog WN.W7Divr d
 
 -- every W7 scratch local's name stem and WAT type, in declaration order.
 w7LocalKinds : List (WN.WasmGeneratedFamily, String)
@@ -10655,7 +10605,7 @@ collectGuardLocals (CGBind p e) = patBinders p ++ collectExprLocals e
 -- derivation cannot express NaN's unorderedness.  They call the per-op IEEE
 -- $mdk_value_lt/le/gt/ge(_num) instead, so every surviving caller is on
 -- wasmBinOp64.
-wasmBinOp64 : WasmEmit -> String -> String
+wasmBinOp64 : Prog -> String -> String
 wasmBinOp64 _ "+" = "i64.add"
 wasmBinOp64 _ "-" = "i64.sub"
 wasmBinOp64 _ "*" = "i64.mul"
@@ -10667,8 +10617,8 @@ wasmBinOp64 _ "<" = "i64.lt_s"
 wasmBinOp64 _ ">" = "i64.gt_s"
 wasmBinOp64 _ "<=" = "i64.le_s"
 wasmBinOp64 _ ">=" = "i64.ge_s"
-wasmBinOp64 emit op =
-  gapS emit ("unsupported i64 binary operator '" ++ op ++ "'")
+wasmBinOp64 prog op =
+  gapSP prog ("unsupported i64 binary operator '" ++ op ++ "'")
 
 binOpTy : String -> WTy
 binOpTy op =

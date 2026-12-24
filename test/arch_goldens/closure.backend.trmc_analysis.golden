@@ -5,6 +5,7 @@ ir.extern_types
 support.opcount
 support.ordmap
 support.path
+support.scc
 support.symbol_encoding
 support.util
 types.capability_manifest

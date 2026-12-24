@@ -1,5 +1,5 @@
 # META
-source_lines=237
+source_lines=206
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_decls.mdk — the `test "…"` phase: a file's declarations with
@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
 -- own, so its abort cannot end the batch.
 
 import frontend.ast.{Decl, Expr}
-import tools.target_parse.{TestTarget, targetDesugared}
+import tools.target_parse.{TestTarget}
 import tools.doctest.{ExResult(..), Engine, engineName}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
@@ -25,8 +25,8 @@ import tools.test_options.{TestOptions}
 import tools.test_selection.{filterTestsByName, nativeRawTests, runsTests}
 import tools.test_trees.{EngineRows, elaboratedRootProps}
 
--- The `test "…"` decls to evaluate: the elaborated root module's, with each
--- body's source line recovered from the located parse.
+-- The `test "…"` decls to evaluate, the elaborated root module's, each with the
+-- line of its `test` keyword.
 export
 rootTestsOf : Option String ->
   TestTarget ->
@@ -35,38 +35,7 @@ rootTestsOf : Option String ->
 rootTestsOf filterOpt target modsM =
   filterTestsByName
     filterOpt
-    (attachRawLines
-      (testLineTests target.source)
-      (collectTests (elaboratedRootProps modsM target.decls)))
-
--- Line map keyed by test name, from the located parse of the source held by
--- `targetDesugared` (an unlocated `parse` would leave placeholder line-1 locs).
-testLineTests : String -> List (String, Int, Expr)
-testLineTests tsrc = collectTests (targetDesugared tsrc)
-
--- The elaborated (dict-passed) body loses its leading ELoc (the marker rewrites
--- the leftmost method EVar into a dict node), so take each test's line from the
--- RAW parsed decls.
---
--- #2295 (b): matched by POSITION, not by test NAME. A name match
--- collapses two same-named `test "…"` decls onto one line and reports line 0
--- for any name it fails to find (which can also happen silently on a
--- rename mismatch between the two decl lists). `raw` and the elaborated
--- `DTest` list both come from the SAME source (`testLineTests tsrc` and
--- `collectTests rootTests` respectively) via the same desugar pipeline that
--- neither reorders nor drops/duplicates DTest decls, so the Nth raw entry and
--- the Nth elaborated entry are the SAME source `test "…"` decl regardless of
--- what either is named — a position match survives duplicate names, and a raw
--- list at least as long as the elaborated one (the normal case) never falls
--- back to `0`.
-attachRawLines : List (String, Int, Expr) ->
-  List (String, Int, Expr) ->
-  List (String, Int, Expr)
-attachRawLines _ [] = []
-attachRawLines [] ((name, _, body) :: rest) =
-  (name, 0, body) :: attachRawLines [] rest
-attachRawLines ((_, l, _) :: rawRest) ((name, _, body) :: rest) =
-  (name, l, body) :: attachRawLines rawRest rest
+    (collectTests (elaboratedRootProps modsM target.decls))
 
 -- `medaka test` evaluates `test "…"` bodies under a capability policy
 -- (eval.testCapableExterns) that binds the clock, the GC counter and stderr and
@@ -242,7 +211,7 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetDesugared" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
@@ -255,13 +224,7 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterTestsByName" false) (mem "nativeRawTests" false) (mem "runsTests" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "elaboratedRootProps" false))))
 (DTypeSig true "rootTestsOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))))
-(DFunDef false "rootTestsOf" ((PVar "filterOpt") (PVar "target") (PVar "modsM")) (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EApp (EVar "attachRawLines") (EApp (EVar "testLineTests") (EFieldAccess (EVar "target") "source"))) (EApp (EVar "collectTests") (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EFieldAccess (EVar "target") "decls"))))))
-(DTypeSig false "testLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
-(DFunDef false "testLineTests" ((PVar "tsrc")) (EApp (EVar "collectTests") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
-(DTypeSig false "attachRawLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))
-(DFunDef false "attachRawLines" (PWild (PList)) (EListLit))
-(DFunDef false "attachRawLines" ((PList) (PCons (PTuple (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (ELit (LInt 0)) (EVar "body")) (EApp (EApp (EVar "attachRawLines") (EListLit)) (EVar "rest"))))
-(DFunDef false "attachRawLines" ((PCons (PTuple PWild (PVar "l") PWild) (PVar "rawRest")) (PCons (PTuple (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EVar "l") (EVar "body")) (EApp (EApp (EVar "attachRawLines") (EVar "rawRest")) (EVar "rest"))))
+(DFunDef false "rootTestsOf" ((PVar "filterOpt") (PVar "target") (PVar "modsM")) (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "collectTests") (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EFieldAccess (EVar "target") "decls")))))
 (DTypeSig true "uncapableExternsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "uncapableExternsMsg" ((PVar "target") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": `test \"…\"` declarations reach "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "externWord" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -299,7 +262,7 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetDesugared" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
@@ -312,13 +275,7 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterTestsByName" false) (mem "nativeRawTests" false) (mem "runsTests" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "elaboratedRootProps" false))))
 (DTypeSig true "rootTestsOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))))
-(DFunDef false "rootTestsOf" ((PVar "filterOpt") (PVar "target") (PVar "modsM")) (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EApp (EVar "attachRawLines") (EApp (EVar "testLineTests") (EFieldAccess (EVar "target") "source"))) (EApp (EVar "collectTests") (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EFieldAccess (EVar "target") "decls"))))))
-(DTypeSig false "testLineTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
-(DFunDef false "testLineTests" ((PVar "tsrc")) (EApp (EVar "collectTests") (EApp (EVar "targetDesugared") (EVar "tsrc"))))
-(DTypeSig false "attachRawLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))
-(DFunDef false "attachRawLines" (PWild (PList)) (EListLit))
-(DFunDef false "attachRawLines" ((PList) (PCons (PTuple (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (ELit (LInt 0)) (EVar "body")) (EApp (EApp (EVar "attachRawLines") (EListLit)) (EVar "rest"))))
-(DFunDef false "attachRawLines" ((PCons (PTuple PWild (PVar "l") PWild) (PVar "rawRest")) (PCons (PTuple (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EVar "l") (EVar "body")) (EApp (EApp (EVar "attachRawLines") (EVar "rawRest")) (EVar "rest"))))
+(DFunDef false "rootTestsOf" ((PVar "filterOpt") (PVar "target") (PVar "modsM")) (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "collectTests") (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EFieldAccess (EVar "target") "decls")))))
 (DTypeSig true "uncapableExternsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "uncapableExternsMsg" ((PVar "target") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": `test \"…\"` declarations reach "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "externWord" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))

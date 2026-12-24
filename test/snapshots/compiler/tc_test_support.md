@@ -50,7 +50,7 @@ import frontend.resolve.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
-import types.tc_decls.{kindIsDeclared, registerData}
+import types.tc_decls.{kindIsDeclared, registerAllData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
   buildClassEnvGo,
@@ -344,7 +344,7 @@ export
 declareData : String -> ModuleCtx -> TcEnv -> String -> TcEnv
 declareData mid m env src =
   let ds = map (declaredAsData mid) (parse src)
-  let registered = fold registerData env ds
+  let registered = registerAllData env ds
   m.mcGraph.crossRun.universeRecordPop :=
     insertRecordPop m ds m.mcGraph.crossRun.universeRecordPop.value
   registered
@@ -519,7 +519,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerData" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerAllData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
@@ -604,7 +604,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "envWithData" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "TcEnv"))))
 (DFunDef false "envWithData" ((PVar "m") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "declareData") (ELit (LString "m"))) (EVar "m")) (EApp (EVar "envFor") (EVar "m"))) (EVar "src")))
 (DTypeSig true "declareData" (TyFun (TyCon "String") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "TcEnv"))))))
-(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EApp (EVar "fold") (EVar "registerData")) (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
+(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EVar "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EVar "registerAllData") (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
 (DTypeSig false "declaredAsData" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "declaredAsData" ((PVar "mid") (PAs "d" (PRec "DData" ((rf "dataOrigin" PWild)) false))) (EVariantUpdate "DData" (EVar "d") ((fa "dataOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAsData" (PWild (PVar "d")) (EVar "d"))
@@ -666,7 +666,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerData" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerAllData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
@@ -751,7 +751,7 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DTypeSig true "envWithData" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "TcEnv"))))
 (DFunDef false "envWithData" ((PVar "m") (PVar "src")) (EApp (EApp (EApp (EApp (EVar "declareData") (ELit (LString "m"))) (EVar "m")) (EApp (EVar "envFor") (EVar "m"))) (EVar "src")))
 (DTypeSig true "declareData" (TyFun (TyCon "String") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "TcEnv"))))))
-(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EApp (EMethodRef "fold") (EVar "registerData")) (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
+(DFunDef false "declareData" ((PVar "mid") (PVar "m") (PVar "env") (PVar "src")) (EBlock (DoLet false false (PVar "ds") (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredAsData") (EVar "mid"))) (EApp (EVar "parse") (EVar "src")))) (DoLet false false (PVar "registered") (EApp (EApp (EVar "registerAllData") (EVar "env")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "m")) (EVar "ds")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcGraph") "crossRun") "universeRecordPop") "value")))) (DoExpr (EVar "registered"))))
 (DTypeSig false "declaredAsData" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "declaredAsData" ((PVar "mid") (PAs "d" (PRec "DData" ((rf "dataOrigin" PWild)) false))) (EVariantUpdate "DData" (EVar "d") ((fa "dataOrigin" (EApp (EVar "OriginModule") (EVar "mid"))))))
 (DFunDef false "declaredAsData" (PWild (PVar "d")) (EVar "d"))

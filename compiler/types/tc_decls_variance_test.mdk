@@ -1,7 +1,7 @@
 -- Tests of `types.tc_decls_variance`'s own API: the polarity join table (read through
 -- `inferParamPolarities`, since the join itself is private), the `DeclEnvs` polarity
 -- fixpoint (`declEnvPolarityChain`) on recursive and mutually recursive datatypes and across
--- modules, and the per-run record (`recordParamPolarities`).  The declarations are parsed
+-- modules, and the seed of the per-run table.  The declarations are parsed
 -- from source so each row states the datatype it relies on.  A phantom parameter is
 -- published as covariant, so no chain row can observe `PPhantom`.  The chain publishes what
 -- a LATER module reads, so its declarations are `export data` (a private one is dropped).
@@ -9,21 +9,21 @@
 import list.{get, lookup}
 import test.{expectAll, expectEqual}
 import frontend.ast.{
-  Decl(..), Ns(..), TabKey(..), TyConOrigin(..), tabKeyName, tabKeyOf
+  ConPayload(..), Decl(..), Ns(..), TabKey(..), Ty(..), TyConOrigin(..),
+  Variant(..), tabKeyName, tabKeyOf, tyConBuiltin
 }
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty}
 import types.tc_decls_variance.{
   declEnvPolarityChain,
   inferParamPolarities,
-  recordParamPolarities,
+  seedParamPolarityFixpointScoped,
 }
 import types.invocation_basis.{
   paramPolaritiesByName,
   paramPolaritiesIn,
   polarityTableOf,
   pushPolarityEntries,
-  pushPolarityEntry,
   setPolarityTable,
 }
 import types.tc_state.{blankModuleCtx, probeGraphCtx}
@@ -202,15 +202,48 @@ test "an extern data parameter is invariant, where a constructor-less data param
     expectEqual (Some ["co"]) (lookup "Tag" rows),
   ]
 
-test "recordParamPolarities publishes phantom as covariant and keeps the newest push first" =
+test "the seed publishes phantom as covariant and keeps a row the table already holds" =
   let m = blankModuleCtx (probeGraphCtx ()) "probe"
-  let pushed = match parse "export data Ph a = Ph Int"
-    (DData { dataName = n, dataOrigin = o }) :: _ =>
-      recordParamPolarities m o n [PPhantom]
-      recordParamPolarities m o n [PInv]
-      map (e => map polName (snd e)) m.mcCells.dataParamPolarityRef.value
-    _ => []
-  expectEqual [["inv"], ["co"]] pushed
+  let decls =
+    parse "export data Ph a = Ph Int\nexport data Cell a = Cell (a -> a)"
+  let rows _ =
+    map
+      (e => (tabKeyName (fst e), map polName (snd e)))
+      m.mcCells.dataParamPolarityRef.value
+  seedParamPolarityFixpointScoped m decls decls
+  let first = rows ()
+  seedParamPolarityFixpointScoped m decls decls
+  expectAll [
+    expectEqual (Some ["co"]) (lookup "Ph" first),
+    expectEqual (Some ["inv"]) (lookup "Cell" first),
+    expectEqual first (rows ()),
+  ]
+
+-- `Missing` has no declaration in any scope, so nothing says how it uses its argument.
+-- The builtin `List` and tuples have no declaration either, and are covariant.
+test "a head with no recorded variance is invariant, and a builtin head is covariant" =
+  let listOf t = TyApp (tyConBuiltin "List" None) t
+  let int = tyConBuiltin "Int" None
+  let missing = TyCon {
+    tyConName = "Missing",
+    tyConLoc = None,
+    tyConOrigin = OriginModule "m",
+  }
+  let fields = [
+    TyApp missing (TyVar "a"),
+    listOf (TyVar "b"),
+    TyTuple [TyVar "c", int],
+    listOf (TyFun (TyVar "d") int),
+  ]
+  let rows =
+    map
+      polName
+      (inferParamPolarities
+        []
+        ["a", "b", "c", "d"]
+        [None, None, None, None]
+        [Variant "H" (ConPos fields)])
+  expectEqual ["inv", "co", "co", "contra"] rows
 
 test "a private datatype never reaches a later reader's table" =
   expectEqual
@@ -274,7 +307,7 @@ test "the polarity name index answers as the table list does after every writer"
       polEntry 3 PCo,
     ])
   let afterSet = disagreements m
-  pushPolarityEntry m (polEntry 0 PPhantom)
+  pushPolarityEntries m [polEntry 0 PPhantom]
   let afterPush = disagreements m
   pushPolarityEntries m [polEntry 1 PCo, polEntry 2 PInv, polEntry 1 PContra]
   let afterPushes = disagreements m

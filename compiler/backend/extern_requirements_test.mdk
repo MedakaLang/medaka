@@ -15,7 +15,7 @@ import backend.extern_requirements.{
 }
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
-import backend.emit_plan.{buildEmitPlanReached}
+import backend.wasm_reach.{buildEmitPlanReached}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}

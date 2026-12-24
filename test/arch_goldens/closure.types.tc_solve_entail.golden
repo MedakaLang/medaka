@@ -55,3 +55,4 @@ types.tc_solve_givens
 types.tc_state
 types.tc_types
 types.tc_unify
+types.type_spelling

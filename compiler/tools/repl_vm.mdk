@@ -9,7 +9,10 @@ import frontend.parser.{
 }
 import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
 import backend.package_identity.{PackageIdentity}
-import driver.diagnostics.{preludeDriveInputs, resDiagText, tcDiagText}
+import driver.diagnostics.{
+  hintResErrors, preludeDriveInputs, resDiagText, stdlibExportsReader,
+  tcDiagText
+}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
 import driver.loader.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}
@@ -48,6 +51,8 @@ public export data ReplHost = ReplHost {
   settings : DriveInputs,
   compile : LinkedRows -> Option PackageIdentity -> VmCompileInput -> Result String SessionObject,
   libraries : String -> <IO, FileRead> Result String (List LibraryModule, List Decl),
+  -- The stdlib modules that export any of the names given (`hintResErrors`).
+  exportsFor : List String -> <IO> List (String, List String),
 }
 
 -- The modules the imports of [source] load under [roots], in dependency order:
@@ -94,6 +99,7 @@ openHost stdlibDir prelude trust = do
     settings = preludeDriveInputs !selectedProfile rsrc csrc False [] [],
     compile = compileSessionObject stdlibDir link,
     libraries = loadLibraries stdlibDir (importRoots stdlibDir) (Ref omEmpty),
+    exportsFor = stdlibExportsReader stdlibDir,
   }
 
 -- A session of [host] with nothing declared.
@@ -125,6 +131,15 @@ reportLines report =
 
 resolveLines : Result (List ResError) a -> Result (List String) a
 resolveLines result = mapErr (map resDiagText) result
+
+-- `resolveLines` for an input the user wrote, whose unbound names are told which
+-- stdlib module exports them.
+resolveHinted : ReplHost ->
+  Result (List ResError) a ->
+  <IO> Result (List String) a
+resolveHinted host (Err errs) =
+  Err (map resDiagText (hintResErrors host.exportsFor errs))
+resolveHinted _ (Ok a) = Ok a
 
 oneLine : Result String a -> Result (List String) a
 oneLine result = mapErr (reason => [reason]) result
@@ -267,9 +282,9 @@ generalScheme : ReplHost ->
   String ->
   Loc ->
   Expr ->
-  Result (List String) (Option PubScheme)
+  <IO> Result (List String) (Option PubScheme)
 generalScheme host state source site body = do
-  input <- resolveLines (prepareQuery state source site body)
+  input <- resolveHinted host (prepareQuery state source site body)
   typed <- mapErr reportLines (checkInput host.settings input)
   Ok (unsavedScheme typed)
 
@@ -282,7 +297,7 @@ unapplied : ReplHost ->
   Loc ->
   Expr ->
   List String ->
-  Result (List String) (ReplSession, List String)
+  <IO> Result (List String) (ReplSession, List String)
 unapplied host state source site body failure =
   match generalScheme host state source site body
     Ok (Some scheme) =>
@@ -303,7 +318,7 @@ evaluate : ReplHost ->
   Expr ->
   <IO> Result (List String) (ReplSession, List String)
 evaluate host state source site body = do
-  input <- resolveLines (prepareExpression state source site body)
+  input <- resolveHinted host (prepareExpression state source site body)
   match compiled host state input
     Err failure => unapplied host state source site body failure
     Ok (typed, built) => match expressionScheme input typed.checked
@@ -332,7 +347,7 @@ typeOf : ReplHost ->
   String ->
   Loc ->
   Expr ->
-  Result (List String) String
+  <IO> Result (List String) String
 typeOf host state source site body =
   map schemeText (generalScheme host state source site body)
 
@@ -387,7 +402,7 @@ holdingSource : ReplHost ->
   LibraryModule ->
   <IO> Result (List String) ReplSession
 holdingSource host state m = do
-  input <- resolveLines (prepareModule state m)
+  input <- resolveHinted host (prepareModule state m)
   (typed, built) <- compiled host state input
   accepted <- oneLine
     (acceptModule (checkedAs typed.current input) built.object typed.published)
@@ -400,7 +415,7 @@ declaredValueLine : ReplHost ->
   ReplSession ->
   List String ->
   (String, PubScheme) ->
-  String
+  <IO> String
 declaredValueLine host next methods (name, scheme) =
   if elem name methods then match expressionOf name
     Ok (site, body) => match typeOf host next name site body
@@ -420,7 +435,7 @@ declare : ReplHost ->
   List Decl ->
   <IO> Result (List String) (ReplSession, List String)
 declare host state source parsed = do
-  input <- resolveLines (prepareInput state source parsed)
+  input <- resolveHinted host (prepareInput state source parsed)
   (typed, built) <- compiled host state input
   accepted <- oneLine
     (acceptDeclarations

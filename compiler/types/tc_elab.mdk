@@ -715,9 +715,9 @@ grantDecl gctx pe mid decl0 = go decl0
       methods =
         map (grantImplMethod gctx pe (ifaceWordOf implOrigin iface)) methods,
     }
-    go (DProp pub name params body) =
-      DProp pub name params (grantExpr gctx pe body)
-    go (DTest pub name body) = DTest pub name (grantExpr gctx pe body)
+    go (DProp pub name params loc body) =
+      DProp pub name params loc (grantExpr gctx pe body)
+    go (DTest pub name loc body) = DTest pub name loc (grantExpr gctx pe body)
     go (DAttrib attrs d) = DAttrib attrs (go d)
     -- a declaration with no expression body (data, signatures, imports, externs)
     go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
@@ -879,8 +879,6 @@ grantStmt gctx pe (DoExpr e) = DoExpr (grantExpr gctx pe e)
 grantStmt gctx pe (DoBind p e) = DoBind p (grantExpr gctx pe e)
 grantStmt gctx pe (DoLet m r p e site) = DoLet m r p (grantExpr gctx pe e) site
 grantStmt gctx pe (DoAssign x e) = DoAssign x (grantExpr gctx pe e)
-grantStmt gctx pe (DoFieldAssign x fs e) =
-  DoFieldAssign x fs (grantExpr gctx pe e)
 
 -- A local that quantifies authorities takes them ahead of its own parameters.
 grantLocalRhs : GraphCtx -> String -> Expr -> Expr
@@ -1674,7 +1672,7 @@ dictPassDecl mctx pe names decl0 = go decl0
     go (d@(DInterface { methods, ... })) =
       DInterface { d | methods = map ifaceDictPassMethod methods }
     go (DAttrib attrs d) = DAttrib attrs (go d)
-    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {} | DNewtype {})) =
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
 -- DLetGroup binding dict-pass: prepend the member's dict params to every clause.
@@ -1899,7 +1897,6 @@ doStmtDictSites pe (DoExpr e) = collectDictSites pe e
 doStmtDictSites pe (DoLet _ _ _ e _) = collectDictSites pe e
 doStmtDictSites pe (DoBind _ e) = collectDictSites pe e
 doStmtDictSites pe (DoAssign _ e) = collectDictSites pe e
-doStmtDictSites pe (DoFieldAssign _ _ e) = collectDictSites pe e
 
 fieldAssignDictSites : PassEvidence -> FieldAssign -> List String
 fieldAssignDictSites pe (FieldAssign _ e) = collectDictSites pe e

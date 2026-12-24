@@ -434,6 +434,7 @@ unboundCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unionSameName : List (String, List String) -> List (String, List String)
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
 unknownTypeErrors : Env -> String -> Option Loc -> List ResError
 unqualAliasDecl : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl

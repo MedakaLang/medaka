@@ -1,5 +1,5 @@
 # META
-source_lines=1007
+source_lines=1025
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -10,6 +10,7 @@ import support.util.{
   listLen, filterList, joinWith, sortUniqS, startsWith, contains, allList,
   anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL
 }
+import set as S
 
 -- A Product element lists every axis of its label's declared schema, in
 -- declaration order, each at its own value or its top. The element carries
@@ -263,6 +264,23 @@ dsubAny p qs =
     || (match cp
       PProduct _ => allList (s => anyList (dsubN s) cqs) (singletonsOf cp)
       _ => False)
+
+-- The part of `p` the elements [qs] leave uncovered, as elements any set that covers
+-- `p` beside [qs] must cover: a set's other members, a Product's uncovered
+-- singletons, else all of `p`.  Empty exactly when `dsubAny p qs`.
+export
+dresidue : Param -> List Param -> List Param
+dresidue p qs =
+  if dsubAny p qs then
+    []
+  else
+    let cp = canonParam p
+    match cp
+      PSet (Some xs) =>
+        let held = S.fromList (flatMap (q => setMembers (canonParam q)) qs)
+        [PSet (Some (filterList (x => not (S.has x held)) xs))]
+      PProduct _ => filterList (s => not (dsubAny s qs)) (singletonsOf cp)
+      _ => [cp]
 
 setMembers : Param -> List String
 setMembers (PSet (Some xs)) = xs
@@ -1012,6 +1030,7 @@ retagParam _ p = p
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "contains" false) (mem "allList" false) (mem "anyList" false) (mem "reverseL" false) (mem "lenKey" false) (mem "escStr" false) (mem "splitOnChar" false) (mem "splitLast" false) (mem "isEmptyL" false))))
+(DUse false (UseAlias ("set") "S"))
 (DData Public "Param" () ((variant "PUnit" (ConPos)) (variant "PPrefix" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PPath" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PProgram" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PSet" (ConPos (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (variant "PProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig true "canonParam" (TyFun (TyCon "Param") (TyCon "Param")))
 (DFunDef false "canonParam" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
@@ -1068,6 +1087,8 @@ retagParam _ p = p
 (DFunDef false "writtenSetProblem" ((PVar "ps")) (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EVar "map") (EVar "canonParam")) (EVar "ps"))) (DoLet false false (PVar "written") (EMatch (EVar "cs") (arm (PCons (PCon "PSet" PWild) PWild) () (EApp (EVar "dantichain") (EVar "cs"))) (arm PWild () (EApp (EVar "maximalOf") (EVar "cs"))))) (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "written"))) (DoLet false false (PVar "bigs") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "setCardCap")))) (EApp (EApp (EVar "map") (EVar "largestSet")) (EBinOp "++" (EVar "written") (EApp (EVar "dantichain") (EVar "cs")))))) (DoExpr (EIf (EBinOp ">" (EVar "n") (EVar "setCardCap")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a bound admits at most ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "setCardCap")))) (ELit (LString " elements of one label, and this one writes "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "; write a pattern that covers several of them")))) (EMatch (EVar "bigs") (arm (PCons (PVar "big") PWild) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a set holds at most ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "setCardCap")))) (ELit (LString " members, and this one has "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "big")))) (ELit (LString ""))))) (arm (PList) () (EVar "None")))))))
 (DTypeSig true "dsubAny" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool"))))
 (DFunDef false "dsubAny" ((PVar "p") (PVar "qs")) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "canonParam") (EVar "p"))) (DoLet false false (PVar "cqs") (EApp (EApp (EVar "map") (EVar "canonParam")) (EVar "qs"))) (DoExpr (EBinOp "||" (EApp (EApp (EVar "anyList") (EApp (EVar "dsubN") (EVar "cp"))) (EVar "cqs")) (EMatch (EVar "cp") (arm (PCon "PProduct" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "s")) (EApp (EApp (EVar "anyList") (EApp (EVar "dsubN") (EVar "s"))) (EVar "cqs")))) (EApp (EVar "singletonsOf") (EVar "cp")))) (arm PWild () (EVar "False")))))))
+(DTypeSig true "dresidue" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))
+(DFunDef false "dresidue" ((PVar "p") (PVar "qs")) (EIf (EApp (EApp (EVar "dsubAny") (EVar "p")) (EVar "qs")) (EListLit) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "canonParam") (EVar "p"))) (DoExpr (EMatch (EVar "cp") (arm (PCon "PSet" (PCon "Some" (PVar "xs"))) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "S.fromList") (EApp (EApp (EVar "flatMap") (ELam ((PVar "q")) (EApp (EVar "setMembers") (EApp (EVar "canonParam") (EVar "q"))))) (EVar "qs")))) (DoExpr (EListLit (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "x")) (EVar "held"))))) (EVar "xs")))))))) (arm (PCon "PProduct" PWild) () (EApp (EApp (EVar "filterList") (ELam ((PVar "s")) (EApp (EVar "not") (EApp (EApp (EVar "dsubAny") (EVar "s")) (EVar "qs"))))) (EApp (EVar "singletonsOf") (EVar "cp")))) (arm PWild () (EListLit (EVar "cp"))))))))
 (DTypeSig false "setMembers" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "setMembers" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EVar "xs"))
 (DFunDef false "setMembers" (PWild) (EListLit))
@@ -1367,6 +1388,7 @@ retagParam _ p = p
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "contains" false) (mem "allList" false) (mem "anyList" false) (mem "reverseL" false) (mem "lenKey" false) (mem "escStr" false) (mem "splitOnChar" false) (mem "splitLast" false) (mem "isEmptyL" false))))
+(DUse false (UseAlias ("set") "S"))
 (DData Public "Param" () ((variant "PUnit" (ConPos)) (variant "PPrefix" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PPath" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PProgram" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PSet" (ConPos (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (variant "PProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig true "canonParam" (TyFun (TyCon "Param") (TyCon "Param")))
 (DFunDef false "canonParam" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EApp (EVar "PPrefix") (EVar "None")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
@@ -1423,6 +1445,8 @@ retagParam _ p = p
 (DFunDef false "writtenSetProblem" ((PVar "ps")) (EBlock (DoLet false false (PVar "cs") (EApp (EApp (EMethodRef "map") (EVar "canonParam")) (EVar "ps"))) (DoLet false false (PVar "written") (EMatch (EVar "cs") (arm (PCons (PCon "PSet" PWild) PWild) () (EApp (EVar "dantichain") (EVar "cs"))) (arm PWild () (EApp (EVar "maximalOf") (EVar "cs"))))) (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "written"))) (DoLet false false (PVar "bigs") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp ">" (EVar "$sec$s") (EVar "setCardCap")))) (EApp (EApp (EMethodRef "map") (EVar "largestSet")) (EBinOp "++" (EVar "written") (EApp (EVar "dantichain") (EVar "cs")))))) (DoExpr (EIf (EBinOp ">" (EVar "n") (EVar "setCardCap")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a bound admits at most ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "setCardCap")))) (ELit (LString " elements of one label, and this one writes "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "; write a pattern that covers several of them")))) (EMatch (EVar "bigs") (arm (PCons (PVar "big") PWild) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a set holds at most ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "setCardCap")))) (ELit (LString " members, and this one has "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "big")))) (ELit (LString ""))))) (arm (PList) () (EVar "None")))))))
 (DTypeSig true "dsubAny" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool"))))
 (DFunDef false "dsubAny" ((PVar "p") (PVar "qs")) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "canonParam") (EVar "p"))) (DoLet false false (PVar "cqs") (EApp (EApp (EMethodRef "map") (EVar "canonParam")) (EVar "qs"))) (DoExpr (EBinOp "||" (EApp (EApp (EVar "anyList") (EApp (EVar "dsubN") (EVar "cp"))) (EVar "cqs")) (EMatch (EVar "cp") (arm (PCon "PProduct" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "s")) (EApp (EApp (EVar "anyList") (EApp (EVar "dsubN") (EVar "s"))) (EVar "cqs")))) (EApp (EVar "singletonsOf") (EVar "cp")))) (arm PWild () (EVar "False")))))))
+(DTypeSig true "dresidue" (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyApp (TyCon "List") (TyCon "Param")))))
+(DFunDef false "dresidue" ((PVar "p") (PVar "qs")) (EIf (EApp (EApp (EVar "dsubAny") (EVar "p")) (EVar "qs")) (EListLit) (EBlock (DoLet false false (PVar "cp") (EApp (EVar "canonParam") (EVar "p"))) (DoExpr (EMatch (EVar "cp") (arm (PCon "PSet" (PCon "Some" (PVar "xs"))) () (EBlock (DoLet false false (PVar "held") (EApp (EVar "S.fromList") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "q")) (EApp (EVar "setMembers") (EApp (EVar "canonParam") (EVar "q"))))) (EVar "qs")))) (DoExpr (EListLit (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "S.has") (EVar "x")) (EVar "held"))))) (EVar "xs")))))))) (arm (PCon "PProduct" PWild) () (EApp (EApp (EVar "filterList") (ELam ((PVar "s")) (EApp (EVar "not") (EApp (EApp (EVar "dsubAny") (EVar "s")) (EVar "qs"))))) (EApp (EVar "singletonsOf") (EVar "cp")))) (arm PWild () (EListLit (EVar "cp"))))))))
 (DTypeSig false "setMembers" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "setMembers" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EVar "xs"))
 (DFunDef false "setMembers" (PWild) (EListLit))

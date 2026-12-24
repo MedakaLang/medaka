@@ -6,12 +6,11 @@
 import support.path.{hostText, joinPath, baseOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
-  Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
+  Field(..), ConPayload(..), Loc(..), Pat(..), mapTyFull, preludeQualified,
   programIsCore, qualifiedLocal, unwrittenOp
 }
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
-import tools.test_runner.{exprLine}
 import driver.package_graph.{entryDirOf}
 import driver.build_cmd.{
   makeTempDir, ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest,
@@ -246,19 +245,19 @@ runnableHeads : String ->
 runnableHeads nonce lines = go
   where
     go [] _ = []
-    go ((NativeRunnable (DProp _ name _ _) _ _) :: rest) i =
+    go ((NativeRunnable (DProp _ name _ _ _) _ _) :: rest) i =
       let more = go rest (i + 1)
       match find ((n, _) => n == name) lines
         Some (_, line) => ("\{fnName nonce i} ", line) :: more
         None => more
     go (_ :: rest) i = go rest i
 
--- Each property of [decls] by name, with the line its body starts on.
+-- Each property of [decls] by name, with the line of its `prop` keyword.
 export
 propLines : List Decl -> List (String, Int)
 propLines [] = []
-propLines ((DProp _ name _ body) :: rest) =
-  (name, exprLine body) :: propLines rest
+propLines ((DProp _ name _ (Loc _ line _ _ _) _) :: rest) =
+  (name, line) :: propLines rest
 propLines (_ :: rest) = propLines rest
 
 -- One probe run's exit code, stdout and stderr, read back as the plan's rows.
@@ -289,7 +288,7 @@ planCapabilities : List Decl ->
 planCapabilities xs0 requests message = go xs0
   where
     go [] = []
-    go ((d@(DProp _ _ _ _)) :: rest) = match omLookup (propName d) requests
+    go ((d@(DProp _ _ _ _ _)) :: rest) = match omLookup (propName d) requests
       Some r => NativeCapability d r message :: go rest
       None => go rest
     go (_ :: rest) = go rest
@@ -311,7 +310,7 @@ plannedOutcomes : PlanEnv ->
 plannedOutcomes env spellings modules xs0 requests = go xs0
   where
     go [] = []
-    go ((d@(DProp _ _ _ _)) :: rest) = match omLookup (propName d) requests
+    go ((d@(DProp _ _ _ _ _)) :: rest) = match omLookup (propName d) requests
       None => go rest
       Some r => match runtimePropParams modules (propName d)
         None =>
@@ -403,12 +402,12 @@ runtimePropParams (_ :: rest) name = runtimePropParams rest name
 
 runtimePropParamsIn : List Decl -> String -> Option (List PropParam)
 runtimePropParamsIn [] _ = None
-runtimePropParamsIn ((DProp _ name ps _) :: _) wanted
+runtimePropParamsIn ((DProp _ name ps _ _) :: _) wanted
   | name == wanted = Some ps
 runtimePropParamsIn (_ :: rest) wanted = runtimePropParamsIn rest wanted
 
 propName : Decl -> String
-propName (DProp _ name _ _) = name
+propName (DProp _ name _ _ _) = name
 propName _ = "<invalid prop>"
 
 planParameters : PlanEnv ->
@@ -507,7 +506,7 @@ duplicateSelectedPropName : List Decl ->
   OrdMap Unit ->
   Option String
 duplicateSelectedPropName [] _ _ = None
-duplicateSelectedPropName ((DProp _ name _ _) :: rest) requests seen =
+duplicateSelectedPropName ((DProp _ name _ _ _) :: rest) requests seen =
   if omHasKey name seen then
     if omHasKey name requests then
       Some name
@@ -553,7 +552,7 @@ nativeFailure : ProbeBackend ->
   NativeFailure ->
   (Decl, PropRequest) ->
   PropResult
-nativeFailure backend failure (DProp _ name _ _, r) =
+nativeFailure backend failure (DProp _ name _ _ _, r) =
   PropResult
     (probeLabel backend)
     name
@@ -1168,7 +1167,7 @@ plannedPropLines : String ->
 plannedPropLines nonce modules graph outcomes0 i0 = go outcomes0 i0
   where
     go [] _ = []
-    go ((NativeRunnable (DProp _ _ params body) r plans) :: rest) i =
+    go ((NativeRunnable (DProp _ _ params _ body) r plans) :: rest) i =
       fnLines nonce i params body
         ++ plannedRunLines
           nonce
@@ -2513,7 +2512,7 @@ rebuildCtor ref fields values named =
 
 plannedMainLines : String -> List NativePlanOutcome -> Int -> List String
 plannedMainLines _ [] _ = []
-plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _) r _plans) :: rest) i =
+plannedMainLines nonce ((NativeRunnable (DProp _ _ _params _ _) r _plans) :: rest) i =
   [
       "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (startTag i)}\"",
       "  let _ = \{generatedPrefix nonce}state := ((\{intToString (propRequestSeed r)} % \{intToString structuralRngModulus}) + \{intToString structuralRngModulus}) % \{intToString structuralRngModulus}",

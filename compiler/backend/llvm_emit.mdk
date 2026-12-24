@@ -1000,6 +1000,9 @@ data FnSig = FnSig (List LTy) LTy
 -- `endDefine` around the side-buffer swap that emits a lifted define INSIDE
 -- another define's emission (see `DefScope`).
 --
+-- Static data cells count apart (`generatedName`), so a constant that becomes or
+-- stops being static renames no dictionary, lambda or string.
+--
 -- #2726: scoping `freshId` per module is what makes a one-module source edit a
 -- one-module text edit.  With ONE never-reset counter, adding a lambda to
 -- `frontend/lexer.mdk` shifted every id minted after it and renamed 2,892 of the
@@ -1009,7 +1012,10 @@ freshId e =
   -- keyed on the WORD, not on `!e.curModule`: the word is what the emitted name
   -- carries, so two scopes that share a word must share a counter or they would
   -- mint the same name twice.
-  let k = scopeWord e
+  nextOfCounter e (scopeWord e)
+
+nextOfCounter : Emit -> String -> Int
+nextOfCounter e k =
   let n = optionOr e.counter0 (omLookup k !e.counters)
   e.counters := omInsert k (n + 1) !e.counters
   n
@@ -1022,7 +1028,11 @@ scopeWord e = !e.curModule
 
 generatedName : Emit -> LN.GeneratedFamily -> String -> String
 generatedName e family subject =
-  LN.llvmName (LN.LGeneratedName family (scopeWord e) subject (freshId e))
+  let ordinal = match family
+    -- `|` is outside the alphabet of a scope word, so the key is no scope's.
+    LN.GenDataCell => nextOfCounter e "\{scopeWord e}|data"
+    _ => freshId e
+  LN.llvmName (LN.LGeneratedName family (scopeWord e) subject ordinal)
 
 scopeProgram : String
 scopeProgram = "program"
@@ -1844,7 +1854,7 @@ emitExpr e env (CRangeList lo hi incl) = emitRangeList e env lo hi incl
 emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
 
 -- A marked node is closed, immutable data: every cell becomes an `internal constant`
--- global (deduped by `emitConstDictCell`) and the word is a constant expression, so
+-- global (deduped by `emitConstDataCell`) and the word is a constant expression, so
 -- nothing is allocated.  The layouts are those of `emitCtorAlloc`, `emitTuple`,
 -- `emitConstList` and `emitRecordCreate`.  Equal constants in one scope share a
 -- cell.  The globals carry no `unnamed_addr`, so the linker cannot merge cells
@@ -1852,14 +1862,14 @@ emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
 -- relatives are reachable only by values whose type was lost.
 emitStaticData : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitStaticData e env (CApp (CVar c _) args _) =
-  (emitConstDictCell e (cellTag e c) (staticWords e env args), LTCon)
+  (emitConstDataCell e (cellTag e c) (staticWords e env args), LTCon)
 emitStaticData e env (CTuple es) =
-  (emitConstDictCell e (cellTag e "$tuple") (staticWords e env es), LTCon)
+  (emitConstDataCell e (cellTag e "$tuple") (staticWords e env es), LTCon)
 emitStaticData e env (CList es) = emitConstList e (staticWords e env es)
 emitStaticData e env (CBinPrim "::" l r _ _) =
-  (emitConstDictCell e (cellTag e "Cons") (staticWords e env [l, r]), LTCon)
+  (emitConstDataCell e (cellTag e "Cons") (staticWords e env [l, r]), LTCon)
 emitStaticData e env (CRecord name fields) = (
-  emitConstDictCell
+  emitConstDataCell
     e
     (cellTag e name)
     (staticWords e env (map fieldExpr fields)),
@@ -8396,24 +8406,31 @@ allConstWords : List String -> Bool
 allConstWords [] = True
 allConstWords (w :: rest) = not (startsWith "%" w) && allConstWords rest
 
-constDictReqInits : List String -> String
-constDictReqInits [] = ""
-constDictReqInits (w :: rest) = ", i64 \{w}\{constDictReqInits rest}"
+constWordInits : List String -> String
+constWordInits [] = ""
+constWordInits (w :: rest) = ", i64 \{w}\{constWordInits rest}"
 
 -- emit (or reuse) a module-global constant dict cell; return its pointer-as-i64
 -- constant-expr. Layout byte-identical to emitDictCell's heap cell, so every
 -- consumer (RKey dispatch loadField, nested-dict store, call arg) reads it the same.
 emitConstDictCell : Emit -> Int -> List String -> String
-emitConstDictCell e headTag reqWords =
-  let n = lengthS reqWords
+emitConstDictCell e = emitConstCell e LN.GenDictCell
+
+-- the same for a tuple, constructor or record cell, whose names are numbered apart
+-- from the dictionaries'
+emitConstDataCell : Emit -> Int -> List String -> String
+emitConstDataCell e = emitConstCell e LN.GenDataCell
+
+emitConstCell : Emit -> LN.GeneratedFamily -> Int -> List String -> String
+emitConstCell e family headTag words =
+  let n = lengthS words
   let ty = "[\{intToString (n + 1)} x i64]"
-  let initBody =
-    "\{ty} [i64 \{intToString headTag}\{constDictReqInits reqWords}]"
-  let key = constCellKey e initBody
+  let initBody = "\{ty} [i64 \{intToString headTag}\{constWordInits words}]"
+  let key = constCellKey e "\{LN.familyTag family}|\{initBody}"
   match omLookup key !e.dictConstCache
     Some gname => "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
     None =>
-      let gname = generatedName e LN.GenDictCell ""
+      let gname = generatedName e family ""
       registerGlobal e False gname ty
       emitGlobal e "@\{gname} = internal constant \{initBody}"
       noteStaticCell e gname (n + 1)
@@ -13114,6 +13131,10 @@ emitFileBoundRet e mode [grant, thunk] =
   emit e "  ret i64 \{r}"
 emitFileBoundRet _ _ _ = panic "llvm: file bound takes a grant and a thunk"
 
+-- Whether [name] is a top-level value: one a module initialiser stores.
+isGlobalValue : Emit -> String -> Bool
+isGlobalValue e name = isSome (omLookup name !(globalsRegRef e))
+
 -- Classify before emitting operands so the value fallback neither repeats
 -- effects nor bypasses builtin and worker lowering.
 closureTailOperands : Emit ->
@@ -13124,7 +13145,7 @@ closureTailOperands e env ex =
   let (hd, args, _) = appParts ex
   match hd
     CVar name _ =>
-      if isLocal env name
+      if (isLocal env name || isGlobalValue e name)
         && not (isRuntimeBoundHead name)
         && name /= siteSentinelName
         && not (isRefCellName e name) then
@@ -13649,7 +13670,7 @@ emitTuple : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitTuple e env es =
   let words = emitArgs e env es
   if allConstWords words then
-    (emitConstDictCell e (cellTag e "$tuple") words, LTCon)
+    (emitConstDataCell e (cellTag e "$tuple") words, LTCon)
   else
     emitCtorAlloc e "$tuple" words
 
@@ -13661,7 +13682,7 @@ emitRecordCreate : Emit ->
 emitRecordCreate e env name fields =
   let words = emitFieldExprs e env fields
   if allConstWords words then
-    (emitConstDictCell e (cellTag e name) words, LTCon)
+    (emitConstDataCell e (cellTag e name) words, LTCon)
   else
     emitCtorAlloc e name words
 
@@ -14038,7 +14059,7 @@ emitConstListGo e consTag xs0 tl0 = go xs0 tl0
   where
     go [] tl = tl
     go (w :: rest) tl =
-      let cell = emitConstDictCell e consTag [w, tl]
+      let cell = emitConstDataCell e consTag [w, tl]
       go rest cell
 
 -- CRangeList lo hi incl: build an ascending list [lo…hi] (or [lo…<hi]) via a

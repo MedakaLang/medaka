@@ -1,5 +1,5 @@
 # META
-source_lines=742
+source_lines=741
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's elaborated trees as a value, an on-disk file and a process
@@ -464,9 +464,9 @@ relocDecl h (d@(DInterface { methods, ... })) =
   DInterface { d | methods = map (relocIfaceMethod h) methods }
 relocDecl h (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (relocImplMethod h) methods }
-relocDecl h (DProp pub name params body) =
-  DProp pub name (map (relocPropParam h) params) (relocExpr h body)
-relocDecl h (DTest pub name body) = DTest pub name (relocExpr h body)
+relocDecl h (DProp pub name params loc body) =
+  DProp pub name (map (relocPropParam h) params) loc (relocExpr h body)
+relocDecl h (DTest pub name loc body) = DTest pub name loc (relocExpr h body)
 relocDecl h (DAttrib attrs d) = DAttrib attrs (relocDecl h d)
 relocDecl _ (d@(DTypeSig _ _ _ _)) = d
 relocDecl _ (d@(DExtern _)) = d
@@ -595,7 +595,6 @@ relocStmt h (DoExpr e) = DoExpr (relocExpr h e)
 relocStmt h (DoBind p e) = DoBind (relocPat h p) (relocExpr h e)
 relocStmt h (DoLet m r p e site) = DoLet m r (relocPat h p) (relocExpr h e) site
 relocStmt h (DoAssign x e) = DoAssign x (relocExpr h e)
-relocStmt h (DoFieldAssign x fs e) = DoFieldAssign x fs (relocExpr h e)
 
 relocAssign : BinderHooks -> FieldAssign -> FieldAssign
 relocAssign h (FieldAssign n v) = FieldAssign n (relocExpr h v)
@@ -840,8 +839,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocDecl" ((PVar "h") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "relocBind") (EVar "h"))) (EVar "binds"))))
 (DFunDef false "relocDecl" ((PVar "h") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "relocIfaceMethod") (EVar "h"))) (EVar "methods"))))))
 (DFunDef false "relocDecl" ((PVar "h") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "relocImplMethod") (EVar "h"))) (EVar "methods"))))))
-(DFunDef false "relocDecl" ((PVar "h") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "relocPropParam") (EVar "h"))) (EVar "params"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
-(DFunDef false "relocDecl" ((PVar "h") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
+(DFunDef false "relocDecl" ((PVar "h") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "relocPropParam") (EVar "h"))) (EVar "params"))) (EVar "loc")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
+(DFunDef false "relocDecl" ((PVar "h") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
 (DFunDef false "relocDecl" ((PVar "h") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "relocDecl") (EVar "h")) (EVar "d"))))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DTypeSig" PWild PWild PWild PWild))) (EVar "d"))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DExtern" PWild))) (EVar "d"))
@@ -936,7 +935,6 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))) (EVar "site")))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
-(DFunDef false "relocStmt" ((PVar "h") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DTypeSig false "relocAssign" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
 (DFunDef false "relocAssign" ((PVar "h") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "v"))))
 (DTypeSig false "relocInterp" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
@@ -1064,8 +1062,8 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocDecl" ((PVar "h") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocBind") (EVar "h"))) (EVar "binds"))))
 (DFunDef false "relocDecl" ((PVar "h") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "relocIfaceMethod") (EVar "h"))) (EVar "methods"))))))
 (DFunDef false "relocDecl" ((PVar "h") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "relocImplMethod") (EVar "h"))) (EVar "methods"))))))
-(DFunDef false "relocDecl" ((PVar "h") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocPropParam") (EVar "h"))) (EVar "params"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
-(DFunDef false "relocDecl" ((PVar "h") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
+(DFunDef false "relocDecl" ((PVar "h") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "relocPropParam") (EVar "h"))) (EVar "params"))) (EVar "loc")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
+(DFunDef false "relocDecl" ((PVar "h") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "body"))))
 (DFunDef false "relocDecl" ((PVar "h") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "relocDecl") (EVar "h")) (EVar "d"))))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DTypeSig" PWild PWild PWild PWild))) (EVar "d"))
 (DFunDef false "relocDecl" (PWild (PAs "d" (PCon "DExtern" PWild))) (EVar "d"))
@@ -1160,7 +1158,6 @@ heldPreludeEvCounter _ = map ((_, pe, _) => pe.peEvCounter) !preludeElabCacheRef
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EApp (EVar "relocPat") (EVar "h")) (EVar "p"))) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))) (EVar "site")))
 (DFunDef false "relocStmt" ((PVar "h") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
-(DFunDef false "relocStmt" ((PVar "h") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "e"))))
 (DTypeSig false "relocAssign" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
 (DFunDef false "relocAssign" ((PVar "h") (PCon "FieldAssign" (PVar "n") (PVar "v"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EApp (EVar "relocExpr") (EVar "h")) (EVar "v"))))
 (DTypeSig false "relocInterp" (TyFun (TyCon "BinderHooks") (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))

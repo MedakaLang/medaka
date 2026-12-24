@@ -853,10 +853,6 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     `isOptionOf` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
 #     mismatch is the prelude's `Option` of the other. A READER of the origin that
 #     words a hint; it decides nothing about acceptance.
-#   `TCon n o => if n == name then tconFrom o (qualifiedLabel o n) else t`  —
-#     `withQualifiedHead` (`compiler/types/tc_diag_text.mdk`): qualifies a type name in a
-#     refused mismatch that means a different declaration on each side. The type it
-#     builds is only printed.
 #   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
 #     origin to look up how many arguments the type takes, for the words of a
 #     T-IMPL-TOO-SPECIFIC already raised.
@@ -872,7 +868,6 @@ echo "checking #1110 Mono.TCon mint set ..."
 # seventh" while the list already held more than that — an ordinal is a count.)
 mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
-TCon n o => if n == name then tconFrom o (qualifiedLabel o n) else t
 TCon n o =>
 TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
