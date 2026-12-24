@@ -82,7 +82,7 @@ ok
 ```
 
 `medaka manifest` prints that element as it is, and the same text is a legal
-`--allow` entry, so a manifest always round-trips through `check-policy`:
+`--allow` entry:
 
 ```
 $ medaka manifest notes.mdk --fn countNotes
@@ -93,6 +93,12 @@ $ medaka check-policy notes.mdk --allow FileRead=notes.txt --fn countNotes
 accepted. countNotes requires only <FileRead "notes.txt">
    no sample run: 'countNotes' is not a String -> String entry
 ```
+
+`--allow` reads a comma between entries and one element in each, so an element
+that holds a comma goes in quotes (`--allow 'FileRead="a,b"'`), and a list of
+the manifest is an entry for each element (`FileRead=a,FileRead=b`). It does
+not read the manifest's list brackets or its escapes; a policy file for
+`medaka run --policy` takes a manifest's text as it is.
 
 ## Named arguments
 

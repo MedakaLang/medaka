@@ -295,13 +295,20 @@ test "a program launched from the runtime's own thread is held too" =
     []
     "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}stop what was submitted:\nsignalled\n"
 
-probed : String -> String -> String
-probed datagram others = unlines [
+-- What `probe.c` prints: [shared] for the two calls that reach what every
+-- process of the user shares, [watch] for a watch on a directory.
+probed : String -> String -> String -> String -> String
+probed datagram others shared watch = unlines [
   "datagram socket: \{datagram}",
   "unix socket: done",
   "trace: \{others}",
   "its own limits: done",
   "another process's limits: \{others}",
+  "its own priority: done",
+  "a group's priority: \{others}",
+  "shared memory: \{shared}",
+  "a message queue: \{shared}",
+  "a watch on a directory: \{watch}",
 ]
 
 test "the system call filter holds what Landlock does not judge" =
@@ -309,7 +316,22 @@ test "the system call filter holds what Landlock does not judge" =
   expectEach [
     (
       "without Net",
-      expectHeld probeTree "probed" (held []) [] (probed "EACCES" "EPERM"),
+      expectHeld
+        probeTree
+        "probed"
+        (held [])
+        []
+        (probed "EACCES" "EPERM" "ENOSYS" "ENOSYS"),
+    ),
+    -- A run that may read every file learns nothing from a watch.
+    (
+      "with FileRead whole",
+      expectHeld
+        probeTree
+        "probed"
+        (held ["FileRead = true"])
+        []
+        (probed "EACCES" "EPERM" "ENOSYS" "done"),
     ),
     (
       "with Net",
@@ -318,7 +340,7 @@ test "the system call filter holds what Landlock does not judge" =
         "probed"
         (held ["Net = true"])
         []
-        (probed "done" "EPERM"),
+        (probed "done" "EPERM" "ENOSYS" "ENOSYS"),
     ),
     (
       "--no-confine",
@@ -327,7 +349,7 @@ test "the system call filter holds what Landlock does not judge" =
         "probed"
         (held [])
         ["--no-confine"]
-        (probed "done" "done"),
+        (probed "done" "done" "done" "done"),
     ),
   ]
 
@@ -572,7 +594,12 @@ test "a removed directory behind another link of /proc, and a removed program, h
     "a removed directory behind another process link: no real path\na removed program on a descriptor: no real path\n"
 
 test "the system call filter holds what a built program starts" =
-  expectBuilt probeTree "probed" [] [] (probed "EACCES" "EPERM")
+  expectBuilt
+    probeTree
+    "probed"
+    []
+    []
+    (probed "EACCES" "EPERM" "ENOSYS" "ENOSYS")
 
 -- The tree of `foreign.mdk`: a file its row lets it write, and one outside.
 foreignTree : String -> <FileWrite> Result String Unit

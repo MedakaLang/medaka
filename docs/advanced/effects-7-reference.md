@@ -11,9 +11,8 @@ where the system is known not to express something yet.
 | `f : A -> B` | pure function, the row is `<>` | [I](effects-1-rows.md) |
 | `f : A -> <IO> B` | may perform any of the twelve host labels | [I](effects-1-rows.md) |
 | `f : A -> <Stdout, Clock> B` | may perform exactly those labels | [I](effects-1-rows.md) |
-| `v : <Stdout> Int` | a value whose computation performs `Stdout` | [I](effects-1-rows.md) |
-| `v : <> Int` | a value computed purely (checked) | [I](effects-1-rows.md) |
-| `v : Int` | a value; its row is inferred, not promised | [I](effects-1-rows.md) |
+| `v : Int`, `v : <> Int` | a top-level value, which is computed purely: one whose computation performs an effect is refused | [I](effects-1-rows.md) |
+| `main : <Stdout> Unit` | the entry, the one value that may carry a row | [I](effects-1-rows.md) |
 | `f : (a -> <e> b) -> <e> b` | performs whatever the callback performs | [II](effects-2-polymorphism.md) |
 | `f : … -> <Stdout \| e> b` | `Stdout`, plus the callback's row | [II](effects-2-polymorphism.md) |
 | `f : … -> <e \| e2> b` | the join of two independent rows | [II](effects-2-polymorphism.md) |
@@ -129,8 +128,10 @@ search for.
   address is judged as it is written, one that holds an IPv4 address included.
 - **An `Exec` bound says which program file starts, and nothing about what it
   does.** The runtime checks the real file, after the `PATH` search and with
-  links resolved. The started program is not confined. A file that something
-  else replaces between the check and the start is not caught.
+  links resolved. Under `medaka run --policy` and in a built binary on Linux
+  the kernel holds the started program to the run's own bounds
+  ([VIII](effects-8-threat-model.md)); elsewhere it is not confined. A file
+  that something else replaces between the check and the start is not caught.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 
 [What the Check Guarantees](effects-8-threat-model.md) lists these beside what
