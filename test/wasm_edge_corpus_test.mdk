@@ -14,7 +14,8 @@
    of `check --types --target wasmgc/node`. The refusal assertion runs both
    ways, so every program whose row carries `FileRead`, `FileWrite`,
    `FileLink`, `Stdin` or `Env` is refused on the edge, and every refusal
-   carries one of them. A row that carries all five is a written `<IO>`, which
+   carries one of them or names `args` or `exit`, which carry no label and which
+   a host without a process lacks. A row that carries all five is a written `<IO>`, which
    stands for every label node grants and states no need; such a program may be
    admitted, and the edge run then shows whether it reached a withheld call.
    The expected output is the program's run under the VM (`medaka run
@@ -30,11 +31,8 @@
      - the node profile prints the same wrong output: the wasm engine itself
        diverges, which the engines gate ledgers (test/engine_divergence.txt);
        this gate requires the ledger row and its wasm column to say so;
-     - the node profile prints the expected output and the edge run died on a
-       withheld `exit` or `args` slice: those two carry no effect label
-       (#4178), so `check` admits a program the edge cannot run. The count is
-       printed, and any other withheld slice is red;
-     - anything else is red.
+     - anything else is red, a run stopped at a withheld slice first: `check`
+       admitted a program the edge cannot run.
 
    Runs under `medaka test --native`: it spawns the compiler, clang's output
    and node. The sweep is computed once per process, in batches `testJobs ()`
@@ -61,7 +59,7 @@ import string.{
   stripPrefix,
   words,
 }
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail, pass}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot}
 
 -- # The corpus
@@ -185,6 +183,11 @@ fromShorthand row = all (l => contains l row) gatedLabels
 
 refusesGated : String -> Bool
 refusesGated text = any (l => contains "does not grant \{l}" text) gatedLabels
+
+-- A refusal of a built-in that needs a process, which no row states.
+refusesProcess : String -> Bool
+refusesProcess text =
+  any (n => contains "the built-in `\{n}` is reached" text) ["args", "exit"]
 
 -- The `main :` line of a `check --types` dump, or "".
 mainLine : String -> String
@@ -584,7 +587,7 @@ test "wasm edge corpus: the admitted set and the refused set are both non-empty,
       expectEqual [] sweep.unprobed,
     ])
 
-test "wasm edge corpus: a program needing FileRead, FileWrite, FileLink, Stdin or Env is refused at check, and only such a program" = withSweep
+test "wasm edge corpus: a program needing FileRead, FileWrite, FileLink, Stdin or Env is refused at check, and besides it only one that calls args or exit" = withSweep
   (sweep =>
     let leaked =
       map
@@ -596,7 +599,10 @@ test "wasm edge corpus: a program needing FileRead, FileWrite, FileLink, Stdin o
       map
         (p => p.key)
         (filter
-          (p => not (needsGated p.nodeMain && refusesGated p.edgeText))
+          (p =>
+            not
+              (needsGated p.nodeMain && refusesGated p.edgeText
+                || refusesProcess p.edgeText))
           (refusedOf sweep))
     expectAll [expectEqual [] leaked, expectEqual [] unexplained])
 
@@ -647,21 +653,18 @@ test "wasm edge corpus: a program whose wasm output is wrong off the edge too ha
             _ => [])
           sweep.verdicts))
 
-test "wasm edge corpus: a program the edge admits but cannot run withholds only exit or args (#4178)" = withSweep
+test "wasm edge corpus: no program the edge admits is stopped by a withheld slice" = withSweep
   (sweep =>
-    let slices =
-      flatMap
+    expectEqual
+      []
+      (flatMap
         (kv => match kv
           (k, WithheldSlice s) => [(k, s)]
           _ => [])
-        sweep.verdicts
-    let _ =
-      println
-        "wasm edge corpus: \{count slices} admitted programs hit a withheld exit/args slice (#4178): \{join ", " (map (ks => fst ks) slices)}"
-    expectEqual [] (filter (ks => not (elem (snd ks) ["exit", "args"])) slices))
+        sweep.verdicts))
 
--- A refused program that never executes the operation its row declares
--- (a scoped file bound with no file call inside) runs to completion; the host
+-- A refused program that never executes what it is refused for (a scoped file
+-- bound with no file call inside, an `exit` on a branch not taken) runs to completion; the host
 -- tests (playground/medaka_host_test.mjs) cover that a withheld call throws.
 -- Here every other refused program must be stopped by the withheld slice, and
 -- at least one must have reached one.

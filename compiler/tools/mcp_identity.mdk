@@ -20,7 +20,7 @@
 -- says that the call ran none.
 import json.{Json(..), jArray, jObject, get}
 import driver.source_stamp.{BuildSources(..)}
-import types.target_profile.{TargetProfile(..), selectedProfile}
+import types.target_profile.{profileName, selectedProfile}
 
 export
 identityKey : String
@@ -69,7 +69,7 @@ workerIdentity version stdlibDir sources emitter = jObject [
     "profile",
     match !selectedProfile
       None => JNull
-      Some (TargetProfile name _ _ _) => JString name,
+      Some profile => JString (profileName profile),
   ),
 ]
 
