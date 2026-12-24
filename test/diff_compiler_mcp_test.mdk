@@ -2580,6 +2580,112 @@ nearNamesRun dir =
 test "mcp medaka_find answers a part of a name, a module's qualifier and an unused library name" =
   withScratchDir nearNamesRun
 
+wordSearchLib : String
+wordSearchLib =
+  """{- | Greets a visitor by name.
+
+   The greeting is short. -}
+export
+greet : String -> String
+greet who = "hi " ++ who
+
+-- | How many visitors a room takes.
+export
+capacity : Int -> Int
+capacity rooms = rooms * 4
+
+-- a note for whoever maintains this, about visitors
+tally : Int -> Int
+tally n = n
+"""
+
+query : String -> (String, Json)
+query text = ("medaka_find", jObject [("query", JString text)])
+
+-- Several words describe a declaration: they are looked for in names, signatures and
+-- doc comments, of the library too.  One word is first a part of a name.
+wordSearchRun : String -> <Exec, IO, FileRead> Expectation
+wordSearchRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" wordSearchLib
+    sessionAnswers dir [
+      query "greets visitor",
+      query "visitor",
+      query "Array a -> Array b zip",
+      query "tall",
+      query "visitor zzzqq",
+      query "yyyqq zzzqq",
+      query "visit time",
+    ]
+  match staged
+    Err e => fail e
+    Ok [described, oneWord, typed, part, half, nothing, whole] => expectEach [
+      (
+        "words of a doc comment",
+        expectTextContainsAll
+          [
+            "1 declaration with `greets`, `visitor` in the name, the signature or the doc comment, 1 here.",
+            "greet (value) in lib",
+            "doc: Greets a visitor by name.",
+          ]
+          (resultText described),
+      ),
+      (
+        "one word that no name holds: the doc comments, and no plain comment",
+        expectAll [
+          expectTextContainsAll
+            [
+              "2 declarations with `visitor` in the name",
+              "greet (value) in lib",
+              "capacity (value) in lib",
+            ]
+            (resultText oneWord),
+          expectEqual False (contains "tally" (resultText oneWord)),
+        ],
+      ),
+      (
+        "a type, in the library without a scope",
+        expectTextContainsAll
+          ["zip (value) in array", "zip : Array a -> Array b -> Array (a, b)"]
+          (resultText typed),
+      ),
+      (
+        "a part of a name is a search by name",
+        expectTextContainsAll
+          ["1 symbol found, 1 here.", "tally (value, private) in lib"]
+          (resultText part),
+      ),
+      (
+        "no declaration with every word: those with the most",
+        expectTextContainsAll
+          [
+            "No declaration has all of `visitor`, `zzzqq` in the name, the signature or the doc comment. 2 declarations with 1 of them, 2 here.",
+            "greet (value) in lib",
+          ]
+          (resultText half),
+      ),
+      (
+        "words nothing holds",
+        expectTextContainsAll
+          [
+            "No declaration has `yyyqq`, `zzzqq` in the name, the signature or the doc comment.",
+          ]
+          (resultText nothing),
+      ),
+      (
+        "a word is held whole: `visit` is not in `visitor`, nor `time` in `timed`",
+        expectEqual
+          False
+          (contains "greet (value)" (resultText whole)
+            || contains "timed (value)" (resultText whole)),
+      ),
+    ]
+    Ok _ => fail "expected seven answers"
+
+test "mcp medaka_find searches names, signatures and doc comments by words" =
+  withScratchDir wordSearchRun
+
 importHintLib : String
 importHintLib =
   """export shout : String -> String

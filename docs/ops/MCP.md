@@ -229,6 +229,20 @@ snapshot of the project: the text of its files and of the library it reads, as t
 are on disk at the call. What a name means is the reference index's answer
 (`compiler/tools/refindex.mdk`), never a match by spelling.
 
+- A **`query` of several words, or a type,** is a search by words: the declarations
+  whose name, signature and doc comment together hold the words, in the project and
+  the library unless `scope` says otherwise (`join strings separator`,
+  `List a -> Int -> Option a`). A word is an identifier of two letters or more, in any
+  case, so a type variable and an arrow are none, and a small word such as `the` is
+  left out. It is held as a whole word: a plural for its singular, and a part of a
+  camel-case name for the name, so `lines` is in `readLines` and `time` is not in
+  `timed`. A type, a query with an arrow, is looked for in signatures alone, the
+  shortest first. The answer is the declarations that hold every word, those with more
+  of them in the name first, then in the signature; when none holds all, those that
+  hold the most, if that is half or more. The library's private declarations are left
+  out. A query of one word is a part of a name first, and a search by words when no
+  name holds it. The document then carries `matchedWords`, `wordsHeld` and
+  `inSignature` (`compiler/tools/word_search.mdk`).
 - A **`handle`** (`<snapshot>:<number>:<name>`) from a search names one symbol.
   Treat it as opaque. Once a file of the project or its library has changed, or
   in another server, it is refused with the search to repeat.

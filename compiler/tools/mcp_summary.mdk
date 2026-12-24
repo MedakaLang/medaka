@@ -497,9 +497,26 @@ searchSummary doc =
       []
       (cursor => ["More: repeat the call with `cursor` \{cursor}."])
       (textField "nextCursor" doc)
+  let here = "\{length rows} here"
+  let headline = match filterMap asString (items "matchedWords" doc)
+    [] => "\{counted (countField "total" doc) "symbol"} found, \{here}."
+    words =>
+      let listed = joinWith ", " (map (w => "`\{w}`") words)
+      let place =
+        if get "inSignature" doc == Some (JBool True) then
+          "the signature"
+        else
+          "the name, the signature or the doc comment"
+      let held = countField "wordsHeld" doc
+      if countField "total" doc == 0 then
+        "No declaration has \{listed} in \{place}."
+      else if held < length words then
+        "No declaration has all of \{listed} in \{place}. \{counted (countField "total" doc) "declaration"} with \{intToString held} of them, \{here}."
+      else
+        "\{counted (countField "total" doc) "declaration"} with \{listed} in \{place}, \{here}."
   joinWith
     "\n"
-    ("\{counted (countField "total" doc) "symbol"} found, \{length rows} here."
+    (headline
       :: flatMap (symbolRowLines True) rows ++ next ++ incompleteLines doc)
 
 -- A symbol on a line of its own, with what the row says of it below when [whole].

@@ -991,6 +991,8 @@ resolveHandle session stdlibDir handle = match split ":" handle
 tokensOf : Snapshot -> String -> List Tok
 tokensOf snap = recall snap snap.snTokens codeTokens
 
+-- The lines of a source, kept for the file last asked for.
+export
 linesOf : Snapshot -> String -> Array String
 linesOf snap = recall snap snap.snLines (textLines >> arrayFromList)
 
@@ -1666,6 +1668,7 @@ search snap wanted =
     |> sortOn ((r, s) => (r, s.syOrdinal))
     |> map snd
 
+export
 inScope : Scope -> Symbol -> Bool
 inScope Everywhere _ = True
 inScope InProject s = not s.syLibrary
@@ -1766,22 +1769,28 @@ docLine (s, Site _ loc) =
   if isMemberKind s.syKind then locLine loc else s.syFirst
 
 detail : Snapshot -> Symbol -> Site -> String -> Detail
-detail snap s site doc =
-  let (Site path loc) = site
+detail snap s site doc = Detail {
+  dtSymbol = s,
+  dtSite = site,
+  dtSignature = writtenAt snap s site,
+  dtDoc = doc,
+}
+
+{- | What a search shows of [s] beside its name: a value's signature, a member's
+   line, and the first lines of any other declaration. -}
+export
+signatureOf : Snapshot -> Symbol -> String
+signatureOf snap s = writtenAt snap s s.sySite
+
+writtenAt : Snapshot -> Symbol -> Site -> String
+writtenAt snap s (Site path loc) =
   let text = linesOf snap path
-  let written =
-    if isMemberKind s.syKind then
-      sliceLines text (locLine loc) (locLine loc)
-    else if s.syKind == KindValue then
-      sliceLines text s.syFirst (signatureEnd text s)
-    else
-      sliceLines text s.syFirst (min s.syLast (s.syFirst + 11))
-  Detail {
-    dtSymbol = s,
-    dtSite = site,
-    dtSignature = trim written,
-    dtDoc = doc,
-  }
+  trim (if isMemberKind s.syKind then
+    sliceLines text (locLine loc) (locLine loc)
+  else if s.syKind == KindValue then
+    sliceLines text s.syFirst (signatureEnd text s)
+  else
+    sliceLines text s.syFirst (min s.syLast (s.syFirst + 11)))
 
 -- A signature is shown whole; a function without one shows its first clause's line.
 signatureEnd : Array String -> Symbol -> Int
