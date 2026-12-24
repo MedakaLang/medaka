@@ -3216,8 +3216,10 @@ descriptorLink p hops =
         Ok target =>
           let next =
             if startsWith "/" target then target else appendComponent d target
+          -- A removed file is named by the path it had and ` (deleted)`.
           let written =
-            isSome (stringIndexOf ":[" target)
+            startsWith "/" target
+              || isSome (stringIndexOf ":[" target)
               || startsWith "anon_inode:" target
           if written && fileExists link && not (fileExists next) then
             Some link
