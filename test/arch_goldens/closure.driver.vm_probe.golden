@@ -45,7 +45,6 @@ backend.trmc_analysis
 backend.wasm_demand
 backend.wasm_fn_values
 backend.wasm_names
-backend.wasm_reach
 backend.wasm_symbol_names
 backend.wasm_symbols
 driver.diagnostic_value
@@ -220,5 +219,6 @@ types.tc_stamp
 types.tc_state
 types.tc_types
 types.tc_unify
+types.type_spelling
 types.typecheck
 types.value_main

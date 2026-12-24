@@ -395,8 +395,6 @@ stmtsFaults sc loc ((DoExpr e) :: rest) acc =
   stmtsFaults sc loc rest (walk sc loc e acc)
 stmtsFaults sc loc ((DoAssign _ e) :: rest) acc =
   stmtsFaults sc loc rest (walk sc loc e acc)
-stmtsFaults sc loc ((DoFieldAssign _ _ e) :: rest) acc =
-  stmtsFaults sc loc rest (walk sc loc e acc)
 stmtsFaults sc loc ((DoBind p e) :: rest) acc =
   let binders = patBinders p
   stmtsFaults

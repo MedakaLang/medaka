@@ -57,7 +57,6 @@ import support.ordmap.{
   omMapValues,
 }
 import support.util.{lenKey, reverseL, filterList, listLen}
-import backend.wasm_reach.{wasmReachFilter}
 import backend.emit_support.{eagerReachMap}
 import backend.trmc_analysis.{
   TrmcVerdicts(..),
@@ -71,7 +70,7 @@ import backend.trmc_analysis.{
   bindName,
 }
 
--- `wasmOnlyReach` is `Some` only on a plan from `buildEmitPlanReached`: the unit
+-- `wasmOnlyReach` is `Some` only on a plan from `prepareReachedWasmPlan`: the unit
 -- counts (top-level binds plus impl entries) before and after the dispatch-rooted
 -- reach filter, whose result the plan's other fields were computed over.  Reach is
 -- wasm-only because native whole mode emits every function but `@mdk_program_main`
@@ -292,33 +291,16 @@ buildEmitPlanWithIdentity : Backend ->
 buildEmitPlanWithIdentity target domain package prog =
   planOver target domain None omEmpty (planProgramIdentity package prog) prog
 
--- The wasm modules entries' builder: reach first, then every plan field over the
--- reached program, which is also the program the emitter must receive. The
--- complete runtime domain is retained separately from the reached selection.
+-- The Wasm plan of [reached], the part of [prog] a reach pass kept.  Identities are
+-- planned from [prog], so a symbol's name does not depend on what was dropped.
 export
-buildEmitPlanReached : List String ->
-  RuntimeExternDomain ->
+prepareReachedWasmPlan : RuntimeExternDomain ->
   OrdMap (List Int) ->
   CProgram ->
-  (EmitPlan, CProgram)
-buildEmitPlanReached valueRoots domain ctorFields prog =
-  buildEmitPlanReachedWithIdentity
-    valueRoots
-    domain
-    ctorFields
-    emptyPackage
-    prog
-
-export
-buildEmitPlanReachedWithIdentity : List String ->
-  RuntimeExternDomain ->
-  OrdMap (List Int) ->
-  PackageIdentity ->
   CProgram ->
   (EmitPlan, CProgram)
-buildEmitPlanReachedWithIdentity valueRoots domain ctorFields package prog =
-  let identity = planProgramIdentity package prog
-  let reached = wasmReachFilter valueRoots prog
+prepareReachedWasmPlan domain ctorFields prog reached =
+  let identity = planProgramIdentity emptyPackage prog
   let units = ReachUnits {
     total = programUnitCount prog,
     kept = programUnitCount reached,

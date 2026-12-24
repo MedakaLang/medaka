@@ -41,6 +41,7 @@ import ir.core_pass.{
   runPasses
 }
 import frontend.ast.{
+  declaredRecordFieldOrders,
   methodLevelConstraints,
   isWildPat,
   variantArity,
@@ -1862,8 +1863,12 @@ emitPassesWith specialize =
           p),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
-      namedPass "refold-lets" (_ p =>
-        refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
+      namedPass
+        "refold-lets"
+        (_ p =>
+          refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
+      -- before every pass that reads how many arguments a binding takes
+      namedPass "take-lambda-params" (_ p => takeLambdaParams p),
       namedPass
         "saturate-extern-calls"
         (c p => saturateExternCalls c.pcFacts c.pcDecls p),
@@ -2153,6 +2158,36 @@ etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
     (map (keepWholeGroup stillSplit) merged)
     mctx
     facts
+
+-- A top-level value whose body is a lambda literal becomes the function of that
+-- lambda's parameters, after the dictionaries it takes if it is constrained.  A
+-- call of `f = x y => e` then names its define, as a call of `f x y = e` does, and
+-- a self call in tail position is a jump.  Building the closure runs nothing, so
+-- no one can tell the two apart, provided no parameter can miss: a missed lambda
+-- parameter and a missed clause are reported at different places.  A function
+-- that returns a lambda is left alone: applied to its own arguments it makes that
+-- lambda's closure, which is cheaper to call than a partial application.  `main` is
+-- the entry, never a function.
+takeLambdaParams : CProgram -> CProgram
+takeLambdaParams (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
+  let canMiss = patCanMiss (siblingTable (cprogramCtorTypes prog))
+  CProgram
+    (map (takeBindLambda canMiss) groups)
+    ctors
+    ctorTypes
+    impls
+    mctx
+    facts
+
+takeBindLambda : (Pat -> Bool) -> CBind -> CBind
+takeBindLambda canMiss (b@(CBind name [CClause pats (CLam (params@(_ :: _)) body)] site bid)) =
+  if name /= "main"
+    && leadingDictParams pats == listLen pats
+    && not (anyList canMiss params) then
+    CBind name [CClause (pats ++ params) body] site bid
+  else
+    b
+takeBindLambda _ b = b
 
 -- An entry of a split group, paired with its lambda-merged expansion.
 pickMerged : EtaEnv ->
@@ -2738,46 +2773,6 @@ noteLocalFuns acc (e@(ELetGroup binds _)) =
   acc := map letBindName binds ++ !acc
   e
 noteLocalFuns _ e = e
-
--- ── the ONE authority on a record's field order (#1513) ──────────────────────
--- ctor name → [field label in declared order], from every DData named-field
--- (`ConNamed`) variant — records are the `data X = { … }` short form, whose
--- synthesized ctor is a ConNamed variant.  (`DInterface`/`DImpl` are themselves
--- named-field variants of the AST's `Decl` type — declared in ast.mdk via `data
--- Decl = … | DInterface { … }` — so a self-hosted compiler that destructures them
--- gets their orders through the `DData ConNamed` branch when ast.mdk is in `prog`.)
---
--- EXPORTED because both backends seed their field-order tables from it (#1513).
--- Before that they built those tables by SCANNING the lowered program for `CRecord`
--- construction sites, which is wrong in two independent directions and was silently
--- wrong in both:
---   * a record with no construction site the scan happens to walk is ABSENT, and the
---     label-only fallback then answers with a DIFFERENT record that owns the label —
---     a wrong `getelementptr` offset at exit 0, or a segfault when the colliding
---     fields are differently typed;
---   * the entry a scan does produce carries the FIRST CONSTRUCTION SITE's written
---     label order, so `R { g = …, f = … }` installed `[g, f]` as the layout of `R`
---     and every differently-ordered literal of `R` in the same program was laid out
---     inconsistently with it.
--- The declaration answers both: it is always present, it is independent of DCE and
--- of which expression positions any scan walks, and it is the only thing all four
--- record operations (create / access / update / pattern) can agree on.
-export
-declaredRecordFieldOrders : List Decl -> List (String, List String)
-declaredRecordFieldOrders prog = flatMap recPatFieldOrderEntries prog
-
-recPatFieldOrderEntries : Decl -> List (String, List String)
-recPatFieldOrderEntries (DData { dataCtors = variants }) =
-  flatMap variantNamedOrder variants
-recPatFieldOrderEntries (DAttrib _ inner) = recPatFieldOrderEntries inner
-recPatFieldOrderEntries _ = []
-
-variantNamedOrder : Variant -> List (String, List String)
-variantNamedOrder (Variant n (ConNamed fs _)) = [(n, map fieldLabel fs)]
-variantNamedOrder _ = []
-
-fieldLabel : Field -> String
-fieldLabel (Field n _) = n
 
 -- the single pattern rewrite: a record pattern becomes a positional constructor
 -- pattern over the type's declared field order; recurse into EVERY nested form.

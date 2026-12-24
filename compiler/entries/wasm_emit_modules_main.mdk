@@ -11,10 +11,8 @@ import types.extern_source.{externSourceHeadRows}
 --     -> types.typecheck.elaborateModules  (REAL core.mdk prelude + dict-passing)
 --     -> ir.core_ir_lower.lowerProgramEmitWith
 --     -> ir.dce.dceFilter  (prunes the real prelude to reached decls)
---     -> backend.emit_plan.buildEmitPlanReached  (#2359, via backend.wasm_reach: drops the impl bodies —
---        and the plain bindings only they reached — that no dispatchable method
---        name in this program can reach; see that module's header for the exact
---        notion of reachable)
+--     -> backend.wasm_reach.buildEmitPlanReachedWith  (the `wasm-reach` Core pass: drops the instances
+--        no reachable dictionary route names, and the bindings only they reached)
 --     -> backend.wasm_emit.emitProgram
 --
 -- so typeclass dispatch flows through the REAL `core.mdk` prelude (Eq/Ord/Num/
@@ -40,7 +38,6 @@ import types.typecheck.{
   preludeReturnPosDictNames,
 }
 import types.tc_types.{DriveOutputs}
-import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{
   ctorFieldTypeNames,
   validateFfiExternTypeNames,
@@ -50,11 +47,12 @@ import backend.wasm_emit.{
   emitProgram,
   makeWasmEmitInput,
 }
-import backend.emit_plan.{buildEmitPlanReached}
+import backend.wasm_reach.{buildEmitPlanReachedWith}
 import entries.entry_support.{
   driveEmitLocated,
-  wholeProgramConfigOfEnv,
+  wasmConfigOfEnv,
   lowerForEmit,
+  programOfRun,
   stampSiteFiles,
 }
 import support.timer.{statsEnabled, emitStats}
@@ -106,14 +104,16 @@ emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
       requirement
       (runtimeDomain (externDecls runtimeDecls))
       (ctorFieldTypeNames allDecls)
-  let config = asJitted (wholeProgramConfigOfEnv ())
+  let config = wasmConfigOfEnv ()
   let lowered = lowerForEmit config facts [] allDecls
-  let (plan, reached) =
-    buildEmitPlanReached
+  let (plan, reachRun) =
+    buildEmitPlanReachedWith
+      config
       (valueRoots allDecls0)
       (runtimeDomain (externDecls runtimeDecls))
       (inputCtorFloatFieldsW input)
       lowered
+  let reached = programOfRun reachRun
   let wat = emitProgram input plan reached
   -- MEDAKA_STATS reporting hook: the counts come from the plan, so the ratio is the
   -- reach filter's own notion of reachable.  Off by default, so ordinary emission

@@ -153,8 +153,8 @@ symbolPartsOfDecl index d range childLocs = match innerDecl d
   DTypeAlias { tyAliasName = name } => Some (name, 26, False, [])
   DNewtype { newtypeName = name } => Some (name, 23, False, [])
   DUse _ _ _ => None
-  DProp _ name _ _ => Some (name, 12, False, [])
-  DTest _ name _ => Some (name, 12, False, [])
+  DProp _ name _ _ _ => Some (name, 12, False, [])
+  DTest _ name _ _ => Some (name, 12, False, [])
   DEffect _ name _ _ _ _ => Some (name, 24, False, [])
   DAttrib _ _ => None  -- unreachable post innerDecl
 -- Variable

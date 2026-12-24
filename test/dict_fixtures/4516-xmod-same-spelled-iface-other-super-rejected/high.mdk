@@ -1,0 +1,5 @@
+-- A `Rank` whose super is `Hi`.
+import shape.{Hi(..)}
+
+export interface Rank a requires Hi a where
+  rank : a -> Int

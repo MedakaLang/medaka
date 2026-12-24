@@ -1,5 +1,5 @@
 # META
-source_lines=424
+source_lines=420
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -190,7 +190,6 @@ stmtExprs (DoExpr e) = [e]
 stmtExprs (DoBind _ e) = [e]
 stmtExprs (DoLet _ _ _ e _) = [e]
 stmtExprs (DoAssign _ e) = [e]
-stmtExprs (DoFieldAssign _ _ e) = [e]
 
 letBindExprs : LetBind -> List Expr
 letBindExprs (LetBind _ clauses _ _) = map ((FunClause _ body) => body) clauses
@@ -282,7 +281,6 @@ mapDoStmt g (DoExpr e) = DoExpr (g e)
 mapDoStmt g (DoBind p e) = DoBind p (g e)
 mapDoStmt g (DoLet m r p e site) = DoLet m r p (g e) site
 mapDoStmt g (DoAssign x e) = DoAssign x (g e)
-mapDoStmt g (DoFieldAssign x fs e) = DoFieldAssign x fs (g e)
 
 mapInterp : (Expr -> Expr) -> InterpPart -> InterpPart
 mapInterp _ (InterpStr s) = InterpStr s
@@ -309,8 +307,9 @@ mapDeclBodies f (d@(DInterface { methods, ... })) =
   DInterface { d | methods = map (mapIfaceMethod f) methods }
 mapDeclBodies f (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (mapImplMethod f) methods }
-mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
-mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
+mapDeclBodies f (DProp pub name params loc body) =
+  DProp pub name params loc (f body)
+mapDeclBodies f (DTest pub name loc body) = DTest pub name loc (f body)
 mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
 mapDeclBodies f (DLetGroup pub binds) = DLetGroup pub (map (mapLetBind f) binds)
 mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
@@ -334,8 +333,9 @@ declBodies (DFunDef _ name ps body _ _) = [DeclBody (OwnerClause name ps) body]
 declBodies (DData { dataName = _, ... }) = []
 declBodies (DUse _ _ _) = []
 declBodies (DEffect _ _ _ _ _ _) = []
-declBodies (DProp _ name params body) = [DeclBody (OwnerProp name params) body]
-declBodies (DTest _ name body) = [DeclBody (OwnerTest name) body]
+declBodies (DProp _ name params _ body) =
+  [DeclBody (OwnerProp name params) body]
+declBodies (DTest _ name _ body) = [DeclBody (OwnerTest name) body]
 declBodies (DInterface { ifaceOrigin = _, name, methods, ... }) =
   flatMap (ifaceDefaultBody name) methods
 declBodies (DImpl { implOrigin = _, iface, methods, ... }) =
@@ -363,9 +363,6 @@ letGroupBodies (LetBind name clauses _ _) =
 
 -- First ELoc span in a pre-order traversal of an expr (None if the subtree has
 -- no ELoc wrapper).  Pre-order so it matches map_expr's outermost-first order.
--- Exported for `tools/test_runner.mdk`'s `exprLine`, which needs exactly this
--- deep-pre-order judgment to locate a `test "…"`/`prop "…"` body whose head is
--- a `let`/`match`/lambda and therefore carries no `ELoc` of its own.
 export
 firstExprLoc : Expr -> Option Loc
 firstExprLoc (ELoc l _) = Some l
@@ -425,7 +422,6 @@ stmtLoc (DoExpr e) = firstExprLoc e
 stmtLoc (DoBind _ e) = firstExprLoc e
 stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
 stmtLoc (DoAssign _ e) = firstExprLoc e
-stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "PropParam" false) (mem "Section" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
@@ -530,7 +526,6 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "stmtExprs" ((PCon "DoBind" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "stmtExprs" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EListLit (EVar "e")))
 (DFunDef false "stmtExprs" ((PCon "DoAssign" PWild (PVar "e"))) (EListLit (EVar "e")))
-(DFunDef false "stmtExprs" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EListLit (EVar "e")))
 (DTypeSig false "letBindExprs" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "letBindExprs" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "map") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EVar "body"))) (EVar "clauses")))
 (DTypeSig false "sectionExprs" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "Expr"))))
@@ -599,7 +594,6 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EVar "g") (EVar "e"))) (EVar "site")))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
-(DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EVar "g") (EVar "e"))))
 (DTypeSig false "mapInterp" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "mapInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
@@ -609,8 +603,8 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "loc")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EApp (EVar "f") (EVar "body"))))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "mapLetBind") (EVar "f"))) (EVar "binds"))))
 (DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
@@ -626,8 +620,8 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "declBodies" ((PRec "DData" ((rf "dataName" PWild)) true)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DUse" PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DEffect" PWild PWild PWild PWild PWild PWild)) (EListLit))
-(DFunDef false "declBodies" ((PCon "DProp" PWild (PVar "name") (PVar "params") (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EApp (EVar "OwnerProp") (EVar "name")) (EVar "params"))) (EVar "body"))))
-(DFunDef false "declBodies" ((PCon "DTest" PWild (PVar "name") (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EVar "OwnerTest") (EVar "name"))) (EVar "body"))))
+(DFunDef false "declBodies" ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EApp (EVar "OwnerProp") (EVar "name")) (EVar "params"))) (EVar "body"))))
+(DFunDef false "declBodies" ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EVar "OwnerTest") (EVar "name"))) (EVar "body"))))
 (DFunDef false "declBodies" ((PRec "DInterface" ((rf "ifaceOrigin" PWild) (rf "name" None) (rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (EApp (EVar "ifaceDefaultBody") (EVar "name"))) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "implOrigin" PWild) (rf "iface" None) (rf "methods" None)) true)) (EApp (EApp (EVar "map") (EApp (EVar "implMethodBody") (EVar "iface"))) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DTypeAlias" ((rf "tyAliasName" PWild)) true)) (EListLit))
@@ -682,7 +676,6 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "stmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
 (DFunDef false "stmtLoc" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "firstExprLoc") (EVar "e")))
 (DFunDef false "stmtLoc" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "PropParam" false) (mem "Section" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
@@ -787,7 +780,6 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "stmtExprs" ((PCon "DoBind" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "stmtExprs" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EListLit (EVar "e")))
 (DFunDef false "stmtExprs" ((PCon "DoAssign" PWild (PVar "e"))) (EListLit (EVar "e")))
-(DFunDef false "stmtExprs" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EListLit (EVar "e")))
 (DTypeSig false "letBindExprs" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "letBindExprs" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EVar "body"))) (EVar "clauses")))
 (DTypeSig false "sectionExprs" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "Expr"))))
@@ -856,7 +848,6 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EVar "g") (EVar "e"))) (EVar "site")))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoAssign" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
-(DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoFieldAssign" (PVar "x") (PVar "fs") (PVar "e"))) (EApp (EApp (EApp (EVar "DoFieldAssign") (EVar "x")) (EVar "fs")) (EApp (EVar "g") (EVar "e"))))
 (DTypeSig false "mapInterp" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "InterpPart") (TyCon "InterpPart"))))
 (DFunDef false "mapInterp" (PWild (PCon "InterpStr" (PVar "s"))) (EApp (EVar "InterpStr") (EVar "s")))
 (DFunDef false "mapInterp" ((PVar "g") (PCon "InterpExpr" (PVar "e"))) (EApp (EVar "InterpExpr") (EApp (EVar "g") (EVar "e"))))
@@ -866,8 +857,8 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapIfaceMethod") (EVar "f"))) (EVar "methods"))))))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapImplMethod") (EVar "f"))) (EVar "methods"))))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EApp (EVar "f") (EVar "body"))))
-(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "loc")) (EApp (EVar "f") (EVar "body"))))
+(DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EApp (EVar "f") (EVar "body"))))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclBodies") (EVar "f")) (EVar "d"))))
 (DFunDef false "mapDeclBodies" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapLetBind") (EVar "f"))) (EVar "binds"))))
 (DFunDef false "mapDeclBodies" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
@@ -883,8 +874,8 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "declBodies" ((PRec "DData" ((rf "dataName" PWild)) true)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DUse" PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DEffect" PWild PWild PWild PWild PWild PWild)) (EListLit))
-(DFunDef false "declBodies" ((PCon "DProp" PWild (PVar "name") (PVar "params") (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EApp (EVar "OwnerProp") (EVar "name")) (EVar "params"))) (EVar "body"))))
-(DFunDef false "declBodies" ((PCon "DTest" PWild (PVar "name") (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EVar "OwnerTest") (EVar "name"))) (EVar "body"))))
+(DFunDef false "declBodies" ((PCon "DProp" PWild (PVar "name") (PVar "params") PWild (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EApp (EVar "OwnerProp") (EVar "name")) (EVar "params"))) (EVar "body"))))
+(DFunDef false "declBodies" ((PCon "DTest" PWild (PVar "name") PWild (PVar "body"))) (EListLit (EApp (EApp (EVar "DeclBody") (EApp (EVar "OwnerTest") (EVar "name"))) (EVar "body"))))
 (DFunDef false "declBodies" ((PRec "DInterface" ((rf "ifaceOrigin" PWild) (rf "name" None) (rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ifaceDefaultBody") (EVar "name"))) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "implOrigin" PWild) (rf "iface" None) (rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EApp (EVar "implMethodBody") (EVar "iface"))) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DTypeAlias" ((rf "tyAliasName" PWild)) true)) (EListLit))
@@ -939,4 +930,3 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "stmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
 (DFunDef false "stmtLoc" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "firstExprLoc") (EVar "e")))
 (DFunDef false "stmtLoc" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))

@@ -17,7 +17,6 @@ import frontend.ast.{
   Decl(..), ExternDecl(..), Expr(..), Loc(..), noDeclLoc, noBinderId
 }
 import frontend.marker.{declRefs, localBoundNames}
-import frontend.ast_walk.{firstExprLoc}
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), eval, extendEnv, envFrameCells, force,
   ppValue
@@ -32,29 +31,15 @@ import hash_map.{HashMap, new, insertInPlace, has, getOr}
 export
 hasTests : List Decl -> Bool
 hasTests [] = False
-hasTests ((DTest _ _ _) :: _) = True
+hasTests ((DTest _ _ _ _) :: _) = True
 hasTests (_ :: rest) = hasTests rest
-
--- Line number of a body expr: the first `ELoc` in a pre-order walk, or 0 when
--- the subtree carries none.  A shallow peel is not enough — a `test`/`prop`
--- body headed by `let`, `match`, `if` or a lambda is NOT itself `ELoc`-wrapped
--- (nor is an `EBinOp`; parser.mdk, `stripLoc1`'s comment: "binop levels stay
--- unwrapped"), so the line has to come from the first located sub-expression.
--- The deep walk is `resolve`'s `firstExprLoc` rather than a sixth private
--- fork of it (ast.mdk, "Loc plumbing": the Expr walkers stay per-judgment, but
--- this IS that judgment).
-export
-exprLine : Expr -> Int
-exprLine e = match firstExprLoc e
-  Some (Loc _ l _ _ _) => l
-  None => 0
 
 -- Each `test "…" = body` as (name, line, body), in source order.
 export
 collectTests : List Decl -> List (String, Int, Expr)
 collectTests [] = []
-collectTests ((DTest _ name body) :: rest) =
-  (name, exprLine body, body) :: collectTests rest
+collectTests ((DTest _ name (Loc _ line _ _ _) body) :: rest) =
+  (name, line, body) :: collectTests rest
 collectTests ((DAttrib _ d) :: rest) = collectTests (d :: rest)
 collectTests (_ :: rest) = collectTests rest
 

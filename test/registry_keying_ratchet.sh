@@ -692,15 +692,15 @@ echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom 
 # (test/eval_modules_fixtures/ctor_collision_named_field_pass). That is NOT
 # FOUND, not SAFE; nobody should cite it as a proof of absence. IMPL SELECTION
 # over a collided record name is a separate question this table does not answer.
-ceval_cfo=$(printf '%s\n' "$ceval_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders allDecls')
+ceval_cfo=$(printf '%s\n' "$ceval_body" | grep -Fc 'ctorFieldOrdersRef := declaredRecordFieldOrders allDecls')
 withA_cfo=$(printf '%s\n' "$withA_body" | grep -Fc 'ctorFieldOrdersRef :=')
 root_builder_cfo=$(printf '%s\n' "$root_builder_body" | grep -Fc 'ctorFieldOrdersRef :=')
 root_env_cfo=$(printf '%s\n' "$root_env_body" | grep -Fc 'ctorFieldOrdersRef :=')
 root_eval_env_cfo=$(printf '%s\n' "$root_eval_env_body" | grep -Fc 'ctorFieldOrdersRef :=')
 cevalMainOf_body=$(body_of "$CIE" '^cevalMainOf facts decls prog =')
 cevalOutputOf_body=$(body_of "$CIE" '^cevalOutputOf facts decls prog =')
-cevalMainOf_cfo=$(printf '%s\n' "$cevalMainOf_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders decls')
-cevalOutputOf_cfo=$(printf '%s\n' "$cevalOutputOf_body" | grep -Fc 'ctorFieldOrdersRef := buildCtorFieldOrders decls')
+cevalMainOf_cfo=$(printf '%s\n' "$cevalMainOf_body" | grep -Fc 'ctorFieldOrdersRef := declaredRecordFieldOrders decls')
+cevalOutputOf_cfo=$(printf '%s\n' "$cevalOutputOf_body" | grep -Fc 'ctorFieldOrdersRef := declaredRecordFieldOrders decls')
 total_cfo=$(grep -F -c 'ctorFieldOrdersRef :=' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
 if [ "$ceval_cfo" -ne 1 ] || [ "$withA_cfo" -ne 0 ] || [ "$root_builder_cfo" -ne 1 ] || \
    [ "$root_env_cfo" -ne 0 ] || [ "$root_eval_env_cfo" -ne 0 ] || \

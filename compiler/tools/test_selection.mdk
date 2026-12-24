@@ -112,12 +112,12 @@ loadTargetPins target = do
 
 propNamesOf : List Decl -> List String
 propNamesOf [] = []
-propNamesOf ((DProp _ name _ _) :: rest) = name :: propNamesOf rest
+propNamesOf ((DProp _ name _ _ _) :: rest) = name :: propNamesOf rest
 propNamesOf (_ :: rest) = propNamesOf rest
 
 testNamesOf : List Decl -> List String
 testNamesOf [] = []
-testNamesOf ((DTest _ name _) :: rest) = name :: testNamesOf rest
+testNamesOf ((DTest _ name _ _) :: rest) = name :: testNamesOf rest
 testNamesOf (_ :: rest) = testNamesOf rest
 
 export
@@ -143,7 +143,7 @@ propRequestsForGo : TargetPins ->
 propRequestsForGo pins engine seed cases xs0 = go xs0
   where
     go [] = []
-    go ((DProp _ name _ _) :: rest) =
+    go ((DProp _ name _ _ _) :: rest) =
       let request = match targetPin pins PropPin name engine
         Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
         None => PropRequest name seed cases

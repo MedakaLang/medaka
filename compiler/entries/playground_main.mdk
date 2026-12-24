@@ -184,7 +184,7 @@ import backend.wasm_emit.{
   emitProgram,
   makeWasmEmitInput,
 }
-import backend.emit_plan.{buildEmitPlanReached}
+import backend.wasm_reach.{buildEmitPlanReached}
 import types.tc_mark.{constrainedSigNames}
 
 -- ARG CONTRACT (Stage 3): the FIRST arg is a MODE, dispatched below.
@@ -783,8 +783,8 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
       (runtimeDomain (externDecls runtimeDecls))
       (ctorFieldTypeNames allDecls)
   -- Mirrors wasm_emit_modules_main.emitTail: bind the lowered
-  -- program, then drop the impl bodies (and the plain bindings only they
-  -- reached) that no dispatchable method name in this program can reach.  Without
+  -- program, then drop the instances no reachable dictionary route names (and the
+  -- plain bindings only they reached).  Without
   -- this the in-browser compiler emitted ~84k lines of WAT for a one-line program.
   let lowered =
     lowerProgramEmitChecked (asJitted wholeProgramConfig) facts [] allDecls

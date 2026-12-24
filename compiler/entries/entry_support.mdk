@@ -29,7 +29,9 @@ import types.program_facts.{
 }
 import frontend.parser.{parse}
 import ir.core_ir.{CProgram}
+import backend.wasm_reach.{wasmRoutePassNames}
 import ir.core_pass.{
+  asJitted,
   LintWhen(..),
   PassConfig(..),
   PassRun(..),
@@ -1332,7 +1334,12 @@ sitePath (Some base) path =
 -- value outside those is a usage error naming the valid ones.
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
-passConfigOfEnv () =
+passConfigOfEnv () = passConfigFor []
+
+-- `passConfigOfEnv` for an entry that also runs the passes [ownPasses], which
+-- `MEDAKA_DUMP_CORE_AFTER` may then name.
+passConfigFor : List String -> <IO> PassConfig
+passConfigFor ownPasses =
   let lintWhen =
     switchOrFail
       "MEDAKA_CORE_LINT"
@@ -1341,7 +1348,9 @@ passConfigOfEnv () =
   let dumps =
     switchOrFail
       "MEDAKA_DUMP_CORE_AFTER"
-      (dumpSwitch emitPassNames (getEnv "MEDAKA_DUMP_CORE_AFTER"))
+      (dumpSwitch
+        (emitPassNames ++ ownPasses)
+        (getEnv "MEDAKA_DUMP_CORE_AFTER"))
       []
   let jittedOn =
     switchOrFail
@@ -1376,6 +1385,14 @@ wholeProgramConfigOfEnv : Unit -> <IO> PassConfig
 wholeProgramConfigOfEnv () =
   let config = passConfigOfEnv ()
   { config | wholeProgram = True }
+
+-- `wholeProgramConfigOfEnv` for the Wasm modules entry, whose JIT and own reach
+-- pass follow the lowering.
+export
+wasmConfigOfEnv : Unit -> <IO> PassConfig
+wasmConfigOfEnv () =
+  let config = passConfigFor wasmRoutePassNames
+  asJitted { config | wholeProgram = True }
 
 -- The switch's value, or a usage error naming [switch] that ends the process;
 -- [unused] only stands in for the value an exit never returns.

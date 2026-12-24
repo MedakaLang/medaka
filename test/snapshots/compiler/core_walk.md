@@ -1,5 +1,5 @@
 # META
-source_lines=576
+source_lines=564
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -14,6 +14,7 @@ stages=DESUGAR,MARK
 -- refers to arms by index, and the walk keeps every arm in place, so the tree
 -- stays valid.
 
+import frontend.ast as A
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
 import support.util.{fallthroughName}
@@ -89,20 +90,7 @@ patBinders p = patBindings p
 -- Binder identities follow the same order and first-alternative rule as names.
 export
 patBinderIds : Pat -> List (String, BinderId)
-patBinderIds (PVar x _ id) = [(x, id)]
-patBinderIds (PAs x _ id p) = (x, id) :: patBinderIds p
-patBinderIds (PCon _ _ ps) = flatMap patBinderIds ps
-patBinderIds (PCons h t) = patBinderIds h ++ patBinderIds t
-patBinderIds (PTuple ps) = flatMap patBinderIds ps
-patBinderIds (PList ps) = flatMap patBinderIds ps
-patBinderIds (PRec _ _ fields _) = flatMap fieldBinderIds fields
-patBinderIds (POr (p :: _)) = patBinderIds p
-patBinderIds (PAnn p _) = patBinderIds p
-patBinderIds (PWild | PLit _ | PRng _ _ _ | POr []) = []
-
-fieldBinderIds : RecPatField -> List (String, BinderId)
-fieldBinderIds (RecPatField name _ id None) = [(name, id)]
-fieldBinderIds (RecPatField _ _ _ (Some pat)) = patBinderIds pat
+patBinderIds p = A.patBinders p
 
 -- Every name a guard binds: a pattern guard's pattern binders, none for a test.
 export
@@ -579,6 +567,7 @@ isFallthrough : CExpr -> Bool
 isFallthrough (CVar x _) = x == fallthroughName
 isFallthrough _ = False
 # DESUGAR
+(DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
@@ -602,19 +591,7 @@ isFallthrough _ = False
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
 (DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
-(DFunDef false "patBinderIds" ((PCon "PVar" (PVar "x") PWild (PVar "id"))) (EListLit (ETuple (EVar "x") (EVar "id"))))
-(DFunDef false "patBinderIds" ((PCon "PAs" (PVar "x") PWild (PVar "id") (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EVar "id")) (EApp (EVar "patBinderIds") (EVar "p"))))
-(DFunDef false "patBinderIds" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBinderIds")) (EVar "ps")))
-(DFunDef false "patBinderIds" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBinderIds") (EVar "h")) (EApp (EVar "patBinderIds") (EVar "t"))))
-(DFunDef false "patBinderIds" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBinderIds")) (EVar "ps")))
-(DFunDef false "patBinderIds" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patBinderIds")) (EVar "ps")))
-(DFunDef false "patBinderIds" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "fieldBinderIds")) (EVar "fields")))
-(DFunDef false "patBinderIds" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBinderIds") (EVar "p")))
-(DFunDef false "patBinderIds" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBinderIds") (EVar "p")))
-(DFunDef false "patBinderIds" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
-(DTypeSig false "fieldBinderIds" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
-(DFunDef false "fieldBinderIds" ((PCon "RecPatField" (PVar "name") PWild (PVar "id") (PCon "None"))) (EListLit (ETuple (EVar "name") (EVar "id"))))
-(DFunDef false "fieldBinderIds" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "pat")))) (EApp (EVar "patBinderIds") (EVar "pat")))
+(DFunDef false "patBinderIds" ((PVar "p")) (EApp (EVar "A.patBinders") (EVar "p")))
 (DTypeSig true "guardBinders" (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardBinders" ((PCon "CGBind" (PVar "p") PWild)) (EApp (EVar "patBinders") (EVar "p")))
 (DFunDef false "guardBinders" ((PCon "CGBool" PWild)) (EListLit))
@@ -850,6 +827,7 @@ isFallthrough _ = False
 (DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
 (DFunDef false "isFallthrough" (PWild) (EVar "False"))
 # MARK
+(DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
@@ -873,19 +851,7 @@ isFallthrough _ = False
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
 (DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
-(DFunDef false "patBinderIds" ((PCon "PVar" (PVar "x") PWild (PVar "id"))) (EListLit (ETuple (EVar "x") (EVar "id"))))
-(DFunDef false "patBinderIds" ((PCon "PAs" (PVar "x") PWild (PVar "id") (PVar "p"))) (EBinOp "::" (ETuple (EVar "x") (EVar "id")) (EApp (EVar "patBinderIds") (EVar "p"))))
-(DFunDef false "patBinderIds" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBinderIds")) (EVar "ps")))
-(DFunDef false "patBinderIds" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "++" (EApp (EVar "patBinderIds") (EVar "h")) (EApp (EVar "patBinderIds") (EVar "t"))))
-(DFunDef false "patBinderIds" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBinderIds")) (EVar "ps")))
-(DFunDef false "patBinderIds" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patBinderIds")) (EVar "ps")))
-(DFunDef false "patBinderIds" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "fieldBinderIds")) (EVar "fields")))
-(DFunDef false "patBinderIds" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "patBinderIds") (EVar "p")))
-(DFunDef false "patBinderIds" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patBinderIds") (EVar "p")))
-(DFunDef false "patBinderIds" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild) (PCon "POr" (PList)))) (EListLit))
-(DTypeSig false "fieldBinderIds" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
-(DFunDef false "fieldBinderIds" ((PCon "RecPatField" (PVar "name") PWild (PVar "id") (PCon "None"))) (EListLit (ETuple (EVar "name") (EVar "id"))))
-(DFunDef false "fieldBinderIds" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "pat")))) (EApp (EVar "patBinderIds") (EVar "pat")))
+(DFunDef false "patBinderIds" ((PVar "p")) (EApp (EVar "A.patBinders") (EVar "p")))
 (DTypeSig true "guardBinders" (TyFun (TyCon "CGuard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardBinders" ((PCon "CGBind" (PVar "p") PWild)) (EApp (EVar "patBinders") (EVar "p")))
 (DFunDef false "guardBinders" ((PCon "CGBool" PWild)) (EListLit))

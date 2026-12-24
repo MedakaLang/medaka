@@ -46,7 +46,7 @@ import backend.package_plan.{
   planPackage, PackagePlan(..), PackageInstance(..), instanceRows, methodRows
 }
 import backend.emit_target.{Backend(..)}
-import backend.dispatch_reach.{reachClosedProgram}
+import backend.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Expr(..), Lit(..), externDecls, declBinderNames}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
@@ -186,7 +186,7 @@ reachedFrom owner declarations program =
     filter
       (name => not (isModuleMain sourceFacts name))
       (valueRoots declarations)
-  reachClosedProgram (entries ++ initializers) program
+  reachProgram (entries ++ initializers) program
 
 -- Whether a library unit's declaration is lowered with the user modules: a
 -- declaration with no body, or a clause or signature of a driver pin in [pins].
@@ -231,8 +231,8 @@ bodiless (DAttrib attrs inner) = DAttrib attrs (bodiless inner)
 bodiless (d@(DFunDef pub name pats _ loc binder)) =
   if isDriverPin name then d else DFunDef pub name pats droppedBody loc binder
 bodiless (d@(DImpl {})) = DImpl { d | methods = [] }
-bodiless (DTest pub name _) = DTest pub name droppedBody
-bodiless (DProp pub name params _) = DProp pub name params droppedBody
+bodiless (DTest pub name loc _) = DTest pub name loc droppedBody
+bodiless (DProp pub name params loc _) = DProp pub name params loc droppedBody
 -- Every other declaration is kept whole: none has a body the linked lowering
 -- drops, and naming its import form would make this module an import reader.
 -- lint-disable-next-line rule-walker-wildcard
@@ -1268,7 +1268,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "PackagePlan" true) (mem "PackageInstance" true) (mem "instanceRows" false) (mem "methodRows" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
-(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachClosedProgram" false))))
+(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "externDecls" false) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
@@ -1295,7 +1295,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig false "lowerUserVm" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "CProgram")))))))))
 (DFunDef false "lowerUserVm" ((PVar "rows") (PVar "libs") (PVar "config") (PVar "owner") (PVar "facts") (PVar "pins") (PVar "units")) (EBlock (DoLet false false (PVar "declarations") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EIf (EApp (EApp (EVar "elem") (EVar "mid")) (EVar "libs")) (EApp (EApp (EVar "filter") (EApp (EVar "libraryDeclaration") (EVar "pins"))) (EVar "decls")) (EVar "decls")))) (EVar "units"))) (DoExpr (EApp (EApp (EApp (EVar "reachedFrom") (EVar "owner")) (EVar "declarations")) (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitLinked") (EVar "rows")) (EVar "config")) (EVar "facts")) (EApp (EVar "dceFilter") (EVar "declarations")))))))
 (DTypeSig false "reachedFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "reachedFrom" ((PVar "owner") (PVar "declarations") (PVar "program")) (EBlock (DoLet false false (PCon "CProgram" (PVar "bindings") PWild PWild PWild PWild (PVar "sourceFacts")) (EVar "program")) (DoLet false false (PVar "entries") (EApp (EApp (EVar "flatMap") (ELam ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "sourceFacts")) (EVar "name")) (EVar "owner"))) (EListLit (EVar "name")) (EListLit)))) (EVar "bindings"))) (DoLet false false (PVar "initializers") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name"))))) (EApp (EVar "valueRoots") (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "reachClosedProgram") (EBinOp "++" (EVar "entries") (EVar "initializers"))) (EVar "program")))))
+(DFunDef false "reachedFrom" ((PVar "owner") (PVar "declarations") (PVar "program")) (EBlock (DoLet false false (PCon "CProgram" (PVar "bindings") PWild PWild PWild PWild (PVar "sourceFacts")) (EVar "program")) (DoLet false false (PVar "entries") (EApp (EApp (EVar "flatMap") (ELam ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "sourceFacts")) (EVar "name")) (EVar "owner"))) (EListLit (EVar "name")) (EListLit)))) (EVar "bindings"))) (DoLet false false (PVar "initializers") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name"))))) (EApp (EVar "valueRoots") (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "reachProgram") (EBinOp "++" (EVar "entries") (EVar "initializers"))) (EVar "program")))))
 (DTypeSig false "libraryDeclaration" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "libraryDeclaration" ((PVar "pins") (PCon "DAttrib" PWild (PVar "inner"))) (EApp (EApp (EVar "libraryDeclaration") (EVar "pins")) (EVar "inner")))
 (DFunDef false "libraryDeclaration" (PWild (PRec "DData" () true)) (EVar "True"))
@@ -1315,8 +1315,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodiless" ((PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "bodiless") (EVar "inner"))))
 (DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EVar "isDriverPin") (EVar "name")) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
 (DFunDef false "bodiless" ((PAs "d" (PRec "DImpl" () false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EListLit)))))
-(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "droppedBody")))
-(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "loc")) (EVar "droppedBody")))
 (DFunDef false "bodiless" ((PVar "d")) (EVar "d"))
 (DTypeSig false "droppedBody" (TyCon "Expr"))
 (DFunDef false "droppedBody" () (EApp (EVar "ELit") (EApp (EVar "LInt") (ELit (LInt 0)))))
@@ -1475,7 +1475,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "PackagePlan" true) (mem "PackageInstance" true) (mem "instanceRows" false) (mem "methodRows" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
-(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachClosedProgram" false))))
+(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "externDecls" false) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
@@ -1502,7 +1502,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DTypeSig false "lowerUserVm" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "CProgram")))))))))
 (DFunDef false "lowerUserVm" ((PVar "rows") (PVar "libs") (PVar "config") (PVar "owner") (PVar "facts") (PVar "pins") (PVar "units")) (EBlock (DoLet false false (PVar "declarations") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "mid")) (EVar "libs")) (EApp (EApp (EMethodRef "filter") (EApp (EVar "libraryDeclaration") (EVar "pins"))) (EVar "decls")) (EVar "decls")))) (EVar "units"))) (DoExpr (EApp (EApp (EApp (EVar "reachedFrom") (EVar "owner")) (EVar "declarations")) (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitLinked") (EVar "rows")) (EVar "config")) (EVar "facts")) (EApp (EVar "dceFilter") (EVar "declarations")))))))
 (DTypeSig false "reachedFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "reachedFrom" ((PVar "owner") (PVar "declarations") (PVar "program")) (EBlock (DoLet false false (PCon "CProgram" (PVar "bindings") PWild PWild PWild PWild (PVar "sourceFacts")) (EVar "program")) (DoLet false false (PVar "entries") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "sourceFacts")) (EVar "name")) (EVar "owner"))) (EListLit (EVar "name")) (EListLit)))) (EVar "bindings"))) (DoLet false false (PVar "initializers") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name"))))) (EApp (EVar "valueRoots") (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "reachClosedProgram") (EBinOp "++" (EVar "entries") (EVar "initializers"))) (EVar "program")))))
+(DFunDef false "reachedFrom" ((PVar "owner") (PVar "declarations") (PVar "program")) (EBlock (DoLet false false (PCon "CProgram" (PVar "bindings") PWild PWild PWild PWild (PVar "sourceFacts")) (EVar "program")) (DoLet false false (PVar "entries") (EApp (EApp (EDictApp "flatMap") (ELam ((PCon "CBind" (PVar "name") PWild PWild PWild)) (EIf (EBinOp "&&" (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name")) (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "sourceFacts")) (EVar "name")) (EVar "owner"))) (EListLit (EVar "name")) (EListLit)))) (EVar "bindings"))) (DoLet false false (PVar "initializers") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "isModuleMain") (EVar "sourceFacts")) (EVar "name"))))) (EApp (EVar "valueRoots") (EVar "declarations")))) (DoExpr (EApp (EApp (EVar "reachProgram") (EBinOp "++" (EVar "entries") (EVar "initializers"))) (EVar "program")))))
 (DTypeSig false "libraryDeclaration" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "libraryDeclaration" ((PVar "pins") (PCon "DAttrib" PWild (PVar "inner"))) (EApp (EApp (EVar "libraryDeclaration") (EVar "pins")) (EVar "inner")))
 (DFunDef false "libraryDeclaration" (PWild (PRec "DData" () true)) (EVar "True"))
@@ -1522,8 +1522,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodiless" ((PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "bodiless") (EVar "inner"))))
 (DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EVar "isDriverPin") (EVar "name")) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
 (DFunDef false "bodiless" ((PAs "d" (PRec "DImpl" () false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EListLit)))))
-(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "droppedBody")))
-(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "loc")) (EVar "droppedBody")))
 (DFunDef false "bodiless" ((PVar "d")) (EVar "d"))
 (DTypeSig false "droppedBody" (TyCon "Expr"))
 (DFunDef false "droppedBody" () (EApp (EVar "ELit") (EApp (EVar "LInt") (ELit (LInt 0)))))

@@ -1,0 +1,11 @@
+-- A type's references are its annotations, and a constructor of its name is not one.
+
+data Tint = Tint Int | Clear
+
+blend : Tint -> Tint -> Tint
+blend a _ = a
+
+shade : List Tint -> Int
+shade _ = 1
+
+plain = Tint 3

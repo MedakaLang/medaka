@@ -1,5 +1,5 @@
 # META
-source_lines=672
+source_lines=678
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_pat: pattern inference: literal, constructor, tuple, list, record and existential-opening
@@ -51,7 +51,7 @@ import types.tc_diag_text.{
 import types.tc_state.{dynAtIfSome}
 import types.tc_env.{lookupCtor, lookupHeadRecord}
 import types.tc_diag.{
-  erredDuring, pushTypeError, pushTypeErrorAt, recordTypeError
+  erredDuring, pushTypeError, pushTypeErrorAt, recordTypeError, typeScopeHere
 }
 import types.tc_unify.{
   bindFrom,
@@ -88,6 +88,7 @@ import frontend.ast.{
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
+import types.tc_diag_text.{mismatchSides}
 import types.publish.{TcDiag(..)}
 import support.util.{anyList, i64HalvesLiteral, lookupAssoc, u64HalvesHex}
 import types.effect_rows.{Effvar}
@@ -253,10 +254,15 @@ joinOrBinder env k binds (name, scheme@(Forall _ _ _ _ _ t1)) =
       let (erred, slot) =
         erredDuring env.teDyn.dcModule (_ => operandSlot env.teDyn t1 t2)
       if erred then
+        let (first, other) =
+          mismatchSides
+            (typeScopeHere env.teDyn.dcModule)
+            (normalize t1)
+            (normalize t2)
         pushTypeError
           env.teDyn.dcModule
           TOrPatternBinderTypes
-          "the alternatives of an or-pattern must bind `\{name}` at one type, but alternative 1 binds it as \{ppMono (normalize t1)} and alternative \{intToString k} as \{ppMono (normalize t2)}"
+          "the alternatives of an or-pattern must bind `\{name}` at one type, but alternative 1 binds it as \{first} and alternative \{intToString k} as \{other}"
       (name, monoScheme slot)
 
 -- range pattern `lo..hi` / `lo..=hi`: Int, Char, byte and fixed-width bounds
@@ -682,7 +688,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordTypeError" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshAuthSubstOpening" false) (mem "freshAuthSubstOpeningIn" false) (mem "freshEffSubst" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "operandSlot" false) (mem "raiseAuthvarLevel" false) (mem "unifyAll" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
@@ -690,6 +696,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "TyConOrigin" false) (mem "isBoxed64Head" false) (mem "isTaggedFixedHead" false) (mem "orCountProduct" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "mismatchSides" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "i64HalvesLiteral" false) (mem "lookupAssoc" false) (mem "u64HalvesHex" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
@@ -735,7 +742,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DTypeSig false "inferOrAlts" (TyFun (TyCon "TcEnv") (TyFun (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
 (DFunDef false "inferOrAlts" ((PVar "env") (PTuple (PVar "scrutTy") (PVar "binds0")) (PVar "k0") (PVar "alts0")) (ELetGroup ((lgb "go" (clause (PWild (PVar "binds") (PList)) (EVar "binds")) (clause ((PVar "k") (PVar "binds") (PCons (PVar "alt") (PVar "rest"))) (EBlock (DoLet false false (PVar "ar") (EApp (EApp (EVar "inferPatNode") (EVar "env")) (EVar "alt"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "scrutTy")) (EApp (EVar "fst") (EVar "ar")))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "joinOrBinder") (EVar "env")) (EVar "k")) (EApp (EVar "snd") (EVar "ar")))) (EVar "binds"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "binds0")) (EVar "alts0"))))
 (DTypeSig false "joinOrBinder" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyTuple (TyCon "String") (TyCon "Scheme")) (TyTuple (TyCon "String") (TyCon "Scheme")))))))
-(DFunDef false "joinOrBinder" ((PVar "env") (PVar "k") (PVar "binds") (PTuple (PVar "name") (PAs "scheme" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t1"))))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "binds")) (arm (PCon "None") () (ETuple (EVar "name") (EVar "scheme"))) (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t2"))) () (EBlock (DoLet false false (PTuple (PVar "erred") (PVar "slot")) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EVar "operandSlot") (EFieldAccess (EVar "env") "teDyn")) (EVar "t1")) (EVar "t2"))))) (DoExpr (EIf (EVar "erred") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TOrPatternBinderTypes")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alternatives of an or-pattern must bind `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` at one type, but alternative 1 binds it as "))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "t1"))))) (ELit (LString " and alternative "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "t2"))))) (ELit (LString "")))) (ELit LUnit))) (DoExpr (ETuple (EVar "name") (EApp (EVar "monoScheme") (EVar "slot"))))))))
+(DFunDef false "joinOrBinder" ((PVar "env") (PVar "k") (PVar "binds") (PTuple (PVar "name") (PAs "scheme" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t1"))))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "binds")) (arm (PCon "None") () (ETuple (EVar "name") (EVar "scheme"))) (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t2"))) () (EBlock (DoLet false false (PTuple (PVar "erred") (PVar "slot")) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EVar "operandSlot") (EFieldAccess (EVar "env") "teDyn")) (EVar "t1")) (EVar "t2"))))) (DoExpr (EIf (EVar "erred") (EBlock (DoLet false false (PTuple (PVar "first") (PVar "other")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule"))) (EApp (EVar "normalize") (EVar "t1"))) (EApp (EVar "normalize") (EVar "t2")))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TOrPatternBinderTypes")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alternatives of an or-pattern must bind `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` at one type, but alternative 1 binds it as "))) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " and alternative "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "")))))) (ELit LUnit))) (DoExpr (ETuple (EVar "name") (EApp (EVar "monoScheme") (EVar "slot"))))))))
 (DTypeSig false "inferPatRng" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Lit") (TyFun (TyCon "Lit") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
 (DFunDef false "inferPatRng" ((PVar "mctx") (PCon "LInt" (PVar "lo")) (PCon "LInt" (PVar "hi"))) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "parkIntLit") (EVar "mctx")) (EVar "a")) (EVar "lo"))) (DoExpr (EApp (EApp (EApp (EVar "parkIntLit") (EVar "mctx")) (EVar "a")) (EVar "hi"))) (DoExpr (ETuple (EVar "a") (EListLit)))))
 (DFunDef false "inferPatRng" ((PVar "_mctx") (PCon "LByte" PWild) (PCon "LByte" PWild)) (ETuple (EApp (EVar "tconBuiltin") (ELit (LString "U8"))) (EListLit)))
@@ -835,7 +842,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordTypeError" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshAuthSubstOpening" false) (mem "freshAuthSubstOpeningIn" false) (mem "freshEffSubst" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "operandSlot" false) (mem "raiseAuthvarLevel" false) (mem "unifyAll" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
@@ -843,6 +850,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "TyConOrigin" false) (mem "isBoxed64Head" false) (mem "isTaggedFixedHead" false) (mem "orCountProduct" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "mismatchSides" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "i64HalvesLiteral" false) (mem "lookupAssoc" false) (mem "u64HalvesHex" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
@@ -888,7 +896,7 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DTypeSig false "inferOrAlts" (TyFun (TyCon "TcEnv") (TyFun (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
 (DFunDef false "inferOrAlts" ((PVar "env") (PTuple (PVar "scrutTy") (PVar "binds0")) (PVar "k0") (PVar "alts0")) (ELetGroup ((lgb "go" (clause (PWild (PVar "binds") (PList)) (EVar "binds")) (clause ((PVar "k") (PVar "binds") (PCons (PVar "alt") (PVar "rest"))) (EBlock (DoLet false false (PVar "ar") (EApp (EApp (EVar "inferPatNode") (EVar "env")) (EVar "alt"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EVar "scrutTy")) (EApp (EVar "fst") (EVar "ar")))) (DoExpr (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "joinOrBinder") (EVar "env")) (EVar "k")) (EApp (EVar "snd") (EVar "ar")))) (EVar "binds"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (EVar "k0")) (EVar "binds0")) (EVar "alts0"))))
 (DTypeSig false "joinOrBinder" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyTuple (TyCon "String") (TyCon "Scheme")) (TyTuple (TyCon "String") (TyCon "Scheme")))))))
-(DFunDef false "joinOrBinder" ((PVar "env") (PVar "k") (PVar "binds") (PTuple (PVar "name") (PAs "scheme" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t1"))))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "binds")) (arm (PCon "None") () (ETuple (EVar "name") (EVar "scheme"))) (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t2"))) () (EBlock (DoLet false false (PTuple (PVar "erred") (PVar "slot")) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EVar "operandSlot") (EFieldAccess (EVar "env") "teDyn")) (EVar "t1")) (EVar "t2"))))) (DoExpr (EIf (EVar "erred") (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TOrPatternBinderTypes")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alternatives of an or-pattern must bind `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` at one type, but alternative 1 binds it as "))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "t1"))))) (ELit (LString " and alternative "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "t2"))))) (ELit (LString "")))) (ELit LUnit))) (DoExpr (ETuple (EVar "name") (EApp (EVar "monoScheme") (EVar "slot"))))))))
+(DFunDef false "joinOrBinder" ((PVar "env") (PVar "k") (PVar "binds") (PTuple (PVar "name") (PAs "scheme" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t1"))))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "binds")) (arm (PCon "None") () (ETuple (EVar "name") (EVar "scheme"))) (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t2"))) () (EBlock (DoLet false false (PTuple (PVar "erred") (PVar "slot")) (EApp (EApp (EVar "erredDuring") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELam (PWild) (EApp (EApp (EApp (EVar "operandSlot") (EFieldAccess (EVar "env") "teDyn")) (EVar "t1")) (EVar "t2"))))) (DoExpr (EIf (EVar "erred") (EBlock (DoLet false false (PTuple (PVar "first") (PVar "other")) (EApp (EApp (EApp (EVar "mismatchSides") (EApp (EVar "typeScopeHere") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule"))) (EApp (EVar "normalize") (EVar "t1"))) (EApp (EVar "normalize") (EVar "t2")))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TOrPatternBinderTypes")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the alternatives of an or-pattern must bind `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` at one type, but alternative 1 binds it as "))) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString " and alternative "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "")))))) (ELit LUnit))) (DoExpr (ETuple (EVar "name") (EApp (EVar "monoScheme") (EVar "slot"))))))))
 (DTypeSig false "inferPatRng" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Lit") (TyFun (TyCon "Lit") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))
 (DFunDef false "inferPatRng" ((PVar "mctx") (PCon "LInt" (PVar "lo")) (PCon "LInt" (PVar "hi"))) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "parkIntLit") (EVar "mctx")) (EVar "a")) (EVar "lo"))) (DoExpr (EApp (EApp (EApp (EVar "parkIntLit") (EVar "mctx")) (EVar "a")) (EVar "hi"))) (DoExpr (ETuple (EVar "a") (EListLit)))))
 (DFunDef false "inferPatRng" ((PVar "_mctx") (PCon "LByte" PWild) (PCon "LByte" PWild)) (ETuple (EApp (EVar "tconBuiltin") (ELit (LString "U8"))) (EListLit)))

@@ -1,5 +1,5 @@
 # META
-source_lines=99
+source_lines=102
 stages=DESUGAR,MARK
 # SOURCE
 import backend.runtime_layout.{abiVersion}
@@ -14,6 +14,7 @@ public export data GeneratedFamily =
   | GenNamedPap
   | GenIndirectPap
   | GenDictCell
+  | GenDataCell
   | GenCtorCell
   | GenEta
   | GenCtorPap
@@ -50,6 +51,7 @@ public export data LlvmName =
   | LSiteTable String
   | LGeneratedName GeneratedFamily String String Int
 
+export
 familyTag : GeneratedFamily -> String
 familyTag GenString = "string"
 familyTag GenTrap = "trap"
@@ -59,6 +61,7 @@ familyTag GenDictValue = "dictvalue"
 familyTag GenNamedPap = "namedpap"
 familyTag GenIndirectPap = "indirectpap"
 familyTag GenDictCell = "dictcell"
+familyTag GenDataCell = "datacell"
 familyTag GenCtorCell = "ctorcell"
 familyTag GenEta = "eta"
 familyTag GenCtorPap = "ctorpap"
@@ -105,9 +108,9 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
+(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenDataCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
 (DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LProgramProfile" (ConPos)) (variant "LProgramConfine" (ConPos)) (variant "LProgramConfineHook" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LSiteTable" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
-(DTypeSig false "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
+(DTypeSig true "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
 (DFunDef false "familyTag" ((PCon "GenTrap")) (ELit (LString "trap")))
 (DFunDef false "familyTag" ((PCon "GenLambda")) (ELit (LString "lambda")))
@@ -116,6 +119,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "familyTag" ((PCon "GenNamedPap")) (ELit (LString "namedpap")))
 (DFunDef false "familyTag" ((PCon "GenIndirectPap")) (ELit (LString "indirectpap")))
 (DFunDef false "familyTag" ((PCon "GenDictCell")) (ELit (LString "dictcell")))
+(DFunDef false "familyTag" ((PCon "GenDataCell")) (ELit (LString "datacell")))
 (DFunDef false "familyTag" ((PCon "GenCtorCell")) (ELit (LString "ctorcell")))
 (DFunDef false "familyTag" ((PCon "GenEta")) (ELit (LString "eta")))
 (DFunDef false "familyTag" ((PCon "GenCtorPap")) (ELit (LString "ctorpap")))
@@ -154,9 +158,9 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
+(DData Public "GeneratedFamily" () ((variant "GenString" (ConPos)) (variant "GenTrap" (ConPos)) (variant "GenLambda" (ConPos)) (variant "GenMethodValue" (ConPos)) (variant "GenDictValue" (ConPos)) (variant "GenNamedPap" (ConPos)) (variant "GenIndirectPap" (ConPos)) (variant "GenDictCell" (ConPos)) (variant "GenDataCell" (ConPos)) (variant "GenCtorCell" (ConPos)) (variant "GenEta" (ConPos)) (variant "GenCtorPap" (ConPos)) (variant "GenCtorEta" (ConPos)) (variant "GenExternEta" (ConPos)) (variant "GenU64" (ConPos)) (variant "GenI64" (ConPos)) (variant "GenCString" (ConPos))) ())
 (DData Public "LlvmName" () ((variant "LUserFunction" (ConPos (TyCon "String"))) (variant "LUserGlobal" (ConPos (TyCon "String"))) (variant "LModuleInit" (ConPos (TyCon "String"))) (variant "LRawWorker" (ConPos (TyCon "String"))) (variant "LFloatWorker" (ConPos (TyCon "String"))) (variant "LImplMethod" (ConPos (TyCon "String") (TyCon "String"))) (variant "LDefaultMethod" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "LSlotFunction" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotClosure" (ConPos (TyCon "String") (TyCon "String"))) (variant "LSlotCall" (ConPos (TyCon "Int"))) (variant "LTailApply" (ConPos (TyCon "Int"))) (variant "LVectorTail" (ConPos (TyCon "Int"))) (variant "LVectorCall" (ConPos (TyCon "Int"))) (variant "LNativeCallBridge" (ConPos (TyCon "String"))) (variant "LVmBridge" (ConPos (TyCon "String"))) (variant "LRuntimeAbi" (ConPos)) (variant "LProgramAbi" (ConPos)) (variant "LProgramProfile" (ConPos)) (variant "LProgramConfine" (ConPos)) (variant "LProgramConfineHook" (ConPos)) (variant "LPreludeAbi" (ConPos)) (variant "LSuperCount" (ConPos (TyCon "String"))) (variant "LConstructor" (ConPos (TyCon "String"))) (variant "LSiteTable" (ConPos (TyCon "String"))) (variant "LGeneratedName" (ConPos (TyCon "GeneratedFamily") (TyCon "String") (TyCon "String") (TyCon "Int")))) ())
-(DTypeSig false "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
+(DTypeSig true "familyTag" (TyFun (TyCon "GeneratedFamily") (TyCon "String")))
 (DFunDef false "familyTag" ((PCon "GenString")) (ELit (LString "string")))
 (DFunDef false "familyTag" ((PCon "GenTrap")) (ELit (LString "trap")))
 (DFunDef false "familyTag" ((PCon "GenLambda")) (ELit (LString "lambda")))
@@ -165,6 +169,7 @@ llvmName (LGeneratedName family scope subject ordinal) =
 (DFunDef false "familyTag" ((PCon "GenNamedPap")) (ELit (LString "namedpap")))
 (DFunDef false "familyTag" ((PCon "GenIndirectPap")) (ELit (LString "indirectpap")))
 (DFunDef false "familyTag" ((PCon "GenDictCell")) (ELit (LString "dictcell")))
+(DFunDef false "familyTag" ((PCon "GenDataCell")) (ELit (LString "datacell")))
 (DFunDef false "familyTag" ((PCon "GenCtorCell")) (ELit (LString "ctorcell")))
 (DFunDef false "familyTag" ((PCon "GenEta")) (ELit (LString "eta")))
 (DFunDef false "familyTag" ((PCon "GenCtorPap")) (ELit (LString "ctorpap")))

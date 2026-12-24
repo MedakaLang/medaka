@@ -475,14 +475,14 @@ test "a scrutinee that hugs a list reaches its layout in one run" = expectEach [
 -- `=` keeps `in` off its last arm.
 propBodyText : String -> String
 propBodyText src = match parse src
-  [DProp _ _ _ body] => exprToLexableString body
+  [DProp _ _ _ _ body] => exprToLexableString body
   _ => panic "propBodyText: expected one prop"
 
 -- The probe spells a prop as a definition: a head and the body's right-hand
 -- side, its `where` block included.
 propDefText : String -> String
 propDefText src = match parse src
-  [DProp _ _ _ body] => "g x" ++ defRhsToLexableString body
+  [DProp _ _ _ _ body] => "g x" ++ defRhsToLexableString body
   _ => panic "propDefText: expected one prop"
 
 test "a where of several bindings, or of a value, stays a where in the probe" =

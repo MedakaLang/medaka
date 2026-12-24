@@ -73,7 +73,7 @@ import ir.core_walk.{clauseBody}
 import string.{contains}
 import ir.dce.{dceFilter}
 import backend.wasm_names.{uniqueBinders}
-import backend.wasm_reach.{wasmReachFilter}
+import backend.wasm_reach.{wasmReachPass}
 
 test "a located application spine keeps its call range and argument order" =
   let loc = Loc "entry.mdk" 3 4 3 5
@@ -127,7 +127,7 @@ dead _ = ()
 main = ()
 """)))
   let lowered = lowerProgramEmitWith facts decls
-  let reached = wasmReachFilter [] lowered
+  let reached = wasmReachPass.passRun [] lowered
   let unique = uniqueBinders reached
   let restored = parseCProgram (cprogramToSexp unique)
   let view (CProgram _ _ _ _ _ f) =

@@ -1032,8 +1032,7 @@ checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front
       (None, projWarns, hiddenCount) =>
         -- The schemes go to stdout and every warning to stderr, located in its
         -- own module's file, as the single-file arm does.
-        let report =
-          stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
+        let report = stripWarningLines (checkModulesReport front.foReport)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
         putStrLn report
         putStrLn (checkOkLine target report)
@@ -2119,8 +2118,11 @@ buildUsage _ =
       "                    build-stage (emitter/clang) failure carries code R-BUILD-FAILED\n",
       "  --keep-ir         keep the emitted IR (.ll for native, .wat for wasm) at <out>.ll/.wat\n",
       "                    instead of discarding it with the build's scratch directory; the\n",
-      "                    kept path is printed. Env var MEDAKA_KEEP_IR=1 does the same for a\n",
-      "                    build invoked by something else (e.g. a test harness)\n",
+      "                    kept path is printed. A native build split over several objects\n",
+      "                    (MEDAKA_PRELUDE_OBJ, MEDAKA_BUILD_UNITS=1) keeps only the entry's\n",
+      "                    part; the printed line and the file say which. Env var\n",
+      "                    MEDAKA_KEEP_IR=1 does the same for a build invoked by something\n",
+      "                    else (e.g. a test harness)\n",
       "  --allow-internal  permit internal-only externs outside stdlib/\n",
       "  --stamp-build     bake build provenance into the binary: the project's git commit\n",
       "                    (with a -dirty suffix on a modified tree), the fingerprint of\n",

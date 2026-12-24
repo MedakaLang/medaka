@@ -6,6 +6,7 @@ import support.util.{
   listLen, filterList, joinWith, sortUniqS, startsWith, contains, allList,
   anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL
 }
+import set as S
 
 -- A Product element lists every axis of its label's declared schema, in
 -- declaration order, each at its own value or its top. The element carries
@@ -259,6 +260,23 @@ dsubAny p qs =
     || (match cp
       PProduct _ => allList (s => anyList (dsubN s) cqs) (singletonsOf cp)
       _ => False)
+
+-- The part of `p` the elements [qs] leave uncovered, as elements any set that covers
+-- `p` beside [qs] must cover: a set's other members, a Product's uncovered
+-- singletons, else all of `p`.  Empty exactly when `dsubAny p qs`.
+export
+dresidue : Param -> List Param -> List Param
+dresidue p qs =
+  if dsubAny p qs then
+    []
+  else
+    let cp = canonParam p
+    match cp
+      PSet (Some xs) =>
+        let held = S.fromList (flatMap (q => setMembers (canonParam q)) qs)
+        [PSet (Some (filterList (x => not (S.has x held)) xs))]
+      PProduct _ => filterList (s => not (dsubAny s qs)) (singletonsOf cp)
+      _ => [cp]
 
 setMembers : Param -> List String
 setMembers (PSet (Some xs)) = xs

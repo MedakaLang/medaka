@@ -42,7 +42,8 @@ import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
 import driver.diagnostics.{
-  desugaredModPairs, loadErrorText, resDiagText, tcDiagText
+  desugaredModPairs, hintResErrors, loadErrorText, resDiagText,
+  stdlibExportsReader, tcDiagText
 }
 import driver.loader.{
   EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
@@ -358,7 +359,10 @@ runSession session imported combined =
     resolveGraph
       (sessionWalk session.seTrust imported session.seRuntime preludeDecls)
       (imported.modules ++ [(sessionModuleId, combined)])
-  let resErrs = resolvedErrors resolved
+  let resErrs =
+    hintResErrors
+      (stdlibExportsReader session.seStdlibDir)
+      (resolvedErrors resolved)
   match resErrs
     _ :: _ => (map resDiagText resErrs, [], [])
     [] =>

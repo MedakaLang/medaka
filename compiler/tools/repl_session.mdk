@@ -854,4 +854,4 @@ exportValue (d@(DInterface { ifaceOrigin = _ })) = DInterface { d | pub = True }
 exportValue (d@(DImpl { implOrigin = _ })) = DImpl { d | pub = True }
 exportValue (DEffect _ name domain axes origin loc) =
   DEffect True name domain axes origin loc
-exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
+exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d

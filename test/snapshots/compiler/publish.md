@@ -1,5 +1,5 @@
 # META
-source_lines=800
+source_lines=828
 stages=DESUGAR,MARK
 # SOURCE
 -- The shapes the typechecker publishes, and the pure functions that freeze a
@@ -20,6 +20,7 @@ import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), ppSchemeCon
 }
+import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.disposition.{DispositionTable}
@@ -86,10 +87,26 @@ public export data PubScheme = PubScheme {
   psContext : List VecObl,
 }
 
--- A scheme rendered with the context it was published with.
+-- A scheme rendered with the context it was published with, two types of one
+-- spelling in it told apart by their modules.
 export
 ppPubScheme : PubScheme -> String
-ppPubScheme p = ppSchemeCon p.psContext p.psScheme
+ppPubScheme p =
+  let (context, scheme) = qualifyScheme anyScope p.psContext p.psScheme
+  ppSchemeCon context scheme
+
+-- [p] as the reader of a module whose names [scope] knows sees it.
+export
+pubSchemeIn : TypeScope -> PubScheme -> PubScheme
+pubSchemeIn scope p =
+  let (context, scheme) = qualifyScheme scope p.psContext p.psScheme
+  { p | psContext = context, psScheme = scheme }
+
+-- The `name : type` lines of a module whose names [scope] knows.
+export
+schemeLines : TypeScope -> List (String, PubScheme) -> List String
+schemeLines scope =
+  map ((n, p) => "\{n} : \{ppPubScheme (pubSchemeIn scope p)}")
 
 -- The schemes alone, for a reader that renders no context.
 export
@@ -276,6 +293,7 @@ public export data LiveCell =
 -- module the drive checked, which is not the entry when resolve blocked it.  A
 -- local's `Loc` is `None` where its binding site has none to give.  The seed has one
 -- row a name, and `paImported` holds the names an import, not the prelude, binds.
+-- `paTypeScope` is what a bare type name means in that module.
 public export data PartialAnalysis = PartialAnalysis {
   paModule : String,
   paSchemes : List (String, List (String, PubScheme)),
@@ -283,6 +301,7 @@ public export data PartialAnalysis = PartialAnalysis {
   paLocals : List (String, PubScheme, Option Loc),
   paSeed : List (String, PubScheme),
   paImported : OrdMap Unit,
+  paTypeScope : TypeScope,
 }
 
 -- The last-checked module's id, locals and import seed, each frozen with its own
@@ -292,6 +311,7 @@ public export data EntryTables = EntryTables {
   etLocals : List (String, PubScheme, Option Loc),
   etSeed : List (String, PubScheme),
   etImported : OrdMap Unit,
+  etTypeScope : TypeScope,
 }
 
 -- A drive that checked no module.
@@ -302,6 +322,7 @@ noEntryTables = EntryTables {
   etLocals = [],
   etSeed = [],
   etImported = omEmpty,
+  etTypeScope = anyScope,
 }
 
 export
@@ -316,6 +337,7 @@ partialAnalysis schemes core tables = PartialAnalysis {
   paLocals = tables.etLocals,
   paSeed = tables.etSeed,
   paImported = tables.etImported,
+  paTypeScope = tables.etTypeScope,
 }
 
 public export data CheckedProgram = CheckedProgram {
@@ -802,11 +824,18 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
         (walkEffCell name effIds authIds True)
         members
         (Walk (IdMap.insert id () seen) found)
+
+-- What each module of the graph binds, the entry last.
+export
+moduleSchemes : TcReport -> List (String, List (String, Scheme))
+moduleSchemes r =
+  map ((mid, (schemes, _, _)) => (mid, pubSchemes schemes)) r.trDiagnostics
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppSchemeCon" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyScheme" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
@@ -831,7 +860,11 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeAlias true "ModDiags" () (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DData Public "PubScheme" () ((variant "PubScheme" (ConNamed (field "psScheme" (TyCon "Scheme")) (field "psContext" (TyApp (TyCon "List") (TyCon "VecObl")))))) ())
 (DTypeSig true "ppPubScheme" (TyFun (TyCon "PubScheme") (TyCon "String")))
-(DFunDef false "ppPubScheme" ((PVar "p")) (EApp (EApp (EVar "ppSchemeCon") (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme")))
+(DFunDef false "ppPubScheme" ((PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "anyScope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (EApp (EApp (EVar "ppSchemeCon") (EVar "context")) (EVar "scheme")))))
+(DTypeSig true "pubSchemeIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "PubScheme") (TyCon "PubScheme"))))
+(DFunDef false "pubSchemeIn" ((PVar "scope") (PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "scope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (ERecordUpdate (EVar "p") ((fa "psContext" (EVar "context")) (fa "psScheme" (EVar "scheme")))))))
+(DTypeSig true "schemeLines" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "schemeLines" ((PVar "scope")) (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))) (ELit (LString ""))))))
 (DTypeSig true "pubSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))
 (DFunDef false "pubSchemes" () (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EFieldAccess (EApp (EVar "snd") (EVar "b")) "psScheme")))))
 (DTypeSig true "publishedEntrySchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))
@@ -852,12 +885,12 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DData Public "LiveCell" () ((variant "LinkCell" (ConPos (TyCon "String") (TyCon "VarKind") (TyApp (TyCon "Option") (TyCon "Int")))) (variant "FreeMeta" (ConPos (TyCon "String") (TyCon "VarKind") (TyCon "Int"))) (variant "WeakVar" (ConPos (TyCon "String") (TyCon "VarKind") (TyCon "Int"))) (variant "OpenSummary" (ConPos (TyCon "String") (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "LiveCell")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LinkCell" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "LinkCell" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "FreeMeta" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "FreeMeta" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "WeakVar" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "WeakVar" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "OpenSummary" (PVar "$der$a0") (PVar "$der$a1")) (PCon "OpenSummary" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "LiveCell")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LinkCell" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkCell ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "FreeMeta" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FreeMeta ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "WeakVar" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WeakVar ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "OpenSummary" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "OpenSummary ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
-(DData Public "PartialAnalysis" () ((variant "PartialAnalysis" (ConNamed (field "paModule" (TyCon "String")) (field "paSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "paCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "paSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paImported" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
-(DData Public "EntryTables" () ((variant "EntryTables" (ConNamed (field "etModule" (TyCon "String")) (field "etLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "etSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "etImported" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Public "PartialAnalysis" () ((variant "PartialAnalysis" (ConNamed (field "paModule" (TyCon "String")) (field "paSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "paCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "paSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paImported" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "paTypeScope" (TyCon "TypeScope"))))) ())
+(DData Public "EntryTables" () ((variant "EntryTables" (ConNamed (field "etModule" (TyCon "String")) (field "etLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "etSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "etImported" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "etTypeScope" (TyCon "TypeScope"))))) ())
 (DTypeSig true "noEntryTables" (TyCon "EntryTables"))
-(DFunDef false "noEntryTables" () (ERecordCreate "EntryTables" ((fa "etModule" (ELit (LString ""))) (fa "etLocals" (EListLit)) (fa "etSeed" (EListLit)) (fa "etImported" (EVar "omEmpty")))))
+(DFunDef false "noEntryTables" () (ERecordCreate "EntryTables" ((fa "etModule" (ELit (LString ""))) (fa "etLocals" (EListLit)) (fa "etSeed" (EListLit)) (fa "etImported" (EVar "omEmpty")) (fa "etTypeScope" (EVar "anyScope")))))
 (DTypeSig true "partialAnalysis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyCon "EntryTables") (TyCon "PartialAnalysis")))))
-(DFunDef false "partialAnalysis" ((PVar "schemes") (PVar "core") (PVar "tables")) (ERecordCreate "PartialAnalysis" ((fa "paModule" (EFieldAccess (EVar "tables") "etModule")) (fa "paSchemes" (EVar "schemes")) (fa "paCore" (EVar "core")) (fa "paLocals" (EFieldAccess (EVar "tables") "etLocals")) (fa "paSeed" (EFieldAccess (EVar "tables") "etSeed")) (fa "paImported" (EFieldAccess (EVar "tables") "etImported")))))
+(DFunDef false "partialAnalysis" ((PVar "schemes") (PVar "core") (PVar "tables")) (ERecordCreate "PartialAnalysis" ((fa "paModule" (EFieldAccess (EVar "tables") "etModule")) (fa "paSchemes" (EVar "schemes")) (fa "paCore" (EVar "core")) (fa "paLocals" (EFieldAccess (EVar "tables") "etLocals")) (fa "paSeed" (EFieldAccess (EVar "tables") "etSeed")) (fa "paImported" (EFieldAccess (EVar "tables") "etImported")) (fa "paTypeScope" (EFieldAccess (EVar "tables") "etTypeScope")))))
 (DData Public "CheckedProgram" () ((variant "CheckedProgram" (ConNamed (field "cpSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "cpCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "cpEvidence" (TyCon "EvTable")) (field "cpDispositions" (TyCon "DispositionTable")) (field "cpBinders" (TyCon "BinderTypeTable")) (field "cpEntryOutcome" (TyCon "EntryOutcome")) (field "cpTrees" (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))) (field "cpWeak" (TyApp (TyCon "List") (TyCon "LiveCell"))) (field "cpManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest")))))) ())
 (DData Abstract "CompletedMains" () ((variant "CompletedMains" (ConPos (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) ())
 (DTypeSig true "emptyCompletedMains" (TyCon "CompletedMains"))
@@ -956,11 +989,14 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DFunDef false "walkRow" ((PVar "name") (PVar "effIds") (PVar "authIds") (PCon "EffRow" (PVar "atoms") (PVar "tail")) (PVar "w")) (EBlock (DoLet false false (PVar "w1") (EApp (EApp (EApp (EVar "foldWalk") (ELam ((PVar "atom") (PVar "acc")) (EMatch (EVar "atom") (arm (PCon "Atom" PWild (PVar "auth")) () (EApp (EApp (EApp (EApp (EVar "walkAuth") (EVar "name")) (EVar "authIds")) (EVar "auth")) (EVar "acc")))))) (EVar "atoms")) (EVar "w"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (EVar "w1")) (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "walkEffCell") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "False")) (EVar "cell")) (EVar "w1")))))))
 (DTypeSig false "walkEffCell" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "Walk") (TyCon "Walk"))))))))
 (DFunDef false "walkEffCell" ((PVar "name") (PVar "effIds") (PVar "authIds") (PVar "member") (PVar "cell") (PAs "w" (PCon "Walk" (PVar "seen") (PVar "found")))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "hasId") (EVar "id")) (EVar "effIds")) (EVar "w") (EApp (EApp (EVar "push") (EApp (EApp (EApp (EVar "FreeMeta") (EVar "name")) (EVar "EffVarK")) (EVar "id"))) (EVar "w")))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EApp (EApp (EVar "push") (EApp (EApp (EVar "OpenSummary") (EVar "name")) (EVar "id"))) (EVar "w"))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EVar "seen")) (EVar "w") (EBlock (DoLet false false (PVar "w1") (EApp (EApp (EVar "Walk") (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "seen"))) (EVar "found"))) (DoLet false false (PVar "w2") (EIf (EVar "member") (EVar "w1") (EApp (EApp (EVar "push") (EApp (EApp (EApp (EVar "LinkCell") (EVar "name")) (EVar "EffVarK")) (EApp (EVar "Some") (EVar "id")))) (EVar "w1")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "walkRow") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "row")) (EVar "w2")))))) (arm (PCon "EJoin" (PVar "id") PWild (PVar "members")) () (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EVar "seen")) (EVar "w") (EApp (EApp (EApp (EVar "foldWalk") (EApp (EApp (EApp (EApp (EVar "walkEffCell") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "True"))) (EVar "members")) (EApp (EApp (EVar "Walk") (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "seen"))) (EVar "found")))))))
+(DTypeSig true "moduleSchemes" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
+(DFunDef false "moduleSchemes" ((PVar "r")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PTuple (PVar "schemes") PWild PWild))) (ETuple (EVar "mid") (EApp (EVar "pubSchemes") (EVar "schemes"))))) (EFieldAccess (EVar "r") "trDiagnostics")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false) (mem "Decl" false) (mem "EvTable" false) (mem "EvId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "ppSchemeCon" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyScheme" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "atomsUnion" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
@@ -985,7 +1021,11 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DTypeAlias true "ModDiags" () (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DData Public "PubScheme" () ((variant "PubScheme" (ConNamed (field "psScheme" (TyCon "Scheme")) (field "psContext" (TyApp (TyCon "List") (TyCon "VecObl")))))) ())
 (DTypeSig true "ppPubScheme" (TyFun (TyCon "PubScheme") (TyCon "String")))
-(DFunDef false "ppPubScheme" ((PVar "p")) (EApp (EApp (EVar "ppSchemeCon") (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme")))
+(DFunDef false "ppPubScheme" ((PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "anyScope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (EApp (EApp (EVar "ppSchemeCon") (EVar "context")) (EVar "scheme")))))
+(DTypeSig true "pubSchemeIn" (TyFun (TyCon "TypeScope") (TyFun (TyCon "PubScheme") (TyCon "PubScheme"))))
+(DFunDef false "pubSchemeIn" ((PVar "scope") (PVar "p")) (EBlock (DoLet false false (PTuple (PVar "context") (PVar "scheme")) (EApp (EApp (EApp (EVar "qualifyScheme") (EVar "scope")) (EFieldAccess (EVar "p") "psContext")) (EFieldAccess (EVar "p") "psScheme"))) (DoExpr (ERecordUpdate (EVar "p") ((fa "psContext" (EVar "context")) (fa "psScheme" (EVar "scheme")))))))
+(DTypeSig true "schemeLines" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "schemeLines" ((PVar "scope")) (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EApp (EApp (EVar "pubSchemeIn") (EVar "scope")) (EVar "p"))))) (ELit (LString ""))))))
 (DTypeSig true "pubSchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))
 (DFunDef false "pubSchemes" () (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EApp (EVar "fst") (EVar "b")) (EFieldAccess (EApp (EVar "snd") (EVar "b")) "psScheme")))))
 (DTypeSig true "publishedEntrySchemes" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))
@@ -1006,12 +1046,12 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DData Public "LiveCell" () ((variant "LinkCell" (ConPos (TyCon "String") (TyCon "VarKind") (TyApp (TyCon "Option") (TyCon "Int")))) (variant "FreeMeta" (ConPos (TyCon "String") (TyCon "VarKind") (TyCon "Int"))) (variant "WeakVar" (ConPos (TyCon "String") (TyCon "VarKind") (TyCon "Int"))) (variant "OpenSummary" (ConPos (TyCon "String") (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "LiveCell")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LinkCell" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "LinkCell" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "FreeMeta" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "FreeMeta" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "WeakVar" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "WeakVar" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2")))) (arm (PTuple (PCon "OpenSummary" (PVar "$der$a0") (PVar "$der$a1")) (PCon "OpenSummary" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "LiveCell")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "LinkCell" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "LinkCell ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "FreeMeta" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FreeMeta ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "WeakVar" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "WeakVar ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2"))))) (arm (PCon "OpenSummary" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "OpenSummary ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
-(DData Public "PartialAnalysis" () ((variant "PartialAnalysis" (ConNamed (field "paModule" (TyCon "String")) (field "paSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "paCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "paSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paImported" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
-(DData Public "EntryTables" () ((variant "EntryTables" (ConNamed (field "etModule" (TyCon "String")) (field "etLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "etSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "etImported" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Public "PartialAnalysis" () ((variant "PartialAnalysis" (ConNamed (field "paModule" (TyCon "String")) (field "paSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "paCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "paSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "paImported" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "paTypeScope" (TyCon "TypeScope"))))) ())
+(DData Public "EntryTables" () ((variant "EntryTables" (ConNamed (field "etModule" (TyCon "String")) (field "etLocals" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc"))))) (field "etSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "etImported" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "etTypeScope" (TyCon "TypeScope"))))) ())
 (DTypeSig true "noEntryTables" (TyCon "EntryTables"))
-(DFunDef false "noEntryTables" () (ERecordCreate "EntryTables" ((fa "etModule" (ELit (LString ""))) (fa "etLocals" (EListLit)) (fa "etSeed" (EListLit)) (fa "etImported" (EVar "omEmpty")))))
+(DFunDef false "noEntryTables" () (ERecordCreate "EntryTables" ((fa "etModule" (ELit (LString ""))) (fa "etLocals" (EListLit)) (fa "etSeed" (EListLit)) (fa "etImported" (EVar "omEmpty")) (fa "etTypeScope" (EVar "anyScope")))))
 (DTypeSig true "partialAnalysis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyFun (TyCon "EntryTables") (TyCon "PartialAnalysis")))))
-(DFunDef false "partialAnalysis" ((PVar "schemes") (PVar "core") (PVar "tables")) (ERecordCreate "PartialAnalysis" ((fa "paModule" (EFieldAccess (EVar "tables") "etModule")) (fa "paSchemes" (EVar "schemes")) (fa "paCore" (EVar "core")) (fa "paLocals" (EFieldAccess (EVar "tables") "etLocals")) (fa "paSeed" (EFieldAccess (EVar "tables") "etSeed")) (fa "paImported" (EFieldAccess (EVar "tables") "etImported")))))
+(DFunDef false "partialAnalysis" ((PVar "schemes") (PVar "core") (PVar "tables")) (ERecordCreate "PartialAnalysis" ((fa "paModule" (EFieldAccess (EVar "tables") "etModule")) (fa "paSchemes" (EVar "schemes")) (fa "paCore" (EVar "core")) (fa "paLocals" (EFieldAccess (EVar "tables") "etLocals")) (fa "paSeed" (EFieldAccess (EVar "tables") "etSeed")) (fa "paImported" (EFieldAccess (EVar "tables") "etImported")) (fa "paTypeScope" (EFieldAccess (EVar "tables") "etTypeScope")))))
 (DData Public "CheckedProgram" () ((variant "CheckedProgram" (ConNamed (field "cpSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) (field "cpCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "cpEvidence" (TyCon "EvTable")) (field "cpDispositions" (TyCon "DispositionTable")) (field "cpBinders" (TyCon "BinderTypeTable")) (field "cpEntryOutcome" (TyCon "EntryOutcome")) (field "cpTrees" (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))) (field "cpWeak" (TyApp (TyCon "List") (TyCon "LiveCell"))) (field "cpManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest")))))) ())
 (DData Abstract "CompletedMains" () ((variant "CompletedMains" (ConPos (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "PubScheme")))))) ())
 (DTypeSig true "emptyCompletedMains" (TyCon "CompletedMains"))
@@ -1110,3 +1150,5 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 (DFunDef false "walkRow" ((PVar "name") (PVar "effIds") (PVar "authIds") (PCon "EffRow" (PVar "atoms") (PVar "tail")) (PVar "w")) (EBlock (DoLet false false (PVar "w1") (EApp (EApp (EApp (EVar "foldWalk") (ELam ((PVar "atom") (PVar "acc")) (EMatch (EVar "atom") (arm (PCon "Atom" PWild (PVar "auth")) () (EApp (EApp (EApp (EApp (EVar "walkAuth") (EVar "name")) (EVar "authIds")) (EVar "auth")) (EVar "acc")))))) (EVar "atoms")) (EVar "w"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (EVar "w1")) (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "walkEffCell") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "False")) (EVar "cell")) (EVar "w1")))))))
 (DTypeSig false "walkEffCell" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "Walk") (TyCon "Walk"))))))))
 (DFunDef false "walkEffCell" ((PVar "name") (PVar "effIds") (PVar "authIds") (PVar "member") (PVar "cell") (PAs "w" (PCon "Walk" (PVar "seen") (PVar "found")))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "hasId") (EVar "id")) (EVar "effIds")) (EVar "w") (EApp (EApp (EVar "push") (EApp (EApp (EApp (EVar "FreeMeta") (EVar "name")) (EVar "EffVarK")) (EVar "id"))) (EVar "w")))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EApp (EApp (EVar "push") (EApp (EApp (EVar "OpenSummary") (EVar "name")) (EVar "id"))) (EVar "w"))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EVar "seen")) (EVar "w") (EBlock (DoLet false false (PVar "w1") (EApp (EApp (EVar "Walk") (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "seen"))) (EVar "found"))) (DoLet false false (PVar "w2") (EIf (EVar "member") (EVar "w1") (EApp (EApp (EVar "push") (EApp (EApp (EApp (EVar "LinkCell") (EVar "name")) (EVar "EffVarK")) (EApp (EVar "Some") (EVar "id")))) (EVar "w1")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "walkRow") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "row")) (EVar "w2")))))) (arm (PCon "EJoin" (PVar "id") PWild (PVar "members")) () (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EVar "seen")) (EVar "w") (EApp (EApp (EApp (EVar "foldWalk") (EApp (EApp (EApp (EApp (EVar "walkEffCell") (EVar "name")) (EVar "effIds")) (EVar "authIds")) (EVar "True"))) (EVar "members")) (EApp (EApp (EVar "Walk") (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "seen"))) (EVar "found")))))))
+(DTypeSig true "moduleSchemes" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
+(DFunDef false "moduleSchemes" ((PVar "r")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PTuple (PVar "schemes") PWild PWild))) (ETuple (EVar "mid") (EApp (EVar "pubSchemes") (EVar "schemes"))))) (EFieldAccess (EVar "r") "trDiagnostics")))

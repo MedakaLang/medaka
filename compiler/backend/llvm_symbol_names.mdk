@@ -10,6 +10,7 @@ public export data GeneratedFamily =
   | GenNamedPap
   | GenIndirectPap
   | GenDictCell
+  | GenDataCell
   | GenCtorCell
   | GenEta
   | GenCtorPap
@@ -46,6 +47,7 @@ public export data LlvmName =
   | LSiteTable String
   | LGeneratedName GeneratedFamily String String Int
 
+export
 familyTag : GeneratedFamily -> String
 familyTag GenString = "string"
 familyTag GenTrap = "trap"
@@ -55,6 +57,7 @@ familyTag GenDictValue = "dictvalue"
 familyTag GenNamedPap = "namedpap"
 familyTag GenIndirectPap = "indirectpap"
 familyTag GenDictCell = "dictcell"
+familyTag GenDataCell = "datacell"
 familyTag GenCtorCell = "ctorcell"
 familyTag GenEta = "eta"
 familyTag GenCtorPap = "ctorpap"

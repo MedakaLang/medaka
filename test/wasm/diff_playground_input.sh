@@ -147,8 +147,10 @@ if MEDAKA_STRICT=1 MEDAKA_WASM_EMITTER="$MODULES" "$ROOT/medaka" build --target 
 check_product_imports "$WORK/modules.wasm" "$WORK/playground.wasm" "$WORK/cli.wasm"
 # The same compilation arrives whole through a pipe, whose writes are asynchronous:
 # a helper that exits before its write ends would cut it off at the pipe's buffer.
+# The program prints one 80,000-character literal, so its WAT is larger than that buffer.
 checks=$((checks + 1))
-python3 - "$ROOT" "$PLAYGROUND" "$WORK/input.mdk" "$WORK" <<'PY' || bad "playground output through a pipe is not the whole WAT"
+python3 -c 'print("main = println \"" + "medaka! " * 10000 + "\"")' > "$WORK/pipe-input.mdk"
+python3 - "$ROOT" "$PLAYGROUND" "$WORK/pipe-input.mdk" "$WORK" <<'PY' || bad "playground output through a pipe is not the whole WAT"
 import pathlib
 import subprocess
 import sys
@@ -533,7 +535,7 @@ main =
   let _ = fetchIt "example.com"
   println "done"
 EOF2
-check_target_refusal net-via 'T-TARGET-CAPABILITY main.mdk 5:0 `main` performs <Net> via `main → fetchIt`, and the target `wasmgc/browser-worker` does not grant Net' "$WORK/target-net-via/netmod.mdk"
+check_target_refusal net-via 'T-TARGET-CAPABILITY main.mdk 5:0 `main` performs <Net> via `main → fetchIt → lookup`, and the target `wasmgc/browser-worker` does not grant Net' "$WORK/target-net-via/netmod.mdk"
 # The compiler wasm's first run in a browser is baseline-tier (Liftoff), whose frames are
 # several times larger than optimized ones, and a browser worker gives ~1 MB of stack. A
 # program that imports `async` once overflowed it (`sealMethodReturnGoals` in

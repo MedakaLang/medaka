@@ -49,7 +49,9 @@ import support.ordmap.{
   omSize,
   omFromNames,
   omFromPairs,
+  omKeys,
 }
+import support.scc.{tarjanSCCs}
 
 -- How the eligible function refers to ITSELF in a tail self-call.  A top-level
 -- define recurses by NAME (`CVar self`); a dispatched instance method (Phase 2
@@ -894,7 +896,7 @@ detectDispatchGroups cf isFn fa s1 binds allBinds impls =
   -- is out of scope — documented residual).  `headsMap` = per-bind referenced
   -- heads over ALL binds (fn + value); `implHeads` = the same over impl bodies.
   --
-  -- #1029: `fnSet`/`bindIx`/`headsIx`/`consTargets` are the SAME tables the old
+  -- #1029: `fnSet`/`bindIx`/`consTargets` are the SAME tables the old
   -- code carried as `List`s, built once here as `OrdMap`s.  Every one of them was
   -- probed once per worklist step or once per tail LEAF, i.e. O(P) inside two
   -- nested loops — the near-cubic this file shipped.  Nothing here is a new
@@ -906,10 +908,7 @@ detectDispatchGroups cf isFn fa s1 binds allBinds impls =
       (flatMap (b => dispBindConsTargets cf isFn fa fnSet b) binds)
       omEmpty
   let varHeads = map (b => (bindName b, dedup (dispBindHeads cf b))) allBinds
-  -- `reverseL` so the FIRST varHeads entry wins on a duplicate name, matching the
-  -- `lookupAssoc` first-match this replaces (see ordmap.omFromPairs).
-  let headsIx = omFromPairs (reverseL varHeads) omEmpty
-  -- The helper closure of v3 follows `headsIx`, plain references alone.  An entry
+  -- The helper walk of v3 follows plain references alone.  An entry
   -- (v4) is any reference, one that passes dictionaries included.
   let headsMap =
     varHeads ++ map (b => (bindName b, dispBindDictHeads cf b)) allBinds
@@ -925,7 +924,7 @@ detectDispatchGroups cf isFn fa s1 binds allBinds impls =
     fnSet
     bindIx
     headsMap
-    headsIx
+    (helperGraph varHeads)
     implHeads
     consTargets
     binds
@@ -944,7 +943,7 @@ dispDetectGo : (String -> String) ->
   OrdMap Unit ->
   OrdMap CBind ->
   List (String, List String) ->
-  OrdMap (List String) ->
+  HelperGraph ->
   List String ->
   OrdMap Unit ->
   List CBind ->
@@ -955,7 +954,7 @@ dispDetectGo : (String -> String) ->
 -- Bound: a where-local go would take 14 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 dispDetectGo _ _ _ _ _ _ _ _ _ _ [] accepted _ _ = reverseL accepted
-dispDetectGo cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets (b :: rest) accepted claimed doomed =
+dispDetectGo cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets (b :: rest) accepted claimed doomed =
   match (dispTryRoot
     cf
     isFn
@@ -964,7 +963,7 @@ dispDetectGo cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets (
     fnSet
     bindIx
     headsMap
-    headsIx
+    graph
     implHeads
     consTargets
     claimed
@@ -979,7 +978,7 @@ dispDetectGo cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets (
         fnSet
         bindIx
         headsMap
-        headsIx
+        graph
         implHeads
         consTargets
         rest
@@ -995,7 +994,7 @@ dispDetectGo cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets (
         fnSet
         bindIx
         headsMap
-        headsIx
+        graph
         implHeads
         consTargets
         rest
@@ -1013,14 +1012,14 @@ dispTryRoot : (String -> String) ->
   OrdMap Unit ->
   OrdMap CBind ->
   List (String, List String) ->
-  OrdMap (List String) ->
+  HelperGraph ->
   List String ->
   OrdMap Unit ->
   OrdMap Unit ->
   OrdMap Unit ->
   CBind ->
   (Option DispGroup, OrdMap Unit)
-dispTryRoot cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets claimed doomed (CBind root clauses _ _) =
+dispTryRoot cf isFn fa s1 fnSet bindIx headsMap graph implHeads consTargets claimed doomed (CBind root clauses _ _) =
   let arity = clauseArityOf clauses
   if arity > 0
     && dictUniformClauses clauses
@@ -1051,7 +1050,7 @@ dispTryRoot cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets cl
         s1
         bindIx
         headsMap
-        headsIx
+        graph
         implHeads
         claimed
         root
@@ -1081,7 +1080,7 @@ dispValidate : (String -> String) ->
   (String -> Int -> List CClause -> Bool) ->
   OrdMap CBind ->
   List (String, List String) ->
-  OrdMap (List String) ->
+  HelperGraph ->
   List String ->
   OrdMap Unit ->
   String ->
@@ -1089,7 +1088,7 @@ dispValidate : (String -> String) ->
   List CClause ->
   List String ->
   Option DispGroup
-dispValidate cf isFn fa s1 bindIx headsMap headsIx implHeads claimed root arity clauses members =
+dispValidate cf isFn fa s1 bindIx headsMap graph implHeads claimed root arity clauses members =
   if anyList (m => omHasKey m claimed) members then
     None
   else
@@ -1103,17 +1102,10 @@ dispValidate cf isFn fa s1 bindIx headsMap headsIx implHeads claimed root arity 
         flatMap
           (m => dispMemberNonTailExprs cf isFn fa bindIx memberSet m)
           members
-      let nt =
-        filterList
-          (h => omHasKey h headsIx)
-          (dedup (flatMap (allCallHeads cf) offEdge))
-      let closure = dispBfs headsIx nt []
+      let helpers = flatMap (allCallHeads cf) offEdge
       -- A member's own reference to another member off a sanctioned edge, checked
       -- last, has no definition to call, since no entry records it.
-      -- an oversize helper closure ⇒ same-group isolation not cheaply provable ⇒ reject.
-      if listLen closure > 256 then
-        None
-      else if anyList (h => omHasKey h memberSet) closure then
+      if reachesMember graph memberSet helpers then
         None
       else if anyList
         (h => omHasKey h memberSet)
@@ -1155,20 +1147,61 @@ dispEntryRefs memberSet innerSet (name, heads) =
   else
     filterList (h => omHasKey h innerSet) heads
 
--- transitive closure of the work set over the top-level referenced-heads graph, capped
--- (the caller treats a past-cap closure as un-provable and rejects the group).
-dispBfs : OrdMap (List String) -> List String -> List String -> List String
-dispBfs _ [] visited = visited
-dispBfs headsIx (h :: rest) visited =
-  -- Bound: `visited` only grows while `listLen visited` is at most 256; past that every step skips.
-  -- lint-disable-next-line rule-list-as-set
-  if contains h visited || listLen visited > 256 then
-    dispBfs headsIx rest visited
-  else
-    let nexts = match omLookup h headsIx
-      Some hs => hs
-      None => []
-    dispBfs headsIx (nexts ++ rest) (h :: visited)
+-- The binds each bind refers to, and the binds in callee order: a bind's rank is at
+-- least that of every bind it reaches, and the binds of one cycle share a rank.
+data HelperGraph = HelperGraph {
+  callees : OrdMap (List String),
+  ranks : OrdMap Int,
+}
+
+helperGraph : List (String, List String) -> HelperGraph
+helperGraph varHeads =
+  let names = map fst varHeads
+  let known = omFromNames names omEmpty
+  -- `reverseL` so the first entry wins on a duplicate name
+  let callees =
+    omFromPairs
+      (reverseL
+        (map
+          (p => (fst p, filterList (h => omHasKey h known) (snd p)))
+          varHeads))
+      omEmpty
+  HelperGraph {
+    callees = callees,
+    ranks = rankComponents 0 (tarjanSCCs names callees) omEmpty,
+  }
+
+rankComponents : Int -> List (List String) -> OrdMap Int -> OrdMap Int
+rankComponents _ [] ranks = ranks
+rankComponents i (names :: rest) ranks =
+  rankComponents
+    (i + 1)
+    rest
+    (fold (acc name => omInsert name i acc) ranks names)
+
+-- Whether a bind of [starts] reaches one of [members].  A bind ranked below every
+-- member reaches none, so the walk stays among the binds between the members and
+-- their helpers, and no edit outside that band changes its answer or its cost.
+reachesMember : HelperGraph -> OrdMap Unit -> List String -> Bool
+reachesMember graph members starts =
+  match filterMap (m => omLookup m graph.ranks) (omKeys members)
+    [] => False
+    r :: rest => reachesAbove graph (fold min r rest) members starts
+
+reachesAbove : HelperGraph -> Int -> OrdMap Unit -> List String -> Bool
+reachesAbove graph lowest members starts = go starts omEmpty
+  where
+    go [] _ = False
+    go (h :: rest) visited =
+      if omHasKey h members then
+        True
+      else if omHasKey h visited
+        || optionOr (0 - 1) (omLookup h graph.ranks) < lowest then
+        go rest visited
+      else
+        go
+          (optionOr [] (omLookup h graph.callees) ++ rest)
+          (omInsert h () visited)
 
 -- peel a chain of conses `h1 :: h2 :: … :: bottom` → (heads, bottom).
 export

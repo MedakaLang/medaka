@@ -28,7 +28,9 @@ import support.path.{hostTextAt}
 import fs.{makeDirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar}
-import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
+import string.{
+  words, contains, startsWith, endsWith, split, trimAscii, lines, replaceFirst
+}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
@@ -93,6 +95,7 @@ import driver.diagnostics.{
 -- would otherwise drop a keep-IR failure on the floor for that reason (#2243).
 --
 --   keptIr        = where --keep-ir copied the IR, when the copy succeeded
+--   keptIrScope   = what that file leaves out, when it is not the whole program
 --   emitterStderr = the emitter subprocess's own stderr, verbatim ("" = none)
 --   notes         = build-STAGE diagnostics (a failed keep-IR copy today)
 --   diagEnvelope  = the `--json` route's (entry key, `check --json` envelope)
@@ -101,6 +104,7 @@ import driver.diagnostics.{
 public export data BuildReport = BuildReport {
   status : String,
   keptIr : Option String,
+  keptIrScope : Option String,
   emitterStderr : String,
   notes : List Diag,
   diagEnvelope : Option (String, String),
@@ -115,6 +119,7 @@ buildOk : String -> Result BuildReport BuildReport
 buildOk status = Ok BuildReport {
   status = status,
   keptIr = None,
+  keptIrScope = None,
   emitterStderr = "",
   notes = [],
   diagEnvelope = None,
@@ -125,6 +130,7 @@ buildErr : String -> Result BuildReport BuildReport
 buildErr status = Err BuildReport {
   status = status,
   keptIr = None,
+  keptIrScope = None,
   emitterStderr = "",
   notes = [],
   diagEnvelope = None,
@@ -146,6 +152,12 @@ withBuildNotes kept emitErr ns (Ok r) =
   Ok ({ r | keptIr = kept, emitterStderr = emitErr, notes = ns })
 withBuildNotes kept emitErr ns (Err r) =
   Err ({ r | keptIr = kept, emitterStderr = emitErr, notes = ns })
+
+withIrScope : Option String ->
+  Result BuildReport BuildReport ->
+  Result BuildReport BuildReport
+withIrScope scope (Ok r) = Ok ({ r | keptIrScope = scope })
+withIrScope scope (Err r) = Err ({ r | keptIrScope = scope })
 
 -- Put [ns], the notes the link plan drew, before the notes of the report,
 -- whichever arm it is: a build that fails later still reports them on the
@@ -171,6 +183,7 @@ refusedWith : Option (String, String) ->
 refusedWith env status = Err BuildReport {
   status = status,
   keptIr = None,
+  keptIrScope = None,
   emitterStderr = "",
   notes = [],
   diagEnvelope = env,
@@ -192,7 +205,8 @@ ppBuildReport : BuildReport -> String
 ppBuildReport r =
   r.status
     ++ (match r.keptIr
-      Some p => "\nkept IR: " ++ p
+      Some p =>
+        "\nkept IR: \{p}\{optionOr "" (map (s => " (\{s})") r.keptIrScope)}"
       None => "")
     ++ joinWith "" (map (d => "\n" ++ ppDiag d) r.notes)
     ++ (if stringLength r.emitterStderr == 0 then
@@ -992,6 +1006,25 @@ keepIrOutcome path contents = match writeFile path contents
     ],
   )
 
+-- What the emitter's stdout leaves out of the program a native build links,
+-- when the program is split over several objects.  The order is the split's: a
+-- prebuilt prelude object wins over units (`preludeObjOf`, `withUnitEmit`).
+nativeIrScope : Unit -> <IO> Option String
+nativeIrScope () =
+  let object = preludeObjOf ()
+  if object /= "" then
+    Some "the program half only: the prelude's code is in \{object}"
+  else if envOr "MEDAKA_BUILD_UNITS" "" == "1" then
+    Some
+      "the entry's unit only: every other unit was compiled apart (MEDAKA_BUILD_UNITS=1)"
+  else
+    None
+
+-- [ir] with [scope] as a comment under its first line, which is the ABI version.
+labelledIr : Option String -> String -> String
+labelledIr None ir = ir
+labelledIr (Some scope) ir = replaceFirst "\n" "\n; \{scope}\n" ir
+
 -- ---- the build pipeline ----
 -- A build request is two values.  `BuildPaths` names the files and programs a
 -- build touches; none has a sensible default, so a caller always supplies all
@@ -1378,12 +1411,16 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
                       options.boStamp
                   let (keptIr, keepNotes) =
                     if effectiveKeepIr options.boKeepIr then
-                      keepIrOutcome (outPath ++ ".ll") ir
+                      keepIrOutcome
+                        (outPath ++ ".ll")
+                        (labelledIr (nativeIrScope ()) ir)
                     else
                       (None, [])
                   withEnvelopeOk
                     envelope
-                    (withBuildNotes keptIr "" keepNotes res))
+                    (withIrScope
+                      (nativeIrScope ())
+                      (withBuildNotes keptIr "" keepNotes res)))
 
 -- Where a build's entry lies: the stdlib directory, the entry's absolute path,
 -- and the directory its package is found from.

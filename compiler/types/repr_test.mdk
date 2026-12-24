@@ -2,10 +2,11 @@ import test.{
   expectAll, expectEqual, expectGreaterThan, expectLessThan, expectTrue
 }
 import types.repr.{
-  Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, spineParts
+  Scheme(..), Mono(..), Tyvar(..), ppScheme, ppMono, ppTy, spineParts
 }
 import types.effect_rows.{EffRow(..), Effvar(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
+import frontend.ast.{Ty(..), tyConBuiltin}
 
 test "application spines preserve argument order and nested arguments" =
   let head = TRigid "head"
@@ -111,3 +112,9 @@ test "force and value indices share rendered quantified row names" =
           (EffRow [atomBuiltin "Audit" PUnit] (Some cell))
           body)),
   ]
+
+test "an unapplied tuple constructor renders as it is written" =
+  let triple = tyConBuiltin "__tuple3__" None
+  expectEqual
+    ["(,,)", "(,,) Int"]
+    [ppTy triple, ppTy (TyApp triple (tyConBuiltin "Int" None))]

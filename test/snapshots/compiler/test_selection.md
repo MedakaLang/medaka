@@ -116,12 +116,12 @@ loadTargetPins target = do
 
 propNamesOf : List Decl -> List String
 propNamesOf [] = []
-propNamesOf ((DProp _ name _ _) :: rest) = name :: propNamesOf rest
+propNamesOf ((DProp _ name _ _ _) :: rest) = name :: propNamesOf rest
 propNamesOf (_ :: rest) = propNamesOf rest
 
 testNamesOf : List Decl -> List String
 testNamesOf [] = []
-testNamesOf ((DTest _ name _) :: rest) = name :: testNamesOf rest
+testNamesOf ((DTest _ name _ _) :: rest) = name :: testNamesOf rest
 testNamesOf (_ :: rest) = testNamesOf rest
 
 export
@@ -147,7 +147,7 @@ propRequestsForGo : TargetPins ->
 propRequestsForGo pins engine seed cases xs0 = go xs0
   where
     go [] = []
-    go ((DProp _ name _ _) :: rest) =
+    go ((DProp _ name _ _ _) :: rest) =
       let request = match targetPin pins PropPin name engine
         Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
         None => PropRequest name seed cases
@@ -197,16 +197,16 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DFunDef false "loadTargetPins" ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadPinContext") (EFieldAccess (EVar "target") "path"))) (ELam ((PVar "context")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "validatePinNames") (EFieldAccess (EVar "context") "contextPins")) (EFieldAccess (EVar "context") "contextFile")) (EApp (EVar "propNamesOf") (EFieldAccess (EVar "target") "decls"))) (EApp (EVar "testNamesOf") (EFieldAccess (EVar "target") "decls")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "buildPinIndex") (EFieldAccess (EVar "context") "contextPins"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (ERecordCreate "TargetPins" ((fa "file" (EFieldAccess (EVar "context") "contextFile")) (fa "index" (EVar "index"))))))))))))
 (DTypeSig false "propNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propNamesOf" ((PList)) (EListLit))
-(DFunDef false "propNamesOf" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "propNamesOf") (EVar "rest"))))
+(DFunDef false "propNamesOf" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "propNamesOf") (EVar "rest"))))
 (DFunDef false "propNamesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "propNamesOf") (EVar "rest")))
 (DTypeSig false "testNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "testNamesOf" ((PList)) (EListLit))
-(DFunDef false "testNamesOf" ((PCons (PCon "DTest" PWild (PVar "name") PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "testNamesOf") (EVar "rest"))))
+(DFunDef false "testNamesOf" ((PCons (PCon "DTest" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "testNamesOf") (EVar "rest"))))
 (DFunDef false "testNamesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "testNamesOf") (EVar "rest")))
 (DTypeSig true "propRequestsFor" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyApp (TyCon "List") (TyCon "PropRequest")))))))
 (DFunDef false "propRequestsFor" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine")) (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EVar "pins")) (EApp (EVar "engineName") (EVar "engine"))) (EApp (EVar "propSeedValue") (ELit LUnit))) (EFieldAccess (EVar "options") "cases")) (EApp (EApp (EVar "filterPropsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls")))))
 (DTypeSig false "propRequestsForGo" (TyFun (TyCon "TargetPins") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PropRequest"))))))))
-(DFunDef false "propRequestsForGo" ((PVar "pins") (PVar "engine") (PVar "seed") (PVar "cases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "propRequestsForGo" ((PVar "pins") (PVar "engine") (PVar "seed") (PVar "cases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "pinSeedOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
 (DFunDef false "pinSeedOr" ((PVar "fallback") (PVar "pin")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EFieldAccess (EVar "pin") "pinSeed")))
 (DTypeSig false "pinCasesOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
@@ -249,16 +249,16 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DFunDef false "loadTargetPins" ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadPinContext") (EFieldAccess (EVar "target") "path"))) (ELam ((PVar "context")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "validatePinNames") (EFieldAccess (EVar "context") "contextPins")) (EFieldAccess (EVar "context") "contextFile")) (EApp (EVar "propNamesOf") (EFieldAccess (EVar "target") "decls"))) (EApp (EVar "testNamesOf") (EFieldAccess (EVar "target") "decls")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "buildPinIndex") (EFieldAccess (EVar "context") "contextPins"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (ERecordCreate "TargetPins" ((fa "file" (EFieldAccess (EVar "context") "contextFile")) (fa "index" (EMethodRef "index"))))))))))))
 (DTypeSig false "propNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propNamesOf" ((PList)) (EListLit))
-(DFunDef false "propNamesOf" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "propNamesOf") (EVar "rest"))))
+(DFunDef false "propNamesOf" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "propNamesOf") (EVar "rest"))))
 (DFunDef false "propNamesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "propNamesOf") (EVar "rest")))
 (DTypeSig false "testNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "testNamesOf" ((PList)) (EListLit))
-(DFunDef false "testNamesOf" ((PCons (PCon "DTest" PWild (PVar "name") PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "testNamesOf") (EVar "rest"))))
+(DFunDef false "testNamesOf" ((PCons (PCon "DTest" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "testNamesOf") (EVar "rest"))))
 (DFunDef false "testNamesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "testNamesOf") (EVar "rest")))
 (DTypeSig true "propRequestsFor" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyApp (TyCon "List") (TyCon "PropRequest")))))))
 (DFunDef false "propRequestsFor" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine")) (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EVar "pins")) (EApp (EVar "engineName") (EVar "engine"))) (EApp (EVar "propSeedValue") (ELit LUnit))) (EFieldAccess (EVar "options") "cases")) (EApp (EApp (EVar "filterPropsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls")))))
 (DTypeSig false "propRequestsForGo" (TyFun (TyCon "TargetPins") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PropRequest"))))))))
-(DFunDef false "propRequestsForGo" ((PVar "pins") (PVar "engine") (PVar "seed") (PVar "cases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "propRequestsForGo" ((PVar "pins") (PVar "engine") (PVar "seed") (PVar "cases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "pinSeedOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
 (DFunDef false "pinSeedOr" ((PVar "fallback") (PVar "pin")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EFieldAccess (EVar "pin") "pinSeed")))
 (DTypeSig false "pinCasesOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))

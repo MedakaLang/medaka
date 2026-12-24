@@ -6,7 +6,7 @@
 -- own, so its abort cannot end the batch.
 
 import frontend.ast.{Decl, Expr}
-import tools.target_parse.{TestTarget, targetDesugared}
+import tools.target_parse.{TestTarget}
 import tools.doctest.{ExResult(..), Engine, engineName}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
@@ -21,8 +21,8 @@ import tools.test_options.{TestOptions}
 import tools.test_selection.{filterTestsByName, nativeRawTests, runsTests}
 import tools.test_trees.{EngineRows, elaboratedRootProps}
 
--- The `test "…"` decls to evaluate: the elaborated root module's, with each
--- body's source line recovered from the located parse.
+-- The `test "…"` decls to evaluate, the elaborated root module's, each with the
+-- line of its `test` keyword.
 export
 rootTestsOf : Option String ->
   TestTarget ->
@@ -31,38 +31,7 @@ rootTestsOf : Option String ->
 rootTestsOf filterOpt target modsM =
   filterTestsByName
     filterOpt
-    (attachRawLines
-      (testLineTests target.source)
-      (collectTests (elaboratedRootProps modsM target.decls)))
-
--- Line map keyed by test name, from the located parse of the source held by
--- `targetDesugared` (an unlocated `parse` would leave placeholder line-1 locs).
-testLineTests : String -> List (String, Int, Expr)
-testLineTests tsrc = collectTests (targetDesugared tsrc)
-
--- The elaborated (dict-passed) body loses its leading ELoc (the marker rewrites
--- the leftmost method EVar into a dict node), so take each test's line from the
--- RAW parsed decls.
---
--- #2295 (b): matched by POSITION, not by test NAME. A name match
--- collapses two same-named `test "…"` decls onto one line and reports line 0
--- for any name it fails to find (which can also happen silently on a
--- rename mismatch between the two decl lists). `raw` and the elaborated
--- `DTest` list both come from the SAME source (`testLineTests tsrc` and
--- `collectTests rootTests` respectively) via the same desugar pipeline that
--- neither reorders nor drops/duplicates DTest decls, so the Nth raw entry and
--- the Nth elaborated entry are the SAME source `test "…"` decl regardless of
--- what either is named — a position match survives duplicate names, and a raw
--- list at least as long as the elaborated one (the normal case) never falls
--- back to `0`.
-attachRawLines : List (String, Int, Expr) ->
-  List (String, Int, Expr) ->
-  List (String, Int, Expr)
-attachRawLines _ [] = []
-attachRawLines [] ((name, _, body) :: rest) =
-  (name, 0, body) :: attachRawLines [] rest
-attachRawLines ((_, l, _) :: rawRest) ((name, _, body) :: rest) =
-  (name, l, body) :: attachRawLines rawRest rest
+    (collectTests (elaboratedRootProps modsM target.decls))
 
 -- `medaka test` evaluates `test "…"` bodies under a capability policy
 -- (eval.testCapableExterns) that binds the clock, the GC counter and stderr and

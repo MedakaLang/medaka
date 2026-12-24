@@ -1,0 +1,11 @@
+-- ERROR-QUALITY rubric X: three `Mk ?a ?b` goals on one undetermined pair, all posed at
+-- return positions of one list, are one T-AMBIGUOUS-INSTANCE (#3926).
+interface Mk a b where
+  mk : Int -> a
+impl Mk Int Bool where
+  mk n = n
+impl Mk Int Char where
+  mk n = n + 1
+impl Mk String Bool where
+  mk _ = "s"
+main = println (debug [mk 1, mk 2, mk 3])
