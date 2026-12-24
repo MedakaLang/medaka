@@ -27,7 +27,7 @@ import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.core_opt_wrapper.{rewrapForwards, splitWrappedFunctions}
 import ir.let_group.{nestLetGroup}
 import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
-import ir.constructor_facts.{planConstructors}
+import ir.constructor_facts.{planConstructors, withConstructorPlan}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
@@ -1603,6 +1603,7 @@ emitDeclFacts facts decls symbols linked =
     factExterns = omEmpty,
     factManifests = facts.pfManifests,
     factLinked = noLinkedRows,
+    factConstructors = None,
   }
 
 -- The word of every interface [decls] declare.
@@ -1853,14 +1854,17 @@ emitPassesWith : (List String -> CProgram -> CProgram) ->
   List (CorePass PassCtx)
 emitPassesWith specialize =
   [
+      -- the facts are the program's from here on, so its constructor plan
+      -- goes in with them
       namedPass "decl-facts" (c p =>
-        withDeclFacts
-          (emitDeclFacts
-            c.pcFacts
-            c.pcSited
-            (cprogramSymbolOrigins p)
-            c.pcLinked)
-          p),
+        withConstructorPlan
+          (withDeclFacts
+            (emitDeclFacts
+              c.pcFacts
+              c.pcSited
+              (cprogramSymbolOrigins p)
+              c.pcLinked)
+            p)),
       namedPass "record-patterns" (c p =>
         rewriteProgramRecPats c.pcFieldOrders p),
       namedPass

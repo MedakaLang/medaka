@@ -1,6 +1,7 @@
 import list.{findMap}
 import string as S
-import ir.core_ir.{CProgram(..)}
+import ir.core_ir.{CProgram(..), PlannedConstructors(..)}
+export import ir.core_ir.{ConstructorFacts(..)}
 import frontend.runtime_constructors.{
   RuntimeOwner(..), RuntimeCtorId(..), namedRuntimeCtor, runtimeCtorFact,
   runtimeRoster, runtimeCtorName, runtimeOwnerWord
@@ -11,17 +12,35 @@ import support.ordmap.{
 import support.util.{reverseL}
 import map.{entries}
 
-public export data ConstructorFacts = ConstructorFacts {
-  arities : OrdMap Int,
-  owners : OrdMap String,
-  rosters : OrdMap (List String),
-  ordinals : OrdMap Int,
-  typeOrder : List String,
-}
-
+-- The constructor facts of a program: the plan it carries, when that was made
+-- from the lists it holds now, and else one planned here.
 export
 planConstructors : CProgram -> ConstructorFacts
-planConstructors (CProgram _ ars tys _ _ _) =
+planConstructors (CProgram _ ars tys _ _ facts) = match facts.factConstructors
+  Some planned if planned.plannedArities == ars
+    && planned.plannedTypes == tys => planned.plannedFacts
+  _ => planLists ars tys
+
+-- [prog] carrying the plan of its constructor lists, which `planConstructors`
+-- answers with for as long as a program made from it holds the same lists.
+export
+withConstructorPlan : CProgram -> CProgram
+withConstructorPlan (CProgram binds ars tys impls contexts facts) = CProgram
+  binds
+  ars
+  tys
+  impls
+  contexts
+  { facts |
+    factConstructors = Some PlannedConstructors {
+      plannedArities = ars,
+      plannedTypes = tys,
+      plannedFacts = planLists ars tys,
+    },
+  }
+
+planLists : List (String, Int) -> List (String, String) -> ConstructorFacts
+planLists ars tys =
   let initial = ConstructorFacts {
     arities = omFromPairs (reverseL ars) omEmpty,
     owners = omEmpty,
@@ -96,8 +115,9 @@ declaredRuntimeType facts ty =
 export
 validateConstructorFacts : CProgram -> ConstructorFacts -> List String
 validateConstructorFacts cp facts =
-  let expected = planConstructors cp
   let (CProgram _ ars tys _ _ _) = cp
+  -- planned here, so a plan the program carries is checked too
+  let expected = planLists ars tys
   (if entries facts.arities == entries expected.arities then
       []
     else
