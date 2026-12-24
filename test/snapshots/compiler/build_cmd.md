@@ -1,5 +1,5 @@
 # META
-source_lines=2779
+source_lines=2781
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -31,7 +31,7 @@ stages=DESUGAR,MARK
 import support.path.{hostTextAt}
 import fs.{makeDirAll}
 import support.diag_codes.{DiagCode(..)}
-import support.util.{joinWith, joinNl, envOr, splitOnChar}
+import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
 import string.{
   words, contains, startsWith, endsWith, split, trimAscii, lines, replaceFirst
 }
@@ -2062,7 +2062,8 @@ stampSafe s =
 -- `buildCommit`'s contract already reads "" for a `.git`-less tree.
 stampCommit : String -> <IO> String
 stampCommit projRoot =
-  match runCommand "git" ["-C", projRoot, "rev-parse", "--short", "HEAD"]
+  let asked = gitAsksOnly ++ ["-C", projRoot, "rev-parse", "--short", "HEAD"]
+  match runCommand "git" asked
     Ok (0, out, _) =>
       let short = trimAscii out
       if short == "" then "" else short ++ stampDirtySuffix projRoot
@@ -2075,7 +2076,8 @@ stampCommit projRoot =
 -- byte for byte so that `-dirty` means one thing across the whole tree.
 stampDirtySuffix : String -> <IO> String
 stampDirtySuffix projRoot =
-  match runCommand "git" ["-C", projRoot, "status", "--porcelain"]
+  let asked = gitAsksOnly ++ ["-C", projRoot, "status", "--porcelain"]
+  match runCommand "git" asked
     Ok (0, out, _) => if trimAscii out == "" then "" else "-dirty"
     _ => ""
 
@@ -2786,7 +2788,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -3094,9 +3096,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "stampSafe" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stampSafe" ((PVar "s")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\""))) (EVar "s")) (EApp (EApp (EVar "contains") (ELit (LString "\\"))) (EVar "s"))) (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "s"))) (ELit (LString "")) (EVar "s")))
 (DTypeSig false "stampCommit" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampCommit" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))
+(DFunDef false "stampCommit" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))))
 (DTypeSig false "stampDirtySuffix" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))
+(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))))
 (DTypeSig false "stampDate" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stampDate" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "date"))) (EListLit (ELit (LString "-u")) (ELit (LString "+%Y-%m-%d")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "trimAscii") (EVar "out"))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
@@ -3150,7 +3152,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "joinNl" false) (mem "envOr" false) (mem "splitOnChar" false) (mem "gitAsksOnly" false))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "contains" false) (mem "startsWith" false) (mem "endsWith" false) (mem "split" false) (mem "trimAscii" false) (mem "lines" false) (mem "replaceFirst" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
@@ -3458,9 +3460,9 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "stampSafe" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stampSafe" ((PVar "s")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\""))) (EVar "s")) (EApp (EApp (EVar "contains") (ELit (LString "\\"))) (EVar "s"))) (EApp (EApp (EVar "contains") (ELit (LString "\n"))) (EVar "s"))) (ELit (LString "")) (EVar "s")))
 (DTypeSig false "stampCommit" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampCommit" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))
+(DFunDef false "stampCommit" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "rev-parse")) (ELit (LString "--short")) (ELit (LString "HEAD"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "short") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "short") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "short") (EApp (EVar "stampDirtySuffix") (EVar "projRoot"))))))) (arm PWild () (ELit (LString "")))))))
 (DTypeSig false "stampDirtySuffix" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))
+(DFunDef false "stampDirtySuffix" ((PVar "projRoot")) (EBlock (DoLet false false (PVar "asked") (EBinOp "++" (EVar "gitAsksOnly") (EListLit (ELit (LString "-C")) (EVar "projRoot") (ELit (LString "status")) (ELit (LString "--porcelain"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EVar "asked")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "out")) (ELit (LString ""))) (ELit (LString "")) (ELit (LString "-dirty")))) (arm PWild () (ELit (LString "")))))))
 (DTypeSig false "stampDate" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "stampDate" (PWild) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "date"))) (EListLit (ELit (LString "-u")) (ELit (LString "+%Y-%m-%d")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "trimAscii") (EVar "out"))) (arm PWild () (ELit (LString "")))))
 (DTypeSig true "objCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))

@@ -27,7 +27,7 @@
 import support.path.{hostTextAt}
 import fs.{makeDirAll}
 import support.diag_codes.{DiagCode(..)}
-import support.util.{joinWith, joinNl, envOr, splitOnChar}
+import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
 import string.{
   words, contains, startsWith, endsWith, split, trimAscii, lines, replaceFirst
 }
@@ -2058,7 +2058,8 @@ stampSafe s =
 -- `buildCommit`'s contract already reads "" for a `.git`-less tree.
 stampCommit : String -> <IO> String
 stampCommit projRoot =
-  match runCommand "git" ["-C", projRoot, "rev-parse", "--short", "HEAD"]
+  let asked = gitAsksOnly ++ ["-C", projRoot, "rev-parse", "--short", "HEAD"]
+  match runCommand "git" asked
     Ok (0, out, _) =>
       let short = trimAscii out
       if short == "" then "" else short ++ stampDirtySuffix projRoot
@@ -2071,7 +2072,8 @@ stampCommit projRoot =
 -- byte for byte so that `-dirty` means one thing across the whole tree.
 stampDirtySuffix : String -> <IO> String
 stampDirtySuffix projRoot =
-  match runCommand "git" ["-C", projRoot, "status", "--porcelain"]
+  let asked = gitAsksOnly ++ ["-C", projRoot, "status", "--porcelain"]
+  match runCommand "git" asked
     Ok (0, out, _) => if trimAscii out == "" then "" else "-dirty"
     _ => ""
 
