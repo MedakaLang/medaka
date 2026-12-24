@@ -620,11 +620,11 @@ note_unmapped() { case " $unmapped " in *" $1 "*) ;; *) unmapped="$unmapped $1" 
 # ── BLAST RADIUS: the changed path is used EVERYWHERE. Run the whole suite. ───
 #
 # `add 'diff_compiler_*'` was doing double duty here and it is NOT the same thing as
-# "the whole suite". That glob selects the 85 test/diff_compiler_*.sh gates and MISSES
-# every gate outside the family — build_cmd, the 4 bootstrap_*, the 3 selfcompile_*,
-# check_syntax_examples, cross_project_*, manifest_emit, lsp_harness, diff_net,
-# diff_native_*, the 4 effect_*_domain, native_fixtures/run, and all 22
-# sqlite/test/*oracle. For a prelude change, every one of those is in the blast radius.
+# "the whole suite". That glob selects the registry's diff_compiler_* gates and MISSES
+# every gate outside the family: build_cmd, bootstrap_*, selfcompile_*, effect_*_domain,
+# diff_native_*, native_fixtures/run, every library project's gates, and more. The set is
+#   ./medaka gate list | grep -v diff_compiler_
+# For a prelude change, every one of those is in the blast radius.
 #
 # So a blast-radius path now raises a distinct FLAG rather than widening a glob. Locally
 # it still adds 'diff_compiler_*' (unchanged behaviour — preflight is a fast filter and

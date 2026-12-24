@@ -78,10 +78,11 @@ and bless the closure goldens there (`ARCH_PINS_WRITE=1`, trailers `Arch-Growth-
 in the commit that adds them.
 
 **A slice that widens an inliner's size or shape budget runs the backend-shape gates in its own
-checks:** `diff_compiler_tmc_parity`, `engines_part1`, `wasm_edge_corpus` and
-`diff_compiler_llvm_typed_ir`. (`core-known-monad`: counting `CLam`/`CDecision`/`CList` in `coreSize`
+checks:** `diff_compiler_tmc_parity`, `diff_compiler_engines_part1`, `diff_compiler_llvm_typed_ir`
+and `wasm_edge_corpus`. The last runs nightly only, so no pull request or merge-queue run reports
+it. (`core-known-monad`: counting `CLam`/`CDecision`/`CList` in `coreSize`
 exposed a latent wasm tail-call limit at base, an entry at a non-root group member; no slice ran
-those gates, so the unnarrowed CI run found it.)
+those gates, so a CI run over every gate found it.)
 
 **An IR-pinning fixture must survive the inliner, and its golden is blessed only after reading that
 the subject is still in it.** (`core-known-monad`: `dict_clamp` and `disp_arg_prim_compare` were

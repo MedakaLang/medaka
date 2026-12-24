@@ -234,8 +234,8 @@ itself.
 
 ## Shards are scheduled by cost, not by theme (2026-07-14)
 
-The shard NAMES are thematic and that is fine — they make a failure legible. The SCHEDULE is not:
-jobs run in parallel, so total CI wall-clock is the SLOWEST shard, and grouping by subsystem once
+A row's name says nothing about what runs on it ([W-SHARD-NEUTRAL]), and its contents are derived
+from measured cost ([W-SHARD-DERIVED]). The reason for scheduling by cost: jobs run in parallel, so total CI wall-clock is the SLOWEST shard, and grouping by subsystem once
 stacked the three most expensive gates in the repo onto one runner while five others idled for
 four minutes.
 
@@ -278,6 +278,13 @@ gives this repo 20 concurrent jobs and it uses ~11. More, smaller shards are nea
 pole is not.
 
 ### Per-gate cost placements, as measured at the time each was made (all rotted, keep for context)
+
+The themed rows named below (`engines`, `sqlite`, `frontend`, `types`, `eval`, `backend`, `tools`)
+no longer exist. `ci.yml` has `gates_1`…`gates_8`, and `medaka gate balance` assigns every gate to
+one from `test/gate_cost_baseline.json`, so no sentence here says where a gate runs today. That is
+`./medaka gate list --json | jq -r '.[]|select(.name=="<gate>")|"\(.shard)\t\(.tiers)"'`; a gate
+whose `shard` is `other-job` runs in a job of its own, or nightly. Several gates named here have
+since been merged into others or removed.
 
 **`engines` shard**: `wasm_arm` (#597) installs wasm-tools + Node and builds the Wasm oracle, so
 `diff_compiler_engines` can actually run its T2 (native == wasm) and T3 (all three agree) tiers.
@@ -343,15 +350,14 @@ pole in both merge_group runs measured on 2026-07-29 (429s/376s) while `frontend
 (182s/228s); it costs ~43s wall and reads no oracle.
 
 **`types` shard**: `diff_compiler_shadow_semantics` (the SHADOW-SEMANTICS.md decision matrix)
-lives here rather than in `tools` (with its closest sibling,
-`diff_compiler_run_check_agreement`) because every stage it exercises is in
-`compiler/types/typecheck.mdk`. It drives check+run+build per fixture but reads no `test/bin`
-oracle, so it adds no oracle-build cost.
+was placed here by hand, away from its closest sibling `diff_compiler_run_check_agreement` in
+`tools`. It drives check+run+build per fixture and reads no `test/bin` oracle, so it adds no
+oracle-build cost to whichever row holds it.
 
 **`eval` shard**: the 4 `bootstrap_*` stage gates ran in NO CI job until 2026-07-13, found by the
 coverage gate once it was taught to look past the `diff_compiler_*` family — all 4 green, ~2s.
-Named individually, not globbed as `bootstrap_*`, because that glob also catches
-`bootstrap_from_seed.sh`, the 80s cold bootstrap `seed-health` already owns.
+Each is its own registry row. `test/bootstrap_from_seed.sh`, the cold bootstrap, is not a registry
+gate: the `seed-health` job runs it.
 `diff_compiler_dispatch_shape` (a backend gate, ~3s, two `medaka build --keep-ir` of tiny probes)
 sits here deliberately because `backend` is one of the heaviest shards and this one has room.
 `diff_compiler_prelude_obj` (39s, the soundness gate for the `MEDAKA_PRELUDE_OBJ` fast path,
@@ -439,8 +445,8 @@ is six `./medaka test` invocations over tmp fixtures (~2s).
 Every number above is historical and rotted the day it was written. Current per-shard wall time
 comes from `scripts/ci_shard_cost.sh`, which derives the table live from recent green
 `merge_group` runs (the same `gh run view --json jobs` query these paragraphs used by hand,
-scripted once instead of copy-pasted four times). When you add a heavy gate, run the script and
-put it where there is room; do not hand-write a number into `ci.yml`.
+scripted once instead of copy-pasted four times). When you add a gate, `medaka gate balance` picks
+its row; do not hand-write a number or a placement into `ci.yml`.
 
 #### By-job table (S-ledger-close, 2026-08-26, base `ec8670fa`)
 
