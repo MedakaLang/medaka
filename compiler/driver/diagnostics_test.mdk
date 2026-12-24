@@ -880,6 +880,80 @@ test "a graph recorded while another module was rejected serves what a cold anal
     (Ok rsrc, Ok csrc) => withScratchDir (rejectedGraphCheck rsrc csrc)
     _ => fail "could not read the prelude pair"
 
+-- ── a rejected graph is served what the accepted graph recorded ────────────
+
+-- Analyzes the graph accepted, then with [p]b undefined-name-rejected, then
+-- accepted again, [p]b declaring an impl throughout: the rejected run and the
+-- last, each with the cold run of the same sources.
+acceptedThenRejected : String ->
+  String ->
+  String ->
+  String ->
+  <IO, FileWrite> Option (((List String, Int), (List String, Int)), ((List String, Int), (List String, Int)))
+acceptedThenRejected rsrc csrc dir p =
+  let wrote body = isOk (writeRejectable dir p True body)
+  let evicted entry =
+    let _ = analyzeEntry rsrc csrc dir "evmain"
+    analyzeEntry rsrc csrc dir entry
+  if not (wrote "3" && isOk (writeLibPair dir "ev")) then
+    None
+  else
+    let _ = analyzeEntry rsrc csrc dir "\{p}main"
+    if not (wrote "notDefinedAnywhere") then
+      None
+    else
+      let rejected = analyzeEntry rsrc csrc dir "\{p}main"
+      let rejectedCold = evicted "\{p}main"
+      if not (wrote "3") then
+        None
+      else
+        let _ = evicted "\{p}main"
+        if not (wrote "notDefinedAnywhere") then
+          None
+        else
+          let _ = analyzeEntry rsrc csrc dir "\{p}main"
+          if not (wrote "3") then
+            None
+          else
+            let fixed = analyzeEntry rsrc csrc dir "\{p}main"
+            let fixedCold = evicted "\{p}main"
+            Some ((rejected, rejectedCold), (fixed, fixedCold))
+
+servedWithinCheck : String -> String -> String -> <IO, FileWrite> Expectation
+servedWithinCheck rsrc csrc dir = match acceptedThenRejected rsrc csrc dir "pw"
+  Some ((rejected, rejectedCold), (fixed, fixedCold)) => expectEach [
+    (
+      "the rejected graph rejects",
+      expectTrue (any (l => contains "R-UNBOUND" l) (fst rejected)),
+    ),
+    (
+      "its drive serves the first independent module, which the accepted graph recorded",
+      expectEqual 1 (snd rejected),
+    ),
+    (
+      "and prints what a cold analyze of it prints",
+      expectEqual (fst rejectedCold) (fst rejected),
+    ),
+    (
+      "a cold drive of the rejected graph serves nothing",
+      expectEqual 0 (snd rejectedCold),
+    ),
+    (
+      "the graph accepted again serves every module but the entry: the rejected drive recorded over none",
+      expectEqual 3 (snd fixed),
+    ),
+    (
+      "and prints what a cold analyze of it prints",
+      expectEqual (fst fixedCold) (fst fixed),
+    ),
+  ]
+  None => fail "the graph could not be written"
+
+test "a rejected graph whose rejected module declares an impl is served what the accepted graph recorded, and records nothing" =
+  match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
+    (Ok rsrc, Ok csrc) => withScratchDir (servedWithinCheck rsrc csrc)
+    _ => fail "could not read the prelude pair"
+
 sourceSnapshotChecks : String -> <IO, FileWrite> Expectation
 sourceSnapshotChecks dir =
   let entry = dir ++ "/main.mdk"

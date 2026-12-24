@@ -126,6 +126,11 @@ checkWithDependents session toolchain limit within files =
     cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
   }
 
+-- Whether [file] is in a project: under a manifest, or in the library.
+export
+inProject : String -> String -> <IO> Bool
+inProject stdlibDir file = isProject stdlibDir (rootOf stdlibDir file)
+
 isProject : String -> String -> <IO> Bool
 isProject stdlibDir root =
   fileExists "\{root}/medaka.toml"

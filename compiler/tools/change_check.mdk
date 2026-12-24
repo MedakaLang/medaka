@@ -39,7 +39,7 @@ import tools.agent_symbols.{
   pathInSnapshot, projectSources, snapshotRoot, sourceText, wasChecked,
   writtenImports
 }
-import tools.diagnostic_delta.{Delta(..), Finding(..), Matching, deltaOf}
+import tools.diagnostic_delta.{Delta(..), Finding(..), deltaOf}
 import tools.target_gate.{withTargetRefusal}
 import tools.text_edits.{FileEdit(..)}
 import types.publish.{PartialAnalysis(..), PubScheme(..), TcReport(..)}
@@ -57,7 +57,7 @@ public export data Toolchain = Toolchain {
 
 -- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
 -- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the
--- dependents the bound left out, which [ccLeft] more checks would reach, and
+-- dependents the bound left out, and
 -- [ccAsModules] the programs checked only as modules of that one load, whose `main` no
 -- check judged.
 -- [ccUntypedBefore] and [ccUntypedAfter] are files whose types were not checked on that
@@ -73,7 +73,6 @@ public export data ChangeCheck = ChangeCheck {
   ccUnchecked : List String,
   ccUntypedBefore : List String,
   ccUntypedAfter : List String,
-  ccLeft : Int,
   ccProfile : Option String,
 }
 
@@ -579,10 +578,10 @@ export
 checkChange : Toolchain ->
   Snapshot ->
   Int ->
-  Matching ->
+  (String -> Loc -> List Loc) ->
   List FileEdit ->
   <IO> ChangeCheck
-checkChange toolchain snap limit matching edits =
+checkChange toolchain snap limit move edits =
   let changed = map (e => e.fePath) edits
   let graph = graphOf toolchain.tcStdlibDir snap
   let profile = projectProfile toolchain (snapshotRoot snap)
@@ -629,7 +628,7 @@ checkChange toolchain snap limit matching edits =
   let after = sideOf graph loads (entry => match together
     Some (j, _, found) if j.jnPath == entry => Some found
     _ => Some (check textAfter entry))
-  let found = deltaOf matching before.sdFindings after.sdFindings
+  let found = deltaOf move before.sdFindings after.sdFindings
   let isUnknown f = isSome (hmGet f.fdFile after.sdUntyped)
   let read = filter (isProjectFile snap) (H.keys before.sdRead)
   let isMissing p =
@@ -648,7 +647,6 @@ checkChange toolchain snap limit matching edits =
       unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
     ccUntypedBefore = sort (H.keys before.sdUntyped),
     ccUntypedAfter = sort (H.keys after.sdUntyped),
-    ccLeft = scope.scLeft,
     ccProfile = profile,
   }
 

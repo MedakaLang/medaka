@@ -28,7 +28,7 @@ files = [
   ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
 ]
 
--- `file: message` for each diagnostic of a check of [paths], sorted.
+-- `file: message` for each diagnostic of a check of [paths], each alone, sorted.
 messages : List String -> <IO> List String
 messages paths =
   let doc =
@@ -36,7 +36,10 @@ messages paths =
       JNull
       (get
         "structuredContent"
-        (checked [("paths", jArray (map JString paths))]))
+        (checked [
+          ("paths", jArray (map JString paths)),
+          ("dependents", JBool False),
+        ]))
   sort
     (flatMap
       (entry =>
@@ -103,16 +106,20 @@ dependentFiles = [
   ("other.mdk", "export other x = match x\n  True => 1\n"),
 ]
 
-test "a file is checked with the files that depend on it when `dependents` asks" =
+test "a project's file is checked with the files that depend on it, unless `dependents` says not" =
   let result = withTempDir "medaka-check-" (dir =>
     if all isOk (map (writeIn dir) dependentFiles) then
       let lib = JString "\{dir}/lib.mdk"
-      let alone = textOf (checked [("file", lib)])
+      let alone = textOf (checked [("file", lib), ("dependents", JBool False)])
       let wide = checked [("file", lib), ("dependents", JBool True)]
       let text = textOf wide
       let doc = optionOr JNull (get "structuredContent" wide)
       [
         ("alone it has no error", expectFalse (contains "error" alone)),
+        (
+          "with no word on dependents they are checked",
+          expectEqual text (textOf (checked [("file", lib)])),
+        ),
         (
           "its dependents have",
           expectEqual

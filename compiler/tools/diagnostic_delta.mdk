@@ -1,9 +1,9 @@
 -- compiler/tools/diagnostic_delta.mdk — which diagnostics an edit brought, which it took
 -- away, and which stayed.
 --
--- Two diagnostics are the same one when file, code, severity and message agree and the
--- place of the one before, moved by the edit, is the place of the one after.  A rename
--- rewrites names inside messages, so there the message is not compared.  A
+-- Two diagnostics are the same one when file, code and severity agree and the place of
+-- the one before, moved by the edit, is the place of the one after.  Messages are not
+-- compared, since a rename rewrites names inside them.  A
 -- diagnostic whose own text was edited has no such place.  When one with the same words
 -- stands in the file after the edit, whether it is the same is not known, and both are
 -- `Unclear`.
@@ -28,20 +28,15 @@ public export data Delta = Delta {
   dlUnclear : List Unclear,
 }
 
--- [maMove] is where a place of a file before the edit may be after it: nowhere when its
--- own text was edited beyond telling.  [maByMessage] says whether messages must agree.
-public export data Matching = Matching {
-  maMove : String -> Loc -> List Loc,
-  maByMessage : Bool,
-}
-
+-- [move] is where a place of a file before the edit may be after it: nowhere when its
+-- own text was edited beyond telling.
 export
-deltaOf : Matching -> List Finding -> List Finding -> Delta
-deltaOf matching before after =
+deltaOf : (String -> Loc -> List Loc) -> List Finding -> List Finding -> Delta
+deltaOf move before after =
   let order = Ref []
   let groups = hmNew ()
   let file isBefore f =
-    let key = wordsOf matching.maByMessage f
+    let key = wordsOf f
     let (bs, as') = match hmGet key groups
       Some pair => pair
       None =>
@@ -52,14 +47,13 @@ deltaOf matching before after =
   each (file False) after
   reverse !order
     |> filterMap (key => hmGet key groups)
-    |> map ((bs, as') => matchGroup matching.maMove (reverse bs) (reverse as'))
+    |> map ((bs, as') => matchGroup move (reverse bs) (reverse as'))
     |> joinDeltas
 
-wordsOf : Bool -> Finding -> String
-wordsOf byMessage f =
-  let (Diag severity code message _ _ _) = f.fdDiag
-  let said = if byMessage then message else ""
-  "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}\t\{said}"
+wordsOf : Finding -> String
+wordsOf f =
+  let (Diag severity code _ _ _ _) = f.fdDiag
+  "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}"
 
 severityMark : Severity -> String
 severityMark SevError = "error"
