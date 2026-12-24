@@ -158,7 +158,7 @@ schemeOf src =
   let ds = parse src
   let m = fresh ()
   m.mcCells.aliasTableRef := flatMap graphAliasRow ds
-  withDeclParamKinds m ds (_ => do
+  withDeclParamKinds m ds [] (_ => do
     t <- firstSig src
     let rendered = ppScheme (sigToScheme m t)
     Some (rendered, codesOf m))

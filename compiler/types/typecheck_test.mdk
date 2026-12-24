@@ -6946,3 +6946,37 @@ main = g mkW
         (mid, _, "T-FIELD-POSITION-DIFFERS", _) => [mid]
         _ => [])
       (ioJoinErrors diags))
+
+-- The prelude checked as the program: it declares the kinds the extern catalog's
+-- signatures index by, and no prelude comes before it.
+sockPrelude : List Decl
+sockPrelude =
+  desugar
+    (parse
+      (joinNl [
+        "public export data Ordering = Lt | Eq | Gt",
+        "export interface Foldable t where",
+        "  count : t a -> Int",
+        "export extern data Sock (h : Authority Net)",
+      ]))
+
+sockCatalog : String -> List Decl
+sockCatalog sig = desugar (parse "extern sockSend : \{sig}")
+
+-- What armed the gate of a drive over [sockPrelude] as its own only module.
+preludeEntryErrors : String -> List String
+preludeEntryErrors sig =
+  let resolved = resolveGraph (openWalk (sockCatalog sig) sockPrelude) [
+    ("__user__", sockPrelude),
+  ]
+  map
+    ((_, d) => tcMsg d)
+    (stickyTypeErrorDiags
+      (snd (checkModulesEntryReportOut defaultDriveInputs resolved)))
+
+test "the prelude as the entry gives the extern catalog its declared kinds" = expectAll
+  [
+    expectEqual [] (preludeEntryErrors "Sock h -> <Net h> Int"),
+    -- An argument that is no authority still binds none.
+    expectNotEqual [] (preludeEntryErrors "Ordering -> <Net h> Int"),
+  ]

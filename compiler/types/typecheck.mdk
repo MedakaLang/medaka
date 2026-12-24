@@ -1597,8 +1597,8 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- An extern's signature may index a prelude head by an authority
   -- (`netSend : Socket h -> … <Net h> …`), and a name in an index slot is an
   -- authority binder only by the head's declared kind.
-  let runtimeSeed = withDeclParamKinds initial coreDecls (u =>
-    externSchemes initial (drivePrelude inputs coreDecls) runtimeDecls)
+  let runtimeSeed = withDeclParamKinds initial coreDecls modules (core =>
+    externSchemes initial (drivePrelude inputs core) runtimeDecls)
   seedAbstractRecordTypes gctx coreDecls modules
   -- #2705: BOTH arms MARK (solving is not optional), with the same sets, and each
   -- module is marked on the schedule inside `checkBodyImpl` — after any memo
@@ -3052,13 +3052,10 @@ elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive
 -- (`dictPassModulesIfEnabled`), on every path (single elaboration mode, #157).
 --
--- Impl-body inference runs on every driver, so a standalone-shadow method call
--- INSIDE an impl body (map's `Debug`/`Eq`/`Ord`/`Display (Map k v)` bodies all call
--- standalone `toList m`) needs a recorded site.  Without it the impl-body `toList` route
--- stays at its default RNone -> eval arg-tag-dispatches a Map through the
--- no-matching-tag `keepOrAll` fallback to Foldable List's `toList = identity` ->
--- returns the Map unchanged -> `debug`/`display` recurse forever (SIGBUS on
--- `medaka test stdlib/map.mdk`).
+-- Impl-body inference runs on every driver, so a call INSIDE an impl body to a
+-- standalone that shadows a method has a recorded site.  Without one its route stays at
+-- the default RNone, and eval picks an impl by argument tag, falling back to every impl
+-- when none matches (`keepOrAll`).
 --
 -- #2705: what distinguishes this projection from the diagnostics one is no longer
 -- WHAT is solved — the same driver, the same preamble, the same worker, the same

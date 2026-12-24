@@ -1948,7 +1948,7 @@ undeterminedRowRoute sx scope ifaceRef (m :: rest) row =
       (directSuperGoals sx.sxModule.mcGraph ifaceRef []))
 
 -- The requires recursion, which answers every nesting level by the whole ladder, givens
--- first: e.g. a `Debug (Map k v)` impl body's `debug (toList m)` arg-
+-- first: e.g. a `Debug (Map k v)` impl body's `debug (entries m)` arg-
 -- stamps `List (k, v)` → RKey "List" recursing into the tuple `(k, v)` whose element
 -- vars `k`/`v` ARE the enclosing impl's `requires Debug k, Debug v` dict params
 -- (givens of its body's scope), so they route RDict $dict_debug_<slot>, NOT RNone.

@@ -65,6 +65,7 @@ dedupBinders : List (String, Param) -> List (String, Param) -> List (String, Par
 definerPairsOf : String -> Map String (List (String, String)) -> List (String, String)
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
 directInterfaceDecls : List Decl -> List Decl
+drivenPrelude : List Decl -> List (String, List Decl) -> List Decl
 emitCyclicAliasErrors : ModuleCtx -> List Decl -> List (TabKey, (List String, Ty)) -> List String -> Unit
 existentialCells : ModuleCtx -> List (String, KindAnn) -> List (String, Ref Authvar)
 fieldNameOf : Field -> String
@@ -164,6 +165,6 @@ tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
 tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
-withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
+withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List Decl -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 writtenMono : ModuleCtx -> Ty -> Mono
