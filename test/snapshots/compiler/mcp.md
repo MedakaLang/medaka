@@ -1,5 +1,5 @@
 # META
-source_lines=2336
+source_lines=2378
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
@@ -153,8 +153,10 @@ import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
-import tools.test_report.{gradedRows, propLineField, GradedReport(..)}
-import tools.test_runner.{collectTests}
+import tools.test_report.{
+  GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
+  gradedRows, propLineField
+}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -186,6 +188,12 @@ import tools.prop_runner.{
 }
 import tools.eval_props.{propFailureKindJson}
 import tools.test_pins_report.{
+  GradedTest,
+  gradedTestIssue,
+  gradedTestPinDetail,
+  gradedTestRaw,
+  gradedTestStatus,
+  knownRedCountTests,
   GradedProp,
   gradedPropRaw,
   gradedPropPassed,
@@ -405,6 +413,7 @@ serverInstructions = joinWith " " [
   "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
   "medaka_rename renames in the whole project and writes the files, checked.",
   "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
+  "medaka_test runs a file's doctests, properties and `test` blocks, as `medaka test <file>` does, and answers with the failures.",
   "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
 
@@ -1798,13 +1807,13 @@ mcpTestEnginesArg args = match get "engine" args
 mcpTestCaveat : List Engine -> String
 mcpTestCaveat engines
   | mcpTestEngineHasNative engines =
-    "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for both doctests and property tests. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead."
+    "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for doctests, property tests and `test` blocks. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead."
   | otherwise =
     "⚠️ RESULTS ARE UNDER THE INTERPRETER (\{engineName EngInterp}), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."
 
 mcpTestDescription : String
 mcpTestDescription =
-  "Run one file's doctests and property tests; each call is a native build unless `engine` is \"eval\". `test` blocks are NOT run here."
+  "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\"."
 
 -- inputSchema: `file` (path), required.
 medakaTestSchema : Json
@@ -1831,6 +1840,17 @@ medakaTestSchema = jObject [
           (
             "description",
             JString "\"native\" is the default.",
+          ),
+        ],
+      ),
+      (
+        "filter",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString
+              "Run only the doctests, properties and tests whose name holds this text.",
           ),
         ],
       ),
@@ -1920,7 +1940,9 @@ primaryDoctestRun ((_, run) :: _) = run
 testReportOk : Result TestReportError GradedReport -> Bool
 testReportOk (Err _) = False
 testReportOk (Ok graded) =
-  allDoctestRunsOk graded.doctests && allPropsPass graded.props
+  allDoctestRunsOk graded.doctests
+    && allPropsPass graded.props
+    && cliCountFailedGradedTests graded.tests == 0
 
 allDoctestRunsOk : List (Engine, RunResult) -> Bool
 allDoctestRunsOk [] = True
@@ -1950,14 +1972,26 @@ testDiagnosticMessages (_, _, diags) =
 testDiagnosticFile : (String, String, List Diag) -> Json
 testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
--- `summary.ok`: whether the file passed, `null` when nothing that ran failed but
--- [skipped] `test "…"` declarations did not run (`testFileReport` asks for
--- `PropsOnly`), so the file's verdict is not known.
-testReportVerdict : Int -> Result TestReportError GradedReport -> Json
-testReportVerdict skipped outcome
-  | not (testReportOk outcome) = JBool False
-  | skipped > 0 = JNull
-  | otherwise = JBool True
+-- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
+-- and what a passing comparison compared is not what a caller reads.
+testRowJson : GradedTest -> Json
+testRowJson row =
+  let (_, name, line, raw) = gradedTestRaw row
+  let operands = match raw
+    Pass _ _ => []
+    Fail detail expected actual =>
+      [("expected", JString expected), ("actual", JString actual)]
+        ++ (if detail == "" then [] else [("detail", JString detail)])
+    Errored detail => [("detail", JString detail)]
+  jObject
+    ([
+        ("name", JString name),
+        ("line", JInt line),
+        ("status", JString (gradedTestStatus row)),
+      ]
+      ++ operands
+      ++ option [] (n => [("issue", JInt n)]) (gradedTestIssue row)
+      ++ option [] (text => [("pin", JString text)]) (gradedTestPinDetail row))
 
 -- The full structured result body.  `note` reaches only a session answered in
 -- `JsonText` style; the summary of a `Structured` one names the engine instead.
@@ -1967,15 +2001,12 @@ testReportVerdict skipped outcome
 -- like the description, both are DERIVED from the engines that actually ran
 -- (`cliDoctestRunEngineNames`), or for a file refused before any engine touched it
 -- from the engines that would have run (`requested`).
--- [skipped] is how many `test "…"` declarations the file holds, none of which
--- ran.
 testReportJson : String ->
   List Engine ->
-  Int ->
   Result TestReportError GradedReport ->
   Json
-testReportJson path requested skipped outcome =
-  let GradedReport { doctests, props, propLines, ... } = gradedRows outcome
+testReportJson path requested outcome =
+  let GradedReport { doctests, props, propLines, tests } = gradedRows outcome
   let engines =
     if isOk outcome then cliDoctestRunEngineNames doctests else requested
   jObject
@@ -1985,28 +2016,33 @@ testReportJson path requested skipped outcome =
         ("note", JString (mcpTestCaveat engines)),
       ]
       ++ typeErrorField outcome
-      ++ [("testDeclsSkipped", JBool (skipped > 0))]
       ++ [
         ("doctests", doctestsJson (primaryDoctestRun doctests)),
         ("properties", jArray (map (propJson propLines) props)),
+        ("tests", jArray (map testRowJson tests)),
         (
           "summary",
           jObject [
             (
               "passed",
               JInt
-                (runPassed (primaryDoctestRun doctests) + countPassProps props),
+                (runPassed (primaryDoctestRun doctests)
+                  + countPassProps props
+                  + cliCountPassedGradedTests tests),
             ),
             (
               "failed",
               JInt
                 (runFailed (primaryDoctestRun doctests)
                   + runErrors (primaryDoctestRun doctests)
-                  + countFailProps props),
+                  + countFailProps props
+                  + cliCountFailedGradedTests tests),
             ),
-            ("knownRed", JInt (knownRedCountProps props)),
-            ("skipped", JInt skipped),
-            ("ok", testReportVerdict skipped outcome),
+            (
+              "knownRed",
+              JInt (knownRedCountProps props + knownRedCountTests tests),
+            ),
+            ("ok", JBool (testReportOk outcome)),
           ],
         ),
       ])
@@ -2032,33 +2068,39 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
       Err e => cannotReadFile "medaka_test" path e
       Ok tsrc =>
         testReply
-          (testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc)
+          (testFileReport
+            runtimeSrc
+            coreSrc
+            stdlibDir
+            engines
+            (fieldStr "filter" args)
+            path
+            tsrc)
 
 -- A report as the tool's reply: its verdict is in the report, not in `isError`.
 testReply : Json -> ToolReply
 testReply report = succeeded (TestReport report)
 
--- medaka_test covers doctests and properties only, so `PropsOnly` leaves the
--- `test "…"` phase unevaluated, not merely unreported.
+-- What `medaka test <file>` runs: doctests, properties and `test "…"` declarations,
+-- those whose name holds [only] when it is given.
 testFileReport : String ->
   String ->
   String ->
   List Engine ->
+  Option String ->
   String ->
   String ->
   <IO> Json
-testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
-  let parsed = parseResult tsrc
-  let skipped = option 0 (length << collectTests) (toOption parsed)
-  let outcome = match parsed
+testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
+  let outcome = match parseResult tsrc
     Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
     Ok decls =>
       runTestGradedReport
         TestOptions {
           engines = engines,
           cases = 100,
-          filter = None,
-          phases = PropsOnly,
+          filter = only,
+          phases = PropsAndTests,
         }
         (shippedInputs stdlibDir runtimeSrc coreSrc)
         TestTarget {
@@ -2067,7 +2109,7 @@ testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
           decls = desugar decls,
           roots = targetSearchRoots stdlibDir path,
         }
-  testReportJson path engines skipped outcome
+  testReportJson path engines outcome
 
 -- ── tools/call handler ───────────────────────────────────────────────────────
 
@@ -2386,15 +2428,14 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
 (DUse false (UseGroup ("tools" "test_json") ((mem "cliDoctestRunEngineNames" false) (mem "cliPrimaryEngineName" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" true))))
-(DUse false (UseGroup ("tools" "test_report") ((mem "gradedRows" false) (mem "propLineField" false) (mem "GradedReport" true))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedTests" false) (mem "gradedRows" false) (mem "propLineField" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "lastPreludeStaleLine" false) (mem "seedCheckedNotice" false) (mem "servedHeadsUnlessProfile" false) (mem "shippedInputs" false) (mem "stdlibModuleParser" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "exResultJsonFields" false) (mem "RunResult" true) (mem "Engine" true) (mem "engineName" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "runDetails" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "propFailureKindJson" false))))
-(DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "gradedPropRaw" false) (mem "gradedPropPassed" false) (mem "gradedPropStatus" false) (mem "gradedPropRawStatus" false) (mem "gradedPropIssue" false) (mem "gradedPropPinDetail" false) (mem "knownRedCountProps" false))))
+(DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedTest" false) (mem "gradedTestIssue" false) (mem "gradedTestPinDetail" false) (mem "gradedTestRaw" false) (mem "gradedTestStatus" false) (mem "knownRedCountTests" false) (mem "GradedProp" false) (mem "gradedPropRaw" false) (mem "gradedPropPassed" false) (mem "gradedPropStatus" false) (mem "gradedPropRawStatus" false) (mem "gradedPropIssue" false) (mem "gradedPropPinDetail" false) (mem "knownRedCountProps" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "envOr" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false) (mem "take" false) (mem "lookup" false) (mem "reverse" false))))
 (DTypeSig false "mcpSupportedVersions" (TyApp (TyCon "List") (TyCon "String")))
@@ -2426,7 +2467,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "initializeResultFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Json"))))
 (DFunDef false "initializeResultFor" ((PVar "protocolVersion") (PVar "serverVersion")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "protocolVersion")) (EApp (EVar "JString") (EVar "protocolVersion"))) (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jObject") (EListLit)))))) (ETuple (ELit (LString "serverInfo")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "serverVersion")))))) (ETuple (ELit (LString "instructions")) (EApp (EVar "JString") (EVar "serverInstructions"))))))
 (DTypeSig true "serverInstructions" (TyCon "String"))
-(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "After an edit, call medaka_check with no argument, or with the `paths` you edited where there is no git repository: it checks those files and every file that depends on them in one process, and a later call checks only what changed since, which is much faster than a shell loop of `medaka check`; `fix` formats them too.")) (ELit (LString "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked.")) (ELit (LString "medaka_explain gives the type at a place, and which `impl` a call there uses and why.")) (ELit (LString "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.")))))
+(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "After an edit, call medaka_check with no argument, or with the `paths` you edited where there is no git repository: it checks those files and every file that depends on them in one process, and a later call checks only what changed since, which is much faster than a shell loop of `medaka check`; `fix` formats them too.")) (ELit (LString "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked.")) (ELit (LString "medaka_explain gives the type at a place, and which `impl` a call there uses and why.")) (ELit (LString "medaka_test runs a file's doctests, properties and `test` blocks, as `medaka test <file>` does, and answers with the failures.")) (ELit (LString "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.")))))
 (DTypeSig false "toolsListResult" (TyCon "Json"))
 (DFunDef false "toolsListResult" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "toolDescriptor")) (EVar "mcpTools")))))))
 (DData Private "McpTool" () ((variant "McpTool" (ConPos (TyCon "String") (TyCon "String") (TyCon "Json") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))))) ())
@@ -2598,11 +2639,11 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "mcpTestEnginesArg" (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
 (DFunDef false "mcpTestEnginesArg" ((PVar "args")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "engine"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "mcpTestDefaultEngines"))) (arm (PCon "Some" (PCon "JString" (PLit (LString "native")))) () (EApp (EVar "Ok") (EListLit (EVar "EngNative")))) (arm (PCon "Some" (PCon "JString" (PLit (LString "eval")))) () (EApp (EVar "Ok") (EListLit (EVar "EngInterp")))) (arm (PCon "Some" (PCon "JString" (PVar "other"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_test: unknown engine '")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "' — 'engine' must be \"native\" (default) or \"eval\""))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "medaka_test: 'engine' must be a string, \"native\" (default) or \"eval\""))))))
 (DTypeSig false "mcpTestCaveat" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
-(DFunDef false "mcpTestCaveat" ((PVar "engines")) (EIf (EApp (EVar "mcpTestEngineHasNative") (EVar "engines")) (ELit (LString "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for both doctests and property tests. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead.")) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (ELit (LString "⚠️ RESULTS ARE UNDER THE INTERPRETER (")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "EngInterp")))) (ELit (LString "), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "mcpTestCaveat" ((PVar "engines")) (EIf (EApp (EVar "mcpTestEngineHasNative") (EVar "engines")) (ELit (LString "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for doctests, property tests and `test` blocks. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead.")) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (ELit (LString "⚠️ RESULTS ARE UNDER THE INTERPRETER (")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "EngInterp")))) (ELit (LString "), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mcpTestDescription" (TyCon "String"))
-(DFunDef false "mcpTestDescription" () (ELit (LString "Run one file's doctests and property tests; each call is a native build unless `engine` is \"eval\". `test` blocks are NOT run here.")))
+(DFunDef false "mcpTestDescription" () (ELit (LString "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\".")))
 (DTypeSig false "medakaTestSchema" (TyCon "Json"))
-(DFunDef false "medakaTestSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk file."))))))) (ETuple (ELit (LString "engine")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "enum")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "native"))) (EApp (EVar "JString") (ELit (LString "eval")))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "\"native\" is the default.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "file")))))))))
+(DFunDef false "medakaTestSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk file."))))))) (ETuple (ELit (LString "engine")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "enum")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "native"))) (EApp (EVar "JString") (ELit (LString "eval")))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "\"native\" is the default."))))))) (ETuple (ELit (LString "filter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Run only the doctests, properties and tests whose name holds this text.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "file")))))))))
 (DTypeSig false "exampleJson" (TyFun (TyTuple (TyCon "Example") (TyCon "ExResult")) (TyCon "Json")))
 (DFunDef false "exampleJson" ((PTuple (PVar "ex") (PVar "res"))) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1))))) (ETuple (ELit (LString "input")) (EApp (EVar "JString") (EApp (EVar "exampleInput") (EVar "ex"))))) (EApp (EVar "exResultJsonFields") (EVar "res")))))
 (DTypeSig false "doctestsJson" (TyFun (TyCon "RunResult") (TyCon "Json")))
@@ -2629,7 +2670,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "primaryDoctestRun" ((PCons (PTuple PWild (PVar "run")) PWild)) (EVar "run"))
 (DTypeSig false "testReportOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Bool")))
 (DFunDef false "testReportOk" ((PCon "Err" PWild)) (EVar "False"))
-(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))))
+(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))) (EBinOp "==" (EApp (EVar "cliCountFailedGradedTests") (EFieldAccess (EVar "graded") "tests")) (ELit (LInt 0)))))
 (DTypeSig false "allDoctestRunsOk" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult"))) (TyCon "Bool")))
 (DFunDef false "allDoctestRunsOk" ((PList)) (EVar "True"))
 (DFunDef false "allDoctestRunsOk" ((PCons (PTuple PWild (PVar "run")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "run")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "run")) (ELit (LInt 0)))) (EApp (EVar "allDoctestRunsOk") (EVar "rest"))))
@@ -2641,16 +2682,16 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "testDiagnosticMessages" ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EVar "map") (ELam ((PCon "Diag" PWild PWild (PVar "message") PWild PWild PWild)) (EVar "message"))) (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))))
 (DTypeSig false "testDiagnosticFile" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyCon "Json")))
 (DFunDef false "testDiagnosticFile" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "path")) (EVar "src")) (EVar "diags")))
-(DTypeSig false "testReportVerdict" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json"))))
-(DFunDef false "testReportVerdict" ((PVar "skipped") (PVar "outcome")) (EIf (EApp (EVar "not") (EApp (EVar "testReportOk") (EVar "outcome"))) (EApp (EVar "JBool") (EVar "False")) (EIf (EBinOp ">" (EVar "skipped") (ELit (LInt 0))) (EVar "JNull") (EIf (EVar "otherwise") (EApp (EVar "JBool") (EVar "True")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "testReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json"))))))
-(DFunDef false "testReportJson" ((PVar "path") (PVar "requested") (PVar "skipped") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None)) true) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "engines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "requested"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "engines")))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EApp (EVar "mcpTestCaveat") (EVar "engines"))))) (EApp (EVar "typeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "testDeclsSkipped")) (EApp (EVar "JBool") (EBinOp ">" (EVar "skipped") (ELit (LInt 0))))))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "doctestsJson") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EVar "propJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EApp (EVar "runPassed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "countPassProps") (EVar "props"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "runErrors") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (EApp (EVar "countFailProps") (EVar "props"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EApp (EVar "knownRedCountProps") (EVar "props")))) (ETuple (ELit (LString "skipped")) (EApp (EVar "JInt") (EVar "skipped"))) (ETuple (ELit (LString "ok")) (EApp (EApp (EVar "testReportVerdict") (EVar "skipped")) (EVar "outcome"))))))))))))
+(DTypeSig false "testRowJson" (TyFun (TyCon "GradedTest") (TyCon "Json")))
+(DFunDef false "testRowJson" ((PVar "row")) (EBlock (DoLet false false (PTuple PWild (PVar "name") (PVar "line") (PVar "raw")) (EApp (EVar "gradedTestRaw") (EVar "row"))) (DoLet false false (PVar "operands") (EMatch (EVar "raw") (arm (PCon "Pass" PWild PWild) () (EListLit)) (arm (PCon "Fail" (PVar "detail") (PVar "expected") (PVar "actual")) () (EBinOp "++" (EListLit (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))) (EIf (EBinOp "==" (EVar "detail") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (arm (PCon "Errored" (PVar "detail")) () (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "status")) (EApp (EVar "JString") (EApp (EVar "gradedTestStatus") (EVar "row"))))) (EVar "operands")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "n")) (EListLit (ETuple (ELit (LString "issue")) (EApp (EVar "JInt") (EVar "n")))))) (EApp (EVar "gradedTestIssue") (EVar "row")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "text")) (EListLit (ETuple (ELit (LString "pin")) (EApp (EVar "JString") (EVar "text")))))) (EApp (EVar "gradedTestPinDetail") (EVar "row"))))))))
+(DTypeSig false "testReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json")))))
+(DFunDef false "testReportJson" ((PVar "path") (PVar "requested") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None) (rf "tests" None)) false) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "engines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "requested"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "engines")))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EApp (EVar "mcpTestCaveat") (EVar "engines"))))) (EApp (EVar "typeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "doctestsJson") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EVar "propJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "tests")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "testRowJson")) (EVar "tests")))) (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "countPassProps") (EVar "props"))) (EApp (EVar "cliCountPassedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "runErrors") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (EApp (EVar "countFailProps") (EVar "props"))) (EApp (EVar "cliCountFailedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EBinOp "+" (EApp (EVar "knownRedCountProps") (EVar "props")) (EApp (EVar "knownRedCountTests") (EVar "tests"))))) (ETuple (ELit (LString "ok")) (EApp (EVar "JBool") (EApp (EVar "testReportOk") (EVar "outcome")))))))))))))
 (DTypeSig false "runTestTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runTestTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_test: missing or invalid argument — require 'file' (string)")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "mcpTestEnginesArg") (EVar "args")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "toolArgError") (EVar "msg"))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_test"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "tsrc")) () (EApp (EVar "testReply") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFileReport") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "engines")) (EVar "path")) (EVar "tsrc"))))))))))
+(DFunDef false "runTestTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_test: missing or invalid argument — require 'file' (string)")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "mcpTestEnginesArg") (EVar "args")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "toolArgError") (EVar "msg"))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_test"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "tsrc")) () (EApp (EVar "testReply") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFileReport") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "engines")) (EApp (EApp (EVar "fieldStr") (ELit (LString "filter"))) (EVar "args"))) (EVar "path")) (EVar "tsrc"))))))))))
 (DTypeSig false "testReply" (TyFun (TyCon "Json") (TyCon "ToolReply")))
 (DFunDef false "testReply" ((PVar "report")) (EApp (EVar "succeeded") (EApp (EVar "TestReport") (EVar "report"))))
-(DTypeSig false "testFileReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json")))))))))
-(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "parsed") (EApp (EVar "parseResult") (EVar "tsrc"))) (DoLet false false (PVar "skipped") (EApp (EApp (EApp (EVar "option") (ELit (LInt 0))) (EBinOp "<<" (EVar "length") (EVar "collectTests"))) (EApp (EVar "toOption") (EVar "parsed")))) (DoLet false false (PVar "outcome") (EMatch (EVar "parsed") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "None")) (fa "phases" (EVar "PropsOnly"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EVar "desugar") (EVar "decls"))) (fa "roots" (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "skipped")) (EVar "outcome")))))
+(DTypeSig false "testFileReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json"))))))))))
+(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EVar "desugar") (EVar "decls"))) (fa "roots" (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
 (DTypeSig false "handleToolsCall" (TyFun (TyCon "TraceContext") (TyFun (TyCon "String") (TyFun (TyCon "McpSession") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))))
 (DFunDef false "handleToolsCall" ((PVar "trace") (PVar "requestId") (PVar "session") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "idJson") (PVar "params") (PVar "stalenessCheck") (PVar "serverVersion")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "name"))) (EVar "params")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (ELit (LString "unknown")))) (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32602)))) (ELit (LString "tools/call: missing 'name'")))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "safeName") (EIf (EApp (EVar "isKnownTool") (EVar "name")) (EVar "name") (ELit (LString "unknown")))) (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (EVar "safeName"))) (DoLet false false (PVar "args") (EApp (EApp (EVar "fieldOr") (ELit (LString "arguments"))) (EVar "params"))) (DoExpr (EApp (EApp (EApp (EVar "logMcpCall") (ELit (LString "tools/call"))) (EVar "name")) (EApp (EVar "render") (EVar "args")))) (DoExpr (EApp (EApp (EVar "selectToolProfile") (EVar "stdlibDir")) (EVar "args"))) (DoExpr (EIf (EApp (EVar "identityRequested") (EVar "params")) (EApp (EVar "listenForEmitters") (ELit LUnit)) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "callTool") (EFieldAccess (EVar "session") "syntaxState")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "name")) (EVar "args")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32601)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "Unknown tool: ")) (EVar "name"))))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "reply")) () (EBlock (DoLet false false (PVar "sources") (EApp (EVar "stalenessCheck") (ELit LUnit))) (DoLet false false (PVar "augmented") (EBinOp "|>" (EApp (EApp (EApp (EApp (EApp (EVar "noticedResult") (EUnOp "!" (EFieldAccess (EVar "session") "style"))) (EApp (EVar "identityRequested") (EVar "params"))) (EVar "sources")) (EApp (EVar "stalePreludeNotice") (ELit LUnit))) (EVar "reply")) (EApp (EApp (EApp (EApp (EVar "attachIdentity") (EVar "params")) (EVar "serverVersion")) (EVar "stdlibDir")) (EVar "sources")))) (DoLet false false (PVar "response") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "augmented"))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (EApp (EVar "traceOutcome") (EVar "reply"))) (EApp (EVar "responseWireSize") (EVar "response"))))))))))))
 (DTypeSig false "responseWireSize" (TyFun (TyCon "Json") (TyCon "Int")))
@@ -2717,15 +2758,14 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" true))))
 (DUse false (UseGroup ("tools" "test_json") ((mem "cliDoctestRunEngineNames" false) (mem "cliPrimaryEngineName" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" true))))
-(DUse false (UseGroup ("tools" "test_report") ((mem "gradedRows" false) (mem "propLineField" false) (mem "GradedReport" true))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "GradedReport" true) (mem "cliCountFailedGradedTests" false) (mem "cliCountPassedGradedTests" false) (mem "gradedRows" false) (mem "propLineField" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "lastPreludeStaleLine" false) (mem "seedCheckedNotice" false) (mem "servedHeadsUnlessProfile" false) (mem "shippedInputs" false) (mem "stdlibModuleParser" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "exResultJsonFields" false) (mem "RunResult" true) (mem "Engine" true) (mem "engineName" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false) (mem "runDetails" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "propResultName" false) (mem "propResultPassed" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultSeed" false) (mem "propResultCases" false) (mem "propResultFailureKind" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "propFailureKindJson" false))))
-(DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "gradedPropRaw" false) (mem "gradedPropPassed" false) (mem "gradedPropStatus" false) (mem "gradedPropRawStatus" false) (mem "gradedPropIssue" false) (mem "gradedPropPinDetail" false) (mem "knownRedCountProps" false))))
+(DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedTest" false) (mem "gradedTestIssue" false) (mem "gradedTestPinDetail" false) (mem "gradedTestRaw" false) (mem "gradedTestStatus" false) (mem "knownRedCountTests" false) (mem "GradedProp" false) (mem "gradedPropRaw" false) (mem "gradedPropPassed" false) (mem "gradedPropStatus" false) (mem "gradedPropRawStatus" false) (mem "gradedPropIssue" false) (mem "gradedPropPinDetail" false) (mem "knownRedCountProps" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "envOr" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false) (mem "take" false) (mem "lookup" false) (mem "reverse" false))))
 (DTypeSig false "mcpSupportedVersions" (TyApp (TyCon "List") (TyCon "String")))
@@ -2757,7 +2797,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "initializeResultFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Json"))))
 (DFunDef false "initializeResultFor" ((PVar "protocolVersion") (PVar "serverVersion")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "protocolVersion")) (EApp (EVar "JString") (EVar "protocolVersion"))) (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jObject") (EListLit)))))) (ETuple (ELit (LString "serverInfo")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "serverVersion")))))) (ETuple (ELit (LString "instructions")) (EApp (EVar "JString") (EVar "serverInstructions"))))))
 (DTypeSig true "serverInstructions" (TyCon "String"))
-(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "After an edit, call medaka_check with no argument, or with the `paths` you edited where there is no git repository: it checks those files and every file that depends on them in one process, and a later call checks only what changed since, which is much faster than a shell loop of `medaka check`; `fix` formats them too.")) (ELit (LString "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked.")) (ELit (LString "medaka_explain gives the type at a place, and which `impl` a call there uses and why.")) (ELit (LString "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.")))))
+(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "After an edit, call medaka_check with no argument, or with the `paths` you edited where there is no git repository: it checks those files and every file that depends on them in one process, and a later call checks only what changed since, which is much faster than a shell loop of `medaka check`; `fix` formats them too.")) (ELit (LString "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked.")) (ELit (LString "medaka_explain gives the type at a place, and which `impl` a call there uses and why.")) (ELit (LString "medaka_test runs a file's doctests, properties and `test` blocks, as `medaka test <file>` does, and answers with the failures.")) (ELit (LString "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.")))))
 (DTypeSig false "toolsListResult" (TyCon "Json"))
 (DFunDef false "toolsListResult" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "toolDescriptor")) (EVar "mcpTools")))))))
 (DData Private "McpTool" () ((variant "McpTool" (ConPos (TyCon "String") (TyCon "String") (TyCon "Json") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))))) ())
@@ -2929,11 +2969,11 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "mcpTestEnginesArg" (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
 (DFunDef false "mcpTestEnginesArg" ((PVar "args")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "engine"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "Ok") (EVar "mcpTestDefaultEngines"))) (arm (PCon "Some" (PCon "JString" (PLit (LString "native")))) () (EApp (EVar "Ok") (EListLit (EVar "EngNative")))) (arm (PCon "Some" (PCon "JString" (PLit (LString "eval")))) () (EApp (EVar "Ok") (EListLit (EVar "EngInterp")))) (arm (PCon "Some" (PCon "JString" (PVar "other"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_test: unknown engine '")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "' — 'engine' must be \"native\" (default) or \"eval\""))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (ELit (LString "medaka_test: 'engine' must be a string, \"native\" (default) or \"eval\""))))))
 (DTypeSig false "mcpTestCaveat" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "String")))
-(DFunDef false "mcpTestCaveat" ((PVar "engines")) (EIf (EApp (EVar "mcpTestEngineHasNative") (EVar "engines")) (ELit (LString "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for both doctests and property tests. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead.")) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (ELit (LString "⚠️ RESULTS ARE UNDER THE INTERPRETER (")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "EngInterp")))) (ELit (LString "), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "mcpTestCaveat" ((PVar "engines")) (EIf (EApp (EVar "mcpTestEngineHasNative") (EVar "engines")) (ELit (LString "Results are under the NATIVE backend, the same engine `medaka test` defaults to, for doctests, property tests and `test` blocks. If the native build is unavailable (no clang), engine \"eval\" asks for the interpreter instead.")) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (ELit (LString "⚠️ RESULTS ARE UNDER THE INTERPRETER (")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "EngInterp")))) (ELit (LString "), NOT the native backend — report as \"passes under eval\", never unqualified (#81)."))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mcpTestDescription" (TyCon "String"))
-(DFunDef false "mcpTestDescription" () (ELit (LString "Run one file's doctests and property tests; each call is a native build unless `engine` is \"eval\". `test` blocks are NOT run here.")))
+(DFunDef false "mcpTestDescription" () (ELit (LString "Run one file's doctests, property tests and `test` blocks, as `medaka test <file>` does; `filter` runs those whose name contains it. Each call is a native build unless `engine` is \"eval\".")))
 (DTypeSig false "medakaTestSchema" (TyCon "Json"))
-(DFunDef false "medakaTestSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk file."))))))) (ETuple (ELit (LString "engine")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "enum")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "native"))) (EApp (EVar "JString") (ELit (LString "eval")))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "\"native\" is the default.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "file")))))))))
+(DFunDef false "medakaTestSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk file."))))))) (ETuple (ELit (LString "engine")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "enum")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "native"))) (EApp (EVar "JString") (ELit (LString "eval")))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "\"native\" is the default."))))))) (ETuple (ELit (LString "filter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Run only the doctests, properties and tests whose name holds this text.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "file")))))))))
 (DTypeSig false "exampleJson" (TyFun (TyTuple (TyCon "Example") (TyCon "ExResult")) (TyCon "Json")))
 (DFunDef false "exampleJson" ((PTuple (PVar "ex") (PVar "res"))) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1))))) (ETuple (ELit (LString "input")) (EApp (EVar "JString") (EApp (EVar "exampleInput") (EVar "ex"))))) (EApp (EVar "exResultJsonFields") (EVar "res")))))
 (DTypeSig false "doctestsJson" (TyFun (TyCon "RunResult") (TyCon "Json")))
@@ -2960,7 +3000,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "primaryDoctestRun" ((PCons (PTuple PWild (PVar "run")) PWild)) (EVar "run"))
 (DTypeSig false "testReportOk" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Bool")))
 (DFunDef false "testReportOk" ((PCon "Err" PWild)) (EVar "False"))
-(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))))
+(DFunDef false "testReportOk" ((PCon "Ok" (PVar "graded"))) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "allDoctestRunsOk") (EFieldAccess (EVar "graded") "doctests")) (EApp (EVar "allPropsPass") (EFieldAccess (EVar "graded") "props"))) (EBinOp "==" (EApp (EVar "cliCountFailedGradedTests") (EFieldAccess (EVar "graded") "tests")) (ELit (LInt 0)))))
 (DTypeSig false "allDoctestRunsOk" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult"))) (TyCon "Bool")))
 (DFunDef false "allDoctestRunsOk" ((PList)) (EVar "True"))
 (DFunDef false "allDoctestRunsOk" ((PCons (PTuple PWild (PVar "run")) (PVar "rest"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "run")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "run")) (ELit (LInt 0)))) (EApp (EVar "allDoctestRunsOk") (EVar "rest"))))
@@ -2972,16 +3012,16 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "testDiagnosticMessages" ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Diag" PWild PWild (PVar "message") PWild PWild PWild)) (EVar "message"))) (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))))
 (DTypeSig false "testDiagnosticFile" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyCon "Json")))
 (DFunDef false "testDiagnosticFile" ((PTuple (PVar "path") (PVar "src") (PVar "diags"))) (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "path")) (EVar "src")) (EVar "diags")))
-(DTypeSig false "testReportVerdict" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json"))))
-(DFunDef false "testReportVerdict" ((PVar "skipped") (PVar "outcome")) (EIf (EApp (EVar "not") (EApp (EVar "testReportOk") (EVar "outcome"))) (EApp (EVar "JBool") (EVar "False")) (EIf (EBinOp ">" (EVar "skipped") (ELit (LInt 0))) (EVar "JNull") (EIf (EVar "otherwise") (EApp (EVar "JBool") (EVar "True")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "testReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json"))))))
-(DFunDef false "testReportJson" ((PVar "path") (PVar "requested") (PVar "skipped") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None)) true) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "engines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "requested"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "engines")))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EApp (EVar "mcpTestCaveat") (EVar "engines"))))) (EApp (EVar "typeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "testDeclsSkipped")) (EApp (EVar "JBool") (EBinOp ">" (EVar "skipped") (ELit (LInt 0))))))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "doctestsJson") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EVar "propJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EApp (EVar "runPassed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "countPassProps") (EVar "props"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "runErrors") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (EApp (EVar "countFailProps") (EVar "props"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EApp (EVar "knownRedCountProps") (EVar "props")))) (ETuple (ELit (LString "skipped")) (EApp (EVar "JInt") (EVar "skipped"))) (ETuple (ELit (LString "ok")) (EApp (EApp (EVar "testReportVerdict") (EVar "skipped")) (EVar "outcome"))))))))))))
+(DTypeSig false "testRowJson" (TyFun (TyCon "GradedTest") (TyCon "Json")))
+(DFunDef false "testRowJson" ((PVar "row")) (EBlock (DoLet false false (PTuple PWild (PVar "name") (PVar "line") (PVar "raw")) (EApp (EVar "gradedTestRaw") (EVar "row"))) (DoLet false false (PVar "operands") (EMatch (EVar "raw") (arm (PCon "Pass" PWild PWild) () (EListLit)) (arm (PCon "Fail" (PVar "detail") (PVar "expected") (PVar "actual")) () (EBinOp "++" (EListLit (ETuple (ELit (LString "expected")) (EApp (EVar "JString") (EVar "expected"))) (ETuple (ELit (LString "actual")) (EApp (EVar "JString") (EVar "actual")))) (EIf (EBinOp "==" (EVar "detail") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (arm (PCon "Errored" (PVar "detail")) () (EListLit (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))))))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "status")) (EApp (EVar "JString") (EApp (EVar "gradedTestStatus") (EVar "row"))))) (EVar "operands")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "n")) (EListLit (ETuple (ELit (LString "issue")) (EApp (EVar "JInt") (EVar "n")))))) (EApp (EVar "gradedTestIssue") (EVar "row")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "text")) (EListLit (ETuple (ELit (LString "pin")) (EApp (EVar "JString") (EVar "text")))))) (EApp (EVar "gradedTestPinDetail") (EVar "row"))))))))
+(DTypeSig false "testReportJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "Json")))))
+(DFunDef false "testReportJson" ((PVar "path") (PVar "requested") (PVar "outcome")) (EBlock (DoLet false false (PRec "GradedReport" ((rf "doctests" None) (rf "props" None) (rf "propLines" None) (rf "tests" None)) false) (EApp (EVar "gradedRows") (EVar "outcome"))) (DoLet false false (PVar "engines") (EIf (EApp (EVar "isOk") (EVar "outcome")) (EApp (EVar "cliDoctestRunEngineNames") (EVar "doctests")) (EVar "requested"))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EApp (EVar "cliPrimaryEngineName") (EVar "engines")))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EApp (EVar "mcpTestCaveat") (EVar "engines"))))) (EApp (EVar "typeErrorField") (EVar "outcome"))) (EListLit (ETuple (ELit (LString "doctests")) (EApp (EVar "doctestsJson") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EVar "propJson") (EVar "propLines"))) (EVar "props")))) (ETuple (ELit (LString "tests")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "testRowJson")) (EVar "tests")))) (ETuple (ELit (LString "summary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "passed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "countPassProps") (EVar "props"))) (EApp (EVar "cliCountPassedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "failed")) (EApp (EVar "JInt") (EBinOp "+" (EBinOp "+" (EBinOp "+" (EApp (EVar "runFailed") (EApp (EVar "primaryDoctestRun") (EVar "doctests"))) (EApp (EVar "runErrors") (EApp (EVar "primaryDoctestRun") (EVar "doctests")))) (EApp (EVar "countFailProps") (EVar "props"))) (EApp (EVar "cliCountFailedGradedTests") (EVar "tests"))))) (ETuple (ELit (LString "knownRed")) (EApp (EVar "JInt") (EBinOp "+" (EApp (EVar "knownRedCountProps") (EVar "props")) (EApp (EVar "knownRedCountTests") (EVar "tests"))))) (ETuple (ELit (LString "ok")) (EApp (EVar "JBool") (EApp (EVar "testReportOk") (EVar "outcome")))))))))))))
 (DTypeSig false "runTestTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runTestTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_test: missing or invalid argument — require 'file' (string)")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "mcpTestEnginesArg") (EVar "args")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "toolArgError") (EVar "msg"))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_test"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "tsrc")) () (EApp (EVar "testReply") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFileReport") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "engines")) (EVar "path")) (EVar "tsrc"))))))))))
+(DFunDef false "runTestTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_test: missing or invalid argument — require 'file' (string)")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "mcpTestEnginesArg") (EVar "args")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "toolArgError") (EVar "msg"))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_test"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "tsrc")) () (EApp (EVar "testReply") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFileReport") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "engines")) (EApp (EApp (EVar "fieldStr") (ELit (LString "filter"))) (EVar "args"))) (EVar "path")) (EVar "tsrc"))))))))))
 (DTypeSig false "testReply" (TyFun (TyCon "Json") (TyCon "ToolReply")))
 (DFunDef false "testReply" ((PVar "report")) (EApp (EVar "succeeded") (EApp (EVar "TestReport") (EVar "report"))))
-(DTypeSig false "testFileReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json")))))))))
-(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "parsed") (EApp (EVar "parseResult") (EVar "tsrc"))) (DoLet false false (PVar "skipped") (EApp (EApp (EApp (EVar "option") (ELit (LInt 0))) (EBinOp "<<" (EMethodRef "length") (EVar "collectTests"))) (EApp (EVar "toOption") (EVar "parsed")))) (DoLet false false (PVar "outcome") (EMatch (EVar "parsed") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "None")) (fa "phases" (EVar "PropsOnly"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EVar "desugar") (EVar "decls"))) (fa "roots" (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "skipped")) (EVar "outcome")))))
+(DTypeSig false "testFileReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Json"))))))))))
+(DFunDef false "testFileReport" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "engines") (PVar "only") (PVar "path") (PVar "tsrc")) (EBlock (DoLet false false (PVar "outcome") (EMatch (EApp (EVar "parseResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EVar "path") (EVar "tsrc") (EListLit (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "err")))))))) (arm (PCon "Ok" (PVar "decls")) () (EApp (EApp (EApp (EVar "runTestGradedReport") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (ELit (LInt 100))) (fa "filter" (EVar "only")) (fa "phases" (EVar "PropsAndTests"))))) (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc"))) (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "tsrc")) (fa "decls" (EApp (EVar "desugar") (EVar "decls"))) (fa "roots" (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))))))))) (DoExpr (EApp (EApp (EApp (EVar "testReportJson") (EVar "path")) (EVar "engines")) (EVar "outcome")))))
 (DTypeSig false "handleToolsCall" (TyFun (TyCon "TraceContext") (TyFun (TyCon "String") (TyFun (TyCon "McpSession") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))))))
 (DFunDef false "handleToolsCall" ((PVar "trace") (PVar "requestId") (PVar "session") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "idJson") (PVar "params") (PVar "stalenessCheck") (PVar "serverVersion")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "name"))) (EVar "params")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (ELit (LString "unknown")))) (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32602)))) (ELit (LString "tools/call: missing 'name'")))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "name")) () (EBlock (DoLet false false (PVar "safeName") (EIf (EApp (EVar "isKnownTool") (EVar "name")) (EVar "name") (ELit (LString "unknown")))) (DoLet false false (PVar "token") (EApp (EApp (EApp (EVar "beginCall") (EVar "trace")) (EVar "requestId")) (EVar "safeName"))) (DoLet false false (PVar "args") (EApp (EApp (EVar "fieldOr") (ELit (LString "arguments"))) (EVar "params"))) (DoExpr (EApp (EApp (EApp (EVar "logMcpCall") (ELit (LString "tools/call"))) (EVar "name")) (EApp (EVar "render") (EVar "args")))) (DoExpr (EApp (EApp (EVar "selectToolProfile") (EVar "stdlibDir")) (EVar "args"))) (DoExpr (EIf (EApp (EVar "identityRequested") (EVar "params")) (EApp (EVar "listenForEmitters") (ELit LUnit)) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "callTool") (EFieldAccess (EVar "session") "syntaxState")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "name")) (EVar "args")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "response") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 32601)))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "Unknown tool: ")) (EVar "name"))))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (ELit (LString "protocol_error"))) (EApp (EVar "responseWireSize") (EVar "response")))))) (arm (PCon "Some" (PVar "reply")) () (EBlock (DoLet false false (PVar "sources") (EApp (EVar "stalenessCheck") (ELit LUnit))) (DoLet false false (PVar "augmented") (EBinOp "|>" (EApp (EApp (EApp (EApp (EApp (EVar "noticedResult") (EUnOp "!" (EFieldAccess (EVar "session") "style"))) (EApp (EVar "identityRequested") (EVar "params"))) (EVar "sources")) (EApp (EVar "stalePreludeNotice") (ELit LUnit))) (EVar "reply")) (EApp (EApp (EApp (EApp (EVar "attachIdentity") (EVar "params")) (EVar "serverVersion")) (EVar "stdlibDir")) (EVar "sources")))) (DoLet false false (PVar "response") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "augmented"))) (DoExpr (EApp (EVar "writeMessage") (EVar "response"))) (DoExpr (EApp (EApp (EApp (EVar "finishCall") (EVar "token")) (EApp (EVar "traceOutcome") (EVar "reply"))) (EApp (EVar "responseWireSize") (EVar "response"))))))))))))
 (DTypeSig false "responseWireSize" (TyFun (TyCon "Json") (TyCon "Int")))

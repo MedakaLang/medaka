@@ -48,7 +48,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
 | `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
-| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests and property tests. It leaves the file's `test` blocks out: `summary.skipped` counts them, and while there are any `summary.ok` is `null` unless something failed |
+| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does. `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
 symbol up, and `what` is `"uses"`, `"definition"` or `"impls"`. Otherwise it
@@ -405,7 +405,7 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_check` of a change, or with `dependents` | `{"files": [{"file", "diagnostics"}], "projects": [{"root", "files", "dependentCount", "entries", "unchecked", "untyped", "tests", "warningsLeftOut", "profile"}]}`, with the same `"format"` and `"lint"` |
 | `"format"` | `{"clean", "written", "files": [{"file", "changed"?, "runs"?, "failed"?}]}`: `runs` counts the runs of lines that changed, `failed` says why a file was left as it was |
 | `"lint"` | `{"files": [{"file", "diagnostics"}]}` |
-| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `doctests`, `properties`, `tests` (`{"name", "line", "status"}`, with `expected`, `actual`, `detail`, `issue` and `pin` where it did not pass), `summary` (the text form's `note` is left out) |
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
@@ -689,7 +689,7 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   `medaka test` defaults to, so the two agree on a file (#3441); it costs one
   clang build per call. Pass `engine: "eval"` for the interpreter, whose
   results must be reported as "passes under eval," never an unqualified
-  "passes" (#81). The engine runs the doctests and the property tests alike. The
+  "passes" (#81). The engine runs the doctests, the property tests and the `test` blocks alike. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
 - **The ranges of a `medaka_find` outline are line-granular**: `character` is

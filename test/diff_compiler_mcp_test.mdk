@@ -717,7 +717,7 @@ testGateControls dir =
 main = bad
 """,
     writeOk good "main = 1\n",
-    writeOk named "test \"panic\" = panic \"must not run\"\n",
+    writeOk named "test \"panic\" = panic \"it ran\"\n",
     writeOk multi """-- > 1
 -- 1
 x = 1 + "x"
@@ -743,9 +743,9 @@ main = x
             ("session survives", expectTextContainsAll ["\"ok\":true"] c),
             ("import parse", expectTextContainsAll [broken, "P-"] d),
             (
-              "a named test is not run",
+              "a named test is run",
               expectTextContainsAll
-                ["\"testDeclsSkipped\":true", "\"skipped\":1", "\"ok\":null"]
+                ["\"name\":\"panic\"", "\"status\":\"error\"", "\"ok\":false"]
                 e,
             ),
             (
@@ -756,7 +756,58 @@ main = x
         _ => fail "test gate control responses missing"
     _ => fail "test gate control fixture write failed"
 
-test "mcp test parse, validation, and skipped phase controls" =
+-- One test passes and one fails; `medaka test` says the same of the file.
+testBlocksRun : String -> <Exec, IO, FileRead> Expectation
+testBlocksRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/sums_test.mdk"
+      "import test.{expectEqual}\n\ntest \"two and two\" = expectEqual 4 (2 + 2)\n\ntest \"two and three\" = expectEqual 6 (2 + 3)\n"
+    answers <- sessionAnswers dir [
+      ("medaka_test", jObject [("file", JString "sums_test.mdk")]),
+      (
+        "medaka_test",
+        jObject [
+          ("file", JString "sums_test.mdk"),
+          ("filter", JString "two and two"),
+        ],
+      ),
+    ]
+    shell <- shellIn dir "\"$2\" test --quiet sums_test.mdk; echo \"exit $?\""
+    Ok (answers, shell)
+  match staged
+    Err e => fail e
+    Ok ([whole, one], (out, _)) => expectEach [
+      (
+        "the failure, with what it compared",
+        expectTextContainsAll
+          [
+            "FAILED, 1 passed, 1 failed",
+            "test \"two and three\" at line 5 fail", "expected 6 but got 5",
+            "tests passed: 1"
+          ]
+          (resultText whole),
+      ),
+      (
+        "a report is no error of the call",
+        expectEqual (Some (JBool False)) (answerIsError whole),
+      ),
+      (
+        "a filter runs the tests it names",
+        expectTextContainsAll ["ok, 1 passed, 0 failed"] (resultText one),
+      ),
+      (
+        "as `medaka test` says",
+        expectTextContainsAll ["1/2 passed", "exit 1"] out,
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_test runs a file's `test` blocks, as `medaka test` does" =
+  withScratchDir testBlocksRun
+
+test "mcp test parse, validation, and test phase controls" =
   withScratchDir testGateControls
 
 mixedGateDiagnostics : String -> <Exec, IO, FileRead> Expectation
