@@ -171,7 +171,7 @@ import driver.main_autoprint.{
   executedMainInputs,
   valueMainCandidate,
 }
-import eval.eval.{runJsonMode}
+import eval.eval.{currentEvalFile, modulePathMap, runJsonMode}
 import tools.test_cmd.{runTestGradedReport, runTestOne}
 import tools.test_json.{
   cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
@@ -268,6 +268,9 @@ import tools.check_policy.{
   analyzeProgramReport,
   EntryAnalysis(..),
 }
+  Sample(..),
+  sampleReport,
+  sampleRunEnv,
 
 -- Full version string: version + commit + build date, from the ONE stamping
 -- seam — test/build_native_medaka.sh stamps commit/build-date
@@ -2699,7 +2702,7 @@ checkPolicyHelpText = stringConcat [
   "Prints an accept/reject header; on accept, also runs the plugin on a\n",
   "sample request, unless the plugin reaches a function the sample run does\n",
   "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
-  "sample prints its error after the accept header and exits 1.\n"
+  "sample is still accepted: one line after the header gives its error.\n"
 ]
 
 -- `--allow`/`--fn` take values; only the space form would be read, so
@@ -2754,20 +2757,34 @@ runCheckPolicyArgs (PolicyArgs (Some target) allow fn) =
         "rejected. compiler analysis failed before policy evaluation; `medaka check \{target}` reports:"
       dieMsg diags
     Ok analysis => match runCheckPolicy analysis allow fn
-      -- The accepted verdict prints before the sample run is forced, so a
-      -- sample that panics leaves the verdict on stdout.
-
       -- C4 (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the ANSWER,
       -- stderr everything else.  The ACCEPT report is the answer and
       -- stays on stdout; the REJECTION report is the reason for a
       -- nonzero exit — a diagnostic — and moves to stderr, where every
       -- sibling verb already reports failure.  Exit code unchanged.
       PolicyReject report =>
-        ePutStr report
+        ePutStr (displayText report)
         stageExit 1
-      PolicyAccept header sample =>
-        putStr header
-        putStr (sample ())
+      PolicyAccept header (NoSample why) => putStr (displayText (header ++ why))
+      PolicyAccept _ (Sample run) if envOr sampleRunEnv "" == target =>
+        currentEvalFile := target
+        putStr (run ())
+      -- The verdict is on stdout before the sample starts, so a sample that
+      -- does not end cannot hide it.
+      PolicyAccept header (Sample _) =>
+        putStr (displayText header)
+        flushStdout ()
+        let ended = runCommand "env" [
+          "\{sampleRunEnv}=\{target}",
+          executablePath (),
+          "check-policy",
+          "--allow",
+          allow,
+          "--fn",
+          fn,
+          target,
+        ]
+        putStr (displayText (sampleReport target fn ended))
 
 -- `manifest` and `check-policy` load and analyze their target as `medaka check`
 -- does, but for internal primitives, which the project's `allow-internal` does
@@ -2827,6 +2844,8 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let front =
     frontEnd
       (stdlibExportsReader stdlibDir)
+  -- A sample run that fails names the file of the module it failed in.
+  modulePathMap := pathMap
       (d =>
         analyzeProgramReport
           d.fdInputs

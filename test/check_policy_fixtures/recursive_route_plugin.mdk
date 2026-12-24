@@ -1,0 +1,11 @@
+-- `transform` reaches the write through a function that also calls itself.
+stop : Unit -> <FileWrite "out/v1"> Bool
+stop _ = match writeFile "out/v1" "x"
+  _ => False
+
+self : Int -> <FileWrite "out/v1"> Bool
+self n = if n == 0 then stop () else self (n - 1)
+
+export
+transform : String -> <FileWrite "out/v1"> String
+transform s = if self 3 then s else ""
