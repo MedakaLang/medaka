@@ -9,10 +9,12 @@
 -- answer: an entry that is absent, damaged, of another text or of another scope
 -- is no entry, and the file is indexed.
 --
--- A store is for one scope: the compiler that wrote the entries and the set of
--- files they were made over (`tools/agent_symbols.mdk`, `filesKey`).  The compiler is
--- named by the sources its index code was built from, so one built again after an
--- edit to other code reads what its predecessor wrote.
+-- A store is for one scope: the compiler that wrote the entries and the ground
+-- they were made over, which is the library, the project and its manifests
+-- (`tools/agent_symbols.mdk`, `groundKey`).  The compiler is named by the sources
+-- its index code was built from, so one built again after an edit to other code
+-- reads what its predecessor wrote; and the files are no part of a scope, so a
+-- build with a file more or fewer reads the entries of the rest.
 --
 -- It is a directory of the project, `<root>/.medaka/mcp-index/<view>/<scope>`, with
 -- one file for each source, and a project of fewer than `storeFloor` files has
@@ -55,12 +57,12 @@ entrySuffix = ".ix"
 stageSuffix : String
 stageSuffix = ".new"
 
--- The store of the project at [root] over the library at [stdlibDir], for the set
--- of files [files], of which [own] are the project's.  None when the project is
+-- The store of the project at [root] over the library at [stdlibDir], for the
+-- ground [ground], [own] of its files being the project's.  None when the project is
 -- to have none, or when this compiler cannot say what it was built from.
 export
 openStore : String -> String -> String -> Int -> <IO> Option Store
-openStore stdlibDir root files own =
+openStore stdlibDir root ground own =
   let override = envOr "MEDAKA_MCP_INDEX_DIR" ""
   let view = hashStringHex "\{stdlibDir}\n\{root}"
   let dir =
@@ -75,7 +77,7 @@ openStore stdlibDir root files own =
   do
     path <- dir
     maker <- writerOf ()
-    Some (storeIn path "\{maker} \{files}")
+    Some (storeIn path "\{maker} \{ground}")
 
 -- The store for the scope [scope] under the directory [view].
 export

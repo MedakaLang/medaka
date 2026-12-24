@@ -755,19 +755,25 @@ reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
 
 - **An answer from the store is the answer a compiler that reads no store gives.** An
   entry is used again under the rule a running compiler uses for what it holds in
-  memory: the file's text and the prelude's are the same, and the files it imports
-  answer its questions about their names as they did. An entry that is absent, cut
-  short, changed where it was kept (each ends in a SHA-256 of itself), of another
-  text, of another set of files, or written by a compiler whose index code was built
+  memory: the file's text and the prelude's are the same, its imports name the
+  modules they did, and those answer its questions about their names as they did. An
+  entry that is absent, cut short, changed where it was kept (each ends in a SHA-256
+  of itself), of another text, or written by a compiler whose index code was built
   from other sources is not used, and its file is indexed.
+- **A file added to the project, or removed from it, indexes the files it changes
+  the reading of.** Those are the file itself; a file one of whose imports now finds
+  another module, or finds none; and the module a new `_test.mdk` file is the test
+  sibling of, whose private names are then recorded for it. In `compiler/` a call
+  after a file is added takes about 1.5 seconds, in a running server and in one that
+  starts afterwards. A change to a `medaka.toml` indexes every file again: the
+  manifests name the packages, and so the id of every module.
 - **A compiler built again reads the store when its index code is the same.** An
   entry is made by `compiler/tools/agent_symbols.mdk` and the modules it imports,
   about 90 files of the compiler and the library: the front end, the loader and the
   index itself, and no checker or code generator. A compiler names itself by a
   digest of those sources, so after an edit elsewhere and `make medaka` the first
   call takes what the store holds and indexes the files that changed. An edit to
-  one of those files, or a file added to the project or removed from it, indexes
-  every file again.
+  one of those files indexes every file again.
 - A compiler can say this of itself only while its sources are the ones it was built
   from, so any `medaka` command that finds them unchanged records the digest in
   `.medaka/index-maker` at the repository root, and a server that starts after the

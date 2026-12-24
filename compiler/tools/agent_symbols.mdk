@@ -39,7 +39,7 @@ import frontend.parser.{parseWithPositionsOptPairs}
 import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
 import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
-  new as hmNew, deleteInPlace as hmRemove, values as hmValues
+  keys as hmKeys, new as hmNew, deleteInPlace as hmRemove, values as hmValues
 }
 import list.{findMap, head, indexed, reverse, sort, sortOn, take, unique}
 import string.{
@@ -139,39 +139,61 @@ export data Snapshot = Snapshot {
   snKept : Kept,
 }
 
--- What the builds over one set of files keep of each file, for the next: [kpFiles]
--- says which set, [kpIndexed] is what the index made of a file, and [kpExtras] what
--- its parse and its accounting gave.  A build over other texts of the same files
--- uses what still holds and replaces the rest; [kpWalked] are the files the last
--- build indexed, which are the ones it could not use again.  [kpStore] is where
--- those are kept for a later process, and [kpOwed] what is still to be written
--- there, the files of [kpPaths] being all that it is to hold when that is set.
+-- What the builds of one project keep of each file, for the next: [kpGround] says
+-- what they were over beside the files, [kpIndexed] is what the index made of a
+-- file, and [kpExtras] what its parse and its accounting gave.  A later build, over
+-- other texts or with files more or fewer, uses what still holds and replaces the
+-- rest; [kpWalked] are the files the last build indexed, which are the ones it could
+-- not use again.  [kpStore] is where those are kept for a later process, and
+-- [kpOwed] what is still to be written there, the files of [kpPaths] being all that
+-- it is to hold when that is set.  [kpListed] says which files the last build had.
 data Kept = Kept {
-  kpFiles : String,
+  kpGround : String,
   kpIndexed : HashMap String Held,
   kpExtras : HashMap String Extra,
   kpWalked : Ref (List String),
   kpStore : Option Store,
   kpOwed : Ref (List (String, Held, Extra)),
   kpPaths : Ref (Option (List String)),
+  kpListed : Ref String,
 }
 
 newKept : String -> Option Store -> Kept
-newKept files store = Kept {
-  kpFiles = files,
+newKept ground store = Kept {
+  kpGround = ground,
   kpIndexed = hmNew (),
   kpExtras = hmNew (),
   kpWalked = Ref [],
   kpStore = store,
   kpOwed = Ref [],
   kpPaths = Ref None,
+  kpListed = Ref "",
 }
 
--- The store of a set of files, by its key and how many of them are the project's.
+-- Let go of what [kept] holds of a file that is not among [files], and have its
+-- store do the same.
+forgetGone : Kept -> Files -> Unit
+forgetGone kept files =
+  let paths = map (f => f.gaPath) files.flRows
+  let listed = hashStringHex (join "\n" paths)
+  if listed /= !kept.kpListed then
+    let present = hmNew ()
+    each (path => hmSet path () present) paths
+    each
+      (path =>
+        if isNone (hmGet path present) then
+          hmRemove path kept.kpIndexed
+          hmRemove path kept.kpExtras)
+      (hmKeys kept.kpIndexed ++ hmKeys kept.kpExtras)
+    kept.kpListed := listed
+    kept.kpPaths := Some paths
+
+-- The store of a project, by what its builds are over (`groundKey`) and how many of
+-- its files are its own.
 type StoreFor = String -> Int -> <IO> Option Store
 
--- What is kept of the files [files] when no build of this process was over them:
--- what their store holds of each text as it is now.
+-- What is kept of the files [files] when no build of this process was over their
+-- ground: what their store holds of each text as it is now.
 keptFromStore : StoreFor -> String -> Files -> <IO> Kept
 keptFromStore storeFor key files =
   let own = count (f => not f.gaLibrary && isSome f.gaText) files.flRows
@@ -187,8 +209,7 @@ keptFromStore storeFor key files =
             Some (held, extra) =>
               hmSet f.gaPath held kept.kpIndexed
               hmSet f.gaPath extra kept.kpExtras)
-        files.flRows
-      kept.kpPaths := Some (map (f => f.gaPath) files.flRows))
+        files.flRows)
     (toList kept.kpStore)
   kept
 
@@ -233,22 +254,24 @@ isPrelude snap path =
     (s => s.scModule == "core" || s.scModule == "runtime")
     (hmGet path snap.snSources)
 
--- Which files a build is over: their paths, packages and manifests, and whether each
--- could be read.  Module ids and the resolution of every import follow from these.
-filesKey : String -> String -> Files -> String
-filesKey stdlibDir root files =
+-- What a build is over beside its files: the library, the project's directory and
+-- the manifests, which name the packages and so the id of every module.  What is
+-- kept of any file is for one of these.
+groundKey : String -> String -> Files -> String
+groundKey stdlibDir root files =
   hashStringHex
     (join
       "\n"
       (stdlibDir
         :: root
         :: map
-            ((path, text) => "\{path} \{hashStringHex text}")
-            files.flManifests
-          ++ map
-            (f =>
-              "\{f.gaPath} \{f.gaReal} \{f.gaPackage.pkRoot} \{debug f.gaLibrary} \{debug (isSome f.gaText)}")
-            files.flRows))
+          ((path, text) => "\{path} \{hashStringHex text}")
+          files.flManifests))
+
+-- What the set of files makes of one of them beside the modules its imports name:
+-- its module id, the file it really is, and its package.
+placeOf : String -> Gathered -> String
+placeOf mid f = "\{mid} \{f.gaReal} \{f.gaPackage.pkRoot} \{debug f.gaLibrary}"
 
 -- What a check of a program found: whether it could be loaded, the diagnostics of each
 -- file read, and the files read whose `main` gives something other than `Unit`.
@@ -431,10 +454,11 @@ snapshotWith storeFor session stdlibDir root =
       session := snap :: filter (s => s.snId /= id) !session
       snap
     None =>
-      let files' = filesKey stdlibDir root files
+      let ground = groundKey stdlibDir root files
       let kept = match find (s => s.snRoot == root) !session
-        Some old if old.snKept.kpFiles == files' => old.snKept
-        _ => keptFromStore storeFor files' files
+        Some old if old.snKept.kpGround == ground => old.snKept
+        _ => keptFromStore storeFor ground files
+      forgetGone kept files
       -- The snapshot being replaced is let go first, so the two are never both held.
       session :=
         take (keptSnapshots - 1) (filter (s => s.snRoot /= root) !session)
@@ -609,11 +633,13 @@ buildSnapshot stdlibDir root id files kept =
   let sources = hmNew ()
   let byReal = hmNew ()
   let packages = hmNew ()
+  let sites = hmNew ()
   let ids =
     map (f => (canonicalPathId files.flDeps roots f.gaPath, f)) files.flRows
   each
     ((mid, f) =>
       hmSet f.gaReal f.gaPath byReal
+      hmSet f.gaPath (placeOf mid f) sites
       hmSet f.gaPath f.gaPackage packages
       hmSet
         f.gaPath
@@ -626,7 +652,31 @@ buildSnapshot stdlibDir root id files kept =
         sources)
     ids
   let unparsed = Ref (map (f => f.gaPath) (filter unreadable files.flRows))
-  let keyOf = importKeys stdlibDir sources byReal
+  let finder = Finder {
+    fdLibrary = stdlibDir,
+    fdSources = sources,
+    fdByReal = byReal,
+    fdFound = hmNew (),
+  }
+  let targetOf path = importTarget finder (hmGet path packages) path
+  -- whether each file is an entry, and the modules its imports were looked up by
+  let asked = hmNew ()
+  -- What is kept of a file is used again only while the set of files makes of it
+  -- what it did, and its imports name the modules they did.
+  let holding = hmNew ()
+  let holds path = match hmGet path holding
+    Some known => known
+    None =>
+      let known = match hmGet path kept.kpExtras
+        None => False
+        Some extra =>
+          any (== extra.exSite) (hmGet path sites)
+            && all
+              ((spelling, was) =>
+                map targetText (targetOf path extra.exEntry spelling) == was)
+              extra.exAsked
+      hmSet path known holding
+      known
   let tally = newTally ()
   let isOwn = path => any (s => not s.scLibrary) (hmGet path sources)
   let written = hmNew ()
@@ -655,11 +705,15 @@ buildSnapshot stdlibDir root id files kept =
               (withDoctests inExamples (identifiersAmong src tokens offsets))
               tally.tlTokens
           noteBelow path (linesBelow src tokens offsets)
-          Some
-            (
-              rekeyImports (keyOf (hmGet path packages) path decls) decls,
-              positions,
-            )
+          let entry = isEntry path decls
+          let lookups = Ref []
+          let keyOf spelling =
+            let found = targetOf path entry spelling
+            lookups := (spelling, map targetText found) :: !lookups
+            map (s => s.scModule) found
+          let rekeyed = rekeyImports keyOf decls
+          hmSet path (entry, reverse !lookups) asked
+          Some (rekeyed, positions)
   -- the files indexed or used again, the last first
   let order = Ref []
   kept.kpWalked := []
@@ -670,9 +724,13 @@ buildSnapshot stdlibDir root id files kept =
     siWalked =
       whole rows path =>
         if whole then accountWalked tally rows path
+        let (entry, lookups) = optionOr (False, []) (hmGet path asked)
         hmSet
           path
           Extra {
+            exSite = optionOr "" (hmGet path sites),
+            exEntry = entry,
+            exAsked = lookups,
             exWritten = hmGet path written,
             exBelow = hmGet path belows,
             exLeft = hmGet path tally.tlOwn,
@@ -691,7 +749,7 @@ buildSnapshot stdlibDir root id files kept =
     siRoots = roots,
     siProject = idsOf False ids,
     siLibrary = idsOf True ids,
-    siHeld = path => hmGet path kept.kpIndexed,
+    siHeld = path => if holds path then hmGet path kept.kpIndexed else None,
     siKeep = path held => hmSet path held kept.kpIndexed,
     siReused =
       path => match hmGet path kept.kpExtras
@@ -866,32 +924,52 @@ idsOf isLibrary ids =
         None)
     ids
 
--- The module id an import in a file names, by the loader's own search.  A program or
--- a test file is a load's entry, so its directory is searched before its package's;
--- any other module is read through its package's directory first.
-importKeys : String ->
-  HashMap String Source ->
-  HashMap String String ->
+-- What finds the module an import names: the library, the sources of a build by
+-- path and by the file each really is, and in [fdFound] what each search gave.
+data Finder = Finder {
+  fdLibrary : String,
+  fdSources : HashMap String Source,
+  fdByReal : HashMap String String,
+  fdFound : HashMap String (Option Source),
+}
+
+-- The source an import spelled [spelling] in the file [path] names, by the loader's
+-- own search.  A program or a test file is a load's entry, so with [entry] its
+-- directory is searched before its package's; any other module is read through its
+-- package's directory first.  A search is made once for a directory, a package and
+-- a spelling.
+importTarget : Finder ->
   Option Package ->
   String ->
-  List Decl ->
+  Bool ->
   String ->
-  <IO> Option String
-importKeys stdlibDir sources byReal pkg path decls =
+  <IO> Option Source
+importTarget finder pkg path entry spelling =
   let home = dirOf path
   let (root, deps) = match pkg
     Some p => (p.pkRoot, p.pkDeps)
     None => (home, [])
-  let roots =
-    if isEntry path decls then
-      [home, root, stdlibDir]
-    else
-      [root, stdlibDir, home]
-  spelling => do
-    file <- moduleFileOf deps roots spelling
-    known <- hmGet (canonicalOrSelf file) byReal
-    source <- hmGet known sources
-    Some source.scModule
+  let search =
+    "\{debug entry} \{debug (isSome pkg)}\n\{home}\n\{root}\n\{spelling}"
+  match hmGet search finder.fdFound
+    Some found => found
+    None =>
+      let roots =
+        if entry then
+          [home, root, finder.fdLibrary]
+        else
+          [root, finder.fdLibrary, home]
+      let found = do
+        file <- moduleFileOf deps roots spelling
+        known <- hmGet (canonicalOrSelf file) finder.fdByReal
+        hmGet known finder.fdSources
+      hmSet search found finder.fdFound
+      found
+
+-- A source as a kept lookup names it: the module, and the file it is in, since a
+-- project's file and a library's can be one module.
+targetText : Source -> String
+targetText source = "\{source.scModule}\t\{source.scPath}"
 
 isEntry : String -> List Decl -> Bool
 isEntry path decls = endsWith "_test.mdk" path || any declaresMain decls

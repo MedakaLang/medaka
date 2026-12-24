@@ -85,7 +85,7 @@ import frontend.ast.{
   Variant(..),
   Decl(..),
   ExternDecl(..),
-  SiblingPair,
+  SiblingPair(..),
   FieldAssign(..),
   Constraint(..),
   Require(..),
@@ -3018,8 +3018,10 @@ buildRefIndexProjectWithParsed read parse projectRoot runtimeSrc coreSrc =
 -- whether it is a project's file, whose uses are in it.  [siHeld] answers what an
 -- earlier build kept of a file and [siKeep] takes what this one makes; a file whose
 -- kept result still holds is neither parsed nor indexed, and [siReused] is called
--- with its path in place of [siWalked].  What is kept holds for one set of files, ids
--- and roots: a caller that changes those keeps nothing over.
+-- with its path in place of [siWalked].  What is kept of a file holds while its
+-- imports name the modules they did, which is the caller's to know: [siHeld] answers
+-- nothing for a file one of whose imports [siParse] would now key otherwise, or
+-- that has another path, package or root.
 public export data SymbolSources = SymbolSources {
   siRead : String -> <IO> Option String,
   siParse : String -> String -> <IO> Option (List Decl, Positions),
@@ -3028,7 +3030,7 @@ public export data SymbolSources = SymbolSources {
   siRoots : List String,
   siProject : List (String, String),
   siLibrary : List (String, String),
-  siHeld : String -> Option Held,
+  siHeld : String -> <IO> Option Held,
   siKeep : String -> Held -> Unit,
   siReused : String -> Unit,
 }
@@ -3069,7 +3071,8 @@ questionId (ReadMethods key) = "i\{key}"
 questionId (ReadRecord key) = "r\{key}"
 
 -- A module's result as kept: [hdText] is the digest of the text it was made from, and
--- [hdKey] that with the prelude's.
+-- [hdKey] that with the prelude's and with what the set of files makes of the
+-- module: its id, how deep it is indexed, and the test sibling pair it is in.
 public export data Held = Held {
   hdText : String,
   hdKey : String,
@@ -3161,13 +3164,19 @@ buildSymbolIndex srcs =
   let library = hmNew ()
   each ((mid, _) => hmSetC ctx library mid ()) srcs.siLibrary
   let plan = Plan { plSources = srcs, plTexts = hmNew (), plParses = hmNew () }
+  let roles = hmNew ()
+  each
+    (pair =>
+      hmSetC ctx roles pair.spSubject "subject"
+      hmSetC ctx roles pair.spSibling "sibling of \{pair.spSubject}")
+    ctx.sibs
   let mods =
     orderModules ctx plan ["runtime", "core"] (srcs.siLibrary ++ srcs.siProject)
   -- `core` and `runtime` use each other's names, so both are in scope before either
   -- is walked.
   each (seedScope ctx plan mods) preludeModules
   let prelude = join " " (map (preludeDigest plan mods) preludeModules)
-  each (indexFile ctx plan library prelude) mods
+  each (indexFile ctx plan library roles prelude) mods
 
 preludeModules : List String
 preludeModules = ["core", "runtime"]
@@ -3208,20 +3217,28 @@ noteValue ctx s d = match bareDecl d
 -- would in a build from nothing, and a kept result whose questions they answer as
 -- before is the result indexing would give.  A module of an import cycle is done
 -- before one it imports, which answers it nothing then.
+--
+-- The tables say nothing of three things a result also follows from: the module's
+-- id, whether it is indexed as a library's, and its test sibling pair ([roles]),
+-- since a module with a sibling records the names it keeps to itself.  Those are in
+-- the key a result is kept under.
 indexFile : Ctx ->
   Plan ->
   HashMap String Unit ->
+  HashMap String String ->
   String ->
   (String, String, List String) ->
   <IO> Unit
-indexFile ctx plan library prelude (mid, path, imports) =
+indexFile ctx plan library roles prelude (mid, path, imports) =
   let srcs = plan.plSources
   let text = textDigest plan path
-  let key = "\{text} \{prelude}"
+  let depth = if isSome (hmGetC ctx library mid) then Surface else Whole
+  let shape = if depth == Whole then "whole" else "surface"
+  let role = optionOr "" (hmGetC ctx roles mid)
+  let key = "\{text} \{prelude} \{mid} \{shape} \{role}"
   let isPrelude = any (== mid) preludeModules
   let fresh (decls, positions) =
     let own = ownRows ctx mid
-    let depth = if isSome (hmGetC ctx library mid) then Surface else Whole
     let examples = if depth == Whole then srcs.siExamples path else []
     indexAs depth own mid path decls positions examples
     if isPrelude then fillPrelude ctx

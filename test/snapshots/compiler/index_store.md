@@ -1,5 +1,5 @@
 # META
-source_lines=177
+source_lines=179
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_store.mdk — the symbol index's entries, kept in a directory
@@ -13,10 +13,12 @@ stages=DESUGAR,MARK
 -- answer: an entry that is absent, damaged, of another text or of another scope
 -- is no entry, and the file is indexed.
 --
--- A store is for one scope: the compiler that wrote the entries and the set of
--- files they were made over (`tools/agent_symbols.mdk`, `filesKey`).  The compiler is
--- named by the sources its index code was built from, so one built again after an
--- edit to other code reads what its predecessor wrote.
+-- A store is for one scope: the compiler that wrote the entries and the ground
+-- they were made over, which is the library, the project and its manifests
+-- (`tools/agent_symbols.mdk`, `groundKey`).  The compiler is named by the sources
+-- its index code was built from, so one built again after an edit to other code
+-- reads what its predecessor wrote; and the files are no part of a scope, so a
+-- build with a file more or fewer reads the entries of the rest.
 --
 -- It is a directory of the project, `<root>/.medaka/mcp-index/<view>/<scope>`, with
 -- one file for each source, and a project of fewer than `storeFloor` files has
@@ -59,12 +61,12 @@ entrySuffix = ".ix"
 stageSuffix : String
 stageSuffix = ".new"
 
--- The store of the project at [root] over the library at [stdlibDir], for the set
--- of files [files], of which [own] are the project's.  None when the project is
+-- The store of the project at [root] over the library at [stdlibDir], for the
+-- ground [ground], [own] of its files being the project's.  None when the project is
 -- to have none, or when this compiler cannot say what it was built from.
 export
 openStore : String -> String -> String -> Int -> <IO> Option Store
-openStore stdlibDir root files own =
+openStore stdlibDir root ground own =
   let override = envOr "MEDAKA_MCP_INDEX_DIR" ""
   let view = hashStringHex "\{stdlibDir}\n\{root}"
   let dir =
@@ -79,7 +81,7 @@ openStore stdlibDir root files own =
   do
     path <- dir
     maker <- writerOf ()
-    Some (storeIn path "\{maker} \{files}")
+    Some (storeIn path "\{maker} \{ground}")
 
 -- The store for the scope [scope] under the directory [view].
 export
@@ -200,7 +202,7 @@ removeEntries dir gone =
 (DTypeSig false "stageSuffix" (TyCon "String"))
 (DFunDef false "stageSuffix" () (ELit (LString ".new")))
 (DTypeSig true "openStore" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Store"))))))))
-(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "files") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "files"))) (ELit (LString ""))))))))))))
+(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "ground") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "ground"))) (ELit (LString ""))))))))))))
 (DTypeSig true "storeIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Store"))))
 (DFunDef false "storeIn" ((PVar "view") (PVar "scope")) (ERecordCreate "Store" ((fa "stView" (EVar "view")) (fa "stDir" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "scopeName") (EVar "scope")))) (ELit (LString "")))) (fa "stScope" (EVar "scope")) (fa "stMade" (EApp (EVar "Ref") (EVar "False"))))))
 (DTypeSig false "scopeName" (TyFun (TyCon "String") (TyCon "String")))
@@ -240,7 +242,7 @@ removeEntries dir gone =
 (DTypeSig false "stageSuffix" (TyCon "String"))
 (DFunDef false "stageSuffix" () (ELit (LString ".new")))
 (DTypeSig true "openStore" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Store"))))))))
-(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "files") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "files"))) (ELit (LString ""))))))))))))
+(DFunDef false "openStore" ((PVar "stdlibDir") (PVar "root") (PVar "ground") (PVar "own")) (EBlock (DoLet false false (PVar "override") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_MCP_INDEX_DIR"))) (ELit (LString "")))) (DoLet false false (PVar "view") (EApp (EVar "hashStringHex") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoLet false false (PVar "dir") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_MCP_INDEX"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "override")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "override"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EApp (EVar "canonicalOrSelf") (EVar "root"))))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EIf (EBinOp ">=" (EVar "own") (EVar "storeFloor")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/.medaka/mcp-index/"))) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "")))) (EVar "None"))))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EVar "dir")) (ELam ((PVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "writerOf") (ELit LUnit))) (ELam ((PVar "maker")) (EApp (EVar "Some") (EApp (EApp (EVar "storeIn") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "maker"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "ground"))) (ELit (LString ""))))))))))))
 (DTypeSig true "storeIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Store"))))
 (DFunDef false "storeIn" ((PVar "view") (PVar "scope")) (ERecordCreate "Store" ((fa "stView" (EVar "view")) (fa "stDir" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "scopeName") (EVar "scope")))) (ELit (LString "")))) (fa "stScope" (EVar "scope")) (fa "stMade" (EApp (EVar "Ref") (EVar "False"))))))
 (DTypeSig false "scopeName" (TyFun (TyCon "String") (TyCon "String")))
