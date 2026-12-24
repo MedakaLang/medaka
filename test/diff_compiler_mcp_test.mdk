@@ -2463,60 +2463,74 @@ byNameRun dir =
           ("line", JInt 1),
         ],
       ),
+      (
+        "medaka_find",
+        jObject [("file", JString "lib.mdk"), ("what", JString "uses")],
+      ),
     ]
   match staged
     Err e => fail e
-    Ok [greet, shared, narrowed, unknown, inFile, onLine] => expectEach [
-      (
-        "a file beside a name means the declaration of that file",
-        expectTextContainsAll
-          ["2 references in 1 file", "  4:13  called p = p.name"]
-          (resultText inFile),
-      ),
-      (
-        "a name beside a line is looked for on that line",
-        expectTextContainsAll
-          ["2 references in 1 file", "  4:13  called p = p.name"]
-          (resultText onLine),
-      ),
-      (
-        "each use with its source line",
-        expectTextContainsAll
-          [
-            "4 references in 2 files, each at the line:col it starts.",
-            "  2:0  greet who = \"hi \" ++ who",
-            "  4:16  main = println (greet \"x\")",
-          ]
-          (resultText greet),
-      ),
-      (
-        "a shared name offers each of its declarations",
-        expectTextContainsAll
-          [
-            "AMBIGUOUS: 3 declarations", "`name`: lib.Person.name",
-            "`name`: lib.Town.name", "`name`: pets.name"
-          ]
-          (resultText shared),
-      ),
-      (
-        "an offered name is not ambiguous",
-        expectAll [
-          expectFalse (contains "AMBIGUOUS" (resultText narrowed)),
+    Ok [greet, shared, narrowed, unknown, inFile, onLine, exports] => expectEach
+      [
+        (
+          "a file's exports with their uses in other files",
           expectTextContainsAll
-            ["each at the line:col it starts."]
-            (resultText narrowed),
-        ],
-      ),
-      (
-        "an unknown name is an error",
-        expectAll [
-          expectEqual (Some (JBool True)) (answerIsError unknown),
+            [
+              "lib.mdk exports ", "Used by no other file", "Town.size (field)",
+              "Used by other files", "  greet: 2 in 1 file"
+            ]
+            (resultText exports),
+        ),
+        (
+          "a file beside a name means the declaration of that file",
           expectTextContainsAll
-            ["nothing is declared with the name `nothingHere`"]
-            (resultText unknown),
-        ],
-      ),
-    ]
+            ["2 references in 1 file", "  4:13  called p = p.name"]
+            (resultText inFile),
+        ),
+        (
+          "a name beside a line is looked for on that line",
+          expectTextContainsAll
+            ["2 references in 1 file", "  4:13  called p = p.name"]
+            (resultText onLine),
+        ),
+        (
+          "each use with its source line",
+          expectTextContainsAll
+            [
+              "4 references in 2 files, each at the line:col it starts.",
+              "  2:0  greet who = \"hi \" ++ who",
+              "  4:16  main = println (greet \"x\")",
+            ]
+            (resultText greet),
+        ),
+        (
+          "a shared name offers each of its declarations",
+          expectTextContainsAll
+            [
+              "AMBIGUOUS: 3 declarations", "`name`: lib.Person.name",
+              "`name`: lib.Town.name", "`name`: pets.name"
+            ]
+            (resultText shared),
+        ),
+        (
+          "an offered name is not ambiguous",
+          expectAll [
+            expectFalse (contains "AMBIGUOUS" (resultText narrowed)),
+            expectTextContainsAll
+              ["each at the line:col it starts."]
+              (resultText narrowed),
+          ],
+        ),
+        (
+          "an unknown name is an error",
+          expectAll [
+            expectEqual (Some (JBool True)) (answerIsError unknown),
+            expectTextContainsAll
+              ["nothing is declared with the name `nothingHere`"]
+              (resultText unknown),
+          ],
+        ),
+      ]
     Ok _ => fail "expected four answers"
 
 test "mcp medaka_find takes a declared name" = withScratchDir byNameRun
@@ -2752,6 +2766,46 @@ explainDispatchRun dir =
 
 test "mcp medaka_explain gives the type, then the dispatch at that place" =
   withScratchDir explainDispatchRun
+
+-- Without a column or a name the answer is every dispatch of the file, or of the line.
+explainTableRun : String -> <Exec, IO, FileRead> Expectation
+explainTableRun dir =
+  let file = ("file", JString "\{corpus ()}/explain_dispatch.mdk")
+  let calls = [
+    ("medaka_explain", jObject [file]),
+    ("medaka_explain", jObject [file, ("line", JInt 13)]),
+  ]
+  match sessionAnswers dir calls
+    Err e => fail e
+    Ok [whole, line] => expectEach [
+      (
+        "every dispatch of the file, in source order",
+        expectTextContainsAll
+          [
+            "3 dispatches in ", "10:16-10:19 method `tag`",
+            "13:10-13:13 method `tag`", "`impl Tag (Box a) requires Tag a`",
+            "16:11-16:14 method `tag`"
+          ]
+          (resultText whole),
+      ),
+      (
+        "those of one line",
+        expectAll [
+          expectTextContainsAll
+            ["1 dispatch on line 13 of ", "13:10-13:13 method `tag`"]
+            (resultText line),
+          expectFalse (contains "16:11" (resultText line)),
+        ],
+      ),
+      (
+        "no error of the call",
+        expectEqual (Some (JBool False)) (answerIsError whole),
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_explain with a file alone lists its dispatches, and with a line those of the line" =
+  withScratchDir explainTableRun
 
 -- A repository with one commit, then an edit of a module that breaks the file
 -- importing it, and leaves it unformatted.

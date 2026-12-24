@@ -11,7 +11,7 @@
 
 import frontend.ast.{Loc(..)}
 import json.{Json(..), asInt, get, jArray, jObject}
-import list.{drop, last, lookup, sortOn, span, take}
+import list.{drop, last, lookup, sortOn, span, take, unique}
 import char.{toUpperAscii}
 import string.{chars, fromChars, join, lines, split, stripSuffix, trim}
 import support.path.{hostTextAt}
@@ -19,48 +19,14 @@ import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
 }
 import tools.agent_symbols.{
-  Answer(..),
-  Coverage(..),
-  Detail(..),
-  Filter(..),
-  HandleError(..),
-  Implementation(..),
-  References(..),
-  Scope(..),
-  Session,
-  Site(..),
-  Snapshot,
-  Symbol(..),
-  SymbolKind(..),
-  Target(..),
-  Tok(..),
-  coverageOf,
-  declarationText,
-  definitionSite,
-  detailsOf,
-  handleOf,
-  identifierTokens,
-  implementations,
-  implSubjects,
-  isUnaccounted,
-  manifests,
-  kindName,
-  lineAt,
-  named,
-  openSnapshot,
-  pathInSnapshot,
-  references,
-  resolveHandle,
-  search,
-  siteOrder,
-  snapshotId,
-  snapshotRoot,
-  sourceText,
-  symbolKinds,
-  targetAt,
-  tokenAt,
-  tokensOnLine,
-  unaccounted,
+  Answer(..), Coverage(..), Detail(..), Filter(..), HandleError(..),
+  Implementation(..), References(..), Scope(..), Session, Site(..), Snapshot,
+  Symbol(..), SymbolKind(..), Target(..), Tok(..), coverageOf, declarationText,
+  definitionSite, detailsOf, handleOf, identifierTokens, implementations,
+  implSubjects, isUnaccounted, manifests, kindName, lineAt, named, openSnapshot,
+  pathInSnapshot, references, resolveHandle, search, siteOrder, snapshotId,
+  snapshotRoot, sourceText, symbolKinds, targetAt, tokenAt, tokensOnLine,
+  unaccounted, allSymbols
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -104,7 +70,7 @@ findSchema =
         property
           "what"
           "string"
-          "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\".",
+          "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\". With a `file` alone, \"uses\": how much other files use each of its exports.",
         property
           "query"
           "string"
@@ -198,12 +164,9 @@ subjectOf tool session stdlibDir args = match textField "handle" args
 declaredIn : Snapshot -> Option String -> List Symbol -> <FileRead> List Symbol
 declaredIn snap file symbols = match andThen file (pathInSnapshot snap)
   None => symbols
-  Some path =>
-    let isHere s = match s.sySite
-      Site at _ => at == path
-    match filter isHere symbols
-      [] => symbols
-      here => here
+  Some path => match filter (s => pathOfSite s.sySite == path) symbols
+    [] => symbols
+    here => here
 
 -- [name] with the qualifier that an import of [file] binds written as the module it
 -- stands for: under `import map as M`, `M.get` is `map.get`, and under any import of
@@ -676,6 +639,107 @@ targetRow _ _ (OfLocal _ name) =
   jObject [("name", JString name), ("kind", JString "local")]
 
 -- ── medaka_find ────────────────────────────────────────────────────────
+
+{- | How much the project's other files use what [file] exports, as a text and the
+   document it says: an agent asks this before it removes an `export`, or to see what
+   of a module is dead.  An import of a name counts as a use of it.
+
+   A name is said to be used nowhere only where the index accounts for every place
+   spelled like it; otherwise it is listed apart, with the number of places in doubt. -}
+export
+fileUsesReply : Session -> String -> Json -> <IO> Result String (String, Json)
+fileUsesReply session stdlibDir args = match textField "file" args
+  None => Err "medaka_find: the uses of a file's exports need the `file`"
+  Some file =>
+    let snap = openSnapshot session stdlibDir file
+    match pathInSnapshot snap file
+      None =>
+        Err "medaka_find: '\{file}' is not a .mdk file of the project it is in"
+      Some path =>
+        let declared =
+          filter (s => pathOfSite s.sySite == path) (allSymbols snap)
+        let rows =
+          map (usedElsewhere snap path) (filter (s => s.syPublic) declared)
+        let unused = filter (r => r.euUses == 0 && r.euDoubtful == 0) rows
+        let doubtful = filter (r => r.euUses == 0 && r.euDoubtful > 0) rows
+        let used = filter (r => r.euUses > 0) rows
+        let named r =
+          let owned =
+            option
+              r.euSymbol.syName
+              (owner => "\{owner}.\{r.euSymbol.syName}")
+              r.euSymbol.syOwner
+          match r.euSymbol.syKind
+            KindValue => owned
+            kind => "\{owned} (\{kindName kind})"
+        let section title found render = match found
+          [] => []
+          _ => "\{title} (\{intToString (length found)}):" :: render found
+        let text =
+          join
+            "\n"
+            ("\{file} exports \{intToString (length rows)} names. Their uses in the other files of the project at \{snapshotRoot snap}, an import of a name counted as a use:"
+              :: section "Used by no other file" unused (found => [
+                  "  \{join ", " (map named found)}",
+                ])
+                ++ section
+                  "Not decided"
+                  doubtful
+                  (map (r =>
+                    "  \{named r}: \{intToString r.euDoubtful} places elsewhere are spelled like it and the index does not say what they mean"))
+                ++ section
+                  "Used by other files"
+                  used
+                  (map (r =>
+                    "  \{named r}: \{intToString r.euUses} in \{counted r.euFiles "file" "files"}")))
+        let row r = jObject [
+          ("name", JString r.euSymbol.syName),
+          ("kind", JString (kindName r.euSymbol.syKind)),
+          ("uses", JInt r.euUses),
+          ("files", JInt r.euFiles),
+          ("doubtful", JInt r.euDoubtful),
+        ]
+        Ok (
+          text,
+          jObject [
+            ("file", JString file),
+            ("exports", jArray (map row rows)),
+            ("private", JInt (length declared - length rows)),
+          ],
+        )
+
+-- What the other files of a project make of one export of a file.
+data ExportUse = ExportUse {
+  euSymbol : Symbol,
+  euUses : Int,
+  euFiles : Int,
+  -- places elsewhere spelled like it that the index does not account for
+  euDoubtful : Int,
+}
+
+usedElsewhere : Snapshot -> String -> Symbol -> ExportUse
+usedElsewhere snap path s =
+  let found = references snap False (OfSymbol s)
+  let elsewhere = filter (site => pathOfSite site /= path)
+  let sites =
+    elsewhere
+      (mergeSites (mergeSites found.rfSites found.rfOperators) found.rfImports)
+  ExportUse {
+    euSymbol = s,
+    euUses = length sites,
+    euFiles = length (unique (map pathOfSite sites)),
+    euDoubtful =
+      length (elsewhere found.rfPossible)
+        + length (elsewhere found.rfUnaccounted)
+        + length (elsewhere (map fst found.rfUnplaced)),
+  }
+
+pathOfSite : Site -> String
+pathOfSite (Site path _) = path
+
+counted : Int -> String -> String -> String
+counted 1 one _ = "1 \{one}"
+counted n _ many = "\{intToString n} \{many}"
 
 -- [readers] decides the uses of a field's name that the index cannot: `None` where it
 -- decides nothing.
