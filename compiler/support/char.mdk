@@ -116,3 +116,54 @@ startsIdent : String -> Bool
 startsIdent s =
   let cs = stringToChars (stringSlice 0 1 s)
   arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
+
+-- Written raw, the character cannot be seen in source, moves the text around
+-- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),
+-- the soft hyphen, the zero width space, a directional mark or control, a line
+-- or paragraph separator, the word joiner and the invisible operators, the
+-- byte order mark, an interlinear annotation character, the object
+-- replacement and replacement characters. The printer writes a literal
+-- from its value, so this decides the spelling whatever the author wrote, and
+-- a manifest writes a path or a host with it. The ranges are tests in the
+-- function, not a table: a top-level value of a module is initialised after
+-- the globals of the modules that reach it.
+export
+hiddenInSource : Int -> Bool
+hiddenInSource n
+  | n < 127 = n < 32
+  | n < 160 = True
+  | otherwise =
+    n == 0xAD
+      || n == 0x61C
+      || n == 0x180E
+      || n == 0x200B
+      || n >= 0x200E && n <= 0x200F
+      || n >= 0x2028 && n <= 0x202E
+      || n >= 0x2060 && n <= 0x206F
+      || n == 0xFEFF
+      || n >= 0xFFF9 && n <= 0xFFFD
+
+-- Also hidden when it is a char literal's whole content, though it belongs
+-- raw in running text: a space other than U+0020, a joiner (emoji sequences,
+-- Indic and Persian text), a variation selector, a tag character, and the
+-- letters that draw as a blank (the Hangul fillers, the blank Braille
+-- pattern).
+export
+hiddenAlone : Int -> Bool
+hiddenAlone n =
+  hiddenInSource n
+    || n == 0xA0
+    || n == 0x34F
+    || n >= 0x115F && n <= 0x1160
+    || n == 0x1680
+    || n >= 0x180B && n <= 0x180F
+    || n >= 0x2000 && n <= 0x200A
+    || n >= 0x200C && n <= 0x200D
+    || n == 0x202F
+    || n == 0x205F
+    || n == 0x2800
+    || n == 0x3000
+    || n == 0x3164
+    || n >= 0xFE00 && n <= 0xFE0F
+    || n == 0xFFA0
+    || n >= 0xE0000 && n <= 0xE0FFF

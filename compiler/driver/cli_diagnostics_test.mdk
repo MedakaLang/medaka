@@ -3,11 +3,11 @@
 -- runs a verb on its `main.mdk` and grades the whole of standard error, so an
 -- added, missing or repeated diagnostic fails it.
 
-import test.{Expectation(..), expectEach, expectEqual, fail}
+import test.{Expectation(..), expectEach, expectEqual, expectTrue, fail}
 import test_process.{boundedVerb, medakaBin, withScratchDir}
 import fs.{makeDirAll}
 import list.{drop, head, mapWithIndex, scan, sort, take, zip}
-import string.{join, replaceAll, split, startsWith, toChars}
+import string.{contains, join, repeat, replaceAll, split, startsWith, toChars}
 import support.path.{dirOf}
 
 -- A project's files, by path under its directory.
@@ -1811,3 +1811,69 @@ isExcerpt line = length (split "|" line) > 1
 
 at : Int -> List a -> Option a
 at i xs = head (drop i xs)
+
+-- ── what a report prints of a program's own text ──────────────────────────
+
+-- Judges `medaka` with [args] on `main.mdk` holding [source] and `p.toml`
+-- holding [policy] by its exit code and both streams.
+held : String ->
+  String ->
+  (String -> List String) ->
+  (Result String (Int, String, String) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+held source policy args judge = withScratchDir (dir =>
+  let ran = do
+    _ <- writeFiles dir [("main.mdk", source), ("p.toml", policy)]
+    boundedVerb (medakaBin ()) (args dir)
+  judge ran)
+
+test "a direction override in a path is escaped in every report" =
+  let source =
+    "main : <FileRead \"a\u{202e}b\", Stdout> Unit\nmain = match readFile \"a\u{202e}b\"\n  _ => println 1\n"
+  let policy = "[agent.capabilities]\nStdout = true\n"
+  let escapes ran = match ran
+    Err e => fail e
+    Ok (_, out, err) =>
+      let shown = out ++ err
+      expectEqual
+        (True, False)
+        (contains "a\\u{202e}b" shown, contains "\u{202e}" shown)
+  let run args = held source policy args escapes
+  expectEach [
+    ("check --types", run (dir => ["check", "--types", "\{dir}/main.mdk"])),
+    (
+      "run --policy",
+      run (dir => ["run", "--policy", "\{dir}/p.toml", "\{dir}/main.mdk"]),
+    ),
+    (
+      "check-policy",
+      run (dir => [
+        "check-policy",
+        "\{dir}/main.mdk",
+        "--allow",
+        "Stdout",
+        "--fn",
+        "main",
+      ]),
+    ),
+  ]
+
+-- The last `s` of the line, which the caret marks, has 40 characters before it,
+-- and the escape among them is seven longer than the one it stands for.
+test "an escaped excerpt keeps the caret under what it marks" =
+  let source =
+    "main : <Stdout> Unit\nmain = match (let s = \"a\u{202e}b\" in readFile s)\n  _ => ()\n"
+  let marks ran = match ran
+    Err e => fail e
+    Ok (code, _, err) =>
+      let rows = split "\n" err
+      let excerpt = filter (startsWith "2 | ") rows
+      let caret = filter (startsWith "  | ") rows
+      expectEqual
+        (
+          1,
+          ["2 | main = match (let s = \"a\\u{202e}b\" in readFile s)"],
+          ["  | " ++ repeat 47 " " ++ "^"],
+        )
+        (code, excerpt, caret)
+  held source "" (dir => ["check", "\{dir}/main.mdk"]) marks

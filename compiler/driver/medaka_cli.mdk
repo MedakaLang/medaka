@@ -77,6 +77,7 @@ import support.path.{
   asArgument, baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt,
   pathFailure
 }
+import support.display_text.{displayText}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.timer.{
@@ -975,7 +976,7 @@ checkFileReport typesMode rsrc csrc tsrc target file decls front =
       let _ = match front.foDriven
         Some d => checkTargetGate rsrc csrc tsrc target d.cdDrive
         None => ()
-      putStrLn report
+      putStrLn (displayText report)
       -- #916: a clean single-file check gave no unambiguous success signal —
       -- "no error lines among the interface dump" was the only tell, and on a
       -- file whose filtered dump is EMPTY (no top-level bindings the dump
@@ -1032,7 +1033,7 @@ checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front
         -- own module's file, as the single-file arm does.
         let report = stripWarningLines (checkModulesReport front.foReport)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
-        putStrLn report
+        putStrLn (displayText report)
         putStrLn (checkOkLine target report)
         emitWarningLines (flatMap renderTripleWarnings projWarns)
         -- A clean-looking report must not stand for warnings it left out.

@@ -96,6 +96,7 @@ import frontend.visibility.{
 }
 import list.{last, partition}
 import support.char.{isIdentChar, containsWord}
+import support.display_text.{displaySource, displayText}
 import string.{split}
 import support.ordmap.{
   omFromNames,
@@ -207,7 +208,7 @@ import json.{Json(..), jObject, render}
 
 export import driver.diagnostic_value.{
   Severity(..), Fix(..), Diag(..), DiagId(..), mkDiag, diagIdText, diagIdKind,
-  diagIdIsSyntax
+  diagIdIsSyntax, shownDiag
 }
 
 -- The edit for a did-you-mean at [loc].  A PrivateNameAccess carries the
@@ -478,7 +479,7 @@ ppSeverity SevWarning = "warning"
 -- Render a diagnostic as "severity: message", without its loc.
 export
 ppDiag : Diag -> String
-ppDiag (Diag sev _ msg _ _ _) = "\{ppSeverity sev}: \{msg}"
+ppDiag (Diag sev _ msg _ _ _) = "\{ppSeverity sev}: \{displayText msg}"
 
 -- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
 -- line is 1-based; col is 0-based.
@@ -523,7 +524,10 @@ ppDiagCliSrc src file diag = ppDiagCliLines (srcLinesArr src) file diag
 -- kept it.  One renderer, one normalisation, and no call site can be missed.
 export
 ppDiagCliLines : SrcLines -> String -> Diag -> String
-ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
+ppDiagCliLines srcLines file diag = ppShownDiag srcLines file (shownDiag diag)
+
+ppShownDiag : SrcLines -> String -> Diag -> String
+ppShownDiag srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
   let header =
     "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{msg}"
   match nthLineArr srcLines sl
@@ -538,26 +542,30 @@ ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
 -- duplicate-definition error genuinely has none (`resolve.dupErr` hard-codes
 -- `None` because `dataRecordNames`/`ctorNames` return bare `List String` and the
 -- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
-ppDiagCliLines _ _ (Diag sev _ msg None help _) =
+ppShownDiag _ _ (Diag sev _ msg None help _) =
   "\{ppSeverity sev}: <unknown location>: \{msg}\{helpLine help}"
 
 -- The part of a source line to echo with the caret under column [col], and the
 -- caret's column in it: the whole line, or for a very long one the text around
--- the caret, `...` standing for what is left out on either side.
+-- the caret, `...` standing for what is left out on either side.  A character
+-- echoed as its escape moves the caret with the text after it.
 echoWindow : String -> Int -> (String, Int)
 echoWindow lineText col
-  | len <= echoLimit = (lineText, col)
+  | len <= echoLimit =
+    (displaySource lineText, stringLength (displaySource (upTo col)))
   | otherwise =
     let from = max 0 (min (col - echoWidth / 2) (len - echoWidth))
     let to = from + echoWidth
     let before = if from > 0 then "..." else ""
     let after = if to < len then "..." else ""
     (
-      "\{before}\{stringSlice from to lineText}\{after}",
-      col - from + stringLength before,
+      "\{before}\{displaySource (stringSlice from to lineText)}\{after}",
+      stringLength (displaySource (stringSlice from (max from col) lineText))
+        + stringLength before,
     )
   where
     len = stringLength lineText
+    upTo n = stringSlice 0 n lineText
 
 -- The longest line echoed whole, and the length echoed of a longer one.
 echoLimit : Int
@@ -570,8 +578,9 @@ echoWidth = 160
 -- that knows which file that is: the file stands where the position would.
 export
 ppDiagCliOfFile : String -> Diag -> String
-ppDiagCliOfFile file (Diag sev _ msg _ help _) =
-  "\{ppSeverity sev}: \{displayPath file}: \{msg}\{helpLine help}"
+ppDiagCliOfFile file diag = match shownDiag diag
+  Diag sev _ msg _ help _ =>
+    "\{ppSeverity sev}: \{displayPath file}: \{msg}\{helpLine help}"
 
 -- The structured `help` as a trailing line of the plain output, as `--json`
 -- carries it in its `help` field; absent when the diagnostic has none.
@@ -687,8 +696,8 @@ ppDiagBucketLines ((file, diags) :: rest) =
 export
 displayPath : String -> String
 displayPath path
-  | startsWith "./" path = stringSlice 2 (stringLength path) path
-  | otherwise = path
+  | startsWith "./" path = displayText (stringSlice 2 (stringLength path) path)
+  | otherwise = displayText path
 
 -- `spaces n` = a string of n space characters (the oracle's `String.make col ' '`).
 -- One allocation, not n of them (the old `" " ++ spaces (n-1)` was O(col²) per
@@ -3326,18 +3335,19 @@ needsSourceIndex : Diag -> Bool
 needsSourceIndex (Diag _ _ _ loc _ fix) = isSome loc || isSome fix
 
 cjDiagnosticIn : Option SourceIndex -> Diag -> Json
-cjDiagnosticIn index (Diag sev code msg loc help fix) =
-  jObject
-    ([("code", JString (diagIdText code))]
-      ++ optField "fix" (map (cjFixJsonIn index) fix)
-      ++ optField "help" (map JString help)
-      ++ [
-        ("kind", JString (diagKind sev code)),
-        ("message", JString msg),
-        ("range", cjRangeOfLocIn index loc),
-        ("severity", JInt (cjSevCode sev)),
-        ("source", JString "medaka"),
-      ])
+cjDiagnosticIn index diag = match shownDiag diag
+  Diag sev code msg loc help fix =>
+    jObject
+      ([("code", JString (diagIdText code))]
+        ++ optField "fix" (map (cjFixJsonIn index) fix)
+        ++ optField "help" (map JString help)
+        ++ [
+          ("kind", JString (diagKind sev code)),
+          ("message", JString msg),
+          ("range", cjRangeOfLocIn index loc),
+          ("severity", JInt (cjSevCode sev)),
+          ("source", JString "medaka"),
+        ])
 
 -- Build the per-file entry: { "file": path, "diagnostics": [...] }.
 -- `diags` is the List Diag from analyzeProject.
