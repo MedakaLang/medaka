@@ -5,6 +5,7 @@ import backend.bc_native_exports.{
   clausesRefs, foreignNames, partitionNativeBindings, retainedProgram,
   splitCensus
 }
+import backend.global_plan.{ModuleInit(..), planGlobals}
 import frontend.ast.{
   Addr(..), Lit(..), Pat(..), Route(..), TyConOrigin(..), BinderId(..),
   noDeclLoc, noBinderId
@@ -13,6 +14,7 @@ import ir.core_ir.{
   CBind(..), CClause(..), CExpr(..), CImplBody(..), CImplEntry(..),
   CProgram(..), CallMode(..), CallSite(..), DeclFacts, noDeclFacts, noImplSym
 }
+import ir.core_ir_sexp.{cprogramToSexp}
 import support.ordmap.{omEmpty, omInsert}
 import test.{
   expectEqual, expectAll, expectFalse, expectTrue, expectTextContainsAll, fail,
@@ -451,6 +453,23 @@ test "a dead library body aborts naming the binding instead of returning a value
         expectEqual (True, False) (inFunction, inValue),
       ]
     _ => fail "the dead binding was not stubbed with a call to panic"
+
+-- An initialised value whose body is the trap: a dead library value stops the VM
+-- at start-up, where a literal in its place would be read as the value.
+test "a dead library value is initialised, by the trap that names it" =
+  let retained =
+    retainedProgram
+      ["id"]
+      ["answer"]
+      (CProgram [answer, idFn] [] [] [] [] facts)
+  expectAll [
+    expectEqual
+      [ModuleInit "lib" ["answer"]]
+      (planGlobals retained).moduleOrder,
+    expectTextContainsAll
+      [runtimeExternSymbol "panic", "library binding answer was dropped"]
+      (cprogramToSexp retained),
+  ]
 
 test "an absent row only a copy nothing retained reaches names is dead" = expectAll
   [
