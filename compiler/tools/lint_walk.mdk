@@ -50,7 +50,6 @@ import driver.loader.{
   projectRootOfPath,
   readDeps,
   readSourceE,
-  sourceNotUtf8Message,
   targetSearchRoots,
 }
 import support.cli_targets.{collectMdkFiles}
@@ -66,11 +65,11 @@ import tools.lint_index.{
   lintCacheOverride,
 }
 import driver.diagnostics.{
+  sourceReadDiag,
   Severity(..),
   Diag(..),
   DiagId(..),
   ppSeverity,
-  mkDiag,
   readFileSafe,
   parseErrDiag,
 }
@@ -1701,13 +1700,8 @@ lintFileDiagTripleParsed : StdlibIndex ->
   <IO> (String, String, List Diag, Positions, List Decl)
 lintFileDiagTripleParsed idx disable only deny path = match readSourceE path
   Ok src => lintSourceTriple idx disable only deny path src
-  Err failure => (path, "", [unreadDiag path failure], Positions [] [] 0 [], [])
-
-unreadDiag : String -> Option String -> Diag
-unreadDiag path None =
-  mkDiag SevError RFileNotUtf8 (sourceNotUtf8Message path) None
-unreadDiag path (Some reason) =
-  mkDiag SevError RFileNotFound "cannot read file `\{path}`: \{reason}" None
+  Err failure =>
+    (path, "", [sourceReadDiag path failure], Positions [] [] 0 [], [])
 
 lintSourceTriple : StdlibIndex ->
   List String ->

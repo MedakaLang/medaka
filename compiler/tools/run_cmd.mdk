@@ -54,14 +54,14 @@ import driver.loader.{
   heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
   LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
 }
-import driver.front_gate.{cliStdlibExports, loadFailureText}
+import driver.front_gate.{cliStdlibExports, loadFailureDiag, loadFailureText}
 import driver.diagnostics.{
   preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
   FrontPolicy(..), FrontOutput(..), ppDiagCliLines, ppDiagBuckets,
   diagOfTypeError, srcLinesArr, Diag(..), Severity(..), flushRunEnvelope,
   readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf, siblingPairsAt,
   readFileSafe, diagIsError, diagIsWarn, residualOrGeneric, mainEntryError,
-  relDiagTriple
+  relDiagTriple, sourceReadDiag, withModulesHelp
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -80,14 +80,12 @@ runHelpText = stringConcat [
   "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file> [--no-confine]] <file.mdk | -> [args...]\n",
   "\n",
   "  --json            emit the Diag JSON envelope on stderr instead of human\n",
-  "                    text, for a runtime panic, or a static (resolve/type) error\n",
-  "                    or a warning in the program. A clean run emits no\n",
+  "                    text, for a runtime panic, a program that cannot be read,\n",
+  "                    parsed, loaded or checked, or a warning in the program. A clean run emits no\n",
   "                    envelope at all, and the warnings of a library the\n",
   "                    program imports are left to `medaka check --json`.\n",
-  "                    KNOWN GAP: a usage error (bad flag, missing file) or a\n",
-  "                    load/parse failure (bad import, malformed source) still\n",
-  "                    prints human text on stderr and exits 1 with no envelope,\n",
-  "                    so a consumer must handle both.\n",
+  "                    A usage error (a bad flag, a policy that cannot be read)\n",
+  "                    prints human text on stderr and exits 1 with no envelope.\n",
   "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n",
   "  --policy <file>   hold the run to the policy in <file>: a TOML file whose\n",
   "                    [agent.capabilities] table has one key per effect label\n",
@@ -513,7 +511,10 @@ prepareInvocation invocation sourcesMatch argv =
       && stringSlice 0 1 target == "-" =>
       rejected (unknownFlagMessage runArgSpec target)
     target :: _ if (isSome (stringIndexOf "/" target) || endsWith ".mdk" target)
-      && not (fileExists target) => rejected ("error: no such file: " ++ target)
+      && not (fileExists target) => match (jsonMode, readTargetE target)
+      (True, Err why) =>
+        rejectedJson [(target, "", [sourceReadDiag target why])]
+      _ => rejected ("error: no such file: " ++ target)
     target :: _ if target == stdinEntry =>
       rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
@@ -588,10 +589,16 @@ prepareInvocation invocation sourcesMatch argv =
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
             match readTargetE target
+              Err why if jsonMode && not isStdin =>
+                runAbortJson [(target, "", [sourceReadDiag target why])]
               Err (Some reason) if fileExists target =>
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
-            runAbort (loadFailureText stdlibDir tsrc target lerr)
+            if jsonMode then
+              let (file, src, d) = loadFailureDiag stdlibDir tsrc target lerr
+              runAbortJson [(file, src, [withModulesHelp stdlibDir lerr d])]
+            else
+              runAbort (loadFailureText stdlibDir tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             if not jsonMode then emitOverrideNotes notes
