@@ -85,7 +85,7 @@ check_refused "net_extern_refused" \
 main = match resolve "localhost"
   Ok _ => println "resolved"
   Err e => println e' \
-  "\`main\` performs <Net \"localhost\">, and the target \`wasmgc/node\` does not grant Net"
+  "\`main\` performs <Net \"localhost\"> via \`main → resolve\`, and the target \`wasmgc/node\` does not grant Net"
 
 GAP_PROGRAM='import file.{openReader}
 
