@@ -28,6 +28,7 @@ import json.{
 }
 import support.util.{utf8Len, utf8CharWidth}
 import int as Int
+import array.{sliceClamped}
 import regex.{Regex, compileOrPanic, find}
 
 -- ── JSON-RPC message builders ───────────────────────────────────────────────
@@ -161,24 +162,25 @@ export
 parseFrames : String -> (List Frame, Bool)
 parseFrames s =
   let arr = stringToChars s
-  pfGo s arr (arrayLength arr) 0
+  pfGo arr (arrayLength arr) 0
 
 -- `regex` has no anchor-at-offset primitive (`findFrom` restarts the SEARCH
 -- there, it does not anchor `^` there), so the header is matched against the
--- tail slice from `i` with `^` doing the anchoring, and `i` is added back
--- onto the reported match position.
+-- text a header at `i` could span (`headerText`) with `^` doing the anchoring,
+-- and `i` is added back onto the reported match position.  Both slices are taken
+-- from the decoded array: a slice of the string is found by a scan from its start.
 headerRe : Regex
 headerRe = compileOrPanic "^Content-Length: *([0-9]+)\r\n\r\n"
 
-pfGo : String -> Array Char -> Int -> Int -> (List Frame, Bool)
-pfGo s arr len i0 = go i0
+pfGo : Array Char -> Int -> Int -> (List Frame, Bool)
+pfGo arr len i0 = go i0
   where
     go i =
       if i >= len then
         ([], True)
       else if isTrailingJunk arr len i then
         ([], True)
-      else match find headerRe (stringSlice i (stringLength s) s)
+      else match find headerRe (headerText arr len i)
         None => ([], False)
         Some m => match m.groups
           [Some g] => match Int.parse g.text
@@ -188,10 +190,22 @@ pfGo s arr len i0 = go i0
               match takeBytes arr len bodyStart n
                 None => ([Frame n "" False], False)
                 Some bodyEnd =>
-                  let body = stringSlice bodyStart bodyEnd s
+                  let body = textBetween arr bodyStart bodyEnd
                   match go bodyEnd
                     (rest, clean) => (Frame n body True :: rest, clean)
           _ => ([], False)
+
+-- The text from `i` through its first line end and the blank line after it.
+headerText : Array Char -> Int -> Int -> String
+headerText arr len i0 = go i0
+  where
+    go i
+      | i >= len || arrayGetUnsafe i arr == '\n' =
+        textBetween arr i0 (min len (i + 3))
+      | otherwise = go (i + 1)
+
+textBetween : Array Char -> Int -> Int -> String
+textBetween arr lo hi = stringFromChars (sliceClamped lo hi arr)
 
 -- Everything from i to end is trailing junk (the LSP's `0` unit-print + ws).
 isTrailingJunk : Array Char -> Int -> Int -> Bool
