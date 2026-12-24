@@ -46,7 +46,6 @@ import tools.run_policy.{
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..), programIsCore}
-import frontend.parser.{parseResult}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
@@ -55,14 +54,14 @@ import driver.loader.{
   heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
   LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
 }
-import driver.front_gate.{cliStdlibExports, ppParseError}
+import driver.front_gate.{cliStdlibExports, loadFailureText}
 import driver.diagnostics.{
-  loadErrorText, preludeDriveInputs, frontEnd, FrontProgram(..), frontNamedFile,
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), ppDiagCliLines,
-  ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..), Severity(..),
-  flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf,
-  siblingPairsAt, readFileSafe, diagIsError, diagIsWarn, residualOrGeneric,
-  mainEntryError, relDiagTriple
+  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
+  FrontPolicy(..), FrontOutput(..), ppDiagCliLines, ppDiagBuckets,
+  diagOfTypeError, srcLinesArr, Diag(..), Severity(..), flushRunEnvelope,
+  readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf, siblingPairsAt,
+  readFileSafe, diagIsError, diagIsWarn, residualOrGeneric, mainEntryError,
+  relDiagTriple
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -592,9 +591,7 @@ prepareInvocation invocation sourcesMatch argv =
               Err (Some reason) if fileExists target =>
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
-            let _ =
-              orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)
+            runAbort (loadFailureText stdlibDir tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             if not jsonMode then emitOverrideNotes notes
@@ -678,9 +675,7 @@ prepareInvocation invocation sourcesMatch argv =
             seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
           let perfTLoad = now ()
           emitPhase perfOn "load" (perfTLoad - perfT0) target
-          let program = match modsWithPath
-            [m] => frontNamedFile m
-            _ => FrontGraph modsWithPath modsD
+          let program = frontNamedProgram modsWithPath modsD
           let executionDriver =
             EntryKey { moduleId = "async", binding = "runMain" }
           let frontOf drove =

@@ -1002,7 +1002,7 @@ test "mutation control: rows naming only Sign, Mint and Kdf are allowed" =
     (sweep (overFiles effectExportHits) (injected (repoPath ()) coreLabelProbe))
 
 {- | The same violation one directory below a populated `pds/lib`-shaped
-   tree, which is the shape #3140 was about.
+   tree.
 
    This is the only control that needs real files: it grades the WALK, and a
    walk that stopped at the top level would see `top.mdk` and miss

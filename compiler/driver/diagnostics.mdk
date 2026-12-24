@@ -433,17 +433,14 @@ ppSeverity : Severity -> String
 ppSeverity SevError = "error"
 ppSeverity SevWarning = "warning"
 
--- Render a diagnostic as "severity: message" (loc-free, diffable against
--- the location-stripped oracle — the loc is consumed by the LSP, not this text
--- form, so the diff gate stays byte-identical).
+-- Render a diagnostic as "severity: message", without its loc.
 export
 ppDiag : Diag -> String
 ppDiag (Diag sev _ msg _ _ _) = "\{ppSeverity sev}: \{msg}"
 
 -- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
--- line is 1-based (matches the oracle's plain-text convention); col is 0-based.
--- With a loc this reproduces the OCaml oracle's carat diagnostic byte-for-byte
--- (bin/main.ml show_snippet :14-24):
+-- line is 1-based; col is 0-based.
+-- With a loc the source line and a caret follow:
 --
 --     file:line:col: message
 --       |
@@ -1117,13 +1114,19 @@ public export data FrontNaming = FrontNaming {
   fnStampedUnder : String,
 }
 
--- A single file driven and stamped under the id the loader named it.
+-- The program a verb that reads the elaborated trees back drives (`run`,
+-- `build --json`): a lone module driven and stamped under the id the loader named
+-- it, else the graph with its desugared [pairs].  `frontProgramOf` is the
+-- selection of a verb that only checks.
 export
-frontNamedFile : (String, String, List Decl) -> FrontProgram
-frontNamedFile (mid, path, raw) =
+frontNamedProgram : List (String, String, List Decl) ->
+  List (String, List Decl) ->
+  FrontProgram
+frontNamedProgram [(mid, path, raw)] _ =
   FrontNamedFile
     FrontNaming { fnDriveName = mid, fnStampedUnder = mid }
     (mid, path, raw)
+frontNamedProgram mods pairs = FrontGraph mods pairs
 
 -- How a graph's resolve verdict is reached and what a rejection drives; a
 -- single file resolve rejects is never driven, under any policy.
@@ -1221,7 +1224,6 @@ public export data FrontOutput a = FrontOutput {
   foDriven : Option a,
 }
 
--- A drive that keeps nothing beside its report and outputs.
 -- A drive that keeps the resolved program it ran over beside its report and
 -- outputs.
 keptResolved : ChainSteps ->
@@ -1562,7 +1564,7 @@ analyzeToLines runtimeSrc coreSrc progSrc =
 -- Result-returning loader + the per-module resolve/typecheck threading make
 -- "continue past a broken file" natural (no try/catch needed).
 --
--- Selfhost deviations from the OCaml model, all faithful where it matters:
+-- Two choices of the implementation:
 --   * Buckets / the last-good cache are ASSOCIATION LISTS (`List (file, …)`), not
 --     a Hashtbl/Map — the established compiler idiom (cf. lsp.mdk's `Docs`); a
 --     project opens a handful of files so linear scan is fine, and `Map` is not in
@@ -1574,8 +1576,7 @@ analyzeToLines runtimeSrc coreSrc progSrc =
 --     schemes/data are seeded) and harvests that module's own diagnostics by
 --     snapshotting the typeErrors/matchWarnings refs after its check (each module
 --     starts with a fresh `ModuleCtx`).  This keeps a private same-named helper in one
---     module from colliding with a different-typed one in another — the
---     per-module-frame property the OCaml oracle has.  Resolve uses
+--     module from colliding with a different-typed one in another.  Resolve uses
 --     the exported per-module `resolveModule` directly (it threads exports).
 
 -- A per-file bucket of diagnostics, in dependency order.  Newest pushed last.
@@ -2091,8 +2092,7 @@ bucketsResolveRejected buckets = anyList (b => resolveRejected (snd b)) buckets
 
 -- A load error (cycle / unknown module / unreadable file) is attributed to the
 -- entry file (the compiler loader returns a single Err string without a per-file
--- split, unlike the OCaml attribute_load_error; entry is the conservative
--- fallback there too for cycle/ambiguous).
+-- split).
 
 -- Load the graph rooted at `entry` (the same loader + cache + read disk-fallback
 -- analyzeProject uses) and return the ENTRY module's own top-level schemes, as that
@@ -2329,7 +2329,7 @@ classKey TrustHeld = "held"
 -- seeded ONCE and each module is checked in its OWN frame via `checkModuleFull`
 -- (only earlier modules' PUBLIC schemes/data carry forward), harvesting that
 -- module's own diagnostics from the typeErrors/matchWarnings refs.  This gives the
--- per-module isolation the OCaml oracle has, so a private helper named
+-- per-module isolation, so a private helper named
 -- the same across two modules but with different types never collides.
 -- Guard-exhaustiveness warnings still come from the RAW (pre-desugar) module decls
 -- (checkGuardExhaustiveness needs the surface `EGuards` shape, gone after desugar),
@@ -3115,8 +3115,7 @@ ifaceRowsText mid rows =
 -- ── project text entry point (diff gate) ────────────────────────────────────
 -- Render the per-file buckets as one block per file:
 --   "## FILE <path>"  followed by each diag's "severity: message" line.
--- The harness splits on the marker and sorts each file's lines, diffing against
--- the OCaml analyze_project's per-file buckets.
+-- The harness splits on the marker and sorts each file's lines.
 -- #1362: this diff-gate probe has no `--allow-internal`/trusted-root concept of
 -- its own (it is a raw multi-file diagnostics dump, not a `check` route) — kept
 -- unguarded (`allowInternal = True`, `trustedMods = []`) to preserve its prior
@@ -3152,8 +3151,8 @@ ppDiagLoc (Diag sev _ msg (Some (Loc _ sl sc _ _)) _ _) =
 
 -- ── check --json JSON shaping ────────────────────────────────────────────────
 -- Shared by medaka_cli.mdk (`medaka check --json`) and playground_main.mdk
--- (wasm playground). Field/key ordering matches OCaml/Yojson alphabetical
--- insertion so the JSON is byte-identical to `medaka check --json`:
+-- (wasm playground), so the two print the same bytes. Keys are in alphabetical
+-- order:
 --   file entry:   file, diagnostics
 --   diagnostic:   message, range, severity, source
 --   range:        end, start
@@ -3960,8 +3959,10 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
         _ => cjGraphParts target stdlibDir mods front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
 
--- The program [mods] as a front end reads it, the modules named by [unmemoed]
+-- The program [mods] a verb that only checks drives (`check`, `check --json`): a
+-- lone module under no name, else the graph, the modules named by [unmemoed]
 -- desugared outside the memo.
+export
 frontProgramOf : List (String, String, List Decl) -> List String -> FrontProgram
 frontProgramOf [m] _ = FrontFile m
 frontProgramOf mods unmemoed =
