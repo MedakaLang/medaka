@@ -7,6 +7,7 @@
 #endif
 #define _POSIX_C_SOURCE 200809L
 #define GC_THREADS
+#include "fail.h"
 #include "medaka_abi.h"
 #include <gc.h>
 #include <pthread.h>
@@ -83,24 +84,24 @@ static int close_under(blocked_call *call, long long listener, long long port) {
 
 int vm_net_handle_tests(void) {
   long long opened = mdk_net_tcp_listen(host(), TAG(0));
-  if (!is_ok(opened)) goto fail;
+  if (!is_ok(opened)) FAIL();
   long long listener = field(opened), port = field(mdk_net_listen_port(listener));
   for (int polls = 0; polls < 2; polls++) {
     long long client = mdk_net_tcp_connect(host(), port), server = mdk_net_tcp_accept(listener);
-    if (!is_ok(client) || !is_ok(server)) goto fail;
+    if (!is_ok(client) || !is_ok(server)) FAIL();
     mdk_net_set_timeout(field(client), TAG(5000));
     blocked_call call = {polls ? poll_one : receive, field(client), 0};
-    if (close_under(&call, listener, port)) goto fail;
+    if (close_under(&call, listener, port)) FAIL();
     if (polls ? !is_ok(call.result) || ((const long long *)field(call.result))[1] != TAG(3)
-              : !is_ebadf(call.result)) goto fail;
+              : !is_ebadf(call.result)) FAIL();
     mdk_net_close(field(server));
   }
 #if defined(__linux__)
   /* Closing a listener under a blocked accept wakes it on Linux alone. */
   long long other = mdk_net_tcp_listen(host(), TAG(0));
-  if (!is_ok(other)) goto fail;
+  if (!is_ok(other)) FAIL();
   blocked_call call = {mdk_net_tcp_accept, field(other), 0};
-  if (close_under(&call, listener, port) || !is_ebadf(call.result)) goto fail;
+  if (close_under(&call, listener, port) || !is_ebadf(call.result)) FAIL();
 #endif
   return !is_ok(mdk_net_close(listener));
 fail:

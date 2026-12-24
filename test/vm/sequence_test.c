@@ -1,4 +1,5 @@
 #include <time.h>
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/closure.h"
 #include "vm/constructor.h"
@@ -121,46 +122,46 @@ int vm_sequence_tests(void) {
   object o = fixture(); mdk_vm_fault fault;
   mdk_vm_program *program = mdk_vm_load(o.bytes, o.size, &fault);
   mdk_vm_result result = {0};
-  if (!program || builders(program)) goto fail;
+  if (!program || builders(program)) FAIL();
   mdk_vm_word closure = mdk_vm_closure_new(program, 0, NULL);
   const mdk_vm_word nil = MDK_TAG_NIL * 2 + 1;
   mdk_vm_word tail = cons(7, nil);
   mdk_vm_word left = cons(3, cons(5, nil));
-  if (!closure || !tail || !left || !append(closure, left, tail, &result, &fault)) goto fail;
+  if (!closure || !tail || !left || !append(closure, left, tail, &result, &fault)) FAIL();
   mdk_vm_word *one = mdk_vm_cell(result.value, 3);
   mdk_vm_word *two = one ? mdk_vm_cell(one[2], 3) : NULL;
   if (!one || one[0] != MDK_TAG_CONS || one[1] != 3 || !two ||
-      two[0] != MDK_TAG_CONS || two[1] != 5 || two[2] != tail || result.value == left) goto fail;
+      two[0] != MDK_TAG_CONS || two[1] != 5 || two[2] != tail || result.value == left) FAIL();
   mdk_vm_result_destroy(&result);
-  if (!append(closure, nil, tail, &result, &fault) || result.value != tail) goto fail;
+  if (!append(closure, nil, tail, &result, &fault) || result.value != tail) FAIL();
   mdk_vm_result_destroy(&result);
-  if (!append(closure, nil, nil, &result, &fault) || result.value != nil) goto fail;
+  if (!append(closure, nil, nil, &result, &fault) || result.value != nil) FAIL();
   mdk_vm_result_destroy(&result);
-  if (!append(closure, left, nil, &result, &fault)) goto fail;
+  if (!append(closure, left, nil, &result, &fault)) FAIL();
   one = mdk_vm_cell(result.value, 3);
   two = one ? mdk_vm_cell(one[2], 3) : NULL;
-  if (!one || one[1] != 3 || !two || two[1] != 5 || two[2] != nil) goto fail;
+  if (!one || one[1] != 3 || !two || two[1] != 5 || two[2] != nil) FAIL();
   mdk_vm_result_destroy(&result);
 
   mdk_vm_word a = mdk_str_lit("A\xc3\xa9", 3), b = mdk_str_lit("\xf0\x9f\x90\x9f", 4);
-  if (!append(closure, a, b, &result, &fault) || !mdk_vm_string(result.value)) goto fail;
+  if (!append(closure, a, b, &result, &fault) || !mdk_vm_string(result.value)) FAIL();
   mdk_vm_word *str = mdk_vm_cell(result.value, 3);
   if (str[1] != 7 || str[2] != 3 ||
-      memcmp((unsigned char *)str + MDK_STRING_BYTES_OFFSET, "A\xc3\xa9\xf0\x9f\x90\x9f", 7)) goto fail;
+      memcmp((unsigned char *)str + MDK_STRING_BYTES_OFFSET, "A\xc3\xa9\xf0\x9f\x90\x9f", 7)) FAIL();
   mdk_vm_result_destroy(&result);
 
   mdk_vm_word improper = cons(3, 3);
   mdk_vm_word cycle = cons(3, nil);
   mdk_vm_word *cycle_cell = mdk_vm_cell(cycle, 3);
-  if (!cycle_cell) goto fail;
+  if (!cycle_cell) FAIL();
   cycle_cell[2] = cycle;
   mdk_vm_word tuple_fields[] = {3, 5};
   mdk_vm_word wrong = mdk_vm_make_cell(MDK_TUPLE_TAG, 2, tuple_fields);
   if (!refuses(closure, improper, nil) || !refuses(closure, nil, improper) ||
       !refuses(closure, cycle, nil) || !refuses(closure, nil, cycle) ||
       !refuses(closure, a, tail) || !refuses(closure, tail, a) ||
-      !refuses(closure, wrong, nil) || !refuses(closure, nil, wrong)) goto fail;
-  if (remembered(closure)) goto fail;
+      !refuses(closure, wrong, nil) || !refuses(closure, nil, wrong)) FAIL();
+  if (remembered(closure)) FAIL();
   mdk_vm_program_destroy(program);
   return 0;
 fail:

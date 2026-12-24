@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/opcodes.h"
 #include "vm/vm.h"
@@ -94,20 +95,20 @@ int vm_result_tests(void) {
   result_test test = {0};
   test.result = calloc(1, sizeof(*test.result));
   test.weak = GC_malloc_atomic_uncollectable(sizeof(*test.weak));
-  if (!test.result || !test.weak) goto fail;
+  if (!test.result || !test.weak) FAIL();
   *test.weak = NULL;
   GC_allow_register_threads();
-  if (!worker(run_result, &test) || !test.ok) goto fail;
+  if (!worker(run_result, &test) || !test.ok) FAIL();
   GC_gcollect();
-  if (!worker(inspect_result, &test) || !test.ok) goto fail;
-  if (!worker(release_result, &test) || !test.ok) goto fail;
+  if (!worker(inspect_result, &test) || !test.ok) FAIL();
+  if (!worker(release_result, &test) || !test.ok) FAIL();
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
     GC_gcollect();
-    if (!worker(inspect_weak, &test)) goto fail;
+    if (!worker(inspect_weak, &test)) FAIL();
     alive = test.ok;
   }
-  if (alive) goto fail;
+  if (alive) FAIL();
   GC_unregister_disappearing_link(test.weak);
   GC_free(test.weak);
   free(test.result);

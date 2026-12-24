@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 #define _POSIX_C_SOURCE 200809L
+#include "fail.h"
 #include "vm/vm.h"
 #include "vm/value.h"
 #include "vm/number.h"
@@ -612,25 +613,25 @@ done:
 }
 
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !run_hooks_inert()) goto fail;
-  if (!append_rows()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !run_hooks_inert()) FAIL();
+  if (!append_rows()) FAIL();
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
-  if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
+  if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) FAIL();
   if (!refuse(fixture("unknown", MDK_BC_KIND_INT, 42), "unsupported runtime extern") ||
-      !refuse(fixture("netTcpConnect", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) goto fail;
+      !refuse(fixture("netTcpConnect", MDK_BC_KIND_INT, 42), "unsupported runtime extern")) FAIL();
   object bad = valid; bad.b[bad.code + 6] = 1;
-  if (!refuse(bad, "reference is not a runtime extern")) goto fail;
+  if (!refuse(bad, "reference is not a runtime extern")) FAIL();
   bad = valid; bad.b[bad.code + 10] = 0;
-  if (!refuse(bad, "runtime extern arity mismatch")) goto fail;
+  if (!refuse(bad, "runtime extern arity mismatch")) FAIL();
   bad = valid; bad.b[bad.code + 14] = 1;
-  if (!refuse(bad, "source site out of bounds")) goto fail;
+  if (!refuse(bad, "source site out of bounds")) FAIL();
   bad = fixture("floatToString", MDK_BC_KIND_INT, 42);
   mdk_vm_fault fault; mdk_vm_program *p = mdk_vm_load(bad.b, bad.n, &fault);
-  if (!p) goto fail;
+  if (!p) FAIL();
   mdk_vm_result result = {0};
   int ok = mdk_vm_run(p, 0, (mdk_vm_limits){100, 20, 100}, &result, &fault);
   mdk_vm_program_destroy(p); mdk_vm_result_destroy(&result);
-  if (ok || !fault.reason || strcmp(fault.reason, "invalid runtime extern value")) goto fail;
+  if (ok || !fault.reason || strcmp(fault.reason, "invalid runtime extern value")) FAIL();
   return 0;
 fail:
   fprintf(stderr, "VM runtime extern regression failed\n"); return 1;
