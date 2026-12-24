@@ -644,8 +644,8 @@ rawNodesGo k ((DExtern _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DData { dataName = _ }) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DUse _ _ _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DEffect _ _ _ _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DProp _ _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DTest _ _ _) :: rest) acc = rawNodesGo k rest acc
+rawNodesGo k ((DProp _ _ _ _ _) :: rest) acc = rawNodesGo k rest acc
+rawNodesGo k ((DTest _ _ _ _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
   rawNodesGo
     k

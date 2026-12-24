@@ -648,8 +648,8 @@ rawNodesGo k ((DExtern _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DData { dataName = _ }) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DUse _ _ _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DEffect _ _ _ _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DProp _ _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DTest _ _ _) :: rest) acc = rawNodesGo k rest acc
+rawNodesGo k ((DProp _ _ _ _ _) :: rest) acc = rawNodesGo k rest acc
+rawNodesGo k ((DTest _ _ _ _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
   rawNodesGo
     k
@@ -1829,8 +1829,8 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DData" ((rf "dataName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DUse" PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
-(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DProp" PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
-(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DTest" PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
+(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DProp" PWild PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
+(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DTest" PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc2") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "defaultNode") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "name")) (EVar "n")) (EVar "clauses")) (EVar "acc2"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "acc2"))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DNewtype" ((rf "newtypeName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
@@ -2186,8 +2186,8 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DData" ((rf "dataName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DUse" PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
-(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DProp" PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
-(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DTest" PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
+(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DProp" PWild PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
+(DFunDef false "rawNodesGo" ((PVar "k") (PCons (PCon "DTest" PWild PWild PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None) (rf "ifaceOrigin" None)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc2") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild) () (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "defaultNode") (EApp (EApp (EVar "ifaceIdentity") (EVar "ifaceOrigin")) (EVar "name"))) (EVar "name")) (EVar "n")) (EVar "clauses")) (EVar "acc2"))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "acc2"))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DTypeAlias" ((rf "tyAliasName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))
 (DFunDef false "rawNodesGo" ((PVar "k") (PCons (PRec "DNewtype" ((rf "newtypeName" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "rawNodesGo") (EVar "k")) (EVar "rest")) (EVar "acc")))

@@ -858,7 +858,7 @@ exportValue (d@(DInterface { ifaceOrigin = _ })) = DInterface { d | pub = True }
 exportValue (d@(DImpl { implOrigin = _ })) = DImpl { d | pub = True }
 exportValue (DEffect _ name domain axes origin loc) =
   DEffect True name domain axes origin loc
-exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
+exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
@@ -1026,7 +1026,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DFunDef false "exportValue" ((PAs "d" (PRec "DInterface" ((rf "ifaceOrigin" PWild)) false))) (EVariantUpdate "DInterface" (EVar "d") ((fa "pub" (EVar "True")))))
 (DFunDef false "exportValue" ((PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "pub" (EVar "True")))))
 (DFunDef false "exportValue" ((PCon "DEffect" PWild (PVar "name") (PVar "domain") (PVar "axes") (PVar "origin") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "True")) (EVar "name")) (EVar "domain")) (EVar "axes")) (EVar "origin")) (EVar "loc")))
-(DFunDef false "exportValue" ((PAs "d" (POr (PCon "DExtern" PWild) (PCon "DUse" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild)))) (EVar "d"))
+(DFunDef false "exportValue" ((PAs "d" (POr (PCon "DExtern" PWild) (PCon "DUse" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild)))) (EVar "d"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
@@ -1194,4 +1194,4 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DFunDef false "exportValue" ((PAs "d" (PRec "DInterface" ((rf "ifaceOrigin" PWild)) false))) (EVariantUpdate "DInterface" (EVar "d") ((fa "pub" (EVar "True")))))
 (DFunDef false "exportValue" ((PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "pub" (EVar "True")))))
 (DFunDef false "exportValue" ((PCon "DEffect" PWild (PVar "name") (PVar "domain") (PVar "axes") (PVar "origin") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "True")) (EVar "name")) (EVar "domain")) (EVar "axes")) (EVar "origin")) (EVar "loc")))
-(DFunDef false "exportValue" ((PAs "d" (POr (PCon "DExtern" PWild) (PCon "DUse" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild)))) (EVar "d"))
+(DFunDef false "exportValue" ((PAs "d" (POr (PCon "DExtern" PWild) (PCon "DUse" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild)))) (EVar "d"))

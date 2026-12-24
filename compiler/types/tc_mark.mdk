@@ -273,16 +273,16 @@ prePassDeclScoped mctx rw x20 = go x20
       methods =
         map (prePassImplMethodScoped mctx rw (implOwner iface tys)) methods,
     }
-    go (DProp pub name params body) =
+    go (DProp pub name params loc body) =
       markingDecl mctx.mcGraph "prop.\{name}"
       DProp
         pub
         name
         params
         (rewriteArgScoped mctx rw (boundOfList (propParamNamesTc params)) body)
-    go (DTest pub name body) =
+    go (DTest pub name loc body) =
       markingDecl mctx.mcGraph "test.\{name}"
-      DTest pub name (rewriteArgScoped mctx rw omEmpty body)
+      DTest pub name loc (rewriteArgScoped mctx rw omEmpty body)
     go (DAttrib attrs d) = DAttrib attrs (go d)
     -- Top-level `let rec … with …` (DLetGroup): mapDecl/the catch-all skip its bodies,
     -- so a constrained-fn occurrence inside a group body would never be rewritten to

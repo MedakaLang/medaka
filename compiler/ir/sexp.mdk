@@ -317,13 +317,13 @@ declSexp (DEffect pub n dom axes _ _) = node "DEffect" [
   optStrSexp dom,
   slist (map axisSexp axes),
 ]
-declSexp (DProp pub name params body) = node "DProp" [
+declSexp (DProp pub name params _ body) = node "DProp" [
   boolStr pub,
   escStr name,
   slist (map propParamSexp params),
   exprSexp body,
 ]
-declSexp (DTest pub name body) =
+declSexp (DTest pub name _ body) =
   node "DTest" [boolStr pub, escStr name, exprSexp body]
 -- #1110: `tyAliasOrigin` is STRIPPED, exactly as `TyCon`'s origin and `ELoc` are.
 -- That is what keeps the dump byte-identical across the carrier PRs.

@@ -227,8 +227,8 @@ bodiless (DAttrib attrs inner) = DAttrib attrs (bodiless inner)
 bodiless (d@(DFunDef pub name pats _ loc binder)) =
   if isDriverPin name then d else DFunDef pub name pats droppedBody loc binder
 bodiless (d@(DImpl {})) = DImpl { d | methods = [] }
-bodiless (DTest pub name _) = DTest pub name droppedBody
-bodiless (DProp pub name params _) = DProp pub name params droppedBody
+bodiless (DTest pub name loc _) = DTest pub name loc droppedBody
+bodiless (DProp pub name params loc _) = DProp pub name params loc droppedBody
 -- Every other declaration is kept whole: none has a body the linked lowering
 -- drops, and naming its import form would make this module an import reader.
 -- lint-disable-next-line rule-walker-wildcard

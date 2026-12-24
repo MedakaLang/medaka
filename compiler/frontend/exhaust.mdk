@@ -1650,8 +1650,8 @@ declBodyWarnings oracle (DImpl { methods, ... }) =
 declBodyWarnings oracle (DInterface { methods, ... }) =
   flatMap (checkNamedGroup oracle) (groupByName (ifaceDefaultClauses methods))
     ++ flatMap (ifaceMethodWarnings oracle) methods
-declBodyWarnings oracle (DProp _ _ _ body) = letGroupWarnings oracle body
-declBodyWarnings oracle (DTest _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DProp _ _ _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DTest _ _ _ body) = letGroupWarnings oracle body
 declBodyWarnings oracle (DAttrib _ d) = declBodyWarnings oracle d
 declBodyWarnings _ _ = []
 

@@ -43,8 +43,8 @@ declHead kept constrained decl = go decl
       | otherwise = DFunDef pub name pats headBody site binder
     go (d@(DImpl { methods, ... })) =
       DImpl { d | methods = map implMethodHead methods }
-    go (DTest pub name _) = DTest pub name headBody
-    go (DProp pub name params _) = DProp pub name params headBody
+    go (DTest pub name loc _) = DTest pub name loc headBody
+    go (DProp pub name params loc _) = DProp pub name params loc headBody
     go (DLetGroup pub binds) = DLetGroup pub (map letBindHead binds)
     go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {})) =
       d
@@ -73,8 +73,8 @@ hasHeadBody (DAttrib _ inner) = hasHeadBody inner
 hasHeadBody (DFunDef _ _ _ body _ _) = isHeadBody body
 hasHeadBody (DImpl { methods, ... }) =
   any ((ImplMethod _ _ body) => isHeadBody body) methods
-hasHeadBody (DTest _ _ body) = isHeadBody body
-hasHeadBody (DProp _ _ _ body) = isHeadBody body
+hasHeadBody (DTest _ _ _ body) = isHeadBody body
+hasHeadBody (DProp _ _ _ _ body) = isHeadBody body
 hasHeadBody (DLetGroup _ binds) =
   any
     ((LetBind _ clauses _ _) =>

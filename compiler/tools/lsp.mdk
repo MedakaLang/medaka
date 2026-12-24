@@ -508,8 +508,8 @@ declOwnNameMatches d name = match innerDecl d
   DTypeAlias { tyAliasName = n } => n == name
   DNewtype { newtypeName = n } => n == name
   DUse _ _ _ => False
-  DProp _ n _ _ => n == name
-  DTest _ n _ => n == name
+  DProp _ n _ _ _ => n == name
+  DTest _ n _ _ => n == name
   DEffect _ n _ _ _ _ => n == name
   DAttrib _ _ => False
 

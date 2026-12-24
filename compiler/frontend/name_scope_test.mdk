@@ -92,7 +92,7 @@ exprsOf e = e :: flatMap exprsOf (childExprs e)
 export
 declExprs : Decl -> List Expr
 declExprs (DFunDef _ _ _ body _ _) = exprsOf body
-declExprs (DProp _ _ _ body) = exprsOf body
+declExprs (DProp _ _ _ _ body) = exprsOf body
 declExprs (DAttrib _ d) = declExprs d
 declExprs _ = []
 

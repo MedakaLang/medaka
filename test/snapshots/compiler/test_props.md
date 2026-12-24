@@ -1,5 +1,5 @@
 # META
-source_lines=506
+source_lines=504
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_props.mdk — the property phase: planning a file's
@@ -63,9 +63,7 @@ planProps target trees requests =
   perfRow "prop-plan" root (_ =>
     preparePlannedPropRequests root modules requests props)
 
--- Each `prop "…"` declaration's source line, from the located raw parse: the
--- elaborated body loses its ELoc, as `testLineTests` (tools/test_decls.mdk) notes
--- for tests.  Matched by name, not by position, so two properties of one name are
+-- The line of each `prop "…"` declaration.  Matched by name, not by position, so two properties of one name are
 -- not told apart.
 export
 propLineTests : String -> List (String, Int)

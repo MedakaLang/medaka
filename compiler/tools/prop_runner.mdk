@@ -213,12 +213,8 @@ public export data PropOutcome v =
   | PropPassed
   | PropFailed Int (List (String, v)) Bool
 
--- #2293/#2295 (a): every prop's output now carries `file:line` — the same
--- caller-supplied line-lookup a `test "…"` decl uses (name-matched against a
--- POSITION-preserving reparse; test_props.mdk's `propLineTests`), since a
--- `DProp`'s elaborated body loses its ELoc the same way a DTest's does.  `0`
--- (name not found in the lookup) omits the location rather than printing a
--- misleading `:0`.
+-- The line of a property's keyword, looked up by name (test_props.mdk's
+-- `propLineTests`).  `0`, for a name the lookup does not hold, prints no location.
 lineOfPropName : String -> List (String, Int) -> Int
 lineOfPropName name propLines = optionOr 0 (lookupAssoc name propLines)
 
@@ -234,7 +230,7 @@ runProp : ProgramFacts ->
   String ->
   List (String, Int) ->
   <IO | e> Bool
-runProp facts genEnv evalEnv (DProp _ name params body) maxTests target propLines =
+runProp facts genEnv evalEnv (DProp _ name params _ body) maxTests target propLines =
   let line = lineOfPropName name propLines
   putStr "\{propLocPrefix target line}Testing \{escStrLocal name} ... "
   -- #2295: capture the prop's OWN RNG state at the moment it starts drawing
@@ -997,7 +993,7 @@ replaceVal x sv vals = go vals
 -- ── run all props in a program ───────────────────────────────────────────────
 
 isProp : Decl -> Bool
-isProp (DProp _ _ _ _) = True
+isProp (DProp _ _ _ _ _) = True
 isProp (DAttrib _ d) = isProp d
 isProp _ = False
 
@@ -1019,7 +1015,7 @@ filterPropsByName None decls = decls
 filterPropsByName (Some sub) decls = filterDecls (propNameMatches sub) decls
 
 propNameMatches : String -> Decl -> Bool
-propNameMatches sub (DProp _ name _ _) = substringMatch sub name
+propNameMatches sub (DProp _ name _ _ _) = substringMatch sub name
 propNameMatches _ _ = False
 
 -- Run every prop; print the trailing summary; return True iff all passed.
@@ -1241,7 +1237,7 @@ prepareRequests env all requests0 props = go requests0
               seed
               cases)
         else match propsNamed name props
-          [decl@(DProp _ _ params _)] => match planPropParams env name params
+          [decl@(DProp _ _ params _ _)] => match planPropParams env name params
             Ok plans => PreparedRun request decl plans
             Err e => PreparedResult (capabilityResult name seed cases e)
           [] => PreparedResult (missingRequest request)
@@ -1309,7 +1305,7 @@ runPreparedRows genEnv i0 rows propLines evalEnv onRow = go i0 rows
     go i ((PreparedResult result) :: rest) =
       onRow i result
       result :: go (i + 1) rest
-    go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params body) plans) :: rest) =
+    go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params _ body) plans) :: rest) =
       seedPropRng seed
       let result = runPlannedProp
         genEnv
@@ -1441,7 +1437,7 @@ runPropRequest (request@(PropRequest name seed cases)) propLines genEnv _ rootEn
   else if listLen matches == 1 then
     seedPropRng seed
     match matches
-      [DProp _ _ params body] =>
+      [DProp _ _ params _ body] =>
         match planPropParams (genEnvPlan genEnv) name params
           Err e => capabilityResult name seed cases e
           Ok plans => runPlannedProp
@@ -1469,7 +1465,7 @@ runPropRequest (request@(PropRequest name seed cases)) propLines genEnv _ rootEn
 
 propsNamed : String -> List Decl -> List Decl
 propsNamed _ [] = []
-propsNamed wanted ((d@(DProp _ name _ _)) :: rest)
+propsNamed wanted ((d@(DProp _ name _ _ _)) :: rest)
   | wanted == name = d :: propsNamed wanted rest
   | otherwise = propsNamed wanted rest
 propsNamed wanted (_ :: rest) = propsNamed wanted rest
@@ -1495,7 +1491,7 @@ runEachResult : Int ->
 runEachResult cases propLines genEnv _evalEnv rootEnv decls = go decls
   where
     go [] = []
-    go ((DProp _ name params body) :: rest) =
+    go ((DProp _ name params _ body) :: rest) =
       let seedAtStart = !propRngStateRef
       (match planPropParams (genEnvPlan genEnv) name params
           Err e => capabilityResult name seedAtStart cases e
