@@ -14,7 +14,9 @@ import list.{groupBy, lookup, take}
 import string.{join}
 import support.path.{hostTextAt}
 import support.source_index.{SourceIndex, indexSource}
-import tools.agent_rename.{Refusal(..), Rename(..), planRename, readersOf}
+import tools.agent_rename.{
+  Refusal(..), Rename(..), otherMentions, planRename, readersOf, withProse
+}
 import tools.agent_symbols.{
   Coverage(..), Session, Site, Snapshot, Target, coverageOf, isCurrent,
   snapshotRoot, sourceText
@@ -49,7 +51,7 @@ limitProperty =
 export
 renameDescription : String
 renameDescription =
-  "Rename a value, type, constructor, field, interface, method, effect or local in the whole project, by binder, and write the files. Use it instead of sed: it is right under shadowing and equal names, and it is checked first. It refuses, writes nothing and says where, if a use would change its meaning or an error would appear. The word in comments and strings stays, and is listed."
+  "Rename a value, type, constructor, field, interface, method, effect or local in the whole project, by binder, and write the files. Use it instead of sed: it is right under shadowing and equal names, and it is checked first. It refuses, writes nothing and says where, if a use would change its meaning or an error would appear. A comment or a test title that can only be about it follows the rename where it writes the name as code; the other comment and string places stay and are listed."
 
 export
 renameSchema : Json
@@ -57,6 +59,10 @@ renameSchema = objectSchema (placeProperties
   ++ [
     property "newName" "string" "The new name.",
     property "dryRun" "boolean" "Write nothing and return the edits instead.",
+    property
+      "mentions"
+      "boolean"
+      "Whether comments and test titles follow, in files where the word can only be the renamed name. Left out: those that write it as code do. `true`: all of them. `false`: none.",
     limitProperty,
   ]) [
   "newName",
@@ -430,7 +436,13 @@ renameReply session toolchain args =
             r.rfWhy
             (map (location snap documentUri) r.rfPlaces)
             []
-        Ok plan =>
+        Ok found =>
+          -- `mentions` is whether the comments and test titles that can only name it
+          -- follow: left out, those written as code do.
+          let plan = match get "mentions" args
+            Some (JBool False) => found
+            Some (JBool True) => withProse True found
+            _ => withProse False found
           renamed
             toolchain.tcStdlibDir
             snap
@@ -530,6 +542,7 @@ renamed stdlibDir snap dryRun plan check =
     let report = deltaReport snap edits check plan.rnExported dryRun
     let files = map fileEditJson edits
     let mentioned = length plan.rnMentions
+    let stale = plan.rnStale
     let mentions =
       map (location snap documentUri) (take mostNames plan.rnMentions)
     let failures = if dryRun then [] else written edits
@@ -542,13 +555,35 @@ renamed stdlibDir snap dryRun plan check =
           :: ("keptUses", JInt (length plan.rnKept))
           :: ("mentionCount", JInt mentioned)
           :: ("mentions", jArray mentions)
+          :: ("mentionsEdited", JInt (length plan.rnProse))
+          :: ("mentionsStale", JInt (length stale))
           :: report.drFields)
     let total = sum (map (e => length e.feEdits) edits)
-    let said = match mentions
+    let shownOf sites =
+      map
+        (s => "  \{mentionText (location snap documentUri s)}")
+        (take mostSaid sites)
+    let others = otherMentions plan
+    let followed = match plan.rnProse
+      [] => []
+      prose => [
+        "The edits include \{counted (length prose) "comment or test-title place"} where `\{plan.rnOld}` could only be the renamed name.",
+      ]
+    let whyLeft =
+      if isEmpty plan.rnMarked then
+        "It is not written as code there and may be a word of a sentence, so it was left: `mentions: true` edits these with the rename."
+      else
+        "They were left, as `mentions: false` asked."
+    let left = match stale
       [] => []
       _ =>
-        "`\{plan.rnOld}` stays as it is in \{counted mentioned "comment or string place"}, which no rename edits: a doctest's expression is code and is edited, its expected result is text. The first:"
-          :: map (m => "  \{mentionText m}") (take mostSaid mentions)
+        "`\{plan.rnOld}` is still in \{counted (length stale) "comment or test-title place"} of files where every `\{plan.rnOld}` of the code \{if dryRun then "would be" else "was"} renamed, so it can only be the renamed name. \{whyLeft}"
+          :: shownOf stale
+    let said = match others
+      [] => []
+      _ =>
+        "`\{plan.rnOld}` stays as it is in \{counted (length others) "comment or string place"}, which no rename edits: strings a program reads, a doctest's expected result, and files where `\{plan.rnOld}` is also another name. The first:"
+          :: shownOf others
     let kept = match plan.rnKept
       [] => []
       uses => [
@@ -565,12 +600,16 @@ renamed stdlibDir snap dryRun plan check =
               "Nothing was written (`dryRun`). To make the change, apply all of:",
             ]
             ++ flatMap fileEditLines files
+            ++ followed
+            ++ left
             ++ said
       [] =>
         "Renamed \{subject}: \{size}, written. Every use still means what it meant."
           :: report.drLines
             ++ ("Files written:" :: map editedLine edits)
             ++ kept
+            ++ followed
+            ++ left
             ++ said
       _ =>
         "RENAMED IN PART: \{subject}. \{counted (length failures) "file"} of \{intToString (length edits)} could not be written and are as they were; the others are renamed, so the project does not check until these are done:"

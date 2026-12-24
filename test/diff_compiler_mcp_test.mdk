@@ -3312,6 +3312,67 @@ usesOfEqualNamesRun dir =
 test "tool against shell: the uses of one of two equal field names" =
   withScratchDir usesOfEqualNamesRun
 
+-- A rename edits the doctest that uses the name and the comment and test title that can
+-- only be about it; a string a program reads stays and is listed.  `mentions: false`
+-- leaves comment and title alone.
+renameProseRun : String -> <Exec, IO, FileRead> Expectation
+renameProseRun dir =
+  let rename more = (
+    "medaka_rename",
+    jObject
+      ([
+          ("name", JString "stepCount"),
+          ("newName", JString "paceCount"),
+          ("dryRun", JBool True),
+        ]
+        ++ more),
+  )
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/walker.mdk"
+      "-- `stepCount` is how far a walk went.\n--\n-- > stepCount 1\n-- 2\nexport stepCount : Int -> Int\nstepCount n = n + 1\n\nexport label : String\nlabel = \"stepCount\"\n"
+    _ <- writeOk
+      "\{dir}/walker_test.mdk"
+      "import walker.{stepCount}\nimport test.{expectEqual}\n\ntest \"stepCount adds one\" = expectEqual 2 (stepCount 1)\n"
+    sessionAnswers dir [rename [], rename [("mentions", JBool False)]]
+  match staged
+    Err e => fail e
+    Ok [followed, left] => expectEach [
+      (
+        "the doctest, the comment and the test title follow",
+        expectTextContainsAll
+          [
+            "7 edits in 2 files",
+            "replace 1:4-1:13 with \"paceCount\"",
+            "replace 3:5-3:14 with \"paceCount\"",
+            "replace 4:6-4:15 with \"paceCount\"",
+            "The edits include 2 comment or test-title places where `stepCount` could only be the renamed name.",
+            "`stepCount` stays as it is in 1 comment or string place",
+            "walker.mdk:9:9-9:18",
+          ]
+          (resultText followed),
+      ),
+      (
+        "asked not to, they are listed instead",
+        expectAll [
+          expectTextContainsAll
+            [
+              "5 edits in 2 files",
+              "`stepCount` is still in 2 comment or test-title places",
+              "They were left, as `mentions: false` asked.",
+              "`stepCount` stays as it is in 1 comment or string place",
+            ]
+            (resultText left),
+          expectFalse (contains "The edits include" (resultText left)),
+        ],
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_rename edits the doctests, comments and test titles that name the binder" =
+  withScratchDir renameProseRun
+
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String
 sedRename =

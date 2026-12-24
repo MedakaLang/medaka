@@ -49,7 +49,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | `medaka_find` | `file`, `what: "uses"` | How much the project's other files use each name the file exports, an import counted as a use, and which they use nowhere. A name is said to be used nowhere only where the index accounts for every place spelled like it; a field that another record shares is listed as not decided |
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
 | `medaka_explain` | `file`, `line?` | Every dispatch of the file, or of the line, in source order, each with the `impl` chosen and why. Of a whole file, those the library alone answers (a number literal, the `String` handed to `println`) are counted and not listed; at most 120 are listed, and the answer says to give a `line` for the rest |
-| `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
+| `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `mentions?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written. Doctests that use it are edited, and so are the comments and test titles that can only be about it and write it as code |
 | `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does. `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
@@ -363,8 +363,17 @@ answer.
   `foreignName`, `derivedText`, `notInProject`, and `namedInManifest` for an effect label
   in a `medaka.toml`; other policy files are not read), and when the renamed sources, indexed and checked again in
   memory, do not mean the same (`changesMeaning`, `newErrors`). `mentions` lists the old
-  word in comments and strings, which stay as they are; a doctest's expected result is
+  word in the comments and strings that stay as they are; a doctest's expected result is
   such text.
+- **Comments and test titles.** A comment or the title of a `test` follows the rename
+  where the word can only be the renamed name: in a file where every code use of the
+  word is renamed. A string a program reads never follows, and neither does a title
+  that the project's `medaka-test-pins.toml` names a test by. Of these places, the ones
+  that write the name as code are edited by default: between backticks or brackets, or
+  a name with a capital, a digit or an underscore inside, which no sentence has as a
+  word. `mentions: true` edits the others too (`area` in "the area of a shape"), and
+  `mentions: false` none. `mentionsEdited` counts the edited ones and `mentionsStale`
+  those left.
 - **A field that shares its name** with a field of another record in reach, or with the
   `.value` of a `Ref`, is read from one of the two by the type before the `.`, which the
   index does not have. The compiler decides: the declaration is renamed and the project
@@ -417,7 +426,7 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
 | `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?}` |
 | `medaka_find` with `file` and `what: "uses"` | `{"file", "exports": [{"name", "kind", "uses", "files", "doubtful"}], "private"}` |
-| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
+| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount`, `mentions`, `mentionsEdited` and `mentionsStale`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
 The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).
