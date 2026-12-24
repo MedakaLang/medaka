@@ -19,7 +19,7 @@ import test.{
   fail,
   pass,
 }
-import frontend.ast.{ImplSource(..), Ty, TyConOrigin(..)}
+import frontend.ast.{ImplSource(..), Route(..), Ty, TyConOrigin(..)}
 import types.evidence.{ScopeId(..)}
 import frontend.parser.{parse}
 import support.util.{joinNl, splitOnChar}
@@ -27,8 +27,9 @@ import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.tc_solve_entail.{
   enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
   positionBindings, reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings,
-  rowRouteKey, stampOpRouteVal
+  routeWalkMemoized, rowRouteKey, stampOpRouteVal
 }
+import types.evidence_complete.{Inner(..), innerNone}
 import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
 import types.tc_test_support.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
@@ -380,4 +381,40 @@ test "noncomparison builtin routes retain their existing lowering" =
           "negate"
           (tconBuiltin "Float")
           "Float")),
+  ]
+
+-- ── what a memoised walk notes ────────────────────────────────────────────
+
+-- The completeness judgment reads what lies below a destination's top level from what
+-- its stamper noted (`noteInner`), so a hit has to note what the first walk did: here a
+-- prerequisite left unrouted.
+test "a recorded walk gives a second destination the routes and the note of the first" =
+  let row = rowOf 0 "Sz" "x : Box a"
+  let walk = reqWalkSeed (ifaceOf "Sz") [boxOf intM]
+  let builds = Ref 0
+  let walked =
+    _ =>
+      let noted = Ref innerNone
+      let routes =
+        routeWalkMemoized
+          { siteFor (fresh ()) | sxInner = Some noted }
+          ""
+          (ScopeId 0)
+          [boxOf intM]
+          row
+          walk
+          (sx =>
+            builds := builds.value + 1
+            match sx.sxInner
+              Some acc => acc := Inner True False
+              None => ()
+            [RScalar "Int"])
+      let (Inner unrouted named) = noted.value
+      (map routeTag routes, unrouted, named)
+  let first = walked ()
+  let second = walked ()
+  expectAll [
+    expectEqual (["scalar:Int"], True, False) first,
+    expectEqual first second,
+    expectEqual 1 builds.value,
   ]

@@ -7280,10 +7280,16 @@ data SchemeRow = SchemeRow { entry : String, label : String, want : String }
 {- | How many rows `schemeTable` owes -- see `tableRows`'s header for why
    this is written down rather than discovered. -}
 schemeRows : Int
-schemeRows = 40
+schemeRows = 41
 
 schemeTable : List SchemeRow
 schemeTable = [
+  SchemeRow {
+    entry = "impl-head-repeated-var-body-default-control.mdk",
+    label =
+      "#3810: a context names the variable of the type it constrains, not one the type does not mention",
+    want = "sumAt : Num a => Array a -> Int -> Int -> a",
+  },
   SchemeRow {
     entry = "g5-alike-goals-one-dictionary.mdk",
     label = "§4.1 G5: a chain of calls carries its callee's constraint once",
