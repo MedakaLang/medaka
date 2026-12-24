@@ -1,5 +1,5 @@
 # META
-source_lines=1802
+source_lines=1825
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -56,6 +56,7 @@ import frontend.ast.{
   preludeQualified,
   guardMiss,
   programIsCore,
+  tyConBuiltin,
   tyConUnresolved,
   dImplUnresolved,
   requireUnresolved,
@@ -1138,9 +1139,11 @@ andLeft : Expr -> List Expr -> Expr
 andLeft acc [] = acc
 andLeft acc (e :: rest) = andLeft (binOp "&&" acc e) rest
 
--- Ord: one arm per (i, vi)×(j, vj) constructor pair.  Different constructors
--- compare by declaration order (Lt/Gt); same constructor compares fields
--- lexicographically.
+-- Ord: values of one constructor compare their fields lexicographically, and
+-- values of different constructors compare by declaration order.  A type of few
+-- constructors has an arm for each pair of them; the arms of a larger one would
+-- grow as the square of its constructors, so it has one for each constructor with
+-- fields and a last one that compares the constructors' places.
 deriveOrdData : String -> List Variant -> Decl
 deriveOrdData name variants = derivedImpl "Ord" name [
   binMethod
@@ -1153,7 +1156,27 @@ deriveOrdData name variants = derivedImpl "Ord" name [
 ordArms : List Variant -> List Arm
 ordArms variants =
   let indexed = indexFrom 0 variants
-  flatMap (ordRow indexed) indexed
+  if listLen variants <= ordPairLimit then
+    flatMap (ordRow indexed) indexed
+  else
+    let withFields = filter ((_, v) => conArity v > 0) indexed
+    map ((i, v) => ordCell i v (i, v)) withFields
+      ++ [Arm PWild [] (ordByPlace indexed)]
+
+-- The most constructors a type has whose derived `Ord` compares them pair by pair.
+ordPairLimit : Int
+ordPairLimit = 8
+
+ordByPlace : List (Int, Variant) -> Expr
+ordByPlace indexed =
+  let place = subject => EMatch (EVar subject) (map placeArm indexed)
+  callPrelude
+    "compare"
+    (EAnnot (place derX) (tyConBuiltin "Int" None))
+    (place derY)
+
+placeArm : (Int, Variant) -> Arm
+placeArm (i, v) = Arm (conBindPat v (genVars derA (conArity v))) [] (intLit i)
 
 indexFrom : Int -> List a -> List (Int, a)
 indexFrom _ [] = []
@@ -1808,7 +1831,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "programIsCore" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
@@ -2197,7 +2220,13 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "deriveOrdData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
 (DFunDef false "deriveOrdData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Ord"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EApp (EVar "binMethod") (ELit (LString "compare"))) (EVar "derX")) (EVar "derY")) (EApp (EApp (EVar "EMatch") (EApp (EVar "ETuple") (EListLit (EApp (EVar "EVar") (EVar "derX")) (EApp (EVar "EVar") (EVar "derY"))))) (EApp (EVar "ordArms") (EVar "variants")))))))
 (DTypeSig false "ordArms" (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Arm"))))
-(DFunDef false "ordArms" ((PVar "variants")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EVar "indexFrom") (ELit (LInt 0))) (EVar "variants"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EVar "ordRow") (EVar "indexed"))) (EVar "indexed")))))
+(DFunDef false "ordArms" ((PVar "variants")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EVar "indexFrom") (ELit (LInt 0))) (EVar "variants"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "listLen") (EVar "variants")) (EVar "ordPairLimit")) (EApp (EApp (EVar "flatMap") (EApp (EVar "ordRow") (EVar "indexed"))) (EVar "indexed")) (EBlock (DoLet false false (PVar "withFields") (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "v"))) (EBinOp ">" (EApp (EVar "conArity") (EVar "v")) (ELit (LInt 0))))) (EVar "indexed"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "i") (PVar "v"))) (EApp (EApp (EApp (EVar "ordCell") (EVar "i")) (EVar "v")) (ETuple (EVar "i") (EVar "v"))))) (EVar "withFields")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ordByPlace") (EVar "indexed")))))))))))
+(DTypeSig false "ordPairLimit" (TyCon "Int"))
+(DFunDef false "ordPairLimit" () (ELit (LInt 8)))
+(DTypeSig false "ordByPlace" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Variant"))) (TyCon "Expr")))
+(DFunDef false "ordByPlace" ((PVar "indexed")) (EBlock (DoLet false false (PVar "place") (ELam ((PVar "subject")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "subject"))) (EApp (EApp (EVar "map") (EVar "placeArm")) (EVar "indexed"))))) (DoExpr (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "compare"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "place") (EVar "derX"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None")))) (EApp (EVar "place") (EVar "derY"))))))
+(DTypeSig false "placeArm" (TyFun (TyTuple (TyCon "Int") (TyCon "Variant")) (TyCon "Arm")))
+(DFunDef false "placeArm" ((PTuple (PVar "i") (PVar "v"))) (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "conBindPat") (EVar "v")) (EApp (EApp (EVar "genVars") (EVar "derA")) (EApp (EVar "conArity") (EVar "v"))))) (EListLit)) (EApp (EVar "intLit") (EVar "i"))))
 (DTypeSig false "indexFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "a"))))))
 (DFunDef false "indexFrom" (PWild (PList)) (EListLit))
 (DFunDef false "indexFrom" ((PVar "i") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (ETuple (EVar "i") (EVar "x")) (EApp (EApp (EVar "indexFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs"))))
@@ -2449,7 +2478,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "programIsCore" false) (mem "tyConBuiltin" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
@@ -2838,7 +2867,13 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "deriveOrdData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
 (DFunDef false "deriveOrdData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Ord"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EApp (EVar "binMethod") (ELit (LString "compare"))) (EVar "derX")) (EVar "derY")) (EApp (EApp (EVar "EMatch") (EApp (EVar "ETuple") (EListLit (EApp (EVar "EVar") (EVar "derX")) (EApp (EVar "EVar") (EVar "derY"))))) (EApp (EVar "ordArms") (EVar "variants")))))))
 (DTypeSig false "ordArms" (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Arm"))))
-(DFunDef false "ordArms" ((PVar "variants")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EVar "indexFrom") (ELit (LInt 0))) (EVar "variants"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ordRow") (EVar "indexed"))) (EVar "indexed")))))
+(DFunDef false "ordArms" ((PVar "variants")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EVar "indexFrom") (ELit (LInt 0))) (EVar "variants"))) (DoExpr (EIf (EBinOp "<=" (EApp (EVar "listLen") (EVar "variants")) (EVar "ordPairLimit")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "ordRow") (EVar "indexed"))) (EVar "indexed")) (EBlock (DoLet false false (PVar "withFields") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "v"))) (EBinOp ">" (EApp (EVar "conArity") (EVar "v")) (ELit (LInt 0))))) (EVar "indexed"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "i") (PVar "v"))) (EApp (EApp (EApp (EVar "ordCell") (EVar "i")) (EVar "v")) (ETuple (EVar "i") (EVar "v"))))) (EVar "withFields")) (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ordByPlace") (EVar "indexed")))))))))))
+(DTypeSig false "ordPairLimit" (TyCon "Int"))
+(DFunDef false "ordPairLimit" () (ELit (LInt 8)))
+(DTypeSig false "ordByPlace" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Variant"))) (TyCon "Expr")))
+(DFunDef false "ordByPlace" ((PVar "indexed")) (EBlock (DoLet false false (PVar "place") (ELam ((PVar "subject")) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "subject"))) (EApp (EApp (EMethodRef "map") (EVar "placeArm")) (EVar "indexed"))))) (DoExpr (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "compare"))) (EApp (EApp (EVar "EAnnot") (EApp (EVar "place") (EVar "derX"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None")))) (EApp (EVar "place") (EVar "derY"))))))
+(DTypeSig false "placeArm" (TyFun (TyTuple (TyCon "Int") (TyCon "Variant")) (TyCon "Arm")))
+(DFunDef false "placeArm" ((PTuple (PVar "i") (PVar "v"))) (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "conBindPat") (EVar "v")) (EApp (EApp (EVar "genVars") (EVar "derA")) (EApp (EVar "conArity") (EVar "v"))))) (EListLit)) (EApp (EVar "intLit") (EVar "i"))))
 (DTypeSig false "indexFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "a"))))))
 (DFunDef false "indexFrom" (PWild (PList)) (EListLit))
 (DFunDef false "indexFrom" ((PVar "i") (PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (ETuple (EVar "i") (EVar "x")) (EApp (EApp (EVar "indexFrom") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs"))))

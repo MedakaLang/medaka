@@ -52,6 +52,7 @@ import frontend.ast.{
   preludeQualified,
   guardMiss,
   programIsCore,
+  tyConBuiltin,
   tyConUnresolved,
   dImplUnresolved,
   requireUnresolved,
@@ -1134,9 +1135,11 @@ andLeft : Expr -> List Expr -> Expr
 andLeft acc [] = acc
 andLeft acc (e :: rest) = andLeft (binOp "&&" acc e) rest
 
--- Ord: one arm per (i, vi)×(j, vj) constructor pair.  Different constructors
--- compare by declaration order (Lt/Gt); same constructor compares fields
--- lexicographically.
+-- Ord: values of one constructor compare their fields lexicographically, and
+-- values of different constructors compare by declaration order.  A type of few
+-- constructors has an arm for each pair of them; the arms of a larger one would
+-- grow as the square of its constructors, so it has one for each constructor with
+-- fields and a last one that compares the constructors' places.
 deriveOrdData : String -> List Variant -> Decl
 deriveOrdData name variants = derivedImpl "Ord" name [
   binMethod
@@ -1149,7 +1152,27 @@ deriveOrdData name variants = derivedImpl "Ord" name [
 ordArms : List Variant -> List Arm
 ordArms variants =
   let indexed = indexFrom 0 variants
-  flatMap (ordRow indexed) indexed
+  if listLen variants <= ordPairLimit then
+    flatMap (ordRow indexed) indexed
+  else
+    let withFields = filter ((_, v) => conArity v > 0) indexed
+    map ((i, v) => ordCell i v (i, v)) withFields
+      ++ [Arm PWild [] (ordByPlace indexed)]
+
+-- The most constructors a type has whose derived `Ord` compares them pair by pair.
+ordPairLimit : Int
+ordPairLimit = 8
+
+ordByPlace : List (Int, Variant) -> Expr
+ordByPlace indexed =
+  let place = subject => EMatch (EVar subject) (map placeArm indexed)
+  callPrelude
+    "compare"
+    (EAnnot (place derX) (tyConBuiltin "Int" None))
+    (place derY)
+
+placeArm : (Int, Variant) -> Arm
+placeArm (i, v) = Arm (conBindPat v (genVars derA (conArity v))) [] (intLit i)
 
 indexFrom : Int -> List a -> List (Int, a)
 indexFrom _ [] = []
