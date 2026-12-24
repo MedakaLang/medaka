@@ -12,6 +12,7 @@
 const char mdk_vm_program_identity = 0;
 
 extern long long mdk_str_lit(const char *, long long);
+extern void mdk_gc_generational_off(void);
 
 typedef struct {
   const unsigned char *bytes;
@@ -1001,6 +1002,8 @@ mdk_vm_program *mdk_vm_link_object(const void *bytes, size_t length,
     mdk_vm_error(fault, UINT32_MAX, 0, "invalid input or collector not initialized");
     return NULL;
   }
+  /* The VM's stores into cells call no write barrier. */
+  mdk_gc_generational_off();
   mdk_vm_program *p = GC_malloc(sizeof(*p));
   if (!p) { mdk_vm_error(fault, UINT32_MAX, 0, "out of memory loading object"); return NULL; }
   memset(p, 0, sizeof(*p));

@@ -80,6 +80,10 @@ typedef long long mdk_i64;
 void *mdk_alloc_atomic(long long n);
 MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
                                       struct mdk_apply_transfer *transfer);
+/* The write barrier's state and its paths out of line: see mdk_gc_generational. */
+extern int mdk_gc_generational;
+MDK_HOT_CALLEE void mdk_gc_wb_slow(void *cell);
+MDK_HOT_CALLEE void mdk_gc_wb_base_slow(void *base);
 
 /* The Ordering words `mdk_lt`, `mdk_eq` and `mdk_gt` return, written out because a
  * call to them from a module apart would not be folded. */
@@ -205,6 +209,22 @@ MDK_HOT long long mdk_string_compare_raw(long long a, long long b) {
   int c = memcmp(ac + 24, bc + 24, (size_t)m);
   if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
   return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+/* The collector's write barrier (mdk_gc_generational has the contract).  The
+ * tests stand here, inlined into generated code, so that a store costs a load
+ * and a branch while the mode is off.
+ *
+ * `cell` may be any address inside the cell, or an address outside the heap. */
+MDK_HOT void mdk_gc_wb(void *cell) {
+  if (__builtin_expect(mdk_gc_generational, 0)) mdk_gc_wb_slow(cell);
+}
+
+/* The barrier of generated code, which calls it after a store of a pointer
+ * word: it tests the word's tag itself, before the call, so that a store of an
+ * immediate is free of both.  `base` is the start of a heap cell or lies
+ * outside the heap (a static cell). */
+MDK_HOT void mdk_gc_wb_base(void *base) {
+  if (__builtin_expect(mdk_gc_generational, 0)) mdk_gc_wb_base_slow(base);
 }
 #endif /* MDK_HOT_ELSEWHERE */
 
@@ -480,11 +500,38 @@ static GC_warn_proc mdk_gc_prev_warn = 0;
 static long mdk_gc_stress_every = 0;
 static long mdk_gc_stress_count = 0;
 
+/* The two entry points of the vendored libgc's many-under-manual-vdb.patch, null
+ * against any other libgc: generational mode needs both and stays off without
+ * them.  This file may be linked against the installed libgc (an object written
+ * by --emit-rt-obj is), so the reference is a weak one, which an ELF link
+ * leaves null when the library has no such symbol.  A Mach-O link has no such
+ * reference to a static library, so the mode is not offered there. */
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2 && defined(__ELF__)
+extern void GC_mdk_set_many_under_manual_vdb(int) __attribute__((weak));
+extern void GC_mdk_collect_by_rule(void) __attribute__((weak));
+static void (*const mdk_gen_set_many)(int) = GC_mdk_set_many_under_manual_vdb;
+static void (*const mdk_gen_collect)(void) = GC_mdk_collect_by_rule;
+#else
+static void (*const mdk_gen_set_many)(int) = NULL;
+static void (*const mdk_gen_collect)(void) = NULL;
+#endif
+
+/* In generational mode the forced collection is the one an allocation would
+ * start: partial unless a full one is due.  GC_gcollect is always full, and a
+ * full collection never shows a missed write barrier. */
+static __attribute__((noinline)) void mdk_gc_stress_collect(void) {
+  if (mdk_gc_generational && mdk_gen_collect != NULL) {
+    mdk_gen_collect();
+    return;
+  }
+  GC_gcollect();
+}
+
 static inline void mdk_gc_stress_tick(void) {
   if (__builtin_expect(mdk_gc_stress_every > 0, 0) &&
       __atomic_add_fetch(&mdk_gc_stress_count, 1, __ATOMIC_RELAXED) %
               mdk_gc_stress_every == 0)
-    GC_gcollect();
+    mdk_gc_stress_collect();
 }
 
 /* Nonzero when mdk_alloc may use inline free lists: only with interior
@@ -505,7 +552,195 @@ static GC_start_callback_proc mdk_prev_start_callback;
 static void GC_CALLBACK mdk_drop_fields_lists(void);
 static GC_push_other_roots_proc mdk_prev_push_other_roots;
 static void GC_CALLBACK mdk_push_atomic_lists(void);
+static GC_on_collection_event_proc mdk_prev_collection_event;
+static void GC_CALLBACK mdk_generational_event(GC_EventType event);
 #endif
+
+/* Nonzero when the collector runs in libgc's generational mode with manual
+ * dirty bits.  A partial collection then traces from the roots and from the
+ * marked cells of pages recorded dirty since the last collection, and leaves
+ * every other marked cell untraced; marks are kept until the next full
+ * collection.  The contract that makes this sound:
+ *   - a cell is unmarked when it is handed out, so its first collection traces
+ *     it: every list of this file is emptied at GC_EVENT_MARK_START
+ *     (mdk_generational_event).  libgc's own thread-local lists are not: it marks
+ *     their cells, so no pointer-bearing cell below MDK_ALLOC_INLINE_LIMIT may
+ *     come from GC_malloc in the mode (none does: mdk_alloc, mdk_alloc_fields);
+ *   - a pointer stored into a cell the storing function did not hold on its
+ *     stack at every collection since the cell's allocation is followed by
+ *     mdk_gc_wb on the cell, before the next allocation.  Emitted code has two
+ *     such stores, setRef and arraySetUnsafe; runtime helpers call it at their
+ *     own stores, held or not;
+ *   - a store into a cell held all the while needs none, and emitted code
+ *     writes none where it fills a cell it allocated (constructors, array
+ *     builders, tail-construction holes, the closures of a recursive group).
+ *     This is libgc's rule, not ours: in a threaded build it records dirty
+ *     every cell a stack or a register points into when a collection runs
+ *     (GC_mark_and_push_stack), which holds with interior pointers off, the
+ *     only setting this file turns the mode on with.  The fixtures of
+ *     test/gc_generational_test.mdk that build lists and arrays fail under the
+ *     check of the marks if a libgc stops doing so;
+ *   - runtime/vm/ stores without the barrier, so loading a bytecode object
+ *     turns the mode off (mdk_gc_generational_off).
+ * The environment, read once in mdk_gc_init:
+ *   MEDAKA_GC_GENERATIONAL=1   the mode from the program's first call;
+ *   MEDAKA_GC_GENERATIONAL=N   (N > 1) the mode once N MiB of heap are in use
+ *                              after a collection;
+ *   MEDAKA_GC_GEN_MIN_ALLOC_MB the least allocation between two collections;
+ *   MEDAKA_GC_GEN_VERIFY=1     the check of the barrier (mdk_gen_verify_marks);
+ *   MEDAKA_GC_GEN_NOBARRIER=1  every barrier a no-op: the fault the check must
+ *                              find, for its own test;
+ *   MEDAKA_GC_GEN_STATS=1      counters on stderr at exit.
+ * MDK_GC_STRESS=N then forces the collection an allocation would start, a
+ * partial one unless a full one is due.  The mode needs the vendored libgc
+ * (mdk_gen_set_many) and stays off, whatever the environment, without it. */
+int mdk_gc_generational = 0;
+static int mdk_gen_verify;
+
+/* What MEDAKA_GC_GEN_STATS=1 prints at exit: barrier calls past the inline test,
+ * and those that recorded a marked cell. */
+static unsigned long long mdk_wb_calls, mdk_wb_old;
+/* Collections since the mode came on, and how many of them were full ones. */
+static unsigned long mdk_gen_collections, mdk_gen_full;
+/* What the check of the marks read: its runs, the cells, and the pointers among
+ * their words. */
+static unsigned long long mdk_verify_runs, mdk_verify_cells, mdk_verify_pointers;
+/* Pointers from a dead cell left marked to a cell freed since: see the check. */
+static unsigned long long mdk_verify_stale;
+/* Set by the collection start callback, which runs for full collections only,
+ * and cleared when marking ends. */
+static int mdk_gen_marking_full;
+/* Zero under MEDAKA_GC_GEN_NOBARRIER=1: every barrier is a no-op. */
+static int mdk_wb_on = 1;
+
+/* `cell` may be any address inside the cell, or an address outside the heap (a
+ * tail-construction hole starts on the stack).  Only a cell a collection has
+ * marked can hold a pointer the next partial collection would miss: an unmarked
+ * cell is traced when it is reached. */
+__attribute__((noinline)) MDK_HOT_CALLEE void mdk_gc_wb_slow(void *cell) {
+  if (!mdk_wb_on) return;
+  mdk_wb_calls++;
+  void *base = GC_base(cell);
+  if (base == NULL || !GC_is_marked(base)) return;
+  mdk_wb_old++;
+  GC_end_stubborn_change(cell);
+}
+
+/* The number of collections started, counted in generational mode only. */
+static long long mdk_gc_epoch;
+
+/* The last cell found unmarked and the last cell recorded dirty, both since the
+ * collection numbered mdk_wb_seen_epoch: a cell's mark changes only in a
+ * collection, and a recorded page stays recorded until the next one, so a
+ * repeated store into either (a sort in an array, a counter in a Ref) is
+ * answered by two compares. */
+static void *mdk_wb_seen_young, *mdk_wb_seen_old;
+static long long mdk_wb_seen_epoch = -1;
+
+__attribute__((noinline)) MDK_HOT_CALLEE void mdk_gc_wb_base_slow(void *base) {
+  if (!mdk_wb_on) return;
+  if (mdk_wb_seen_epoch != mdk_gc_epoch) {
+    mdk_wb_seen_epoch = mdk_gc_epoch;
+    mdk_wb_seen_young = mdk_wb_seen_old = NULL;
+  } else if (base == mdk_wb_seen_young || base == mdk_wb_seen_old) {
+    return;
+  }
+  mdk_wb_calls++;
+  if (!(GC_is_heap_ptr(base) && GC_is_marked(base))) {
+    mdk_wb_seen_young = base;
+    return;
+  }
+  mdk_wb_old++;
+  mdk_wb_seen_old = base;
+  GC_end_stubborn_change(base);
+}
+
+static void mdk_gc_gen_stats(void) {
+  fprintf(stderr,
+          "gen-stats: barrier calls %llu, on old cells %llu, collections %lu, in the mode %lu "
+          "(%lu full); checks %llu, cells read %llu, pointers %llu, of dead cells %llu\n",
+          mdk_wb_calls, mdk_wb_old, (unsigned long)GC_get_gc_no(), mdk_gen_collections,
+          mdk_gen_full, mdk_verify_runs, mdk_verify_cells, mdk_verify_pointers, mdk_verify_stale);
+}
+
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+/* The heap size at which the mode turns on (0: not armed), and the flag a
+ * finished collection raises for the next refill to look at it. */
+static size_t mdk_gen_at_bytes;
+static int mdk_gen_check;
+
+/* Turn generational mode on.  With cells already allocated, libgc runs a full
+ * collection here, and mdk_generational_event empties every list first, so no
+ * cell is marked while free from this point on.  A cell under construction at
+ * the switch is covered like any other: its later stores call the barrier, which
+ * reads mdk_gc_generational at the call. */
+static void mdk_go_generational(void) {
+  mdk_gen_at_bytes = 0;
+  /* Unlimited: a partial collection runs to completion with the world
+   * stopped, never interleaved with the mutator. */
+  GC_set_time_limit(GC_TIME_UNLIMITED);
+  mdk_gen_set_many(1);
+  mdk_prev_collection_event = GC_get_on_collection_event();
+  GC_set_on_collection_event(mdk_generational_event);
+  /* The least allocation between two collections, in MiB: libgc's own rule
+   * collects after about the live size, which for a small heap is every few
+   * megabytes. */
+  const char *min_alloc = getenv("MEDAKA_GC_GEN_MIN_ALLOC_MB");
+  if (min_alloc != NULL) {
+    long mb = strtol(min_alloc, NULL, 10);
+    if (mb > 0) GC_set_min_bytes_allocd((size_t)mb << 20);
+  }
+  GC_enable_incremental();
+  mdk_gc_generational = GC_is_incremental_mode() != 0;
+}
+
+/* What MEDAKA_GC_GENERATIONAL asked for, kept until the program says its code
+ * calls the barrier: 0 nothing, 1 the mode from the start, N > 1 the mode once
+ * N MiB of heap blocks are in use after a collection. */
+static long mdk_gen_wanted_at;
+
+/* Called from a refill, never from inside a collection: GC_get_heap_size and
+ * GC_enable_incremental take the allocation lock. */
+static __attribute__((noinline)) void mdk_gen_look(void) {
+  mdk_gen_check = 0;
+  if (mdk_gen_at_bytes != 0 && GC_get_heap_size() - GC_get_free_bytes() >= mdk_gen_at_bytes)
+    mdk_go_generational();
+}
+#endif
+
+/* The first call of a program whose every store into a cell is followed by the
+ * barrier where the contract above asks for one; the emitter writes it at the
+ * head of @mdk_program_main.  The mode is armed only here, so a program emitted
+ * without barriers (the seed, an emitter built by an older compiler) runs with
+ * the mode off whatever the environment says.
+ *
+ * Never inlined: the link would otherwise put this body at the head of the
+ * program's entry function, where its size counts against everything else the
+ * optimizer would inline there (a sieve loop ran 55% more instructions). */
+__attribute__((noinline, cold)) void mdk_gc_barriers_emitted(void) {
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  long at = mdk_gen_wanted_at;
+  mdk_gen_wanted_at = 0;
+  if (at == 1) mdk_go_generational();
+  else if (at > 1) mdk_gen_at_bytes = (size_t)at << 20;
+#endif
+}
+
+/* For code that stores into cells without the barrier (runtime/vm): from this
+ * call on every collection is a full one, which traces every cell and needs no
+ * barrier.  libgc cannot leave incremental mode, so the mode's lists and events
+ * stay as they are. */
+void mdk_gc_generational_off(void) {
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  mdk_gen_wanted_at = 0;
+  mdk_gen_at_bytes = 0;
+  if (mdk_gc_generational) {
+    GC_set_full_freq(0);
+    mdk_gc_generational = 0;
+    mdk_gen_verify = 0;
+  }
+#endif
+}
 
 __attribute__((constructor)) static void mdk_gc_init(void) {
   /* Stop libgc padding every small cell by one byte for one-past-the-end
@@ -520,6 +755,20 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
    * allocation: with no padding byte such a pointer keeps the NEXT cell
    * alive instead of its own. */
   if (!GC_is_init_called()) GC_set_all_interior_pointers(0);
+  /* MEDAKA_GC_GENERATIONAL=1 turns the mode on from the start; a larger value N
+   * turns it on at the first collection that leaves N MiB or more of the heap's
+   * blocks in use, so a program with a small heap never pays for it. */
+  const char *generational = getenv("MEDAKA_GC_GENERATIONAL");
+  long generational_at = generational != NULL ? strtol(generational, NULL, 10) : 0;
+  int want_generational = generational_at >= 1;
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  want_generational = want_generational && mdk_gen_set_many != NULL && mdk_gen_collect != NULL;
+#else
+  want_generational = 0;
+#endif
+  /* Read by GC_enable_incremental below; set before GC_INIT so an environment
+   * GC_ENABLE_INCREMENTAL takes the manual bits too. */
+  if (want_generational) GC_set_manual_vdb_allowed(1);
   GC_INIT();
   mdk_inline_alloc_ok = GC_get_all_interior_pointers() == 0;
   /* Incremental mode (GC_ENABLE_INCREMENTAL=1 sets it inside GC_INIT) lets a
@@ -535,6 +784,15 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
   }
   mdk_prev_push_other_roots = GC_get_push_other_roots();
   GC_set_push_other_roots(mdk_push_atomic_lists);
+  if (want_generational && mdk_fields_inline_ok) {
+    const char *verify = getenv("MEDAKA_GC_GEN_VERIFY");
+    mdk_gen_verify = verify != NULL && verify[0] == '1';
+    const char *nobarrier = getenv("MEDAKA_GC_GEN_NOBARRIER");
+    if (nobarrier != NULL && nobarrier[0] == '1') mdk_wb_on = 0;
+    const char *stats = getenv("MEDAKA_GC_GEN_STATS");
+    if (stats != NULL && stats[0] == '1') atexit(mdk_gc_gen_stats);
+    mdk_gen_wanted_at = generational_at;
+  }
 #endif
   mdk_gc_prev_warn = GC_get_warn_proc();
   GC_set_warn_proc(mdk_gc_warn);
@@ -614,8 +872,17 @@ static inline size_t mdk_refill_granules(size_t size) {
 
 static __thread void **mdk_alloc_freelists;
 
+/* The chain of per-thread list blocks; slot GC_TINY_FREELISTS of a block holds
+ * the next block, as on mdk_atomic_blocks. */
+static void **mdk_normal_blocks;
+
 static void **mdk_alloc_freelists_init(void) {
-  void **fl = GC_malloc_uncollectable(GC_TINY_FREELISTS * sizeof(void *));
+  void **fl = GC_malloc_uncollectable((GC_TINY_FREELISTS + 1) * sizeof(void *));
+  if (fl == NULL) return NULL;
+  void **old = __atomic_load_n(&mdk_normal_blocks, __ATOMIC_RELAXED);
+  do fl[GC_TINY_FREELISTS] = old;
+  while (!__atomic_compare_exchange_n(&mdk_normal_blocks, &old, fl, 1, __ATOMIC_RELEASE,
+                                      __ATOMIC_RELAXED));
   mdk_alloc_freelists = fl;
   return fl;
 }
@@ -624,6 +891,7 @@ static void **mdk_alloc_freelists_init(void) {
  * GC_malloc.  Kept out of line so mdk_alloc's hit path saves no registers. */
 static __attribute__((noinline)) void *mdk_alloc_refill(long long n) {
   size_t size = (size_t)n;
+  if (__builtin_expect(mdk_gen_check, 0)) mdk_gen_look();
   mdk_gc_stress_tick();
   if (size >= MDK_ALLOC_INLINE_LIMIT) return GC_malloc(size);
   if (!mdk_inline_alloc_ok) return GC_malloc(size);
@@ -642,12 +910,11 @@ static __attribute__((noinline)) void *mdk_alloc_refill(long long n) {
 /* The hit branch of GC_FAST_MALLOC_GRANS for the NORMAL kind: a list entry
  * above GC_TINY_FREELISTS + 1 is an object, not a count or NULL.  It follows
  * the macro step for step except that it omits the macro's
- * GC_end_stubborn_change(slot).  That call records a pointer store for
- * incremental collection in Boehm's manual-VDB mode and does nothing in any
- * other mode.  Manual VDB requires the same call after every pointer store
- * into a heap object, and neither emitted code nor any runtime helper makes
- * one for its own stores, so this runtime cannot run in that mode; leaving
- * the call out here keeps the hit path free of calls.
+ * GC_end_stubborn_change(slot).  That call records the store into the list
+ * block for a collector with manual dirty bits and does nothing otherwise.
+ * Generational mode, which has such bits, empties every list when marking
+ * starts (mdk_generational_event), so no collection has to find a listed cell
+ * through its block; leaving the call out keeps the hit path free of calls.
  * noinline: inlined, this body makes small runtime helpers that box a result
  * (mdk_num_sub) too large for ThinLTO to inline into emitted code, and keeping
  * those helpers inlinable is worth more than a call here. */
@@ -732,6 +999,7 @@ static void GC_CALLBACK mdk_push_atomic_lists(void) {
 
 static __attribute__((noinline)) void *mdk_alloc_atomic_refill(long long n) {
   size_t size = (size_t)n;
+  if (__builtin_expect(mdk_gen_check, 0)) mdk_gen_look();
   mdk_gc_stress_tick();
   if (size >= MDK_ALLOC_INLINE_LIMIT || !mdk_atomic_inline_ok) return GC_malloc_atomic(size);
   size_t granules = mdk_refill_granules(size);
@@ -810,15 +1078,192 @@ static __thread void **mdk_fields_freelists;
  * the next block, as on mdk_atomic_blocks. */
 static void **mdk_fields_blocks;
 
+static void mdk_drop_lists(void **blocks) {
+  for (void **b = blocks; b != NULL; b = (void **)b[GC_TINY_FREELISTS])
+    memset(b, 0, GC_TINY_FREELISTS * sizeof(void *));
+}
+
 static void GC_CALLBACK mdk_drop_fields_lists(void) {
   if (mdk_prev_start_callback) mdk_prev_start_callback();
-  for (void **b = __atomic_load_n(&mdk_fields_blocks, __ATOMIC_ACQUIRE); b != NULL;
-       b = (void **)b[GC_TINY_FREELISTS])
-    memset(b, 0, GC_TINY_FREELISTS * sizeof(void *));
+  if (mdk_gen_at_bytes != 0) mdk_gen_check = 1;
+  if (mdk_gc_generational) {
+    mdk_gen_full++;
+    mdk_gen_marking_full = 1;
+  }
+  mdk_drop_lists(__atomic_load_n(&mdk_fields_blocks, __ATOMIC_ACQUIRE));
+}
+
+/* MEDAKA_GC_GEN_VERIFY=1: the check of the write barrier.  A partial collection
+ * traces the roots and the marked cells of the pages recorded dirty, so a marked
+ * cell it did not trace must hold nothing new: a pointer stored into it since
+ * the last collection, with no barrier after it, is the one fault the mode has.
+ * The check finds exactly that.  When a collection has settled its marks
+ * (GC_EVENT_RECLAIM_END) it keeps a sum of the words of every marked
+ * pointer-bearing cell.  When the next collection has marked (GC_EVENT_MARK_END,
+ * the world stopped) it reads every marked pointer-bearing cell and takes a word
+ * for a pointer by the collector's own rule (interior pointers are off: the
+ * start of a cell, or a registered displacement into it).  A marked cell that
+ * points at an unmarked one is then one of three things:
+ *   - its words are the ones summed: a dead cell the last collections left
+ *     marked, whose target has since been freed.  Marks are kept between full
+ *     collections, a stack word can keep a dead cell marked, and libgc unmarks
+ *     the cells of its own free lists after marking, so such cells exist in a
+ *     sound run.  Nothing reads them; they are counted and passed over.
+ *   - its words differ from the sum: a store since the last collection that the
+ *     collector was not told of.  This is the missed barrier.
+ *   - it has no sum, or the collection was a full one: the collector marked the
+ *     cell in this collection and did not trace it, which is a fault of the
+ *     collector and not of a barrier.
+ * The last two are reported and the program aborts.  The check never changes a
+ * mark, so a run that passes ran the same collections as one without it; it
+ * costs a second table of 32 bytes a marked cell. */
+
+/* Nonzero once the bytecode VM has registered its dictionary pointers, which
+ * point 16 bytes into their cell (GC_register_displacement, runtime/vm). */
+int mdk_gc_displacement_16;
+
+struct mdk_gen_sum {
+  const void *cell;
+  unsigned long long sum;
+};
+
+/* The sums the last collection left: open addressing, a power of two of slots,
+ * at most half full.  malloc'd, so the collector neither scans nor moves it. */
+static struct mdk_gen_sum *mdk_gen_sums;
+static size_t mdk_gen_sum_slots;
+static inline size_t mdk_gen_sum_slot(const void *cell) {
+  return (size_t)(((unsigned long long)(GC_word)cell * 0x9E3779B97F4A7C15ULL) >> 20) &
+         (mdk_gen_sum_slots - 1);
+}
+
+static unsigned long long mdk_gen_sum_of(const GC_word *words, size_t n) {
+  unsigned long long h = 0x243F6A8885A308D3ULL;
+  for (size_t i = 0; i < n; i++) {
+    h = (h ^ words[i]) * 0x9E3779B97F4A7C15ULL;
+    h ^= h >> 29;
+  }
+  return h;
+}
+
+static void GC_CALLBACK mdk_gen_count_cell(void *obj, size_t bytes, void *data) {
+  (void)bytes;
+  if (GC_get_kind_and_size(obj, NULL) != GC_I_PTRFREE) ++*(size_t *)data;
+}
+
+static void GC_CALLBACK mdk_gen_sum_cell(void *obj, size_t bytes, void *data) {
+  (void)data;
+  if (GC_get_kind_and_size(obj, NULL) == GC_I_PTRFREE) return;
+  size_t at = mdk_gen_sum_slot(obj);
+  while (mdk_gen_sums[at].cell != NULL) at = (at + 1) & (mdk_gen_sum_slots - 1);
+  mdk_gen_sums[at].cell = obj;
+  mdk_gen_sums[at].sum = mdk_gen_sum_of(obj, bytes / sizeof(GC_word));
+}
+
+/* Sum the marked cells as this collection leaves them. */
+static void mdk_gen_verify_keep(void) {
+  size_t cells = 0;
+  GC_enumerate_reachable_objects_inner(mdk_gen_count_cell, &cells);
+  size_t slots = 1024;
+  while (slots < 2 * cells) slots *= 2;
+  free(mdk_gen_sums);
+  mdk_gen_sums = calloc(slots, sizeof *mdk_gen_sums);
+  if (mdk_gen_sums == NULL) {
+    fprintf(stderr, "medaka: gc check: no memory for the sums of %zu cells\n", cells);
+    abort();
+  }
+  mdk_gen_sum_slots = slots;
+  GC_enumerate_reachable_objects_inner(mdk_gen_sum_cell, NULL);
+}
+
+/* 0: `obj` has no sum; 1: its words are the ones summed; 2: they differ. */
+static int mdk_gen_sum_state(const void *obj, size_t bytes) {
+  if (mdk_gen_sums == NULL) return 0;
+  for (size_t at = mdk_gen_sum_slot(obj); mdk_gen_sums[at].cell != NULL;
+       at = (at + 1) & (mdk_gen_sum_slots - 1))
+    if (mdk_gen_sums[at].cell == obj)
+      return mdk_gen_sums[at].sum == mdk_gen_sum_of(obj, bytes / sizeof(GC_word)) ? 1 : 2;
+  return 0;
+}
+
+struct mdk_gen_verify_run {
+  unsigned long long cells, breaks, stale;
+};
+
+static void GC_CALLBACK mdk_gen_verify_cell(void *obj, size_t bytes, void *data) {
+  struct mdk_gen_verify_run *run = data;
+  int kind = GC_get_kind_and_size(obj, NULL);
+  if (kind == GC_I_PTRFREE) return;
+  run->cells++;
+  const GC_word *words = obj;
+  int state = -1;
+  for (size_t i = 0; i < bytes / sizeof(GC_word); i++) {
+    GC_word w = words[i];
+    if ((w & (GC_GRANULE_BYTES - 1)) != 0 || !GC_is_heap_ptr((void *)w)) continue;
+    void *base = GC_base((void *)w);
+    if (base == NULL) continue;
+    size_t at = (size_t)((char *)w - (char *)base);
+    if (at != 0 && !(at == 16 && mdk_gc_displacement_16)) continue;
+    mdk_verify_pointers++;
+    if (GC_is_marked(base)) continue;
+    if (state < 0) state = mdk_gen_marking_full ? 0 : mdk_gen_sum_state(obj, bytes);
+    if (state == 1) {
+      run->stale++;
+      continue;
+    }
+    if (run->breaks++ < 16) {
+      size_t target_bytes = 0;
+      int target_kind = GC_get_kind_and_size(base, &target_bytes);
+      fprintf(stderr,
+              "medaka: gc check: marked cell %p (kind %d, %zu bytes, first word %#llx) "
+              "holds at word %zu the unmarked cell %p (kind %d, %zu bytes, first word %#llx): "
+              "%s\n",
+              obj, kind, bytes, (unsigned long long)words[0], i, base, target_kind,
+              target_bytes, (unsigned long long)*(const GC_word *)base,
+              state == 2 ? "stored into since the last collection, with no barrier"
+                         : mdk_gen_marking_full ? "left untraced by a full collection"
+                                                : "marked by this collection and left untraced");
+    }
+  }
+}
+
+static void mdk_gen_verify_marks(void) {
+  struct mdk_gen_verify_run run = {0, 0, 0};
+  GC_enumerate_reachable_objects_inner(mdk_gen_verify_cell, &run);
+  mdk_verify_runs++;
+  mdk_verify_cells += run.cells;
+  mdk_verify_stale += run.stale;
+  if (run.breaks == 0) return;
+  fprintf(stderr,
+          "medaka: gc check: collection %lu (%s) left %llu pointer(s) from a marked cell to an "
+          "unmarked one (%llu cells read, %llu pointers of dead cells passed over)\n",
+          (unsigned long)GC_get_gc_no(), mdk_gen_marking_full ? "full" : "partial", run.breaks,
+          run.cells, run.stale);
+  abort();
+}
+
+/* Generational mode: a listed cell that a collection marked would later be
+ * handed out already marked, and a partial collection would never trace it.
+ * Every list of every kind is emptied when marking starts, with the world
+ * stopped, so its cells are swept; the start callback above runs only for full
+ * collections. */
+static void GC_CALLBACK mdk_generational_event(GC_EventType event) {
+  if (mdk_prev_collection_event) mdk_prev_collection_event(event);
+  if (event == GC_EVENT_MARK_END) {
+    if (mdk_gen_verify) mdk_gen_verify_marks();
+    mdk_gen_marking_full = 0;
+  }
+  if (event == GC_EVENT_RECLAIM_END && mdk_gen_verify) mdk_gen_verify_keep();
+  if (event != GC_EVENT_MARK_START) return;
+  mdk_gc_epoch++;
+  mdk_gen_collections++;
+  mdk_drop_lists(__atomic_load_n(&mdk_normal_blocks, __ATOMIC_ACQUIRE));
+  mdk_drop_lists(__atomic_load_n(&mdk_atomic_blocks, __ATOMIC_ACQUIRE));
+  mdk_drop_lists(__atomic_load_n(&mdk_fields_blocks, __ATOMIC_ACQUIRE));
 }
 
 static __attribute__((noinline)) void *mdk_alloc_fields_refill(long long n) {
   size_t size = (size_t)n;
+  if (__builtin_expect(mdk_gen_check, 0)) mdk_gen_look();
   if (size >= MDK_ALLOC_INLINE_LIMIT || !mdk_fields_inline_ok) return mdk_alloc(n);
   mdk_gc_stress_tick();
   size_t granules = mdk_refill_granules(size);
@@ -2796,11 +3241,13 @@ void mdk_array_blit(long long src, long long so_t, long long dst,
   long long *d = (long long *)dst;
   memmove(d + 1 + (dof_t >> 1), s + 1 + (so_t >> 1),
           (size_t)(8 * (len_t >> 1)));
+  mdk_gc_wb(d);
 }
 void mdk_array_fill(long long x, long long arr) {
   long long *a = (long long *)arr;
   long long n = a[0];
   for (long long i = 0; i < n; i++) a[i + 1] = x;
+  mdk_gc_wb(a);
 }
 long long mdk_array_from_list(long long list) {
   long long n = 0;
@@ -4433,14 +4880,17 @@ static char *mdk_form_text(int present, const char *text) {
 static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
   long long count = 0, i = 0;
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
-  struct mdk_fixed_element *fixed = GC_malloc((size_t)(count + 1) * sizeof(*fixed));
+  struct mdk_fixed_element *fixed = mdk_alloc((long long)((size_t)(count + 1) * sizeof(*fixed)));
   for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2], i++) {
     long long s = ((const long long *)g)[1];
     struct mdk_element_form form;
     mdk_element_resolve((const char *)s + 24, ((const long long *)s)[1], 1, &form);
+    char *followed = mdk_form_text(form.has_followed, form.followed);
+    char *named = mdk_form_text(form.has_named, form.named);
     fixed[i].kind = form.kind;
-    fixed[i].followed = mdk_form_text(form.has_followed, form.followed);
-    fixed[i].named = mdk_form_text(form.has_named, form.named);
+    fixed[i].followed = followed;
+    fixed[i].named = named;
+    mdk_gc_wb(fixed);
   }
   fixed[count].kind = -1;
   return fixed;
@@ -4505,12 +4955,14 @@ static void mdk_program_form(struct mdk_program_forms *forms, int kind,
                              const char *followed, const char *named) {
   if (forms->count == forms->room) {
     size_t room = forms->room ? 2 * forms->room : 4;
-    struct mdk_fixed_element *wider = GC_malloc(room * sizeof *wider);
+    struct mdk_fixed_element *wider = mdk_alloc((long long)(room * sizeof *wider));
     if (forms->count) memcpy(wider, forms->at, forms->count * sizeof *wider);
     forms->at = wider; forms->room = room;
   }
-  forms->at[forms->count++] = (struct mdk_fixed_element){
-      kind, followed ? mdk_form_text(1, followed) : 0, named ? mdk_form_text(1, named) : 0};
+  char *followed_text = followed ? mdk_form_text(1, followed) : 0;
+  char *named_text = named ? mdk_form_text(1, named) : 0;
+  forms->at[forms->count++] = (struct mdk_fixed_element){kind, followed_text, named_text};
+  mdk_gc_wb(forms->at);
 }
 
 static void mdk_program_path_form(struct mdk_program_forms *forms, const char *elem,
@@ -5695,6 +6147,7 @@ int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long gran
   if (mdk_file_bound_active(kind, grant)) return 0;
   *storage = (struct mdk_file_bound){kind, grant, mdk_file_bounds,
                                      mdk_bound_forms(kind, grant)};
+  mdk_gc_wb(storage);
   mdk_file_bounds = storage;
   return 1;
 }
@@ -7773,6 +8226,7 @@ long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
   long long i = 0;
   for (long long cur = argvs_w; cur != mdk_nil(); cur = ((long long *)cur)[2])
     rows[i++] = ((long long *)cur)[1];
+  mdk_gc_wb(rows);
 
   struct sigaction old;
   mdk_cmd_sigchld_default(&old);
@@ -7786,6 +8240,7 @@ long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
       if (failed) {
         kids[next].pid = 0;
         res[next] = err;
+        mdk_gc_wb(res);
       } else {
         running++;
       }
@@ -7805,6 +8260,7 @@ long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
         if (r == 0) continue;
         res[k] = r < 0 ? mdk_cmd_wait_failed(&kids[k], errno)
                        : mdk_cmd_finish(&kids[k], wstatus);
+        mdk_gc_wb(res);
         kids[k].pid = 0;
         running--;
         settled++;
@@ -7882,7 +8338,9 @@ long long mdk_environment(long long unit_ignored) {
     long long *tup = (long long *)mdk_alloc(3 * 8);
     tup[0] = MDK_TUPLE_TAG;
     tup[1] = mdk_str_lossy(entry, (long long)(eq - entry));
+    mdk_gc_wb(tup);
     tup[2] = mdk_str_lossy(eq + 1, (long long)strlen(eq + 1));
+    mdk_gc_wb(tup);
     acc = mdk_cons((long long)tup, acc);
   }
   return acc;
@@ -8052,6 +8510,7 @@ long long mdk_stat_file(long long path, long long grant) {
   struct timespec mtime = st.st_mtim;
 #endif
   tup[4] = mdk_box_float((double)mtime.tv_sec + (double)mtime.tv_nsec / 1e9);   /* Float mtimeSeconds */
+  mdk_gc_wb(tup);
   return mdk_ok((long long)tup);
 }
 

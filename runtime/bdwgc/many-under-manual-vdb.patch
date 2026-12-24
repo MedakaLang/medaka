@@ -1,0 +1,143 @@
+Medaka: what libgc's generational mode with manual dirty bits needs.
+
+1. GC_generic_malloc_many returns a list under manual VDB.  Upstream hands out one
+   object per call there: a client that keeps the list across a collection holds
+   link words in cells the collector may have marked.
+   GC_mdk_set_many_under_manual_vdb(1) is the client's promise to drop every list
+   it holds at GC_EVENT_MARK_START, so every object is unmarked when handed out.
+   The default, 0, leaves libgc's behaviour unchanged.
+2. A partial collection marks from a quarter-full stack while it pushes the marked
+   objects of dirty pages.  Upstream fills the stack to within 2,048 entries first,
+   so marking from there overflows and the whole heap is rescanned.
+3. GC_mdk_collect_by_rule() collects now by the rule an allocation applies once
+   enough has been allocated: a partial collection unless a full one is due.
+   GC_gcollect is always full, so without it a test cannot put a partial
+   collection where a client's write barrier is to be tried.
+
+Not upstream.  Applies after initial-mark-stack.patch.
+
+--- a/alloc.c
++++ b/alloc.c
+@@ -504,11 +504,14 @@
+  * Choose judiciously
+  * between partial, full, and stop-world collections.
+  */
++/* Medaka: set by GC_mdk_collect_by_rule for the one GC_maybe_gc it calls. */
++static GC_bool mdk_collect_asked = FALSE;
++
+ STATIC void GC_maybe_gc(void)
+ {
+     GC_ASSERT(I_HOLD_LOCK());
+     ASSERT_CANCEL_DISABLED();
+-    if (GC_should_collect()) {
++    if (GC_should_collect() || mdk_collect_asked) {
+         static int n_partial_gcs = 0;
+ 
+         if (!GC_incremental) {
+@@ -556,6 +559,31 @@
+     }
+ }
+ 
++/* Medaka: collect now, as GC_maybe_gc would once enough had been      */
++/* allocated: in incremental mode a partial collection unless libgc's  */
++/* own rule (GC_full_freq, growth since the last full one) asks for a  */
++/* full one.  GC_gcollect is always full, so a client has no other way */
++/* to put a partial collection where a test of its write barrier wants */
++/* one.  Does nothing while a collection is in progress.               */
++GC_API void GC_CALL GC_mdk_collect_by_rule(void)
++{
++    IF_CANCEL(int cancel_state;)
++    DCL_LOCK_STATE;
++
++    if (GC_dont_gc) return;
++    LOCK();
++    DISABLE_CANCEL(cancel_state);
++    if (!GC_collection_in_progress()) {
++      ENTER_GC();
++      mdk_collect_asked = TRUE;
++      GC_maybe_gc();
++      mdk_collect_asked = FALSE;
++      EXIT_GC();
++    }
++    RESTORE_CANCEL(cancel_state);
++    UNLOCK();
++}
++
+ STATIC GC_on_collection_event_proc GC_on_collection_event = 0;
+ 
+ GC_API void GC_CALL GC_set_on_collection_event(GC_on_collection_event_proc fn)
+--- a/mallocx.c
++++ b/mallocx.c
+@@ -300,6 +300,13 @@
+ /* since the collector would not retain the entire list if it were      */
+ /* invoked just as we were returning.                                   */
+ /* Note that the client should usually clear the link field.            */
++static int mdk_many_under_manual_vdb = 0;
++
++GC_API void GC_CALL GC_mdk_set_many_under_manual_vdb(int value)
++{
++    mdk_many_under_manual_vdb = value;
++}
++
+ GC_API void GC_CALL GC_generic_malloc_many(size_t lb, int k, void **result)
+ {
+     void *op;
+@@ -313,10 +320,13 @@
+     DCL_LOCK_STATE;
+ 
+     GC_ASSERT(lb != 0 && (lb & (GRANULE_BYTES-1)) == 0);
+-    /* Currently a single object is always allocated if manual VDB. */
+-    /* TODO: GC_dirty should be called for each linked object (but  */
+-    /* the last one) to support multiple objects allocation.        */
+-    if (!EXPECT(lb <= MAXOBJBYTES, TRUE) || GC_manual_vdb) {
++    /* Medaka: upstream allocates a single object under manual VDB,  */
++    /* because a client that keeps the returned list across a        */
++    /* collection has link words stored in cells that may be marked. */
++    /* A client that sets GC_mdk_set_many_under_manual_vdb(1)        */
++    /* promises to discard every such list when a collection starts. */
++    if (!EXPECT(lb <= MAXOBJBYTES, TRUE)
++        || (GC_manual_vdb && !mdk_many_under_manual_vdb)) {
+         op = GC_generic_malloc(lb - EXTRA_BYTES, k);
+         if (EXPECT(0 != op, TRUE))
+             obj_link(op) = 0;
+--- a/mark.c
++++ b/mark.c
+@@ -273,11 +273,12 @@
+ 
+         case MS_PUSH_RESCUERS:
+             if ((word)GC_mark_stack_top
+-                >= (word)(GC_mark_stack_limit - INITIAL_MARK_STACK_SIZE/2)) {
+-                /* Go ahead and mark, even though that might cause us to */
+-                /* see more marked dirty objects later on.  Avoid this   */
+-                /* in the future.                                        */
+-                GC_mark_stack_too_small = TRUE;
++                >= (word)(GC_mark_stack + GC_mark_stack_size/4)) {
++                /* Medaka: upstream pushes the marked objects of every   */
++                /* dirty page until the stack is within 2,048 entries of */
++                /* full, and only then marks, so the first push from     */
++                /* there overflows and the heap is rescanned.  Mark from */
++                /* a quarter-full stack, as MS_PUSH_UNCOLLECTABLE does.  */
+                 MARK_FROM_MARK_STACK();
+                 break;
+             } else {
+--- a/include/gc.h
++++ b/include/gc.h
+@@ -483,6 +483,18 @@
+ GC_API void GC_CALL GC_mdk_set_headroom(GC_word /* factor */,
+                                         GC_word /* cap_bytes */);
+ 
++/* Medaka: with a nonzero value GC_generic_malloc_many returns a list of  */
++/* objects under manual VDB too, where upstream returns one.  The caller */
++/* must then drop every list it holds when a collection starts (the      */
++/* GC_EVENT_MARK_START event), so that no object is marked while free.   */
++#define GC_MDK_MANY_UNDER_MANUAL_VDB 1
++GC_API void GC_CALL GC_mdk_set_many_under_manual_vdb(int);
++
++/* Medaka: collect now by the rule an allocation would apply once enough  */
++/* had been allocated: partial in incremental mode unless a full one is  */
++/* due.  For tests of a client's write barrier.                           */
++GC_API void GC_CALL GC_mdk_collect_by_rule(void);
++
+ /* Set/get the size in pages of units operated by GC_collect_a_little.  */
+ /* The value should not be zero.  Not synchronized.                     */
+ GC_API void GC_CALL GC_set_rate(int);

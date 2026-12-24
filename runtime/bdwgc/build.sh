@@ -21,7 +21,7 @@ HERE="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 VERSION=8.2.8
 TARBALL="$HERE/gc-$VERSION.tar.gz"
 TARBALL_SHA256=7649020621cb26325e1fb5c8742590d92fb48ce5c259b502faf7d9fb5dabb160
-PATCHES="skip-empty-block-lists.patch collection-headroom.patch reuse-busy-empty-blocks.patch initial-mark-stack.patch"
+PATCHES="skip-empty-block-lists.patch collection-headroom.patch reuse-busy-empty-blocks.patch initial-mark-stack.patch many-under-manual-vdb.patch"
 PREFIX="$HERE/prefix"
 CC="${CC:-cc}"
 export CC
@@ -95,7 +95,12 @@ done
 mkdir "$WORK/build"
 # CFLAGS without -g: debug info would record this run's temporary directory, and
 # the archive's bytes should depend only on the key's inputs.
-if ! (cd "$WORK/build" && CFLAGS=-O2 "$SRC/configure" --prefix="$WORK/inst" --libdir="$WORK/inst/lib" \
+# LOG_PHT_ENTRIES=21: libgc's page tables (the dirty pages of generational mode,
+# the black lists) tell apart the pages of 8 GiB of heap. Its default of 18
+# covers 1 GiB, and `check` of the compiler passes that: two pages a multiple
+# of 1 GiB apart would share a dirty bit and a black-list bit. Each table is
+# 256 KiB, and a collection clears two black-list tables.
+if ! (cd "$WORK/build" && CFLAGS="-O2 -DLOG_PHT_ENTRIES=21" "$SRC/configure" --prefix="$WORK/inst" --libdir="$WORK/inst/lib" \
         --enable-static --disable-shared --with-pic --with-libatomic-ops=none \
         --disable-docs --disable-dependency-tracking > "$WORK/configure.log" 2>&1); then
   tail -20 "$WORK/configure.log" >&2
