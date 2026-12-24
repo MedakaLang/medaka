@@ -60,7 +60,9 @@ import string.{stripCR, stripPrefix, byteLength}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
-import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
+import tools.mcp_dispatch.{
+  explainDescription, explainReply, explainSchema, saysWhere
+}
 import tools.change_check.{Toolchain(..)}
 import tools.mcp_edits.{
   fieldReaders, renameDescription, renameReply, renameSchema
@@ -71,7 +73,7 @@ import tools.mcp_changed.{
   Changed(..), changedFiles, checkWithDependents, inProject
 }
 import tools.mcp_navigation.{
-  asksForSearch, definitionReply, findSchema, identifiersOnLine,
+  asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
   implementationsReply, referencesReply, searchReply
 }
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
@@ -406,9 +408,9 @@ serverInstructions : String
 serverInstructions = joinWith " " [
   "The Medaka compiler, as tools, for work on `.mdk` files.",
   "After an edit, call medaka_check with no argument, or with the `paths` you edited where there is no git repository: it checks those files and every file that depends on them in one process, and a later call checks only what changed since, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
-  "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
-  "medaka_rename renames in the whole project and writes the files, checked.",
-  "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
+  "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare. With a `file` and `what: \"uses\"` it says in one call which exports of the file no other file uses.",
+  "medaka_rename renames in the whole project and writes the files, checked: code, doctests, and the comments and test titles that name it.",
+  "medaka_explain says which `impl` each call of a file uses and why, as the typechecker decided it (`file` alone lists them all), and the type at a place: reading the source gets overlapping impls, default methods and derived instances wrong.",
   "medaka_test runs a file's doctests, properties and `test` blocks, as `medaka test <file>` does, and answers with the failures.",
   "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
@@ -451,7 +453,7 @@ mcpTools = [
     (proposing runCheckTool),
   McpTool
     "medaka_find"
-    "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline."
+    "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline; `file` with `what: \"uses\"`: how much the other files use each of its exports, and which they use nowhere."
     findSchema
     runFindTool,
   McpTool "medaka_explain" explainDescription explainSchema runExplainTool,
@@ -558,7 +560,12 @@ findReply state toolchain args =
     None | Some JNull | Some (JString "") => False
     Some _ => True
   if not (any isGiven ["name", "line", "handle"]) then
-    if isGiven "query" || isGiven "file" then
+    if isGiven "file"
+      && fieldStr "what" args
+        == Some "uses" then match fileUsesReply session stdlibDir args
+      Ok (text, doc) => succeeded (Worded text doc)
+      Err why => toolArgError why
+    else if isGiven "query" || isGiven "file" then
       runSymbolsCached state stdlibDir args
     else
       toolArgError
@@ -1099,6 +1106,7 @@ checkPath runtimeSrc coreSrc stdlibDir note path =
   let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
   let files = CheckFiles {
     cfParse = stdlibModuleParser True note prelude,
+    cfRead = _ => None,
     cfSeed =
       owned loaded =>
         let (served, notice) = seedCheckedNotice prelude owned loaded
@@ -1373,7 +1381,14 @@ typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
 -- typechecker recorded one.
 runExplainTool : String -> String -> String -> Json -> <IO> ToolReply
 runExplainTool runtimeSrc coreSrc stdlibDir args =
-  match typeAt runtimeSrc coreSrc stdlibDir args
+  if isSome (fieldStr "file" args)
+    && not
+      (saysWhere args) then match explainReply runtimeSrc coreSrc stdlibDir args
+    -- Every dispatch of a file or of a line: no one name is asked about, so no type.
+
+    Ok (text, doc) => succeeded (Worded text doc)
+    Err why => toolArgError why
+  else match typeAt runtimeSrc coreSrc stdlibDir args
     TypeRefused reply => reply
     found =>
       let dispatch = match explainReply runtimeSrc coreSrc stdlibDir args

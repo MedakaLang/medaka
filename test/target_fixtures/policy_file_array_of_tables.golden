@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: the policy <fixtures>/policy/array_of_tables.toml: `[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`

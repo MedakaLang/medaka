@@ -48,6 +48,7 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.ffi_bindings.{
+  ffiBuiltinExportMsg,
   FfiDiag(..),
   ffiCatalogNarrowMsg,
   ffiCatalogTailMsg,
@@ -57,7 +58,10 @@ import types.ffi_bindings.{
   ffiShadowMsg,
 }
 import list.{range}
-import support.ordmap.{omHasKey, omInsert, omLookup, omSize, OrdMap}
+import support.ordmap.{
+  omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize, OrdMap
+}
+import frontend.visibility.{exportedValueNames}
 import support.util.{
   allList,
   anyList,
@@ -316,11 +320,14 @@ ffiIsBuiltinExternName gctx n = omHasKey n gctx.builtinExternNamesRef.value
 export
 ffiCheckExternsShadow : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsShadow _mctx False _ = ()
-ffiCheckExternsShadow mctx True ds = ffiCheckShadowGo mctx (externDecls ds)
+ffiCheckExternsShadow mctx True ds =
+  each
+    (ffiCheckShadow mctx (omFromNames (exportedValueNames ds) omEmpty))
+    (externDecls ds)
 
-ffiCheckShadowGo : ModuleCtx -> List Decl -> Unit
-ffiCheckShadowGo _mctx [] = ()
-ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: rest) =
+-- [exported] holds the values the module exports.
+ffiCheckShadow : ModuleCtx -> OrdMap Unit -> Decl -> Unit
+ffiCheckShadow mctx exported (DExtern (ExternDecl { edName = n, edTy = ty, ... })) =
   match generatedExternSpelling n
     Some written => match omLookup n mctx.mcGraph.builtinExternNamesRef.value
       Some (cat, _) if ffiSigAlphaEqual mctx cat ty => ()
@@ -332,7 +339,17 @@ ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: 
           (ffiGeneratedNameMsg written)
     None => match omLookup n mctx.mcGraph.builtinExternNamesRef.value
       Some (cat, _) => match ffiSigInstance mctx cat ty
-        Some _ => ()
+        -- A built-in is found by its spelling, by the checker, the emitters
+        -- and both interpreters.  An exported redeclaration could be imported
+        -- under another spelling, which names another built-in or none; the
+        -- catalog exports none of its own for the same reason.
+        Some _ =>
+          if omHasKey n exported then
+            pushTypeErrorAt
+              mctx
+              TFfiBuiltinShadow
+              (firstTyLoc ty)
+              (ffiBuiltinExportMsg n)
         None =>
           let (builtin, claim) = match qualifyWritten anyScope [cat, ty]
             [b, c] => (ppTy b, ppTy c)
@@ -343,8 +360,7 @@ ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: 
             (firstTyLoc ty)
             (ffiShadowMsg n builtin claim)
       None => ()
-  ffiCheckShadowGo mctx rest
-ffiCheckShadowGo mctx (_ :: rest) = ffiCheckShadowGo mctx rest
+ffiCheckShadow _mctx _ _ = ()
 
 -- The substitution under which `decl` is the catalog signature `cat` with
 -- some of its variables fixed, or `None` when it is not. A catalog type, row

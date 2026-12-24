@@ -1619,6 +1619,16 @@ the safe direction. An `extern` spells its labels out: `IO` is shorthand for wha
 a target grants, and an extern's row is the same on every target
 (`T-FFI-IO-ROW`).
 
+Two more rules hold a redeclaration to the builtin it names
+(`T-FFI-BUILTIN-SHADOW`). It is not exported: a builtin is found by its
+spelling, every module already sees it under that spelling, and an importer of
+an exported one could give it another. And a builtin that is held to the bound
+of its call, a file, program or network operation such as `readFile`, keeps
+the argument that names the bound: `extern readFile : (path : String) ->
+<FileRead path, Stdout> Result String String` is accepted, and `extern readFile
+: String -> <FileRead> Result String String` is refused, since a call of it
+would pass no bound.
+
 ### Extern types
 
 An `extern data` head declares an opaque type whose values only the runtime

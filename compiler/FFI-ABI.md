@@ -76,6 +76,20 @@ through, type variables normalised — the same projection the emitter's FFI ind
 stores. The compatible-redeclaration idiom the effect-domain fixtures rely on is
 untouched.
 
+**A catalog redeclaration is private, and keeps the bound its argument names**
+(`T-FFI-BUILTIN-SHADOW`, `ffiBuiltinExportMsg` and `externGrantMsg`). Every
+reader of a builtin finds it by spelling: the checker's grant pass
+(`grantCalleeOf`), the emitters (`isAnyExtern`), the reach that refuses a
+withheld builtin (`builtinRefusals`) and the tree evaluator's builtin table. An
+exported redeclaration imported under another name, `import m.{netResolve as
+removeFile}`, was therefore another builtin to the tree evaluator, no builtin
+to the reach, and a call with no grant to the checker. `export` on a
+redeclaration is refused, as `stdlib/runtime.mdk` exports none of its own. A
+redeclaration of one of the `fileGrantExterns` is also refused unless its
+scheme quantifies one authority for each bound the builtin takes: a use passes
+one grant for each, so `extern readFile : String -> <FileRead> …` was called
+with its bound missing and read its own closure as the result.
+
 🚨 **A catalog redeclaration may not NARROW the catalog's effect row**
 (`T-FFI-CATALOG-NARROW`, #2163, the `ffi-boundary-honesty` sprint). The
 shape rule above walks *through* effect rows on purpose, so `<>` and

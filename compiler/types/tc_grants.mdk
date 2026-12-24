@@ -43,7 +43,8 @@ import types.tc_mono.{
 }
 import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
 import types.tc_env.{lookupBinding}
-import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_diag.{pushTypeErrorAt, pushTypeErrorOncePerSite}
+import types.tc_diag_text.{externGrantMsg}
 import types.tc_unify.{captureScope}
 import types.tc_solve.{isLocalAbsName}
 import types.expr_loc.{isNoLoc}
@@ -73,11 +74,14 @@ import types.repr.{
   lookupAssocI,
   normalize,
   ppMonosShared,
+  ppTy,
   IfaceRef(..),
 }
 import types.effect_bindings.{BindingSummary(..)}
 import frontend.ast.{
   Decl(..),
+  ExternDecl(..),
+  firstTyLoc,
   EffAtomTy(..),
   EvId(..),
   Expr(..),
@@ -90,7 +94,9 @@ import frontend.ast.{
   Lit(..),
 }
 import map.{Map, entries, split}
-import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
+import support.ordmap.{
+  omDelete, omEmpty, omFromPairs, omHasKey, omInsert, omLookup, OrdMap
+}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
 import support.util.{
@@ -106,6 +112,37 @@ import types.runtime_grants.{fileGrantExterns}
 import map as IdMap
 import types.scopes.{ScopeOwner(..)}
 import types.effect_domain.{Param(..)}
+
+-- A built-in that is held to the bound of its call takes that bound as an
+-- argument, one for each path it is given (`fileGrantExterns`), and a use
+-- passes one for each authority the scheme it was declared at quantifies.  A
+-- redeclaration that quantifies fewer, `String -> <FileRead> …` for
+-- `readFile`, would be called with a bound missing and read its own closure
+-- as the result.  [schemes] are the schemes of the module's externs, [externs].
+export
+checkExternGrants : ModuleCtx -> List (String, Scheme) -> List Decl -> Unit
+checkExternGrants mctx schemes externs =
+  let declared = omFromPairs schemes omEmpty
+  let builtins = mctx.mcGraph.builtinExternNamesRef.value
+  each
+    (d => match d
+      DExtern (ExternDecl { edName = n, edTy = ty, ... }) => match (
+        omLookup n fileGrantExterns,
+        omLookup n builtins,
+        omLookup n declared,
+      )
+        (Some (_, bounds), Some (catalog, _), Some scheme) =>
+          if listLen (schemeAuthIds scheme) /= bounds then
+            pushTypeErrorAt
+              mctx
+              TFfiBuiltinShadow
+              (firstTyLoc ty)
+              (externGrantMsg n (ppTy catalog))
+        _ => ()
+      -- [externs] holds extern declarations only
+      -- lint-disable-next-line rule-walker-wildcard
+      _ => ())
+    externs
 
 export
 evOrdinal : EvId -> Int

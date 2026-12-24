@@ -3891,8 +3891,11 @@ checkJsonFile files allowInternal rsrc csrc target stdlibDir =
 -- [cfSeed] answers which modules a fresh interface file serves; [cfHeads] hands
 -- those on as their declaration heads, or `None` where the door reads their bodies.
 -- [cfTrace] observes the drive; a trace sees only the modules the drive checks.
+-- [cfRead] is the load's `read` override: a caller that has read the target
+-- serves that text for it, and the check renders from it too.
 public export data CheckFiles = CheckFiles {
   cfParse : ModuleParser,
+  cfRead : String -> Option String,
   cfSeed : List String -> List LoadedDecls -> <IO> ServedLibraries,
   cfHeads : DriveInputs -> ServedLibraries -> List LoadedDecls -> Option (List LoadedDecls),
   cfTrace : Option TraceSink,
@@ -3902,6 +3905,7 @@ export
 sourceCheckFiles : CheckFiles
 sourceCheckFiles = CheckFiles {
   cfParse = _ src => parseLocatedResult src,
+  cfRead = _ => None,
   cfSeed = _ _ => noServedLibraries,
   cfHeads = _ _ _ => None,
   cfTrace = None,
@@ -3920,9 +3924,11 @@ checkJsonFileParts : CheckFiles ->
   String ->
   <IO> (CheckJson, Bool, Option CheckDrive)
 checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
-  let src = readFileSafe target
+  let src = match files.cfRead target
+    Some held => held
+    None => readFileSafe target
   let roots = targetSearchRoots stdlibDir target
-  match loadProgramFilesUsing files.cfParse (_ => None) target roots
+  match loadProgramFilesUsing files.cfParse files.cfRead target roots
     Err le => (cjLoadFailure target src stdlibDir le, True, None)
     Ok (modsWithPath, notes) =>
       let mods = map dropPathTriple modsWithPath

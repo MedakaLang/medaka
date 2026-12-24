@@ -43,11 +43,13 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | Tool | Args | What it does |
 |------|------|---------------|
 | `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
-| `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling |
+| `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling. Where several declarations have the `name`, a `file` beside it means those the file declares; a `name` beside a `line` is looked for on that line, as `symbol` is |
 | `medaka_find` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's); each row has a signature, doc comment, location and `handle` |
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
+| `medaka_find` | `file`, `what: "uses"` | How much the project's other files use each name the file exports, an import counted as a use, and which they use nowhere. A name is said to be used nowhere only where the index accounts for every place spelled like it; a field that another record shares is listed as not decided |
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
-| `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
+| `medaka_explain` | `file`, `line?` | Every dispatch of the file, or of the line, in source order, each with the `impl` chosen and why. Of a whole file, those the library alone answers (a number literal, the `String` handed to `println`) are counted and not listed; at most 120 are listed, and the answer says to give a `line` for the rest |
+| `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `mentions?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written. Doctests that use it are edited, and so are the comments and test titles that can only be about it and write it as code |
 | `medaka_test` | `file`, optional `engine` (`native` default, or `eval`), optional `filter` | Run a file's doctests, property tests and `test` blocks, as `medaka test <file>` does. `filter` runs those whose name holds the text. The text names each failure with what it compared, and counts the passes |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
@@ -195,9 +197,9 @@ rather than guessing. With both, the name decides and `col` chooses among its pl
 on the line, the nearest, so a column counted from 1 still finds the name.
 
 **Names.** A `name` may be written with its module, its owner or a kind before it
-(`map.get`, `Gate.name`, `field Gate.name`). With `file`, it may also be written as
-that file writes it: under `import map as M`, `M.get` is `map.get`, and so is the
-qualifier any import binds, `HashMap.get` for `hash_map`. A miss (an off-identifier `col`, a `symbol` absent from the
+(`map.get`, `Gate.name`, `field Gate.name`), and a module as code qualifies by it,
+`HashMap.get` for `hash_map`. With `file`, it may also be written as that file
+writes it: under `import map as M`, `M.get` is `map.get`. A miss (an off-identifier `col`, a `symbol` absent from the
 line, or a `line` past EOF) is an actionable result naming the identifiers on that
 line, never an empty or `null` result.
 
@@ -208,8 +210,12 @@ To narrow a name several declarations have, write before it the dotted path of i
 module, of its owner (a field's record, a method's interface) or both, and a kind
 word: `map.get`, `Gate.name`, `field tools.gate.Gate.name`. A name that still means
 several is answered with each candidate and the `name` that means it alone (`address`
-in the document); `medaka_rename` refuses it with the same list. A local has no
-declared name: give `file`, `line` and `symbol`.
+in the document); `medaka_rename` refuses it with the same list. A name nothing
+declares is answered with the declared names that hold it, at most 8, each written
+as the `name` that means it. A local has no declared name: give `file`, `line` and
+`symbol`. A name whose uses are asked for and that no file of the project uses is
+said to be that (`unused` in the document), where the list would be empty: the
+library's own files are not listed.
 
 **Navigation (#850, #4772).** A `medaka_find` lookup or search answers from one
 snapshot of the project: the text of its files and of the library it reads, as they
@@ -328,8 +334,11 @@ answer.
   A byte-pinned file, and formatted text that would not parse, are left as they are
   and make the result an error; the other files are formatted all the same.
 
-- **The delta** of a rename comes from two checks by this compiler, under one profile: the
-  sources on disk, and the same with the edits. `new`, `gone` and `unchangedCount` compare
+- **The delta** of a rename comes from checks by this compiler, under one profile. The
+  sources with the edits are checked first. With no error in them the rename is done:
+  `checked.compared` is `false`, `new` and `gone` are empty, and `unchanged` holds the
+  warnings that are there after it. With an error, the sources on disk are checked too,
+  to tell which errors are new. `new`, `gone` and `unchangedCount` compare
   diagnostics by file, code, severity and place, the place moved by the edits; messages are
   not compared, since a rename changes names inside them. Where the text under a diagnostic
   was itself edited and a diagnostic with the same file, code and severity stands there
@@ -352,8 +361,8 @@ answer.
 - **What is not searched**: projects outside the project's directory, and directories
   whose name starts with `.`. When an exported name changes, `checked.notSearched` says so.
 - **A rename** covers the signature, every clause, `impl`s, import members, re-exports,
-  qualified uses, interpolation holes and record puns (`{ x }` becomes `{ new = x }` or
-  `{ x = new }`). A short record's type and constructor change together. It answers
+  qualified uses, interpolation holes, record puns (`{ x }` becomes `{ new = x }` or
+  `{ x = new }`) and the expressions of doctests, which `medaka_find` lists as uses too. A short record's type and constructor change together. It answers
   `{"refused": true, "code", "reason", "places"}` when a use would mean something else or
   something else would come to mean the name (`capture`, `clash`), when it cannot know
   every use (`unparsedFile`, `unknownUse`, `unplacedUse`, `usedByOtherProject`,
@@ -361,7 +370,17 @@ answer.
   `foreignName`, `derivedText`, `notInProject`, and `namedInManifest` for an effect label
   in a `medaka.toml`; other policy files are not read), and when the renamed sources, indexed and checked again in
   memory, do not mean the same (`changesMeaning`, `newErrors`). `mentions` lists the old
-  word in comments and strings, which stay as they are.
+  word in the comments and strings that stay as they are; a doctest's expected result is
+  such text.
+- **Comments and test titles.** A comment or the title of a `test` follows the rename
+  where the word can only be the renamed name: in a file where every code use of the
+  word is renamed. A string a program reads never follows, and neither does a title
+  that the project's `medaka-test-pins.toml` names a test by. Of these places, the ones
+  that write the name as code are edited by default: between backticks or brackets, or
+  a name with a capital, a digit or an underscore inside, which no sentence has as a
+  word. `mentions: true` edits the others too (`area` in "the area of a shape"), and
+  `mentions: false` none. `mentionsEdited` counts the edited ones and `mentionsStale`
+  those left.
 - **A field that shares its name** with a field of another record in reach, or with the
   `.value` of a `Ref`, is read from one of the two by the type before the `.`, which the
   index does not have. The compiler decides: the declaration is renamed and the project
@@ -409,10 +428,12 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 | `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
-| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has neither other member; the misses and ambiguities of a definition |
+| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "unused"?, "otherRecordsUses"?, "incomplete"?}`, or the bare array of locations when it has no other member; the misses and ambiguities of a definition |
 | `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
 | `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
-| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
+| `medaka_explain` of a file or a line | `{"answer": "dispatches", "dispatches": [...], "total", "libraryAlone"?}` |
+| `medaka_find` with `file` and `what: "uses"` | `{"file", "exports": [{"name", "kind", "uses", "files", "doubtful"}], "private"}` |
+| `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "compared", "notSearched"?}, "incomplete"?}`, and `renamed`, `newName`, `written`, `keptUses`, `mentionCount`, `mentions`, `mentionsEdited` and `mentionsStale`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
 The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).

@@ -66,6 +66,7 @@ ctorsAt : Option Loc -> List (Option Loc) -> List Variant -> List (Variant, Opti
 declaredAuthority : GraphCtx -> (String, Option KindAnn) -> List (String, Param)
 declaresIface : List Decl -> String -> Bool
 dedupLocated : List (String, Option Loc) -> List (String, Option Loc) -> List (String, Option Loc)
+domainClashMsg : String -> Param -> Param -> String
 domainParam : Option String -> Param
 domainParamWith : Option String -> List (String, String) -> Param
 expandAliasHeadTy : ModuleCtx -> Ty -> Ty

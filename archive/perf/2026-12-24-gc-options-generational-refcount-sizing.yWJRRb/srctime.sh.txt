@@ -1,0 +1,32 @@
+#!/bin/sh
+# srctime.sh WORKLOAD MARKERS REPS BIN…: time the timing binaries, interleaved, one run at a time.
+#   WORKLOAD check | emit | list;  MARKERS 1 | default (the collector's marker threads)
+# Appends "workload markers bin rep instructions cycles task_ms elapsed user sys maxrss_kb hash"
+# to cli/times.txt.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+WL="$1"; MK="$2"; REPS="$3"; shift 3
+case "$WL" in
+  check) ARGS="check compiler/driver/medaka_cli.mdk"; EXTRA="" ;;
+  list)  ARGS="check stdlib/list.mdk"; EXTRA="" ;;
+  emit)  ARGS="stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib"
+         EXTRA="MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1" ;;
+esac
+[ "$MK" = default ] || EXTRA="$EXTRA GC_MARKERS=$MK"
+cd "$W" || exit 2
+rep=1
+while [ "$rep" -le "$REPS" ]; do
+  for b in "$@"; do
+    T="$S/cli/t_${WL}_${MK}_${b}_$rep"
+    env MEDAKA_ROOT="$W" $EXTRA systemd-run --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 \
+      timeout 1800 /usr/bin/time -f "%e %U %S %M" -o "$T.time" \
+      perf stat -x, -e instructions:u,cycles:u,task-clock -o "$T.stat" \
+      "$S/cli/medaka_time_$b" $ARGS > "$T.out" 2> "$T.err"
+    code=$?
+    h=$(sha256sum < "$T.out" | cut -c1-10); rm -f "$T.out"
+    i=$(grep instructions "$T.stat" | cut -d, -f1); c=$(grep cycles "$T.stat" | cut -d, -f1)
+    k=$(grep task-clock "$T.stat" | cut -d, -f1)
+    echo "$WL $MK $b $rep $i $c $k $(tail -n 1 "$T.time") $h exit=$code" | tee -a "$S/cli/times.txt"
+  done
+  rep=$((rep + 1))
+done

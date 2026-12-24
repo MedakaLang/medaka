@@ -59,6 +59,7 @@ SERVERS = {
     "old": {"medaka": {"command": "/opt/medaka/medaka", "args": ["mcp"]}},
     "service": {"medaka": {"command": "/opt/medaka-service/current/supervisor", "args": []}},
     "tree": {"medaka": {"command": "/opt/medaka-tree/medaka", "args": ["mcp"]}},  # --tree-root
+    "before": {"medaka": {"command": "/opt/medaka-before/medaka", "args": ["mcp"]}},  # --before-root
 }
 # Runs in the unit: relays 127.0.0.1:8118 to the harness's socket, then runs the command.
 INNER = """
@@ -97,7 +98,10 @@ def load_tasks():
         tasks.append({"suite": "harder", "rubric": [], **t})
     for t in harder["pilots"]:
         tasks.append({"suite": "pilot", "rubric": [], **t})
-    return tasks, realistic["projects"] | harder["projects"]
+    third = json.loads((HERE / "evaluation_tasks_3.json").read_text())
+    for t in third["tasks"]:
+        tasks.append({"suite": "third", "rubric": [], **t})
+    return tasks, realistic["projects"] | harder["projects"] | third["projects"]
 
 
 def materialize(task, projects, root, work):
@@ -161,7 +165,8 @@ def relay(path):
     threading.Thread(target=accept, daemon=True).start()
 
 
-def sandbox(root, name, work, command, *, seconds, model=False, service=False, tree=None, env=(), stdout=None):
+def sandbox(root, name, work, command, *, seconds, model=False, service=False, tree=None, before=None, env=(),
+            stdout=None):
     """Runs a command in its own unit and returns its CompletedProcess; exit status 124 is a timeout."""
     binds = [f"BindPaths={work}:{PROJECT}"]
     binds.append(f"BindReadOnlyPaths={root}/install/old:/opt/medaka")
@@ -169,6 +174,8 @@ def sandbox(root, name, work, command, *, seconds, model=False, service=False, t
         binds.append(f"BindReadOnlyPaths={root}/install/service:/opt/medaka-service")
     if tree:
         binds.append(f"BindReadOnlyPaths={tree}:/opt/medaka-tree")
+    if before:
+        binds.append(f"BindReadOnlyPaths={before}:/opt/medaka-before")
     if model:
         cli = pathlib.Path(shutil.which("claude")).resolve()
         binds += [f"BindReadOnlyPaths={cli}:/opt/claude/claude",
@@ -301,7 +308,9 @@ def read_transcript(path):
             final = event
         elif event.get("type") == "assistant":
             used[event["message"]["id"]] = event["message"].get("usage", {})
-        for block in (event.get("message") or {}).get("content") or []:
+        # A `system` event such as `permission_denied` carries its message as a string.
+        message = event.get("message")
+        for block in (message.get("content") if isinstance(message, dict) else None) or []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use":
@@ -399,7 +408,8 @@ def trial(args, task, projects, arm, repetition):
                                claude(task["prompt"], ["--append-system-prompt", PREAMBLE], arm,
                                       args.model, args.tool_search),
                                seconds=task.get("seconds", SECONDS), model=True, service=arm == "service",
-                               tree=args.tree_root if arm == "tree" else None, env=env, stdout=transcript)
+                               tree=args.tree_root if arm == "tree" else None,
+                               before=args.before_root if arm == "before" else None, env=env, stdout=transcript)
             wall = time.time() - begun
             after = snapshot(work)
         leaked = without_secrets(out / "transcript.jsonl")
@@ -426,6 +436,8 @@ def run(args, tasks, projects):
     arms = [arm for arm, _ in args.mix] if args.mix else args.arms
     if "tree" in arms and not (args.tree_root and (args.tree_root / "medaka").is_file()):
         raise SystemExit("the tree arm needs --tree-root, a release tree with `medaka` at its top")
+    if "before" in arms and not (args.before_root and (args.before_root / "medaka").is_file()):
+        raise SystemExit("the before arm needs --before-root, a release tree with `medaka` at its top")
     # A trial with a result is skipped, so a label must hold one model and tool search setting.
     for path in (args.root / "results" / args.label).glob("*/result.json"):
         held = paired.settings(json.loads(path.read_text()))
@@ -658,6 +670,8 @@ def main():
     parser.add_argument("--tool-search", type=tool_search_value, default="false",
                         help="ENABLE_TOOL_SEARCH of the trials; false loads every MCP tool upfront")
     parser.add_argument("--tree-root", type=pathlib.Path, help="the release tree whose `medaka mcp` the tree arm runs")
+    parser.add_argument("--before-root", type=pathlib.Path,
+                        help="the release tree of an earlier compiler whose `medaka mcp` the before arm runs")
     parser.add_argument("--tasks", type=lambda s: s.split(","))
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=4777)

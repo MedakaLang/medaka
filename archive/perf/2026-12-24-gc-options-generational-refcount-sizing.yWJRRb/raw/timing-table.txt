@@ -1,0 +1,26 @@
+list, markers 1 (n=3)
+  arm      instr G          cycles G            cpu s           wall s           rss MB  output
+  null        0.59              0.46             0.20             0.23              136  8f8971c366
+  b2          1.74 +192.1%      1.13 +144.8%     0.43 +115.0%     0.45  +95.7%      192  8f8971c366
+  lean        1.76 +196.9%      1.12 +143.5%     0.46 +130.0%     0.48 +108.7%      193  8f8971c366
+  owned       1.86 +212.3%      0.93 +102.0%     0.36  +80.0%     0.38  +65.2%      190  8f8971c366
+check, markers 1 (n=5)
+  arm      instr G          cycles G            cpu s           wall s           rss MB  output
+  null       70.86             66.71            22.18            22.55             2260  f35e1acc5c
+  b2        175.33 +147.4%    121.15  +81.6%    39.54  +78.3%    39.65  +75.8%     2746  f35e1acc5c
+  lean      178.90 +152.5%    124.96  +87.3%    40.11  +80.8%    40.26  +78.5%     2754  f35e1acc5c
+  owned     193.83 +173.6%    130.31  +95.3%    42.57  +91.9%    42.92  +90.3%     2753  f35e1acc5c
+check, markers default (n=5)
+  arm      instr G          cycles G            cpu s           wall s           rss MB  output
+  null       71.51             71.89            24.61            19.19             2258  f35e1acc5c
+  b2        176.05 +146.2%    136.11  +89.3%    46.02  +87.0%    39.47 +105.7%     2754  f35e1acc5c
+  lean      179.66 +151.2%    141.40  +96.7%    47.72  +93.9%    41.54 +116.5%     2759  f35e1acc5c
+  owned     194.60 +172.2%    142.85  +98.7%    47.56  +93.3%    41.89 +118.3%     2758  f35e1acc5c
+emit, markers 1 (n=2)
+  arm      instr G          cycles G            cpu s           wall s           rss MB  output
+  null      177.30            184.56            61.83            62.57             4194  6c0a31ed2c
+  b2        382.28 +115.6%    332.24  +80.0%   109.02  +76.3%   109.88  +75.6%     4531  6c0a31ed2c
+emit, markers default (n=2)
+  arm      instr G          cycles G            cpu s           wall s           rss MB  output
+  null      178.96            193.75            64.46            50.03             4073  6c0a31ed2c
+  b2        383.95 +114.5%    328.73  +69.7%   107.75  +67.2%    93.12  +86.1%     4536  6c0a31ed2c

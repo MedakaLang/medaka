@@ -8,9 +8,9 @@ import driver.diagnostics.{
 import frontend.ast.{ImplSource(..), Loc(..)}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asInt, get, jArray, jObject}
-import list.{last, lookup, sort, unique, zipWith}
+import list.{last, lookup, partition, sort, sortOn, take, unique, zipWith}
 import path.{stem}
-import string.{join, stripPrefix, trim}
+import string.{join, startsWith, stripPrefix, trim}
 import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, offsetToUtf16Position,
@@ -18,7 +18,7 @@ import support.source_index.{
 }
 import tools.agent_explain.{
   Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
-  explainAt
+  explainAll, explainAt
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
@@ -36,7 +36,7 @@ import types.tc_dispatch_evidence.{dispatchTrace}
 export
 explainDescription : String
 explainDescription =
-  "Which `impl` a method, operator or literal uses at a position and why, or why none was chosen, from the typechecker's own record. Give `file`, `line`, and `col` or `symbol`."
+  "Which `impl` a method, operator or literal uses and why, or why none was chosen, from the typechecker's own record: right for overlapping impls, default methods and derived instances, where reading the source is not. `file` alone: every dispatch of the file. With `line`: those of the line. With `col` or `symbol` too: that one, and its type."
 
 export
 explainSchema : Json
@@ -51,7 +51,7 @@ explainSchema =
         "string"
         "The name, operator or literal on `line`, instead of `col`.",
     ]
-    ["file", "line"]
+    ["file"]
 
 {- | Answer one call: a text and the document it says, or what is wrong with the
    arguments. -}
@@ -65,6 +65,17 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   intField "line" args,
 )
+  (Some file, line) if not (saysWhere args) => do
+    src <- mapErr
+      (e => "medaka_explain: cannot read file '\{file}': \{hostTextAt file e}")
+      (readFile file)
+    Ok
+      (dispatchTable
+        stdlibDir
+        (check runtimeSrc coreSrc stdlibDir file)
+        (indexSource src)
+        file
+        line)
   (Some file, Some line) => do
     at <- atOf args
     src <- mapErr
@@ -84,6 +95,14 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
   _ =>
     Err
       "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
+
+-- Whether a call names one place of a line.  Without one it asks for every dispatch of
+-- the line, or of the file.
+export
+saysWhere : Json -> Bool
+saysWhere args = match (intField "col" args, fieldStr "symbol" args)
+  (None, None | Some "") => False
+  _ => True
 
 -- Two ways to say where on a line, neither a failure of the other.
 -- lint-disable-next-line rule-clone-type
@@ -300,6 +319,121 @@ answerAt checked index tokens file line col =
           "the check recorded nothing for this file, so nothing is known of its dispatches"
           []
           []
+
+-- The most dispatches one answer lists.  A file has more than a reader takes in; the
+-- answer then says to ask for a line.
+tableMost : Int
+tableMost = 120
+
+{- | Every dispatch of [file], or of its [line], in source order.
+
+   Of a whole file, those the library alone answers are counted and not listed: an
+   operation the target supplies for a primitive type, or a library impl for a
+   library type, as for a number literal or the `String` handed to `println`.  A file
+   has hundreds, and the question is about the project's impls. -}
+dispatchTable : String ->
+  Checked ->
+  SourceIndex ->
+  String ->
+  Option Int ->
+  <IO> (String, Json)
+dispatchTable stdlibDir checked index file line =
+  match explainAll checked.ckObserved
+    None =>
+      if checked.ckObserved.obErrors > 0 then
+        refusal
+          "withheld"
+          "the program has errors, so its dispatches are not known"
+          (map errorLine checked.ckErrors)
+          []
+      else
+        refusal
+          "not_observed"
+          "the check recorded nothing for this file, so nothing is known of its dispatches"
+          []
+          []
+    Some all =>
+      let placed =
+        sortOn
+          fst
+          (map
+            ((finding@(Finding site _)) => (
+              startOf index site.dsPlace,
+              finding,
+            ))
+            all)
+      let wanted = match line
+        Some at => filter (((l, _), _) => l == at) placed
+        None => placed
+      let isLibrary m =
+        option False (startsWith "\{stdlibDir}/") (lookup m checked.ckFiles)
+      let (library, chosen) = match line
+        Some _ => ([], wanted)
+        None =>
+          partition ((_, finding) => libraryAlone isLibrary finding) wanted
+      let shown = map snd (take tableMost chosen)
+      let sources = sourcesFor checked shown
+      let scope = match line
+        Some at => "on line \{intToString (at + 1)} of \{file}"
+        None => "in \{file}"
+      let left = length chosen - length shown
+      let notes =
+        (if isEmpty library then
+            []
+          else
+            [
+              "Not listed: \{counted (length library) "dispatch" "dispatches"} that the library alone answers, as for a number literal or the `String` handed to `println`. Give a `line` to see those of the line.",
+            ])
+          ++ (if left > 0 then
+            [
+              "\{intToString left} more further down are not listed: give a `line`.",
+            ]
+          else
+            [])
+      (
+        join
+          "\n"
+          ("\{counted (length chosen) "dispatch" "dispatches"} \{scope}, as the typechecker decided them."
+            :: flatMap (findingLines index sources) shown ++ notes),
+        jObject
+          ([
+              ("answer", JString "dispatches"),
+              ("dispatches", jArray (map (findingJson index sources) shown)),
+              ("total", JInt (length chosen)),
+            ]
+            ++ (if isEmpty library then
+              []
+            else
+              [("libraryAlone", JInt (length library))])),
+      )
+
+-- Whether the library alone answers a dispatch: an operation of the target, or a
+-- library impl whose own requirements the library answers too.
+libraryAlone : (String -> Bool) -> Finding -> Bool
+libraryAlone isLibrary (Finding _ (Decided evidence)) =
+  byLibrary isLibrary evidence
+libraryAlone _ _ = False
+
+byLibrary : (String -> Bool) -> Evidence -> Bool
+byLibrary _ (BuiltIn _) = True
+byLibrary isLibrary (FromInstance ins) =
+  isLibrary ins.insImpl.implModule
+    && all
+      ((Premise _ evidence) => match evidence
+        NoEvidence _ => True
+        other => byLibrary isLibrary other)
+      (ins.insRequires ++ ins.insSupers)
+byLibrary _ (FromGiven _ _ | NoEvidence _) = False
+
+-- Where a dispatch starts, as a line and column from 0; one without a position sorts
+-- after the others.
+startOf : SourceIndex -> SitePlace -> (Int, Int)
+startOf index place =
+  let found = do
+    (Loc _ l c _ _) <- spanOf place
+    offset <- sourcePositionToOffset index l c
+    offsetToUtf16Position index offset
+  optionOr (1000000000, 0) found
 
 refusal : String ->
   String ->

@@ -121,8 +121,8 @@ import types.tc_effects.{
   reportEffectSummaryFailures,
 }
 import types.tc_grants.{
-  clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
-  recordTopGrants
+  checkExternGrants, clausesOf, recordForcedBound, recordForcedFileBound,
+  recordMethodGrants, recordTopGrants
 }
 import types.tc_state.{
   mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
@@ -898,6 +898,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   ffiCheckExternsLabelled mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsShadow mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsCatalogRow mctx (ffiStampMode gctx mid) prog
+  if ffiStampMode gctx mid then
+    checkExternGrants mctx externS (externDecls prog)
   -- (#4 cont) post-globalS mode setup: the method-constraint cross seed (AFTER
   -- globalS's row registration, per installMethodPredicateSlots).
   let envSeed = extendVars dataEnv seed

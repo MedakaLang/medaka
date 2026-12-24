@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""gctab.py FILE: medians per workload and setting, against the default row."""
+import sys, statistics, collections
+rows = collections.defaultdict(lambda: {'m1': [], 'def': []})
+order = []
+for line in open(sys.argv[1]):
+    p = line.split()
+    if p[-1] != 'exit=0': print('BAD', line.strip()); continue
+    k = (p[0], p[1])
+    if k not in order: order.append(k)
+    rows[k][p[2]].append(dict(ins=float(p[4]), task=float(p[5]), wall=float(p[6]), cpu=float(p[7]) + float(p[8]),
+                               rss=float(p[9]) / 1024, n=int(p[10]), h=p[11]))
+for wl in dict.fromkeys(k[0] for k in order):
+    b = rows[(wl, 'default')]
+    med = lambda r, kind, f: statistics.median(x[f] for x in r[kind])
+    print(wl)
+    print('  %-8s %5s %9s %7s %7s %7s %7s %7s %7s %7s  %s' % ('setting', 'gcs', 'instr G', '', 'cpu s', '', 'wall s', '', 'rss MB', '', 'out'))
+    for k in order:
+        if k[0] != wl: continue
+        r = rows[k]
+        pct = lambda kind, f: '%+.0f%%' % (100 * (med(r, kind, f) / med(b, kind, f) - 1)) if k[1] != 'default' else ''
+        print('  %-8s %5d %9.2f %7s %7.2f %7s %7.2f %7s %7.0f %7s  %s' % (
+            k[1], r['m1'][0]['n'], med(r, 'm1', 'ins') / 1e9, pct('m1', 'ins'), med(r, 'def', 'cpu'), pct('def', 'cpu'),
+            med(r, 'def', 'wall'), pct('def', 'wall'), med(r, 'def', 'rss'), pct('def', 'rss'),
+            ','.join(sorted(set(x['h'] for x in r['m1'] + r['def'])))))

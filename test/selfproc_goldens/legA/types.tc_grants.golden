@@ -4,6 +4,7 @@ calleeTakesGrants : GrantCallee -> Bool
 catalogCallee : GraphCtx -> String -> GrantCallee
 changesFileRow : EffRow -> EffRow -> Bool
 changesPackedFileBound : Bool -> Mono -> Mono -> Bool
+checkExternGrants : ModuleCtx -> List (String, Scheme) -> List Decl -> Unit
 checkFileValueFlow : ModuleCtx -> (Option Loc, Mono, Mono) -> Unit
 clausesAt : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
 clausesOf : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)

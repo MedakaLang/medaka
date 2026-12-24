@@ -1,5 +1,5 @@
 # META
-source_lines=974
+source_lines=1011
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -47,7 +47,8 @@ import types.tc_mono.{
 }
 import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
 import types.tc_env.{lookupBinding}
-import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_diag.{pushTypeErrorAt, pushTypeErrorOncePerSite}
+import types.tc_diag_text.{externGrantMsg}
 import types.tc_unify.{captureScope}
 import types.tc_solve.{isLocalAbsName}
 import types.expr_loc.{isNoLoc}
@@ -77,11 +78,14 @@ import types.repr.{
   lookupAssocI,
   normalize,
   ppMonosShared,
+  ppTy,
   IfaceRef(..),
 }
 import types.effect_bindings.{BindingSummary(..)}
 import frontend.ast.{
   Decl(..),
+  ExternDecl(..),
+  firstTyLoc,
   EffAtomTy(..),
   EvId(..),
   Expr(..),
@@ -94,7 +98,9 @@ import frontend.ast.{
   Lit(..),
 }
 import map.{Map, entries, split}
-import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
+import support.ordmap.{
+  omDelete, omEmpty, omFromPairs, omHasKey, omInsert, omLookup, OrdMap
+}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
 import support.util.{
@@ -110,6 +116,37 @@ import types.runtime_grants.{fileGrantExterns}
 import map as IdMap
 import types.scopes.{ScopeOwner(..)}
 import types.effect_domain.{Param(..)}
+
+-- A built-in that is held to the bound of its call takes that bound as an
+-- argument, one for each path it is given (`fileGrantExterns`), and a use
+-- passes one for each authority the scheme it was declared at quantifies.  A
+-- redeclaration that quantifies fewer, `String -> <FileRead> …` for
+-- `readFile`, would be called with a bound missing and read its own closure
+-- as the result.  [schemes] are the schemes of the module's externs, [externs].
+export
+checkExternGrants : ModuleCtx -> List (String, Scheme) -> List Decl -> Unit
+checkExternGrants mctx schemes externs =
+  let declared = omFromPairs schemes omEmpty
+  let builtins = mctx.mcGraph.builtinExternNamesRef.value
+  each
+    (d => match d
+      DExtern (ExternDecl { edName = n, edTy = ty, ... }) => match (
+        omLookup n fileGrantExterns,
+        omLookup n builtins,
+        omLookup n declared,
+      )
+        (Some (_, bounds), Some (catalog, _), Some scheme) =>
+          if listLen (schemeAuthIds scheme) /= bounds then
+            pushTypeErrorAt
+              mctx
+              TFfiBuiltinShadow
+              (firstTyLoc ty)
+              (externGrantMsg n (ppTy catalog))
+        _ => ()
+      -- [externs] holds extern declarations only
+      -- lint-disable-next-line rule-walker-wildcard
+      _ => ())
+    externs
 
 export
 evOrdinal : EvId -> Int
@@ -983,18 +1020,19 @@ clausesOf n m = reverse (clausesAt n m)
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false) (mem "arrowArity" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "authRowCells" false) (mem "containsI" false) (mem "rowSame" false) (mem "schemeAuthIds" false) (mem "tyArrowCount" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupBinding" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false) (mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "externGrantMsg" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "isNoLoc" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarName" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "narrowFileAtom" false) (mem "pureRow" false) (mem "rowFlat" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "ppMonosShared" false) (mem "IfaceRef" true))))
+(DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "ppMonosShared" false) (mem "ppTy" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "firstTyLoc" false) (mem "EffAtomTy" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Lit" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "split" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "fallthroughName" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
@@ -1007,6 +1045,8 @@ clausesOf n m = reverse (clausesAt n m)
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
+(DTypeSig true "checkExternGrants" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
+(DFunDef false "checkExternGrants" ((PVar "mctx") (PVar "schemes") (PVar "externs")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromPairs") (EVar "schemes")) (EVar "omEmpty"))) (DoLet false false (PVar "builtins") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true)) () (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "fileGrantExterns")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "builtins")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "declared"))) (arm (PTuple (PCon "Some" (PTuple PWild (PVar "bounds"))) (PCon "Some" (PTuple (PVar "catalog") PWild)) (PCon "Some" (PVar "scheme"))) () (EIf (EBinOp "/=" (EApp (EVar "listLen") (EApp (EVar "schemeAuthIds") (EVar "scheme"))) (EVar "bounds")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EVar "externGrantMsg") (EVar "n")) (EApp (EVar "ppTy") (EVar "catalog")))) (ELit LUnit))) (arm PWild () (ELit LUnit)))) (arm PWild () (ELit LUnit))))) (EVar "externs")))))
 (DTypeSig true "evOrdinal" (TyFun (TyCon "EvId") (TyCon "Int")))
 (DFunDef false "evOrdinal" ((PCon "EvId" PWild (PVar "i"))) (EVar "i"))
 (DTypeSig false "grantsEnabled" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -1188,18 +1228,19 @@ clausesOf n m = reverse (clausesAt n m)
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false) (mem "arrowArity" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "authRowCells" false) (mem "containsI" false) (mem "rowSame" false) (mem "schemeAuthIds" false) (mem "tyArrowCount" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupBinding" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false) (mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "externGrantMsg" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "isNoLoc" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarName" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "narrowFileAtom" false) (mem "pureRow" false) (mem "rowFlat" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "ppMonosShared" false) (mem "IfaceRef" true))))
+(DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "ppMonosShared" false) (mem "ppTy" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Lit" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "firstTyLoc" false) (mem "EffAtomTy" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Lit" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "split" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "fallthroughName" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
@@ -1212,6 +1253,8 @@ clausesOf n m = reverse (clausesAt n m)
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
+(DTypeSig true "checkExternGrants" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
+(DFunDef false "checkExternGrants" ((PVar "mctx") (PVar "schemes") (PVar "externs")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "omFromPairs") (EVar "schemes")) (EVar "omEmpty"))) (DoLet false false (PVar "builtins") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true)) () (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "fileGrantExterns")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "builtins")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "declared"))) (arm (PTuple (PCon "Some" (PTuple PWild (PVar "bounds"))) (PCon "Some" (PTuple (PVar "catalog") PWild)) (PCon "Some" (PVar "scheme"))) () (EIf (EBinOp "/=" (EApp (EVar "listLen") (EApp (EVar "schemeAuthIds") (EVar "scheme"))) (EVar "bounds")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EVar "externGrantMsg") (EVar "n")) (EApp (EVar "ppTy") (EVar "catalog")))) (ELit LUnit))) (arm PWild () (ELit LUnit)))) (arm PWild () (ELit LUnit))))) (EVar "externs")))))
 (DTypeSig true "evOrdinal" (TyFun (TyCon "EvId") (TyCon "Int")))
 (DFunDef false "evOrdinal" ((PCon "EvId" PWild (PVar "i"))) (EVar "i"))
 (DTypeSig false "grantsEnabled" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))

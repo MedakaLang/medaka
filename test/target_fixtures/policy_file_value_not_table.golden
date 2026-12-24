@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: the policy <fixtures>/policy/value_not_table.toml: `capabilities` under `[agent]` is a value, and a policy grants in a table; write `[agent.capabilities]` and a line for each label

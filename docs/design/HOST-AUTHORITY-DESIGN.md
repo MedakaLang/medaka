@@ -146,8 +146,16 @@ file or the program's source, or grant a `Net` host pattern
 (`policyRemarks`, `compiler/tools/run_policy.mdk`). A label granted whole is
 not remarked on at a run: the warning would print on every run of a program
 whose path comes from its arguments, and nothing in the policy could answer
-it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
-`check-policy` print for a reviewer, which is not built.
+it. The whole grants, `Exec`, `FFI` and `FileLink` are remarked on by
+`medaka manifest`, as `note:` lines on standard error beside the element
+remarks (`manifestRemarks`, same file). The manifest itself stays alone on
+standard output. `check-policy` prints none: its allow list is the host's own,
+and its accepted text is compared whole by its callers. Both sets also remark on an
+exact `FileRead` element that a `FileWrite` element admits, beside `Exec`,
+since §12 made such an element its directory for a started program.
+
+Not remarked on: a write grant over a directory of `PATH` or over Medaka's
+own files, which need the host's layout and not the manifest alone.
 
 ## 4. What each measure closes
 

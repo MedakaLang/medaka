@@ -1,0 +1,27 @@
+#!/bin/sh
+# gcmark.sh OUT WORKLOAD REPS: ./medaka under each marker count, interleaved.
+# Rows: workload setting rep task_ms elapsed user sys maxrss_kb loadavg hash exit
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+OUT="$S/gc/$1.txt"; WL="$2"; REPS="$3"
+case "$WL" in
+  big) ARGS="check compiler/driver/medaka_cli.mdk" ;;
+  mid) ARGS="check compiler/types/tc_infer.mdk" ;;
+esac
+cd "$W" || exit 2
+rep=1
+while [ "$rep" -le "$REPS" ]; do
+  while read -r name envs; do
+    [ -n "$name" ] || continue
+    T="$S/gc/mk_${WL}_${name}_$rep"
+    load=$(cut -d' ' -f1 /proc/loadavg)
+    env $envs systemd-run --quiet --scope -p MemoryMax=10G -p MemorySwapMax=0 \
+      timeout 900 /usr/bin/time -f "%e %U %S %M" -o "$T.time" \
+      perf stat -x, -e task-clock -o "$T.stat" ./medaka $ARGS > "$T.out" 2> /dev/null
+    code=$?
+    h=$(sha256sum < "$T.out" | cut -c1-10); rm -f "$T.out"
+    k=$(grep task-clock "$T.stat" | cut -d, -f1)
+    echo "$WL $name $rep $k $(tail -n 1 "$T.time") $load $h exit=$code" >> "$OUT"
+  done < "$S/gc/markers.txt"
+  rep=$((rep + 1))
+done
