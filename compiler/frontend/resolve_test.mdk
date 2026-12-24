@@ -4215,6 +4215,18 @@ test "a context is read at the start of a signature and refused anywhere else" =
         (contextErrors "type Sh a = Box (B a => a)\n"),
     ),
     (
+      "inside an impl's head",
+      expectEqual
+        (inside "\"B\"")
+        (contextErrors "impl A (Box (B x => Int)) where\n  aa _ = \"s\"\n"),
+    ),
+    (
+      "an impl head's own qualifier",
+      expectEqual
+        []
+        (contextErrors "impl A (B x => Int) where\n  aa _ = \"s\"\n"),
+    ),
+    (
       "the start of a signature",
       expectEqual [] (contextErrors "f : A a => a -> String\nf x = aa x\n"),
     ),

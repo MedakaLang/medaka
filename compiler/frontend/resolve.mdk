@@ -2849,7 +2849,9 @@ checkImplDecl env iface loc tyargs reqs methods =
     [] => checkImplIface env iface loc methods
     _ => []
   let headVars = flatMap tyNames tyargs
-  flatMap (checkTypeLost InsideType [] None env) tyargs
+  -- A head's own qualifier stands: a qualified head is the type under the
+  -- qualifier (docs/spec/DICT-SEMANTICS.md §3).
+  flatMap (checkTypeIn [] None env) tyargs
     ++ flatMap (checkRequire env iface headVars) reqs
     ++ flatMap (checkImplMethod env) methods
     ++ membership

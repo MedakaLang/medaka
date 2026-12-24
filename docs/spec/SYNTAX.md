@@ -288,6 +288,8 @@ written anywhere else is an error (`R-MISPLACED-CONTEXT`): after an arrow
 (`List (Eq a => a)`), in a `type` alias (`type Cmp a = Ord a => a -> a -> Bool`),
 or on a constructor's field (`data Box a = Box (Eq a => a)`). There it would
 constrain nothing, so the context goes on each signature that needs it.
+An `impl` head's own qualifier (`impl Zero (Eq x => Int)`) is not an error: the head
+is the type under the qualifier (`docs/spec/DICT-SEMANTICS.md` §3).
 
 A signature wraps after an arrow, with the continuation lines indented, and its
 type may begin on the line after the `:`. `medaka fmt` starts the type on the
