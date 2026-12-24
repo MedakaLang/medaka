@@ -642,6 +642,152 @@ test "a primitive that opens a file judges the file it opened, not the name" =
     Ok (0, "Linux\n", _) => withScratchDir heldObject
     _ => pass
 
+-- Each case of the probe `held_entry.c` with what it prints. In an `early-`
+-- case a name comes to lead out of the grant after the runtime judged it and
+-- before the runtime holds the directory of the entry, or the file: the call
+-- is refused and nothing outside changes. In a `late-` case the name changes
+-- once the directory or file is held, and the call is made on what is held,
+-- inside the grant. A `steady-` case leaves the name alone.
+heldEntryCases : List (String, String)
+heldEntryCases = [
+  (
+    "early-remove",
+    "removeFile: Err ENOTCAPABLE\ninside: a file, mode 644\noutside: a file, mode 644\n",
+  ),
+  (
+    "late-remove",
+    "removeFile: Ok\ninside: absent\noutside: a file, mode 644\n",
+  ),
+  (
+    "steady-remove",
+    "removeFile: Ok\ninside: absent\noutside: a file, mode 644\n",
+  ),
+  (
+    "early-rmdir",
+    "removeDir: Err ENOTCAPABLE\ninside: a directory\noutside: a directory\n",
+  ),
+  ("late-rmdir", "removeDir: Ok\ninside: absent\noutside: a directory\n"),
+  (
+    "early-mkdir",
+    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+  ),
+  ("late-mkdir", "makeDir: Ok\ninside: a directory\noutside: absent\n"),
+  (
+    "early-private",
+    "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+  ),
+  (
+    "late-private",
+    "createPrivateEntryRaw: Ok\ninside: a file, mode 600\noutside: absent\n",
+  ),
+  (
+    "early-symlink",
+    "createSymlink: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+  ),
+  (
+    "late-symlink",
+    "createSymlink: Ok\ninside: a link to made-text\noutside: absent\n",
+  ),
+  (
+    "early-rename-from",
+    "rename: Err ENOTCAPABLE\nmoved: absent\ninside: a file, mode 644\noutside: a file, mode 644\n",
+  ),
+  (
+    "late-rename-from",
+    "rename: Ok\nmoved: a file, mode 644\ninside: absent\noutside: a file, mode 644\n",
+  ),
+  (
+    "early-rename-to",
+    "rename: Err ENOTCAPABLE\nsource: a file, mode 644\noutside: a file, mode 644\n",
+  ),
+  ("late-rename-to", "rename: Ok\nsource: absent\noutside: a file, mode 644\n"),
+  (
+    "early-rename-link",
+    "renameLink: Err ENOTCAPABLE\nmoved: absent\noutside: a link to outside-text\n",
+  ),
+  (
+    "steady-rename-link",
+    "renameLink: Ok\nmoved: a link to inside-text\noutside: a link to outside-text\n",
+  ),
+  (
+    "early-chmod",
+    "setFileMode: Err ENOTCAPABLE\ninside: a file, mode 644\noutside: a file, mode 644\n",
+  ),
+  (
+    "late-chmod",
+    "setFileMode: Ok\ninside: a file, mode 600\noutside: a file, mode 644\n",
+  ),
+  ("early-is-link", "isSymlink: Err ENOTCAPABLE\n"),
+  ("steady-is-link", "isSymlink: Ok True\n"),
+  ("early-read-link", "readLink: Err ENOTCAPABLE\n"),
+  ("late-read-link", "readLink: Ok inside-text\n"),
+  ("late-entry-exists", "pathEntryExists: True\n"),
+  ("steady-entry-exists", "pathEntryExists: True\n"),
+  ("early-stat", "statFile: Err ENOTCAPABLE\n"),
+  ("steady-stat", "statFile: Ok\n"),
+  ("early-mode", "fileMode: Err ENOTCAPABLE\n"),
+  ("steady-mode", "fileMode: Ok\n"),
+  (
+    "early-times",
+    "setModifiedTime: Err ENOTCAPABLE\ninside: a file, mode 644\noutside: a file, mode 644\n",
+  ),
+  (
+    "late-times",
+    "setModifiedTime: Ok\ninside: a file, mode 644, time set\noutside: a file, mode 644\n",
+  ),
+  (
+    "steady-times",
+    "setModifiedTime: Ok\ninside: a file, mode 644, time set\noutside: a file, mode 644\n",
+  ),
+  ("early-canonical", "canonicalizePath: Err ENOTCAPABLE\n"),
+  ("late-canonical", "canonicalizePath: Ok /in/name.was\n"),
+  ("steady-canonical", "canonicalizePath: Ok /in/name\n"),
+  ("late-exists", "fileExists: True\n"),
+  ("steady-exists", "fileExists: True\n"),
+]
+
+-- The probe at `<dir>/probe` run for [name] in a fresh directory `<dir>/<name>`.
+heldEntryCase : String -> String -> <Exec> Result String (Int, String, String)
+heldEntryCase dir name = boundedVerb "sh" [
+  "-c",
+  "mkdir \"$1/$2\" && exec \"$1/probe\" \"$2\" \"$1/$2\"",
+  "sh",
+  dir,
+  name,
+]
+
+heldEntry : String -> <Exec, IO> Expectation
+heldEntry dir =
+  let root = medakaRoot ()
+  let linked = buildWithGc 60 "held-entry-probe" [
+    "-O0",
+    "-pthread",
+    "-I\{root}/runtime",
+    "\{root}/test/runtime_c_abi_fixtures/held_entry.c",
+    "\{root}/runtime/medaka_rt.c",
+    "\{root}/runtime/medaka_process.c",
+    "\{root}/runtime/medaka_stdio.c",
+    "-Wl,--wrap=open",
+    "-o",
+    "\{dir}/probe",
+  ]
+  match linked
+    Err e => fail e
+    Ok (0, _, _) =>
+      expectEach
+        (map
+          ((name, printed) => (
+            name,
+            expectEqual (Ok (0, printed, "")) (heldEntryCase dir name),
+          ))
+          heldEntryCases)
+    Ok (_, out, err) => fail "held-entry probe did not link: \{out}\{err}"
+
+test "a primitive that acts on an entry acts in the directory it judged, and one that reads what a file is on the file it judged" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => withScratchDir heldEntry
+    _ => pass
+
 -- A program that reads up to 100 bytes of `/dev/stdin` and prints how many.
 stdinSource : String
 stdinSource = S.join "\n" [

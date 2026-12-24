@@ -262,7 +262,11 @@ refuses a path unless some granted element admits the path's canonical form:
   a name. After a trailing `/` or `.` the system resolves the name before it,
   links included, so such a path is judged by its followed form by every
   extern: `setFileMode "cfg/link/"` is refused when `cfg/link` leads outside
-  the bound.
+  the bound. On Linux an extern that acts on an entry opens the entry's
+  directory, judges the entry by where the system says that directory is, and
+  makes its call in the open directory, so a name that changes between the
+  check and the call cannot carry the call outside the bound. An extern that
+  asks what a file is, or sets its time, does the same with the file.
 - A path has no canonical form, and is refused, when the file it reaches is
   not the file its canonical name reaches. On Linux a link such as
   `/proc/<pid>/root` leads into the file tree another process sees, and its
