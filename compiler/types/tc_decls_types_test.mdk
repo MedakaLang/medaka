@@ -366,6 +366,32 @@ test "an alias's joined qualifier is judged where the alias is declared" =
           "\{labels}type W (p : Authority Web1) = String @(p | Host=\"a.com/*\")\n"),
     ]
 
+-- EFFECTS-SEMANTICS §4.1: a qualifier whose name has no domain bounds nothing.
+test "an alias's qualifier names an authority the alias gives a domain" =
+  let alias rhs =
+    srcCodes
+      "effect Dir Prefix\neffect Keys Set\ndata H (p : Authority Dir) = H Int\ntype A = \{rhs}\n"
+  let ofDomain = ["T-AUTHORITY-DOMAIN"]
+  expectAll
+    [
+      expectEqual ofDomain (alias "(x : String) -> String @x"),
+      expectEqual ofDomain (alias "(x : String) -> String @(x | \"cfg/*\")"),
+      expectEqual
+        ofDomain
+        (alias "(x : String @Dir) -> (y : String @Keys) -> String @(x | y)"),
+      expectEqual ["T-AUTHORITY-BINDER"] (alias "(x : Int) -> String @x"),
+      -- only the alias's own arguments bind an authority
+      expectEqual
+        ["T-AUTHORITY-KIND"]
+        (alias "((x : String @Dir) -> String @x) -> Int"),
+      -- a written domain, an atom and an index each give one
+      expectEqual [] (alias "(x : String @Dir) -> String @x"),
+      expectEqual [] (alias "(x : String) -> <Dir x> String @x"),
+      expectEqual [] (alias "(x : String) -> H x -> String @(x | \"cfg/*\")"),
+      -- an atom inside a function argument is no qualifier
+      expectEqual [] (alias "((x : String) -> <Dir x> Int) -> Int"),
+    ]
+
 test "a parameter on an atomic label is T-EFFECT-PARAM" =
   expectEqual ["T-EFFECT-PARAM"] (srcCodes "h : Int -> <Stdout \"x\"> Unit\n")
 

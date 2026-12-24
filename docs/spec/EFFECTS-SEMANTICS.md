@@ -848,6 +848,8 @@ labels shares a variable; sources of incompatible domains are ill-formed
 (`T-AUTHORITY-DOMAIN`), and so is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
+A type alias's right-hand side is held to the same rules for the qualifiers it writes,
+where it is declared.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,

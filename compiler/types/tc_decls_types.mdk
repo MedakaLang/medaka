@@ -471,11 +471,16 @@ checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, d
 checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
   let heads = flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks)
   checkDeclAuthorityDomains mctx heads [] [rhs]
-  let domains = heads ++ binderDomainsIn mctx.mcGraph rhs
-  let domainOf n = lookupAssoc n domains
-  each
-    ((loc, why) => pushTypeErrorAt mctx TAuthorityDomain loc why)
-    (joinDomainProblems domainOf rhs)
+  let named = namedArgTypes rhs
+  let slots = map fst (authArgBindersIn mctx rhs)
+  let uses = authorityUsesOf mctx rhs
+  let domainOf n = match lookupAssoc n heads
+    Some top => Some top
+    None if authorityBinderBound named slots n => lookupAssoc n uses
+    None => None
+  let written =
+    flatMap (q => map (n => (n, snd q)) (fst q)) (writtenQualifiers rhs)
+  reportUnboundAuthorityNamesAs binderNoDomainMsg mctx rhs domainOf written
   each
     ((terms, loc) =>
       each
@@ -1284,14 +1289,27 @@ authorityBinderBound named authNames n = match lookupAssoc n named
 export
 reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNames mctx ty sv =
-  reportUnboundAuthorityNamesAs binderNoDomainMsg mctx ty sv
+  reportUnboundAuthorityNamesAs
+    binderNoDomainMsg
+    mctx
+    ty
+    (authBinderDomain sv)
+    (authorityNamesWritten mctx.mcGraph ty)
 
+-- The domain of the authority [sv] binds [n] to.
+authBinderDomain : SigVars -> String -> Option Param
+authBinderDomain sv n =
+  map (cell => authvarDomain cell) (lookupAssoc n sv.svAuths)
+
+-- [domainOf] is the domain of a name bound as an authority, and [written] the names
+-- judged, each with the span of the atom or qualifier that writes it.
 reportUnboundAuthorityNamesAs : (String -> String) ->
   ModuleCtx ->
   Ty ->
-  SigVars ->
+  (String -> Option Param) ->
+  List (String, Option Loc) ->
   Unit
-reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
+reportUnboundAuthorityNamesAs unboundArgument mctx ty domainOf written =
   let named = namedArgTypes ty
   let domains = namedArgDomains ty
   let nested = argumentNamesWithin ty
@@ -1299,7 +1317,7 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
     (_ use =>
       let n = fst use
       let loc = orElseLoc (snd use) (firstTyLoc ty)
-      if isSome (lookupAssoc n sv.svAuths) then
+      if isSome (domainOf n) then
         ()
       else match lookupAssoc n named
         Some a =>
@@ -1312,7 +1330,7 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
         else
           nameNotAuthorityMsg n))
     ()
-    (dedupLocated (authorityNamesWritten mctx.mcGraph ty) [])
+    (dedupLocated written [])
   fold
     (_ q =>
       fold
@@ -1333,9 +1351,7 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
     (writtenQualifiers ty)
   each
     ((loc, why) => pushTypeErrorAt mctx TAuthorityDomain loc why)
-    (joinDomainProblems
-      (n => map (cell => authvarDomain cell) (lookupAssoc n sv.svAuths))
-      ty)
+    (joinDomainProblems domainOf ty)
 
 -- The names a joined qualifier of [t] writes share one domain; [domainOf] gives a
 -- name's.  Each qualifier that does not, at its span.
@@ -1694,9 +1710,7 @@ qualifyByTerms mctx etbl ps loc t =
       else
         each
           (pushTypeErrorOncePerSite mctx TEffectParam loc)
-          (qualifierLiteralProblems
-            (n => map (cell => authvarDomain cell) (lookupAssoc n etbl.svAuths))
-            ps)
+          (qualifierLiteralProblems (authBinderDomain etbl) ps)
         let top =
           qualifierDomainTop (map (cell => authvarDomain cell) cells) lits
         TQual
@@ -2360,7 +2374,15 @@ kindAnnHasEffect _ = False
 export
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesIn mctx tys sv =
-  each (t => reportUnboundAuthorityNamesAs fieldBinderMsg mctx t sv) tys
+  each
+    (t =>
+      reportUnboundAuthorityNamesAs
+        fieldBinderMsg
+        mctx
+        t
+        (authBinderDomain sv)
+        (authorityNamesWritten mctx.mcGraph t))
+    tys
 
 export
 payloadTypesE : ModuleCtx ->
