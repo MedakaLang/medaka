@@ -603,31 +603,47 @@ implHeadMonos mctx tys =
   each (checkImplHeadQualifiers mctx) tys
   implHeadScope mctx tys
 
--- An instance is chosen by its head's type constructor and the index is
--- erased, so an impl covers every index of the head: an `Authority` slot of
--- an impl head takes a name, never a written term.
+-- An instance is chosen by its head's type constructors and every index is
+-- erased, so an impl covers every index of each type its head writes: an
+-- `Authority` slot takes a name, never a written term, at the top of the head
+-- and under any type in it (`impl C (List (Dir "a/*" Int))`).
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    match (appliedKinds
-      mctx.mcCells.dataParamNameIndexRef.value
-      (tyTabKey o n)
-      args)
-      Some kinds =>
-        fold
-          (_ ka => match ka
-            (KAuth _ _, TyAuth ps loc) =>
-              pushTypeErrorOncePerSite
-                mctx
-                TAuthorityKind
-                loc
-                (implHeadIndexMsg n (ppTy (TyAuth ps loc)))
-            _ => ())
-          ()
-          (zip kinds args)
-      _ => ()
-  _ => ()
-checkImplHeadIndices _mctx _ = ()
+    checkHeadIndexSlots mctx o n args
+    each (checkImplHeadIndices mctx) args
+  (hd, args) =>
+    checkImplHeadIndices mctx hd
+    each (checkImplHeadIndices mctx) args
+checkImplHeadIndices mctx (TyFun a b) =
+  checkImplHeadIndices mctx a
+  checkImplHeadIndices mctx b
+checkImplHeadIndices mctx (TyTuple ts) = each (checkImplHeadIndices mctx) ts
+checkImplHeadIndices mctx (TyEffect _ _ t | TyConstrained _ t | TyNamed _ t _ | TyQual t _ _) =
+  checkImplHeadIndices mctx t
+checkImplHeadIndices _mctx (TyVar _ | TyCon { tyConName = _ } | TyAuth _ _ | TyRow _ _ _) =
+  ()
+
+-- The written terms in the `Authority` slots of one application of [n].
+checkHeadIndexSlots : ModuleCtx -> TyConOrigin -> String -> List Ty -> Unit
+checkHeadIndexSlots mctx o n args =
+  match (appliedKinds
+    mctx.mcCells.dataParamNameIndexRef.value
+    (tyTabKey o n)
+    args)
+    Some kinds =>
+      fold
+        (_ ka => match ka
+          (KAuth _ _, TyAuth ps loc) =>
+            pushTypeErrorOncePerSite
+              mctx
+              TAuthorityKind
+              loc
+              (implHeadIndexMsg n (ppTy (TyAuth ps loc)))
+          _ => ())
+        ()
+        (zip kinds args)
+    _ => ()
 
 -- An instance head states no authority (EFFECTS-SEMANTICS §6.9): selection
 -- reads through a qualifier, and the instance holds at the unqualified type,

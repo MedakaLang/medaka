@@ -227,6 +227,16 @@ test "A partial application's row and authority are held" = expectCheckReject
     "partial_application_row_reject.mdk:25:15: `run` runs the caller-chosen row <e> where only <Stdout> is allowed",
   ]
 
+test "An impl head writes no authority index at any depth" = expectCheckReject
+  (fixture "impl_head_nested_index_reject.mdk")
+  [
+    "impl_head_nested_index_reject.mdk:16:19: impl head `Dir \"a/*\"` writes an `Authority` index",
+    "impl_head_nested_index_reject.mdk:19:13: impl head `Dir \"b/*\"` writes an `Authority` index",
+    "impl_head_nested_index_reject.mdk:22:20: impl head `Dir \"c/*\"` writes an `Authority` index",
+    "impl_head_nested_index_reject.mdk:25:20: impl head `Ev {\"HOME\"}` writes an `Authority` index",
+    "impl_head_nested_index_reject.mdk:28:18: impl head `Dir \"d/*\"` writes an `Authority` index",
+  ]
+
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
   "recursive_group_shared_relation.mdk"
   [
