@@ -475,7 +475,7 @@ storeModule use =
   "export effect Store Prefix\nexport\n\{use} : (s : String) -> <Store s> Unit\n\{use} _ = ()\n"
 
 -- [check] on the path of [entry], [files] written beside it, and on `run --policy`
--- of it under some grants (`runUnder`).
+-- of it under some grants (`runGranting`).
 withEntry : List (String, String) ->
   String ->
   (String -> (String -> List String -> <Exec, IO> Expectation) -> <Exec, IO> Expectation) ->
@@ -483,12 +483,18 @@ withEntry : List (String, String) ->
 withEntry files entry check = withScratchDir (dir => match writeTree dir files
   Err e => fail e
   Ok () =>
-    check "\{dir}/\{entry}" (runUnder "\{dir}/policy.toml" "\{dir}/\{entry}"))
+    check
+      "\{dir}/\{entry}"
+      (runGranting "\{dir}/policy.toml" "\{dir}/\{entry}"))
 
 -- `run --policy` of [path] under [grants], written to [policy]: a clean run when
 -- [needles] is empty, else a refusal that prints each of them.
-runUnder : String -> String -> String -> List String -> <Exec, IO> Expectation
-runUnder policy path grants needles =
+runGranting : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+runGranting policy path grants needles =
   match writeFile policy "[agent.capabilities]\n\{grants}"
     Err e => fail e
     Ok () => match boundedInTree 90 (medakaBin ()) [
@@ -498,7 +504,7 @@ runUnder policy path grants needles =
       path,
     ]
       Err e => fail e
-      Ok (code, out, err) if needles == [] => expectAll [
+      Ok (code, out, err) if isEmpty needles => expectAll [
         expectEqual 0 code,
         expectEqual ("", "") (out, err),
       ]
