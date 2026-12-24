@@ -103,3 +103,20 @@ hiddenInSource n
       || n >= 0x2060 && n <= 0x206F
       || n == 0xFEFF
       || n >= 0xFFF9 && n <= 0xFFFD
+
+-- Also hidden when it is a char literal's whole content, though it belongs
+-- raw in running text: a space other than U+0020, a joiner (emoji sequences,
+-- Indic and Persian text), a variation selector, a tag character.
+export
+hiddenAlone : Int -> Bool
+hiddenAlone n =
+  hiddenInSource n
+    || n == 0xA0
+    || n == 0x1680
+    || n >= 0x2000 && n <= 0x200A
+    || n >= 0x200C && n <= 0x200D
+    || n == 0x202F
+    || n == 0x205F
+    || n == 0x3000
+    || n >= 0xFE00 && n <= 0xFE0F
+    || n >= 0xE0000 && n <= 0xE0FFF

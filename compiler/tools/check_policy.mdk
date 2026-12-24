@@ -12,7 +12,7 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
-import support.char.{hiddenInSource, isControlChar}
+import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
   programSpelling
@@ -87,8 +87,8 @@ import eval.eval.{
   readOutput, resetOutput, ppValue
 }
 import support.util.{
-  sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, escOneHex2,
-  anyList, contains, zipL
+  sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
+  contains, zipL
 }
 import list.{last, replicate, unique}
 import support.ordmap.{
@@ -681,10 +681,10 @@ listIsEmpty _ = False
 
 paramToml : Param -> String
 paramToml p = match canonParam p
-  PPrefix (Some s) => tomlQuote s
-  PPath (Some s) => tomlQuote (pathSpelling s)
-  PProgram (Some s) => tomlQuote (programSpelling s)
-  PSet (Some xs) => "[\{joinWith ", " (map tomlQuote xs)}]"
+  PPrefix (Some s) => tomlQuoted s
+  PPath (Some s) => tomlQuoted (pathSpelling s)
+  PProgram (Some s) => tomlQuoted (programSpelling s)
+  PSet (Some xs) => "[\{joinWith ", " (map tomlQuoted xs)}]"
   PProduct ax if not (isSubTop (PProduct ax)) => "{ \{productTomlInline ax} }"  -- WS-4 inline table
   _ => "true"
 
@@ -696,36 +696,13 @@ productTomlInline ax =
   joinWith ", " (map axisToToml (filterList (a => not (isSubTop (snd a))) ax))
 
 axisToToml : (String, Param) -> String
-axisToToml (name, PPrefix (Some s)) = "\{name} = \{tomlQuote s}"
+axisToToml (name, PPrefix (Some s)) = "\{name} = \{tomlQuoted s}"
 axisToToml (name, PSet (Some xs)) =
-  "\{name} = [\{joinWith ", " (map tomlQuote xs)}]"
+  "\{name} = [\{joinWith ", " (map tomlQuoted xs)}]"
 axisToToml (name, _) = name ++ " = true"
 
 quoteTok : String -> String
 quoteTok s = escStr s
-
--- TOML basic strings use four hex digits for control characters; Medaka's
--- source-literal escStr uses braced \u{XX}, which TOML does not accept.
--- A character a reader cannot see is written as its escape too: a manifest is
--- read by whoever grants it, and a direction override or a C1 control in a
--- path makes it display as another path.  Every such character is below
--- U+10000 (`hiddenInSource`), so four digits hold it.
-tomlQuote : String -> String
-tomlQuote s = "\"" ++ stringConcat (tomlChars (stringToChars s) 0) ++ "\""
-
-tomlChars : Array Char -> Int -> List String
-tomlChars cs i
-  | i >= arrayLength cs = []
-  | otherwise = tomlChar (arrayGetUnsafe i cs) :: tomlChars cs (i + 1)
-
-tomlChar : Char -> String
-tomlChar c
-  | c == '\\' = "\\\\"
-  | c == '"' = "\\\""
-  | isControlChar c = "\\u00\{escOneHex2 (charCode c)}"
-  | hiddenInSource (charCode c) =
-    "\\u\{escOneHex2 (charCode c / 256)}\{escOneHex2 (charCode c % 256)}"
-  | otherwise = charToStr c
 
 -- The TOML key an atom is written under: its bare spelling, unless another
 -- atom of the row spells the same label from a different declaring origin
@@ -818,7 +795,7 @@ frozenKey : Map String (String, Bool) ->
 frozenKey labels apart a =
   let shared = snd (optionOr ("", False) (FV.get a.label labels))
   let key = if shared || apart a then qualifiedLabel a else a.label
-  if key == a.label then key else tomlQuote key
+  if key == a.label then key else tomlQuoted key
 
 -- The atoms of [manifest] that are keyed by their module whatever else it
 -- holds.  The manifest of an executed `main` is what a policy for the run is

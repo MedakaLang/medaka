@@ -17,8 +17,8 @@ import tools.printer.{
   escapeCharLit,
   defRhsToLexableString,
   exprToLexableString,
-  hiddenAlone,
 }
+import support.char.{hiddenAlone}
 
 -- The one-character string of a code point.
 one : Int -> String
