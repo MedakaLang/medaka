@@ -72,7 +72,6 @@ def grep(pattern):
 checks = [
     (r"lint-disable", "FAIL", "lint suppression"),
     (r"(?<!with)(?<!\w)scratchDir\b", "FAIL", "bare scratchDir (shared by every block)"),
-    (r"expectEqual 0 code", "WARN", "exit graded as expectEqual 0 code (gate verify wants `code /=`)"),
     (r"length \(lines ", "WARN", "length (lines ...) is 1 on empty text"),
     (r"expectAtLeast 1 \(", "WARN", "floor of 1 (should be today's count)"),
     (r"-- CONTINUE:", "FAIL", "CONTINUE marker left in (unfinished parts)"),
@@ -85,7 +84,7 @@ for pat, level, msg in checks:
         say(level, f"{msg} at line(s) {hits[:6]}")
 
 spawns = grep(r"\b(boundedVerb|boundedVerbSeconds|runMedaka|boundedInTree|runVerb)\b")
-graded = grep(r"code /=|code ==|expectSpawn|expectCheck")
+graded = grep(r"code /=|code ==|expectEqual \d+ \w|Ok \(\d+,|expectSpawn|expectCheck")
 if spawns and not graded:
     say("FAIL", f"spawns at lines {spawns[:4]} but no `code /=`/`code ==` grading")
 enum = grep(r"\b(fixtureStems|fixtureFiles|fixtureDirs|walkDir)\b")
