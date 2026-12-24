@@ -406,6 +406,17 @@ binderDomainMsg : String -> String
 binderDomainMsg n =
   "authority `\{n}` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"
 
+-- [orders] are the two order keys (`orderKey`), the lesser first.
+export
+binderOrderMsg : String -> (String, String) -> String
+binderOrderMsg n (a, b) =
+  "authority `\{n}` is used at a label that compares \{orderWord a} and at one that compares \{orderWord b}, and one pattern admits different strings in each; name a second binder for the other label"
+
+orderWord : String -> String
+orderWord "path" = "paths"
+orderWord "program" = "program names"
+orderWord _ = "text"
+
 -- [diags] (newest first, as the sticky list holds them) in push order, deduplicated
 -- per goal.
 export

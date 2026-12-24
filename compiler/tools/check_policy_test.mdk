@@ -1,7 +1,8 @@
 import support.util.{anyList, joinWith}
 import test.{expectAll, expectEqual}
 import tools.check_policy.{
-  qualifiedKey, joinTomlLines, manifestKey, paramToml, unresolvedWhy
+  qualifiedKey, joinTomlLines, manifestKey, paramToml, parsePolicy,
+  policyLabels, unresolvedWhy
 }
 import types.effect_authority.{Authority(..), authConsts, authHasVars}
 import frontend.ast.{TyConOrigin(..)}
@@ -24,6 +25,25 @@ test "manifest keys qualify a label only when two origins spell it" = expectAll
       "[package.capabilities]\n\"m.Store\" = \"a/*\"\n\"n.Store\" = \"b/*\"\n"
       (manifestToml [storeAt "m" "a/*", storeAt "n" "b/*"]),
     expectEqual "\"m.Store\"" (qualifiedKey (storeAt "m" "a/*")),
+  ]
+
+-- The entries `--allow` states, as a reject report renders them.
+allowed : String -> Result String (List String)
+allowed text = map policyLabels (parsePolicy text)
+
+test "a separator inside a quoted pattern of --allow is part of the pattern" = expectAll
+  [
+    expectEqual
+      (Ok ["Stdout", "FileRead \"in/a=b\""])
+      (allowed "Stdout,FileRead=\"in/a=b\""),
+    expectEqual
+      (Ok ["FileRead \"in/a,b\"", "Stdout"])
+      (allowed "FileRead=\"in/a,b\",Stdout"),
+    expectEqual (Ok ["FileRead \"in/{a\""]) (allowed "FileRead=\"in/{a\""),
+    expectEqual
+      (Ok ["Http Host=\"a.com/x;y=1\" Method={\"GET\"}"])
+      (allowed "Http=Host=\"a.com/x;y=1\";Method={GET}"),
+    expectEqual (Ok ["Http Host=\"a.com/*\""]) (allowed "Http=Host=\"a.com/*\""),
   ]
 
 test "manifest quotes effect parameters as valid TOML strings" = expectAll [

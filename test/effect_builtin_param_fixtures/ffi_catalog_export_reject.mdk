@@ -1,0 +1,6 @@
+-- Exported, it could be imported under another name; it is a foreign
+-- declaration there too, never the runtime's `readFile`.
+export
+extern readFile : (path : String) -> <FileRead path> Result String String
+
+main = println 1

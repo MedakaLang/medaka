@@ -1,5 +1,5 @@
 # META
-source_lines=3203
+source_lines=3177
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -400,7 +400,7 @@ import types.tc_decls.{
 }
 import types.tc_foreign.{
   externDecls,
-  externSigsToMap,
+  addExternNames,
   ffiExternTypeRowsWith,
 }
 import types.tc_solve_entail.{
@@ -772,34 +772,18 @@ externSchemes mctx prelude decls =
   -- #2074: THIS function is the stdlib extern CATALOG builder — its one call
   -- site passes `runtimeDecls`, and `userExternSchemes` (`types/tc_module.mdk`) is the
   -- declaration-site sibling that handles the program under check.  So this is
-  -- the one seam where the set of names the emitter's `isAnyExtern` ladder will
-  -- answer for is known, and it is recorded here rather than re-derived.  See
-  -- `ffiIsBuiltinExternName` for what reads it and why.
+  -- the one seam where the set of catalog names is known, recorded here for
+  -- `catalogCallee` (`types/tc_grants.mdk`) and `ffiStampMode`.
   noteBuiltinExternNames mctx.mcGraph ds
   externSchemesGo mctx (stampTyOrigins prelude ds)
 
 -- Union, never replace: a driver may build the catalog seed more than once per
 -- process (`medaka test` runs several engines), and a later call carrying a
 -- shorter list must not shrink the set a guard is reading.
---
--- Each row records the catalog's written signature and the positions of its
--- argument binders, which `ffiCheckExternsShadow` and
--- `ffiCheckExternsCatalogRow` (#2163) both read: one map, so the two rules about
--- the same declaration cannot read two tables that fell out of step.
---
--- The signature's rows stay as written labels, not `List Atom`.  `atomsOfWritten`
--- resolves each bare label against `GraphCtx.effectDomains`, and this seam can
--- run before that registry is populated, so both sides are lifted at the check
--- seam, where the registry is the same for both.
---
--- Union means a re-seed REWRITES an existing row rather than skipping it — the two
--- seeds are the same `runtimeDecls` list, so the value is the same pair either
--- way, and preferring the later write keeps the map's contents a function of the
--- last seed rather than of call order.
 noteBuiltinExternNames : GraphCtx -> List Decl -> Unit
 noteBuiltinExternNames gctx ds =
   gctx.builtinExternNamesRef :=
-    externSigsToMap ds gctx.builtinExternNamesRef.value
+    addExternNames ds gctx.builtinExternNamesRef.value
 
 -- ── canonical checked FFI rows for backend input (#2174/#2135) ─────────────
 --
@@ -815,40 +799,33 @@ noteBuiltinExternNames gctx ds =
 --   * module emitters read `DeclEnvs.deData.deAliases`, projected at each module's
 --     own ordinal by the same visibility machinery the live typecheck used.
 --
--- The builtin subtraction is a lookup in the extern catalog `noteBuiltinExternNames`
--- seeds.  These producers run after their drive, so they read the catalog from the
--- interners, which hold the catalog of the graph record most recently minted or restored.  Lowering
--- therefore no longer independently scans `runtimeDecls` to decide whether a checked
--- declaration routes as a builtin.
+-- The module `runtime` is the catalog itself: its rows are the built-ins, which the
+-- emitters lower by their own catalog, so it has no foreign rows
+-- (`sourceExterns`).  Any other module's extern is a foreign call, whatever its name.
 -- Typed emitters use these canonical producers for checked extern facts.
 export
 checkedFfiExternTypeNames : List Decl ->
   List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNames decls =
   let denv = dataEnvFromDeclsGo 0 decls emptyDataEnv
-  ffiExternTypeRowsWith
-    interners.value.externCatalog.value
-    (aliasOwnAt 0 denv.deAliases)
-    decls
+  ffiExternTypeRowsWith (aliasOwnAt 0 denv.deAliases) decls
 
 export
 checkedFfiExternTypeNamesModules : DriveOutputs ->
   List (String, List Decl) ->
   List (String, (List (String, String), (List String, String)))
 checkedFfiExternTypeNamesModules o modules =
-  flatMap
-    (checkedFfiExternTypeNamesModule interners.value.externCatalog.value o)
-    modules
+  flatMap (checkedFfiExternTypeNamesModule o) modules
 
-checkedFfiExternTypeNamesModule : OrdMap (Ty, List (String, Int)) ->
-  DriveOutputs ->
+checkedFfiExternTypeNamesModule : DriveOutputs ->
   (String, List Decl) ->
   List (String, (List (String, String), (List String, String)))
-checkedFfiExternTypeNamesModule catalog o (mid, decls) =
+checkedFfiExternTypeNamesModule _ ("runtime", _) = []
+checkedFfiExternTypeNamesModule o (mid, decls) =
   let cur = ordOfIndex mid o.doOrdIndex
   let aliases =
     aliasOwnAt cur o.doFfiAliases ++ aliasUniverseAt cur o.doFfiAliases
-  ffiExternTypeRowsWith catalog aliases decls
+  ffiExternTypeRowsWith aliases decls
 
 -- Render accumulated type errors as `TYPE ERROR: <msg>` lines (in order of
 -- occurrence — typeErrors accumulates newest-first, so reverse).
@@ -1434,7 +1411,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
         freezeInterface
           gctx.crossRun
           gctx.graphRun
-          (externSigsToMap runtimeDecls omEmpty)
+          (addExternNames runtimeDecls omEmpty)
           (publishCore (coreOwnContexts coreCtx) coreSchemes.mbSchemes)
           (omMapValues (_ => ()) coreSchemes.mbStandaloneSchemes)
           (invocationViewOf coreCtx)
@@ -3248,7 +3225,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "externSigsToMap" false) (mem "ffiExternTypeRowsWith" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "directSuperGoals" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
@@ -3308,13 +3285,14 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "externSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PreludeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
 (DFunDef false "externSchemes" ((PVar "mctx") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "ds") (EApp (EVar "externDecls") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "noteBuiltinExternNames") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EApp (EVar "stampTyOrigins") (EVar "prelude")) (EVar "ds"))))))
 (DTypeSig false "noteBuiltinExternNames" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "externSigsToMap") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
+(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "addExternNames") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
 (DTypeSig true "checkedFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "checkedFfiExternTypeNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "denv") (EApp (EApp (EApp (EVar "dataEnvFromDeclsGo") (ELit (LInt 0))) (EVar "decls")) (EVar "emptyDataEnv"))) (DoExpr (EApp (EApp (EApp (EVar "ffiExternTypeRowsWith") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "externCatalog") "value")) (EApp (EApp (EVar "aliasOwnAt") (ELit (LInt 0))) (EFieldAccess (EVar "denv") "deAliases"))) (EVar "decls")))))
+(DFunDef false "checkedFfiExternTypeNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "denv") (EApp (EApp (EApp (EVar "dataEnvFromDeclsGo") (ELit (LInt 0))) (EVar "decls")) (EVar "emptyDataEnv"))) (DoExpr (EApp (EApp (EVar "ffiExternTypeRowsWith") (EApp (EApp (EVar "aliasOwnAt") (ELit (LInt 0))) (EFieldAccess (EVar "denv") "deAliases"))) (EVar "decls")))))
 (DTypeSig true "checkedFfiExternTypeNamesModules" (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "checkedFfiExternTypeNamesModules" ((PVar "o") (PVar "modules")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkedFfiExternTypeNamesModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "externCatalog") "value")) (EVar "o"))) (EVar "modules")))
-(DTypeSig false "checkedFfiExternTypeNamesModule" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))) (TyFun (TyCon "DriveOutputs") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))))
-(DFunDef false "checkedFfiExternTypeNamesModule" ((PVar "catalog") (PVar "o") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "cur") (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "o") "doOrdIndex"))) (DoLet false false (PVar "aliases") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")))) (DoExpr (EApp (EApp (EApp (EVar "ffiExternTypeRowsWith") (EVar "catalog")) (EVar "aliases")) (EVar "decls")))))
+(DFunDef false "checkedFfiExternTypeNamesModules" ((PVar "o") (PVar "modules")) (EApp (EApp (EVar "flatMap") (EApp (EVar "checkedFfiExternTypeNamesModule") (EVar "o"))) (EVar "modules")))
+(DTypeSig false "checkedFfiExternTypeNamesModule" (TyFun (TyCon "DriveOutputs") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
+(DFunDef false "checkedFfiExternTypeNamesModule" (PWild (PTuple (PLit (LString "runtime")) PWild)) (EListLit))
+(DFunDef false "checkedFfiExternTypeNamesModule" ((PVar "o") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "cur") (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "o") "doOrdIndex"))) (DoLet false false (PVar "aliases") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")))) (DoExpr (EApp (EApp (EVar "ffiExternTypeRowsWith") (EVar "aliases")) (EVar "decls")))))
 (DTypeSig false "typeErrorLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "typeErrorLines" ((PList)) (EListLit))
 (DFunDef false "typeErrorLines" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EBinOp "++" (ELit (LString "TYPE ERROR: ")) (EVar "e")) (EApp (EVar "typeErrorLines") (EVar "rest"))))
@@ -3396,7 +3374,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "collectModules" (PWild (PVar "base") (PList)) (EVar "base"))
 (DFunDef false "collectModules" ((PVar "collect") (PVar "base") (PCons (PTuple (PVar "mid") (PVar "extra")) (PVar "older"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "m") (PVar "x"))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "NotLastModule")) (EVar "m")) (EVar "x")) (EVar "acc")))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "LastModule")) (EVar "mid")) (EVar "extra")) (EVar "base"))) (EVar "older")))
 (DTypeSig false "checkCoreMemoized" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))))
-(DFunDef false "checkCoreMemoized" ((PVar "prev") (PVar "key") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "runtimeSeed")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "prev") "mcGraph")) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "cached") (EApp (EApp (EVar "$core.andThen") (EVar "key")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EVar "join"))))) (DoExpr (EMatch (EVar "cached") (arm (PCon "Some" (PVar "pi")) () (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") PWild (PVar "coreCtx")) (EApp (EApp (EApp (EVar "checkModuleFull") (EVar "prev")) (EVar "runtimeSeed")) (EVar "coreDecls"))) (DoExpr (EMatch (EApp (EVar "checkGraphFinish") (EVar "coreCtx")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in the prelude: ")) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "pi") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "freezeInterface") (EFieldAccess (EVar "gctx") "crossRun")) (EFieldAccess (EVar "gctx") "graphRun")) (EApp (EApp (EVar "externSigsToMap") (EVar "runtimeDecls")) (EVar "omEmpty"))) (EApp (EApp (EVar "publishCore") (EApp (EVar "coreOwnContexts") (EVar "coreCtx"))) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EVar "omMapValues") (ELam (PWild) (ELit LUnit))) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes"))) (EApp (EVar "invocationViewOf") (EVar "coreCtx")))) (DoExpr (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "seedPreludeInterface") (EVar "k")) (EListLit (ETuple (EListLit (EVar "join")) (EVar "pi"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EApp (EVar "graphLineageRun") (EFieldAccess (EApp (EVar "internersOf") (EVar "gctx")) "lineage"))) (EVar "pi")))))))))
+(DFunDef false "checkCoreMemoized" ((PVar "prev") (PVar "key") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "runtimeSeed")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "prev") "mcGraph")) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "cached") (EApp (EApp (EVar "$core.andThen") (EVar "key")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EVar "join"))))) (DoExpr (EMatch (EVar "cached") (arm (PCon "Some" (PVar "pi")) () (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") PWild (PVar "coreCtx")) (EApp (EApp (EApp (EVar "checkModuleFull") (EVar "prev")) (EVar "runtimeSeed")) (EVar "coreDecls"))) (DoExpr (EMatch (EApp (EVar "checkGraphFinish") (EVar "coreCtx")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in the prelude: ")) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "pi") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "freezeInterface") (EFieldAccess (EVar "gctx") "crossRun")) (EFieldAccess (EVar "gctx") "graphRun")) (EApp (EApp (EVar "addExternNames") (EVar "runtimeDecls")) (EVar "omEmpty"))) (EApp (EApp (EVar "publishCore") (EApp (EVar "coreOwnContexts") (EVar "coreCtx"))) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EVar "omMapValues") (ELam (PWild) (ELit LUnit))) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes"))) (EApp (EVar "invocationViewOf") (EVar "coreCtx")))) (DoExpr (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "seedPreludeInterface") (EVar "k")) (EListLit (ETuple (EListLit (EVar "join")) (EVar "pi"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EApp (EVar "graphLineageRun") (EFieldAccess (EApp (EVar "internersOf") (EVar "gctx")) "lineage"))) (EVar "pi")))))))))
 (DTypeSig false "continueFromInterface" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphRun") (TyFun (TyCon "PreludeInterface") (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))
 (DFunDef false "continueFromInterface" ((PVar "gctx") (PVar "run") (PVar "pi")) (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "corePub") (PVar "cross") (PVar "seed")) (EApp (EApp (EVar "thawInterface") (EVar "gctx")) (EVar "pi"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "tyvarCounter")) (EFieldAccess (EVar "seed") "grsTyvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "effvarCounter")) (EFieldAccess (EVar "seed") "grsEffvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "ctorExistentialsRef")) (EFieldAccess (EVar "seed") "grsCtorExistentials"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "anyExistentialsRef")) (EFieldAccess (EVar "seed") "grsAnyExistentials"))) (DoLet false false (PVar "restored") (EVariantUpdate "GraphCtx" (EVar "gctx") ((fa "crossRun" (EVar "cross")) (fa "graphRun" (EVar "run")) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "pi") "piExternNames")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))))) (DoLet false false (PVar "mctx") (EApp (EVar "initialModuleCtx") (EVar "restored"))) (DoExpr (EApp (EApp (EVar "seatInvocationView") (EVar "mctx")) (EFieldAccess (EVar "pi") "piInvocationView"))) (DoExpr (ETuple (EVar "bindings") (EVar "corePub") (EVar "mctx")))))
 (DTypeSig false "preludePreambleMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "String")) (TyCon "PreludePreamble")))))
@@ -3624,7 +3602,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "externSigsToMap" false) (mem "ffiExternTypeRowsWith" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "directSuperGoals" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
@@ -3684,13 +3662,14 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "externSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PreludeAnswer") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))))))
 (DFunDef false "externSchemes" ((PVar "mctx") (PVar "prelude") (PVar "decls")) (EBlock (DoLet false false (PVar "ds") (EApp (EVar "externDecls") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "noteBuiltinExternNames") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ds"))) (DoExpr (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EApp (EVar "stampTyOrigins") (EVar "prelude")) (EVar "ds"))))))
 (DTypeSig false "noteBuiltinExternNames" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "externSigsToMap") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
+(DFunDef false "noteBuiltinExternNames" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "gctx") "builtinExternNamesRef")) (EApp (EApp (EVar "addExternNames") (EVar "ds")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))
 (DTypeSig true "checkedFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "checkedFfiExternTypeNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "denv") (EApp (EApp (EApp (EVar "dataEnvFromDeclsGo") (ELit (LInt 0))) (EVar "decls")) (EVar "emptyDataEnv"))) (DoExpr (EApp (EApp (EApp (EVar "ffiExternTypeRowsWith") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "externCatalog") "value")) (EApp (EApp (EVar "aliasOwnAt") (ELit (LInt 0))) (EFieldAccess (EVar "denv") "deAliases"))) (EVar "decls")))))
+(DFunDef false "checkedFfiExternTypeNames" ((PVar "decls")) (EBlock (DoLet false false (PVar "denv") (EApp (EApp (EApp (EVar "dataEnvFromDeclsGo") (ELit (LInt 0))) (EVar "decls")) (EVar "emptyDataEnv"))) (DoExpr (EApp (EApp (EVar "ffiExternTypeRowsWith") (EApp (EApp (EVar "aliasOwnAt") (ELit (LInt 0))) (EFieldAccess (EVar "denv") "deAliases"))) (EVar "decls")))))
 (DTypeSig true "checkedFfiExternTypeNamesModules" (TyFun (TyCon "DriveOutputs") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "checkedFfiExternTypeNamesModules" ((PVar "o") (PVar "modules")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkedFfiExternTypeNamesModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "interners") "value") "externCatalog") "value")) (EVar "o"))) (EVar "modules")))
-(DTypeSig false "checkedFfiExternTypeNamesModule" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))) (TyFun (TyCon "DriveOutputs") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))))
-(DFunDef false "checkedFfiExternTypeNamesModule" ((PVar "catalog") (PVar "o") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "cur") (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "o") "doOrdIndex"))) (DoLet false false (PVar "aliases") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")))) (DoExpr (EApp (EApp (EApp (EVar "ffiExternTypeRowsWith") (EVar "catalog")) (EVar "aliases")) (EVar "decls")))))
+(DFunDef false "checkedFfiExternTypeNamesModules" ((PVar "o") (PVar "modules")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "checkedFfiExternTypeNamesModule") (EVar "o"))) (EVar "modules")))
+(DTypeSig false "checkedFfiExternTypeNamesModule" (TyFun (TyCon "DriveOutputs") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))))
+(DFunDef false "checkedFfiExternTypeNamesModule" (PWild (PTuple (PLit (LString "runtime")) PWild)) (EListLit))
+(DFunDef false "checkedFfiExternTypeNamesModule" ((PVar "o") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "cur") (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "o") "doOrdIndex"))) (DoLet false false (PVar "aliases") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")))) (DoExpr (EApp (EApp (EVar "ffiExternTypeRowsWith") (EVar "aliases")) (EVar "decls")))))
 (DTypeSig false "typeErrorLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "typeErrorLines" ((PList)) (EListLit))
 (DFunDef false "typeErrorLines" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EBinOp "++" (ELit (LString "TYPE ERROR: ")) (EVar "e")) (EApp (EVar "typeErrorLines") (EVar "rest"))))
@@ -3772,7 +3751,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "collectModules" (PWild (PVar "base") (PList)) (EVar "base"))
 (DFunDef false "collectModules" ((PVar "collect") (PVar "base") (PCons (PTuple (PVar "mid") (PVar "extra")) (PVar "older"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "m") (PVar "x"))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "NotLastModule")) (EVar "m")) (EVar "x")) (EVar "acc")))) (EApp (EApp (EApp (EApp (EVar "collect") (EVar "LastModule")) (EVar "mid")) (EVar "extra")) (EVar "base"))) (EVar "older")))
 (DTypeSig false "checkCoreMemoized" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))))
-(DFunDef false "checkCoreMemoized" ((PVar "prev") (PVar "key") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "runtimeSeed")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "prev") "mcGraph")) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "cached") (EApp (EApp (EVar "$core.andThen") (EVar "key")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EVar "join"))))) (DoExpr (EMatch (EVar "cached") (arm (PCon "Some" (PVar "pi")) () (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") PWild (PVar "coreCtx")) (EApp (EApp (EApp (EVar "checkModuleFull") (EVar "prev")) (EVar "runtimeSeed")) (EVar "coreDecls"))) (DoExpr (EMatch (EApp (EVar "checkGraphFinish") (EVar "coreCtx")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in the prelude: ")) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "pi") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "freezeInterface") (EFieldAccess (EVar "gctx") "crossRun")) (EFieldAccess (EVar "gctx") "graphRun")) (EApp (EApp (EVar "externSigsToMap") (EVar "runtimeDecls")) (EVar "omEmpty"))) (EApp (EApp (EVar "publishCore") (EApp (EVar "coreOwnContexts") (EVar "coreCtx"))) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EVar "omMapValues") (ELam (PWild) (ELit LUnit))) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes"))) (EApp (EVar "invocationViewOf") (EVar "coreCtx")))) (DoExpr (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "seedPreludeInterface") (EVar "k")) (EListLit (ETuple (EListLit (EVar "join")) (EVar "pi"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EApp (EVar "graphLineageRun") (EFieldAccess (EApp (EVar "internersOf") (EVar "gctx")) "lineage"))) (EVar "pi")))))))))
+(DFunDef false "checkCoreMemoized" ((PVar "prev") (PVar "key") (PVar "runtimeDecls") (PVar "coreDecls") (PVar "runtimeSeed")) (EBlock (DoLet false false (PVar "gctx") (EFieldAccess (EVar "prev") "mcGraph")) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "cached") (EApp (EApp (EVar "$core.andThen") (EVar "key")) (ELam ((PVar "k")) (EApp (EApp (EVar "preludeCacheHit") (EVar "k")) (EVar "join"))))) (DoExpr (EMatch (EVar "cached") (arm (PCon "Some" (PVar "pi")) () (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EFieldAccess (EVar "gctx") "graphRun")) (EVar "pi"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "coreSchemes") PWild (PVar "coreCtx")) (EApp (EApp (EApp (EVar "checkModuleFull") (EVar "prev")) (EVar "runtimeSeed")) (EVar "coreDecls"))) (DoExpr (EMatch (EApp (EVar "checkGraphFinish") (EVar "coreCtx")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in the prelude: ")) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "pi") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "freezeInterface") (EFieldAccess (EVar "gctx") "crossRun")) (EFieldAccess (EVar "gctx") "graphRun")) (EApp (EApp (EVar "addExternNames") (EVar "runtimeDecls")) (EVar "omEmpty"))) (EApp (EApp (EVar "publishCore") (EApp (EVar "coreOwnContexts") (EVar "coreCtx"))) (EFieldAccess (EVar "coreSchemes") "mbSchemes"))) (EApp (EApp (EVar "omMapValues") (ELam (PWild) (ELit LUnit))) (EFieldAccess (EVar "coreSchemes") "mbStandaloneSchemes"))) (EApp (EVar "invocationViewOf") (EVar "coreCtx")))) (DoExpr (EMatch (EVar "key") (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "seedPreludeInterface") (EVar "k")) (EListLit (ETuple (EListLit (EVar "join")) (EVar "pi"))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "continueFromInterface") (EVar "gctx")) (EApp (EVar "graphLineageRun") (EFieldAccess (EApp (EVar "internersOf") (EVar "gctx")) "lineage"))) (EVar "pi")))))))))
 (DTypeSig false "continueFromInterface" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GraphRun") (TyFun (TyCon "PreludeInterface") (TyTuple (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyCon "ModuleCtx"))))))
 (DFunDef false "continueFromInterface" ((PVar "gctx") (PVar "run") (PVar "pi")) (EBlock (DoLet false false (PTuple (PVar "bindings") (PVar "corePub") (PVar "cross") (PVar "seed")) (EApp (EApp (EVar "thawInterface") (EVar "gctx")) (EVar "pi"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "tyvarCounter")) (EFieldAccess (EVar "seed") "grsTyvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "effvarCounter")) (EFieldAccess (EVar "seed") "grsEffvarNext"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "ctorExistentialsRef")) (EFieldAccess (EVar "seed") "grsCtorExistentials"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "run") "anyExistentialsRef")) (EFieldAccess (EVar "seed") "grsAnyExistentials"))) (DoLet false false (PVar "restored") (EVariantUpdate "GraphCtx" (EVar "gctx") ((fa "crossRun" (EVar "cross")) (fa "graphRun" (EVar "run")) (fa "builtinExternNamesRef" (EApp (EVar "Ref") (EApp (EApp (EVar "IdMap.union") (EFieldAccess (EVar "pi") "piExternNames")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value"))))))) (DoLet false false (PVar "mctx") (EApp (EVar "initialModuleCtx") (EVar "restored"))) (DoExpr (EApp (EApp (EVar "seatInvocationView") (EVar "mctx")) (EFieldAccess (EVar "pi") "piInvocationView"))) (DoExpr (ETuple (EVar "bindings") (EVar "corePub") (EVar "mctx")))))
 (DTypeSig false "preludePreambleMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyTuple (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "String")) (TyCon "PreludePreamble")))))

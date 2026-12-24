@@ -1,0 +1,3 @@
+# `capabilities` as a value of `[agent]`.
+[agent]
+capabilities = true

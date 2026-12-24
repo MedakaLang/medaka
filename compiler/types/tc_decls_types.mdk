@@ -52,6 +52,7 @@ import types.tc_diag_text.{
   authorityParamAsTypeMsg,
   authorityTermAsTypeMsg,
   binderDomainMsg,
+  binderOrderMsg,
   binderDomainTypeMsg,
   binderNoDomainMsg,
   binderTypeMsg,
@@ -186,6 +187,7 @@ import types.effect_domain.{
   Param(..),
   canonParam,
   domainKey,
+  orderKey,
   extendParam,
   lookupAxis,
   subTopOf,
@@ -1237,9 +1239,10 @@ isStringTy : Ty -> Bool
 isStringTy (TyCon { tyConName = n }) = n == "String"
 isStringTy _ = False
 
--- Two Products are one domain only when their schemas agree.
+-- Two Products are one domain only when their schemas agree, and two Prefix
+-- labels only when they compare elements in one order.
 sameDomainTop : Param -> Param -> Bool
-sameDomainTop p q = domainKey p == domainKey q
+sameDomainTop p q = domainKey p == domainKey q && orderKey p == orderKey q
 
 sigVarsWithRows : List (String, Ref Effvar) -> SigVars -> SigVars
 sigVarsWithRows rows sv = SigVars { sv | svRows = rows ++ sv.svRows }
@@ -1261,18 +1264,27 @@ sigVarsUnion inner outer = SigVars {
 export
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
 reportBinderDomains mctx ty uses =
-  fold
-    (_ u =>
-      if anyList
-        (v => fst v == fst u && not (sameDomainTop (snd u) (snd v)))
-        uses then
-        pushTypeErrorAt
-          mctx
-          TAuthorityDomain
-          (firstTyLoc ty)
-          (binderDomainMsg (fst u)))
-    ()
+  each
+    (u =>
+      let clashes =
+        filter (v => fst v == fst u && not (sameDomainTop (snd u) (snd v))) uses
+      match clashes
+        v :: _ =>
+          pushTypeErrorAt
+            mctx
+            TAuthorityDomain
+            (firstTyLoc ty)
+            (domainClashMsg (fst u) (snd u) (snd v))
+        [] => ())
     uses
+
+-- Two labels of one shape that compare in different orders are named by their
+-- orders; the message is the same whichever of the two uses is met first.
+domainClashMsg : String -> Param -> Param -> String
+domainClashMsg n p q
+  | domainKey p /= domainKey q = binderDomainMsg n
+  | orderKey p < orderKey q = binderOrderMsg n (orderKey p, orderKey q)
+  | otherwise = binderOrderMsg n (orderKey q, orderKey p)
 
 -- A name is an authority binder of the signature only where something binds
 -- it: a named argument (of type `String`, else `checkAuthorityBinder` reports

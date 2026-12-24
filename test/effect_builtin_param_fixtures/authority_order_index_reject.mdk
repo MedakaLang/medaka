@@ -1,0 +1,17 @@
+-- An index admitted as a path is no authority at a label that compares text:
+-- `"a/*"` admits `.//a/x` as a path, and the text does not begin with `a/`.
+effect Store Prefix
+
+st : (p : String) -> <Store p> String
+st p = p
+
+data H (p : Authority FileRead) = H (String @p)
+
+go : H p -> <Store p> String
+go (H s) = st s
+
+h : H "a/*"
+h = H ".//a/x"
+
+main : <Store "a/*", Stdout> Unit
+main = println (go h)

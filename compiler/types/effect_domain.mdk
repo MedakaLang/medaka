@@ -397,6 +397,16 @@ domainKey (PProduct ax) =
     ++ joinWith ";" (map (a => lenKey (fst a) ++ domainKey (snd a)) ax)
     ++ ")"
 
+-- The order a Prefix domain compares its elements in: as text, as paths, or as
+-- program names.  It is part of the domain: one pattern admits different
+-- strings in each (`"a/*"` admits `.//a/x` as a path and `a/../x` as text), so
+-- an authority of one order says nothing at a label of another.
+export
+orderKey : Param -> String
+orderKey (PPath _) = "path"
+orderKey (PProgram _) = "program"
+orderKey _ = ""
+
 -- A group: its other axes (as a key that cannot collide, and as axes), its
 -- members on the regroup axis, `None` for the whole axis, and the axes of
 -- its first tuple, in schema order, that it is rebuilt in.

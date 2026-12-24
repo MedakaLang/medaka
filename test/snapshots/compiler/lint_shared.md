@@ -1,5 +1,5 @@
 # META
-source_lines=1376
+source_lines=1380
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -366,14 +366,17 @@ widenDirective : M.Map Int Int ->
   Comment ->
   Directive ->
   Directive
-widenDirective ends headEnds extents c (Directive (DScopeLine target) names)
+widenDirective ends headEnds extents c (Directive own (DScopeLine target) names)
   | target == commentLine c + 1 =
     let anchor = anchorLine extents target
     match M.get anchor ends
       Some lastLine =>
         let headLine = optionOr anchor (M.get anchor headEnds)
-        Directive (DScopeSpan target (max headLine (max target lastLine))) names
-      None => Directive (DScopeLine target) names
+        Directive
+          own
+          (DScopeSpan target (max headLine (max target lastLine)))
+          names
+      None => Directive own (DScopeLine target) names
 widenDirective _ _ _ _ d = d
 
 dirToList : Option Directive -> List Directive
@@ -417,12 +420,13 @@ parseDirectiveBody line s =
 -- the regexes for text that can match one.
 parseDirectiveKeyword : Int -> String -> Option Directive
 parseDirectiveKeyword line s = match matchKeyword lintDisableNextLineRe s
-  Some names => Some (Directive (DScopeLine (line + 1)) (parseRuleNames names))
+  Some names =>
+    Some (Directive line (DScopeLine (line + 1)) (parseRuleNames names))
   None => match matchKeyword lintDisableLineRe s
-    Some names => Some (Directive (DScopeLine line) (parseRuleNames names))
+    Some names => Some (Directive line (DScopeLine line) (parseRuleNames names))
     None =>
       map
-        (names => Directive DScopeFile (parseRuleNames names))
+        (names => Directive line DScopeFile (parseRuleNames names))
         (matchKeyword lintDisableFileRe s)
 
 -- If `s` matches `re` (`keywordRe`'s keyword-plus-boundary shape), return the
@@ -1520,7 +1524,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "afterComments" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "afterComments" ((PVar "extents") (PVar "t")) (EMatch (EApp (EApp (EVar "M.get") (EVar "t")) (EVar "extents")) (arm (PCon "Some" (PTuple (PVar "lastLine") PWild)) () (EMatch (EApp (EApp (EVar "M.get") (EBinOp "+" (EVar "lastLine") (ELit (LInt 1)))) (EVar "extents")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "afterComments") (EVar "extents")) (EBinOp "+" (EVar "lastLine") (ELit (LInt 1))))) (arm (PCon "None") () (EVar "lastLine")))) (arm (PCon "None") () (EBinOp "-" (EVar "t") (ELit (LInt 1))))))
 (DTypeSig false "widenDirective" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyCon "Comment") (TyFun (TyCon "Directive") (TyCon "Directive")))))))
-(DFunDef false "widenDirective" ((PVar "ends") (PVar "headEnds") (PVar "extents") (PVar "c") (PCon "Directive" (PCon "DScopeLine" (PVar "target")) (PVar "names"))) (EIf (EBinOp "==" (EVar "target") (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "anchor") (EApp (EApp (EVar "anchorLine") (EVar "extents")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "ends")) (arm (PCon "Some" (PVar "lastLine")) () (EBlock (DoLet false false (PVar "headLine") (EApp (EApp (EVar "optionOr") (EVar "anchor")) (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "headEnds")))) (DoExpr (EApp (EApp (EVar "Directive") (EApp (EApp (EVar "DScopeSpan") (EVar "target")) (EApp (EApp (EVar "max") (EVar "headLine")) (EApp (EApp (EVar "max") (EVar "target")) (EVar "lastLine"))))) (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EVar "target"))) (EVar "names")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "widenDirective" ((PVar "ends") (PVar "headEnds") (PVar "extents") (PVar "c") (PCon "Directive" (PVar "own") (PCon "DScopeLine" (PVar "target")) (PVar "names"))) (EIf (EBinOp "==" (EVar "target") (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "anchor") (EApp (EApp (EVar "anchorLine") (EVar "extents")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "ends")) (arm (PCon "Some" (PVar "lastLine")) () (EBlock (DoLet false false (PVar "headLine") (EApp (EApp (EVar "optionOr") (EVar "anchor")) (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "headEnds")))) (DoExpr (EApp (EApp (EApp (EVar "Directive") (EVar "own")) (EApp (EApp (EVar "DScopeSpan") (EVar "target")) (EApp (EApp (EVar "max") (EVar "headLine")) (EApp (EApp (EVar "max") (EVar "target")) (EVar "lastLine"))))) (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "Directive") (EVar "own")) (EApp (EVar "DScopeLine") (EVar "target"))) (EVar "names")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "widenDirective" (PWild PWild PWild PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "dirToList" (TyFun (TyApp (TyCon "Option") (TyCon "Directive")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "dirToList" ((PCon "None")) (EListLit))
@@ -1538,7 +1542,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "parseDirectiveBody" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
 (DFunDef false "parseDirectiveBody" ((PVar "line") (PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "lint-"))) (EVar "s")) (EApp (EApp (EVar "parseDirectiveKeyword") (EVar "line")) (EVar "s")) (EVar "None")))
 (DTypeSig false "parseDirectiveKeyword" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
-(DFunDef false "parseDirectiveKeyword" ((PVar "line") (PVar "s")) (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableNextLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EVar "line"))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "names")) (EApp (EApp (EVar "Directive") (EVar "DScopeFile")) (EApp (EVar "parseRuleNames") (EVar "names"))))) (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableFileRe")) (EVar "s"))))))))
+(DFunDef false "parseDirectiveKeyword" ((PVar "line") (PVar "s")) (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableNextLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EApp (EVar "DScopeLine") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EApp (EVar "DScopeLine") (EVar "line"))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "names")) (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EVar "DScopeFile")) (EApp (EVar "parseRuleNames") (EVar "names"))))) (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableFileRe")) (EVar "s"))))))))
 (DTypeSig false "matchKeyword" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "matchKeyword" ((PVar "re") (PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "g")) PWild) () (EApp (EVar "Some") (EApp (EVar "trimWs") (EFieldAccess (EVar "g") "text")))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "parseRuleNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1963,7 +1967,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "afterComments" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "afterComments" ((PVar "extents") (PVar "t")) (EMatch (EApp (EApp (EVar "M.get") (EVar "t")) (EVar "extents")) (arm (PCon "Some" (PTuple (PVar "lastLine") PWild)) () (EMatch (EApp (EApp (EVar "M.get") (EBinOp "+" (EVar "lastLine") (ELit (LInt 1)))) (EVar "extents")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "afterComments") (EVar "extents")) (EBinOp "+" (EVar "lastLine") (ELit (LInt 1))))) (arm (PCon "None") () (EVar "lastLine")))) (arm (PCon "None") () (EBinOp "-" (EVar "t") (ELit (LInt 1))))))
 (DTypeSig false "widenDirective" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyTuple (TyCon "Int") (TyCon "Bool"))) (TyFun (TyCon "Comment") (TyFun (TyCon "Directive") (TyCon "Directive")))))))
-(DFunDef false "widenDirective" ((PVar "ends") (PVar "headEnds") (PVar "extents") (PVar "c") (PCon "Directive" (PCon "DScopeLine" (PVar "target")) (PVar "names"))) (EIf (EBinOp "==" (EVar "target") (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "anchor") (EApp (EApp (EVar "anchorLine") (EVar "extents")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "ends")) (arm (PCon "Some" (PVar "lastLine")) () (EBlock (DoLet false false (PVar "headLine") (EApp (EApp (EVar "optionOr") (EVar "anchor")) (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "headEnds")))) (DoExpr (EApp (EApp (EVar "Directive") (EApp (EApp (EVar "DScopeSpan") (EVar "target")) (EApp (EApp (EMethodRef "max") (EVar "headLine")) (EApp (EApp (EMethodRef "max") (EVar "target")) (EVar "lastLine"))))) (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EVar "target"))) (EVar "names")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "widenDirective" ((PVar "ends") (PVar "headEnds") (PVar "extents") (PVar "c") (PCon "Directive" (PVar "own") (PCon "DScopeLine" (PVar "target")) (PVar "names"))) (EIf (EBinOp "==" (EVar "target") (EBinOp "+" (EApp (EVar "commentLine") (EVar "c")) (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "anchor") (EApp (EApp (EVar "anchorLine") (EVar "extents")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "ends")) (arm (PCon "Some" (PVar "lastLine")) () (EBlock (DoLet false false (PVar "headLine") (EApp (EApp (EVar "optionOr") (EVar "anchor")) (EApp (EApp (EVar "M.get") (EVar "anchor")) (EVar "headEnds")))) (DoExpr (EApp (EApp (EApp (EVar "Directive") (EVar "own")) (EApp (EApp (EVar "DScopeSpan") (EVar "target")) (EApp (EApp (EMethodRef "max") (EVar "headLine")) (EApp (EApp (EMethodRef "max") (EVar "target")) (EVar "lastLine"))))) (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "Directive") (EVar "own")) (EApp (EVar "DScopeLine") (EVar "target"))) (EVar "names")))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "widenDirective" (PWild PWild PWild PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "dirToList" (TyFun (TyApp (TyCon "Option") (TyCon "Directive")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "dirToList" ((PCon "None")) (EListLit))
@@ -1981,7 +1985,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "parseDirectiveBody" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
 (DFunDef false "parseDirectiveBody" ((PVar "line") (PVar "s")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "lint-"))) (EVar "s")) (EApp (EApp (EVar "parseDirectiveKeyword") (EVar "line")) (EVar "s")) (EVar "None")))
 (DTypeSig false "parseDirectiveKeyword" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Directive")))))
-(DFunDef false "parseDirectiveKeyword" ((PVar "line") (PVar "s")) (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableNextLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EVar "Directive") (EApp (EVar "DScopeLine") (EVar "line"))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "names")) (EApp (EApp (EVar "Directive") (EVar "DScopeFile")) (EApp (EVar "parseRuleNames") (EVar "names"))))) (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableFileRe")) (EVar "s"))))))))
+(DFunDef false "parseDirectiveKeyword" ((PVar "line") (PVar "s")) (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableNextLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EApp (EVar "DScopeLine") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableLineRe")) (EVar "s")) (arm (PCon "Some" (PVar "names")) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EApp (EVar "DScopeLine") (EVar "line"))) (EApp (EVar "parseRuleNames") (EVar "names"))))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "names")) (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EVar "DScopeFile")) (EApp (EVar "parseRuleNames") (EVar "names"))))) (EApp (EApp (EVar "matchKeyword") (EVar "lintDisableFileRe")) (EVar "s"))))))))
 (DTypeSig false "matchKeyword" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "matchKeyword" ((PVar "re") (PVar "s")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "reFind") (EVar "re")) (EVar "s"))) (ELam ((PVar "m")) (EMatch (EFieldAccess (EVar "m") "groups") (arm (PCons (PCon "Some" (PVar "g")) PWild) () (EApp (EVar "Some") (EApp (EVar "trimWs") (EFieldAccess (EVar "g") "text")))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "parseRuleNames" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))

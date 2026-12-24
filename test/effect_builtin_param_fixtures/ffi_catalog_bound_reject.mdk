@@ -1,0 +1,7 @@
+-- A program's `extern` is its own foreign declaration, whatever its name: it is
+-- never the runtime's `readFile` with the bound of the call left out.
+extern readFile : String -> <FileRead> Result String String
+
+extern rename : (src : String) -> String -> <FileWrite src, FileWrite> Result String Unit
+
+main = println 1

@@ -1,0 +1,5 @@
+# One label on two lines.
+[agent.capabilities]
+Stdout = true
+Exec = "echo"
+Exec = "printf"

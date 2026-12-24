@@ -116,6 +116,8 @@ splitCommaGo : Array Char -> Int -> Int -> Int -> Int -> List String
 -- lint-disable-next-line rule-threaded-invariant
 splitCommaGo cs n start i depth
   | i >= n = [sliceStr cs start n]
+  | arrayGetUnsafe i cs == '"' =
+    splitCommaGo cs n start (afterQuote cs n (i + 1)) depth
   | arrayGetUnsafe i cs == '{' = splitCommaGo cs n start (i + 1) (depth + 1)
   | arrayGetUnsafe i cs == '}' = splitCommaGo cs n start (i + 1) (depth - 1)
   | arrayGetUnsafe i cs == ',' && depth == 0 =
@@ -208,6 +210,7 @@ splitSemiGo cs n start0 i0 = go start0 i0
   where
     go start i
       | i >= n = [sliceStr cs start n]
+      | arrayGetUnsafe i cs == '"' = go start (afterQuote cs n (i + 1))
       | arrayGetUnsafe i cs == ';' = sliceStr cs start i :: go (i + 1) (i + 1)
       | otherwise = go start (i + 1)
 
@@ -226,12 +229,24 @@ rhsIsSet rhs =
   let n = stringLength rhs
   n >= 2 && stringSlice 0 1 rhs == "{" && stringSlice (n - 1) n rhs == "}"
 
--- Index of the first '=' in the char array, or None.
+-- The index after the `"` that closes a quoted pattern opened before [i], or
+-- [n] when none does.  A separator inside the quotes is part of the pattern:
+-- `FileRead="in/a=b,c"` is one entry.
+afterQuote : Array Char -> Int -> Int -> Int
+afterQuote cs n i0 = go i0
+  where
+    go i
+      | i >= n = n
+      | arrayGetUnsafe i cs == '"' = i + 1
+      | otherwise = go (i + 1)
+
+-- Index of the first '=' outside quotes in the char array, or None.
 splitOnFirstEq : Array Char -> Int -> Int -> Option Int
 splitOnFirstEq cs n i0 = go i0
   where
     go i
       | i >= n = None
+      | arrayGetUnsafe i cs == '"' = go (afterQuote cs n (i + 1))
       | arrayGetUnsafe i cs == '=' = Some i
       | otherwise = go (i + 1)
 

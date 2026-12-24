@@ -1,0 +1,25 @@
+-- One authority at two labels of one order, paths here and text below, and a
+-- path-qualified value at a text label granted whole.
+effect Store Prefix
+effect Audit Prefix
+
+data H (p : Authority FileRead) = H (String @p)
+
+copy : H p -> <FileRead p, FileWrite p> Result String Unit
+copy (H s) = match readFile s
+  Ok text => writeFile s text
+  Err e => Err e
+
+st : (p : String) -> <Store p, Audit p> String
+st p = p
+
+un : H p -> String @p
+un (H s) = s
+
+h : H "a/*"
+h = H "./a/x"
+
+main : <FileRead "a/*", FileWrite "a/*", Store, Audit, Stdout> Unit
+main =
+  println (debug (copy h))
+  println (st (un h))
