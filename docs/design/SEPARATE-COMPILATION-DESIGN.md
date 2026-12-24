@@ -1,7 +1,7 @@
 # Separate compilation of the compiler: units and stored checks
 
-**Status:** the default of a compiler build outside CI since 2026-12-24 (adopted under
-decision-triage, see §6). Direction chosen by Val on 2026-12-23 (option C of the
+**Status:** LIVE, the default of a compiler build outside CI (since 2026-12-24, adopted
+under decision-triage, see §6). Direction chosen by Val on 2026-12-23 (option C of the
 build-speed discussion: GHC-style separate native compilation, with function bodies in
 interfaces). CI and a release link the whole program; `MEDAKA_BUILD_UNITS=0` and
 `MEDAKA_STORE_CUTOFF=0` give that build anywhere. Measurements are in `archive/perf/`
