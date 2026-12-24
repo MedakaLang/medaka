@@ -2450,7 +2450,7 @@ helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
   [(WasmType "str", 5), (WasmType "u8arr", 6)]
 helperNamedUses _ "strLeafRuntimeLines" =
-  [(WasmType "str", 52), (WasmType "u8arr", 83)]
+  [(WasmType "str", 52), (WasmType "u8arr", 81)]
 helperNamedUses _ "strConcatRuntimeLines" =
   [(WasmType "C_Cons", 9), (WasmType "str", 8), (WasmType "u8arr", 5)]
 helperNamedUses _ "appendRuntimeLines" =
@@ -3788,7 +3788,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "closApplyLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "argarr"))) (ELit (LInt 23))) (ETuple (EApp (EVar "WasmType") (ELit (LString "clos"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "codety"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "boxint"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioStrRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 5))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 6)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "strLeafRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 52))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 83)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "strLeafRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 52))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 81)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strConcatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 8))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 5)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "appendRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 15))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "stderrRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 4)))))
@@ -4781,7 +4781,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "closApplyLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "argarr"))) (ELit (LInt 23))) (ETuple (EApp (EVar "WasmType") (ELit (LString "clos"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "codety"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "boxint"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "ioStrRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 5))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 6)))))
-(DFunDef false "helperNamedUses" (PWild (PLit (LString "strLeafRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 52))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 83)))))
+(DFunDef false "helperNamedUses" (PWild (PLit (LString "strLeafRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 52))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 81)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "strConcatRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 9))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 8))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 5)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "appendRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "C_Cons"))) (ELit (LInt 15))) (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3)))))
 (DFunDef false "helperNamedUses" (PWild (PLit (LString "stderrRuntimeLines"))) (EListLit (ETuple (EApp (EVar "WasmType") (ELit (LString "str"))) (ELit (LInt 3))) (ETuple (EApp (EVar "WasmType") (ELit (LString "u8arr"))) (ELit (LInt 4)))))
