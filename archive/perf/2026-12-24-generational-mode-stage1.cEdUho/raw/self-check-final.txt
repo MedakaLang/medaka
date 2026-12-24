@@ -1,0 +1,15 @@
+# Final tree against main 504dfb06e, sources of main; libgc with its default page tables.
+abgc mainnow1:  62755269020,,instructions:u,19867122492,100.00,, 19867.12,msec,task-clock,19867122492,100.00,1.213,CPUs utilized  2091248 KB 16.37 s
+abgc mainnow2:  62749746553,,instructions:u,19575307288,100.00,, 19575.31,msec,task-clock,19575307288,100.00,1.248,CPUs utilized  2091344 KB 15.68 s
+abgc p18off1:  63056301904,,instructions:u,19207695958,100.00,, 19207.70,msec,task-clock,19207695958,100.00,1.208,CPUs utilized  2091348 KB 15.90 s
+abgc p18off2:  63072374201,,instructions:u,20786958083,100.00,, 20786.96,msec,task-clock,20786958083,100.00,1.231,CPUs utilized  2091076 KB 16.87 s
+abgc p18gen1:  58310001539,,instructions:u,17230573775,100.00,, 17230.57,msec,task-clock,17230573775,100.00,1.035,CPUs utilized  1538352 KB 16.64 s
+abgc p18gen2:  58288423209,,instructions:u,15957198274,100.00,, 15957.20,msec,task-clock,15957198274,100.00,1.076,CPUs utilized  1457152 KB 14.83 s
+# The same binary but libgc built LOG_PHT_ENTRIES=21 (dropped).
+abgc p21off1:  63066652373,,instructions:u,19404439916,100.00,, 19404.44,msec,task-clock,19404439916,100.00,1.135,CPUs utilized  2093000 KB 17.09 s
+abgc p21off2:  63058546931,,instructions:u,22682400075,100.00,, 22682.40,msec,task-clock,22682400075,100.00,1.121,CPUs utilized  2093988 KB 20.22 s
+abgc p21gen1:  57851417459,,instructions:u,17433786783,100.00,, 17433.79,msec,task-clock,17433786783,100.00,0.981,CPUs utilized  1515384 KB 17.76 s
+abgc p21gen2:  57841275656,,instructions:u,16963006222,100.00,, 16963.01,msec,task-clock,16963006222,100.00,1.001,CPUs utilized  1572312 KB 16.95 s
+# Final barrier with the declaration marked inaccessiblememonly (not kept).
+abgc attroff1:  63076021464,,instructions:u,20151880504,100.00,, 20151.88,msec,task-clock,20151880504,100.00,1.273,CPUs utilized  2090708 KB 15.83 s
+abgc attroff2:  63068271921,,instructions:u,20388689750,100.00,, 20388.69,msec,task-clock,20388689750,100.00,1.277,CPUs utilized  2091788 KB 15.96 s

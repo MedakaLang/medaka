@@ -3,7 +3,7 @@
 # both run with generational mode off: median of three instruction counts (GC_MARKERS=1) and
 # output identity; then the branch's binary with the mode on at 1 and at 64.
 W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
-BASE=/var/tmp/medaka-scratch/claude-0/s/494135885529/gc-base
+BASE=/var/tmp/medaka-scratch/claude-0/s/494135885529/main-now
 O=$1
 B="$W/archive/perf/2026-11-10-ocaml-haskell-baseline.1uUYEL/mdk"
 R="$W/archive/perf/2026-12-18-sigaltstack-root.qmc6uf/bench_renames.sh"

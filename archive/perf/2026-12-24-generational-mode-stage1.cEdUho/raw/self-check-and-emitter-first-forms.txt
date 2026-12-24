@@ -1,3 +1,4 @@
+# Rounds taken on earlier forms of the branch, against base f98f33bf2, with libgc built LOG_PHT_ENTRIES=21.
 abgc base1:  61911122726,,instructions:u,21997163807,100.00,, 21997.16,msec,task-clock,21997163807,100.00,1.242,CPUs utilized  2075244 KB 17.68 s
 abgc off1:  62005391088,,instructions:u,21274574018,100.00,, 21274.57,msec,task-clock,21274574018,100.00,1.285,CPUs utilized  2083324 KB 16.55 s
 abgc gen1:  57082878632,,instructions:u,20180523681,100.00,, 20180.52,msec,task-clock,20180523681,100.00,1.071,CPUs utilized  1440288 KB 18.84 s

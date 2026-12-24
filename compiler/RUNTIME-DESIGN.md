@@ -843,9 +843,13 @@ adds is a write barrier. The contract is in one place, the comment on
 - a store into a cell the storing function did not allocate (a cell read out of
   another cell, or passed in) is followed by a barrier call before the next
   allocation. Generated code has two such stores, `setRef` and
-  `arraySetUnsafe` (`emitStoreBarrier`, `compiler/backend/llvm_emit.mdk`), and
-  tests the stored word's tag bit before the call, so a store of an immediate
-  costs nothing. The runtime's C helpers call `mdk_gc_wb` at their own stores;
+  `arraySetUnsafe`, and writes one call after each (`emitStoreBarrier`,
+  `compiler/backend/llvm_emit.mdk`). The call is `mdk_gc_wb_val`, which is
+  inlined at the link and tests the stored word's tag bit first, so a store of
+  an immediate reads no memory. The emitter writes no test of its own: that
+  would be a branch on a stored word in the IR of functions whose source has
+  none, which `pds/test/constant_time_signing.sh` counts in the signing
+  closure. The runtime's C helpers call `mdk_gc_wb` at their own stores;
 - a function that fills a cell it allocated and still holds writes no barrier,
   however many allocations lie between: constructors, array builders,
   tail-construction holes, the closures of a recursive group. That rests on
@@ -854,6 +858,9 @@ adds is a write barrier. The contract is in one place, the comment on
   exactly this pattern in its own clients.
 
 With the mode off a barrier is a test of the stored word, a load and a branch.
+The mode's own code, its check included, is compiled into the runtime only
+against the vendored libgc's headers: a program built against an installed
+libgc does not carry it.
 
 The mode is armed only when the program itself calls
 `mdk_gc_barriers_emitted`, which the emitter writes at the head of

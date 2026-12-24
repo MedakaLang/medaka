@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: abgc.sh <medaka binary> <label>: one `check` of the snapshot tree with the default collector.
 BIN=$1; LABEL=$2
-T=/var/tmp/medaka-scratch/claude-0/s/494135885529/gc-base
+T=/var/tmp/medaka-scratch/claude-0/s/494135885529/main-now
 OUT=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad/m.abgc.$LABEL
 systemd-run --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 timeout 600 \
   perf stat -x, -e instructions:u,task-clock -o $OUT.stat /usr/bin/time -f "%M KB %e s" -o $OUT.time "$BIN" check "$T/compiler/driver/medaka_cli.mdk" > $OUT.out 2> $OUT.err
