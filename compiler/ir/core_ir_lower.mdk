@@ -3069,7 +3069,7 @@ sortByOrdinal fs =
 -- every declared label appears exactly once among the written ones, and vice versa.
 -- Lengths equal + every declared label written => a permutation, because the
 -- typechecker already rejects a literal that names the same field twice
--- (T-DUPLICATE-FIELD) or one the record does not declare (T-UNKNOWN-FIELD).
+-- (T-REPEATED-FIELD) or one the record does not declare (T-UNKNOWN-FIELD).
 isPermutationOf : List String -> List String -> Bool
 isPermutationOf written labels =
   listLen written == listLen labels && allList (l => contains l written) labels
