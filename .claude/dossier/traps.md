@@ -274,7 +274,7 @@ mawk-as-awk boxes and macOS's non-gawk `awk`, so the portable form is the defaul
 
 ⚠️ **[DG-REMOVED]** Eight constructs were REMOVED and are now hard parse errors
 (`function`, `let mut`, backtick infix, `record`, let-else, named impls, `default impl`, and
-the `@Name` impl-hint), gated by `test/check_removed_constructs.sh`. Six have a dedicated
+the `@Name` impl-hint), gated by `test/check_removed_constructs_test.mdk`. Six have a dedicated
 located parser diagnostic naming the replacement; ⚠️ **`let-else` does NOT** — it fails with a
 generic *"unexpected `else`; expected a dedent"* that unrelated broken code also produces, so
 don't read that message as a parser bug. `@Name` has no replacement (named instances are gone).

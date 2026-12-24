@@ -1,5 +1,5 @@
 # CHECK-REMOVED-CONSTRUCTS-LEDGER.txt — expected findings for
-# check_removed_constructs.sh, one per line.
+# check_removed_constructs_test.mdk, one per line.
 #
 # This is a LEDGER, not a skip-list. The distinction is the whole point (see
 # test/CI-COVERAGE-EXCEPTIONS.txt for the canonical statement of it): a
@@ -21,7 +21,7 @@
 # acceptable with a task number next to it and an owner fixing it.
 #
 # Format (tab-separated):  <path>\t<construct>\t<reason>
-# <construct> is the TIER1/TIER2 label check_removed_constructs.sh emits:
+# <construct> is the label check_removed_constructs_test.mdk emits:
 # let_mut, record_keyword, function_keyword, backtick_infix, default_impl,
 # named_impl, bench_keyword, let_else, at_name_hint.
 
