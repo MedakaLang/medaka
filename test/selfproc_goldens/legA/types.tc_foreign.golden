@@ -1,9 +1,11 @@
 addExternNames : List Decl -> Map String Unit -> Map String Unit
+bindForeignSymbol : ModuleCtx -> ExternDecl -> ExternBind -> Unit
 declExternNames : List Decl -> List String
 directExternSigs : List Decl -> List (String, Ty)
 externDecls : List Decl -> List Decl
 ffiCheckExternPos : ModuleCtx -> String -> Option Loc -> Ty -> Unit
 ffiCheckExternSig : ModuleCtx -> String -> Option Loc -> Ty -> Unit
+ffiCheckExternSymbols : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsCrossable : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsGo : ModuleCtx -> List Decl -> Unit
 ffiCheckExternsLabelled : ModuleCtx -> Bool -> List Decl -> Unit

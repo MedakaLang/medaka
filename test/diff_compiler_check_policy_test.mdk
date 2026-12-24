@@ -256,6 +256,24 @@ test "diff_compiler_check_policy: golden verdicts" = expectEach [
       "extern_two_imports_reject",
   ),
   (
+    "qualified-method-reject",
+    policyCase
+      "qualified-method-reject"
+      "test/check_policy_fixtures/qualified_method_plugin.mdk"
+      "Log"
+      "transform"
+      "qualified_method_reject",
+  ),
+  (
+    "qualified-method-accept",
+    policyCase
+      "qualified-method-accept"
+      "test/check_policy_fixtures/qualified_method_plugin.mdk"
+      "Log"
+      "quiet"
+      "qualified_method_accept",
+  ),
+  (
     "imported-builtin-accept",
     policyCase
       "imported-builtin-accept"

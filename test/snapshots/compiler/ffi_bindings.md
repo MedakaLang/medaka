@@ -1,5 +1,5 @@
 # META
-source_lines=285
+source_lines=316
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration rules for a user `extern`'s host bindings and declared row,
@@ -32,6 +32,7 @@ import types.repr.{ppTy}
 import support.util.{
   generatedExternSpelling,
   anyList,
+  joinWith,
   contains,
   filterList,
   startsWith,
@@ -151,7 +152,7 @@ ffiSymbolDiags d b = match b.ebHost
           (Some b.ebLoc)
           (ffiCSymbolMsg d.edName b.ebSymbol (isEmptyBinds d)),
       ]
-    else if startsWith "mdk_" b.ebSymbol then
+    else if isRuntimeSymbol b.ebSymbol then
       [
         FfiDiag
           TFfiReservedName
@@ -166,6 +167,12 @@ ffiSymbolDiags d b = match b.ebHost
     else
       [FfiDiag TFfiJsName (Some b.ebLoc) (ffiJsNameMsg d.edName b.ebSymbol)]
   _ => []
+
+-- A symbol the runtime or the code generator defines in every program: an extern
+-- that bound one would call it with a signature of its own.
+isRuntimeSymbol : String -> Bool
+isRuntimeSymbol sym =
+  sym == "main" || startsWith "mdk_" sym || startsWith "__mdk_" sym
 
 isEmptyBinds : ExternDecl -> Bool
 isEmptyBinds d = match d.edBinds
@@ -274,7 +281,31 @@ ffiReservedMsg n sym implied =
       "rename the extern, or bind another symbol with `bind c \"<symbol>\"`"
     else
       "bind another symbol"
-  "foreign declaration `\{n}` claims a reserved name: its C symbol `\{sym}` is in the `mdk_` prefix, the runtime's own C symbol namespace; \{fix}"
+  let why =
+    if sym == "main" then
+      "is the program's own entry point"
+    else if startsWith "__mdk_" sym then
+      "is in the `__mdk_` prefix, the runtime's own C symbol namespace"
+    else
+      "is in the `mdk_` prefix, the runtime's own C symbol namespace"
+  "foreign declaration `\{n}` claims a reserved name: its C symbol `\{sym}` \{why}; \{fix}"
+
+-- [first] is the declaration that bound [sym] already, and [owner] its module when
+-- that is another one.
+export
+ffiSymbolSignatureMsg : (String, (List String, String)) ->
+  String ->
+  (String, (List String, String)) ->
+  Option String ->
+  String
+ffiSymbolSignatureMsg (n, heads) sym (firstName, firstHeads) owner =
+  let place = match owner
+    Some m => " in module `\{m}`"
+    None => ""
+  "foreign declaration `\{n}` binds the C symbol `\{sym}` as `\{ffiHeadsText heads}`, but `\{firstName}`\{place} binds it as `\{ffiHeadsText firstHeads}`; one C symbol is one C function, so give both declarations the same signature, or bind one of them to another symbol"
+
+ffiHeadsText : (List String, String) -> String
+ffiHeadsText (args, ret) = joinWith " -> " (args ++ [ret])
 
 export
 ffiNonCrossableMsg : String -> Ty -> String
@@ -292,7 +323,7 @@ ffiGeneratedNameMsg written =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "Loc" false) (mem "Ty" false) (mem "TyConOrigin" true) (mem "externBindings" false) (mem "firstTyLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
-(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "joinWith" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isApos" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLowerAscii" false))))
 (DData Public "FfiDiag" () ((variant "FfiDiag" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
@@ -322,7 +353,9 @@ ffiGeneratedNameMsg written =
 (DFunDef false "ffiClauseDiags" (PWild PWild (PList)) (EListLit))
 (DFunDef false "ffiClauseDiags" ((PVar "n") (PVar "seen") (PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "ffiHosts"))) (EBinOp "::" (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnknownHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiUnknownHostMsg") (EVar "n")) (EFieldAccess (EVar "b") "ebHost"))) (EApp (EApp (EApp (EVar "ffiClauseDiags") (EVar "n")) (EVar "seen")) (EVar "rest"))) (EIf (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiDuplicateHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiDuplicateHostMsg") (EVar "n")) (EFieldAccess (EVar "b") "ebHost"))) (EApp (EApp (EApp (EVar "ffiClauseDiags") (EVar "n")) (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "ffiClauseDiags") (EVar "n")) (EBinOp "::" (EFieldAccess (EVar "b") "ebHost") (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "ffiSymbolDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyCon "ExternBind") (TyApp (TyCon "List") (TyCon "FfiDiag")))))
-(DFunDef false "ffiSymbolDiags" ((PVar "d") (PVar "b")) (EMatch (EFieldAccess (EVar "b") "ebHost") (arm (PLit (LString "c")) () (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isCIdentStart")) (EVar "isCIdentChar")) (EFieldAccess (EVar "b") "ebSymbol"))) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiCSymbol")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiCSymbolMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "mdk_"))) (EFieldAccess (EVar "b") "ebSymbol")) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiReservedName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiReservedMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EListLit)))) (arm (PLit (LString "js")) () (EIf (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isJsIdentStart")) (EVar "isJsIdentChar")) (EFieldAccess (EVar "b") "ebSymbol")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiJsName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiJsNameMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")))))) (arm PWild () (EListLit))))
+(DFunDef false "ffiSymbolDiags" ((PVar "d") (PVar "b")) (EMatch (EFieldAccess (EVar "b") "ebHost") (arm (PLit (LString "c")) () (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isCIdentStart")) (EVar "isCIdentChar")) (EFieldAccess (EVar "b") "ebSymbol"))) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiCSymbol")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiCSymbolMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EIf (EApp (EVar "isRuntimeSymbol") (EFieldAccess (EVar "b") "ebSymbol")) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiReservedName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiReservedMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EListLit)))) (arm (PLit (LString "js")) () (EIf (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isJsIdentStart")) (EVar "isJsIdentChar")) (EFieldAccess (EVar "b") "ebSymbol")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiJsName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiJsNameMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")))))) (arm PWild () (EListLit))))
+(DTypeSig false "isRuntimeSymbol" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isRuntimeSymbol" ((PVar "sym")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "sym") (ELit (LString "main"))) (EApp (EApp (EVar "startsWith") (ELit (LString "mdk_"))) (EVar "sym"))) (EApp (EApp (EVar "startsWith") (ELit (LString "__mdk_"))) (EVar "sym"))))
 (DTypeSig false "isEmptyBinds" (TyFun (TyCon "ExternDecl") (TyCon "Bool")))
 (DFunDef false "isEmptyBinds" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "edBinds") (arm (PList) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "isIdentWith" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -362,7 +395,11 @@ ffiGeneratedNameMsg written =
 (DTypeSig false "ffiJsNameMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ffiJsNameMsg" ((PVar "n") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` binds the JavaScript name `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which is not a JavaScript identifier (a letter, `_` or `$`, then letters, digits, `_` and `$`)"))))
 (DTypeSig false "ffiReservedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String")))))
-(DFunDef false "ffiReservedMsg" ((PVar "n") (PVar "sym") (PVar "implied")) (EBlock (DoLet false false (PVar "fix") (EIf (EVar "implied") (ELit (LString "rename the extern, or bind another symbol with `bind c \"<symbol>\"`")) (ELit (LString "bind another symbol")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` claims a reserved name: its C symbol `"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is in the `mdk_` prefix, the runtime's own C symbol namespace; "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
+(DFunDef false "ffiReservedMsg" ((PVar "n") (PVar "sym") (PVar "implied")) (EBlock (DoLet false false (PVar "fix") (EIf (EVar "implied") (ELit (LString "rename the extern, or bind another symbol with `bind c \"<symbol>\"`")) (ELit (LString "bind another symbol")))) (DoLet false false (PVar "why") (EIf (EBinOp "==" (EVar "sym") (ELit (LString "main"))) (ELit (LString "is the program's own entry point")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "__mdk_"))) (EVar "sym")) (ELit (LString "is in the `__mdk_` prefix, the runtime's own C symbol namespace")) (ELit (LString "is in the `mdk_` prefix, the runtime's own C symbol namespace"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` claims a reserved name: its C symbol `"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
+(DTypeSig true "ffiSymbolSignatureMsg" (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "ffiSymbolSignatureMsg" ((PTuple (PVar "n") (PVar "heads")) (PVar "sym") (PTuple (PVar "firstName") (PVar "firstHeads")) (PVar "owner")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "owner") (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` binds the C symbol `"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` as `"))) (EApp (EVar "$core.display") (EApp (EVar "ffiHeadsText") (EVar "heads")))) (ELit (LString "`, but `"))) (EApp (EVar "$core.display") (EVar "firstName"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString " binds it as `"))) (EApp (EVar "$core.display") (EApp (EVar "ffiHeadsText") (EVar "firstHeads")))) (ELit (LString "`; one C symbol is one C function, so give both declarations the same signature, or bind one of them to another symbol"))))))
+(DTypeSig false "ffiHeadsText" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String")))
+(DFunDef false "ffiHeadsText" ((PTuple (PVar "args") (PVar "ret"))) (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EBinOp "++" (EVar "args") (EListLit (EVar "ret")))))
 (DTypeSig true "ffiNonCrossableMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiNonCrossableMsg" ((PVar "n") (PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString "` cannot cross the foreign-function boundary in extern `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"))))
 (DTypeSig true "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -372,7 +409,7 @@ ffiGeneratedNameMsg written =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "Loc" false) (mem "Ty" false) (mem "TyConOrigin" true) (mem "externBindings" false) (mem "firstTyLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
-(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false) (mem "anyList" false) (mem "joinWith" false) (mem "contains" false) (mem "filterList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false) (mem "isApos" false) (mem "isDigit" false))))
 (DUse false (UseGroup ("string") ((mem "stripSuffix" false) (mem "toLowerAscii" false))))
 (DData Public "FfiDiag" () ((variant "FfiDiag" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
@@ -402,7 +439,9 @@ ffiGeneratedNameMsg written =
 (DFunDef false "ffiClauseDiags" (PWild PWild (PList)) (EListLit))
 (DFunDef false "ffiClauseDiags" ((PVar "n") (PVar "seen") (PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "ffiHosts"))) (EBinOp "::" (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiUnknownHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiUnknownHostMsg") (EVar "n")) (EFieldAccess (EVar "b") "ebHost"))) (EApp (EApp (EApp (EVar "ffiClauseDiags") (EVar "n")) (EVar "seen")) (EVar "rest"))) (EIf (EApp (EApp (EVar "contains") (EFieldAccess (EVar "b") "ebHost")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiDuplicateHost")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiDuplicateHostMsg") (EVar "n")) (EFieldAccess (EVar "b") "ebHost"))) (EApp (EApp (EApp (EVar "ffiClauseDiags") (EVar "n")) (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "ffiClauseDiags") (EVar "n")) (EBinOp "::" (EFieldAccess (EVar "b") "ebHost") (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "ffiSymbolDiags" (TyFun (TyCon "ExternDecl") (TyFun (TyCon "ExternBind") (TyApp (TyCon "List") (TyCon "FfiDiag")))))
-(DFunDef false "ffiSymbolDiags" ((PVar "d") (PVar "b")) (EMatch (EFieldAccess (EVar "b") "ebHost") (arm (PLit (LString "c")) () (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isCIdentStart")) (EVar "isCIdentChar")) (EFieldAccess (EVar "b") "ebSymbol"))) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiCSymbol")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiCSymbolMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "mdk_"))) (EFieldAccess (EVar "b") "ebSymbol")) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiReservedName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiReservedMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EListLit)))) (arm (PLit (LString "js")) () (EIf (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isJsIdentStart")) (EVar "isJsIdentChar")) (EFieldAccess (EVar "b") "ebSymbol")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiJsName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiJsNameMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")))))) (arm PWild () (EListLit))))
+(DFunDef false "ffiSymbolDiags" ((PVar "d") (PVar "b")) (EMatch (EFieldAccess (EVar "b") "ebHost") (arm (PLit (LString "c")) () (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isCIdentStart")) (EVar "isCIdentChar")) (EFieldAccess (EVar "b") "ebSymbol"))) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiCSymbol")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiCSymbolMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EIf (EApp (EVar "isRuntimeSymbol") (EFieldAccess (EVar "b") "ebSymbol")) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiReservedName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EVar "ffiReservedMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")) (EApp (EVar "isEmptyBinds") (EVar "d"))))) (EListLit)))) (arm (PLit (LString "js")) () (EIf (EApp (EApp (EApp (EVar "isIdentWith") (EVar "isJsIdentStart")) (EVar "isJsIdentChar")) (EFieldAccess (EVar "b") "ebSymbol")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "FfiDiag") (EVar "TFfiJsName")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EVar "ffiJsNameMsg") (EFieldAccess (EVar "d") "edName")) (EFieldAccess (EVar "b") "ebSymbol")))))) (arm PWild () (EListLit))))
+(DTypeSig false "isRuntimeSymbol" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isRuntimeSymbol" ((PVar "sym")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "sym") (ELit (LString "main"))) (EApp (EApp (EVar "startsWith") (ELit (LString "mdk_"))) (EVar "sym"))) (EApp (EApp (EVar "startsWith") (ELit (LString "__mdk_"))) (EVar "sym"))))
 (DTypeSig false "isEmptyBinds" (TyFun (TyCon "ExternDecl") (TyCon "Bool")))
 (DFunDef false "isEmptyBinds" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "edBinds") (arm (PList) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "isIdentWith" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -442,7 +481,11 @@ ffiGeneratedNameMsg written =
 (DTypeSig false "ffiJsNameMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ffiJsNameMsg" ((PVar "n") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` binds the JavaScript name `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which is not a JavaScript identifier (a letter, `_` or `$`, then letters, digits, `_` and `$`)"))))
 (DTypeSig false "ffiReservedMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String")))))
-(DFunDef false "ffiReservedMsg" ((PVar "n") (PVar "sym") (PVar "implied")) (EBlock (DoLet false false (PVar "fix") (EIf (EVar "implied") (ELit (LString "rename the extern, or bind another symbol with `bind c \"<symbol>\"`")) (ELit (LString "bind another symbol")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` claims a reserved name: its C symbol `"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is in the `mdk_` prefix, the runtime's own C symbol namespace; "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
+(DFunDef false "ffiReservedMsg" ((PVar "n") (PVar "sym") (PVar "implied")) (EBlock (DoLet false false (PVar "fix") (EIf (EVar "implied") (ELit (LString "rename the extern, or bind another symbol with `bind c \"<symbol>\"`")) (ELit (LString "bind another symbol")))) (DoLet false false (PVar "why") (EIf (EBinOp "==" (EVar "sym") (ELit (LString "main"))) (ELit (LString "is the program's own entry point")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "__mdk_"))) (EVar "sym")) (ELit (LString "is in the `__mdk_` prefix, the runtime's own C symbol namespace")) (ELit (LString "is in the `mdk_` prefix, the runtime's own C symbol namespace"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` claims a reserved name: its C symbol `"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "fix"))) (ELit (LString ""))))))
+(DTypeSig true "ffiSymbolSignatureMsg" (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))))
+(DFunDef false "ffiSymbolSignatureMsg" ((PTuple (PVar "n") (PVar "heads")) (PVar "sym") (PTuple (PVar "firstName") (PVar "firstHeads")) (PVar "owner")) (EBlock (DoLet false false (PVar "place") (EMatch (EVar "owner") (arm (PCon "Some" (PVar "m")) () (EBinOp "++" (EBinOp "++" (ELit (LString " in module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` binds the C symbol `"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` as `"))) (EApp (EVar "$core.display") (EApp (EVar "ffiHeadsText") (EVar "heads")))) (ELit (LString "`, but `"))) (EApp (EVar "$core.display") (EVar "firstName"))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString " binds it as `"))) (EApp (EVar "$core.display") (EApp (EVar "ffiHeadsText") (EVar "firstHeads")))) (ELit (LString "`; one C symbol is one C function, so give both declarations the same signature, or bind one of them to another symbol"))))))
+(DTypeSig false "ffiHeadsText" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String")))
+(DFunDef false "ffiHeadsText" ((PTuple (PVar "args") (PVar "ret"))) (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EBinOp "++" (EVar "args") (EListLit (EVar "ret")))))
 (DTypeSig true "ffiNonCrossableMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiNonCrossableMsg" ((PVar "n") (PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString "` cannot cross the foreign-function boundary in extern `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"))))
 (DTypeSig true "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))

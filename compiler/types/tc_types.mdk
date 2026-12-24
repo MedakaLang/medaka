@@ -864,10 +864,6 @@ public export data GraphCtx = GraphCtx {
   -- The ids of the modules resolve rejected (`DriveInputs.diRejected`), fixed at the
   -- mint: a method nothing binds in one is a diagnostic, in any other a panic.
   graphRejected : List String,
-  -- Per module: the (dependency id, method name) pairs `deAliasMethodImports`
-  -- admitted for dispatch without the program binding that bare name, so the
-  -- import seed can tell an admission from a written binding.
-  graphAdmittedMethodsRef : Ref (OrdMap (List (String, String))),
   declEnvsRef : Ref DeclEnvs,
   abstractRecordTypesRef : Ref (OrdMap Unit),
   argDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),
@@ -1736,6 +1732,14 @@ public export data PendingMethodDict = PendingMethodDict {
   pmdInner : Ref Inner,
 }
 
+-- An extern that binds a C symbol: its name, its module, and the heads of its
+-- argument types and result.
+public export data ForeignSymbol = ForeignSymbol {
+  fsExtern : String,
+  fsModule : String,
+  fsHeads : (List String, String),
+}
+
 -- #158 PR2: the per-run cross-module accumulators declared above (the six
 -- crossModule* dict-arity mirrors of #143/#144, plus the #154 universe*/obUniv* universe
 -- accumulators) are bundled into ONE typed record so their survive/clear lifecycle is a
@@ -1791,6 +1795,9 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
+  -- The first extern checked for each C symbol: one symbol is one C function, so a
+  -- later extern that binds it has to declare the same signature.
+  foreignSymbolsRef : Ref (OrdMap ForeignSymbol),
 }
 
 -- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
@@ -3447,6 +3454,10 @@ public export data ModuleSeed = ModuleSeed {
   -- the imported names that denote an extern
   msImportedExterns : OrdMap Unit,
   msImportedDictNames : List String,
+  -- by every name an import supplies, the key of the declaration its row is
+  -- (`importSupplierKey`, `types/typecheck.mdk`), or `None` for a row the import
+  -- form does not bind; `None` for the whole table in a seed no import made
+  msSuppliers : Option (OrdMap (Option String)),
 }
 
 -- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
@@ -3699,9 +3710,10 @@ public export data StampStep =
 -- (`initStepOf`): it reads what it captured when the module closed, never this record.
 --
 -- Three run fields are empty as well: `localBindRefs`, `localSchemesOut` and `seedOut`
--- (`moduleCtxFrom`'s [entry] class).  The module's check writes them and only
--- `captureEntryTables` reads them, from the live record of the last module checked;
--- held here, every module's hover locals and import seed stayed live to the drain.
+-- (`moduleCtxFrom`'s [entry] class).  The module's check writes them, and they are read
+-- before it queues its context (`globalStanding`) or from the live record of the last
+-- module checked (`captureEntryTables`); held here, every module's hover locals and
+-- import seed would stay live to the drain.
 public export data StampCtx = StampCtx {
   scModule : String,
   scModuleCtx : ModuleCtx,

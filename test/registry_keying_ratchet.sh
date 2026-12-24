@@ -55,11 +55,11 @@
 # FAIL and A, F pass.
 #   A  (unmodified tree)                                            -> pass
 #   B  add `rogueRef : Ref (OrdMap Int),` as a new CrossRun field    -> FAIL (check 1)
-#   C  add `  gctx.graphAdmittedMethodsRef := omEmpty` on its OWN line inside
+#   C  add `  gctx.graphRejected := []` on its OWN line inside
 #      appendUniverseAccums (a field only the mint sets)            -> FAIL (check 2)
 #   D  add, ON ONE LINE, an allowlisted write AND a rogue one:
 #      `let _ = setRef gctx.effectDomains [] in
-#       setRef gctx.graphAdmittedMethodsRef omEmpty`                 -> FAIL (check 2)
+#       setRef gctx.graphRejected []`                                -> FAIL (check 2)
 #         <- THE A-1 HOLE. If D passes while C fails, the filter is
 #            per-LINE (treats "line contains an allowed substring" as
 #            "line is accounted for") instead of per-OCCURRENCE, and
@@ -69,7 +69,7 @@
 #      buildRootModuleStateWith, or core_ir_eval.mdk's cevalModules)  -> FAIL (check 3)
 #      Change either root wrapper's `buildRootModuleStateWith` call to use
 #      different arguments                                             -> FAIL (check 3)
-#   F  add a COMMENT line mentioning `gctx.graphAdmittedMethodsRef := omEmpty` -> pass
+#   F  add a COMMENT line mentioning `gctx.graphRejected := []` -> pass
 #      (a side comment is not a write: must not false-positive)
 #
 # All six were actually executed against this tree while writing this script
@@ -267,6 +267,7 @@ crossModuleMethodPredicateSlotsQualRef -- cross-module method predicate carrier,
 coreSchemeObligationsRef -- #673: core pass own scheme-obligations snapshot, taken after the core pass
 crossModuleSchemeOblsQualRef -- #1114 (#845): every USER module own scheme-obligations snapshot, the per-module generalization of coreSchemeObligationsRef one row up. MODULE-QUALIFIED, not bare name: keyed (defining module id, exported top-level name) by attributeModuleSchemeObls, the same key attributeModuleArities uses two rows up and for the same #739 reason -- a bare-name cross-module obligation table hands one module constrained f context to another module unconstrained f. NEITHER READ SITE IS BARE-NAME EITHER, which is the half a keying claim usually omits: the only reader is qualSchemeOblsFor, which reads importedSchemeOblsRef -- a PER-MODULE projection (the module record, re-derived per module by importedSchemeOblEntries from THAT module own DUse decls), so an entry is reachable only from a module whose own import names the module that defines it. Covers all four import spellings deliberately (selective, member-alias, wildcard, module-alias); see importedSchemeOblEntries for why the wildcard arm is NOT added to aliasConstraintEntries instead
 initOrdersRef -- #4945 (S-init-carry-a): each module's initialisation-order row (tc_init.initOrder), newest first. MODULE-QUALIFIED, not bare-name: one row per module id, the prelude's under `core`. An output of the drive, read only by driveOutputsNow (DriveOutputs.doInitOrders), freezeInterface (piInitOrder) and freezeModuleTrees (mtInitOrder), never by inference; written by initStepOf (the row's slot, at a checked module's end), runInitStep (the row, in the drain), thawInterface and applyModuleTrees
+foreignSymbolsRef -- C symbol -> the first extern checked that binds it (name, module, signature heads). Keyed by a C symbol on purpose: the linker has one namespace for the whole program, so two modules binding one symbol are the collision `bindForeignSymbol` (tc_foreign.mdk) reports. Never read to answer what a Medaka name means
 ALLOWLIST_EOF
 )
 
@@ -298,7 +299,6 @@ crossRun -- the `CrossRun` sub-record: the cross-module accumulators, fresh at e
 graphRun -- the `GraphRun` sub-record: the graph lineage and solver channels, started at every mint by `graphLineageRun` from the interners' lineage; keyed by nothing
 trace -- the drive's `Option TraceSink`, the `diTrace` of its inputs, set at every mint by `mintGraphCtx`; `None` on every production drive, a test's sink otherwise; keyed by nothing
 graphRejected -- the ids of the modules resolve rejected (and of those importing one), the `diRejected` of its inputs, set at every mint by `mintGraphCtx` and read where a method nothing binds is answered; a plain list, not a `Ref`; keyed by nothing
-graphAdmittedMethodsRef -- module id -> the (dependency id, method name) pairs that `deAliasMethodImports` ADMITS for dispatch in that module without the program binding the bare name (every method of an alias-imported module; a member-aliased method whose alias the pass drops). Outer key is the loader module id, so it is a scope, not a bare-name table; inner pairs carry the supplying module. Built by `renameAliasedMethods`, the pass that synthesizes the admissions, and installed whole by the drive's mint (`mintGraphCtx`'s `admitted` argument; the two projection drives pass the empty map) before any module is seeded. Read by `importSeed` so the typechecker's import-ambiguity set (a name two BINDING imports supply, the resolver's `ambiguousSet` key) never counts an admission the resolver never saw; shadow cell I22 is the fixture that caught the version without it
 ALLOWLIST_EOF
 )
 
@@ -948,7 +948,7 @@ echo "  ok: CE block is $ce_n line(s), no elaboration-machinery call, no exclude
 # 2, 2c, 2d and M4 all passed the earlier one-consumer form of the sole-site row.
 echo "checking #2796 Module-mode driver entry: one preamble carries the whole-graph set ..."
 
-preamble_body=$(body_of "$TC" '^graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =')
+preamble_body=$(body_of "$TC" '^graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =')
 
 preamble_n=$(printf '%s\n' "$preamble_body" | grep -c . || true)
 if [ "$preamble_n" -eq 0 ]; then
@@ -963,7 +963,7 @@ fi
 # the next column-0 binding. The sole-site half below asks whether each mention of a
 # writer falls inside it, so the range must be derived, not assumed.
 preamble_range=$(awk '
-  /^graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =/ { found=1; lo=NR; next }
+  /^graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =/ { found=1; lo=NR; next }
   found && /^[A-Za-z_]/ { print lo, NR-1; found=0; exit }
   END { if (found) print lo, NR }
 ' "$TC")
@@ -1026,7 +1026,7 @@ check_parity_row() {
   fi
 }
 
-check_parity_row "mintGraphCtx" "mintGraphCtx inputs admitted" "mintGraphCtx"
+check_parity_row "mintGraphCtx" "mintGraphCtx inputs" "mintGraphCtx"
 check_parity_row "populateEffectDomainsGraph" "populateEffectDomainsGraph gctx coreDecls modules" "populateEffectDomainsGraph"
 check_parity_row "declEnvsRef :=" "declEnvsRef :=" "declEnvsRef :="
 check_parity_row "seedAbstractRecordTypes" "seedAbstractRecordTypes gctx coreDecls modules" "seedAbstractRecordTypes"

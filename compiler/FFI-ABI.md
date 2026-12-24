@@ -82,20 +82,22 @@ unwraps either alias shape to a bare `TyCon` before the label rule ever matches.
 An effect row lives on an arrow's result, so a nullary foreign declaration is
 refused rather than labelled, and the arrow spelling is the whole answer.
 
-🚨 **The `mdk_` prefix is reserved** (`T-FFI-RESERVED-NAME`, same review round,
-S0-4). A foreign declaration's C symbol is its `bind c "sym"` clause, or its own
+🚨 **The runtime's symbols are reserved** (`T-FFI-RESERVED-NAME`, same review round,
+S0-4): the prefixes `mdk_` and `__mdk_`, and `main`. A foreign declaration's C symbol is its `bind c "sym"` clause, or its own
 name when it has none, and `mdk_*` is the runtime's own C symbol namespace
 (`runtime/medaka_rt.c`), so `extern mdk_nil : Unit -> <FFI "c"> Int` linked onto
 the runtime internal and printed its Nil constructor word at exit 0. Any user
-extern whose C symbol starts with `mdk_` is refused, at any signature — a *mismatched*
+extern whose C symbol is one of these is refused, at any signature — a *mismatched*
 signature was already loud (clang rejects the conflicting `declare`); the silent
 half is the matching one.
 
 🚨 **One C symbol, one signature, program-wide.** Two declarations (in one module
 or two) that bind the same C symbol, by name or by `bind c`, with *different*
-type-head shapes is refused at Core IR lowering time (the
-`foreign declaration collision` panic in `ffiExternTypeNames`,
-`compiler/ir/core_ir_lower.mdk`), naming the symbol and both Medaka names. The
+type-head shapes are refused by the typechecker (`T-FFI-SYMBOL-SIGNATURE`,
+`ffiCheckExternSymbols` in `compiler/types/tc_foreign.mdk`), at the later binding,
+naming the symbol and both Medaka names. Core IR lowering refuses them again over
+the finished rows (the `foreign declaration collision` panic,
+`compiler/ir/core_ir_lower.mdk`). The
 collision rule keys on the symbol, because the FFI index is Medaka-name keyed but
 every `declare` and call is emitted under the symbol; before this the first
 declaration won and the other declaration's calls were marshalled through it — a

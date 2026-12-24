@@ -81,7 +81,6 @@ import frontend.visibility.{
   plainUsePaths,
   subjectOf,
   viewFor,
-  writtenImportsOf,
   useModId,
   pubUsePaths,
   declExportsIn,
@@ -1420,8 +1419,7 @@ methodEnvGo gctx (m :: rest) env =
       ++ reexportedIfaceMethods env.meIfaceExports m.demDecls
   let exportRow =
     declMethodIdents m.demDecls ++ reexportedMethodIdents env m.demDecls
-  let carried =
-    if isSome m.demSiblingOrd then siblingCarriedPaths m.demDecls else []
+  let carried = if isSome m.demSiblingOrd then plainUsePaths m.demDecls else []
   methodEnvGo gctx rest MethodEnv {
     meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
     meExports = omInsert m.demId exportRow env.meExports,
@@ -3738,15 +3736,6 @@ reexportedMethodIdentsOf env path =
             (optionOr [] (omLookup mid env.meIfaceExports))
             src
 
--- The paths whose rows a test subject's full view adds to its exported one: its
--- written plain imports (`frontend.visibility.carriedPaths FullView`, less the
--- `export import`s the exported row already carries).  Each carries what an
--- `export import` of the same path would.  The alias imports the typechecker
--- synthesizes (`deAliasMethodImports`) are not the subject's scope, so they carry
--- nothing.
-siblingCarriedPaths : List Decl -> List UsePath
-siblingCarriedPaths decls = plainUsePaths (writtenImportsOf decls)
-
 -- The method rows importer [importer] reads of module [mid], under
 -- `viewFor`: [mid]'s `meExports` row, or its `meSubjectExports` row when
 -- [importer] is [mid]'s test sibling.
@@ -3863,7 +3852,7 @@ siblingCarriedMethodNames : List (String, List String) ->
   List Decl ->
   List String
 siblingCarriedMethodNames acc ifaces ds =
-  flatMap (reexportedMethodsOf acc ifaces) (siblingCarriedPaths ds)
+  flatMap (reexportedMethodsOf acc ifaces) (plainUsePaths ds)
 
 reexportedMethodsOf : List (String, List String) ->
   OrdMap (List (String, List String)) ->

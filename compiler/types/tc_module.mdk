@@ -19,6 +19,7 @@ import types.tc_mark.{
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolved_check.{
+  GlobalStanding(..),
   RefFault,
   clauseGlobalFaults,
   clauseOneIn,
@@ -56,7 +57,7 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.registry.{
-  regEmpty, regKeyOfTab, regKeyRender, SpellingPop, spEmpty, spInsert,
+  identKey, regEmpty, regKeyOfTab, regKeyRender, SpellingPop, spEmpty, spInsert,
   spLookupIdent
 }
 import types.effect_solver.{SummaryFailure}
@@ -173,7 +174,8 @@ import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
 import types.tc_foreign.{
   directExternSigs, externDecls, ffiCheckExternsCrossable,
-  ffiCheckExternsLabelled, ffiStampMode, nonGeneratedExternDecls
+  ffiCheckExternsLabelled, ffiCheckExternSymbols, ffiStampMode,
+  nonGeneratedExternDecls
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
@@ -592,6 +594,7 @@ checkBodyImpl : GraphCtx ->
 checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let seed = moduleSeed.msSchemes
   let mctx = freshModuleCtx gctx runSeed mid
+  mctx.mcCells.seedOut := moduleSeed
   -- Every ordinal read below keys on [mid] (`declEnvsOrdOf`), and two of them CHECK
   -- (`checkGradedImplHeads`, the written-type kind judge `kindScopeOf`): at the miss
   -- they read no row and accept.  Announce the miss once, here, before any of them.
@@ -887,6 +890,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- accumulate ([T-ERRORS-ACCUM]) and a signature can honestly fail more than one.
   ffiCheckExternsCrossable mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsLabelled mctx (ffiStampMode gctx mid) prog
+  ffiCheckExternSymbols mctx (ffiStampMode gctx mid) prog
   -- (#4 cont) post-globalS mode setup: the method-constraint cross seed (AFTER
   -- globalS's row registration, per installMethodPredicateSlots).
   let envSeed = extendVars dataEnv seed
@@ -929,7 +933,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     None => progS
   reportRefFaults
     mctx
-    (tailRefFaults (declaredAt mctx) mctx.mcCells.markingRef.value progOut)
+    (tailRefFaults (globalStanding mctx) mctx.mcCells.markingRef.value progOut)
   -- The module path runs a single inference pass; core is checked as its own
   -- invocation, which isolates the prelude's method bodies from a user binding
   -- that shadows an interface method (List Int vs Int).
@@ -1040,7 +1044,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   checkWideLiterals mctx mctx.mcCells.wideLitRanges.value
   mctx.mcCells.localSchemesOut :=
     mapLocalSchemes mctx mctx.mcCells.localBindRefs.value
-  mctx.mcCells.seedOut := moduleSeed
   -- #154 PR-A: grow the persistent DATA-universe by THIS module's PUBLIC data, AFTER the
   -- module's inference is complete (so the copy+overlay above saw pub 1..k-1 and NEVER this
   -- module's own pub twice) — the register-time mirror of foldModules' oracle
@@ -1738,7 +1741,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     None => grouped0
   reportRefFaults
     env.teDyn.dcModule
-    (groupRefFaults (declaredAt env.teDyn.dcModule) marking members grouped)
+    (groupRefFaults (globalStanding env.teDyn.dcModule) marking members grouped)
   enterLevel env.teDyn.dcModule ()
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -3378,7 +3381,7 @@ checkGraphFinish mctx =
 -- The scope invariants of the bodies stamping produced, reported as internal errors.
 -- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
 -- `DLetGroup` in the tail list are checked with their group, so the tail check skips them.
-groupRefFaults : (Ident -> Bool) ->
+groupRefFaults : (String -> Ident -> GlobalStanding) ->
   Option ModuleMarking ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->
@@ -3387,7 +3390,7 @@ groupRefFaults _ None _ _ = []
 groupRefFaults declared (Some _) members grouped =
   flatMap (m => memberRefFaults declared (omLookup m grouped)) members
 
-memberRefFaults : (Ident -> Bool) ->
+memberRefFaults : (String -> Ident -> GlobalStanding) ->
   Option (List (List Pat, Expr)) ->
   List RefFault
 memberRefFaults _ None = []
@@ -3396,26 +3399,55 @@ memberRefFaults declared (Some clauses) =
     ((ps, body) => clauseRefFaults ps body ++ clauseGlobalFaults declared body)
     clauses
 
-tailRefFaults : (Ident -> Bool) ->
+tailRefFaults : (String -> Ident -> GlobalStanding) ->
   Option ModuleMarking ->
   List Decl ->
   List RefFault
 tailRefFaults _ None _ = []
 tailRefFaults declared (Some _) decls = flatMap (tailDeclFaults declared) decls
 
-tailDeclFaults : (Ident -> Bool) -> Decl -> List RefFault
+tailDeclFaults : (String -> Ident -> GlobalStanding) -> Decl -> List RefFault
 tailDeclFaults _ (DFunDef _ _ _ _ _ _) = []
 tailDeclFaults _ (DLetGroup _ _) = []
 tailDeclFaults declared (DAttrib _ d) = tailDeclFaults declared d
 tailDeclFaults declared d =
   localRefFaults d ++ localGlobalFaults declared d ++ declOriginFaults d
 
--- What the graph's declarations answer for [i]; a drive with no mark sets
--- declares everything.
-declaredAt : ModuleCtx -> Ident -> Bool
-declaredAt mctx = match mctx.mcGraph.markSetsRef.value
-  Some ms => ms.msDeclared
-  None => _ => True
+-- Whether the graph declares [i], which resolve stamped on an occurrence spelled
+-- [n], and whether the module being checked types [n] from that declaration.  A
+-- drive with no mark sets declares everything.
+export
+globalStanding : ModuleCtx -> String -> Ident -> GlobalStanding
+globalStanding mctx =
+  let declared = match mctx.mcGraph.markSetsRef.value
+    Some ms => ms.msDeclared
+    None => _ => True
+  let supplied = suppliedFrom mctx
+  n i =>
+    if not (declared i) then
+      Undeclared
+    else if supplied n i then
+      Stands
+    else
+      Missupplied
+
+-- Whether the environment entry spelled [n] is the declaration [i].  The module's
+-- own declarations answer over its imports and the prelude under them, so an
+-- import's row has to be [i]'s.  A name with no row, or with one no declaration is
+-- recorded for (`import core`'s), is an own or a prelude one.
+-- A constructor is looked up by its identity, not through the seed.
+suppliedFrom : ModuleCtx -> String -> Ident -> Bool
+suppliedFrom mctx =
+  let own = mctx.mcCells.currentModuleRef.value
+  match mctx.mcCells.seedOut.value.msSuppliers
+    None => _ _ => True
+    Some rows =>
+      n (i@(Ident ns _ _)) =>
+        ns == NsCtor
+          || identModule i == own
+          || (match omLookup n rows
+            Some (Some key) => key == identKey i
+            _ => contains (identModule i) ["core", "runtime"])
 
 -- Clause 1 is checked for a module resolve accepted only: `graphRejected` lists
 -- the modules it rejected, whose trees keep the `EVar` the error names.

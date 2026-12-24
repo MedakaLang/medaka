@@ -15,6 +15,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  ForeignSymbol(..),
   GraphCtx,
   ModuleCtx,
 }
@@ -40,14 +41,17 @@ import types.ffi_bindings.{
   FfiDiag(..),
   ffiDeclarationDiags,
   ffiNonCrossableMsg,
+  ffiSymbolSignatureMsg,
 }
 import support.ordmap.{
   omHasKey,
   omInsert,
+  omLookup,
   omSize,
   OrdMap,
 }
 import support.util.{
+  filterList,
   generatedExternSpelling,
 }
 
@@ -295,6 +299,52 @@ ffiCheckLabelsGo mctx ((DExtern d) :: rest) =
   each (pushFfiDiag mctx) (ffiDeclarationDiags d (ffiDeclaredRow mctx d.edTy))
   ffiCheckLabelsGo mctx rest
 ffiCheckLabelsGo mctx (_ :: rest) = ffiCheckLabelsGo mctx rest
+
+-- One C symbol is one C function, so every extern of the program that binds it
+-- declares one signature, compared by the heads the marshalling reads.  The first
+-- checked owns the symbol, and a later one that differs is refused at its binding.
+-- Gated on the same `ffiStampMode` Bool as the other two rules.
+export
+ffiCheckExternSymbols : ModuleCtx -> Bool -> List Decl -> Unit
+ffiCheckExternSymbols _mctx False _ = ()
+ffiCheckExternSymbols mctx True ds = go (externDecls ds)
+  where
+    go [] = ()
+    go ((DExtern d) :: rest) =
+      each
+        (bindForeignSymbol mctx d)
+        (filterList (b => b.ebHost == "c") (externBindings d))
+      go rest
+    go (_ :: rest) = go rest
+
+bindForeignSymbol : ModuleCtx -> ExternDecl -> ExternBind -> Unit
+bindForeignSymbol mctx d b =
+  let aliases = mctx.mcCells.aliasTableRef.value
+  let heads =
+    (ffiSigArgHeadsWith aliases d.edTy, ffiSigRetHeadWith aliases d.edTy)
+  let mid = mctx.mcCells.currentModuleRef.value
+  let bound = mctx.mcGraph.crossRun.foreignSymbolsRef.value
+  match omLookup b.ebSymbol bound
+    None =>
+      mctx.mcGraph.crossRun.foreignSymbolsRef :=
+        omInsert
+          b.ebSymbol
+          ForeignSymbol { fsExtern = d.edName, fsModule = mid, fsHeads = heads }
+          bound
+    Some first =>
+      if first.fsHeads == heads then
+        ()
+      else
+        let owner = if first.fsModule == mid then None else Some first.fsModule
+        pushTypeErrorAt
+          mctx
+          TFfiSymbolSignature
+          (Some b.ebLoc)
+          (ffiSymbolSignatureMsg
+            (d.edName, heads)
+            b.ebSymbol
+            (first.fsExtern, first.fsHeads)
+            owner)
 
 pushFfiDiag : ModuleCtx -> FfiDiag -> Unit
 pushFfiDiag mctx (FfiDiag code loc msg) = pushTypeErrorAt mctx code loc msg

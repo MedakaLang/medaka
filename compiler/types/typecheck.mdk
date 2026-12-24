@@ -70,6 +70,7 @@ import frontend.ast.{
   Decl(..),
   UsePath(..),
   UseMember(..),
+  mkIdent,
   useMemberOrigin,
   useMemberAlias,
   qualifiedLocal,
@@ -225,6 +226,7 @@ import list.{
   drop,
   take,
   last,
+  zipWith,
 }
 import support.util.{
   listLen,
@@ -1019,12 +1021,8 @@ importFormSchemes _ path depSchemes = importFormRows path depSchemes
 -- ── import aliasing of an interface/impl METHOD ─────────────────────────────────
 -- The rewrite before inference is `renameAliasedMethods`
 -- (compiler/types/tc_scope.mdk), whose header carries the design; the restore after
--- inference is `resolveAliasMethodSpellings` below.  Module [mid]'s admissions, the
--- pairs that rewrite admitted for dispatch without the program binding them.
-admittedIn : GraphCtx -> String -> List (String, String)
-admittedIn gctx mid =
-  optionOr [] (omLookup mid gctx.graphAdmittedMethodsRef.value)
-
+-- inference is `resolveAliasMethodSpellings` below.
+--
 -- [qualified] holds the `A.mth` spellings: nothing but the method can be spelled that
 -- way, so every occurrence moves.  [members] holds the member-alias locals no own
 -- top-level value takes (`memberAliasCands`), which a local binder can still spell;
@@ -1109,19 +1107,18 @@ keepsMember _ _ = True
 -- keys on (`frontend/name_scope.mdk`), so `moduleSeedFor` can refuse to pick a winner
 -- by import order for a name the resolver has already rejected, and still
 -- accept one declaration reached through two imports. A row the form admits
--- without binding its name (a bare method row admitted for dispatch, a mangled
--- twin) carries no supplier, and core is exempt there as it is in the resolver.
+-- without binding its name (a mangled twin) carries no supplier, and core is exempt
+-- there as it is in the resolver.
 -- The key is looked up by local name, so one member list binding a local twice
 -- (`import m.{a as b, b}`) gives both rows one key and the first row wins here;
 -- the resolver rejects that occurrence by declaration all the same.
 importSeed : GraphCtx ->
   String ->
   List (String, a) ->
-  List (String, String) ->
   List Decl ->
   List (String, List (String, a)) ->
   List (String, (Option String, a))
-importSeed gctx mid coreV admitted xs0 depEnv = go xs0
+importSeed gctx mid coreV xs0 depEnv = go xs0
   where
     go [] = []
     go ((DAttrib _ d) :: rest) = go (d :: rest)
@@ -1132,42 +1129,47 @@ importSeed gctx mid coreV admitted xs0 depEnv = go xs0
       else match lookupAssoc depId depEnv
         None => go rest
         Some depSchemes =>
-          let bound = boundNames path
+          -- An alias renames every row, in order, so a row is keyed before that.
+          let aliased = isAliasPath path
+          let bound = if aliased then None else boundNames path
+          let selected rows = if aliased then rows else importFormRows path rows
           let decls =
             omFromPairs
-              (reverseL (importFormRows path (importerDefiners gctx mid depId)))
+              (reverseL (selected (importerDefiners gctx mid depId)))
               omEmpty
           let methods =
             identKeysByName
               omEmpty
-              (importFormRows path (importerMethodRows gctx mid depId))
-          map
-              (row =>
-                suppliedBy
-                  (if bindsName bound (fst row)
-                    && not (containsPair (depId, fst row) admitted) then
-                    Some (importSupplierKey depId decls methods (fst row))
-                  else
-                    None)
-                  row)
-              (importFormSchemes depEnv path depSchemes)
+              (selected (importerMethodRows gctx mid depId))
+          let keyOf name =
+            if bindsName bound name then
+              Some (importSupplierKey depId decls methods name)
+            else
+              None
+          let rows = importFormSchemes depEnv path depSchemes
+          zipWith
+              (keyed row => suppliedBy (keyOf (fst keyed)) row)
+              (if aliased then depSchemes else rows)
+              rows
             ++ go rest
     go (_ :: rest) = go rest
 
 -- The identity one import's binding of `name` is compared by: the declaration
--- it denotes.  A standalone value is `(defining module, name there)` from
--- `graphPubDefiners`, first row winning as it does there; an interface method
+-- it denotes.  A standalone value is the identity of its definer row
+-- (`graphPubDefiners`), first row winning as it does there; an interface method
 -- is the set of method declarations the import carries under that name
--- (`meExports`).  A driver without an import graph knows neither, so the
--- binding falls back to the importing module's id.  The three key shapes are
--- two, a multiple of four, and one netstring long, so no two can coincide.
+-- (`meExports`).  A row neither table knows gets the importing module's id, one
+-- netstring where an identity is four, so it is no declaration's key: two of them
+-- are two declarations, and an occurrence that takes its type from one is an
+-- internal error (`globalStanding`, `types/tc_module.mdk`).
 importSupplierKey : String ->
   OrdMap (String, String) ->
   OrdMap (List String) ->
   String ->
   String
 importSupplierKey depId decls methods name = match omLookup name decls
-  Some (defMid, origin) => "\{lenKey defMid}\{lenKey origin}"
+  Some (defMid, origin) =>
+    optionOr "" (map identKey (mkIdent NsValue (OriginModule defMid) origin))
   None => match omLookup name methods
     Some keys => joinWith "" (sortUniqS keys)
     None => lenKey depId
@@ -1181,6 +1183,10 @@ identKeysByName acc ((n, ident) :: rest) =
     Some keys => keys
     None => []
   identKeysByName (omInsert n (identKey ident :: seen) acc) rest
+
+isAliasPath : UsePath -> Bool
+isAliasPath (UseAlias _ _) = True
+isAliasPath _ = False
 
 suppliedBy : Option String -> (String, a) -> (String, (Option String, a))
 suppliedBy mid (name, row) = (name, (mid, row))
@@ -1345,13 +1351,16 @@ moduleSeedFor : ModuleCtx ->
   ModuleSeed
 moduleSeedFor prev baseSeed coreV mid prog depEnv =
   let rows =
-    seedExplicitOverWild
-      (importSeed prev.mcGraph mid coreV (admittedIn prev.mcGraph mid))
-      prog
-      depEnv
+    seedExplicitOverWild (importSeed prev.mcGraph mid coreV) prog depEnv
+  let ambiguous = ambiguousImports rows
+  -- A name two declarations supply is typed from neither, so it has no declaration's
+  -- key.
+  let supplier (name, (key, _)) =
+    (name, if omHasKey name ambiguous then Some "" else key)
   seedFromBindings
     baseSeed
-    (importedBindingWinners prev rows omEmpty (ambiguousImports rows))
+    (importedBindingWinners prev rows omEmpty ambiguous)
+    (omFromPairs (reverseL (map supplier rows)) omEmpty)
 
 -- The right fold of `collect` over the payloads [done] (newest first): the last module
 -- first, the only one `collect` sees as last, onto [base].
@@ -1481,19 +1490,16 @@ preludePreambleStore gctx k coreDecls coreRow =
   preludePreambleMemoRef := Some ((k, gctx.config.value.tcIoJoinProfile), p)
   p
 
--- [admitted]: the per-module method admissions `renameAliasedMethods` computed for
--- the drive's graph, or `omEmpty` on a drive that does not rename.  The last
--- `gpCoreCtx` is the record the core pass leaves current, which the drive's first
--- module starts from.
+-- The last `gpCoreCtx` is the record the core pass leaves current, which the drive's
+-- first module starts from.
 graphPreamble : DriveInputs ->
-  OrdMap (List (String, String)) ->
   GraphOut ->
   Option (Int, Int) ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   GraphPreamble
-graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
+graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- S-emit-interleave-leak (#2049), TREES only: THE EMIT DRIVER OWNS ITS OWN
   -- (empty) ctor oracle.  A module checked without a `CheckRunSeed` carries the
   -- previous module record's `matchOracle`, and the tree arm's core pass is one
@@ -1533,7 +1539,7 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
       let lineage = interners.value.lineage
       lineage.lnEvCounter := max lineage.lnEvCounter.value k
     None => ()
-  let gctx = mintGraphCtx inputs admitted
+  let gctx = mintGraphCtx inputs
   let initial = initialModuleCtx gctx
   -- #80/#201: populate effect domains ONCE over the WHOLE import graph (builtins +
   -- every `effect …` decl in core or any module), BEFORE the per-module foldModules
@@ -2101,7 +2107,6 @@ schemesPreamble inputs resolved =
   let pre =
     graphPreamble
       (withRejected inputs resolved)
-      omEmpty
       GOutDiags
       (resolvedPreludeKey resolved)
       (resolvedRuntime resolved)
@@ -2303,7 +2308,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- the origin name the restore writes an import downstream.
   -- Only the RESTORE (`resolveAliasMethodSpellings`) is tree-arm-only: it rewrites
   -- occurrences in trees the diags arm does not emit.
-  let (admitted, modulesAliased) =
+  let modulesAliased =
     renameAliasedMethods inputs.diSibling coreDecls0 modulesIn
   -- #1110: acquire type-constructor identity over the whole graph before anything
   -- typechecks; the rebind shadows the raw params so no line below can read the
@@ -2316,7 +2321,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- pass has to re-mint.
   let (coreDecls, modules) = stampGraphDecls inputs coreDecls0 modulesAliased
   let GraphPreamble { gpRuntimeSeed = runtimeSeed, gpCoreSchemes = coreSchemes, gpCorePub = coreClosed, gpCoreContexts = coreContexts, gpCoreTree = coreTree, gpMarkSets = ms, gpCoreCtx = coreCtx } =
-    graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules
+    graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules
   let capture = captureModulesOf inputs executes
   let serve =
     map
