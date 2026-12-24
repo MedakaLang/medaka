@@ -89,6 +89,7 @@ renameCapturingLocals prog =
     (x => if omHasKey x capturable then Some "\{x}$rn" else None)
     prog
 
+export
 tableHeadNames : Option Unfolding -> List String
 tableHeadNames (Some (Forward _ head _)) = [headName head]
 tableHeadNames (Some (ForwardWithLiteral _ _ head _)) = [headName head]

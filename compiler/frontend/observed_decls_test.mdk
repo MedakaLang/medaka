@@ -5,6 +5,7 @@ import frontend.desugar.{desugarIn}
 import frontend.observed_decls.{observedDecls}
 import frontend.parser.{parse}
 import string.{replaceAll}
+import support.ordmap.{omEmpty, omFromNames}
 
 -- `observedDecls`: two sources whose texts it renders alike leave every unit and
 -- stored module that sees the module in use.
@@ -30,10 +31,34 @@ describe n = "n=" ++ intToString n
 
 export
 unsigned n = n + 1
+
+export interface Sized a where
+  sizeOf : a -> Int
+  sizeOf _ = defaultSize 0
+
+defaultSize : Int -> Int
+defaultSize n = n + 4
+
+export
+doubled n = twice n
+
+twice : Int -> Int
+twice n = n * 2
+
+hidden : Int -> String
+hidden n = intToString n
 """
 
 seen : String -> String
-seen text = observedDecls "m" (desugarIn "m" (parse text))
+seen text = observedDecls omEmpty "m" (desugarIn "m" (parse text))
+
+-- `seen` in a program that holds the module's test sibling.
+seenBySibling : String -> String
+seenBySibling text =
+  observedDecls
+    (omFromNames ["m", "m_test"] omEmpty)
+    "m"
+    (desugarIn "m" (parse text))
 
 edited : String -> String -> String
 edited old new = seen (replaceAll old new observedSource)
@@ -67,3 +92,58 @@ test "another module reads types, unsigned bodies and parameterless impl methods
       "a parameterless impl method's body"
       (expectSeen "_ => \"box\"" "_ => \"crate\""),
   ]
+
+test "another module reads no name the module keeps to itself" = expectAll [
+  labelFail
+    "a new private function"
+    (expectUnseen
+      "hidden : Int -> String"
+      "extra : Int -> Int\nextra n = n\n\nhidden : Int -> String"),
+  labelFail
+    "a private function's signature"
+    (expectUnseen
+      "hidden : Int -> String\nhidden n = intToString n"
+      "hidden : Int -> Int\nhidden n = n"),
+  labelFail
+    "a private function with no signature"
+    (expectUnseen
+      "hidden : Int -> String"
+      "extra n = n + 1\n\nhidden : Int -> String"),
+  labelFail
+    "a private definition that takes no parameter"
+    (expectUnseen
+      "hidden : Int -> String"
+      "limit : Int\nlimit = 6\n\nhidden : Int -> String"),
+]
+
+test "another module reads a private name that a body it reads mentions" = expectAll
+  [
+    labelFail
+      "the signature of a function an exported body with no signature calls"
+      (expectSeen
+        "twice : Int -> Int\ntwice n = n * 2"
+        "twice : Int -> String\ntwice n = intToString n"),
+    labelFail
+      "the signature of a function an interface's default calls"
+      (expectSeen
+        "defaultSize : Int -> Int\ndefaultSize n = n + 4"
+        "defaultSize : Int -> Bool\ndefaultSize n = n == 4"),
+    labelFail
+      "a name becoming exported"
+      (expectSeen "hidden : Int -> String" "export\nhidden : Int -> String"),
+  ]
+
+test "a test sibling reads the names the module keeps to itself" = expectAll [
+  labelFail
+    "a new private function"
+    (expectNotEqual
+      (seenBySibling observedSource)
+      (seenBySibling
+        (replaceAll
+          "hidden : Int -> String"
+          "extra : Int -> Int\nextra n = n\n\nhidden : Int -> String"
+          observedSource))),
+  labelFail
+    "the sibling's text holds the importer's"
+    (expectNotEqual (seenBySibling observedSource) (seen observedSource)),
+]

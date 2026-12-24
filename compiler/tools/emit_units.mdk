@@ -19,6 +19,7 @@
 -- unit is lowered.
 
 import map as BM
+import backend.bc_native_exports.{clausesRefs}
 import backend.emit_plan.{EmitPlan, buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain}
@@ -32,8 +33,11 @@ import backend.package_plan.{
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
-import frontend.ast.{BinderId(..), Decl(..), Loc(..), noDeclLoc}
-import frontend.observed_decls.{observedDecls}
+import frontend.ast.{
+  BinderId(..), Decl(..), ExternDecl, LetBind(..), Loc(..), bareDecl, noDeclLoc
+}
+import frontend.marker.{declRefs}
+import frontend.observed_decls.{observedDecls, readWhole}
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{useModuleIds}
 import ir.core_ir.{
@@ -44,6 +48,7 @@ import ir.core_ir.{
   CProgram(..),
   entryKey,
   entryMethod,
+  entryParts,
   exposeBodies,
   LinkedBinding(..),
   LinkedRows,
@@ -58,9 +63,9 @@ import ir.core_ir_lower.{ctorFieldTypeNames, lowerUnit, noInlineFnNames}
 import ir.core_opt_num_sites.{numTestClash}
 import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
 import ir.core_opt_inline.{inlineBudget}
-import ir.core_opt_unfold.{unfoldingRows}
+import ir.core_opt_unfold.{tableHeadNames, unfoldingRows}
 import ir.core_pass.{LintWhen(..), PassConfig}
-import ir.core_walk.{nodeCount}
+import ir.core_walk.{bindName, nodeCount}
 import ir.unit_rows.{
   UnitRows(..),
   bodyBinderIds,
@@ -397,9 +402,10 @@ unitStoreOfEnv prelude mods =
 
 -- The key of the unit [mid], when the store may hold it: a digest of everything
 -- its IR and what it hands on are a function of.  That is the compiler, the
--- run's configuration, the module's source, the ids the program gives its types
--- and its file, and the interface digest of every other unit it sees, in the
--- order it sees them.  The entry has none: it sees every unit and holds the
+-- run's configuration, the module's source, whether the program holds its test
+-- sibling (which decides what it hands on, `hiddenOf`), the ids the program
+-- gives its types and its file, and the interface digest of every other unit
+-- it sees, in the order it sees them.  The entry has none: it sees every unit and holds the
 -- program's requirement.  A module with no source digest, or one that sees a
 -- unit with no interface digest, has none.
 unitKey : UnitRun -> UnitState -> String -> List Decl -> Option String
@@ -417,10 +423,11 @@ unitKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-6",
+                  "mdk-unit-7",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
+                  if readWhole run.runAmong mid then "whole" else "exports",
                   source,
                 ]
                 ++ identityRows run.runIdentity run.runFiles mid decls
@@ -440,7 +447,7 @@ interfaceDigest run mid decls rowsText factsText =
         ++ [
           sha256Hex rowsText,
           sha256Hex factsText,
-          sha256Hex (observedDecls mid decls),
+          sha256Hex (observedDecls run.runAmong mid decls),
         ]))
 
 -- The ids [identity] gives the types module [mid] declares and its file.
@@ -471,6 +478,7 @@ configText config = joinNl [
   optionOr "" (getEnv "MEDAKA_UNIT_BODIES"),
   optionOr "" (getEnv "MEDAKA_UNIT_BODY_LIMIT"),
   optionOr "" (getEnv "MEDAKA_UNIT_SITES"),
+  optionOr "" (getEnv "MEDAKA_UNIT_HIDE"),
   optionOr "" (getEnv targetProfileEnv),
   optionOr "" (getEnv "MEDAKA_EMISSION_DESTINATION"),
   optionOr "" (getEnv "MEDAKA_MANIFEST_MATRIX_DIR"),
@@ -542,6 +550,8 @@ data UnitRun = UnitRun {
   runFileList : List (String, String),
   -- Each module as the loader parsed it, for the record's surface digests.
   runParsed : List (String, List Decl),
+  -- The ids of the program's modules.
+  runAmong : OrdMap Unit,
 }
 
 -- Where a run stands: what each unit lowered or read back hands on, the key of
@@ -612,6 +622,7 @@ emitUnits dir store requirement config domain facts srcName files parsed units =
         runTypeNames = typeNames,
         runFileList = files,
         runParsed = parsed,
+        runAmong = omFromNames (map fst units) omEmpty,
       }
       let start = UnitState {
         stOuts = omEmpty,
@@ -866,6 +877,107 @@ withOut mid out state =
     },
   }
 
+-- The bindings, of those [names], that the unit of module [mid] hands on
+-- nothing of: no row, no body, no unfolding and no emitter fact, so no unit
+-- that sees it can call them, and a change to one of them alone leaves its
+-- interface digest as it was.  Another unit can name a binding the module
+-- exports, and one that something it reads mentions: a body the unit exposes
+-- ([binds], [entries]), a forward ([unfoldings]) or the default of an interface
+-- the module declares, which the unit of an impl that omits the method lowers
+-- itself.  Every other binding is hidden: a private function nothing exposed
+-- calls, and a copy the optimiser made for one.  Nothing is hidden in the
+-- entry's unit, which no unit sees; in `core`, whose private functions lowering
+-- names itself (`ir.core_ir_lower.siteTrapCalls`); in a module whose test
+-- sibling the program holds, which sees its private names; or under
+-- `MEDAKA_UNIT_HIDE=0`.
+hiddenOf : UnitRun ->
+  String ->
+  List Decl ->
+  List String ->
+  List CBind ->
+  List CImplEntry ->
+  List LinkedUnfolding ->
+  <IO> OrdMap Unit
+hiddenOf run mid decls names binds entries unfoldings =
+  if mid == run.runEntry
+    || mid == "core"
+    || readWhole run.runAmong mid
+    || getEnv "MEDAKA_UNIT_HIDE" == Some "0" then
+    omEmpty
+  else
+    let bodies =
+      fold
+        (acc (CBind name clauses _ _) =>
+          omInsert name (clausesRefs clauses) acc)
+        omEmpty
+        binds
+    let forwards =
+      fold
+        (acc (row : LinkedUnfolding) => match row.luTarget
+          TopLevel name =>
+            omInsert name (tableHeadNames (Some row.luUnfolding)) acc
+          ImplEntry _ _ => acc)
+        omEmpty
+        unfoldings
+    let read =
+      flatMap exportedValues decls
+        ++ flatMap declRefs (filter isInterface decls)
+        ++ flatMap
+          (entry =>
+            let (pats, body) = entryParts entry
+            clausesRefs [CClause pats body])
+          entries
+        ++ flatMap
+          ((row : LinkedUnfolding) => match row.luTarget
+            ImplEntry _ _ => tableHeadNames (Some row.luUnfolding)
+            TopLevel _ => [])
+          unfoldings
+    let told = toldNames bodies forwards read
+    omFromNames (filter (name => not (omHasKey name told)) names) omEmpty
+
+-- Each of [names] and every name the exposed body ([bodies]) or the forward
+-- ([forwards]) of a name so found mentions.
+toldNames : OrdMap (List String) ->
+  OrdMap (List String) ->
+  List String ->
+  OrdMap Unit
+toldNames bodies forwards names = go names omEmpty
+  where
+    go [] seen = seen
+    go (name :: rest) seen =
+      if omHasKey name seen then
+        go rest seen
+      else
+        go
+          (optionOr [] (omLookup name bodies)
+            ++ optionOr [] (omLookup name forwards)
+            ++ rest)
+          (omInsert name () seen)
+
+-- The values a declaration exports, by the name its unit binds them under.
+-- `export` over a signature marks the signature alone.
+exportedValues : Decl -> List String
+exportedValues decl = match bareDecl decl
+  DTypeSig True name _ _ => [name]
+  DFunDef True name _ _ _ _ => [name]
+  DLetGroup True binds => map ((LetBind name _ _ _) => name) binds
+  DExtern declared => exportedExtern declared
+  _ => []
+
+exportedExtern : ExternDecl -> List String
+exportedExtern declared = if declared.edPub then [declared.edName] else []
+
+isInterface : Decl -> Bool
+isInterface decl = match bareDecl decl
+  DInterface { ... } => True
+  _ => False
+
+-- Whether a unit that hides [hidden] hands the unfolding [row] on.
+toldUnfolding : OrdMap Unit -> LinkedUnfolding -> Bool
+toldUnfolding hidden row = match row.luTarget
+  TopLevel name => not (omHasKey name hidden)
+  ImplEntry _ _ => True
+
 -- [facts] with the extern declarations of the modules of [visible] and of no
 -- other unit of the run.  A unit names no extern of a module it does not see,
 -- and its IR declares every foreign function its facts hold: with the facts of
@@ -924,20 +1036,34 @@ lowerOne run n (mid, decls) visible key next state =
       contexts
       declFacts
   let isEntry = mid == run.runEntry
-  let (exposedBinds, exposedEntries) = exposed run declarations optimised
+  let (everyExposed, exposedEntries) = exposed run declarations optimised
+  let everyUnfolding =
+    unfoldingRows
+      (noInlineFnNames declarations ++ run.runConfig.noInline)
+      lowered
+  let hidden =
+    hiddenOf
+      run
+      mid
+      decls
+      (map bindName binds ++ map bindName everyExposed)
+      everyExposed
+      exposedEntries
+      everyUnfolding
+  let exposedBinds =
+    filter (bind => not (omHasKey (bindName bind) hidden)) everyExposed
   let handed =
     sited
       mid
       exposedBinds
       exposedEntries
-      (unfoldingRows
-        (noInlineFnNames declarations ++ run.runConfig.noInline)
-        lowered)
+      (filter (toldUnfolding hidden) everyUnfolding)
   let input =
     withUnit
       isEntry
       foreign
       handed.sitedTables
+      hidden
       (withSelfChecks
         False
         (withNoInlineFns
@@ -972,7 +1098,10 @@ lowerOne run n (mid, decls) visible key next state =
           Err defects => refuse "unit \{mid}: \{join "; " defects}"
           Ok described =>
             let rows = UnitRows {
-              urBindings = planBindings described,
+              urBindings =
+                filter
+                  ((row : LinkedBinding) => not (omHasKey row.lbName hidden))
+                  (planBindings described),
               urInstances =
                 linkedInstancesOf described.instances described.methods,
               urUnfoldings = handed.sitedUnfoldings,
@@ -1156,8 +1285,8 @@ recordFiles store keyConfig srcName files mids =
 -- declaration but the body of a function that has a signature.  A module
 -- whose surface changed hands on something else, so a run that finds one
 -- emits the whole program without first trying a part.
-surfaceDigest : String -> List Decl -> String
-surfaceDigest mid decls = sha256Hex (observedDecls mid decls)
+surfaceDigest : OrdMap Unit -> String -> List Decl -> String
+surfaceDigest among mid decls = sha256Hex (observedDecls among mid decls)
 
 -- The digest of the modules [decls] imports.
 importsDigest : List Decl -> String
@@ -1316,7 +1445,7 @@ unitRecordOf run store state known parsed (mid, decls) = match (
     recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
     recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
       (Some surface, _) => surface
-      (None, Some written) => surfaceDigest mid written
+      (None, Some written) => surfaceDigest run.runAmong mid written
       (None, None) => "",
   }
   _ => None
@@ -1426,12 +1555,13 @@ planAgainst store keyConfig srcName mods mids record entryText =
       record.prUnits
   let kept =
     filter ((u : UnitRecord) => not (any (== u.recMid) changed)) record.prUnits
+  let among = omFromNames mids omEmpty
   let sameSurface =
     (u : UnitRecord) =>
       not (any (== u.recMid) changed)
         || any
           ((mid, _, decls) =>
-            mid == u.recMid && surfaceDigest mid decls == u.recSurface)
+            mid == u.recMid && surfaceDigest among mid decls == u.recSurface)
           mods
   if recorded ++ [record.prEntry] == mids
     && all sameSurface record.prUnits
@@ -1557,6 +1687,11 @@ emitPart dir plan config domain facts sources files units =
         runTypeNames = record.prTypes,
         runFileList = record.prFiles,
         runParsed = [],
+        runAmong =
+          omFromNames
+            (record.prEntry
+              :: map (u => (u : UnitRecord).recMid) record.prUnits)
+            omEmpty,
       }
       let kept =
         filter
