@@ -296,6 +296,7 @@ import types.tc_infer_records.{
   valueReadWaits,
 }
 import frontend.ast.{
+  isWildPat,
   OpPlace(..),
   stripLocE,
   noDeclLoc,
@@ -376,6 +377,7 @@ import frontend.exhaust.{
   headKey,
   isKeyedPat,
   noteHeadCtor,
+  oGetCtors,
   oracleForPats,
   patHasRange,
   patUnreachable,
@@ -2958,10 +2960,13 @@ warnedAt loc (TcDiag code _ at _ _ _) =
 
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchRedundant mctx scrutTy arms =
+  let oracle = armsOracle mctx arms
+  let col0 = matchCol0Type scrutTy
   checkRedundantGo
     mctx
-    (armsOracle mctx arms)
-    (matchCol0Type scrutTy)
+    oracle
+    col0
+    (map (t => map listLen (oGetCtors oracle t)) col0)
     []
     omEmpty
     False
@@ -2987,18 +2992,19 @@ armsOracle mctx arms =
 checkRedundantGo : ModuleCtx ->
   Oracle ->
   Option TabKey ->
+  Option (Option Int) ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   List Arm ->
   Unit
-checkRedundantGo mctx oracle col0 p0 h0 o0 l0 = go p0 h0 o0 l0
+checkRedundantGo mctx oracle col0 width p0 h0 o0 l0 = go p0 h0 o0 l0
   where
     go _ _ _ [] = ()
     go prec heads offCol ((Arm pat gs body) :: rest) =
       let dp = desugarPat mctx.mcCells.matchOracle.value pat
       let warn = pushMatchWarning mctx (orElseLoc (exprLoc body) mctx.mcLoc)
-      if armUnreachable oracle col0 prec heads offCol dp then
+      if armUnreachable oracle col0 width prec heads offCol dp then
         warn WUnreachableArm unreachableArmWarning
       else if not (patHasRange pat) then
         -- A range is not in the covered matrix, so alternatives beside one cannot be
@@ -3030,16 +3036,28 @@ pushMatchWarning mctx loc code msg =
 -- `heads` is the set of head keys of the preceding contributing rows and `offCol`
 -- records whether any of them has a head without a key.  Erring towards `True` only
 -- costs the fast path and falls back to the exact check, never an answer.
+--
+-- A wildcard arm is reachable while some constructor of the scrutinee's type heads no
+-- preceding row.  [width] is the constructor count of that type, `Some None` for a
+-- type with no constructor set, whose keyed rows (literals) never cover it, and `None`
+-- where the scrutinee's type is unknown.
 armUnreachable : Oracle ->
   Option TabKey ->
+  Option (Option Int) ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   Pat ->
   Bool
-armUnreachable oracle col0 prec heads offCol dp = match headKey dp
+armUnreachable oracle col0 width prec heads offCol dp = match headKey dp
   Some key if not offCol && not (omHasKey key heads) => False
+  None if not offCol && isWildPat dp && headsLeaveRoom width heads => False
   _ => patUnreachable oracle col0 prec dp
+
+headsLeaveRoom : Option (Option Int) -> OrdMap Unit -> Bool
+headsLeaveRoom (Some (Some n)) heads = omSize heads < n
+headsLeaveRoom (Some None) _ = True
+headsLeaveRoom None _ = False
 
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
 armIsUnguarded : List Guard -> Bool

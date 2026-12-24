@@ -1,5 +1,5 @@
 # META
-source_lines=3511
+source_lines=3529
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -300,6 +300,7 @@ import types.tc_infer_records.{
   valueReadWaits,
 }
 import frontend.ast.{
+  isWildPat,
   OpPlace(..),
   stripLocE,
   noDeclLoc,
@@ -380,6 +381,7 @@ import frontend.exhaust.{
   headKey,
   isKeyedPat,
   noteHeadCtor,
+  oGetCtors,
   oracleForPats,
   patHasRange,
   patUnreachable,
@@ -2962,10 +2964,13 @@ warnedAt loc (TcDiag code _ at _ _ _) =
 
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchRedundant mctx scrutTy arms =
+  let oracle = armsOracle mctx arms
+  let col0 = matchCol0Type scrutTy
   checkRedundantGo
     mctx
-    (armsOracle mctx arms)
-    (matchCol0Type scrutTy)
+    oracle
+    col0
+    (map (t => map listLen (oGetCtors oracle t)) col0)
     []
     omEmpty
     False
@@ -2991,18 +2996,19 @@ armsOracle mctx arms =
 checkRedundantGo : ModuleCtx ->
   Oracle ->
   Option TabKey ->
+  Option (Option Int) ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   List Arm ->
   Unit
-checkRedundantGo mctx oracle col0 p0 h0 o0 l0 = go p0 h0 o0 l0
+checkRedundantGo mctx oracle col0 width p0 h0 o0 l0 = go p0 h0 o0 l0
   where
     go _ _ _ [] = ()
     go prec heads offCol ((Arm pat gs body) :: rest) =
       let dp = desugarPat mctx.mcCells.matchOracle.value pat
       let warn = pushMatchWarning mctx (orElseLoc (exprLoc body) mctx.mcLoc)
-      if armUnreachable oracle col0 prec heads offCol dp then
+      if armUnreachable oracle col0 width prec heads offCol dp then
         warn WUnreachableArm unreachableArmWarning
       else if not (patHasRange pat) then
         -- A range is not in the covered matrix, so alternatives beside one cannot be
@@ -3034,16 +3040,28 @@ pushMatchWarning mctx loc code msg =
 -- `heads` is the set of head keys of the preceding contributing rows and `offCol`
 -- records whether any of them has a head without a key.  Erring towards `True` only
 -- costs the fast path and falls back to the exact check, never an answer.
+--
+-- A wildcard arm is reachable while some constructor of the scrutinee's type heads no
+-- preceding row.  [width] is the constructor count of that type, `Some None` for a
+-- type with no constructor set, whose keyed rows (literals) never cover it, and `None`
+-- where the scrutinee's type is unknown.
 armUnreachable : Oracle ->
   Option TabKey ->
+  Option (Option Int) ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   Pat ->
   Bool
-armUnreachable oracle col0 prec heads offCol dp = match headKey dp
+armUnreachable oracle col0 width prec heads offCol dp = match headKey dp
   Some key if not offCol && not (omHasKey key heads) => False
+  None if not offCol && isWildPat dp && headsLeaveRoom width heads => False
   _ => patUnreachable oracle col0 prec dp
+
+headsLeaveRoom : Option (Option Int) -> OrdMap Unit -> Bool
+headsLeaveRoom (Some (Some n)) heads = omSize heads < n
+headsLeaveRoom (Some None) _ = True
+headsLeaveRoom None _ = False
 
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
 armIsUnguarded : List Guard -> Bool
@@ -3536,7 +3554,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genLocalBinding" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "schemeContext" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "checkRepeatedFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "fieldTypeOf" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordPacking" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "preludeQualified" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "preludeQualified" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -3550,7 +3568,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "headKey" false) (mem "isKeyedPat" false) (mem "noteHeadCtor" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "respelledWitness" false) (mem "unreachableAlts" false) (mem "useful" false) (mem "usefulWitness" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "headKey" false) (mem "isKeyedPat" false) (mem "noteHeadCtor" false) (mem "oGetCtors" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "respelledWitness" false) (mem "unreachableAlts" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "forgetLocalRows" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "somes" false))))
@@ -4037,15 +4055,19 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "warnedAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "TcDiag") (TyCon "Bool"))))
 (DFunDef false "warnedAt" ((PVar "loc") (PCon "TcDiag" (PVar "code") PWild (PVar "at") PWild PWild PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "code") (EVar "WNonexhaustive")) (EBinOp "/=" (EApp (EVar "locKey") (EVar "loc")) (ELit (LString "")))) (EBinOp "==" (EApp (EVar "locKey") (EVar "at")) (EApp (EVar "locKey") (EVar "loc")))))
 (DTypeSig false "checkMatchRedundant" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Unit")))))
-(DFunDef false "checkMatchRedundant" ((PVar "mctx") (PVar "scrutTy") (PVar "arms")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkRedundantGo") (EVar "mctx")) (EApp (EApp (EVar "armsOracle") (EVar "mctx")) (EVar "arms"))) (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EListLit)) (EVar "omEmpty")) (EVar "False")) (EVar "arms")))
+(DFunDef false "checkMatchRedundant" ((PVar "mctx") (PVar "scrutTy") (PVar "arms")) (EBlock (DoLet false false (PVar "oracle") (EApp (EApp (EVar "armsOracle") (EVar "mctx")) (EVar "arms"))) (DoLet false false (PVar "col0") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkRedundantGo") (EVar "mctx")) (EVar "oracle")) (EVar "col0")) (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "map") (EVar "listLen")) (EApp (EApp (EVar "oGetCtors") (EVar "oracle")) (EVar "t"))))) (EVar "col0"))) (EListLit)) (EVar "omEmpty")) (EVar "False")) (EVar "arms")))))
 (DTypeSig false "armsOracle" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Oracle"))))
 (DFunDef false "armsOracle" ((PVar "mctx") (PVar "arms")) (EApp (EApp (EVar "oracleForPats") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EApp (EApp (EVar "map") (ELam ((PCon "Arm" (PVar "pat") PWild PWild)) (EVar "pat"))) (EVar "arms"))))
-(DTypeSig false "checkRedundantGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Unit")))))))))
-(DFunDef false "checkRedundantGo" ((PVar "mctx") (PVar "oracle") (PVar "col0") (PVar "p0") (PVar "h0") (PVar "o0") (PVar "l0")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PList)) (ELit LUnit)) (clause ((PVar "prec") (PVar "heads") (PVar "offCol") (PCons (PCon "Arm" (PVar "pat") (PVar "gs") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "dp") (EApp (EApp (EVar "desugarPat") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "pat"))) (DoLet false false (PVar "warn") (EApp (EApp (EVar "pushMatchWarning") (EVar "mctx")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "exprLoc") (EVar "body"))) (EFieldAccess (EVar "mctx") "mcLoc")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EVar "heads")) (EVar "offCol")) (EVar "dp")) (EApp (EApp (EVar "warn") (EVar "WUnreachableArm")) (EVar "unreachableArmWarning")) (EIf (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))) (EApp (EApp (EVar "each") (ELam ((PVar "alt")) (EApp (EApp (EVar "warn") (EVar "WUnreachableAlt")) (EApp (EVar "unreachableAltWarning") (EVar "alt"))))) (EApp (EApp (EApp (EApp (EApp (EVar "unreachableAlts") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EApp (EVar "armIsUnguarded") (EVar "gs"))) (EVar "dp"))) (ELit LUnit)))) (DoLet false false (PVar "contributes") (EBinOp "&&" (EApp (EVar "armIsUnguarded") (EVar "gs")) (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))))) (DoLet false false (PVar "prec2") (EIf (EVar "contributes") (EBinOp "::" (EListLit (EVar "dp")) (EVar "prec")) (EVar "prec"))) (DoLet false false (PVar "heads2") (EIf (EVar "contributes") (EApp (EApp (EVar "noteHeadCtor") (EVar "dp")) (EVar "heads")) (EVar "heads"))) (DoLet false false (PVar "offCol2") (EBinOp "||" (EVar "offCol") (EBinOp "&&" (EVar "contributes") (EApp (EVar "not") (EApp (EVar "isKeyedPat") (EVar "dp")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "prec2")) (EVar "heads2")) (EVar "offCol2")) (EVar "rest"))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "p0")) (EVar "h0")) (EVar "o0")) (EVar "l0"))))
+(DTypeSig false "checkRedundantGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Unit"))))))))))
+(DFunDef false "checkRedundantGo" ((PVar "mctx") (PVar "oracle") (PVar "col0") (PVar "width") (PVar "p0") (PVar "h0") (PVar "o0") (PVar "l0")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PList)) (ELit LUnit)) (clause ((PVar "prec") (PVar "heads") (PVar "offCol") (PCons (PCon "Arm" (PVar "pat") (PVar "gs") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "dp") (EApp (EApp (EVar "desugarPat") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "pat"))) (DoLet false false (PVar "warn") (EApp (EApp (EVar "pushMatchWarning") (EVar "mctx")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "exprLoc") (EVar "body"))) (EFieldAccess (EVar "mctx") "mcLoc")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "width")) (EVar "prec")) (EVar "heads")) (EVar "offCol")) (EVar "dp")) (EApp (EApp (EVar "warn") (EVar "WUnreachableArm")) (EVar "unreachableArmWarning")) (EIf (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))) (EApp (EApp (EVar "each") (ELam ((PVar "alt")) (EApp (EApp (EVar "warn") (EVar "WUnreachableAlt")) (EApp (EVar "unreachableAltWarning") (EVar "alt"))))) (EApp (EApp (EApp (EApp (EApp (EVar "unreachableAlts") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EApp (EVar "armIsUnguarded") (EVar "gs"))) (EVar "dp"))) (ELit LUnit)))) (DoLet false false (PVar "contributes") (EBinOp "&&" (EApp (EVar "armIsUnguarded") (EVar "gs")) (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))))) (DoLet false false (PVar "prec2") (EIf (EVar "contributes") (EBinOp "::" (EListLit (EVar "dp")) (EVar "prec")) (EVar "prec"))) (DoLet false false (PVar "heads2") (EIf (EVar "contributes") (EApp (EApp (EVar "noteHeadCtor") (EVar "dp")) (EVar "heads")) (EVar "heads"))) (DoLet false false (PVar "offCol2") (EBinOp "||" (EVar "offCol") (EBinOp "&&" (EVar "contributes") (EApp (EVar "not") (EApp (EVar "isKeyedPat") (EVar "dp")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "prec2")) (EVar "heads2")) (EVar "offCol2")) (EVar "rest"))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "p0")) (EVar "h0")) (EVar "o0")) (EVar "l0"))))
 (DTypeSig false "pushMatchWarning" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushMatchWarning" ((PVar "mctx") (PVar "loc") (PVar "code") (PVar "msg")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 2))) (EVar "loc")) (EVar "msg")) (EVar "None")) (EVar "None")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))
-(DTypeSig false "armUnreachable" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Bool"))))))))
-(DFunDef false "armUnreachable" ((PVar "oracle") (PVar "col0") (PVar "prec") (PVar "heads") (PVar "offCol") (PVar "dp")) (EMatch (EApp (EVar "headKey") (EVar "dp")) (arm (PCon "Some" (PVar "key")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "offCol")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "heads")))))) (EVar "False")) (arm PWild () (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EVar "dp")))))
+(DTypeSig false "armUnreachable" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Bool")))))))))
+(DFunDef false "armUnreachable" ((PVar "oracle") (PVar "col0") (PVar "width") (PVar "prec") (PVar "heads") (PVar "offCol") (PVar "dp")) (EMatch (EApp (EVar "headKey") (EVar "dp")) (arm (PCon "Some" (PVar "key")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "offCol")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "heads")))))) (EVar "False")) (arm (PCon "None") ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "offCol")) (EApp (EVar "isWildPat") (EVar "dp"))) (EApp (EApp (EVar "headsLeaveRoom") (EVar "width")) (EVar "heads"))))) (EVar "False")) (arm PWild () (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EVar "dp")))))
+(DTypeSig false "headsLeaveRoom" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "headsLeaveRoom" ((PCon "Some" (PCon "Some" (PVar "n"))) (PVar "heads")) (EBinOp "<" (EApp (EVar "omSize") (EVar "heads")) (EVar "n")))
+(DFunDef false "headsLeaveRoom" ((PCon "Some" (PCon "None")) PWild) (EVar "True"))
+(DFunDef false "headsLeaveRoom" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "armIsUnguarded" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool")))
 (DFunDef false "armIsUnguarded" ((PList)) (EVar "True"))
 (DFunDef false "armIsUnguarded" ((PCons PWild PWild)) (EVar "False"))
@@ -4124,7 +4146,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genLocalBinding" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "schemeContext" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "checkRepeatedFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "fieldTypeOf" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordPacking" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "preludeQualified" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "preludeQualified" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -4138,7 +4160,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "headKey" false) (mem "isKeyedPat" false) (mem "noteHeadCtor" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "respelledWitness" false) (mem "unreachableAlts" false) (mem "useful" false) (mem "usefulWitness" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "headKey" false) (mem "isKeyedPat" false) (mem "noteHeadCtor" false) (mem "oGetCtors" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "respelledWitness" false) (mem "unreachableAlts" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "forgetLocalRows" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "somes" false))))
@@ -4625,15 +4647,19 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "warnedAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "TcDiag") (TyCon "Bool"))))
 (DFunDef false "warnedAt" ((PVar "loc") (PCon "TcDiag" (PVar "code") PWild (PVar "at") PWild PWild PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "code") (EVar "WNonexhaustive")) (EBinOp "/=" (EApp (EVar "locKey") (EVar "loc")) (ELit (LString "")))) (EBinOp "==" (EApp (EVar "locKey") (EVar "at")) (EApp (EVar "locKey") (EVar "loc")))))
 (DTypeSig false "checkMatchRedundant" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Unit")))))
-(DFunDef false "checkMatchRedundant" ((PVar "mctx") (PVar "scrutTy") (PVar "arms")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkRedundantGo") (EVar "mctx")) (EApp (EApp (EVar "armsOracle") (EVar "mctx")) (EVar "arms"))) (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (EListLit)) (EVar "omEmpty")) (EVar "False")) (EVar "arms")))
+(DFunDef false "checkMatchRedundant" ((PVar "mctx") (PVar "scrutTy") (PVar "arms")) (EBlock (DoLet false false (PVar "oracle") (EApp (EApp (EVar "armsOracle") (EVar "mctx")) (EVar "arms"))) (DoLet false false (PVar "col0") (EApp (EVar "matchCol0Type") (EVar "scrutTy"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkRedundantGo") (EVar "mctx")) (EVar "oracle")) (EVar "col0")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EMethodRef "map") (EVar "listLen")) (EApp (EApp (EVar "oGetCtors") (EVar "oracle")) (EVar "t"))))) (EVar "col0"))) (EListLit)) (EVar "omEmpty")) (EVar "False")) (EVar "arms")))))
 (DTypeSig false "armsOracle" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Oracle"))))
 (DFunDef false "armsOracle" ((PVar "mctx") (PVar "arms")) (EApp (EApp (EVar "oracleForPats") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Arm" (PVar "pat") PWild PWild)) (EVar "pat"))) (EVar "arms"))))
-(DTypeSig false "checkRedundantGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Unit")))))))))
-(DFunDef false "checkRedundantGo" ((PVar "mctx") (PVar "oracle") (PVar "col0") (PVar "p0") (PVar "h0") (PVar "o0") (PVar "l0")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PList)) (ELit LUnit)) (clause ((PVar "prec") (PVar "heads") (PVar "offCol") (PCons (PCon "Arm" (PVar "pat") (PVar "gs") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "dp") (EApp (EApp (EVar "desugarPat") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "pat"))) (DoLet false false (PVar "warn") (EApp (EApp (EVar "pushMatchWarning") (EVar "mctx")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "exprLoc") (EVar "body"))) (EFieldAccess (EVar "mctx") "mcLoc")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EVar "heads")) (EVar "offCol")) (EVar "dp")) (EApp (EApp (EVar "warn") (EVar "WUnreachableArm")) (EVar "unreachableArmWarning")) (EIf (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))) (EApp (EApp (EDictApp "each") (ELam ((PVar "alt")) (EApp (EApp (EVar "warn") (EVar "WUnreachableAlt")) (EApp (EVar "unreachableAltWarning") (EVar "alt"))))) (EApp (EApp (EApp (EApp (EApp (EVar "unreachableAlts") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EApp (EVar "armIsUnguarded") (EVar "gs"))) (EVar "dp"))) (ELit LUnit)))) (DoLet false false (PVar "contributes") (EBinOp "&&" (EApp (EVar "armIsUnguarded") (EVar "gs")) (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))))) (DoLet false false (PVar "prec2") (EIf (EVar "contributes") (EBinOp "::" (EListLit (EVar "dp")) (EVar "prec")) (EVar "prec"))) (DoLet false false (PVar "heads2") (EIf (EVar "contributes") (EApp (EApp (EVar "noteHeadCtor") (EVar "dp")) (EVar "heads")) (EVar "heads"))) (DoLet false false (PVar "offCol2") (EBinOp "||" (EVar "offCol") (EBinOp "&&" (EVar "contributes") (EApp (EVar "not") (EApp (EVar "isKeyedPat") (EVar "dp")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "prec2")) (EVar "heads2")) (EVar "offCol2")) (EVar "rest"))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "p0")) (EVar "h0")) (EVar "o0")) (EVar "l0"))))
+(DTypeSig false "checkRedundantGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Unit"))))))))))
+(DFunDef false "checkRedundantGo" ((PVar "mctx") (PVar "oracle") (PVar "col0") (PVar "width") (PVar "p0") (PVar "h0") (PVar "o0") (PVar "l0")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PList)) (ELit LUnit)) (clause ((PVar "prec") (PVar "heads") (PVar "offCol") (PCons (PCon "Arm" (PVar "pat") (PVar "gs") (PVar "body")) (PVar "rest"))) (EBlock (DoLet false false (PVar "dp") (EApp (EApp (EVar "desugarPat") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "pat"))) (DoLet false false (PVar "warn") (EApp (EApp (EVar "pushMatchWarning") (EVar "mctx")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "exprLoc") (EVar "body"))) (EFieldAccess (EVar "mctx") "mcLoc")))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "armUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "width")) (EVar "prec")) (EVar "heads")) (EVar "offCol")) (EVar "dp")) (EApp (EApp (EVar "warn") (EVar "WUnreachableArm")) (EVar "unreachableArmWarning")) (EIf (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))) (EApp (EApp (EDictApp "each") (ELam ((PVar "alt")) (EApp (EApp (EVar "warn") (EVar "WUnreachableAlt")) (EApp (EVar "unreachableAltWarning") (EVar "alt"))))) (EApp (EApp (EApp (EApp (EApp (EVar "unreachableAlts") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EApp (EVar "armIsUnguarded") (EVar "gs"))) (EVar "dp"))) (ELit LUnit)))) (DoLet false false (PVar "contributes") (EBinOp "&&" (EApp (EVar "armIsUnguarded") (EVar "gs")) (EApp (EVar "not") (EApp (EVar "patHasRange") (EVar "pat"))))) (DoLet false false (PVar "prec2") (EIf (EVar "contributes") (EBinOp "::" (EListLit (EVar "dp")) (EVar "prec")) (EVar "prec"))) (DoLet false false (PVar "heads2") (EIf (EVar "contributes") (EApp (EApp (EVar "noteHeadCtor") (EVar "dp")) (EVar "heads")) (EVar "heads"))) (DoLet false false (PVar "offCol2") (EBinOp "||" (EVar "offCol") (EBinOp "&&" (EVar "contributes") (EApp (EVar "not") (EApp (EVar "isKeyedPat") (EVar "dp")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EVar "prec2")) (EVar "heads2")) (EVar "offCol2")) (EVar "rest"))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "p0")) (EVar "h0")) (EVar "o0")) (EVar "l0"))))
 (DTypeSig false "pushMatchWarning" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyCon "Unit"))))))
 (DFunDef false "pushMatchWarning" ((PVar "mctx") (PVar "loc") (PVar "code") (PVar "msg")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (ELit (LInt 2))) (EVar "loc")) (EVar "msg")) (EVar "None")) (EVar "None")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchWarnings") "value"))))
-(DTypeSig false "armUnreachable" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Bool"))))))))
-(DFunDef false "armUnreachable" ((PVar "oracle") (PVar "col0") (PVar "prec") (PVar "heads") (PVar "offCol") (PVar "dp")) (EMatch (EApp (EVar "headKey") (EVar "dp")) (arm (PCon "Some" (PVar "key")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "offCol")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "heads")))))) (EVar "False")) (arm PWild () (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EVar "dp")))))
+(DTypeSig false "armUnreachable" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Bool")))))))))
+(DFunDef false "armUnreachable" ((PVar "oracle") (PVar "col0") (PVar "width") (PVar "prec") (PVar "heads") (PVar "offCol") (PVar "dp")) (EMatch (EApp (EVar "headKey") (EVar "dp")) (arm (PCon "Some" (PVar "key")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EVar "offCol")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "heads")))))) (EVar "False")) (arm (PCon "None") ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "offCol")) (EApp (EVar "isWildPat") (EVar "dp"))) (EApp (EApp (EVar "headsLeaveRoom") (EVar "width")) (EVar "heads"))))) (EVar "False")) (arm PWild () (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "prec")) (EVar "dp")))))
+(DTypeSig false "headsLeaveRoom" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "headsLeaveRoom" ((PCon "Some" (PCon "Some" (PVar "n"))) (PVar "heads")) (EBinOp "<" (EApp (EVar "omSize") (EVar "heads")) (EVar "n")))
+(DFunDef false "headsLeaveRoom" ((PCon "Some" (PCon "None")) PWild) (EVar "True"))
+(DFunDef false "headsLeaveRoom" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "armIsUnguarded" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyCon "Bool")))
 (DFunDef false "armIsUnguarded" ((PList)) (EVar "True"))
 (DFunDef false "armIsUnguarded" ((PCons PWild PWild)) (EVar "False"))
