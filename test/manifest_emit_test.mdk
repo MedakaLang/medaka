@@ -27,13 +27,21 @@ spawnBoth args =
     ((code, out, err) => (code, out ++ err))
     (boundedInTree 90 (medakaBin ()) args)
 
+-- `medaka manifest` on a fixture: the manifest alone when it prints one, which
+-- is standard output, and both streams when it refuses.
+manifestOn : String -> String -> <Exec, IO> Result String (Int, String)
+manifestOn rel fn =
+  map
+    ((code, out, err) => (code, if code == 0 then out else out ++ err))
+    (boundedInTree 90 (medakaBin ()) ["manifest", fixture rel, "--fn", fn])
+
 manifestArgs : String -> String -> List String
 manifestArgs target fn =
   if fn == "" then ["manifest", target] else ["manifest", "--fn", fn, target]
 
 -- The manifest is exact: stdout (trimmed) must equal the golden text.
 golden : String -> String -> String -> <Exec, IO> Expectation
-golden rel fn want = match spawnBoth ["manifest", fixture rel, "--fn", fn]
+golden rel fn want = match manifestOn rel fn
   Err e => fail "could not spawn manifest on \{rel}: \{e}"
   Ok (code, out) =>
     if code /= 0 then
@@ -42,14 +50,13 @@ golden rel fn want = match spawnBoth ["manifest", fixture rel, "--fn", fn]
       expectEqualText want (trim out)
 
 containsLabel : String -> String -> String -> <Exec, IO> Expectation
-containsLabel rel fn needle =
-  match spawnBoth ["manifest", fixture rel, "--fn", fn]
-    Err e => fail "could not spawn manifest on \{rel}: \{e}"
-    Ok (code, out) =>
-      if code /= 0 then
-        fail "manifest \{rel} --fn \{fn}: exited \{intToString code}: \{out}"
-      else
-        expectTextContainsAll [needle] out
+containsLabel rel fn needle = match manifestOn rel fn
+  Err e => fail "could not spawn manifest on \{rel}: \{e}"
+  Ok (code, out) =>
+    if code /= 0 then
+      fail "manifest \{rel} --fn \{fn}: exited \{intToString code}: \{out}"
+    else
+      expectTextContainsAll [needle] out
 
 acceptsAllow : String -> String -> String -> <Exec, IO> Expectation
 acceptsAllow rel fn allow =
@@ -116,7 +123,7 @@ manifestToAllow text = match lines text
 -- (pins the derived policy so an emptied manifest cannot pass), and then
 -- check-policy must accept it.
 roundTrip : String -> String -> String -> <Exec, IO> Expectation
-roundTrip rel fn want = match spawnBoth ["manifest", fixture rel, "--fn", fn]
+roundTrip rel fn want = match manifestOn rel fn
   Err e => fail "could not spawn manifest on \{rel}: \{e}"
   Ok (code, man) =>
     if code /= 0 then
@@ -189,6 +196,30 @@ test "manifest_emit: golden TOML renderings" = expectEach [
       "[package.capabilities]\nFFI = \"c*\"\nNet = true",
   ),
 ]
+
+-- What `manifest` says beside the manifest goes to standard error, one `note:`
+-- line for each grant that hands authority on, and to no other stream.
+test "manifest_emit: a grant that hands authority on is noted on stderr" =
+  let notes rel fn =
+    map
+      ((code, out, err) => (code, S.contains "note:" out, trim err))
+      (boundedInTree 90 (medakaBin ()) ["manifest", fixture rel, "--fn", fn])
+  expectEach [
+    (
+      "FFI",
+      expectEqual
+        (Ok (
+          0,
+          False,
+          "note: `FFI` is not a bound: foreign code is not checked and can do what the process can; the kernel holds it to the files and the network of this manifest only in a built binary or a run under a policy, on Linux",
+        ))
+        (notes "net_param_plugin.mdk" "transform"),
+    ),
+    (
+      "labels that hand nothing on",
+      expectEqual (Ok (0, False, "")) (notes "manifest_mixed.mdk" "entry"),
+    ),
+  ]
 
 test "manifest_emit: manifest round trip through check-policy" = expectEach [
   (

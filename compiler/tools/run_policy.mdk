@@ -453,10 +453,83 @@ export
 policyRemarks : (String -> String) -> Option String -> RunPolicy -> List String
 policyRemarks absolute entry policy =
   execWriteRemarks absolute policy
-    ++ rereadRemarks absolute entry policy
+    ++ policyFileRemarks absolute policy
+    ++ sourceRemarks absolute entry policy
     ++ startedReadRemarks policy
     ++ startedWriteRemarks policy
+    ++ startedDirRemarks policy
     ++ hostRemarks policy
+
+-- What `medaka manifest` says about the manifest it printed as [toml], to
+-- whoever decides whether to grant it: where a grant hands authority to
+-- something the checker does not see, and where one is not the bound it
+-- looks like.  [absolute] and [entry] are as for `policyRemarks`.  A label
+-- granted whole is remarked on here and not at a run, where the remark would
+-- print every time and nothing in the policy could answer it.  A remark
+-- refuses nothing.
+export
+manifestRemarks : (String -> String) -> Option String -> String -> List String
+manifestRemarks absolute entry toml = match readPolicy "" (asGrants toml)
+  Err _ => []
+  Ok needs =>
+    handedOnRemarks needs
+      ++ wholeWriteRemarks needs
+      ++ linkRemarks needs
+      ++ execWriteRemarks absolute needs
+      ++ sourceRemarks absolute entry needs
+      ++ startedReadRemarks needs
+      ++ startedWriteRemarks needs
+      ++ startedDirRemarks needs
+      ++ hostRemarks needs
+
+-- A manifest's text with its tables named as a policy names them, so that the
+-- policy reader gives what a policy of the same lines would grant.
+asGrants : String -> String
+asGrants toml =
+  let needs = "[package.capabilities"
+  let renamed line =
+    if stringStartsWith needs line then
+      "[agent.capabilities" ++ afterPrefix (stringLength needs) line
+    else
+      line
+  join "\n" (map renamed (split "\n" toml))
+
+-- `Exec` and `FFI` hand the manifest to code no row describes.
+handedOnRemarks : RunPolicy -> List String
+handedOnRemarks needs =
+  let has label = isSome (lookupAssoc label needs.grants)
+  let exec =
+    if has "Exec" then
+      [
+        "`Exec` hands this manifest on: a program it starts is not checked, and the kernel holds it to the files and the network of this manifest only in a built binary or a run under a policy, on Linux; anywhere else a started program is held by nothing",
+      ]
+    else
+      []
+  let foreign =
+    if has "FFI" then
+      [
+        "`FFI` is not a bound: foreign code is not checked and can do what the process can; the kernel holds it to the files and the network of this manifest only in a built binary or a run under a policy, on Linux",
+      ]
+    else
+      []
+  exec ++ foreign
+
+-- `FileWrite` with no element admits what the next run reads and what this
+-- one starts.
+wholeWriteRemarks : RunPolicy -> List String
+wholeWriteRemarks needs = match grantedPaths "FileWrite" needs
+  None => [
+    "`FileWrite` is whole: it admits the program's own source, the policy of the next run and every program `Exec` admits, and on Linux the files under `/proc` that are a running process, which only the kernel's hold refuses; name what the program writes",
+  ]
+  _ => []
+
+-- A link is followed by whatever opens it.
+linkRemarks : RunPolicy -> List String
+linkRemarks needs = match lookupAssoc "FileLink" needs.grants
+  Some _ => [
+    "`FileLink`: a link this program makes may name any file; its own calls are judged by the file a link leads to, and a program that is held to no manifest follows the link wherever it leads",
+  ]
+  None => []
 
 -- `FileRead` narrowed beside `Exec` granted whole: the elements bound what the
 -- program reads, and nothing a program it starts reads.
@@ -469,6 +542,26 @@ startedReadRemarks policy = match (
     "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start",
   ]
   _ => []
+
+-- An exact `FileRead` element that a `FileWrite` element also admits, beside
+-- any `Exec` grant: the run may put another file in its place, so the kernel
+-- holds the element by its directory, which a started program then reads.
+startedDirRemarks : RunPolicy -> List String
+startedDirRemarks policy =
+  let exact = filter (element => not (endsWith "*" element))
+  let reads = match grantedPaths "FileRead" policy
+    Some elements => exact elements
+    None => []
+  let writes = match grantedPaths "FileWrite" policy
+    Some elements => elements
+    None => []
+  let replaced read =
+    map (write => (read, write)) (find (pathWithin read) writes)
+  match (lookupAssoc "Exec" policy.grants, filterMap replaced reads)
+    (Some _, (read, write) :: _) => [
+      "`FileRead` \"\{read}\" names one file, and `FileWrite` \"\{write}\" lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own",
+    ]
+    _ => []
 
 -- An exact `FileWrite` element beside any `Exec` grant: the element bounds what
 -- the program writes, and the kernel holds a program it starts to the
@@ -549,26 +642,31 @@ execWriteRemark : String -> String -> String
 execWriteRemark program write =
   "`Exec` \"\{program}\" and `FileWrite` \"\{write}\" overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"
 
--- The next run reads the policy and the source again.
-rereadRemarks : (String -> String) -> Option String -> RunPolicy -> List String
-rereadRemarks absolute entry policy =
-  let writes = grantedPaths "FileWrite" policy
-  let admitted path = match writes
-    None => False
-    Some elements => any (overlaps absolute path) elements
-  let ofPolicy =
-    if admitted policy.file then
-      [
-        "`FileWrite` admits this policy file (`\{policy.file}`): a run can change what the next run is granted; keep the policy outside every write grant",
-      ]
-    else
-      []
-  let ofSource = match entry
-    Some source if admitted source => [
-      "`FileWrite` admits the program's source file (`\{source}`): a run can change the program the next run starts; keep the source outside every write grant",
+-- Whether a `FileWrite` element of [policy] admits [path].  A whole grant
+-- admits every path and is not an element.
+writeAdmits : (String -> String) -> RunPolicy -> String -> Bool
+writeAdmits absolute policy path = match grantedPaths "FileWrite" policy
+  None => False
+  Some elements => any (overlaps absolute path) elements
+
+-- The next run reads the policy again.
+policyFileRemarks : (String -> String) -> RunPolicy -> List String
+policyFileRemarks absolute policy =
+  if writeAdmits absolute policy policy.file then
+    [
+      "`FileWrite` admits this policy file (`\{policy.file}`): a run can change what the next run is granted; keep the policy outside every write grant",
     ]
-    _ => []
-  ofPolicy ++ ofSource
+  else
+    []
+
+-- The next run reads the source again.
+sourceRemarks : (String -> String) -> Option String -> RunPolicy -> List String
+sourceRemarks absolute (Some source) policy
+  | writeAdmits absolute policy source = [
+    "`FileWrite` admits the program's source file (`\{source}`): a run can change the program the next run starts; keep the source outside every write grant",
+  ]
+  | otherwise = []
+sourceRemarks _ None _ = []
 
 -- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
 grantedHosts : RunPolicy -> List String

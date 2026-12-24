@@ -358,6 +358,31 @@ too, the one opened when the directory was made, so a link put under its name
 while the program loads gains nothing. A program the run left running loses
 its temporary files when the run ends.
 
+## What the manifest says of itself
+
+A manifest is read by someone who decides whether to grant it, and some of its
+lines grant more than they appear to. `medaka manifest` prints a note for each
+such line on standard error, so the manifest on standard output is still the
+whole of what a policy file needs. `medaka run --policy` prints the notes
+about elements as warnings, on every run. A note refuses nothing.
+
+| The manifest has | The note says |
+|---|---|
+| `Exec`, in any form | a started program is not checked. The kernel holds it to this manifest's files and network in a built binary or under `run --policy`, on Linux, and nothing holds it anywhere else. |
+| `FFI` | foreign code is not checked and can do what the process can, held the same way and in the same places. |
+| `FileWrite` with no element | it admits the program's own source, the next run's policy, every program `Exec` admits, and on Linux the files under `/proc` that are a running process. |
+| `FileLink` | a link the program makes may name any file. Its own calls are judged by where a link leads; a program held to no manifest follows it. |
+| an `Exec` element and a `FileWrite` element that share a file | the program can write the file it may start. |
+| a `FileWrite` element that admits the source file | a run can change the program the next run starts. |
+| `FileRead` by element beside `Exec` with no element | a started program can read any file. |
+| an exact `FileWrite` element beside `Exec` | a started program can write every file in that directory. |
+| an exact `FileRead` element that a `FileWrite` element admits, beside `Exec` | a started program can read every file in that directory. |
+| a `Net` pattern with no `/` before its `*` | the pattern also admits a host in another domain. |
+
+The notes read the manifest and the path of the source file, and nothing else
+of the host. They do not see that a write grant covers a directory of `PATH`,
+or a file some other program reads and trusts.
+
 ## What the guarantee rests on
 
 The claim is only as good as these, and none of them is checked by the type

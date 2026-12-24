@@ -6,14 +6,15 @@
    reference compiler lacks these effect-domain forms, so the current native
    compiler is the sole arm. -}
 
+import test_process.{medakaBin}
 import compiler_cli_test_support.{
+  boundedInTree,
   expectCheckAccept,
   expectCheckReject,
   expectCheckRejectLine,
   expectVerbExitStartsWith,
   expectVerbExitStartsWithAndContains,
   fixtureIn,
-  runMedaka,
 }
 import string.{stripSuffix}
 import test.{Expectation, expectAll, fail, pass}
@@ -28,9 +29,11 @@ stripTrailingNewlines s = match stripSuffix "\n" s
 
 expectManifest : String -> String -> String -> <Exec, IO> Expectation
 expectManifest name fn expected =
-  match runMedaka ["manifest", fixture name, "--fn", fn]
+  match boundedInTree 90 (medakaBin ()) ["manifest", fixture name, "--fn", fn]
     Err e => fail "\{name}: could not run `medaka manifest`: \{e}"
-    Ok (code, out) =>
+    Ok (code, printed, err) =>
+      -- The manifest is standard output; a refusal's text is on standard error.
+      let out = if code == 0 then printed else printed ++ err
       if code /= 0 then
         fail
           "\{name}: `medaka manifest` exited \{intToString code}: \{debug out}"
