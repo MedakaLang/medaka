@@ -16,40 +16,19 @@ all implemented and read it.
 | S-4 | `medaka gate verify` + `medaka gate explain` |
 | S-5 | `sources`/`corpus` populated, proven equivalent to preflight's own derivation |
 
-⚠️ **Nothing reads `test/gates.toml` except `medaka gate list`/`run`/`verify`/
-`explain`.** `ci.yml`, `test/preflight.sh`, `test/build_oracles.sh` and
-`test/run_gates.sh` are unchanged and remain authoritative; the registry is not yet a
-second source of truth, it is a not-yet-consumed one. S-5 populated `sources`/`corpus`
-and PROVED the registry answers preflight's own question, but it deliberately did NOT
-switch preflight over — that is #2177/#2179's consumer-by-consumer migration (§6 rule
-3).
+**Who reads it.** `medaka gate`, `.github/workflows/ci.yml` (its matrix is generated),
+and `test/preflight.sh`: a diff's gates are the rows whose `sources`, `corpus` or `run`
+name a changed path (§2). `test/build_oracles.sh` and `test/run_gates.sh` read the
+`oracles` and native rows.
 
-**S-5's equivalence measurement, so the next reader need not re-derive it.** Over 693
-path queries — 669 DERIVED (the first tracked file in every directory in the repo:
-`git ls-files | awk -F/ '{d="";for(i=1;i<NF;i++)d=d $i "/"; if(!(d in seen)){seen[d]=1;print}}'`)
-plus 24 required by hand, covering every project, each blast-radius prefix, prose, and
-the three known-gap issues — `medaka gate explain <path>` and
-`PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE=<path> sh test/preflight.sh` agree on the gate
-set for every path **except 20 instances in 5 classes, all of them the registry
-selecting MORE, none of them the registry selecting less.** The five:
-
-1. `compiler/backend/*` → the self-compile fixpoint, which preflight ran outside its
-   gate list. Closed 2026-12-22: preflight derives `selfcompile_build_fixpoint` as a
-   `GATE` line and the registry carries the same paths.
-2. `sqlite/**` → `wasm/diff_sqlite` and 3. `gzip/**` → `wasm/diff_gzip`: the #2179
-   reverse edge, which preflight does not have at all. This is the edge the registry
-   exists to make legible.
-4. `compiler/tools/fmt.mdk`, `printer.mdk`, `lsp.mdk`, `snapshot.mdk`, `repl.mdk`,
-   `lint*.mdk`, `gate_cmd.mdk`, `*test*` → `diff_compiler_check*`. preflight's `case`
-   is first-match-wins, so its specific `compiler/tools/<file>` arms SHADOW the
-   `compiler/tools/*)` arm that adds the `check*` family. The registry has no arm
-   order, so it selects both. Believed to be a real preflight under-selection.
-5. A path under a fixture directory NESTED inside another fixture directory (only
-   `test/cross_project_fixtures/{,twonames/}goldens/*` today). preflight dispatches on
-   the NEAREST `*fixtures*`/`*goldens*` ancestor and climbs only when that has no
-   consumer; `corpus` is prefix-containment and cannot express "nearest". The
-   difference is the safe direction and is the reason `corpus` keeps the ANCESTOR dir
-   when a gate references both.
+**How preflight and `gate explain` are kept in step.** The selection rule is written
+twice, in Medaka (`explainOutput`) and in awk (`_registry_selection`), because ci.yml's
+`detect` job runs preflight before any compiler exists.
+`test/diff_compiler_gate_registry.sh` runs both over one path for each part of the rule.
+They differ in three places on purpose, all of them preflight selecting more: a fixture
+directory also selects every gate whose script refers to it, a `test/*_test_support.mdk`
+module selects the native gates that import it, and a project's path selects the gates of
+the projects that depend on it (`medaka gate reach` answers that question).
 
 ---
 
@@ -63,7 +42,7 @@ gate) the **single source of truth** for every gate in the repo. Every current c
 | Consumer today | Reads today | Reads after |
 |---|---|---|
 | ci.yml shard matrix | hand-written `pattern:` globs | generated from registry (#2177) |
-| test/preflight.sh | hand-written path→gate case arms | registry `sources`/`corpus` fields |
+| test/preflight.sh | hand-written path→gate case arms | **DONE**: registry `sources`/`corpus`/`run` fields |
 | test/diff_compiler_ci_shard_coverage.sh | ci.yml + test/CI-COVERAGE-EXCEPTIONS.txt | **DECIDED (#2177, S-4): repointed, not retired** — reads `medaka gate list --json`'s `shard` field for shard membership and no longer parses ci.yml's matrix; keeps the workflow `run:`-step scan, which nothing else does. See §8. |
 | test/build_oracles.sh `--for` | greps gate scripts for `test/bin/*` | registry `oracles` field |
 | test/diff_compiler_project_enrolment.sh | derives 3 legs independently | registry `project` field + drift gate |
@@ -223,8 +202,10 @@ Notes on the load-bearing fields:
 - **`cost`**: a *declaration* checked against queue-measured reality by the ratchet
   (#2180). One of `cheap`/`medium`/`heavy` — no fourth class; a deliberately-heavy
   merge-tier gate is declared `heavy`, not given its own explicit-seconds figure.
-- **`sources` + `corpus` replace preflight's case arms**: preflight's derivation
-  ("changed path → gate set") becomes a registry query, `medaka gate explain <path>`.
+- **`sources` + `corpus` are the selection**: "changed path → gate set" is a registry
+  query, `medaka gate explain <path>`, and `test/preflight.sh` answers it from the same
+  rows. A gate a diff should have selected and did not is a row to correct. `gate verify`
+  refuses a merge-tier row with both lists empty: no changed path could select it.
   The existing fail-open rules transfer verbatim: unmatched non-prose path → FULL;
   blast-radius paths (`stdlib/`, `runtime/`, `compiler/support/`, `compiler/entries/`)
   → FULL, expressed as registry-level policy, not per-gate.
@@ -233,20 +214,20 @@ Notes on the load-bearing fields:
   stay one.** The tempting shortcut — give every entry a `stdlib/*` source so a stdlib
   change "matches everything" — encodes policy as data, makes every entry's `sources`
   a lie about what that gate reads, and leaves nothing able to answer "is this path
-  mapped at all?". `test/preflight.sh` draws the same line: `mark_full` is its own
-  function, not another `add` case arm.
+  mapped at all?". `test/preflight.sh` draws the same line (`mark_full`).
 
-  ⚠️ **`sources = ["*"]` is a WHOLE-TREE source** (today only
-  `diff_compiler_source_bytes`, which re-scans every tracked file whatever changed).
-  It matches every path by construction, so `explain` does NOT let it establish that a
-  path is MAPPED — otherwise the fail-open rule could never fire again and an unmapped
-  path would quietly select one whole-tree gate instead of the suite. preflight's
-  unconditional `add 'diff_compiler_source_bytes'` sits outside its case table for the
-  same reason.
+  ⚠️ **A glob starting with `*`, `compiler/*` or `test/*` is a WHOLE-TREE source**
+  (`*`, `*.mdk`, `compiler/*.mdk`): its gate looks at one property of every file. It
+  selects the gate and does NOT make the path MAPPED — otherwise the fail-open rule could
+  never fire again, and a file nothing examines would quietly select a byte scan instead
+  of the suite.
 
-  **`sources = []` AND `corpus = []`** on an entry means nothing in preflight's
-  path→gate map selects that gate today — it runs because a `ci.yml` shard pattern
-  names it. As of S-5 that is 15 entries, and it is recorded rather than papered over.
+  **A `compiler/**/*_test.mdk` module** is linked into no binary, so a glob over its
+  directory does not claim it; only a glob starting with `*` or ending in `_test.mdk`
+  does. The in-language suite runs it, so it is not UNMAPPED.
+
+  **A row without the `merge` tier** is reported (`NIGHTLY`) and not selected, unless the
+  changed path is its own `run` file.
 - **`corpus` doubles as the reverse-edge ledger** for #2179: `wasm/diff_sqlite` listing
   `corpus = ["sqlite"]` is exactly the fact that makes a sqlite-touching queue entry
   run that compiler gate. Before S-5 those edges lived in nobody's head but the
@@ -338,10 +319,10 @@ in `compiler/tools/gate_cmd.mdk` beside `compiler/tools/test_cmd.mdk`:
   `test/diff_compiler_gate_registry.sh`.
 - ✅ `medaka gate explain <path>` — the reverse lookup that didn't exist before this
   sprint: which gates does a changed path select, and why. Output uses
-  `test/preflight.sh`'s own machine-readable prefixes so the two derivations diff
-  line-for-line: `GATE <name> (sources:<glob> | corpus:<dir>)`, `FULL
-  blast-radius:<prefix>`, `FULL unmatched-non-prose:<path>`, `UNMAPPED <path>`. LANDED
-  (S-4, `sources`/`corpus` matching completed S-5).
+  `test/preflight.sh`'s own machine-readable prefixes: `GATE <name> (sources:<glob> |
+  corpus:<dir> | run:<path> | oracle:<probe>)`, `NIGHTLY <name> (…)`, `FULL
+  blast-radius:<prefix>`, `FULL unmatched-non-prose:<path>`, `UNMAPPED <path>`, `INLANG
+  <path>`.
 
 **Selector language (LANDED).** Boring, as designed: a selector is `field:pattern`
 where `field` ∈ `name`/`area`/`project`/`tier` and `pattern` is a glob (`*`, `?`); a
@@ -601,23 +582,11 @@ own place in the bootstrap, for no gain — §5's circularity is unchanged eithe
   authoritative over `run_gates.sh` must port that classifier's INTENT (not its
   regex verbatim — `run_gates.sh`'s own comment calls `LEGIT_SKIP_RE` a launderer,
   #2065).
-- S-5's equivalence sweep found `sources`/`corpus` cannot be a literal
-  transcription of preflight's ORDERED `case` table: case-arm precedence has no
-  registry representation (the registry answers the union of all matching globs,
-  which is documented to be the safe/wider direction — the one live consequence is
-  #2196, a genuine preflight under-selection this sweep surfaced), and preflight's
-  nearest-fixture-dir dispatch differs from `corpus`'s plain prefix containment for
-  a fixture directory nested inside another one (today only
-  `test/cross_project_fixtures/{goldens,twonames/goldens}`). Both gaps make the
-  registry answer the SAME OR MORE than preflight, never less, over a 693-path
-  swept corpus with zero narrower divergences — but a future consumer switch-over
-  (#2177/#2179) inherits this shape difference and should re-check it, not assume
-  it stays zero as the case table grows.
-- Two real preflight bugs surfaced by the equivalence sweep, filed rather than
-  fixed here (out of this sprint's behaviour-neutrality spine): #2196 (case-arm
-  shadowing drops the `diff_compiler_check*` family for several
-  `compiler/tools/*.mdk` files) and #2197 (an unquoted `$changed` expansion splits
-  a space-bearing path into two fictional paths; no blast radius today).
+- `corpus` is plain prefix containment, so a path in a fixture directory nested inside
+  another one selects the gates of both. Preflight's own scan dispatches on the nearest
+  one; the union is the wider answer.
+- #2197 (an unquoted `$changed` expansion splits a space-bearing path into two fictional
+  paths; no blast radius today) was surfaced by S-5's sweep and filed, not fixed here.
 
 ## 8. The coverage authority (#2177 S-4, DECIDED)
 

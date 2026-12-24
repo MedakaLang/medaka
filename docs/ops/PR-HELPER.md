@@ -49,6 +49,7 @@ scripts/pr.sh enqueue   --number N [--interval S] [--timeout S]
 scripts/pr.sh complete  --number N --sha SHA  [--interval S] [--timeout S]
 
 WAIT OPTIONS: [--interval S] [--timeout S] [--no-checks-grace S] [--required a,b,...]
+              [--queue-grace S]
 ```
 
 - `--repo OWNER/REPO` (default: `$GH_REPO`, else your git `origin`).
@@ -116,12 +117,12 @@ and does not end the wait.
 |---|---|---|
 | 0 | `GREEN` | (`watch`) every required check completed `success`/`neutral`/`skipped` |
 | 0 | `MERGED` | (`land`) `state == MERGED` **and** the head is an ancestor of `main` (fetched from `--repo`, as `complete` does) |
-| 1 | `RED` | any required check completed with any other conclusion, **as soon as it does**. A `cancelled` one is flagged as infra, with the rerun-once hint |
+| 1 | `RED` | any required check completed with any other conclusion, **as soon as it does**. When the rest of the run is not finished, the verdict says `run N is STILL IN PROGRESS`, with its unfinished checks, and the re-run hint starts by waiting for it: GitHub refuses to re-run a job until its whole run completes. The failed gates of a shard are read from its log, and each open `known-red` issue whose title names one is printed. A `cancelled` check is flagged as infra, with the rerun-once hint |
 | 2 | `CONFLICT` | `mergeable == CONFLICTING` or `mergeStateStatus == DIRTY` on two reads in a row (one read can be GitHub's stale cache), checked every poll so a conflict that appears mid-run ends the wait |
 | 3 | `QUEUE_FAILED` | (`land`) the PR left the queue while OPEN and its own `merge_group` run concluded `failure`/`timed_out`/`startup_failure`; prints the failed jobs |
-| 4 | `HEAD_MOVED` | the head SHA changed; the verdict so far was for the old one |
+| 4 | `HEAD_MOVED` | the head SHA changed; the verdict so far was for the old one. The old head's unfinished checks are listed as `cancelled by HEAD_MOVED` |
 | 5 | `CLOSED` | closed without merging |
-| 6 | `STUCK` | a draft (`land`); candidate rejected with `invalid_merge_commit` or `stack_out_of_order`; no checks registered within `--no-checks-grace` (default 600s); every check finished but a required one never reported; or the re-arm budget is spent |
+| 6 | `STUCK` | a draft (`land`); candidate rejected with `invalid_merge_commit` or `stack_out_of_order`; no checks registered within `--no-checks-grace` (default 600s); every check finished but a required one never reported; the PR is first in the queue and has read `MERGEABLE` for over `--queue-grace` (default 1200s); or the re-arm budget is spent |
 | 7 | `TIMEOUT` | no verdict within `--timeout` (default 5400s for `watch`, 7200s for `land`) |
 | 8 | `NOT_ON_MAIN` | (`land`) merged, but the head is not on `main`: the #1213 push-after-enqueue race |
 | 9 | `ERROR` | ten consecutive failed reads, or bad arguments |
@@ -129,6 +130,12 @@ and does not end the wait.
 **Queue handling in `land`.** It arms auto-merge with `gh pr merge --auto --merge` (exit code
 ignored), then follows the PR:
 - **Queued.** It records `mergeQueueEntry.enqueuedAt`.
+- **Queued, first, `MERGEABLE`, and not merged.** A PR has sat there for two hours
+  and merged at once when `land` was run again (#5048). After `--queue-grace` the
+  verdict is `STUCK`, preceded by the evidence: the entry's age and position, the
+  queue states the wait saw with their times, the `merge_group` run with its jobs'
+  start times, and the head's checks with theirs. An entry behind another may be
+  `MERGEABLE` while that one's checks run, so only the first counts.
 - **Rejected merge candidate.** The PR snapshot includes the latest queue-removal
   event. An `invalid_merge_commit` or `stack_out_of_order` event since the observed
   enqueue (or this wait's start if queue membership was missed between polls)

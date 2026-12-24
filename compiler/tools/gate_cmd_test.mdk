@@ -1272,7 +1272,7 @@ name = "\{name}"
 area = "a"
 shard = "s"
 project = "p"
-tiers = ["pr"]
+tiers = ["merge"]
 cost = "\{cost}"
 kind = "shell"
 migration = "none"
@@ -1306,6 +1306,86 @@ test "a blast-radius verdict lists the path's own entries, with cost, and toolch
         blastTomlRow "plain" "cheap" "[\"stdlib/*.mdk\"]" "[]",
         blastTomlRow "unrelated" "cheap" "[\"compiler/*.mdk\"]" "[]",
       ]))
+
+-- One registry row, for the selection rules below.
+selRow : String -> String -> String -> String -> String
+selRow name tiers oracles sources =
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "s"
+project = "p"
+tiers = \{tiers}
+cost = "cheap"
+kind = "exec"
+migration = "none"
+run = "test/\{name}.sh"
+oracles = \{oracles}
+sources = \{sources}
+corpus = []
+toolchain = []
+prepare = []
+link = "production"
+"""
+
+selRows : String
+selRows = joinNl [
+  selRow "types" "[\"merge\"]" "[]" "[\"compiler/types/*\"]",
+  selRow "census" "[\"merge\"]" "[]" "[\"compiler/*.mdk\"]",
+  selRow "siblings" "[\"merge\"]" "[]" "[\"compiler/types/*_test.mdk\"]",
+  selRow "slow" "[\"nightly\"]" "[]" "[\"compiler/types/*\"]",
+  selRow "probed" "[\"merge\"]" "[\"probe_main\"]" "[\"docs/a.md\"]",
+]
+
+explains : String -> String -> Expectation
+explains path want =
+  expectOkThen
+    (gs => expectEqual want (explainOutput path gs))
+    (parseRegistry selRows)
+
+test "a compiler module selects the rows over its directory; a nightly row is named, not selected" =
+  explains
+    "compiler/types/repr.mdk"
+    ("  GATE      types  (sources:compiler/types/*)\n"
+      ++ "  GATE      census  (sources:compiler/*.mdk, whole-tree)\n"
+      ++ "  NIGHTLY   slow  (sources:compiler/types/*)\n")
+
+test "a sibling test selects only the rows that name test modules" =
+  explains
+    "compiler/types/repr_test.mdk"
+    ("  INLANG    compiler/types/repr_test.mdk\n"
+      ++ "  (a test module of the compiler: `make test` runs it, and no binary links it,\n"
+      ++ "   so only a gate that names test modules or the whole tree reads it.)\n"
+      ++ "  GATE      siblings  (sources:compiler/types/*_test.mdk)\n")
+
+test "a whole-tree glob selects its gate and leaves the path unmapped" =
+  expectOkThen
+    (gs =>
+      expectTextContainsAll
+        [
+          "  UNMAPPED  compiler/newdir/x.mdk\n",
+          "  FULL      unmatched-non-prose:compiler/newdir/x.mdk\n",
+          "  GATE      census  (sources:compiler/*.mdk, whole-tree)\n",
+        ]
+        (explainOutput "compiler/newdir/x.mdk" gs))
+    (parseRegistry selRows)
+
+test "a probe's entry module names the gates that build the probe" =
+  expectOkThen
+    (gs =>
+      expectTextContainsAll
+        [
+          "  FULL      blast-radius:compiler/entries/*\n",
+          "  GATE      probed  (oracle:probe_main; cost cheap)\n"
+        ]
+        (explainOutput "compiler/entries/probe_main.mdk" gs))
+    (parseRegistry selRows)
+
+test "a gate's own script selects it, and selects a nightly gate too" =
+  explains
+    "test/slow.sh"
+    "  GATE      slow  (run:test/slow.sh)\n  TOKEN     slow  (selector field: run)\n"
 
 -- A path's gate explain verdict is mapped when some gate's own sources, corpus or run
 -- module selects it, or a blast-radius rule does.

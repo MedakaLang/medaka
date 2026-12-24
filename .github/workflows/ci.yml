@@ -485,9 +485,9 @@ jobs:
       # only, never the derivation).
       #
       # THREE ways this refuses to narrow, all failing SAFE (= run everything):
-      #   1. preflight exits nonzero          -> a stale glob in its map, or a bug.
+      #   1. preflight exits nonzero          -> a row whose gate file is gone, or a bug.
       #   2. preflight prints `FULL <reason>` -> whole-suite blast radius.
-      #   3. preflight prints `UNMAPPED <p>`  -> no opinion about path <p>, and <p>
+      #   3. preflight prints `UNMAPPED <p>`  -> no gate's row names path <p>, and <p>
       #      is not prose per the SAME allowlist `classify` built (nondocs.txt).
       # A gate wrongly INCLUDED costs CI minutes, free on a public repo. A gate
       # wrongly EXCLUDED is a bug that reaches the queue. Bias accordingly, always.

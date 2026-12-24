@@ -41,7 +41,6 @@ import string.{
   split,
   startsWith,
   trim,
-  unlines,
   words,
 }
 import int
@@ -50,11 +49,11 @@ import test.{
   expectAll,
   expectEqual,
   expectFalse,
-  expectGolden,
   expectTrue,
   fail,
   pass,
 }
+import arch_pins_test_support.{pin}
 import test_process.{
   boundedVerbSeconds, medakaBin, spawnTimeoutSeconds, underRoot, withScratchDir
 }
@@ -453,11 +452,10 @@ test "stage_counts: per-verb stage counts match stage_counts.golden" = withScrat
     ]
     let allProbes = probes ++ driveProbes dir ++ lspProbes dir
     let rows = flatMap fst allProbes
-    let golden = underRoot "test/arch_goldens/stage_counts.golden"
     expectAll
       ([preludeInterfaceFresh (underRoot "stdlib/core.mdk")]
         ++ map snd allProbes
-        ++ [pinRows golden rows]))
+        ++ [pin "stage_counts.golden" rows]))
 
 -- The counts assume the prelude loads from `stdlib/core.mdki` (check family),
 -- `stdlib/core.mdke` (tree arm) and `stdlib/core.mdkd` (declarations); `interface
@@ -473,15 +471,6 @@ preludeInterfaceFresh core =
   else
     fail
       "stdlib/core.mdki, core.mdke or core.mdkd is not fresh (\{trim out}); run `make medaka`"
-
-pinRows : String ->
-  List String ->
-  <FileRead, FileWrite, Env "ARCH_PINS_WRITE"> Expectation
-pinRows path rows = match getEnv "ARCH_PINS_WRITE"
-  Some "1" => match writeFile path (unlines rows)
-    Ok _ => pass
-    Err e => fail "could not write \{path}: \{e}"
-  _ => expectGolden path (unlines rows)
 
 -- Each command exit prints the stage dump through `stageExit`.
 test "stage_counts: no raw exit in the drivers" = expectAll [

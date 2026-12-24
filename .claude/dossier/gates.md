@@ -133,9 +133,8 @@ there ungraded; moved into a differential gate it starts executing.
 
 ## [G-DRAIN-INVISIBLE] Drains are invisible locally
 
-`test/preflight.sh` does not map `soundness` at all (`grep -n must_fail test/preflight.sh`
-returns nothing), so neither `make preflight` nor `PREFLIGHT_DRY=1` will tell you a pin is about
-to flip — it surfaces only in CI. When the must-fail step fails, the steps AFTER it in that job
+`diff_compiler_must_fail`'s `sources` name `compiler/types/*`, so `make preflight` derives it for
+a checker change alone. A pin that a parser, backend or library change flips surfaces only in CI. When the must-fail step fails, the steps AFTER it in that job
 are `skipped`, including `typecheck_compiler_source.sh`, the check that catches an ill-typed
 compiler. A red `soundness` "explained" as a licensed drain is therefore also a `soundness` that
 never ran it.
