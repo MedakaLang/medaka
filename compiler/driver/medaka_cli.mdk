@@ -1282,14 +1282,15 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
                   notices
                   (envelopeWithNotes entry rep.notes envelope))
               stageExit 1
-            -- A build-stage FAILURE already carried its notes: they are
-            -- part of the rendered message, exactly as the plain CLI
-            -- prints them, inside the one R-BUILD-FAILED diagnostic.
+            -- A build-stage failure is one R-BUILD-FAILED diagnostic with the
+            -- build's notes after it, each a diagnostic of its own severity.
             None =>
+              let failure =
+                cjBuildFailedJson input (ppBuildReport { rep | notes = [] })
               println
                 (withPreludeFields
                   notices
-                  (cjBuildFailedJson input (ppBuildReport rep)))
+                  (envelopeWithNotes input rep.notes failure))
               stageExit 1
 
 -- `build --json`'s stale lines, carried in its envelope as the field each
