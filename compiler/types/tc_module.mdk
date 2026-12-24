@@ -1928,7 +1928,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- so a caller of this group re-instantiates them and its own group can ground the
   -- shared ambiguous var.
   -- The CALL delta is passed RAW (it already carries each predicate's joint `List
-  -- Mono`); registerSchemeObligations maps it with forwardedVecObls so a multi-param
+  -- Mono`); registerSchemeObligations maps it with `inferredContext` so a multi-param
   -- predicate survives whole.  A constrained callee's DICT slot is forwarded
   -- through THIS same call delta — inferDictAtFound records it as a 1-ary PCallSlot
   -- obligation (recordCallObligations, beside pushDictApp), so no separate re-derivation off
@@ -1953,7 +1953,6 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   rejectWithheldAmbiguity env.teDyn.dcModule unownedIds withheld groupObls
   registerInferredConstraints
     env.teDyn.dcModule
-    sigs
     callOblsDelta
     addedObls
     scopedSchemes

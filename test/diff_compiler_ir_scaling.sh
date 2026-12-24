@@ -539,6 +539,11 @@ DIAGBUCKET_N="${IR_DIAGBUCKET_N:-300}"
 # caught, and so the next agent measures this family on a shape that reaches it.
 # Re-derive the settling ladder with IR_NOIMPL_N=1600 (or 3200) if you need it.
 NOIMPL_N="${IR_NOIMPL_N:-400}"
+# localgroup: N mutually recursive functions of one `where`, none signed. Each member's
+# scheme and dictionary parameters are read off the goals of the whole group, so a member
+# that reads them for itself makes the group quadratic: r2 reads 4.0 at this band when
+# each does.
+LOCALGROUP_N="${IR_LOCALGROUP_N:-125}"
 
 # A netting-noise guard, and the `Ir` analogue of perf_scaling's TIME_FLOOR — but
 # justified differently. It is NOT about a stage being too fast to time: `Ir` has
@@ -673,6 +678,22 @@ gen_noimpl() {
     done
     printf 'main = println 1\n'
   } >> "$gf"
+}
+
+# One `where` group of N functions, each calling the one before it and the first calling
+# the last, with one numeric and one equality goal a member over the variable they share.
+gen_localgroup() {
+  gn=$1; gf=$2
+  {
+    printf 'top z = f0 z\n  where\n'
+    gi=0
+    prev=$((gn - 1))
+    while [ "$gi" -lt "$gn" ]; do
+      printf '    f%s x = if x == 0 then z else f%s (x - 1)\n' "$gi" "$prev"
+      prev=$gi
+      gi=$((gi + 1))
+    done
+  } > "$gf"
 }
 
 # ── measurement ──────────────────────────────────────────────────────────────
@@ -1000,6 +1021,7 @@ fan_out errs grade_shape errs "$ERRS_N" diags
 fan_out scoperefs grade_shape scoperefs "$SCOPEREFS_N" clean
 fan_out diagbucket grade_shape diagbucket "$DIAGBUCKET_N" diags
 fan_out noimpl grade_shape noimpl "$NOIMPL_N" diags
+fan_out localgroup grade_shape localgroup "$LOCALGROUP_N" clean
 fan_join
 
 echo

@@ -38,8 +38,8 @@ extensionBase : Expr -> Option Expr
 failureBound : SummaryFailure ObligationSite -> Option Authority
 finishEffectContract : DynCtx -> (Map Int Unit, Map Int Unit) -> Unit
 finishEffectSummaryScope : ModuleCtx -> Option GroupCtx -> Map Int Unit -> Map Int (Ref Effvar) -> Unit
-finishEffectSummaryScopeKeeping : ModuleCtx -> Option GroupCtx -> ScopeRoles -> Map Int Unit -> Map Int (Ref Effvar) -> List (Int, AuthResidual)
-finishValueEffectsKeeping : DynCtx -> List (Bool, Mono) -> List (Int, AuthResidual)
+finishEffectSummaryScopeKeeping : ModuleCtx -> Option GroupCtx -> ScopeRoles -> Map Int Unit -> Map Int (Ref Effvar) -> Map Int (List AuthResidual)
+finishValueEffectsKeeping : DynCtx -> List (Bool, Mono) -> Map Int (List AuthResidual)
 flushPendingEscapes : ModuleCtx -> Option GroupCtx -> Unit
 freshEffectSummary : ModuleCtx -> Unit -> EffRow
 indexOnlyEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String
@@ -71,7 +71,7 @@ performSiteIn : Option (Ref (List (Ref Effvar, Option Loc))) -> Mono -> Option L
 quantifyingMembers : List (BindingRole, Mono) -> Map Int (List Int)
 recordEffectBody : ModuleCtx -> EffRow -> EffRow -> Unit
 recordLocalQuantified : GraphCtx -> Scheme -> Unit
-registerLocalAbsIf : ModuleCtx -> String -> Option ScopeId -> Scheme -> Int -> Int -> Unit
+registerLocalAbsIf : ModuleCtx -> String -> Option ScopeId -> Scheme -> (List Int -> List PredicateSlot) -> Unit
 registerLocalGroupAbs : TcEnv -> Int -> Int -> List (LetBind, Option ScopeId) -> Unit
 reportEffectSummaryFailures : ModuleCtx -> Option GroupCtx -> List (SummaryFailure ObligationSite) -> Unit
 reportRowFailure : ModuleCtx -> Option GroupCtx -> SummaryFailure ObligationSite -> Unit

@@ -10,7 +10,11 @@ import types.effect_rows.{
   Atom, atomBuiltin, atomsDiff, renderAtoms, EffRow(..), Effvar(..), effvarId,
   rowFlat
 }
+import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_solver.{
+  AuthWanted(..),
+  distinctResiduals,
+  relationSideKey,
   ScopeOutcome(..),
   ScopeRoles(..),
   noScopeRoles,
@@ -791,3 +795,50 @@ test "an input row bounded only from above is solved to the meet of its bounds" 
     expectEqual (0, "Audit", []) (solve 320 True [withAudit pureRow]),
     expectEqual (1, "Audit", []) (solve 330 True [pureRow]),
   ]
+
+test "one residual is kept of several that state one relation, whichever cells spell it" =
+  let var id = AVar (Ref (AUnbound id 1 (PPrefix None) False None))
+  let shared = var 1
+  let state exact lower upper = (
+    [0, 1],
+    AuthWanted {
+      awLower = lower,
+      awUpper = upper,
+      awContext = (),
+      awLabel = None,
+      awExact = exact,
+      awResidualOf = None,
+    },
+  )
+  let config = AConst (PPrefix (Some "config/"))
+  let sources = AConst (PPrefix (Some "src/"))
+  let kept =
+    distinctResiduals
+      [
+        state False config shared,
+        state False config (var 1),
+        state False sources shared,
+        state True config shared,
+        state False config (var 2),
+        state False shared config,
+        state False config shared,
+      ]
+      M.empty
+  expectEqual
+    (map
+      ((exact, lower, upper) =>
+        (exact, relationSideKey lower, relationSideKey upper))
+      [
+        (False, config, shared),
+        (False, sources, shared),
+        (True, config, shared),
+        (False, config, var 2),
+        (False, shared, config),
+      ])
+    (map
+      ((_, w) => (
+        w.awExact,
+        relationSideKey w.awLower,
+        relationSideKey w.awUpper,
+      ))
+      kept)

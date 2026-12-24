@@ -2267,7 +2267,7 @@ public export data ModuleCells = ModuleCells {
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
   numlitUntainted : Ref (List (Mono, Loc)),
   numlitOpLocs : Ref (List Loc),
-  numlitCtxTags : Ref (List (Loc, JoinContext)),
+  numlitCtxTags : Ref (Map (List Int) JoinContext),  -- by `locSpanKey`, the last join to reach the literal
   localBindRefs : Ref (List LocalBinder),
   localSchemesOut : Ref (List (String, PubScheme, Option Loc)),  -- each local with the context its binder generalized under; not frozen
   seedOut : Ref ModuleSeed,
@@ -3212,10 +3212,13 @@ public export data HeldVerdict =
 -- each free variable, so a commit is tested against the siblings that share a
 -- variable it binds rather than against the whole window.  An entry may be stale
 -- after a commit re-files a goal; a stale entry costs one test and nothing else.
+-- `gwPredsByVar` files the first goal of each predicate alone, for a test whose verdict
+-- on a goal does not depend on the scope that poses it.
 public export data GoalWindow = GoalWindow {
   gwGoals : List (Int, UObligation),
   gwByIndex : Map Int UObligation,
   gwByVar : Ref (Map Int (List Int)),
+  gwPredsByVar : Ref (Map Int (List Int)),
 }
 
 -- Who wrote a context: a member's signature, a method's (with the words that name its

@@ -99,7 +99,7 @@ inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
 inferLastStmt : TcEnv -> Option Mono -> DoStmt -> Mono
 inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
 inferLetBinds : TcEnv -> List (LetBind, (String, BindingSummary)) -> List (Option ScopeId)
-inferLetBody : TcEnv -> Option Mono -> Option Loc -> Pat -> Mono -> List (Int, AuthResidual) -> Expr -> Expr -> Int -> Int -> Int -> Option ScopeId -> Mono
+inferLetBody : TcEnv -> Option Mono -> Option Loc -> Pat -> Mono -> Map Int (List AuthResidual) -> Expr -> Expr -> Int -> Int -> Int -> Option ScopeId -> Mono
 inferLetGroup : TcEnv -> Option Mono -> List LetBind -> Expr -> Mono
 inferLetSimple : TcEnv -> Option Mono -> Pat -> Expr -> Expr -> Mono
 inferListLit : TcEnv -> List Expr -> Mono
@@ -114,7 +114,7 @@ inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdateField : TcEnv -> Expr -> List FieldAssign -> String -> EvId -> Mono
 inferRecordUpdatePicked : String -> Mono -> TcEnv -> List FieldAssign -> RecordInfo -> Mono
 inferRecordUpdateWith : TcEnv -> String -> Expr -> List FieldAssign -> RecordInfo -> Mono
-inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, List (Int, AuthResidual))
+inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, Map Int (List AuthResidual))
 inferRef : TcEnv -> String -> NameRef -> Mono
 inferResultFirst : TcEnv -> Expr -> Mono -> Mono
 inferStmt : TcEnv -> DoStmt -> TcEnv
@@ -170,7 +170,7 @@ readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
-registerLocalContext : ModuleCtx -> String -> Scheme -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List VecObl
+registerLocalContext : ModuleCtx -> String -> Scheme -> (List Int -> List VecObl) -> List VecObl
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List VecObl
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit

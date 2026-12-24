@@ -285,8 +285,8 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy,
-  ppTyAtom, qualifiedIfaceLabel
+  TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI,
+  normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{
@@ -1385,8 +1385,8 @@ superRowExists rows subst (Super { superHead = n, superParams = ps, superOrigin 
   listLen tys /= listLen ps || superImplExists rows (ifaceTabKey so n) n tys
 
 -- The printed-name table a super-context finding renders its goals with.
-superNamed : SuperCheck -> Ref (List (Int, String))
-superNamed sc = Ref (map (p => (snd p, fst p)) sc.scRoots)
+superNamed : SuperCheck -> Ref TypeNames
+superNamed sc = Ref (typeNamesOf (map (p => (snd p, fst p)) sc.scRoots))
 
 -- The super is named by its spelling, as the checked impl's own interface is, so
 -- the text is the same on every verb and at every head.  A derived impl's remedy is
@@ -3037,7 +3037,11 @@ narrowedImplHead iface site =
         TypeVarRoot id => (id, n)
         RowVarRoot id => (effvarNameKey id, n))
       (implHeadVarRoots (implHeadVars site))
-  join " " ("impl" :: iface :: ppEach (Ref named) (Ref 0) 3 site.ibHeadMonos)
+  join
+    " "
+    ("impl"
+      :: iface
+      :: ppEach (Ref (typeNamesOf named)) (Ref 0) 3 site.ibHeadMonos)
 
 -- The constraint axis of W3-inst: every predicate this body leaves on head variables
 -- must be given by the impl.  Each goal mentioning a head variable is reduced through
@@ -3194,7 +3198,7 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   let ids = flatMap monoUnboundIds args
   let headIds = map snd roots
   let named = map (p => (snd p, fst p)) roots
-  let rendered = ppEach (Ref named) (Ref 0) 3 args
+  let rendered = ppEach (Ref (typeNamesOf named)) (Ref 0) 3 args
   let written = writtenIfaceHere mctx iface
   let pred = "\{written.wiName} \{join " " rendered}"
   if isEmptyL ids || not (anyList (i => containsI i headIds) ids) then

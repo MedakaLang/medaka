@@ -43,6 +43,7 @@ import types.tc_types.{
   ReqStep(..),
 }
 import types.tc_mono.{
+  oncePerVars,
   boundTyvarIds,
   cohApply,
   containsI,
@@ -152,8 +153,7 @@ import types.tc_solve.{
   walkGoalFollowed,
 }
 import types.tc_solve_check.{
-  callPredOf,
-  oblPredOf,
+  goalPredsOver,
   predsLeftOver,
   residualBoundPreds,
   undeterminedGoalExempt,
@@ -1103,7 +1103,7 @@ letBindGeneralizes env (LetBind _ clauses _ _, (_, summary)) =
 export
 generalizeGroup : TcEnv ->
   GoalMarks ->
-  List (Int, AuthResidual) ->
+  Map Int (List AuthResidual) ->
   List (LetBind, (String, Scheme)) ->
   TcEnv
 generalizeGroup env marks residuals members =
@@ -1649,42 +1649,6 @@ keepGroupNames nameSet refs = filterList (r => omHasKey r nameSet) refs
 filterNonSelf : String -> List String -> List String
 filterNonSelf name xs = filterList (/= name) xs
 
--- #23 (two-hop forward): the impl-obligation-shaped entries for EVERY iface (not
--- just Num) a group's constrained-callee instantiations recorded on the call/dict
--- deltas.  Unlike numCallObls/numDictObls (which feed only Num-defaulting), these
--- feed registerSchemeObligations so a constraint FORWARDED from a constrained callee
--- (`useApp g = app2 g`, whose Num lives on the call/dict deltas, never on
--- pendingImplObligations) is recorded in schemeObligationsRef — so a caller of the
--- forwarder (`main = println (useApp (==))`) re-instantiates it (instantiateVarTracked),
--- surfacing the constraint on the caller's own delta where group Num-defaulting can
--- ground the shared ambiguous var.  Without this the forwarded var never grounds on
--- the check path and a downstream Eq/Ord obligation on it is falsely ambiguous.
--- #23 two-hop forward, VECTOR-PRESERVING.  A constraint forwarded from a constrained
--- callee lives on the pendingCallObligations delta, never in addedObls, so a caller of
--- this group must re-instantiate it from schemeObligationsRef.
---
--- A pendingCallObligations entry carries its joint `List Mono`, so it is mapped to bound
--- tyvar ids directly and the vector survives at every arity.  Routing it through a
--- synthetic single-Mono addedObls entry would flat-map a joint predicate per ARGUMENT, and
--- because each 1-ary shard lands on a bound tyvar, boundTyvarIds would succeed and
--- fabricate `Ix a` + `Ix i` alongside the real `Ix a i` (one violation reported three
--- times; `(Ix a, Ix a b, Ix b) =>` displayed).  Mapping directly also closes the UNSIGNED
--- forwarding hole, which the declared-context path cannot reach (lookupSigTvMap is None
--- for an unsigned binding).
--- #1549: both scheme-obligation channels project their entry to a PREDICATE
--- (`callPredOf` / `oblPredOf`) and map it through the ONE `vecOblOfPred` — so the
--- residual reduction §4 `gen` requires cannot be present on one channel and absent
--- from the other (this file's signature failure mode).
-forwardedVecObls : ModuleCtx ->
-  Bool ->
-  List Int ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List VecObl
-forwardedVecObls mctx generalizing boundIds callObls =
-  flatMap
-    (vecOblOfPred mctx generalizing boundIds)
-    (flatMap callPredOf callObls)
-
 -- A multi-member SCC is a mutually-recursive group (always a function group, like
 -- the oracle's DLetGroup); a singleton is a plain binding gated on its RHS.  Self-
 -- recursive singletons have had their self-edge stripped (filterNonSelf) so they
@@ -1795,7 +1759,7 @@ export
 sccSchemes : TcEnv ->
   List (String, Ty) ->
   Bool ->
-  List (Int, AuthResidual) ->
+  Map Int (List AuthResidual) ->
   Int ->
   List (ScopedMember, Option Obstacle) ->
   List (String, Scheme)
@@ -1870,9 +1834,8 @@ memberRole False True = RoleQuantifies
 memberRole False False = RoleMonomorphic
 
 export
-residualsOf : Int -> List (Int, AuthResidual) -> List AuthResidual
-residualsOf index residuals =
-  flatMap ((owner, r) => if owner == index then [r] else []) residuals
+residualsOf : Int -> Map Int (List AuthResidual) -> List AuthResidual
+residualsOf index residuals = optionOr [] (IdMap.get index residuals)
 
 -- a top-level clause is a value if it has params (function) or a non-expansive RHS
 memberClauseIsValue : TcEnv -> (List Pat, Expr) -> Bool
@@ -2106,13 +2069,13 @@ fixedSibling id ((i, sibling) :: rest)
 -- floor it can raise (Jones; Hall-Peyton-Jones-Wadler; Haskell).  So:
 --   • SIGNED binding   → obligations come SOLELY from the declared `=>` context
 --       (declaredSchemeOblsFor).  The body's inferred obligations
---       (schemeObligationsOf / forwardedVecObls) are NOT merged in — they are
+--       (`inferredContext`) are NOT merged in — they are
 --       CHECKED as entailed by the declared context (checkWrittenContext);
 --       a body that genuinely needs MORE than the signature declares is a def-site
 --       type error (T-MISSING-CONSTRAINT), not a silent widening.
 --   • UNSIGNED binding → no declared context exists, so the inferred principal
---       context stands: direct body dispatch (schemeObligationsOf) plus any
---       constraint forwarded from a constrained callee (forwardedVecObls).  Its
+--       context stands: direct body dispatch plus any constraint forwarded from a
+--       constrained callee (`inferredContext`).  Its
 --       inferred constraints are promoted, not checked (see checkWrittenContext).
 -- #610 stays satisfied: a declared constraint the body never dispatches on
 -- (`sz2 : Sz a => a -> Int; sz2 x = 9`) is still sourced from declaredSchemeOblsFor,
@@ -2133,6 +2096,7 @@ registerSchemeObligations : ModuleCtx ->
   List (String, Scheme) ->
   Unit
 registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes =
+  let contextOver = oncePerVars (inferredContext mctx callObls addedObls)
   each
     ((m, sch) =>
       deferQuantified mctx sch
@@ -2140,7 +2104,7 @@ registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes 
         mctx
         defIds
         m
-        (schemeContext mctx regs sigTvMaps callObls addedObls m sch))
+        (schemeContext mctx regs sigTvMaps contextOver m sch))
     schemes
 
 -- Record a binding's QUANTIFIED (generalized) var ids as
@@ -2173,21 +2137,41 @@ recordSchemeContext mctx defIds m context =
 -- dispatch + forwarded).  Signedness is `lookupSigTvMap … = Some` — true for any
 -- signed member, including a signed binding with an EMPTY `=>` (whose declared
 -- context is correctly empty), which is what distinguishes it from an unsigned one.
-export
+-- [contextOver] gives an unsigned one's for its variables (`inferredContext`).
 schemeContext : ModuleCtx ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
+  (List Int -> List VecObl) ->
   String ->
   Scheme ->
   List VecObl
-schemeContext mctx regs sigTvMaps callObls addedObls m sch = dedupVecObls
-  (match lookupSigTvMap m sigTvMaps
-    Some _ => declaredSchemeOblsFor mctx regs sigTvMaps m (schemeIds sch)
-    None =>
-      schemeObligationsOf mctx True (schemeIds sch) addedObls
-        ++ forwardedVecObls mctx True (schemeIds sch) callObls)
+schemeContext mctx regs sigTvMaps contextOver m sch =
+  match lookupSigTvMap m sigTvMaps
+    Some _ =>
+      dedupVecObls (declaredSchemeOblsFor mctx regs sigTvMaps m (schemeIds sch))
+    None => contextOver (schemeIds sch)
+
+-- The context an unsigned binding quantifying given variables takes from the goals of
+-- its group: each predicate they leave over those variables once.
+--
+-- [callObls] are the goals of constrained callees, which are never in [addedObls]: a
+-- caller of a forwarder (a function whose constraint is its callee's) poses the
+-- forwarded predicate at its own instance only if the forwarder's context has it.
+-- Both are projected to a predicate, whole, and mapped by the one `vecOblOfPred`: a
+-- joint predicate split into one goal per argument would give `Ix a` and `Ix i` beside
+-- the real `Ix a i`, and a reduction done for one source and not the other would leave
+-- the context short.
+export
+inferredContext : ModuleCtx ->
+  List (IfaceRef, List Mono, Option Loc) ->
+  List UObligation ->
+  List Int ->
+  List VecObl
+inferredContext mctx callObls addedObls =
+  let predsOver = goalPredsOver mctx callObls addedObls
+  boundIds =>
+    dedupVecObls
+      (flatMap (vecOblOfPred mctx True boundIds) (predsOver boundIds))
 
 -- the DECLARED `=>` predicates of signed member [m], each as its argument vector of
 -- scheme-quantified tyvar ids.  A predicate is kept only if EVERY argument is a plain
@@ -2323,18 +2307,6 @@ dedupVecObls xs = dedupBy vecOblKey xs
 vecOblKey : VecObl -> String
 vecOblKey o =
   "\{lenKey (ifaceWordOf o.voIface.irOrigin o.voIface.irName)}\{joinWith "," (map intToString o.voIds)}|\{joinWith "," (map oblArgKey o.voArgs)}"
-
--- the (iface, var-id VECTOR) entries of the obligations whose discriminating monos are
--- all quantified ids of this scheme.  Deduped on (iface, ids).
-schemeObligationsOf : ModuleCtx ->
-  Bool ->
-  List Int ->
-  List UObligation ->
-  List VecObl
-schemeObligationsOf mctx generalizing boundIds obls =
-  flatMap
-    (vecOblOfPred mctx generalizing boundIds)
-    (flatMap (oblPredOf mctx.mcGraph) obls)
 
 -- a single recorded predicate contributes ONE joint (iface, ids) entry iff EVERY one of
 -- its dispatch monos is a bound tyvar of the scheme.  Before #607 the multi-mono case

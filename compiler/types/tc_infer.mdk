@@ -45,6 +45,7 @@ import types.tc_types.{
   PredicateSlot,
 }
 import types.tc_mono.{
+  oncePerVars,
   authRoots,
   authRowRoots,
   containerParamScalarArg,
@@ -180,6 +181,7 @@ import types.tc_solve.{
 }
 import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
+  localAbsSlots,
   callOblsWindow,
   checkWrittenContext,
   gateRefutesSigned,
@@ -255,7 +257,7 @@ import types.tc_groups.{
   deferQuantified,
   recordSchemeContext,
   residualsOf,
-  schemeContext,
+  inferredContext,
   sccProtectedSignatureIds,
   sigConstraintArgTys,
   sigConstraints,
@@ -333,7 +335,6 @@ import types.effect_rows.{
 }
 import types.repr.{
   AuthResidual(..),
-  IfaceRef,
   Mono(..),
   Scheme(..),
   Tyvar(..),
@@ -824,7 +825,12 @@ blockRecLet env x xloc bid e =
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
 
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
@@ -862,7 +868,12 @@ blockLet env (PVar x xloc bid) e =
       t  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   -- WS-2: α scope-seed — bindings are immutable, so the prefix is stable.
   seedAlphaLets (extendLocalVar env x sch) x e
 blockLet env pat e =
@@ -2446,7 +2457,12 @@ inferRecLet outer want x xloc bid e1 e2 =
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   inferTails
     (envAt
       outer.teDyn.dcModule.mcLoc
@@ -2461,7 +2477,7 @@ inferRecLet outer want x xloc bid e1 e2 =
 inferRecursiveValue : TcEnv ->
   String ->
   Expr ->
-  (Mono, List (Int, AuthResidual))
+  (Mono, Map Int (List AuthResidual))
 inferRecursiveValue env name expr =
   beginEffectSummaryScope env.teDyn.dcModule ()
   let arity = sourceBindingArity expr
@@ -2533,21 +2549,20 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   let callOblsDelta = callOblsWindow mctx callN0
   -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
-  -- beside pushDictApp), reaching schemeContext via forwardedVecObls; re-deriving it
-  -- would be a redundant second source.
-  registerLocalContext mctx x sch callOblsDelta addedObls
+  -- beside pushDictApp), reaching `inferredContext` with the other call obligations;
+  -- re-deriving it would be a redundant second source.
+  registerLocalContext mctx x sch (inferredContext mctx callOblsDelta addedObls)
 
 -- Defer a local binding's quantified variables, and keep and return the context
--- its scheme generalized under.
+-- its scheme generalized under, which [contextOver] gives for its variables.
 registerLocalContext : ModuleCtx ->
   String ->
   Scheme ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
+  (List Int -> List VecObl) ->
   List VecObl
-registerLocalContext mctx x sch callOblsDelta addedObls =
+registerLocalContext mctx x sch contextOver =
   deferQuantified mctx sch
-  let context = schemeContext mctx [] [] callOblsDelta addedObls x sch
+  let context = contextOver (schemeIds sch)
   recordSchemeContext mctx omEmpty x context
   context
 
@@ -2618,7 +2633,7 @@ inferLetBody : TcEnv ->
   Option Loc ->
   Pat ->
   Mono ->
-  List (Int, AuthResidual) ->
+  Map Int (List AuthResidual) ->
   Expr ->
   Expr ->
   Int ->
@@ -2637,7 +2652,12 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
-  registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
+  registerLocalAbsIf
+    env.teDyn.dcModule
+    x
+    lscope
+    sch
+    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   inferTails
     (envAt bodyLoc (seedAlphaLets (extendLocalVar env x sch) x e1))
     want
@@ -3291,16 +3311,13 @@ processLetGroup env binds =
   -- reject, closing the orphaned-local-constraint S0 (#827).  See registerLocalScheme.
   -- Dict-slot forwarding rides callOblsDelta's PCallSlot obligations (see
   -- registerLocalScheme).
+  let contextOver =
+    oncePerVars (inferredContext env.teDyn.dcModule callOblsDelta addedObls)
   each
     ((LetBind name _ loc _, (_, member)) => match lookupVar genv name
       Some sch =>
         let context =
-          registerLocalContext
-            env.teDyn.dcModule
-            name
-            sch
-            callOblsDelta
-            addedObls
+          registerLocalContext env.teDyn.dcModule name sch contextOver
         recordHoverBinder
           env.teDyn.dcModule
           name
