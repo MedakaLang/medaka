@@ -291,8 +291,9 @@ to the elements, by the runtime.
 - `Exec` granted whole lets a started program read any file: the kernel has no
   right to execute a file apart from the right to read it. List the programs
   to keep their reads inside `FileRead`.
-- `Net` is all or nothing for a started program. The hosts a policy names
-  bound the run's own calls only.
+- `Net` is all or nothing for a started program. The hosts a row or a policy
+  names bound the program's own calls only, and `medaka run` makes none: it
+  opens no socket.
 - Every run may read the system's directories (`/usr`, `/bin`, `/sbin`,
   `/lib*`, `/etc`, `/proc`, `/sys`, and the directory `/etc/resolv.conf` links
   to) and use `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
@@ -511,7 +512,7 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   the program. Under a policy only `--allow-internal` on the host's own command
   line lifts the refusal.
 - **Running with no policy.** `medaka run` with no `--policy` performs whatever
-  `main`'s row says, except that it starts no subprocess. The row is still
+  `main`'s row says, except that it starts no subprocess and opens no socket. The row is still
   accurate; nobody has compared it with anything.
 - **`medaka test`.** A `test` block, a doctest and a property are built into a
   real binary and run with no policy, so a test performs whatever its row
@@ -550,6 +551,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   program's whole environment, so reading it takes `FileRead` and not `Env`. A
   bound that names a directory of your own leaves `/proc` out; a bare `FileRead`
   covers it.
+- **Where the program was started.** `canonicalizePath` answers with a file's
+  full path, so a program that may read any relative name learns the directory
+  it was started in, without the `Env` label that `currentDir` takes.
 - **File names that lead to a standard stream.** Writing to `/dev/stdout` or
   `/dev/stderr` is a file write, so it takes `FileWrite` and not `Stdout` or
   `Stderr`, and reading `/dev/stdin` takes `FileRead` and not `Stdin`. A bound
