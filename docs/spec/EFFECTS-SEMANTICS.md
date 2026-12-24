@@ -378,8 +378,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
   one for each refused row of `runCommandBatch`, and from `process.start` and
   `process.submit` an error of the kind `NotCapable`, with no child created.
 
-A bound says which program file starts. The child is not confined, and it
-inherits the environment, the working directory and the standard input that
+A bound says which program file starts. The runtime's checks do not follow
+the child; on Linux the kernel holds it to the run's bounds under
+`medaka run --policy` and in a built binary (§7), and elsewhere it is not
+confined. It inherits the environment, the working directory and the standard input that
 `runCommand` gives it: an `Exec` authority already covers whatever the program
 does. The check and the execution are two steps, so another process that
 replaces the file, or a directory on the way to it, between them can change what
@@ -397,8 +399,9 @@ declared `Net` bound in force before it looks the name up or opens a socket:
 - An exact element admits the host with its normal form. A pattern `s*` admits
   each host whose normal form begins with that of `s`, and `*` admits every one.
   The empty element admits nothing, and neither does one that holds a NUL.
-- The empty listen address is every interface, so only the whole domain or `*`
-  admits it.
+- The empty listen address is every interface. The checker charges it the
+  whole label, so a program that listens there declares `Net` with no
+  parameter. Of the elements a bound holds at run time, only `*` admits it.
 - A refusal is `Err "ENOTCAPABLE: …"` in the wording above.
 - An extern that takes a socket or a listener judges nothing: the index of the
   handle carries the authority it was opened at, and a connection a listener
@@ -1887,7 +1890,10 @@ the program already) the binary runs with its bounds alone; `MEDAKA_CONFINE=requ
 environment makes it refuse to run there, `MEDAKA_CONFINE=off` leaves the
 profile out of one run, any other value refuses the run, and
 `build --no-confine` makes a binary that carries no profile. A binary made by
-another verb (`medaka test`) carries none. IR kept from a build
+another verb (`medaka test`) carries none. A binary that carries no profile
+reads the variable not at all, `require` included, and one whose row grants
+every label the kernel holds whole has nothing to be held to and runs under
+`require` as it does without. IR kept from a build
 (`--keep-ir`) carries the profile, so IR meant to be linked into another
 program is built `--no-confine`.
 
