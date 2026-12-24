@@ -466,11 +466,22 @@ checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, d
         checkDeclAuthorityDomains mctx heads bs (payloadAstTypes payload))
     ()
     (zipCtorBinders ctors bss)
-checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) = checkDeclAuthorityDomains
-  mctx
-  (flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks))
-  []
-  [rhs]
+-- An alias's right-hand side elaborates only where the alias is used, so its
+-- qualifiers are judged here too, as a signature's are.
+checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
+  let heads = flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks)
+  checkDeclAuthorityDomains mctx heads [] [rhs]
+  let domains = heads ++ binderDomainsIn mctx.mcGraph rhs
+  let domainOf n = lookupAssoc n domains
+  each
+    ((loc, why) => pushTypeErrorAt mctx TAuthorityDomain loc why)
+    (joinDomainProblems domainOf rhs)
+  each
+    ((terms, loc) =>
+      each
+        (pushTypeErrorOncePerSite mctx TEffectParam loc)
+        (qualifierLiteralProblems domainOf terms))
+    (writtenQualifierTerms rhs)
 checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
   mctx
   (flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks))
@@ -1320,27 +1331,22 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
         (fst q))
     ()
     (writtenQualifiers ty)
-  fold
-    (_ q =>
-      let tops =
-        flatMap
-          (n => match lookupAssoc n sv.svAuths
-            Some cell => [authvarDomain cell]
-            None => [])
-          (fst q)
-      match tops
-        top :: rest =>
-          if allList (sameDomainTop top) rest then
-            ()
-          else
-            pushTypeErrorAt
-              mctx
-              TAuthorityDomain
-              (orElseLoc (snd q) (firstTyLoc ty))
-              (joinDomainMsg (fst q))
-        [] => ())
-    ()
-    (writtenQualifiers ty)
+  each
+    ((loc, why) => pushTypeErrorAt mctx TAuthorityDomain loc why)
+    (joinDomainProblems
+      (n => map (cell => authvarDomain cell) (lookupAssoc n sv.svAuths))
+      ty)
+
+-- The names a joined qualifier of [t] writes share one domain; [domainOf] gives a
+-- name's.  Each qualifier that does not, at its span.
+joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
+joinDomainProblems domainOf t =
+  filterMap
+    (q => match filterMap domainOf (fst q)
+      top :: rest if not (allList (sameDomainTop top) rest) =>
+        Some (orElseLoc (snd q) (firstTyLoc t), joinDomainMsg (fst q))
+      _ => None)
+    (writtenQualifiers t)
 
 -- First occurrence of each name, keeping its span.
 dedupLocated : List (String, Option Loc) ->
@@ -1357,14 +1363,21 @@ dedupLocated ((n, l) :: rest) acc =
 
 -- Every qualifier the type writes, its names with its span.
 writtenQualifiers : Ty -> List (List String, Option Loc)
-writtenQualifiers (TyQual t ps l) = (authTermNames ps, l) :: writtenQualifiers t
-writtenQualifiers (TyEffect _ _ t) = writtenQualifiers t
-writtenQualifiers (TyApp a b) = writtenQualifiers a ++ writtenQualifiers b
-writtenQualifiers (TyFun a b) = writtenQualifiers a ++ writtenQualifiers b
-writtenQualifiers (TyTuple ts) = flatMap writtenQualifiers ts
-writtenQualifiers (TyConstrained _ t) = writtenQualifiers t
-writtenQualifiers (TyNamed _ t _) = writtenQualifiers t
-writtenQualifiers (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+writtenQualifiers t =
+  map (q => (authTermNames (fst q), snd q)) (writtenQualifierTerms t)
+
+-- Every qualifier the type writes, its terms with its span.
+writtenQualifierTerms : Ty -> List (List EffParamTy, Option Loc)
+writtenQualifierTerms (TyQual t ps l) = (ps, l) :: writtenQualifierTerms t
+writtenQualifierTerms (TyEffect _ _ t) = writtenQualifierTerms t
+writtenQualifierTerms (TyApp a b) =
+  writtenQualifierTerms a ++ writtenQualifierTerms b
+writtenQualifierTerms (TyFun a b) =
+  writtenQualifierTerms a ++ writtenQualifierTerms b
+writtenQualifierTerms (TyTuple ts) = flatMap writtenQualifierTerms ts
+writtenQualifierTerms (TyConstrained _ t) = writtenQualifierTerms t
+writtenQualifierTerms (TyNamed _ t _) = writtenQualifierTerms t
+writtenQualifierTerms (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The names written in authority position, atom parameters and qualifiers,
 -- each with the span of the atom or qualifier that writes it.
@@ -1675,39 +1688,49 @@ qualifyByTerms mctx etbl ps loc t =
   match lits
     [] => qualifyByAll etbl names t
     _ =>
-      let cells =
-        flatMap
-          (n => match lookupAssoc n etbl.svAuths
-            Some cell => [cell]
-            None => [])
-          names
+      let cells = filterMap (n => lookupAssoc n etbl.svAuths) names
       if listLen cells /= listLen names then
         t
       else
-        let top = match cells
-          cell :: _ => authvarDomain cell
-          [] => literalDomainTop lits
-        let src = qualifierSource escStr ps
-        let problems =
-          if isEmptyL cells && anyList isEPProduct lits then
-            [
-              "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`",
-            ]
-          else
-            writtenTermProblems "qualifier" top lits
-        fold
-          (_ why =>
-            pushTypeErrorOncePerSite
-              mctx
-              TEffectParam
-              loc
-              "invalid authority in the qualifier `\{src}`: \{why}")
-          ()
-          problems
+        each
+          (pushTypeErrorOncePerSite mctx TEffectParam loc)
+          (qualifierLiteralProblems
+            (n => map (cell => authvarDomain cell) (lookupAssoc n etbl.svAuths))
+            ps)
+        let top =
+          qualifierDomainTop (map (cell => authvarDomain cell) cells) lits
         TQual
           t
           (authJoinAll
             (map AVar cells ++ map (p => AConst (writtenParam top p)) lits))
+
+-- The domain a qualifier's literals are read in: its names' (the first of [tops]), or
+-- without a name the one the literals' shape gives.
+qualifierDomainTop : List Param -> List EffParamTy -> Param
+qualifierDomainTop (top :: _) _ = top
+qualifierDomainTop [] lits = literalDomainTop lits
+
+-- Each literal term of a written qualifier is an element of the qualifier's domain.
+-- A name [domainOf] knows no domain for is reported where names are.
+qualifierLiteralProblems : (String -> Option Param) ->
+  List EffParamTy ->
+  List String
+qualifierLiteralProblems domainOf ps =
+  let names = authTermNames ps
+  let tops = filterMap domainOf names
+  let lits = filterList (p => not (isEPName p)) ps
+  if isEmptyL lits || listLen tops /= listLen names then
+    []
+  else
+    let problems =
+      if isEmptyL tops && anyList isEPProduct lits then
+        [
+          "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`",
+        ]
+      else
+        writtenTermProblems "qualifier" (qualifierDomainTop tops lits) lits
+    let src = qualifierSource escStr ps
+    map (why => "invalid authority in the qualifier `\{src}`: \{why}") problems
 
 -- The domain a qualifier that names no binder is written in, read from its
 -- literals' shape: a set is a Set domain's element, and anything else a

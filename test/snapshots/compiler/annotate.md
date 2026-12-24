@@ -1,5 +1,5 @@
 # META
-source_lines=294
+source_lines=300
 stages=DESUGAR,MARK
 # SOURCE
 -- annotate.mdk — Lexical-addressing EMISSION pass (STAGE2-DESIGN §2.0).
@@ -209,11 +209,17 @@ annotateGuardArm fr (GuardArm gs body) =
   let (gs2, scope2) = annotateGuards fr gs
   GuardArm gs2 (annotateExpr scope2 body)
 
--- a bare block / do-block: each binding statement pushes a frame for the rest
+-- a bare block / do-block: each binding statement pushes a frame for the rest; a
+-- `let rec f = …` pushes its frame `[f]` over the right-hand side too, as `annotateLet`'s
+-- does (eval's blockRecLet)
 annotateStmts : List (List String) -> List DoStmt -> List DoStmt
 annotateStmts _ [] = []
 annotateStmts fr ((DoExpr e) :: rest) =
   DoExpr (annotateExpr fr e) :: annotateStmts fr rest
+annotateStmts fr ((DoLet m True (PVar f fl bid) e site) :: rest) =
+  let inner = [f] :: fr
+  DoLet m True (PVar f fl bid) (annotateExpr inner e) site
+    :: annotateStmts inner rest
 annotateStmts fr ((DoLet m r p e site) :: rest) =
   DoLet m r p (annotateExpr fr e) site
     :: annotateStmts (patBindings p :: fr) rest
@@ -373,6 +379,7 @@ annotateProgram prog = map annotateDecl prog
 (DTypeSig false "annotateStmts" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "annotateStmts" (PWild (PList)) (EListLit))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "DoExpr") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EVar "fr")) (EVar "rest"))))
+(DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoLet" (PVar "m") (PCon "True") (PCon "PVar" (PVar "f") (PVar "fl") (PVar "bid")) (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EBinOp "::" (EListLit (EVar "f")) (EVar "fr"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "True")) (EApp (EApp (EApp (EVar "PVar") (EVar "f")) (EVar "fl")) (EVar "bid"))) (EApp (EApp (EVar "annotateExpr") (EVar "inner")) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "annotateStmts") (EVar "inner")) (EVar "rest"))))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EListLit (EVar "x")) (EVar "fr"))) (EVar "rest"))))
@@ -481,6 +488,7 @@ annotateProgram prog = map annotateDecl prog
 (DTypeSig false "annotateStmts" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "annotateStmts" (PWild (PList)) (EListLit))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoExpr" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "DoExpr") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EVar "fr")) (EVar "rest"))))
+(DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoLet" (PVar "m") (PCon "True") (PCon "PVar" (PVar "f") (PVar "fl") (PVar "bid")) (PVar "e") (PVar "site")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EBinOp "::" (EListLit (EVar "f")) (EVar "fr"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "True")) (EApp (EApp (EApp (EVar "PVar") (EVar "f")) (EVar "fl")) (EVar "bid"))) (EApp (EApp (EVar "annotateExpr") (EVar "inner")) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "annotateStmts") (EVar "inner")) (EVar "rest"))))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "site")) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoBind" (PVar "p") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EApp (EVar "patBindings") (EVar "p")) (EVar "fr"))) (EVar "rest"))))
 (DFunDef false "annotateStmts" ((PVar "fr") (PCons (PCon "DoAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DoAssign") (EVar "x")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EApp (EApp (EVar "annotateStmts") (EBinOp "::" (EListLit (EVar "x")) (EVar "fr"))) (EVar "rest"))))

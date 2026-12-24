@@ -921,11 +921,13 @@ EXPORTED binding whose type holds such an authority is refused
 (`T-EXPORT-UNSOLVED-AUTHORITY`): the value restriction keeps it from being
 generalized, an importer cannot supply the authority later, and any solution
 the module chose alone would be a guess. A signature, or a use in the module,
-determines it. An upper bound that is a join with flexible members (`q₁ ⊔ κ`, the
-bound a joined qualifier writes) has no single least solution, and no member
-is chosen for it: such an obligation is decided once the join's members are
-known, so a value in `String @(p | q)` is built against written or otherwise
-determined indices. A solution for a variable older than a match arm or a
+determines it. An upper bound that is a join (`q₁ ⊔ κ`, the bound a joined qualifier
+writes) with one flexible member, every other one written or universal, bounds that
+member below by the operands of the lower side the others do not cover: a value in
+`"b.com/x"` at `String @(p | q)`, `p` written `"a.com/*"`, gives `"b.com/x" ⊑ q`. With
+two flexible members it has no single least solution, and no member is chosen for it:
+the obligation is decided once the members are known, so such a value is built
+against written or otherwise determined indices. A solution for a variable older than a match arm or a
 clause that opened an existential names the opened authority as its domain's
 top, as an inferred row publishes it: the opened authority cannot leave the
 arm through the solve. An obligation over a variable no binding owns — a value binding kept

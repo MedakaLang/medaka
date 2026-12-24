@@ -1,0 +1,7 @@
+-- #4516, §8 I4: a constraint's supers are those of the interface it names, not of
+-- another of its spelling.  `low.Rank` carries `Lo` and `high.Rank` carries `Hi`, so
+-- the two are 10 + 1 and 20 + 2.
+import low.{lowValue}
+import high.{highValue}
+
+main = println (lowValue, highValue)

@@ -585,7 +585,7 @@ typeTagName tag = match stringLastIndexOf "." tag
   None => tag
 
 -- ── the ONE prec-2 `Ty` printer ──────────────────────────────────────────
--- Mirrors `types/typecheck.mdk`'s `ppTy` family byte-for-byte: `rkTy` is prec 0, `rkTyFunArg`
+-- Mirrors the `ppTy` family of `types/repr.mdk`: `rkTy` is prec 0, `rkTyFunArg`
 -- prec 1 (wraps arrows), `rkTyAtom` prec 2 (wraps arrows AND applications).
 --
 -- A type constructor renders through `typeTagOf`, so two modules' same-spelled

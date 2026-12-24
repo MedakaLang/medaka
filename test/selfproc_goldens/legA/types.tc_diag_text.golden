@@ -203,7 +203,6 @@ renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderKindArrow : List Kind -> String
 repeatedFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
-requiresUnroutedMsg : IfaceRef -> List Mono -> String
 residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String

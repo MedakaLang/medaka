@@ -6,8 +6,8 @@ import map as M
 import map.{Map}
 import types.effect_authority.{
   renderAuthority, Authority(..), Authvar(..), authvarId, authvarLevel,
-  authNorm, authSub, authVars, authJoinAll, linkAuthvar, authIsTop, authSplit,
-  authvarIsPattern, markAuthvarPattern
+  authBeyond, authNorm, authSub, authVars, authJoinAll, linkAuthvar, authIsTop,
+  authSplit, authvarIsPattern, markAuthvarPattern
 }
 import types.effect_rows.{
   Atom, atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -974,6 +974,7 @@ solveOwnedAuthorities scope rigid outward held internal widen =
         && not (M.has (authvarId cell) outward)
   solveAuthorities
     owned
+    (cell => M.has (authvarId cell) rigid)
     (cell => owned cell && internal cell)
     widen
     (reverseL scope.essAuthorities.value)
@@ -1177,26 +1178,42 @@ mentioningMembers mentions ids = go 0 mentions
       | anyList (id => M.has id auths) ids = index :: go (index + 1) rest
       | otherwise = go (index + 1) rest
 
+-- The lower bounds an obligation states on owned variables: its whole lower side for an
+-- upper side that is one owned variable.  Where the upper side is a join of one owned
+-- variable and members that no solution changes, the variable's bound is what those
+-- members leave uncovered, less any operand that itself mentions an unsolved variable.
+-- Any other join has no least solution and states none; every obligation is decided
+-- again once the variables are solved.
+lowerBoundsOf : (Ref Authvar -> Bool) ->
+  (Ref Authvar -> Bool) ->
+  AuthWanted c ->
+  List (Ref Authvar, Authority)
+lowerBoundsOf owned fixed w = match authNorm w.awUpper
+  AVar cell if owned cell => [(cell, w.awLower)]
+  AJoin ms =>
+    let settled = m => allList fixed (authVars m)
+    match filter (m => not (settled m)) ms
+      [AVar cell] if owned cell =>
+        map
+          (lower => (cell, lower))
+          (filter settled (authBeyond w.awLower (AJoin (filter settled ms))))
+      _ => []
+  _ => []
+
 solveAuthorities : (Ref Authvar -> Bool) ->
+  (Ref Authvar -> Bool) ->
   (Ref Authvar -> Bool) ->
   (Int -> Authority -> Authority) ->
   List (AuthWanted c) ->
   Unit
-solveAuthorities owned defaultable widen wanteds =
+solveAuthorities owned fixed defaultable widen wanteds =
   let lowers =
     fold
-      (acc w => match authNorm w.awUpper
-        AVar cell =>
-          if owned cell then
-            M.insert
-              (authvarId cell)
-              (cell, w.awLower :: lowersOf (authvarId cell) acc)
-              acc
-          else
-            acc
-        _ => acc)
+      (acc bound =>
+        let id = authvarId (fst bound)
+        M.insert id (fst bound, snd bound :: lowersOf id acc) acc)
       M.empty
-      wanteds
+      (flatMap (lowerBoundsOf owned fixed) wanteds)
   match M.keys lowers
     [] => bottomUnbounded defaultable wanteds
     ids =>
@@ -1469,6 +1486,7 @@ closeRootAuthorities solver rigid exported widen =
   let owned = cell => not (M.has (authvarId cell) rigid)
   solveAuthorities
     owned
+    (cell => M.has (authvarId cell) rigid)
     (cell => owned cell && not (M.has (authvarId cell) exported))
     widen
     wanteds

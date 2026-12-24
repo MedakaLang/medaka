@@ -26,7 +26,6 @@ polarityEq : Polarity -> Polarity -> Bool
 polarityPublicKeys : List Decl -> List TabKey
 polarityTyConNames : Ty -> List String -> List String
 publishedPolarity : Polarity -> Polarity
-recordParamPolarities : ModuleCtx -> TyConOrigin -> String -> List Polarity -> Unit
 seedParamPolarityFixpointScoped : ModuleCtx -> List Decl -> List Decl -> Unit
 tabKeyIndex : List TabKey -> Map String (List TabKey)
 tabKeyIndexGo : List TabKey -> Map String (List TabKey) -> Map String (List TabKey)

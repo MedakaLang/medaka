@@ -1,0 +1,12 @@
+-- The accepted neighbour of recursive-group-member-only-variable-ambiguous: a use of
+-- `wide` fixes the element type itself.  `wide 2` calls `nar 1`, which calls `wide 0`
+-- on the dictionary `main` passed for `J Int (List String)`, so `strings`.
+interface J a c where
+  j : a -> c -> String
+impl J Int (List Char) where
+  j _ _ = "chars"
+impl J Int (List String) where
+  j _ _ = "strings"
+wide n x ys = if n == 0 then j x ys else nar (n - 1) x
+nar n x = if n == 0 then "nar" else wide (n - 1) x []
+main = println (wide 2 (1 : Int) ["a"])

@@ -57,7 +57,6 @@ import types.tc_mono.{
   effectRoots,
   effvarLevel,
   headTyconMono,
-  headTyconNameMono,
   isUnshaped,
   joinCellOf,
   minLevelOf,
@@ -176,6 +175,7 @@ import frontend.ast.{
   UsePath(..),
   sameTyConHead,
   tabKeyEq,
+  tabKeyName,
   useMemberLocal,
   useMemberOrigin,
 }
@@ -3161,19 +3161,20 @@ openSlotPolarities mctx head = match headTyconMono head
     let slot = monoSpineDepth head
     match paramPolaritiesOf mctx key
       Some polarities => Some (drop slot polarities)
-      None => builtinSlotPolarities key head slot
+      None => map (drop slot) (builtinPolarities key)
   _ => None
 
 -- `List` and the tuples have no declaration to record a polarity row for.
-builtinSlotPolarities : TabKey -> Mono -> Int -> Option (List Polarity)
-builtinSlotPolarities key head slot =
+export
+builtinPolarities : TabKey -> Option (List Polarity)
+builtinPolarities key =
   if tabKeyEq key (tyTabKey OriginBuiltin "List") then
-    Some (if slot == 0 then [PCo] else [])
+    Some [PCo]
   else do
-    name <- headTyconNameMono head
+    let name = tabKeyName key
     arity <- tupleTagArity name
     if tabKeyEq key (tyTabKey OriginBuiltin name) then
-      Some (replicate (arity - slot) PCo)
+      Some (replicate arity PCo)
     else
       None
 

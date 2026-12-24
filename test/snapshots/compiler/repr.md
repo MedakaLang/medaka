@@ -843,7 +843,7 @@ ppEachShared ctx cnt ms = map (ppGo ctx cnt 2) ms
 -- pretty-print an AST type
 export
 ppTy : Ty -> String
-ppTy (TyCon { tyConName = n }) = n
+ppTy (TyCon { tyConName = n }) = ppConName n
 ppTy (TyVar n) = n
 ppTy (TyApp a b) = "\{ppTy a} \{ppTyAtom b}"
 ppTy (TyFun a b) = "\{ppTyFunArg a} -> \{ppTy b}"
@@ -1031,7 +1031,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppEachShared" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ppEachShared" ((PVar "ctx") (PVar "cnt") (PVar "ms")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2)))) (EVar "ms")))
 (DTypeSig true "ppTy" (TyFun (TyCon "Ty") (TyCon "String")))
-(DFunDef false "ppTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EVar "n"))
+(DFunDef false "ppTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EApp (EVar "ppConName") (EVar "n")))
 (DFunDef false "ppTy" ((PCon "TyVar" (PVar "n"))) (EVar "n"))
 (DFunDef false "ppTy" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "a")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppTyAtom") (EVar "b")))) (ELit (LString ""))))
 (DFunDef false "ppTy" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppTyFunArg") (EVar "a")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "b")))) (ELit (LString ""))))
@@ -1186,7 +1186,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "ppEachShared" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ppEachShared" ((PVar "ctx") (PVar "cnt") (PVar "ms")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 2)))) (EVar "ms")))
 (DTypeSig true "ppTy" (TyFun (TyCon "Ty") (TyCon "String")))
-(DFunDef false "ppTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EVar "n"))
+(DFunDef false "ppTy" ((PRec "TyCon" ((rf "tyConName" (PVar "n"))) false)) (EApp (EVar "ppConName") (EVar "n")))
 (DFunDef false "ppTy" ((PCon "TyVar" (PVar "n"))) (EVar "n"))
 (DFunDef false "ppTy" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "a")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppTyAtom") (EVar "b")))) (ELit (LString ""))))
 (DFunDef false "ppTy" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppTyFunArg") (EVar "a")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "b")))) (ELit (LString ""))))
