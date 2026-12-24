@@ -1,0 +1,65 @@
+-- A derived `Ord` of a type past `ordPairLimit`: fields left to right within one
+-- constructor, declaration order between two.
+import list.{sort, take}
+
+data Shape a =
+  | Empty
+  | Dot a
+  | Line a Int
+  | Named {
+    label : String,
+    size : Int,
+  }
+  | Blank
+  | Ring Int
+  | Arc Int Int
+  | Fan a
+  | Star
+  | Mesh (List a)
+  | Late1
+  | Late2
+  | Late3
+  | Late4
+  | Late5
+  | Late6
+  | Late7
+  | Late8
+  | Late9
+  | Late10
+  | Late11
+  | Late12
+  deriving (Eq, Ord, Display)
+
+shapes : List (Shape Int)
+shapes = [
+  Mesh [2],
+  Star,
+  Fan 0,
+  Arc 1 2,
+  Arc 1 1,
+  Arc 0 9,
+  Ring 5,
+  Blank,
+  Named { label = "b", size = 1 },
+  Named { label = "a", size = 2 },
+  Named { label = "a", size = 1 },
+  Line 1 2,
+  Line 1 1,
+  Line 0 7,
+  Dot 3,
+  Empty,
+  Mesh [1, 5],
+]
+
+-- each value against each one after it in declared order
+ascending : List (Shape Int) -> Bool
+ascending [] = True
+ascending (x :: rest) =
+  all (y => x < y && y > x && compare x y == Lt && compare y x == Gt) rest
+    && compare x x == Eq
+    && ascending rest
+
+main =
+  println (ascending (sort shapes))
+  println (take 4 (sort shapes))
+  println (max Star (Fan 9), min (Line 1 1) (Line 0 8))

@@ -31,6 +31,7 @@ import types.tc_types.{
   EvCell(..),
   GoalKind(..),
   GraphCtx(..),
+  LitLocs(..),
   MethodPredicateTemplate(..),
   MethodReturnRequest(..),
   Obligation(..),
@@ -60,8 +61,8 @@ import types.tc_mono.{
   funArity,
   isMonoScheme,
   nthFunDomain,
+  litLocList,
   rootIdOf,
-  sameRootId,
   stripArrows,
   stripTyConstraints,
   substMono,
@@ -1692,7 +1693,8 @@ recordNumlitLoc : ModuleCtx -> Mono -> Unit
 recordNumlitLoc mctx a = match mctx.mcLoc
   Some l =>
     mctx.mcCells.numlitVarLocs := (a, l) :: mctx.mcCells.numlitVarLocs.value
-    mctx.mcCells.numlitUntainted := (a, l) :: mctx.mcCells.numlitUntainted.value
+    mctx.mcCells.numlitOpen :=
+      IdMap.insert (rootIdOf a) (LitAt l) mctx.mcCells.numlitOpen.value
   None => ()
 
 -- Called from recordIfaceObligation (arithmetic `+`/`-`/`*`/`/`/`%`): any recorded
@@ -1704,41 +1706,12 @@ export
 markNumlitOpTaint : ModuleCtx -> Mono -> Unit
 markNumlitOpTaint mctx m =
   let id = rootIdOf m
-  if id < 0 || not (anyRootMatch id mctx.mcCells.numlitUntainted.value) then
-    ()
-  else
-    mctx.mcCells.numlitUntainted :=
-      taintAndDrop mctx id mctx.mcCells.numlitUntainted.value
-
--- Drops the worklist literals whose variable has resolved to a type: only an
--- unbound variable has a root, so no later operand can share one with them.
--- Called when a binding group is done, so the list holds the literals still
--- unresolved instead of every literal of the module.
-export
-dropResolvedNumlits : ModuleCtx -> Unit
-dropResolvedNumlits mctx =
-  mctx.mcCells.numlitUntainted :=
-    filterList (p => rootIdOf (fst p) >= 0) mctx.mcCells.numlitUntainted.value
-
--- True iff SOME worklist literal shares the union-find root [id].  Short-circuits via
--- `||` and allocates nothing, so the common case (this operand taints no literal)
--- leaves the worklist alone — rebuilding it unconditionally would put back an O(N)
--- allocation per operand, which is the very thing `rootIdOf` removed.
-anyRootMatch : Int -> List (Mono, Loc) -> Bool
-anyRootMatch _ [] = False
-anyRootMatch id ((v, _) :: rest) = sameRootId id v || anyRootMatch id rest
-
--- Taint every worklist literal sharing the root [id] (record its loc as
--- operator-tainted) and DROP it from the worklist; keep the others.
-taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
-taintAndDrop mctx id worklist = go worklist
-  where
-    go [] = []
-    go ((v, l) :: rest)
-      | sameRootId id v =
-        mctx.mcCells.numlitOpLocs := l :: mctx.mcCells.numlitOpLocs.value
-        go rest
-      | otherwise = (v, l) :: go rest
+  match IdMap.get id mctx.mcCells.numlitOpen.value
+    None => ()
+    Some lits =>
+      mctx.mcCells.numlitOpLocs :=
+        litLocList lits ++ mctx.mcCells.numlitOpLocs.value
+      mctx.mcCells.numlitOpen := IdMap.delete id mctx.mcCells.numlitOpen.value
 
 -- #11 soundness (native obligation hole, plain check path): a constrained binding used
 -- as a plain EVar (`g = f "hello"`) instantiates its DEFERRED obligations at the call.

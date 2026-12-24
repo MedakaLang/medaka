@@ -112,6 +112,7 @@ ir.extern_lower
 ir.extern_types
 ir.extern_uses
 ir.let_group
+ir.match_decision
 ir.occurrence_work
 ir.sexp
 ir.unit_rows

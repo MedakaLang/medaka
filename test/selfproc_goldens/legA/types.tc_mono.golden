@@ -98,6 +98,7 @@ isUnboundTvar : Mono -> Bool
 isUnshaped : Mono -> Bool
 joinCellOf : GraphCtx -> List (Ref Effvar) -> Ref Effvar
 keepIdsIn : List Int -> Mono -> List Int
+litLocList : LitLocs -> List Loc
 litType : Lit -> Mono
 liveTailId : Ref Effvar -> Int
 locEq : Loc -> Loc -> Bool

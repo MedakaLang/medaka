@@ -131,7 +131,9 @@ orAnnotsOut : List Pat -> Int -> (Pat, List Expr, Int)
 orCheckArms : List Pat -> Int -> (List Arm, Int)
 ordArms : List Variant -> List Arm
 ordBody : Int -> Int -> List String -> List String -> Expr
+ordByPlace : List (Int, Variant) -> Expr
 ordCell : Int -> Variant -> (Int, Variant) -> Arm
+ordPairLimit : Int
 ordRow : List (Int, Variant) -> (Int, Variant) -> List Arm
 outerLocs : Expr -> List Loc -> List Loc
 paramReq : String -> String -> Require
@@ -139,6 +141,7 @@ paramRequires : String -> List String -> List Require
 patBinderIds : Pat -> List (String, BinderId)
 pinType : String -> List Ty -> Ty
 pinTypeGo : Ty -> List Ty -> Ty
+placeArm : (Int, Variant) -> Arm
 preludeAliasDecl : Decl
 preludePrefix : String
 preludeRef : String -> Expr

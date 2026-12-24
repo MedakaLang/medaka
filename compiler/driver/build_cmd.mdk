@@ -35,7 +35,7 @@ import string.{
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
-  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive, touchEach
+  fileDigest, linkVmRuntime, runtimeDigest, runtimeUnitArchive, touchEach
 }
 import driver.cc_version.{ccVersion, ccVersionText, installedDir}
 import driver.interface_files.{
@@ -2224,7 +2224,7 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 -- without a compiler-source edit alongside it.  What we hash, exactly and only:
 -- the cc name, `cc --version`, the full compile flag list (opt level + -pthread
 -- + gcSectionsCflags + detectGC's cflags + -flto=thin when on), and the
--- contents of medaka_rt.c, medaka_abi.h and medaka_runtime.h.
+-- contents of medaka_rt.c and of every header beside it.
 --
 -- ⚠️ KNOWN GAPS in that key — it is NOT a complete function of everything the
 -- object depends on.  Inputs
@@ -2262,8 +2262,8 @@ stampDate _ = match runCommand "date" ["-u", "+%Y-%m-%d"]
 
 -- Where the object cache lives.  "" = no cache (disabled, or no home to put it
 -- in).  Per-USER and shared across projects on purpose: the object is a pure
--- function of medaka_rt.c, medaka_abi.h and the clang flags, identical for every project on
--- the machine, so a per-project `.medaka/` would store N identical copies and
+-- function of medaka_rt.c, its headers and the clang flags, identical for every
+-- project on the machine, so a per-project `.medaka/` would store N identical copies and
 -- litter user repositories with build droppings for no benefit.
 export
 objCacheDir : Unit -> <IO> String
@@ -2286,11 +2286,7 @@ rtObjCacheKey cc rtC optFlag rtCflags =
   let version = resultOr "" (ccVersionText cc)
   resultOr
     ""
-    (inputDigest (debug (cc, version, flags)) (dirOf rtC) [
-      baseOf rtC,
-      "medaka_abi.h",
-      "medaka_runtime.h",
-    ])
+    (runtimeDigest (debug (cc, version, flags)) (dirOf rtC) [baseOf rtC])
 
 -- Resolve the cached runtime object, populating the cache on a miss.  Returns
 -- the object path, or "" meaning "no cached object — compile the .c inline".

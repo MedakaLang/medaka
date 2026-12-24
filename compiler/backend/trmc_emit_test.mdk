@@ -1,0 +1,106 @@
+-- The list-building loop of `backend/trmc_analysis.mdk` as the two text emitters write
+-- it ([P-TEST-SIBLING]).  The analysis accepts a function when every self-call is a
+-- tail below `if`, `let`, a local group, a block or a match, whatever the `let` binds;
+-- an emitter that does not look below one of those keeps the self-call as a call, and a
+-- long list grows the stack.  The programs go to the emitters as written: the
+-- optimizer rewrites most of these shapes before an emitter sees them.
+--
+-- Runtime behaviour is pinned by `test/engine_fixtures/list_builder_under_lets.mdk`.
+
+import backend.llvm_emit_test_support_test as L
+import backend.wasm_emit_test_support_test.{funcBlock, linesWith, watOf}
+import backend.llvm_symbol_names as LN
+import backend.wasm_symbol_names as WN
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noDeclLoc}
+import ir.core_ir.{CExpr(..), mkApp}
+import backend.trmc_analysis.{dispIsBaseLeaf}
+import string.{contains}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTrue, labelFail
+}
+
+-- A program whose list builder has the body [body].
+builder : String -> String
+builder body =
+  """
+build : (Int -> (Int, Int)) -> Int -> List Int
+build k n = \{body}
+
+main = build (x => (x, x)) 3
+"""
+
+shapes : List (String, String)
+shapes = [
+  (
+    "a tuple pattern",
+    "if n == 0 then [] else let (a, b) = k n in a + b :: build k (n - 1)",
+  ),
+  (
+    "a discarded value",
+    "if n == 0 then [] else let _ = k n in n :: build k (n - 1)",
+  ),
+  (
+    "a local function",
+    "if n == 0 then [] else let go i = if i == 0 then n else go (i - 1) in go 2 :: build k (n - 1)",
+  ),
+  (
+    "a local group",
+    "if n == 0 then [] else go n :: build k (n - 1)\n  where\n    go i = if i == 0 then n else back (i - 1)\n    back i = if i == 0 then n else go (i - 1)",
+  ),
+]
+
+test "a list builder's self-call below a let is the loop's jump" =
+  expectEach (map ((name, body) => (name, runsAsLoop (builder body))) shapes)
+
+runsAsLoop : String -> Expectation
+runsAsLoop src =
+  let native = L.funcBlock "build" (L.llOf src)
+  let wat = funcBlock "build" (watOf src)
+  expectAll [
+    labelFail "LLVM loop" (expectTrue (linesWith "trmcloop" native > 0)),
+    labelFail "LLVM self-call" (expectEqual 0 (callsOf nativeName native)),
+    labelFail "Wasm self-call" (expectEqual 0 (callsOf wasmName wat)),
+  ]
+
+-- lines of [block] that call [name]
+callsOf : String -> List String -> Int
+callsOf name block = count (l => contains "call" l && contains name l) block
+
+nativeName : String
+nativeName = "@\{LN.llvmName (LN.LUserFunction "build")}("
+
+wasmName : String
+wasmName = "$" ++ WN.wasmName (WN.WUserFunction "build")
+
+callOf : String -> CExpr
+callOf f = mkApp (CVar f AGlobal) [CVar "x" AGlobal]
+
+leaves : List (String, CExpr, Bool)
+leaves = [
+  ("a value", CList [], True),
+  ("a tail call", callOf "g", False),
+  (
+    "a call under the list's tail",
+    CIf
+      (CVar "c" AGlobal)
+      (CList [])
+      (CBinPrim "::" (CLit (LInt 1)) (callOf "f") "" noDeclLoc),
+    False,
+  ),
+  ("a call below a let", CLet False PWild (CLit (LInt 1)) (callOf "f"), False),
+]
+
+test "a group's base leaf has no edge to a member at or below it" =
+  let isBase =
+    dispIsBaseLeaf
+      (n => n)
+      (n => n == "f" || n == "g")
+      (_ => 1)
+      [
+        "f",
+        "g",
+      ]
+  expectEach
+    (map
+      ((name, leaf, expected) => (name, expectEqual expected (isBase leaf)))
+      leaves)

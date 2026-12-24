@@ -96,7 +96,9 @@ import support.util.{
   allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
   listLen, orElseOpt, reverseL, zipL
 }
-import types.tc_occurrence.{argDispatchIndicesById, dropResolvedNumlits}
+import types.tc_occurrence.{
+  argDispatchIndicesById, binopDispatchMethod, unopMethod
+}
 import types.tc_init.{
   InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
   initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
@@ -1978,7 +1980,6 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     callOblsDelta
     addedObls
     scopedSchemes
-  dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.
   let groupCallsMark = goalsMark env.teDyn.dcModule.mcGraph ()

@@ -113,6 +113,24 @@ test "another module reads types, unsigned bodies and parameterless impl methods
       (expectSeen "least = minOf" "least = x => minOf x"),
   ]
 
+-- A location is written as a word and four numbers, a binder id as the module's
+-- name and a number.
+test "another module reads every element of an effect's set" =
+  let declared =
+    elements =>
+      seen
+        "effect Env2 Set\n\nexport\nask : Unit -> <Env2 {\{elements}}> Unit\nask _ = ()\n"
+  expectAll [
+    labelFail
+      "a word before four numbers"
+      (expectNotEqual
+        (declared "\"a\", \"1\", \"2\", \"3\", \"4\"")
+        (declared "\"b\", \"1\", \"2\", \"3\", \"4\"")),
+    labelFail
+      "a number after the module's name"
+      (expectNotEqual (declared "\"m\", \"1\"") (declared "\"m\", \"2\"")),
+  ]
+
 test "another module reads no name the module keeps to itself" = expectAll [
   labelFail
     "a new private function"

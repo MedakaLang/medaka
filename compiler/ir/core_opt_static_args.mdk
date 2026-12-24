@@ -11,7 +11,7 @@ import ir.core_ir.{
   CStmt(..),
   CTBranch(..),
   CTree(..),
-  CallSite,
+  CallSite(..),
   DeclFacts(..),
   FailSite(..),
   LinkedRows(..),
@@ -31,7 +31,7 @@ import ir.core_ir.{
   mapProgramBinders,
 }
 import ir.core_ir_sexp.{cexprSexp, faithfulSexpMode}
-import ir.core_opt_inline.{entryClause}
+import ir.core_opt_inline.{abortingExterns, entryClause, isSited}
 import ir.occurrence_work.{OccurrenceWork, occurrenceWork, occurrenceRuns}
 import ir.core_walk.{
   bindName,
@@ -802,12 +802,7 @@ workerFor made tgt p value =
   match omLookup key m.byKey
     Some name => Some name
     None =>
-      let stable = copyName tgt (siteKey tgt p value m.site ++ m.tag)
-      let name =
-        if omHasKey stable m.sources then
-          copyName tgt (key ++ m.tag)
-        else
-          stable
+      let name = freeName tgt m.sources (siteKey tgt p value m.site ++ m.tag)
       let tag = stringSlice 8 24 name
       let worker =
         CBind
@@ -831,8 +826,19 @@ workerFor made tgt p value =
         }
         Some name
 
--- A copy's name is its function's name and a digest of its key, so it does not
--- depend on the other copies a program makes.
+-- The first name for [key] that no copy in [sources] has.  Two values with one
+-- `siteKey` differ in where they can stop the program, and a name made from a
+-- source line would change with every edit above it, so the later copy is told
+-- apart by a number.
+freeName : Target -> OrdMap String -> String -> String
+freeName tgt sources key = go 1
+  where
+    go n =
+      let name =
+        copyName tgt (if n == 1 then key else "\{key}#\{intToString n}")
+      if omHasKey name sources then go (n + 1) else name
+
+-- A copy's name is its function's name and a digest of its key.
 copyName : Target -> String -> String
 copyName tgt key =
   "\{copyPrefix}\{stringSlice 0 16 (sha256Hex key)}$\{selfLabel tgt.tgSelf}"
@@ -847,18 +853,34 @@ selfLabel (SelfEntry method _) = method
 
 -- A value as a key holds it.  The routes are written whole: `Ord (Pair Int Text)`
 -- and `Ord (Pair Text Int)` name one instance and differ in the dictionaries it
--- is given.  The dump leaves out where a division or a match is written, which is
--- what the runtime error it raises names, so those places are added.
+-- is given.
 valueSexp : Value -> String
-valueSexp value =
-  let places = foldExpr (acc e => raisePlaces e ++ acc) [] value.vaTemplate
-  cexprSexp faithfulSexpMode value.vaTemplate ++ joinWith "" places
+valueSexp value = cexprSexp faithfulSexpMode value.vaTemplate
+
+-- Where a value can stop the program, which its error message names and the
+-- dump leaves out.
+valuePlaces : Value -> String
+valuePlaces value =
+  joinWith "" (foldExpr (acc e => raisePlaces e ++ acc) [] value.vaTemplate)
 
 raisePlaces : CExpr -> List String
-raisePlaces (CBinPrim op _ _ _ site)
-  | elem op ["/", "%"] = [placeKey site]
+raisePlaces (CBinPrim op _ _ tag site)
+  | elem op ["/", "%"] || checksOverflow op tag = [placeKey site]
+raisePlaces (CUnOp op _ tag site)
+  | checksOverflow op tag = [placeKey site]
+raisePlaces (CApp (CVar name _) _ (call@(CallSite _ _ site)))
+  | isSited call && elem name abortingExterns = [placeKey site]
+raisePlaces (CLetGroup binds _) = map bindPlace binds
 raisePlaces (CDecision _ _ tree) = missPlace tree
 raisePlaces _ = []
+
+-- `Int` arithmetic stops at an overflow; every other numeric type's goes on.
+checksOverflow : String -> String -> Bool
+checksOverflow op tag = elem op ["+", "-", "*"] && elem tag ["", "Int"]
+
+-- A call that no clause of a local function accepts names the function's place.
+bindPlace : CBind -> String
+bindPlace (CBind _ _ site _) = placeKey site
 
 -- Every miss of one decision tree raises the same error.
 missPlace : CTree -> List String
@@ -879,12 +901,12 @@ placeKey : Loc -> String
 placeKey (Loc file line column _ _) =
   "@\{lenKey file}\{intToString line}:\{intToString column}"
 
--- Two values reuse a copy when they are the same expression with the same free
--- locals' binder ids.
+-- Two values reuse a copy when they are the same expression, stopping the
+-- program at the same places, with the same free locals' binder ids.
 copyKey : Target -> Int -> Value -> String
 copyKey tgt p value =
   let ids = joinWith "," (map (fv => bidKey (snd fv)) value.vaFree)
-  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{valueSexp value}"
+  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{valueSexp value}\{valuePlaces value}"
 
 -- What a copy is named from.  A binder id is an ordinal over the whole program,
 -- so a name made from `copyKey` would change in every later module when an
@@ -894,7 +916,7 @@ copyKey tgt p value =
 -- its copy keeps one name wherever it is asked for.
 siteKey : Target -> Int -> Value -> String -> String
 siteKey tgt p value site = match value.vaFree
-  [] => copyKey tgt p value
+  [] => "\{lenKey tgt.tgName}\{intToString p}||\{valueSexp value}"
   free =>
     let names = joinWith "" (map (fv => lenKey (fst fv)) free)
     "\{lenKey tgt.tgName}\{intToString p}|\{lenKey site}\{names}|\{valueSexp value}"

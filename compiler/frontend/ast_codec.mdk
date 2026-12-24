@@ -709,8 +709,11 @@ sexpEffParamTy : EffParamTy -> SExp
 sexpEffParamTy EPTop = tagAtom (tagEPTop ())
 sexpEffParamTy (EPLit a0) = SList [tagAtom (tagEPLit ()), sexpString a0]
 sexpEffParamTy (EPName a0) = SList [tagAtom (tagEPName ()), sexpString a0]
+-- An element is a program's own text, so each is a list of its own: beside each
+-- other, a word and four numbers would read as a location to
+-- `frontend.observed_decls`.
 sexpEffParamTy (EPSet a0) =
-  SList [tagAtom (tagEPSet ()), sexpList sexpString a0]
+  SList [tagAtom (tagEPSet ()), sexpList (e => SList [sexpString e]) a0]
 sexpEffParamTy (EPProduct a0) = SList [
   tagAtom (tagEPProduct ()),
   sexpList (sexpPair sexpString sexpEffParamTy) a0,
@@ -1390,12 +1393,19 @@ readEffParamTyTagged t cur
     let a0 = readString cur
     EPName a0
   | t == tagEPSet () =
-    let a0 = cursorList readString cur
+    let a0 = cursorList readSetElement cur
     EPSet a0
   | t == tagEPProduct () =
     let a0 = cursorList (readPair readString readEffParamTy) cur
     EPProduct a0
   | otherwise = cursorFail cur dfltEffParamTy
+
+readSetElement : SexpCursor -> String
+readSetElement cur =
+  cursorOpen cur
+  let element = readString cur
+  cursorClose cur
+  element
 
 readConstraint : SexpCursor -> Constraint
 readConstraint cur =

@@ -124,6 +124,7 @@ mismatchHere : ModuleCtx -> Mono -> Mono -> String
 monoHasNonCovariantSlot : ModuleCtx -> Mono -> Bool
 monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
 monoUnboundVarLevels : Mono -> List (Int, Int)
+moveOpenLits : ModuleCtx -> Int -> Mono -> Unit
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
 newTyvarId : GraphCtx -> Unit -> Int
 noteNumlitCtx : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
@@ -202,7 +203,6 @@ substVecOblArgs : GraphCtx -> VecObl -> MethodInstantiationSubst -> Option (List
 substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
 tagAllLitLocs : ModuleCtx -> Mono -> JoinContext -> Unit
-tagLitLocsWithRoot : ModuleCtx -> Int -> JoinContext -> List (Mono, Loc) -> Unit
 tagNumlitCtxIf : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 takeJoinsShapedBy : ModuleCtx -> Ref Tyvar -> Mono -> List PendingJoin
 typeMismatch : DynCtx -> Mono -> Mono -> Unit

@@ -1593,6 +1593,20 @@ dispLeafOk cf isFn fa fnSet root e found =
 dispLeafIsBase : (String -> String) -> String -> CExpr -> Bool
 dispLeafIsBase cf root e = not (dispCallsRoot cf root e)
 
+-- Whether [e], which an emitter takes for a leaf that ends the spine of the group of
+-- [members], is one: `dispLeavesOk` finds no edge to a member at or below it.
+export
+dispIsBaseLeaf : (String -> String) ->
+  (String -> Bool) ->
+  (String -> Int) ->
+  List String ->
+  CExpr ->
+  Bool
+dispIsBaseLeaf cf isFn fa members e =
+  match dispLeavesOk cf isFn fa (omFromNames members omEmpty) "" e []
+    Some [] => True
+    _ => False
+
 -- the group built a Cons spine somewhere (sanity: the dest carries Cons cells).
 dispGroupHasSpineCons : (String -> String) ->
   (String -> Bool) ->

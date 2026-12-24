@@ -257,6 +257,11 @@ printf '\n/* mutation */\n' >> "$w/root/runtime/medaka_runtime.h"
 "$bin" build "$w/probe.mdk" -o "$w/header" >/dev/null
 test "$(find "$w/cache" -name 'rt-*.o' | wc -l)" -eq 3
 cp "$w/runtime-original.h" "$w/root/runtime/medaka_runtime.h"
+cp "$w/root/runtime/medaka_process.h" "$w/process-original.h"
+printf '\n/* mutation */\n' >> "$w/root/runtime/medaka_process.h"
+"$bin" build "$w/probe.mdk" -o "$w/process-header" >/dev/null
+test "$(find "$w/cache" -name 'rt-*.o' | wc -l)" -eq 4
+cp "$w/process-original.h" "$w/root/runtime/medaka_process.h"
 for source in medaka_process.c medaka_process.h medaka_stdio.c medaka_stdio.h; do
   cp "$w/root/runtime/$source" "$w/process-original"
   printf '\n#error process unit must be compiled\n' >> "$w/root/runtime/$source"

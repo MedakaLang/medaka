@@ -1,5 +1,5 @@
 # META
-source_lines=2256
+source_lines=2266
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -713,8 +713,11 @@ sexpEffParamTy : EffParamTy -> SExp
 sexpEffParamTy EPTop = tagAtom (tagEPTop ())
 sexpEffParamTy (EPLit a0) = SList [tagAtom (tagEPLit ()), sexpString a0]
 sexpEffParamTy (EPName a0) = SList [tagAtom (tagEPName ()), sexpString a0]
+-- An element is a program's own text, so each is a list of its own: beside each
+-- other, a word and four numbers would read as a location to
+-- `frontend.observed_decls`.
 sexpEffParamTy (EPSet a0) =
-  SList [tagAtom (tagEPSet ()), sexpList sexpString a0]
+  SList [tagAtom (tagEPSet ()), sexpList (e => SList [sexpString e]) a0]
 sexpEffParamTy (EPProduct a0) = SList [
   tagAtom (tagEPProduct ()),
   sexpList (sexpPair sexpString sexpEffParamTy) a0,
@@ -1394,12 +1397,19 @@ readEffParamTyTagged t cur
     let a0 = readString cur
     EPName a0
   | t == tagEPSet () =
-    let a0 = cursorList readString cur
+    let a0 = cursorList readSetElement cur
     EPSet a0
   | t == tagEPProduct () =
     let a0 = cursorList (readPair readString readEffParamTy) cur
     EPProduct a0
   | otherwise = cursorFail cur dfltEffParamTy
+
+readSetElement : SexpCursor -> String
+readSetElement cur =
+  cursorOpen cur
+  let element = readString cur
+  cursorClose cur
+  element
 
 readConstraint : SexpCursor -> Constraint
 readConstraint cur =
@@ -2676,7 +2686,7 @@ readDeclTagged t cur
 (DFunDef false "sexpEffParamTy" ((PCon "EPTop")) (EApp (EVar "tagAtom") (EApp (EVar "tagEPTop") (ELit LUnit))))
 (DFunDef false "sexpEffParamTy" ((PCon "EPLit" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPLit") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
 (DFunDef false "sexpEffParamTy" ((PCon "EPName" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPName") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpEffParamTy" ((PCon "EPSet" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPSet") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (EVar "sexpString")) (EVar "a0")))))
+(DFunDef false "sexpEffParamTy" ((PCon "EPSet" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPSet") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (ELam ((PVar "e")) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "e")))))) (EVar "a0")))))
 (DFunDef false "sexpEffParamTy" ((PCon "EPProduct" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPProduct") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (EApp (EApp (EVar "sexpPair") (EVar "sexpString")) (EVar "sexpEffParamTy"))) (EVar "a0")))))
 (DTypeSig false "sexpConstraint" (TyFun (TyCon "Constraint") (TyCon "SExp")))
 (DFunDef false "sexpConstraint" ((PRec "Constraint" ((rf "constraintHead" (PVar "a0")) (rf "constraintArgs" (PVar "a1")) (rf "constraintOrigin" (PVar "a2")) (rf "constraintLoc" (PVar "a3"))) false)) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpTy")) (EVar "a1")) (EApp (EVar "sexpTyConOrigin") (EVar "a2")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpLoc")) (EVar "a3")))))
@@ -2913,7 +2923,9 @@ readDeclTagged t cur
 (DTypeSig false "readEffParamTyBare" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "EffParamTy"))))
 (DFunDef false "readEffParamTyBare" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPTop") (ELit LUnit))) (EVar "EPTop") (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltEffParamTy")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "readEffParamTyTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "EffParamTy"))))
-(DFunDef false "readEffParamTyTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPLit") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPLit") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPName") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPName") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPSet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoExpr (EApp (EVar "EPSet") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPProduct") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readEffParamTy"))) (EVar "cur"))) (DoExpr (EApp (EVar "EPProduct") (EVar "a0")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltEffParamTy")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "readEffParamTyTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPLit") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPLit") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPName") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPName") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPSet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readSetElement")) (EVar "cur"))) (DoExpr (EApp (EVar "EPSet") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPProduct") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readEffParamTy"))) (EVar "cur"))) (DoExpr (EApp (EVar "EPProduct") (EVar "a0")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltEffParamTy")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "readSetElement" (TyFun (TyCon "SexpCursor") (TyCon "String")))
+(DFunDef false "readSetElement" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "element") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "element"))))
 (DTypeSig false "readConstraint" (TyFun (TyCon "SexpCursor") (TyCon "Constraint")))
 (DFunDef false "readConstraint" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readTy")) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "a0")) (fa "constraintArgs" (EVar "a1")) (fa "constraintOrigin" (EVar "a2")) (fa "constraintLoc" (EVar "a3")))))))
 (DTypeSig false "readKindAnn" (TyFun (TyCon "SexpCursor") (TyCon "KindAnn")))
@@ -3446,7 +3458,7 @@ readDeclTagged t cur
 (DFunDef false "sexpEffParamTy" ((PCon "EPTop")) (EApp (EVar "tagAtom") (EApp (EVar "tagEPTop") (ELit LUnit))))
 (DFunDef false "sexpEffParamTy" ((PCon "EPLit" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPLit") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
 (DFunDef false "sexpEffParamTy" ((PCon "EPName" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPName") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpEffParamTy" ((PCon "EPSet" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPSet") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (EVar "sexpString")) (EVar "a0")))))
+(DFunDef false "sexpEffParamTy" ((PCon "EPSet" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPSet") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (ELam ((PVar "e")) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "e")))))) (EVar "a0")))))
 (DFunDef false "sexpEffParamTy" ((PCon "EPProduct" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEPProduct") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (EApp (EApp (EVar "sexpPair") (EVar "sexpString")) (EVar "sexpEffParamTy"))) (EVar "a0")))))
 (DTypeSig false "sexpConstraint" (TyFun (TyCon "Constraint") (TyCon "SExp")))
 (DFunDef false "sexpConstraint" ((PRec "Constraint" ((rf "constraintHead" (PVar "a0")) (rf "constraintArgs" (PVar "a1")) (rf "constraintOrigin" (PVar "a2")) (rf "constraintLoc" (PVar "a3"))) false)) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpString") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpTy")) (EVar "a1")) (EApp (EVar "sexpTyConOrigin") (EVar "a2")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpLoc")) (EVar "a3")))))
@@ -3683,7 +3695,9 @@ readDeclTagged t cur
 (DTypeSig false "readEffParamTyBare" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "EffParamTy"))))
 (DFunDef false "readEffParamTyBare" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPTop") (ELit LUnit))) (EVar "EPTop") (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltEffParamTy")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "readEffParamTyTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "EffParamTy"))))
-(DFunDef false "readEffParamTyTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPLit") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPLit") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPName") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPName") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPSet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoExpr (EApp (EVar "EPSet") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPProduct") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readEffParamTy"))) (EVar "cur"))) (DoExpr (EApp (EVar "EPProduct") (EVar "a0")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltEffParamTy")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DFunDef false "readEffParamTyTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPLit") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPLit") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPName") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "EPName") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPSet") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readSetElement")) (EVar "cur"))) (DoExpr (EApp (EVar "EPSet") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagEPProduct") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readEffParamTy"))) (EVar "cur"))) (DoExpr (EApp (EVar "EPProduct") (EVar "a0")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltEffParamTy")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
+(DTypeSig false "readSetElement" (TyFun (TyCon "SexpCursor") (TyCon "String")))
+(DFunDef false "readSetElement" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "element") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "element"))))
 (DTypeSig false "readConstraint" (TyFun (TyCon "SexpCursor") (TyCon "Constraint")))
 (DFunDef false "readConstraint" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readTy")) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "a0")) (fa "constraintArgs" (EVar "a1")) (fa "constraintOrigin" (EVar "a2")) (fa "constraintLoc" (EVar "a3")))))))
 (DTypeSig false "readKindAnn" (TyFun (TyCon "SexpCursor") (TyCon "KindAnn")))
