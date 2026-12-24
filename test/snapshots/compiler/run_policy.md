@@ -1,5 +1,5 @@
 # META
-source_lines=785
+source_lines=824
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -38,11 +38,11 @@ stages=DESUGAR,MARK
 -- the effect it is compared with, whose declared domain says how it reads: an
 -- array is one set on a Set domain and one entry per element on any other.
 
-import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
+import toml.{Toml(..), TomlValue(..), keySegments, parse, parseKeepingRepeats}
 import string.{join, split}
 import char.{isDigit}
 import list.{findMap, head, init, last, reverse, take, unique}
-import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
+import frontend.ast.{Decl(..), EffParamTy(..), TyConOrigin(..), bareDecl}
 import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
 import types.capability_policy.{
   Permit(..), ioNotGranted, permitAmong, qualifiedLabel
@@ -51,7 +51,9 @@ import types.effect_domain.{Param(..), dsub}
 import types.effect_param_decode.{dtopIn, effectParamProblems, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
-import support.util.{lookupAssoc, endsWith, contains}
+import types.target_profile.{hostLabels}
+import support.display_text.{displayText}
+import support.util.{editDistance, lookupAssoc, endsWith, contains}
 import map as M
 
 -- The axes one table names, each with some of its elements, or `None` for an
@@ -81,11 +83,15 @@ readPolicy file text = match parseKeepingRepeats text
   Err reason => Err "\{file}: \{reason}"
   Ok (Toml rows) => match grantsOf rows
     Err reason => Err "\{file}: \{reason}"
-    Ok grants => Ok RunPolicy {
-      file = file,
-      grants = M.entries grants,
-      declared = declaredLabels rows,
-    }
+    -- `grantsOf` says a repeated grant in a policy's words; whatever else the
+    -- document defines twice, a table's header included, `parse` refuses.
+    Ok grants => match parse text
+      Err reason => Err "\{file}: \{reason}"
+      Ok _ => Ok RunPolicy {
+        file = file,
+        grants = M.entries grants,
+        declared = declaredLabels rows,
+      }
 
 -- The labels [rows] name under `[package.capabilities]`, in the file's order.
 declaredLabels : List (String, TomlValue) -> List String
@@ -172,6 +178,39 @@ qualifiedKeys policy =
       (Some mid, label) => Some (key, (mid, label))
       _ => None)
     policy.grants
+
+-- What a run says of the keys of [policy] that grant nothing to the program
+-- loaded from [modules]: a key that is no label of the host's and that no
+-- module declares.  A misspelt label reads as a grant, and the effect it was
+-- meant for is then refused, or not performed at all.
+export
+labelRemarks : List (String, List Decl) -> RunPolicy -> List String
+labelRemarks modules policy =
+  let declared =
+    flatMap
+      ((mid, decls) =>
+        filterMap
+          (d => match bareDecl d
+            DEffect _ name _ _ _ _ => Some (mid, name)
+            _ => None)
+          decls)
+      modules
+  let bare = unique ("FFI" :: hostLabels ++ map snd declared)
+  let known (key, _) = match splitKey key
+    (Some mid, label) => elem (mid, label) declared
+    (None, label) => elem label bare
+  map
+    (grant => labelRemark bare (fst grant))
+    (filter (g => not (known g)) policy.grants)
+
+labelRemark : List String -> String -> String
+labelRemark bare key =
+  let label = snd (splitKey key)
+  let near = find (name => editDistance name label <= 2) bare
+  let meant = match near
+    Some name if name /= key => "; did you mean `\{name}`?"
+    _ => ""
+  "`\{displayText key}` is no effect label of the host's, and no module of this program declares it: the line grants nothing\{meant}"
 
 -- Whether a key segment numbers an element of an array of tables.  A product's
 -- axis never reads as one.
@@ -789,18 +828,20 @@ hostRemark pattern =
   "`Net` \"\{pattern}\" is a text prefix, and also admits a host such as `\{stem}\{dot}other.net`; grant the exact host names"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
+(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parse" false) (mem "parseKeepingRepeats" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("char") ((mem "isDigit" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false) (mem "take" false) (mem "unique" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true) (mem "FrozenAuthority" true))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "Permit" true) (mem "ioNotGranted" false) (mem "permitAmong" false) (mem "qualifiedLabel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "effectParamProblems" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "GrantShape" true) (mem "authGrantShape" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "runtimeBoundLabels" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
+(DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
+(DUse false (UseGroup ("support" "util") ((mem "editDistance" false) (mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyCon "AxisGrants"))) (variant "Tables" (ConPos (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "AxisGrants"))))) ())
@@ -810,7 +851,7 @@ hostRemark pattern =
 (DImpl true "Eq" ((TyCon "RunPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) (PRec "RunPolicy" ((rf "file" (PVar "$der$b0")) (rf "grants" (PVar "$der$b1")) (rf "declared" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "RunPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunPolicy {")) (ELit (LString " file = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grants = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", declared = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DTypeSig true "readPolicy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy")))))
-(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))
+(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))))
 (DTypeSig false "declaredLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "unique") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
 (DTypeSig false "grantsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")))))
@@ -828,6 +869,10 @@ hostRemark pattern =
 (DFunDef false "splitKey" ((PVar "key")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PAs "parts" (PCons PWild (PCons PWild PWild))) () (ETuple (EApp (EApp (EVar "map") (EApp (EVar "join") (ELit (LString ".")))) (EApp (EVar "init") (EVar "parts"))) (EApp (EApp (EVar "optionOr") (EVar "key")) (EApp (EVar "last") (EVar "parts"))))) (arm PWild () (ETuple (EVar "None") (EVar "key")))))
 (DTypeSig true "qualifiedKeys" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "qualifiedKeys" ((PVar "policy")) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) () (EApp (EVar "Some") (ETuple (EVar "key") (ETuple (EVar "mid") (EVar "label"))))) (arm PWild () (EVar "None"))))) (EFieldAccess (EVar "policy") "grants")))
+(DTypeSig true "labelRemarks" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "labelRemarks" ((PVar "modules") (PVar "policy")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "filterMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild) () (EApp (EVar "Some") (ETuple (EVar "mid") (EVar "name")))) (arm PWild () (EVar "None"))))) (EVar "decls")))) (EVar "modules"))) (DoLet false false (PVar "bare") (EApp (EVar "unique") (EBinOp "::" (ELit (LString "FFI")) (EBinOp "++" (EVar "hostLabels") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "declared")))))) (DoLet false true (PVar "known") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) () (EApp (EApp (EVar "elem") (ETuple (EVar "mid") (EVar "label"))) (EVar "declared"))) (arm (PTuple (PCon "None") (PVar "label")) () (EApp (EApp (EVar "elem") (EVar "label")) (EVar "bare")))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "grant")) (EApp (EApp (EVar "labelRemark") (EVar "bare")) (EApp (EVar "fst") (EVar "grant"))))) (EApp (EApp (EVar "filter") (ELam ((PVar "g")) (EApp (EVar "not") (EApp (EVar "known") (EVar "g"))))) (EFieldAccess (EVar "policy") "grants"))))))
+(DTypeSig false "labelRemark" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "labelRemark" ((PVar "bare") (PVar "key")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "snd") (EApp (EVar "splitKey") (EVar "key")))) (DoLet false false (PVar "near") (EApp (EApp (EVar "find") (ELam ((PVar "name")) (EBinOp "<=" (EApp (EApp (EVar "editDistance") (EVar "name")) (EVar "label")) (ELit (LInt 2))))) (EVar "bare"))) (DoLet false false (PVar "meant") (EMatch (EVar "near") (arm (PCon "Some" (PVar "name")) ((GBool (EBinOp "/=" (EVar "name") (EVar "key")))) (EBinOp "++" (EBinOp "++" (ELit (LString "; did you mean `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`?")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EVar "key")))) (ELit (LString "` is no effect label of the host's, and no module of this program declares it: the line grants nothing"))) (EApp (EVar "$core.display") (EVar "meant"))) (ELit (LString ""))))))
 (DTypeSig false "isIndex" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isIndex" ((PVar "segment")) (EBinOp "&&" (EBinOp "/=" (EVar "segment") (ELit (LString ""))) (EApp (EApp (EVar "all") (EVar "isDigit")) (EApp (EVar "stringToChars") (EVar "segment")))))
 (DTypeSig false "twiceGranted" (TyFun (TyCon "String") (TyCon "String")))
@@ -950,18 +995,20 @@ hostRemark pattern =
 (DFunDef false "hostRemark" ((PVar "pattern")) (EBlock (DoLet false false (PVar "stem") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "pattern")) (ELit (LInt 1)))) (EVar "pattern"))) (DoLet false false (PVar "dot") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "stem")) (ELit (LString "")) (ELit (LString ".")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Net` \"")) (EApp (EVar "$core.display") (EVar "pattern"))) (ELit (LString "\" is a text prefix, and also admits a host such as `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "dot"))) (ELit (LString "other.net`; grant the exact host names"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
+(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parse" false) (mem "parseKeepingRepeats" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("char") ((mem "isDigit" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "init" false) (mem "last" false) (mem "reverse" false) (mem "take" false) (mem "unique" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true) (mem "FrozenAuthority" true))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "Permit" true) (mem "ioNotGranted" false) (mem "permitAmong" false) (mem "qualifiedLabel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "effectParamProblems" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "GrantShape" true) (mem "authGrantShape" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "runtimeBoundLabels" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
+(DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
+(DUse false (UseGroup ("support" "util") ((mem "editDistance" false) (mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyCon "AxisGrants"))) (variant "Tables" (ConPos (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "AxisGrants"))))) ())
@@ -971,7 +1018,7 @@ hostRemark pattern =
 (DImpl true "Eq" ((TyCon "RunPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) (PRec "RunPolicy" ((rf "file" (PVar "$der$b0")) (rf "grants" (PVar "$der$b1")) (rf "declared" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "RunPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunPolicy {")) (ELit (LString " file = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grants = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", declared = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DTypeSig true "readPolicy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy")))))
-(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))
+(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))))
 (DTypeSig false "declaredLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
 (DTypeSig false "grantsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")))))
@@ -989,6 +1036,10 @@ hostRemark pattern =
 (DFunDef false "splitKey" ((PVar "key")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "."))) (EVar "key")) (arm (PAs "parts" (PCons PWild (PCons PWild PWild))) () (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "join") (ELit (LString ".")))) (EApp (EVar "init") (EVar "parts"))) (EApp (EApp (EVar "optionOr") (EVar "key")) (EApp (EVar "last") (EVar "parts"))))) (arm PWild () (ETuple (EVar "None") (EVar "key")))))
 (DTypeSig true "qualifiedKeys" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "qualifiedKeys" ((PVar "policy")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) () (EApp (EVar "Some") (ETuple (EVar "key") (ETuple (EVar "mid") (EVar "label"))))) (arm PWild () (EVar "None"))))) (EFieldAccess (EVar "policy") "grants")))
+(DTypeSig true "labelRemarks" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "labelRemarks" ((PVar "modules") (PVar "policy")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild) () (EApp (EVar "Some") (ETuple (EVar "mid") (EVar "name")))) (arm PWild () (EVar "None"))))) (EVar "decls")))) (EVar "modules"))) (DoLet false false (PVar "bare") (EApp (EVar "unique") (EBinOp "::" (ELit (LString "FFI")) (EBinOp "++" (EVar "hostLabels") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "declared")))))) (DoLet false true (PVar "known") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "splitKey") (EVar "key")) (arm (PTuple (PCon "Some" (PVar "mid")) (PVar "label")) () (EApp (EApp (EDictApp "elem") (ETuple (EVar "mid") (EVar "label"))) (EVar "declared"))) (arm (PTuple (PCon "None") (PVar "label")) () (EApp (EApp (EDictApp "elem") (EVar "label")) (EVar "bare")))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "grant")) (EApp (EApp (EVar "labelRemark") (EVar "bare")) (EApp (EVar "fst") (EVar "grant"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EApp (EVar "not") (EApp (EVar "known") (EVar "g"))))) (EFieldAccess (EVar "policy") "grants"))))))
+(DTypeSig false "labelRemark" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "labelRemark" ((PVar "bare") (PVar "key")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "snd") (EApp (EVar "splitKey") (EVar "key")))) (DoLet false false (PVar "near") (EApp (EApp (EDictApp "find") (ELam ((PVar "name")) (EBinOp "<=" (EApp (EApp (EVar "editDistance") (EVar "name")) (EVar "label")) (ELit (LInt 2))))) (EVar "bare"))) (DoLet false false (PVar "meant") (EMatch (EVar "near") (arm (PCon "Some" (PVar "name")) ((GBool (EBinOp "/=" (EVar "name") (EVar "key")))) (EBinOp "++" (EBinOp "++" (ELit (LString "; did you mean `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`?")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EVar "key")))) (ELit (LString "` is no effect label of the host's, and no module of this program declares it: the line grants nothing"))) (EApp (EVar "$core.display") (EVar "meant"))) (ELit (LString ""))))))
 (DTypeSig false "isIndex" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isIndex" ((PVar "segment")) (EBinOp "&&" (EBinOp "/=" (EVar "segment") (ELit (LString ""))) (EApp (EApp (EDictApp "all") (EVar "isDigit")) (EApp (EVar "stringToChars") (EVar "segment")))))
 (DTypeSig false "twiceGranted" (TyFun (TyCon "String") (TyCon "String")))

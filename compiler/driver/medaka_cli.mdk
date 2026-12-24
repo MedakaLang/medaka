@@ -188,7 +188,9 @@ import tools.test_seed.{initTestSeed, printTestSeedLine}
 import tools.test_selection.{
   filterMatchedNothing, filterMatchedNothingText, selectedCounts
 }
-import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
+import tools.test_walk.{
+  checkTestMdkRoster, testFilesGo, unenteredNote, WalkOutcome(..)
+}
 import tools.test_worker.{runEvalWorker}
 import tools.probe_transcript.{PolicySource(..), testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
@@ -256,7 +258,9 @@ import tools.lint_cmd.{
   LintRun(..),
   inactiveInternalRuleUse,
 }
-import support.cli_targets.{lintTargetExists, expandLintTarget}
+import support.cli_targets.{
+  lintTargetExists, expandLintTarget, expandTestTarget
+}
 import test_process.{testJobs}
 import tools.probe_group.{runGroupBuildCmd}
 import tools.run_policy.{absoluteIn, manifestRemarks}
@@ -264,14 +268,14 @@ import tools.check_policy.{
   runCheckPolicy,
   PolicyArgs(..),
   PolicyOutcome(..),
+  Sample(..),
+  sampleReport,
+  sampleRunEnv,
   runManifest,
   ManifestArgs(..),
   analyzeProgramReport,
   EntryAnalysis(..),
 }
-  Sample(..),
-  sampleReport,
-  sampleRunEnv,
 
 -- Full version string: version + commit + build date, from the ONE stamping
 -- seam — test/build_native_medaka.sh stamps commit/build-date
@@ -2229,7 +2233,7 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- Target resolution mirrors `medaka lint`/`medaka fmt`: a single literal-file
 -- arg is one `runTest` call.  A directory arg, a
 -- `medaka.toml` project dir, or multiple args are expanded via the SAME
--- `expandLintTarget`/`collectMdkFiles` walk lint/fmt use, and every resolved
+-- walk lint/fmt use, short of the projects nested in it, and every resolved
 -- `.mdk` file is tested in turn, aggregating: exit nonzero iff ANY file's
 -- tests failed OR couldn't be read.
 -- Bare `medaka test <file>` runs the native engine alone; `--native` is
@@ -2383,9 +2387,8 @@ parseWorkerField role text = match parseJson text
 -- `medaka test` with no target (#3443): test the project enclosing the current
 -- directory exactly as `medaka test <root>` would. The root is the NEAREST
 -- `medaka.toml` at or above the cwd, the same walk-up the loader, `medaka build`
--- and a no-target `medaka lint` use. A `[workspace]` root is therefore an
--- ordinary root: the directory walk reaches the members beneath it, and a run
--- from inside a member stops at that member's own manifest. The chosen root goes
+-- and a no-target `medaka lint` use. A project under the root is not entered
+-- (`expandTestTarget`), and a run from inside it tests it. The chosen root goes
 -- to stderr, because a run started in a subdirectory tests more than that
 -- subdirectory. With no manifest anywhere above, it refuses; it never falls back
 -- to testing the cwd.
@@ -2488,7 +2491,7 @@ testSourceOrRefusal stdlibDir path = do
     Ok _ => Ok source
 
 -- Directory/project/multi-target path: expand every target to concrete .mdk
--- files (SAME walk as lint/fmt), then run+aggregate.  C3
+-- files (`expandTestTarget`), then run+aggregate.  C3
 -- (docs/ops/CLI-CONFORMANCE.md §3): an empty resolved set (empty dir, or a dir
 -- with no .mdk files) is a USAGE ERROR — `(stderr, 1)`, the ONE pair every verb
 -- uses for "no .mdk files found".  A test command that ran zero tests and exited 0 is precisely the
@@ -2501,7 +2504,13 @@ runTestManyTargets : TestOptions ->
   List String ->
   <IO> Unit
 runTestManyTargets options report seedOpt targets =
-  let files = flatMap expandLintTarget targets
+  let expanded =
+    map
+      (target => expandTestTarget (isSome (findProjectRoot target)) target)
+      targets
+  let files = flatMap fst expanded
+  let unentered = flatMap snd expanded
+  each ePutStrLn (toList (unenteredNote files unentered))
   match files
     [] => dieMsg "medaka test: no .mdk files found"
     _ =>
@@ -2509,7 +2518,7 @@ runTestManyTargets options report seedOpt targets =
       let rtPath = root ++ "/stdlib/runtime.mdk"
       let corePath = root ++ "/stdlib/core.mdk"
       let stdlibDir = root ++ "/stdlib"
-      let rosterOk = checkTestMdkRoster root targets files
+      let rosterOk = checkTestMdkRoster targets unentered files
       reportSupervisedTrees stdlibDir rtPath corePath
       let walk = testFilesGo options report stdlibDir seedOpt files
       if walk.walkFailed || not rosterOk then
@@ -2835,6 +2844,8 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let csrc = prelude.pnCoreSrc
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
+  -- A sample run that fails names the file of the module it failed in.
+  modulePathMap := pathMap
   let (trusted, classes) = heldTrust target roots stdlibDir mods
   let (flatStdlib, ownedStdlib) = stdlibOwnership target roots stdlibDir mods
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
@@ -2845,8 +2856,6 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let front =
     frontEnd
       (stdlibExportsReader stdlibDir)
-  -- A sample run that fails names the file of the module it failed in.
-  modulePathMap := pathMap
       (d =>
         analyzeProgramReport
           d.fdInputs

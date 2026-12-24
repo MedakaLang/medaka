@@ -1,8 +1,9 @@
 # META
-source_lines=60
+source_lines=69
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc}
+import support.display_text.{displayText}
 import support.diag_codes.{DiagCode, DiagKind(..), codeKind, codeText, kindText}
 
 public export data Severity = SevError | SevWarning deriving (Eq)
@@ -62,9 +63,18 @@ diagIdKind (LintRule _) = "lint"
 export
 mkDiag : Severity -> DiagCode -> String -> Option Loc -> Diag
 mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
+
+-- [d] as every face prints it: its message and help with each character a
+-- reader cannot see escaped.  A fix is text to write into a file and keeps its
+-- own.
+export
+shownDiag : Diag -> Diag
+shownDiag (Diag sev code msg loc help fix) =
+  Diag sev code (displayText msg) loc (map displayText help) fix
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
+(DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" false) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -85,9 +95,12 @@ mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
 (DFunDef false "diagIdKind" ((PCon "LintRule" PWild)) (ELit (LString "lint")))
 (DTypeSig true "mkDiag" (TyFun (TyCon "Severity") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Diag"))))))
 (DFunDef false "mkDiag" ((PVar "sev") (PVar "code") (PVar "msg") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "None")) (EVar "None")))
+(DTypeSig true "shownDiag" (TyFun (TyCon "Diag") (TyCon "Diag")))
+(DFunDef false "shownDiag" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EApp (EVar "displayText") (EVar "msg"))) (EVar "loc")) (EApp (EApp (EVar "map") (EVar "displayText")) (EVar "help"))) (EVar "fix")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
+(DUse false (UseGroup ("support" "display_text") ((mem "displayText" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" false) (mem "DiagKind" true) (mem "codeKind" false) (mem "codeText" false) (mem "kindText" false))))
 (DData Public "Severity" () ((variant "SevError" (ConPos)) (variant "SevWarning" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Severity")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SevError") (PCon "SevError")) () (EVar "True")) (arm (PTuple (PCon "SevWarning") (PCon "SevWarning")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -108,3 +121,5 @@ mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
 (DFunDef false "diagIdKind" ((PCon "LintRule" PWild)) (ELit (LString "lint")))
 (DTypeSig true "mkDiag" (TyFun (TyCon "Severity") (TyFun (TyCon "DiagCode") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Diag"))))))
 (DFunDef false "mkDiag" ((PVar "sev") (PVar "code") (PVar "msg") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EApp (EVar "Coded") (EVar "code"))) (EVar "msg")) (EVar "loc")) (EVar "None")) (EVar "None")))
+(DTypeSig true "shownDiag" (TyFun (TyCon "Diag") (TyCon "Diag")))
+(DFunDef false "shownDiag" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EApp (EVar "displayText") (EVar "msg"))) (EVar "loc")) (EApp (EApp (EMethodRef "map") (EVar "displayText")) (EVar "help"))) (EVar "fix")))
