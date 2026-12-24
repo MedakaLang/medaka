@@ -7,3 +7,4 @@ anchor : Float -> Float
 anchor y = y
 
 main = anchor (sq 2.5)
+-- prelude: core

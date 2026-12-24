@@ -3,7 +3,8 @@
 -- The built-in wall refuses a program that reaches a runtime extern its target
 -- does not provide.  This file derives the whole matrix from the extern
 -- catalog: every profile of `target_profile.mdk`, crossed with every row that
--- is `NotProvided` on that profile's column.  For each pair it checks a
+-- is `NotProvided` on that profile's column, or needs the process a guest profile
+-- lacks.  For each pair it checks a
 -- one-line program that names the row, and requires the refusal to quote the
 -- row's own reason, so a row whose refusal vanishes, or whose text drifts from
 -- the catalog, fails by name.  Its second half pins which bodies each column
@@ -16,11 +17,12 @@ import test_process.{medakaBin, boundedVerb, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
 }
-import string.{countOccurrences}
+import list.{lookup, sort}
+import string.{contains, countOccurrences}
 
-import types.target_profile.{profileNames, lookupProfile}
-import backend.core_validate.{unprovidedOn}
+import types.target_profile.{TargetProfile, profileNames, lookupProfile}
 import backend.extern_catalog.{catalogRows, rowName, vmBound}
+import tools.target_check.{lackedOn}
 
 -- Every profile, with the (row, reason) pairs its column leaves unprovided.
 profileGaps : List (String, List (String, String))
@@ -28,14 +30,14 @@ profileGaps = filterMap profileGap profileNames
 
 profileGap : String -> Option (String, List (String, String))
 profileGap name = match lookupProfile name
-  Ok p => Some (name, unprovidedRows (profileColumn p))
+  Ok p => Some (name, unprovidedRows p)
   Err _ => None
 
-unprovidedRows : Backend -> List (String, String)
-unprovidedRows col =
+unprovidedRows : TargetProfile -> List (String, String)
+unprovidedRows p =
   filterMap
-    (r => map (kv => (rowName r, snd kv)) (unprovidedOn col (rowName r)))
-    (filter (r => not (startedOnVm col (rowName r))) catalogRows)
+    (r => map (kv => (rowName r, snd kv)) (lackedOn p (rowName r)))
+    (filter (r => not (startedOnVm (profileColumn p) (rowName r))) catalogRows)
 
 -- `check --target eval/run` judges a run on its default engine, the VM, which
 -- binds what the interpreter's column leaves to it (`vmBound`).
@@ -78,6 +80,52 @@ test "target_check: every NotProvided row of every profile's column is refused w
   (dir =>
     expectEach
       (flatMap (pg => map (pairCase dir (fst pg)) (snd pg)) profileGaps))
+
+-- The rows of [name]'s profile refused for want of a process.
+processRows : String -> List String
+processRows name = match lookup name profileGaps
+  Some rows => map fst (filter (r => contains "no command line" (snd r)) rows)
+  None => ["no such profile"]
+
+test "target_check: args and exit are what a host without a process lacks" =
+  expectEach
+    (map
+      (p => (fst p, expectEqual (snd p) (sort (processRows (fst p)))))
+      [
+        ("llvm/native-posix", []),
+        ("eval/run", []),
+        ("wasmgc/node", []),
+        ("wasmgc/browser-worker", ["args", "exit"]),
+        ("wasmgc/edge", ["args", "exit"]),
+        ("wasmgc/wasi-p2", ["args", "exit"]),
+      ])
+
+test "target_check: a program that calls args or exit passes where there is a process, and one that leaves its helper unreached passes everywhere" = withScratchDir
+  (dir =>
+    let calls = [
+      ("a.mdk", "main = println (debug (args ()))\n"),
+      ("e.mdk", "main = exit 0\n"),
+      ("u.mdk", "stop : Unit -> Unit\nstop _ = exit 1\nmain = println 1\n"),
+    ]
+    expectAll [
+      programCase dir calls ["check", "--target", "wasmgc/node"] "a.mdk" 0 [],
+      programCase dir calls ["check", "--target", "native"] "e.mdk" 0 [],
+      programCase dir calls ["check", "--target", "wasmgc/edge"] "u.mdk" 0 [],
+      programCase
+        dir
+        calls
+        ["check", "--target", "wasmgc/edge"]
+        "a.mdk"
+        1
+        ["a.mdk:1:0:", "the built-in `args` is reached via `main → args`"],
+      programCase
+        dir
+        calls
+        ["check", "--target", "wasmgc/browser-worker"]
+        "e.mdk"
+        1
+        ["e.mdk:1:0:", "the built-in `exit` is reached via `main → exit`"],
+    ])
 
 test "target_check: what the VM alone binds runs on it and is refused on the tree evaluator, which names the default engine" = withScratchDir
   (dir =>

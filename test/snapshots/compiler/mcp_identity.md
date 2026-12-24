@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 -- says that the call ran none.
 import json.{Json(..), jArray, jObject, get}
 import driver.source_stamp.{BuildSources(..)}
-import types.target_profile.{TargetProfile(..), selectedProfile}
+import types.target_profile.{profileName, selectedProfile}
 
 export
 identityKey : String
@@ -73,7 +73,7 @@ workerIdentity version stdlibDir sources emitter = jObject [
     "profile",
     match !selectedProfile
       None => JNull
-      Some (TargetProfile name _ _ _) => JString name,
+      Some profile => JString (profileName profile),
   ),
 ]
 
@@ -101,7 +101,7 @@ sourcesState (StaleSources _) = "stale"
 # DESUGAR
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "get" false))))
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true))))
-(DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" true) (mem "selectedProfile" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
 (DTypeSig true "identityKey" (TyCon "String"))
 (DFunDef false "identityKey" () (ELit (LString "medaka-lang.dev/identity")))
 (DTypeSig false "identityVersion" (TyCon "Int"))
@@ -109,7 +109,7 @@ sourcesState (StaleSources _) = "stale"
 (DTypeSig true "identityRequested" (TyFun (TyCon "Json") (TyCon "Bool")))
 (DFunDef false "identityRequested" ((PVar "params")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "_meta"))) (EVar "params")) (arm (PCon "Some" (PVar "meta")) () (EBinOp "==" (EApp (EApp (EVar "get") (EVar "identityKey")) (EVar "meta")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True"))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "workerIdentity" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "Option") (TyCon "BuildSources")) (TyEffect ("IO") None (TyCon "Json")))))))
-(DFunDef false "workerIdentity" ((PVar "version") (PVar "stdlibDir") (PVar "sources") (PVar "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "identityVersion")) (EApp (EVar "JInt") (EVar "identityVersion"))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "version"))) (ETuple (ELit (LString "build")) (EApp (EVar "stamp") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ETuple (ELit (LString "commit")) (EApp (EVar "stamp") (EApp (EVar "buildCommit") (ELit LUnit)))) (ETuple (ELit (LString "stdlib")) (EApp (EVar "JString") (EVar "stdlibDir"))) (ETuple (ELit (LString "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EVar "sourcesState") (EVar "sources")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "stampedSources"))))))) (ETuple (ELit (LString "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EApp (EApp (EVar "option") (ELit (LString "unused"))) (EVar "sourcesState")) (EVar "emitter")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "emitterStampedSources"))))))) (ETuple (ELit (LString "profile")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PCon "TargetProfile" (PVar "name") PWild PWild PWild)) () (EApp (EVar "JString") (EVar "name"))))))))
+(DFunDef false "workerIdentity" ((PVar "version") (PVar "stdlibDir") (PVar "sources") (PVar "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "identityVersion")) (EApp (EVar "JInt") (EVar "identityVersion"))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "version"))) (ETuple (ELit (LString "build")) (EApp (EVar "stamp") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ETuple (ELit (LString "commit")) (EApp (EVar "stamp") (EApp (EVar "buildCommit") (ELit LUnit)))) (ETuple (ELit (LString "stdlib")) (EApp (EVar "JString") (EVar "stdlibDir"))) (ETuple (ELit (LString "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EVar "sourcesState") (EVar "sources")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "stampedSources"))))))) (ETuple (ELit (LString "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EApp (EApp (EVar "option") (ELit (LString "unused"))) (EVar "sourcesState")) (EVar "emitter")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "emitterStampedSources"))))))) (ETuple (ELit (LString "profile")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PVar "profile")) () (EApp (EVar "JString") (EApp (EVar "profileName") (EVar "profile")))))))))
 (DTypeSig false "stampedSources" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "stampedSources" () (EListLit (ELit (LString "compiler/**/*.mdk")) (ELit (LString "stdlib/**/*.mdk"))))
 (DTypeSig false "emitterStampedSources" (TyApp (TyCon "List") (TyCon "String")))
@@ -123,7 +123,7 @@ sourcesState (StaleSources _) = "stale"
 # MARK
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "get" false))))
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true))))
-(DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" true) (mem "selectedProfile" false))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
 (DTypeSig true "identityKey" (TyCon "String"))
 (DFunDef false "identityKey" () (ELit (LString "medaka-lang.dev/identity")))
 (DTypeSig false "identityVersion" (TyCon "Int"))
@@ -131,7 +131,7 @@ sourcesState (StaleSources _) = "stale"
 (DTypeSig true "identityRequested" (TyFun (TyCon "Json") (TyCon "Bool")))
 (DFunDef false "identityRequested" ((PVar "params")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "_meta"))) (EVar "params")) (arm (PCon "Some" (PVar "meta")) () (EBinOp "==" (EApp (EApp (EVar "get") (EVar "identityKey")) (EVar "meta")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True"))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "workerIdentity" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "Option") (TyCon "BuildSources")) (TyEffect ("IO") None (TyCon "Json")))))))
-(DFunDef false "workerIdentity" ((PVar "version") (PVar "stdlibDir") (PVar "sources") (PVar "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "identityVersion")) (EApp (EVar "JInt") (EVar "identityVersion"))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "version"))) (ETuple (ELit (LString "build")) (EApp (EVar "stamp") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ETuple (ELit (LString "commit")) (EApp (EVar "stamp") (EApp (EVar "buildCommit") (ELit LUnit)))) (ETuple (ELit (LString "stdlib")) (EApp (EVar "JString") (EVar "stdlibDir"))) (ETuple (ELit (LString "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EVar "sourcesState") (EVar "sources")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "stampedSources"))))))) (ETuple (ELit (LString "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EApp (EApp (EVar "option") (ELit (LString "unused"))) (EVar "sourcesState")) (EVar "emitter")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "emitterStampedSources"))))))) (ETuple (ELit (LString "profile")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PCon "TargetProfile" (PVar "name") PWild PWild PWild)) () (EApp (EVar "JString") (EVar "name"))))))))
+(DFunDef false "workerIdentity" ((PVar "version") (PVar "stdlibDir") (PVar "sources") (PVar "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "identityVersion")) (EApp (EVar "JInt") (EVar "identityVersion"))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "version"))) (ETuple (ELit (LString "build")) (EApp (EVar "stamp") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ETuple (ELit (LString "commit")) (EApp (EVar "stamp") (EApp (EVar "buildCommit") (ELit LUnit)))) (ETuple (ELit (LString "stdlib")) (EApp (EVar "JString") (EVar "stdlibDir"))) (ETuple (ELit (LString "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EVar "sourcesState") (EVar "sources")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "stampedSources"))))))) (ETuple (ELit (LString "emitter")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EApp (EApp (EVar "option") (ELit (LString "unused"))) (EVar "sourcesState")) (EVar "emitter")))) (ETuple (ELit (LString "covers")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "emitterStampedSources"))))))) (ETuple (ELit (LString "profile")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PVar "profile")) () (EApp (EVar "JString") (EApp (EVar "profileName") (EVar "profile")))))))))
 (DTypeSig false "stampedSources" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "stampedSources" () (EListLit (ELit (LString "compiler/**/*.mdk")) (ELit (LString "stdlib/**/*.mdk"))))
 (DTypeSig false "emitterStampedSources" (TyApp (TyCon "List") (TyCon "String")))

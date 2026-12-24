@@ -234,6 +234,18 @@ the effects topic says about that row applies: it is inferred, it covers every
 function `main` can reach, and a dependency that starts using the network changes
 the answer.
 
+Two built-ins need more than a label: `args` and `exit` want a process, with a
+command line and an exit status. A program under `wasmgc/browser-worker`,
+`wasmgc/edge` or `wasmgc/wasi-p2` has neither, so one that reaches them is refused:
+
+```
+$ medaka check --target wasmgc/edge stop.mdk
+error: stop.mdk:1:0: the built-in `exit` is reached via `main → exit`, and the target `wasmgc/edge` does not provide it (PERMANENT: a program has no command line and no exit status on this host): the target cannot provide it, by design; choose a target that provides it
+  |
+1 | main = exit 0
+  | ^
+```
+
 Here is a program that reads a file and an environment variable:
 
 ```medaka

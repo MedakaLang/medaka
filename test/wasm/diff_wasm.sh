@@ -20,6 +20,11 @@
 # pins the native trap site, see the worker).  Every other fixture must exit 0
 # with empty stderr (w8_stderr_write excepted).
 #
+# Each fixture is emitted through test/bin/wasm_emit_typed_main.  With runtime.mdk
+# alone the module holds the fixture and nothing else, so a scalar program keeps the
+# scalar mode.  A fixture that needs a prelude impl (an unannotated number is a `Num`
+# dictionary) says so with a last line `-- prelude: core` and is emitted with core.mdk.
+#
 # Reports N/M passing; non-zero exit if any fixture diverges.  Opt-in skip (exit 2)
 # when the toolchain (wasm-tools / Node>=22 / clang) is unavailable, mirroring the
 # other native diff scripts.
@@ -33,11 +38,24 @@ export MEDAKA_NO_LTO="${MEDAKA_NO_LTO:-1}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MEDAKA="$ROOT/medaka"
 EMITTER="$ROOT/medaka_emitter"
-EMITBIN="$ROOT/test/bin/wasm_emit_main"
+EMITBIN="$ROOT/test/bin/wasm_emit_typed_main"
+RUNTIME="$ROOT/stdlib/runtime.mdk"
+CORE="$ROOT/stdlib/core.mdk"
 FIXDIR="$ROOT/test/wasm/fixtures"
 DEMANDFIXDIR="$ROOT/test/wasm/fixtures_demand"
 RUNJS="$ROOT/test/wasm/run.js"
 CC="${CC:-clang}"
+
+needs_prelude() { grep -qx -- '-- prelude: core' "$1"; }
+
+# emit_wat FILE — the module of FILE on stdout.
+emit_wat() {
+  if needs_prelude "$1"; then
+    "$EMITBIN" "$RUNTIME" "$CORE" "$1"
+  else
+    "$EMITBIN" "$RUNTIME" "$1"
+  fi
+}
 
 # ── Per-fixture worker (parallel fan-out target) ───────────────────────────────
 # Re-invoked as `bash "$0" --one <fixture>` under an xargs -P pool. All shared state
@@ -59,7 +77,7 @@ if [ "${1:-}" = "--one" ]; then
   # stderr line in a `-- expect-stderr: <line>` comment: both engines must then exit
   # 1 with exactly that stderr.  Every other fixture must exit 0 with empty stderr.
   # A located trap writes the line as `<fixture>:LINE:COL: <banner>`: the native
-  # oracle expects the fixture's own path there, while this gate's prelude-free
+  # oracle expects the fixture's own path there, while this gate's
   # wasm driver parses without a file name, has no site table and prints the
   # banner alone.
   exp_line="$(sed -n 's/^-- expect-stderr: //p' "$f")"
@@ -82,7 +100,7 @@ if [ "${1:-}" = "--one" ]; then
       msg="FAIL $name (native stderr contract)"; st=1
     elif [ -z "$exp_err" ] && [ "$name" != "w8_stderr_write.mdk" ] && [ -s "$native_err" ]; then
       msg="$(printf 'FAIL %s (native oracle stderr)\n%s' "$name" "$(cat "$native_err")")"; st=1
-    elif ! "$EMITBIN" "$f" > "$wat" 2>"$WORKDIR/$name.emit.err"; then
+    elif ! emit_wat "$f" > "$wat" 2>"$WORKDIR/$name.emit.err"; then
       msg="$(printf 'FAIL %s (wasm emit)\n%s' "$name" "$(cat "$WORKDIR/$name.emit.err")")"; st=1
     elif [ "$name" = "w8b_math_host_import.mdk" ] &&
          { ! grep -F '(import "env" "mdk_sin"' "$wat" >/dev/null ||
@@ -154,7 +172,7 @@ c6_run() {
   c6_mode="${4:-}"
   c6_base="$WORK/c6-$c6_name"
   printf '%s\n' "$c6_source" > "$c6_base.mdk"
-  if ! "$EMITBIN" "$c6_base.mdk" > "$c6_base.wat" 2> "$c6_base.err" ||
+  if ! emit_wat "$c6_base.mdk" > "$c6_base.wat" 2> "$c6_base.err" ||
      ! wasm-tools parse "$c6_base.wat" -o "$c6_base.wasm" 2>> "$c6_base.err" ||
      ! wasm-tools validate --features=all "$c6_base.wasm" 2>> "$c6_base.err" ||
      ! "$NODE" "$RUNJS" "$c6_base.wasm" > "$c6_base.out" 2>> "$c6_base.err" ||
@@ -170,7 +188,7 @@ c6_run() {
 }
 
 c6_fail=0
-c6_run local-putStrLn-ref 'main = let putStrLn = True in if putStrLn then 42 else 0' 42 ref || c6_fail=1
+c6_run local-putStrLn-scalar 'main = let putStrLn = True in if putStrLn then 42 else 0' 42 scalar || c6_fail=1
 c6_run local-int-scalar 'main = let answer = 42 in answer' 42 scalar || c6_fail=1
 for c6_constant in pi e intMinBound intMaxBound charMinBound charMaxBound; do
   c6_run "$c6_constant-scalar" "$c6_constant = 42
@@ -193,7 +211,7 @@ main =
   let _ = $c6_seed
   $c6_value" "$c6_expected" || c6_fail=1
   printf 'main = %s\n' "$c6_constant" > "$WORK/c6-bare.mdk"
-  "$EMITBIN" "$WORK/c6-bare.mdk" > "$WORK/c6-bare.wat" 2> "$WORK/c6-bare.err"
+  emit_wat "$WORK/c6-bare.mdk" > "$WORK/c6-bare.wat" 2> "$WORK/c6-bare.err"
   c6_status=$?
   if [ "$c6_status" -ne 1 ] || [ -s "$WORK/c6-bare.wat" ] ||
      ! grep -F "unbound variable '$c6_constant' (scalar mode:" "$WORK/c6-bare.err" > /dev/null; then
@@ -248,7 +266,7 @@ printf '\n%d ok, %d failing\n' "$pass" "$fail"
 tco_assert() {
   fix="$1"; fn="$2"
   wat="$WORK/$fix.tco.wat"
-  "$EMITBIN" "$FIXDIR/$fix" > "$wat" 2>/dev/null || { echo "TCO-ASSERT FAIL $fix (emit)"; tco_fail=1; return; }
+  emit_wat "$FIXDIR/$fix" > "$wat" 2>/dev/null || { echo "TCO-ASSERT FAIL $fix (emit)"; tco_fail=1; return; }
   # isolate the function body: from `(func $<fn>` to its closing `  )`.
   body="$(awk -v head="  (func \$$fn " 'index($0, head) == 1 {f=1} f{print} f&&/^  \)$/{exit}' "$wat")"
   if printf '%s\n' "$body" | awk -v target="return_call \$$fn" '{line=$0; sub(/^[[:space:]]*/, "", line); if (line == target || index(line, target " ") == 1) found=1} END {exit !found}'; then
@@ -263,10 +281,13 @@ tco_assert() {
   fi
 }
 tco_fail=0
+# The symbol of a fixture's function `f` is `f.user.` and the hex of its module's
+# prefix, then of `f`.
+user="6d356635663735373336353732356635665f5f"
 if [ "$fail" -eq 0 ]; then
-  tco_assert clos_deep_tco.mdk f.user.6c6f6f70
-  tco_assert clos_reftco_indirect.mdk f.user.6c6f6f70
-  tco_assert fn_tailsum.mdk f.user.73756d546f
+  tco_assert clos_deep_tco.mdk "f.user.${user}6c6f6f70"
+  tco_assert clos_reftco_indirect.mdk "f.user.${user}6c6f6f70"
+  tco_assert fn_tailsum.mdk "f.user.${user}73756d546f"
 fi
 
 # ── (b′) dispatch-TMC IR-shape assertion (WASMGC-TRMC Stage 2) ─────────────────
@@ -277,18 +298,18 @@ fi
 disp_fail=0
 if [ "$fail" -eq 0 ]; then
   dwat="$WORK/w_trmc_dispatch.disp.wat"
-  if "$EMITBIN" "$FIXDIR/w_trmc_dispatch.mdk" > "$dwat" 2>/dev/null; then
+  if emit_wat "$FIXDIR/w_trmc_dispatch.mdk" > "$dwat" 2>/dev/null; then
     # the group bodies = every fn EXCEPT main/lenAcc (which legitimately call the $scan
     # wrapper as a normal, non-recursive entry).  Extract the scan/scanAt/leaf* funcs.
-    groupbodies="$(awk '/\(func \$f[.](user[.](7363616e|7363616e4174|6c65616641|6c65616642|6c65616643|6e657874)|gen[.]dispatch[.]7363616e[.]0) /{f=1} f{print} f&&/^  \)$/{f=0}' "$dwat")"
-    if [ "$(printf '%s\n' "$groupbodies" | grep -c '^  (func ')" -ne 7 ]; then
-      echo "DISP-ASSERT FAIL w_trmc_dispatch: expected seven group definitions"; disp_fail=1
-    elif ! grep -qF '(func $f.gen.dispatch.7363616e.0 ' "$dwat"; then
+    groupbodies="$(awk -v u="$user" '$0 ~ "\\(func \\$f[.](user[.]" u "(7363616e|7363616e4174|6c65616641|6c65616642|6c65616643|6e657874)|gen[.]dispatch[.]" u "7363616e(4174)?[.]0) " {f=1} f{print} f&&/^  \)$/{f=0}' "$dwat")"
+    if [ "$(printf '%s\n' "$groupbodies" | grep -c '^  (func ')" -ne 8 ]; then
+      echo "DISP-ASSERT FAIL w_trmc_dispatch: expected eight group definitions"; disp_fail=1
+    elif ! grep -qF "(func \$f.gen.dispatch.${user}7363616e.0 " "$dwat"; then
       echo "DISP-ASSERT FAIL w_trmc_dispatch: no \$scan__disploop inner loop (group not detected)"; disp_fail=1
-    elif printf '%s' "$groupbodies" | grep -qE '(^|[^_a-zA-Z])call \$f[.]user[.]7363616e( |$)'; then
+    elif printf '%s' "$groupbodies" | grep -qE "(^|[^_a-zA-Z])call \\\$f[.]user[.]${user}7363616e( |\$)"; then
       echo "DISP-ASSERT FAIL w_trmc_dispatch: a recursive 'call \$scan' survives in a group body (overflow shape)"; disp_fail=1
-    elif ! grep -qE 'return_call \$f[.]gen[.]dispatch[.]7363616e[.]0([[:space:]]|$)' "$dwat"; then
-      echo "DISP-ASSERT FAIL w_trmc_dispatch: no 'return_call \$f.gen.dispatch.7363616e.0' (spine leaf not redirected)"; disp_fail=1
+    elif ! grep -qE "return_call \\\$f[.]gen[.]dispatch[.]${user}7363616e[.]0([[:space:]]|\$)" "$dwat"; then
+      echo "DISP-ASSERT FAIL w_trmc_dispatch: no 'return_call' of the \$scan inner loop (spine leaf not redirected)"; disp_fail=1
     else
       echo "DISP-ASSERT ok   w_trmc_dispatch: \$scan group lowers to reset-wrapper + \$scan__disploop, 0 recursive call \$scan in group bodies"
     fi
@@ -307,9 +328,9 @@ fi
 strip_fail=0
 if [ "$fail" -eq 0 ]; then
   swat="$WORK/w_trmc_strip_clauses.s1b.wat"
-  if "$EMITBIN" "$FIXDIR/w_trmc_strip_clauses.mdk" > "$swat" 2>/dev/null; then
-    sbody="$(awk '/\(func \$f[.]user[.]7374726970 /{f=1} f{print} f&&/^  \)$/{exit}' "$swat")"
-    if printf '%s' "$sbody" | grep -qE '^[[:space:]]*call \$f[.]user[.]7374726970([[:space:]]|$)'; then
+  if emit_wat "$FIXDIR/w_trmc_strip_clauses.mdk" > "$swat" 2>/dev/null; then
+    sbody="$(awk -v head="  (func \$f.user.${user}7374726970 " 'index($0, head) == 1 {f=1} f{print} f&&/^  \)$/{exit}' "$swat")"
+    if printf '%s' "$sbody" | grep -qE "^[[:space:]]*call \\\$f[.]user[.]${user}7374726970([[:space:]]|\$)"; then
       echo "S1B-ASSERT FAIL w_trmc_strip_clauses: a recursive 'call \$strip' survives in the loop (overflow shape)"; strip_fail=1
     elif ! printf '%s' "$sbody" | grep -qF 'br $l.tmcloop.0'; then
       echo "S1B-ASSERT FAIL w_trmc_strip_clauses: no 'br \$l.tmcloop.0' in \$strip (self-TMC did not fire)"; strip_fail=1
@@ -384,7 +405,10 @@ fi
 # ── One emission reads nothing an earlier one left ─────────────────────────────
 # The emitter's state belongs to one call. The driver emits the whole corpus and then
 # the whole corpus again in one process, and each module must come out the same twice.
+# The fixtures that need the prelude are left out: it would be most of every module.
 reemit_fail=0
-"$EMITBIN" --reemit "${fixtures[@]}" || { echo "FAIL REEMIT"; reemit_fail=1; }
+reemit_fixtures=()
+for f in "${fixtures[@]}"; do needs_prelude "$f" || reemit_fixtures+=("$f"); done
+"$EMITBIN" --reemit "$RUNTIME" "${reemit_fixtures[@]}" || { echo "FAIL REEMIT"; reemit_fail=1; }
 
 [ "$fail" -eq 0 ] && [ "$reemit_fail" -eq 0 ] && [ "$tco_fail" -eq 0 ] && [ "$disp_fail" -eq 0 ] && [ "$strip_fail" -eq 0 ] && [ "$entry_fail" -eq 0 ]

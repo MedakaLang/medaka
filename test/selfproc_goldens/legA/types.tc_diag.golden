@@ -40,6 +40,7 @@ replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
 reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
 sameMethodElsewhere : ModuleCtx -> IfaceRef -> List Mono -> Option (IfaceRef, String)
 stdlibOwnsModule : GraphCtx -> String -> Bool
+tracedError : ModuleCtx -> TcDiag -> (String, String)
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool
 typeScopeHere : ModuleCtx -> String -> TyConOrigin -> Bool

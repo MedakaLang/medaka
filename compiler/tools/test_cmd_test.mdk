@@ -1868,8 +1868,8 @@ test "a --json type-error refusal on a stale binary prints the notice as prose" 
       expectTrue (contains staleNeedle err),
     ]))
 
--- A parse error under `--json` is the located refusal the human arm prints:
--- stdout empty, no seed line, the human arm's exit status.
+-- A parse error under `--json` is a report on stdout whose `typeError` is the
+-- located refusal the human arm prints: no seed line, the human arm's exit status.
 parseRefusalRow : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
@@ -1882,20 +1882,72 @@ parseRefusalRow dir root = withSpawn (underStaleRoot root "" [
   "\{dir}/bad.mdk",
 ]) ((code, out, err) => expectAll [
   expectEqual humanCode code,
-  expectEqual "" (trim out),
+  expectEqual None (jsonMember "seed" out),
   expectEqual [] (seedLines (lines err)),
-  expectTrue
-    (contains
-      "error: \{dir}/bad.mdk:1:5: expected a complete parenthesized expression"
-      err),
+  expectEqual
+    (Some True)
+    (map
+      (isStringWith
+        "error: \{dir}/bad.mdk:1:5: expected a complete parenthesized expression")
+      (jsonMember "typeError" out)),
 ]))
 
-test "a parse error under --json is the located refusal, on a normal root" =
+-- What `medaka test --json` of a file that is not there says is a report too.
+test "a target that cannot be read is a report under --json, with nothing on stderr" = withScratchDir
+  (dir => withSpawn (underStaleRoot (underRoot ".") "" [
+    "test",
+    "--json",
+    "\{dir}/none.mdk",
+  ]) ((code, out, err) => expectAll [
+    expectEqual 1 code,
+    expectEqual "" err,
+    expectEqual
+      (Some True)
+      (map
+        (isStringWith "none.mdk: No such file or directory")
+        (jsonMember "typeError" out)),
+  ]))
+
+-- `run --json` answers on stderr, and what `check --json` says of a program that
+-- does not parse, load or check is what it says there.
+test "run --json of a program that cannot run is check --json's envelope on stderr" =
+  withFixtures
+    [
+      ("parse.mdk", badParseSrc),
+      ("load.mdk", "import nosuch.{x}\nmain = println 1\n"),
+      ("dep.mdk", badParseSrc),
+      ("imports.mdk", "import dep.{x}\nmain = println x\n"),
+      ("ill.mdk", illTypedSrc),
+    ]
+    (dir =>
+      expectEach
+        (map
+          (name => (
+            name,
+            withSpawn (underStaleRoot (underRoot ".") "" [
+              "check",
+              "--json",
+              "\{dir}/\{name}.mdk",
+            ]) ((_, checked, _) => withSpawn (underStaleRoot (underRoot
+              ".") "" [
+              "run",
+              "--json",
+              "\{dir}/\{name}.mdk",
+            ]) ((code, out, err) => expectAll [
+              expectEqual 1 code,
+              expectEqual "" out,
+              expectNotEqual None (jsonMember "files" checked),
+              expectEqual checked err,
+            ])),
+          ))
+          ["parse", "load", "imports", "ill", "missing"]))
+
+test "a parse error under --json is a report that holds the located refusal, on a normal root" =
   withFixtures
     [("bad.mdk", badParseSrc)]
     (dir => parseRefusalRow dir (underRoot "."))
 
-test "a parse error under --json is the located refusal, with the notice first, on a stale root" =
+test "a parse error under --json is a report that holds the located refusal, with the notice on stderr, on a stale root" =
   withStaleRoot
     [("bad.mdk", badParseSrc)]
     (dir => withSpawn (underStaleRoot "\{dir}/root" "" [

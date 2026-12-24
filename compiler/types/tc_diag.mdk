@@ -12,7 +12,8 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..)}
+import support.diag_codes.{DiagCode(..), codeText}
+import support.stage_count.{noteTypeError}
 import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
@@ -123,8 +124,26 @@ recordTypeError mctx raw =
     (mctx.mcCells.currentModuleRef.value, d)
       :: mctx.mcGraph.typeErrorsStickyDiags.value
   noteTypeErrorDetected mctx ()
+  noteTypeError (_ => tracedError mctx d)
   indexTypeError mctx d
   wPush mctx.mcCells.typeErrors d
+
+-- What the type-error trace says of [d]: its code, then the binding, the span and
+-- the message.
+tracedError : ModuleCtx -> TcDiag -> (String, String)
+tracedError mctx (TcDiag code _ at msg _ _) =
+  let binding = match mctx.mcCells.currentFn.value
+    "" => "-"
+    name => name
+  let span = match at
+    Some (Loc file line col _ _) =>
+      let start = "\{intToString line}:\{intToString col}"
+      if file == "" then start else "\{file}:\{start}"
+    None => "-"
+  (
+    codeText code,
+    "\{mctx.mcCells.currentModuleRef.value}.\{binding}\t\{span}\t\{msg}",
+  )
 
 -- Enters [d] in the two indexes the duplicate tests read.
 indexTypeError : ModuleCtx -> TcDiag -> Unit
@@ -316,6 +335,7 @@ replaceAmbiguityAt mctx site d =
   let same e = tcCode e == tcCode d && locKey (tcLoc e) == site
   let swap e = if same e then d else e
   noteTypeErrorDetected mctx ()
+  noteTypeError (_ => tracedError mctx d)
   indexTypeError mctx d
   mctx.mcCells.typeErrors.items := map swap !mctx.mcCells.typeErrors.items
   mctx.mcGraph.typeErrorsStickyDiags :=

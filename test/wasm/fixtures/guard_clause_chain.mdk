@@ -7,3 +7,4 @@ classify n | n > 10 = "big"
 classify n = "small"
 
 main = classify 20 ++ classify 3
+-- prelude: core

@@ -1,1 +1,2 @@
 TYPE ERROR: argument-only effect variable <e> in method `gm` of interface `GM`: it rides an argument but appears in none of the method's own effect rows; thread it through the method's row, `-> <e> ...`
+TYPE ERROR: `e` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name

@@ -1391,7 +1391,7 @@ multicallOracles root =
 -- clean tree over a probe that is real and does get built, just not by this
 -- script.
 foreignOracles : List String
-foreignOracles = ["wasm_emit_main", "wasm_emit_modules_main"]
+foreignOracles = ["wasm_emit_typed_main", "wasm_emit_modules_main"]
 
 oracleNamesMissing : List String -> String -> List String -> List String
 oracleNamesMissing known gname xs0 = go xs0

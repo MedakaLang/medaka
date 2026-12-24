@@ -4,3 +4,4 @@ sumL xs = match xs
   h :: t => h + sumL t
 
 main = sumL [1, 2, 3, 4]
+-- prelude: core

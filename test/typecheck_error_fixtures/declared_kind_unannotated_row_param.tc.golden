@@ -1,1 +1,2 @@
 TYPE ERROR: type parameter `e` of `Box` is used as an effect row, but its head does not declare it one; declare the head as `Box (e : Effect) ...`
+TYPE ERROR: `e` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name

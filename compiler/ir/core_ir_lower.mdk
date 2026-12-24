@@ -1860,11 +1860,8 @@ emitPassesWith specialize =
         (c p => saturateExternCalls c.pcFacts c.pcDecls p),
       -- optimization slot: passes here run before the stamps below, so eta, call
       -- modes, tail marks and binder stamps all see their output
-      -- typed lowering only: the untyped lowering takes a value's representation
-      -- from the declared signature of a call head (the binder rows
-      -- `stampDeclaredSignatures` writes), so a rewrite that deletes a call head
-      -- deletes that evidence.  The rewrite preserves meaning only when
-      -- elaboration typed every node.
+      -- typed lowering only: the rewrite preserves meaning only when elaboration
+      -- typed every node.
       namedPass "specialize-dictionaries" (c p =>
         typedOnly c.pcLowering (specialize c.pcNoInline) p),
       namedPass "rename-capturing-locals" (c p =>
@@ -4049,102 +4046,6 @@ tyHeadName (TyNamed _ t _) = tyHeadName t
 tyHeadName (TyQual t _ _) = tyHeadName t
 tyHeadName _ = ""
 
--- ── an untyped lowering's rows, from the signatures the source declares ──────
--- An untyped lowering stamps every source binder `RTValue`, so a backend takes its
--- generic path for all of them.  A top-level function whose `DTypeSig` names
--- builtin scalar types has already said what its parameters hold and what it
--- returns; this states that as the rows an elaboration would have published, so
--- the generic path is left to the binders the source does not type.  A
--- parameter or result whose declared head is not a builtin scalar keeps its
--- `RTValue`, and a function whose clauses take a different number of parameters
--- than its signature declares (an eta-reduced definition) is left alone.
-export
-stampDeclaredSignatures : List Decl -> CProgram -> CProgram
-stampDeclaredSignatures decls (prog@(CProgram groups _ _ _ _ facts)) =
-  let sigs = declaredScalarSigs decls
-  let edits = BM.fromList (flatMap (bindSigEdits sigs) groups)
-  withBinderRows (map (applyRowEdit edits) facts.factBinders) prog
-
--- What a signature changes about one row: the type the binder holds and, for a
--- function, the type it returns.
-data RowEdit = RowEdit (Option RuntimeType) (Option RuntimeType)
-
-declaredScalarSigs : List Decl ->
-  OrdMap (List (Option RuntimeType), Option RuntimeType)
-declaredScalarSigs decls =
-  omFromPairs (reverseL (flatMap declaredScalarSig decls)) omEmpty
-
-declaredScalarSig : Decl ->
-  List (String, (List (Option RuntimeType), Option RuntimeType))
-declaredScalarSig (DTypeSig _ name ty _) = [
-  (
-    name,
-    (
-      map (t => scalarHeadType (tyHeadName t)) (methodArgTys ty),
-      scalarHeadType (tyHeadName (methodRetTy ty)),
-    ),
-  ),
-]
-declaredScalarSig (DAttrib _ inner) = declaredScalarSig inner
-declaredScalarSig _ = []
-
-scalarHeadType : String -> Option RuntimeType
-scalarHeadType "Int" = Some RTInt
-scalarHeadType "Float" = Some RTFloat
-scalarHeadType "Bool" = Some RTBool
-scalarHeadType "Char" = Some RTChar
-scalarHeadType "String" = Some RTString
-scalarHeadType "Unit" = Some RTUnit
-scalarHeadType "U64" = Some RTU64
-scalarHeadType "I64" = Some RTI64
-scalarHeadType "U32" = Some RTU32
-scalarHeadType "I32" = Some RTI32
-scalarHeadType "U16" = Some RTU16
-scalarHeadType "U8" = Some RTU8
-scalarHeadType _ = None
-
-bindSigEdits : OrdMap (List (Option RuntimeType), Option RuntimeType) ->
-  CBind ->
-  List (Int, RowEdit)
-bindSigEdits sigs (CBind name clauses _ bid) = match omLookup name sigs
-  None => []
-  Some (ptys, ret) =>
-    if allList (clauseTakes (listLen ptys)) clauses then
-      (binderOrdinal bid, functionSigEdit ptys ret)
-        :: flatMap (clauseParamEdits ptys) clauses
-    else
-      []
-
-clauseTakes : Int -> CClause -> Bool
-clauseTakes n (CClause pats _) = listLen pats == n
-
--- A value binding holds what its signature declares; a function returns it.
-functionSigEdit : List (Option RuntimeType) -> Option RuntimeType -> RowEdit
-functionSigEdit [] ret = RowEdit ret ret
-functionSigEdit _ ret = RowEdit None ret
-
-clauseParamEdits : List (Option RuntimeType) -> CClause -> List (Int, RowEdit)
-clauseParamEdits ptys (CClause pats _) = paramSigEdits ptys pats
-
-paramSigEdits : List (Option RuntimeType) -> List Pat -> List (Int, RowEdit)
-paramSigEdits ((Some t) :: tys) ((PVar _ _ bid) :: pats) =
-  (binderOrdinal bid, RowEdit (Some t) None) :: paramSigEdits tys pats
-paramSigEdits (_ :: tys) (_ :: pats) = paramSigEdits tys pats
-paramSigEdits _ _ = []
-
-applyRowEdit : BM.Map Int RowEdit -> BinderRow -> BinderRow
-applyRowEdit edits row = match BM.get (binderOrdinal row.brId) edits
-  Some (RowEdit ty ret) => BinderRow {
-    brId = row.brId,
-    brName = row.brName,
-    brType = optionOr row.brType ty,
-    brReturns = match ret
-      Some t => Some t
-      None => row.brReturns,
-    brSigned = row.brSigned,
-  }
-  None => row
-
 -- The canonical typed producer lives in `types.typecheck`, but this guard is a
 -- property of the FINISHED bare-name-keyed emitter table rather than of one
 -- module's typecheck.  Keeping the validator here lets both the typed carrier and
@@ -4203,15 +4104,6 @@ ffiCheckExternRowsDistinct seen ((n, (sym, sh)) :: rest) =
 -- cannot be stricter or looser than the table it is protecting.
 ffiRowShapeKey : (List String, String) -> String
 ffiRowShapeKey (args, ret) = "\{joinWith "," args} -> \{ret}"
-
--- the RESULT type of a (possibly-constrained, possibly-effectful) function type
--- (the `r` of `a -> b -> … -> r`); a non-function type is its own result.
-methodRetTy : Ty -> Ty
-methodRetTy (TyConstrained _ t) = methodRetTy t
-methodRetTy (TyEffect _ _ t) = methodRetTy t
-methodRetTy (TyFun _ b) = methodRetTy b
-methodRetTy (TyQual t _ _) = methodRetTy t
-methodRetTy t = t
 
 -- positions (0-based) whose type is a TyFun whose result mentions a param.
 selfFnPositions : Int -> List Ty -> List String -> List Int

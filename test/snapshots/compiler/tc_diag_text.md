@@ -1,5 +1,5 @@
 # META
-source_lines=2085
+source_lines=2090
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -241,6 +241,11 @@ export
 typeParamAsRowMsg : String -> String -> String
 typeParamAsRowMsg name p =
   "type parameter `\{p}` of `\{name}` is declared `(\{p} : Type)` but is used as an effect row; declare it `(\{p} : Effect)`"
+
+export
+mixedVariableMsg : String -> String
+mixedVariableMsg n =
+  "`\{n}` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name"
 
 export
 effectParamAsTypeMsg : String -> String -> String
@@ -2147,6 +2152,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "unannotatedRowParamMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type parameter `")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is used as an effect row, but its head does not declare it one; declare the head as `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Effect) ...`"))))
 (DTypeSig true "typeParamAsRowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeParamAsRowMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type parameter `")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is declared `("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Type)` but is used as an effect row; declare it `("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Effect)`"))))
+(DTypeSig true "mixedVariableMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "mixedVariableMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name"))))
 (DTypeSig true "effectParamAsTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectParamAsTypeMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type parameter `")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is declared `("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Effect)` but is used as an ordinary type; drop the annotation, or move `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` into an effect position such as `Unit -> <"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "> a`"))))
 (DTypeSig true "effectArrowOnDataHeadMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "KindAnn") (TyCon "String")))))
@@ -2784,6 +2791,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "unannotatedRowParamMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type parameter `")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is used as an effect row, but its head does not declare it one; declare the head as `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Effect) ...`"))))
 (DTypeSig true "typeParamAsRowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "typeParamAsRowMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type parameter `")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is declared `("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Type)` but is used as an effect row; declare it `("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Effect)`"))))
+(DTypeSig true "mixedVariableMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "mixedVariableMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name"))))
 (DTypeSig true "effectParamAsTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectParamAsTypeMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type parameter `")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is declared `("))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : Effect)` but is used as an ordinary type; drop the annotation, or move `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` into an effect position such as `Unit -> <"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "> a`"))))
 (DTypeSig true "effectArrowOnDataHeadMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "KindAnn") (TyCon "String")))))

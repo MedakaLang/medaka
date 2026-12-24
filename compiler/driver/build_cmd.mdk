@@ -1073,6 +1073,8 @@ public export data BuildPaths = BuildPaths {
 --   boConfine = the binary holds itself to the manifest of its `main` before
 --              `main` runs (`driver.confine_profile`); the build verb alone
 --              sets it, and `--no-confine` unsets it.  Native only.
+--   boHostProfile = the profile the emitter child checks the program against,
+--              when it is not the selected one: a test probe's own host.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -1083,6 +1085,7 @@ public export data BuildOptions = BuildOptions {
   boRealTarget : Option String,
   boStandIns : Option String,
   boConfine : Bool,
+  boHostProfile : Option TargetProfile,
 }
 
 -- Every switch off; a caller overrides only what it needs.
@@ -1098,6 +1101,7 @@ defaultBuildOptions = BuildOptions {
   boRealTarget = None,
   boStandIns = None,
   boConfine = False,
+  boHostProfile = None,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
@@ -2639,8 +2643,9 @@ withPreludeCompiler prog args = match buildFingerprint ()
 -- front-end gate request by the same `env` idiom.  The child checks the program
 -- against that profile before it lowers anything
 -- (`entries/entry_support.runEmitWith`), so a program `check` would refuse
--- never reaches an emitter.  With no profile selected (a caller other than the
--- `build` verb) the child checks nothing.
+-- never reaches an emitter.  The profile is the one the options name
+-- (`boHostProfile`), else the selected one; with neither the child checks
+-- nothing.
 runEmitterFor : Option GateAsk ->
   BuildOptions ->
   String ->
@@ -2648,7 +2653,7 @@ runEmitterFor : Option GateAsk ->
   List String ->
   <IO> Result String (Int, String, String)
 runEmitterFor frontGate options diagPath prog args =
-  let profileSet = match !selectedProfile
+  let profileSet = match orElse options.boHostProfile !selectedProfile
     Some p => ["\{targetProfileEnv}=\{profileName p}"]
     None => []
   -- A build with no sibling pair must not inherit one: the child would drive an

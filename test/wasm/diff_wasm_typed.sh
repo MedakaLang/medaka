@@ -1,18 +1,10 @@
 #!/usr/bin/env bash
 # diff_wasm_typed.sh — Slice W5 differential gate (WASMGC-DESIGN §8, typeclass
-# dispatch).  The DISPATCH peer of test/wasm/diff_wasm.sh, mirroring the LLVM split
-# (diff_compiler_llvm_typed.sh): the W1–W4 scalar/ADT/closure fixtures stay on the
-# PRELUDE-FREE annotate entry (wasm_emit_main, never produces CMethod/CDict); the W5
-# DISPATCH fixtures go through the TYPED single-file entry (wasm_emit_typed_main),
-# which runs elaborateModules and so DOES produce CMethod/CDict/CImplEntry.
-#
-# Entry strategy = DUAL-ENTRY (see compiler/entries/wasm_emit_typed_main.mdk header).
-# The wholesale modules+DCE switch is NOT usable: DCE retains every prelude
-# impl/interface whole (dict-passing dispatch can't prune an impl soundly), so a
-# real `medaka build` of even a minimal `Eq Color` fixture emits ~274 prelude impl
-# functions (Debug/Display strings, Num Float arith, Char/tuple impls) — all
-# out-of-slice WasmGC gaps (W6/W7).  The prelude-free typed fixtures define their own
-# minimal interfaces; elaboration resolves every route with NO prelude surface.
+# dispatch).  The DISPATCH peer of test/wasm/diff_wasm.sh: both emit through the
+# single-file entry (wasm_emit_typed_main), whose elaboration produces
+# CMethod/CDict/CImplEntry.  The fixtures here define their own minimal interfaces,
+# so elaboration resolves every route with runtime.mdk alone and an IR-shape
+# assertion reads a module that holds the fixture and nothing else.
 #
 # For each fixture in test/wasm/fixtures_typed/:
 #   1. oracle = `./medaka build <fixture>` + run (the OCaml-free native-compiled

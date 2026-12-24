@@ -4778,6 +4778,35 @@ test "fetch: a git dependency is fetched, and check, run and build then read it"
         labelFail "build" (builtPrints env entry "fetched-value"),
       ]))))
 
+-- The files of a tree with a write bit, and its directories without the owner's.
+wrongModes : String -> <Exec, IO> Result String (List String)
+wrongModes tree = do
+  files <- found [tree, "-type", "f", "-perm", "-200"]
+  dirs <- found [tree, "-type", "d", "!", "-perm", "-700"]
+  Ok (files ++ dirs)
+
+found : List String -> <Exec, IO> Result String (List String)
+found argv = match runCommand "find" argv
+  Ok (0, out, _) => Ok (filter (/= "") (lines out))
+  Ok (_, _, err) => Err err
+  Err why => Err why
+
+test "fetch: an entry's files are read-only, and it can be deleted and fetched again" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn dir "json5" c) (_ =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      let fetched =
+        _ => fetchGrades env ["\{dir}/app"] 0 ["fetched 1 into \{cache}/pkg"]
+      thenAll (fetched ()) (_ => expectAll [
+        labelFail "modes" (expectEqual (Ok []) (wrongModes made)),
+        labelFail
+          "deleted"
+          (expectEqual (Ok (0, "", "")) (runCommand "rm" ["-r", "-f", made])),
+        labelFail "again" (fetched ()),
+      ]))))
+
 test "fetch: a fetched package's own git dependency is fetched in turn" = withScratchDir
   (dir =>
     let cache = "\{dir}/cache"
