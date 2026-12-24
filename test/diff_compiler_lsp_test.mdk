@@ -156,6 +156,7 @@ import compiler_cli_test_support.{
 import fs.{makeDirAll}
 import json.{
   Json(..),
+  asString,
   get,
   jArray,
   jObject,
@@ -4781,7 +4782,13 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
         ("process", expectEqual [] errors),
         (
           "capability",
-          expectEqual (Some (JBool True)) (match replyTo 1 objs
+          expectEqual (Some
+            (jObject [
+              (
+                "codeActionKinds",
+                jArray [JString "quickfix", JString "source.fixAll.medaka"],
+              ),
+            ])) (match replyTo 1 objs
             Some o => dig ["result", "capabilities", "codeActionProvider"] o
             None => None),
         ),
@@ -4816,6 +4823,166 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
         ),
       ]
       _ => fail "expected exactly one quick fix"
+
+-- A code action request on [line], columns [start] to [end], asking for [only]
+-- kinds, or for every kind when that is empty.
+codeActionsOn : Int -> String -> Json -> List String -> Json
+codeActionsOn id uri range only =
+  let kinds = if isEmpty only then [] else [("only", jArray (map JString only))]
+  rpc
+    id
+    "textDocument/codeAction"
+    (jObject [
+      ("textDocument", jObject [("uri", JString uri)]),
+      ("range", range),
+      ("context", jObject (("diagnostics", jArray []) :: kinds)),
+    ])
+
+-- An action as its title, its kind, whether it is preferred, and its edits as
+-- (document version, range, new text).
+actionSummary : Json ->
+  (Option String, Option String, Option Json, List (Option Json, Option Json, Option Json))
+actionSummary action = (
+  andThen (get "title" action) asString,
+  andThen (get "kind" action) asString,
+  get "isPreferred" action,
+  flatMap changeSummary (elems (dig ["edit", "documentChanges"] action)),
+)
+
+changeSummary : Json -> List (Option Json, Option Json, Option Json)
+changeSummary change =
+  map
+    (e =>
+      (dig ["textDocument", "version"] change, get "range" e, get "newText" e))
+    (elems (get "edits" change))
+
+test "a resolve diagnostic's fix is a quick fix on its range" =
+  let uri = "file:///unbound.mdk"
+  let (errors, out) = drive [
+    initBare,
+    didOpenMsg uri "-- 😀\nmain = println (lenght [1, 2])\n",
+    codeActionsOn 2 uri (coordRange 1 18 18) [],
+    codeActionsOn 3 uri (coordRange 1 22 22) ["quickfix"],
+    codeActionsOn 4 uri (coordRange 1 2 2) [],
+    codeActionsOn 5 uri (coordRange 1 18 18) ["refactor"],
+    didChangeMsg uri "main = println (length [1, 2])\n",
+    codeActionsOn 6 uri (coordRange 0 18 18) [],
+    bye,
+  ]
+  let want = [
+    (
+      Some "Replace with length",
+      Some "quickfix",
+      Some (JBool True),
+      [(Some (JInt 1), Some (coordRange 1 16 22), Some (JString "length"))],
+    ),
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "kinds",
+        expectEqual
+          (Some (jArray [JString "quickfix", JString "source.fixAll.medaka"]))
+          (andThen
+            (replyTo 1 objs)
+            (dig [
+              "result", "capabilities", "codeActionProvider", "codeActionKinds"
+            ])),
+      ),
+      (
+        "caret in the name",
+        expectEqual want (map actionSummary (elems (resultTo 2 objs))),
+      ),
+      (
+        "caret at its end",
+        expectEqual want (map actionSummary (elems (resultTo 3 objs))),
+      ),
+      (
+        "names the diagnostic as published",
+        expectEqual
+          (map diagsOf (take 1 (publishes objs)))
+          (map
+            (action => elems (get "diagnostics" action))
+            (elems (resultTo 2 objs))),
+      ),
+      ("caret elsewhere", expectEqual [] (elems (resultTo 4 objs))),
+      ("another kind", expectEqual [] (elems (resultTo 5 objs))),
+      ("fixed text", expectEqual [] (elems (resultTo 6 objs))),
+    ]
+
+test "a lint fix is a quick fix, and one action makes every safe one" = withScratchDir
+  (dir => match (
+    makeDirAll (dir ++ "/test"),
+    writeFile (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
+    writeFile (dir ++ "/medaka.toml") "name = \"p\"\n",
+    writeFile (dir ++ "/pinned.mdk") "main = 1\n",
+  )
+    (Ok _, Ok _, Ok _, Ok _) =>
+      let uri = "file://" ++ dir ++ "/a.mdk"
+      let pinned = "file://" ++ dir ++ "/pinned.mdk"
+      let src = "import list.{sort}\nmain = println (not (1 == 2))\n"
+      let every = Some "source.fixAll.medaka"
+      let (errors, out) = drive [
+        initBare,
+        didOpenMsg uri src,
+        codeActionsOn 2 uri (coordRange 1 20 20) ["quickfix"],
+        codeActionsOn 3 uri (coordRange 1 0 0) ["source"],
+        codeActionsOn 4 uri (coordRange 0 14 14) [],
+        didChangeMsg uri "main = println (1 /= 2)\n",
+        codeActionsOn 5 uri (coordRange 0 18 18) [],
+        didOpenMsg pinned src,
+        codeActionsOn 6 pinned (coordRange 1 0 0) ["source"],
+        bye,
+      ]
+      let fixAll = (
+        Some "Apply every safe lint fix",
+        every,
+        None,
+        [
+          (
+            Some (JInt 1),
+            Some (jObject [("start", coordPos 0 0), ("end", coordPos 2 0)]),
+            Some (JString "main = println (1 /= 2)\n"),
+          ),
+        ],
+      )
+      match decodeFrames out
+        Err e => fail e
+        Ok objs =>
+          let answer = id => map actionSummary (elems (resultTo id objs))
+          expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "quick fix alone",
+              expectEqual
+                [
+                  (
+                    Some "quickfix",
+                    Some (JBool True),
+                    [
+                      (
+                        Some (JInt 1),
+                        Some (coordRange 1 15 29),
+                        Some (JString "(1 /= 2)"),
+                      ),
+                    ],
+                  ),
+                ]
+                (map ((_, kind, best, edits) => (kind, best, edits)) (answer 2)),
+            ),
+            ("every safe fix", expectEqual [fixAll] (answer 3)),
+            (
+              "both kinds",
+              expectEqual
+                [Some "quickfix", every]
+                (map ((_, kind, _, _) => kind) (answer 4)),
+            ),
+            ("nothing left", expectEqual [] (answer 5)),
+            ("a byte-pinned file has no fix-all", expectEqual [] (answer 6)),
+          ]
+    _ => fail "fixture write failed")
 
 test "project publication binds the open buffer snapshot" = withScratchDir
   (dir =>

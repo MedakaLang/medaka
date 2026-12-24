@@ -1,0 +1,235 @@
+-- compiler/tools/lsp_actions.mdk — the code actions of a document that parses: a
+-- quick fix for each published diagnostic and each lint finding that carries a fix,
+-- and one action that applies every safe lint fix.
+--
+-- The language server does not publish lint findings, so an action of one names its
+-- rule in its title and refers to no diagnostic.
+
+import driver.diagnostic_value.{Diag(..), Fix(..)}
+import driver.loader.{findProjectRoot}
+import driver.package_graph.{entryDirOf}
+import frontend.ast.{Loc(..)}
+import frontend.syntax_source.{SourceSpan(..)}
+import json.{Json(..), asArray, asString, get, jArray}
+import string.{startsWith}
+import support.path.{canonicalOrSelf}
+import support.pinned_paths.{pinnedRefusal}
+import support.source_index.{SourceIndex, offsetToSourcePosition}
+import tools.lint.{
+  Applicability(..),
+  Finding,
+  allProjectRules,
+  allRules,
+  fixPlaceOf,
+  fixSource,
+  indexForRun,
+  lintSourceFindings,
+  ruleMetaName,
+  runParts,
+  testSiblingSource,
+}
+import tools.lint_cmd.{internalDisabledFor}
+import tools.lint_core as L
+import tools.lint_walk.{lintStdlibDir}
+import tools.lsp_diagnostics.{diagnosticJsonOr, editAction, locSpan}
+import tools.lsp_positions.{lspPositionToOffset}
+import tools.source_snapshot.{
+  SnapshotId, SourceSnapshot(..), matchesSnapshot, snapshotId
+}
+
+quickFixKind : String
+quickFixKind = "quickfix"
+
+fixAllKind : String
+fixAllKind = "source.fixAll.medaka"
+
+-- The kinds of action the server offers, as its first reply states them.
+export
+codeActionKinds : List String
+codeActionKinds = [quickFixKind, fixAllKind]
+
+-- Whether the request with [context] asks for actions of [kind]: `only` names
+-- kinds, each of which includes the kinds below it, and its absence asks for all.
+export
+kindAsked : Json -> String -> Bool
+kindAsked context kind = match andThen (get "only" context) asArray
+  None => True
+  Some only =>
+    any
+      (o => match asString o
+        Some name => kind == name || startsWith (name ++ ".") kind
+        None => False)
+      (toList only)
+
+-- The actions on [range] of the document [snapshot] is of, which parses, is the
+-- file at [path] when it is a file, and shows [diags]; and the lint result to hand
+-- to the next request as [kept].
+export
+documentActions : Option KeptLint ->
+  SourceSnapshot ->
+  Option String ->
+  List Diag ->
+  Json ->
+  Json ->
+  <IO> (List Json, Option KeptLint)
+documentActions kept snapshot path diags range context =
+  let quickAsked = kindAsked context quickFixKind
+  let allAsked = kindAsked context fixAllKind
+  let linted = match path
+    Some file if quickAsked || allAsked => Some (lintOf kept snapshot file)
+    _ => None
+  let result = optionOr noLint (map (k => k.klResult) linted)
+  let quick = match requestSpan snapshot range
+    Some span if quickAsked =>
+      flatMap (diagnosticAction snapshot span) diags
+        ++ flatMap (findingAction snapshot span) result.lrFindings
+    _ => []
+  let all = match path
+    Some file if allAsked => fixAllAction snapshot file result.lrFixed
+    _ => []
+  (quick ++ all, orElse linted kept)
+
+requestSpan : SourceSnapshot -> Json -> Option SourceSpan
+requestSpan (SourceSnapshot _ _ _ _ index) range = do
+  start <- get "start" range
+  end <- get "end" range
+  map2
+    SourceSpan
+    (lspPositionToOffset index start)
+    (lspPositionToOffset index end)
+
+-- Whether [loc] and the span share a place, an end of either included, so a caret
+-- at the edge of a name is on it.
+touches : SourceIndex -> SourceSpan -> Loc -> Bool
+touches index (SourceSpan lo hi) loc = match locSpan index loc
+  Some (SourceSpan start end) => start <= hi && lo <= end
+  None => False
+
+diagnosticAction : SourceSnapshot -> SourceSpan -> Diag -> List Json
+diagnosticAction (snapshot@(SourceSnapshot _ _ _ _ index)) span (diag@(Diag _ _ _ loc _ (Some (Fix fixLoc replacement)))) =
+  if any (touches index span) (fixLoc :: toList loc) then
+    let title =
+      if replacement == "" then
+        "Remove this text"
+      else
+        "Replace with " ++ replacement
+    toList
+      (editAction
+        snapshot
+        title
+        quickFixKind
+        [(fixLoc, None, replacement)]
+        [
+          ("isPreferred", JBool True),
+          ("diagnostics", jArray [diagnosticJsonOr index JNull diag]),
+        ])
+  else
+    []
+diagnosticAction _ _ _ = []
+
+findingAction : SourceSnapshot -> SourceSpan -> Finding -> List Json
+findingAction (snapshot@(SourceSnapshot _ _ _ _ index)) span finding =
+  match L.findingFixOf finding
+    Some fix =>
+      let edits = map (e => (e.feSpan, None, e.feText)) fix.fixEdits
+      let places = toList finding.loc ++ map (e => e.feSpan) fix.fixEdits
+      if any (touches index span) places then
+        toList
+          (editAction snapshot (fixTitle
+            finding.rule
+            fix.fixMessage
+            fix.fixApplicability) quickFixKind edits [
+            ("isPreferred", JBool (fix.fixApplicability == Safe)),
+          ])
+      else
+        []
+    None => []
+
+fixTitle : String -> String -> Applicability -> String
+fixTitle rule message Safe = "\{message} (\{rule})"
+fixTitle rule message Unsafe = "\{message} (\{rule}, may change behavior)"
+fixTitle rule message Suggest = "\{message} (\{rule}, a suggestion to check)"
+
+-- What `medaka lint` would find in one document text saved to its file, and that
+-- text with its safe fixes made.
+data LintResult = LintResult {
+  lrFindings : List Finding,
+  lrFixed : Option String,
+}
+
+-- Of a document that is no file, which has no project to say what rules are
+-- active, and of one whose project's packages are invalid, which has no index.
+noLint : LintResult
+noLint = LintResult { lrFindings = [], lrFixed = None }
+
+-- The result of one document text.  An editor asks for actions at each move of the
+-- caret, and a text is linted once for all of them.  What the result depends on
+-- that an edit elsewhere in the editor changes is the text and the test sibling
+-- the rules read.
+export data KeptLint = KeptLint {
+  klDocument : SnapshotId,
+  klSibling : String,
+  klResult : LintResult,
+}
+
+lintOf : Option KeptLint -> SourceSnapshot -> String -> <IO> KeptLint
+lintOf kept (snapshot@(SourceSnapshot _ _ _ text _)) path =
+  let sibling = testSiblingSource path
+  match kept
+    Some k if matchesSnapshot k.klDocument snapshot && k.klSibling == sibling =>
+      k
+    _ => KeptLint {
+      klDocument = snapshotId snapshot,
+      klSibling = sibling,
+      klResult = lintText path text,
+    }
+
+lintText : String -> String -> <IO> LintResult
+lintText path text =
+  let disabled = internalDisabledFor False path ++ projectRulesOff path
+  match indexForRun False [] disabled [path]
+    Err _ => noLint
+    Ok idx =>
+      let findings =
+        resultOr
+          []
+          (map
+            ((found, _, _) => found)
+            (lintSourceFindings idx disabled [] [] path text))
+      let place = fixPlaceOf path text
+      let fixed = match fixSource idx Safe [] disabled place path text
+        Ok run =>
+          let (out, _) = runParts run
+          if out == text then None else Some out
+        Err _ => None
+      LintResult { lrFindings = findings, lrFixed = fixed }
+
+-- The rules switched off for a file under no manifest: those that read the index of
+-- its project, which for such a file is every module below its directory, and that
+-- directory may be a home directory or the root.
+projectRulesOff : String -> <IO> List String
+projectRulesOff path =
+  match findProjectRoot (canonicalOrSelf (entryDirOf (lintStdlibDir ()) path))
+    Some _ => []
+    None =>
+      map (r => r.meta) allRules ++ map (r => r.meta) allProjectRules
+        |> filter L.needsProjectIndex
+        |> map ruleMetaName
+
+-- One edit replaces the whole text, as formatting does.  An editor may be set to
+-- run this action on save, so a byte-pinned file is not offered it.  A path that is
+-- not on disk yet cannot be listed, so it is not consulted.
+fixAllAction : SourceSnapshot -> String -> Option String -> <IO> List Json
+fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
+  let end = offsetToSourcePosition index (stringLength text)
+  match (fixedText, end)
+    (Some fixed, Some (line, col)) if not
+      (fileExists path && isSome (pinnedRefusal path)) =>
+      toList
+        (editAction
+          snapshot
+          "Apply every safe lint fix"
+          fixAllKind
+          [(Loc "" 1 0 line col, None, fixed)]
+          [])
+    _ => []

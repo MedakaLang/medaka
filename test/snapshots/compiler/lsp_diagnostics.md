@@ -1,5 +1,5 @@
 # META
-source_lines=175
+source_lines=184
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diagnostics.{fixEditsJson}
@@ -109,67 +109,76 @@ parseDiagnosticJson snapshot fallback d pd = match snapshot
       else
         base
 
+-- The offsets of [loc] in [index]'s text, when the text has that place.
+export
+locSpan : SourceIndex -> Loc -> Option SourceSpan
+locSpan index (Loc _ sl sc el ec) =
+  map2
+    SourceSpan
+    (sourcePositionToOffset index sl sc)
+    (sourcePositionToOffset index el ec)
+
 actionForEdit : SourceSnapshot -> ParseEdit -> List Json
-actionForEdit (snapshot@(SourceSnapshot uri version _ _ index)) (ParseEdit loc expected replacement applicability) =
-  match loc
-    Loc _ sl sc el ec => match (
-      sourcePositionToOffset index sl sc,
-      sourcePositionToOffset index el ec,
-      locToLspRange index loc,
-    )
-      (Some start, Some end, Some range) =>
-        if applicability == MachineApplicable
-          && (match (validateSourceEdits snapshot [
-            SourceEdit
-              (snapshotId snapshot)
-              (SourceSpan start end)
-              expected
-              replacement,
-          ])
-            Ok _ => True
-            Err _ => False) then
-          [
-            jObject [
-              ("title", JString ("Replace with " ++ replacement)),
-              ("kind", JString "quickfix"),
-              (
-                "edit",
-                jObject [
-                  (
-                    "documentChanges",
-                    jArray [
-                      jObject [
-                        (
-                          "textDocument",
-                          jObject [
-                            ("uri", JString uri),
-                            (
-                              "version",
-                              match version
-                                Some v => JInt v
-                                None => JNull,
-                            ),
-                          ],
-                        ),
-                        (
-                          "edits",
-                          jArray [
-                            jObject [
-                              ("range", range),
-                              ("newText", JString replacement),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ],
+actionForEdit snapshot (ParseEdit loc expected replacement applicability)
+  | applicability == MachineApplicable =
+    toList
+      (editAction
+        snapshot
+        ("Replace with " ++ replacement)
+        "quickfix"
+        [(loc, Some expected, replacement)]
+        [])
+  | otherwise = []
+
+-- The code action that makes every one of [edits] in the document [snapshot] is
+-- of, or none when one has no place there, two overlap, or the text at one is not
+-- the text it expects.  [more] is the action's further fields.
+export
+editAction : SourceSnapshot ->
+  String ->
+  String ->
+  List (Loc, Option String, String) ->
+  List (String, Json) ->
+  Option Json
+editAction (snapshot@(SourceSnapshot uri version _ _ index)) title kind edits more =
+  do
+    sources <- traverse (sourceEditOf snapshot) edits
+    _ <- okOf (validateSourceEdits snapshot sources)
+    let textEdits =
+      map
+        ((loc, _, replacement) => jObject [
+          ("range", jRangeOfLoc index loc),
+          ("newText", JString replacement),
+        ])
+        edits
+    let document = jObject [
+      ("uri", JString uri),
+      ("version", optionOr JNull (map JInt version)),
+    ]
+    let change =
+      jObject [("textDocument", document), ("edits", jArray textEdits)]
+    Some
+      (jObject
+        ([
+            ("title", JString title),
+            ("kind", JString kind),
+            ("edit", jObject [("documentChanges", jArray [change])]),
           ]
-        else
-          []
-      _ => []
+          ++ more))
+
+okOf : Result e a -> Option a
+okOf (Ok a) = Some a
+okOf (Err _) = None
+
+sourceEditOf : SourceSnapshot ->
+  (Loc, Option String, String) ->
+  Option SourceEdit
+sourceEditOf (snapshot@(SourceSnapshot _ _ _ text index)) (loc, expected, replacement) =
+  do
+    (SourceSpan start end) <- locSpan index loc
+    let old = optionOrElse (_ => stringSlice start end text) expected
+    Some
+      (SourceEdit (snapshotId snapshot) (SourceSpan start end) old replacement)
 
 export
 parseDiagnosticActions : SourceSnapshot -> List ParseDiagnostic -> List Json
@@ -215,8 +224,17 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "snapshotJson" ((PVar "snapshot")) (EMatch (EApp (EVar "snapshotId") (EVar "snapshot")) (arm (PCon "SnapshotId" (PVar "uri") (PVar "generation")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (EVar "generation"))))))))
 (DTypeSig true "parseDiagnosticJson" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyFun (TyCon "ParseDiagnostic") (TyCon "Json"))))))
 (DFunDef false "parseDiagnosticJson" ((PVar "snapshot") (PVar "fallback") (PVar "d") (PVar "pd")) (EMatch (EVar "snapshot") (arm (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index")) () (EMatch (EVar "d") (arm (PCon "Diag" PWild (PVar "code") PWild (PVar "loc") PWild PWild) () (EBlock (DoLet false false (PVar "base") (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EVar "fallback")) (EVar "d"))) (DoLet false false (PVar "matching") (EBinOp "&&" (EBinOp "==" (EVar "code") (EApp (EVar "Coded") (EApp (EVar "diagnosticCode") (EVar "pd")))) (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EBinOp "==" (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "l")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EApp (EVar "diagnosticLoc") (EVar "pd"))))) (arm (PCon "None") () (EVar "False"))))) (DoExpr (EIf (EBinOp "&&" (EVar "matching") (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "parseDiagnosticActions") (EVar "snapshot")) (EListLit (EVar "pd")))))) (EMatch (EVar "base") (arm (PCon "JObject" (PVar "fields")) () (EApp (EVar "jObject") (EBinOp "++" (EApp (EVar "toList") (EVar "fields")) (EListLit (ETuple (ELit (LString "data")) (EApp (EVar "snapshotJson") (EVar "snapshot"))))))) (arm PWild () (EVar "base"))) (EVar "base")))))))))
+(DTypeSig true "locSpan" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "SourceSpan")))))
+(DFunDef false "locSpan" ((PVar "index") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EApp (EApp (EApp (EVar "map2") (EVar "SourceSpan")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "sl")) (EVar "sc"))) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "el")) (EVar "ec"))))
 (DTypeSig false "actionForEdit" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "ParseEdit") (TyApp (TyCon "List") (TyCon "Json")))))
-(DFunDef false "actionForEdit" ((PAs "snapshot" (PCon "SourceSnapshot" (PVar "uri") (PVar "version") PWild PWild (PVar "index"))) (PCon "ParseEdit" (PVar "loc") (PVar "expected") (PVar "replacement") (PVar "applicability"))) (EMatch (EVar "loc") (arm (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) () (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "el")) (EVar "ec")) (EApp (EApp (EVar "locToLspRange") (EVar "index")) (EVar "loc"))) (arm (PTuple (PCon "Some" (PVar "start")) (PCon "Some" (PVar "end")) (PCon "Some" (PVar "range"))) () (EIf (EBinOp "&&" (EBinOp "==" (EVar "applicability") (EVar "MachineApplicable")) (EMatch (EApp (EApp (EVar "validateSourceEdits") (EVar "snapshot")) (EListLit (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EVar "start")) (EVar "end"))) (EVar "expected")) (EVar "replacement")))) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EVar "False")))) (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "title")) (EApp (EVar "JString") (EBinOp "++" (ELit (LString "Replace with ")) (EVar "replacement")))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (ELit (LString "quickfix")))) (ETuple (ELit (LString "edit")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "documentChanges")) (EApp (EVar "jArray") (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocument")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "version")) (EMatch (EVar "version") (arm (PCon "Some" (PVar "v")) () (EApp (EVar "JInt") (EVar "v"))) (arm (PCon "None") () (EVar "JNull"))))))) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "replacement"))))))))))))))))))) (EListLit))) (arm PWild () (EListLit))))))
+(DFunDef false "actionForEdit" ((PVar "snapshot") (PCon "ParseEdit" (PVar "loc") (PVar "expected") (PVar "replacement") (PVar "applicability"))) (EIf (EBinOp "==" (EVar "applicability") (EVar "MachineApplicable")) (EApp (EVar "toList") (EApp (EApp (EApp (EApp (EApp (EVar "editAction") (EVar "snapshot")) (EBinOp "++" (ELit (LString "Replace with ")) (EVar "replacement"))) (ELit (LString "quickfix"))) (EListLit (ETuple (EVar "loc") (EApp (EVar "Some") (EVar "expected")) (EVar "replacement")))) (EListLit))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "editAction" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyApp (TyCon "Option") (TyCon "Json"))))))))
+(DFunDef false "editAction" ((PAs "snapshot" (PCon "SourceSnapshot" (PVar "uri") (PVar "version") PWild PWild (PVar "index"))) (PVar "title") (PVar "kind") (PVar "edits") (PVar "more")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EVar "sourceEditOf") (EVar "snapshot"))) (EVar "edits"))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "okOf") (EApp (EApp (EVar "validateSourceEdits") (EVar "snapshot")) (EVar "sources")))) (ELam (PWild) (ELet false (PVar "textEdits") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "loc") PWild (PVar "replacement"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EVar "loc"))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "replacement"))))))) (EVar "edits")) (ELet false (PVar "document") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "version")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "map") (EVar "JInt")) (EVar "version")))))) (ELet false (PVar "change") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocument")) (EVar "document")) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EVar "textEdits"))))) (EApp (EVar "Some") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "title")) (EApp (EVar "JString") (EVar "title"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "edit")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "documentChanges")) (EApp (EVar "jArray") (EListLit (EVar "change")))))))) (EVar "more"))))))))))))
+(DTypeSig false "okOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
+(DFunDef false "okOf" ((PCon "Ok" (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
+(DFunDef false "okOf" ((PCon "Err" PWild)) (EVar "None"))
+(DTypeSig false "sourceEditOf" (TyFun (TyCon "SourceSnapshot") (TyFun (TyTuple (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")) (TyApp (TyCon "Option") (TyCon "SourceEdit")))))
+(DFunDef false "sourceEditOf" ((PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PTuple (PVar "loc") (PVar "expected") (PVar "replacement"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "locSpan") (EVar "index")) (EVar "loc"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "SourceSpan" (PVar "start") (PVar "end")) () (ELet false (PVar "old") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "text")))) (EVar "expected")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EVar "start")) (EVar "end"))) (EVar "old")) (EVar "replacement")))))))))
 (DTypeSig true "parseDiagnosticActions" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "ParseDiagnostic")) (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "parseDiagnosticActions" ((PVar "snapshot") (PVar "diagnostics")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "flatMap") (EApp (EVar "actionForEdit") (EVar "snapshot"))) (EApp (EVar "diagnosticEdits") (EVar "d"))))) (EVar "diagnostics")))
 # MARK
@@ -257,7 +275,16 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "snapshotJson" ((PVar "snapshot")) (EMatch (EApp (EVar "snapshotId") (EVar "snapshot")) (arm (PCon "SnapshotId" (PVar "uri") (PVar "generation")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (EVar "generation"))))))))
 (DTypeSig true "parseDiagnosticJson" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "Json") (TyFun (TyCon "Diag") (TyFun (TyCon "ParseDiagnostic") (TyCon "Json"))))))
 (DFunDef false "parseDiagnosticJson" ((PVar "snapshot") (PVar "fallback") (PVar "d") (PVar "pd")) (EMatch (EVar "snapshot") (arm (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index")) () (EMatch (EVar "d") (arm (PCon "Diag" PWild (PVar "code") PWild (PVar "loc") PWild PWild) () (EBlock (DoLet false false (PVar "base") (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EVar "fallback")) (EVar "d"))) (DoLet false false (PVar "matching") (EBinOp "&&" (EBinOp "==" (EVar "code") (EApp (EVar "Coded") (EApp (EVar "diagnosticCode") (EVar "pd")))) (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EBinOp "==" (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "l")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EApp (EVar "diagnosticLoc") (EVar "pd"))))) (arm (PCon "None") () (EVar "False"))))) (DoExpr (EIf (EBinOp "&&" (EVar "matching") (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "parseDiagnosticActions") (EVar "snapshot")) (EListLit (EVar "pd")))))) (EMatch (EVar "base") (arm (PCon "JObject" (PVar "fields")) () (EApp (EVar "jObject") (EBinOp "++" (EApp (EMethodRef "toList") (EVar "fields")) (EListLit (ETuple (ELit (LString "data")) (EApp (EVar "snapshotJson") (EVar "snapshot"))))))) (arm PWild () (EVar "base"))) (EVar "base")))))))))
+(DTypeSig true "locSpan" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "SourceSpan")))))
+(DFunDef false "locSpan" ((PVar "index") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EApp (EApp (EApp (EDictApp "map2") (EVar "SourceSpan")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "sl")) (EVar "sc"))) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "el")) (EVar "ec"))))
 (DTypeSig false "actionForEdit" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "ParseEdit") (TyApp (TyCon "List") (TyCon "Json")))))
-(DFunDef false "actionForEdit" ((PAs "snapshot" (PCon "SourceSnapshot" (PVar "uri") (PVar "version") PWild PWild (PVar "index"))) (PCon "ParseEdit" (PVar "loc") (PVar "expected") (PVar "replacement") (PVar "applicability"))) (EMatch (EVar "loc") (arm (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) () (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "el")) (EVar "ec")) (EApp (EApp (EVar "locToLspRange") (EMethodRef "index")) (EVar "loc"))) (arm (PTuple (PCon "Some" (PVar "start")) (PCon "Some" (PVar "end")) (PCon "Some" (PVar "range"))) () (EIf (EBinOp "&&" (EBinOp "==" (EVar "applicability") (EVar "MachineApplicable")) (EMatch (EApp (EApp (EVar "validateSourceEdits") (EVar "snapshot")) (EListLit (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EVar "start")) (EVar "end"))) (EVar "expected")) (EVar "replacement")))) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EVar "False")))) (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "title")) (EApp (EVar "JString") (EBinOp "++" (ELit (LString "Replace with ")) (EVar "replacement")))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (ELit (LString "quickfix")))) (ETuple (ELit (LString "edit")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "documentChanges")) (EApp (EVar "jArray") (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocument")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "version")) (EMatch (EVar "version") (arm (PCon "Some" (PVar "v")) () (EApp (EVar "JInt") (EVar "v"))) (arm (PCon "None") () (EVar "JNull"))))))) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "replacement"))))))))))))))))))) (EListLit))) (arm PWild () (EListLit))))))
+(DFunDef false "actionForEdit" ((PVar "snapshot") (PCon "ParseEdit" (PVar "loc") (PVar "expected") (PVar "replacement") (PVar "applicability"))) (EIf (EBinOp "==" (EVar "applicability") (EVar "MachineApplicable")) (EApp (EMethodRef "toList") (EApp (EApp (EApp (EApp (EApp (EVar "editAction") (EVar "snapshot")) (EBinOp "++" (ELit (LString "Replace with ")) (EVar "replacement"))) (ELit (LString "quickfix"))) (EListLit (ETuple (EVar "loc") (EApp (EVar "Some") (EVar "expected")) (EVar "replacement")))) (EListLit))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "editAction" (TyFun (TyCon "SourceSnapshot") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyApp (TyCon "Option") (TyCon "Json"))))))))
+(DFunDef false "editAction" ((PAs "snapshot" (PCon "SourceSnapshot" (PVar "uri") (PVar "version") PWild PWild (PVar "index"))) (PVar "title") (PVar "kind") (PVar "edits") (PVar "more")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EVar "sourceEditOf") (EVar "snapshot"))) (EVar "edits"))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "okOf") (EApp (EApp (EVar "validateSourceEdits") (EVar "snapshot")) (EVar "sources")))) (ELam (PWild) (ELet false (PVar "textEdits") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "loc") PWild (PVar "replacement"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EVar "loc"))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "replacement"))))))) (EVar "edits")) (ELet false (PVar "document") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "version")) (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EMethodRef "map") (EVar "JInt")) (EVar "version")))))) (ELet false (PVar "change") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocument")) (EVar "document")) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EVar "textEdits"))))) (EApp (EVar "Some") (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "title")) (EApp (EVar "JString") (EVar "title"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "edit")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "documentChanges")) (EApp (EVar "jArray") (EListLit (EVar "change")))))))) (EVar "more"))))))))))))
+(DTypeSig false "okOf" (TyFun (TyApp (TyApp (TyCon "Result") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
+(DFunDef false "okOf" ((PCon "Ok" (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
+(DFunDef false "okOf" ((PCon "Err" PWild)) (EVar "None"))
+(DTypeSig false "sourceEditOf" (TyFun (TyCon "SourceSnapshot") (TyFun (TyTuple (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")) (TyApp (TyCon "Option") (TyCon "SourceEdit")))))
+(DFunDef false "sourceEditOf" ((PAs "snapshot" (PCon "SourceSnapshot" PWild PWild PWild (PVar "text") (PVar "index"))) (PTuple (PVar "loc") (PVar "expected") (PVar "replacement"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "locSpan") (EMethodRef "index")) (EVar "loc"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "SourceSpan" (PVar "start") (PVar "end")) () (ELet false (PVar "old") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "text")))) (EVar "expected")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EVar "start")) (EVar "end"))) (EVar "old")) (EVar "replacement")))))))))
 (DTypeSig true "parseDiagnosticActions" (TyFun (TyCon "SourceSnapshot") (TyFun (TyApp (TyCon "List") (TyCon "ParseDiagnostic")) (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "parseDiagnosticActions" ((PVar "snapshot") (PVar "diagnostics")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "actionForEdit") (EVar "snapshot"))) (EApp (EVar "diagnosticEdits") (EVar "d"))))) (EVar "diagnostics")))

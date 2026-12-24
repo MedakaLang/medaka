@@ -105,67 +105,76 @@ parseDiagnosticJson snapshot fallback d pd = match snapshot
       else
         base
 
+-- The offsets of [loc] in [index]'s text, when the text has that place.
+export
+locSpan : SourceIndex -> Loc -> Option SourceSpan
+locSpan index (Loc _ sl sc el ec) =
+  map2
+    SourceSpan
+    (sourcePositionToOffset index sl sc)
+    (sourcePositionToOffset index el ec)
+
 actionForEdit : SourceSnapshot -> ParseEdit -> List Json
-actionForEdit (snapshot@(SourceSnapshot uri version _ _ index)) (ParseEdit loc expected replacement applicability) =
-  match loc
-    Loc _ sl sc el ec => match (
-      sourcePositionToOffset index sl sc,
-      sourcePositionToOffset index el ec,
-      locToLspRange index loc,
-    )
-      (Some start, Some end, Some range) =>
-        if applicability == MachineApplicable
-          && (match (validateSourceEdits snapshot [
-            SourceEdit
-              (snapshotId snapshot)
-              (SourceSpan start end)
-              expected
-              replacement,
-          ])
-            Ok _ => True
-            Err _ => False) then
-          [
-            jObject [
-              ("title", JString ("Replace with " ++ replacement)),
-              ("kind", JString "quickfix"),
-              (
-                "edit",
-                jObject [
-                  (
-                    "documentChanges",
-                    jArray [
-                      jObject [
-                        (
-                          "textDocument",
-                          jObject [
-                            ("uri", JString uri),
-                            (
-                              "version",
-                              match version
-                                Some v => JInt v
-                                None => JNull,
-                            ),
-                          ],
-                        ),
-                        (
-                          "edits",
-                          jArray [
-                            jObject [
-                              ("range", range),
-                              ("newText", JString replacement),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ],
+actionForEdit snapshot (ParseEdit loc expected replacement applicability)
+  | applicability == MachineApplicable =
+    toList
+      (editAction
+        snapshot
+        ("Replace with " ++ replacement)
+        "quickfix"
+        [(loc, Some expected, replacement)]
+        [])
+  | otherwise = []
+
+-- The code action that makes every one of [edits] in the document [snapshot] is
+-- of, or none when one has no place there, two overlap, or the text at one is not
+-- the text it expects.  [more] is the action's further fields.
+export
+editAction : SourceSnapshot ->
+  String ->
+  String ->
+  List (Loc, Option String, String) ->
+  List (String, Json) ->
+  Option Json
+editAction (snapshot@(SourceSnapshot uri version _ _ index)) title kind edits more =
+  do
+    sources <- traverse (sourceEditOf snapshot) edits
+    _ <- okOf (validateSourceEdits snapshot sources)
+    let textEdits =
+      map
+        ((loc, _, replacement) => jObject [
+          ("range", jRangeOfLoc index loc),
+          ("newText", JString replacement),
+        ])
+        edits
+    let document = jObject [
+      ("uri", JString uri),
+      ("version", optionOr JNull (map JInt version)),
+    ]
+    let change =
+      jObject [("textDocument", document), ("edits", jArray textEdits)]
+    Some
+      (jObject
+        ([
+            ("title", JString title),
+            ("kind", JString kind),
+            ("edit", jObject [("documentChanges", jArray [change])]),
           ]
-        else
-          []
-      _ => []
+          ++ more))
+
+okOf : Result e a -> Option a
+okOf (Ok a) = Some a
+okOf (Err _) = None
+
+sourceEditOf : SourceSnapshot ->
+  (Loc, Option String, String) ->
+  Option SourceEdit
+sourceEditOf (snapshot@(SourceSnapshot _ _ _ text index)) (loc, expected, replacement) =
+  do
+    (SourceSpan start end) <- locSpan index loc
+    let old = optionOrElse (_ => stringSlice start end text) expected
+    Some
+      (SourceEdit (snapshotId snapshot) (SourceSpan start end) old replacement)
 
 export
 parseDiagnosticActions : SourceSnapshot -> List ParseDiagnostic -> List Json
