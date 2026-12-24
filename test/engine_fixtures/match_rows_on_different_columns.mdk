@@ -1,0 +1,43 @@
+-- Rows that each test columns the others leave open: the tree of all of them would
+-- take millions of nodes, so the match is cut (`core_ir_lower.decisionOver`).
+f : (Int, Int, Int, Int, Int, Int, Int, Int) ->
+  (Int, Int, Int, Int, Int, Int, Int, Int) ->
+  Int
+f a b = match (a, b)
+  ((0, _, _, _, _, _, _, _), (_, 1, _, _, _, _, _, _)) => 0
+  ((_, 1, _, _, _, _, _, _), (_, _, 2, _, _, _, _, _)) => 1
+  ((_, _, 2, _, _, _, _, _), (_, _, _, 3, _, _, _, _)) => 2
+  ((_, _, _, 3, _, _, _, _), (_, _, _, _, 4, _, _, _)) => 3
+  ((_, _, _, _, 4, _, _, _), (_, _, _, _, _, 5, _, _)) => 4
+  ((_, _, _, _, _, 5, _, _), (_, _, _, _, _, _, 6, _)) => 5
+  ((_, _, _, _, _, _, 6, x), (_, _, _, _, _, _, _, 7)) if x > 3 => 6 + x
+  ((_, _, _, _, _, _, _, 7), (0, _, _, _, _, _, _, y)) => 7 * y
+  _ => 99
+
+-- The same rows as alternatives that share a body, over a scrutinee that prints:
+-- it is evaluated once.
+said : Int -> <Stdout> Int
+said n =
+  println n
+  n
+
+g : Int -> Int -> <Stdout> Int
+g i j = match (said i, j, i, j, i, j, i, j)
+  (1, _, _, _, _, _, _, _) | (_, 2, _, _, _, _, _, _) | (_, _, 3, _, _, _, _, _) | (_, _, _, 4, _, _, _, _) =>
+    10
+  (_, _, _, _, 5, _, _, _) | (_, _, _, _, _, 6, _, _) | (_, _, _, _, _, _, 7, _) | (_, _, _, _, _, _, _, 8) =>
+    20
+  (a, b, _, _, _, _, _, _) => a * b
+
+main =
+  println (f (0, 1, 2, 3, 4, 5, 6, 7) (0, 1, 2, 3, 4, 5, 6, 7))
+  println (f (9, 1, 2, 3, 4, 5, 6, 7) (0, 1, 2, 3, 4, 5, 6, 7))
+  println (f (9, 9, 9, 9, 9, 5, 9, 9) (9, 9, 9, 9, 9, 9, 6, 9))
+  println (f (9, 9, 9, 9, 9, 9, 6, 7) (9, 9, 9, 9, 9, 9, 9, 7))
+  println (f (9, 9, 9, 9, 9, 9, 6, 2) (9, 9, 9, 9, 9, 9, 9, 7))
+  println (f (9, 9, 9, 9, 9, 9, 6, 7) (0, 9, 9, 9, 9, 9, 9, 8))
+  println (g 1 1)
+  println (g 9 4)
+  println (g 5 9)
+  println (g 9 8)
+  println (g 9 9)

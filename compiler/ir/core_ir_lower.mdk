@@ -17,6 +17,9 @@ import types.symbol_origins.{
 
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders}
+import ir.match_decision.{
+  boundedDecision, carmPat, treeFailSite, treeFailSiteOpt, withFailSite
+}
 import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
 import ir.core_opt_devirt.{directSoleImpl}
@@ -397,11 +400,9 @@ lowerMatch facts site cscrut rawArms =
 
 lowerMatchErased : ProgramFacts -> Loc -> CExpr -> List Arm -> CExpr
 lowerMatchErased facts site cscrut arms
-  | any armOr arms =
-    let carms = lowerOrArms facts 0 arms
-    CDecision cscrut carms (compileArmsC (NoArm site) carms)
+  | any armOr arms = decisionOver (NoArm site) cscrut (lowerOrArms facts 0 arms)
   | allList armTreeable arms =
-    CDecision cscrut (map (lowerArm facts) arms) (compileArms (NoArm site) arms)
+    decisionOver (NoArm site) cscrut (map (lowerArm facts) arms)
   | otherwise = CMatch cscrut (map (lowerArm facts) arms)
 
 -- A non-recursive `let` whose pattern can miss lowers to a one-arm decision whose
@@ -505,8 +506,7 @@ orDecision : ProgramFacts ->
   CExpr
 orDecision facts site scrut pat body tail =
   let cands = map (p => (p, [])) (orCandidates pat)
-  let arms = candidateArms facts 0 cands body ++ tail
-  CDecision scrut arms (compileArmsC site arms)
+  decisionOver site scrut (candidateArms facts 0 cands body ++ tail)
 
 -- A clause whose parameters hold or-patterns, as the clauses that test them.  A
 -- body that can fall through to the next clause (a guarded body) is repeated
@@ -612,17 +612,6 @@ treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
 treeablePat (PAnn _ _) = False
 
-compileArms : FailSite -> List Arm -> CTree
-compileArms site arms =
-  compileTree site (map armHasGuard arms) (initialRows arms 0)
-
--- an arm whose pattern (recursively) contains PRng or PRec may not match the
--- scrutinee at the leaf even though the matrix treated it as a wildcard — the
--- tree leaf must therefore be a CTGuard (fall-through on matchPat failure) rather
--- than a CTLeaf (which assumes the pattern is guaranteed to match the scrutinee).
-armHasGuard : Arm -> Bool
-armHasGuard (Arm pat gs _) = isNonEmptyL gs || patNeedsGuard pat
-
 -- Whether a leaf that selects this pattern must test it again: the matrix saw a
 -- wildcard where the pattern can still miss.
 export
@@ -636,13 +625,6 @@ patNeedsGuard (PTuple ps) = anyList patNeedsGuard ps
 patNeedsGuard (PAs _ _ _ p) = patNeedsGuard p
 patNeedsGuard (POr _) = True
 patNeedsGuard (PVar _ _ _ | PWild | PLit _ | PAnn _ _) = False
-
--- one matrix row per arm: its (canonicalised) pattern as a single column, paired
--- with the arm's index (the leaves carry it back to the original CArm).
-initialRows : List Arm -> Int -> List (List Pat, Int)
-initialRows [] _ = []
-initialRows ((Arm pat _ _) :: rest) i =
-  ([canonPat pat], i) :: initialRows rest (i + 1)
 
 -- ── the Maranget recursion, emitting a tree (mirrors exhaust.mdk's matrix ops,
 -- re-implemented here over index-carrying rows since exhaust's are stage-local).
@@ -661,45 +643,26 @@ initialRows ((Arm pat _ _) :: rest) i =
 export
 compileTree : FailSite -> List Bool -> List (List Pat, Int) -> CTree
 compileTree site guards rows =
-  withFailSite site (compileTreeG (guardSet 0 guards omEmpty) rows)
+  optionOr (CTFail site) (compileTreeWithin None site guards rows)
 
--- [t] with every miss leaf raising [site].
-withFailSite : FailSite -> CTree -> CTree
-withFailSite site (CTFail _) = CTFail site
-withFailSite _ (CTLeaf i) = CTLeaf i
-withFailSite site (CTGuard i t) = CTGuard i (withFailSite site t)
-withFailSite site (CTSwitch bs d) =
-  CTSwitch (map (failSiteBranch site) bs) (withFailSite site d)
-withFailSite site (CTDrop t) = CTDrop (withFailSite site t)
+-- `compileTree`, or None when the tree takes more nodes than [bound] allows.
+compileTreeWithin : Option Int ->
+  FailSite ->
+  List Bool ->
+  List (List Pat, Int) ->
+  Option CTree
+compileTreeWithin bound site guards rows =
+  let spare = Ref (optionOr maxTreeNodes bound)
+  let tree = compileTreeG spare (guardSet 0 guards omEmpty) rows
+  if !spare < 0 && isSome bound then None else Some (withFailSite site tree)
 
-failSiteBranch : FailSite -> CTBranch -> CTBranch
-failSiteBranch site (CTBranch h t) = CTBranch h (withFailSite site t)
-
--- The site [t]'s misses raise (every miss leaf of one tree carries the same one);
--- an unlocated `NoArm` when it has none.
-treeFailSite : CTree -> FailSite
-treeFailSite t = match treeFailSiteOpt t
-  Some s => s
-  None => NoArm noDeclLoc
-
-treeFailSiteOpt : CTree -> Option FailSite
-treeFailSiteOpt (CTFail s) = Some s
-treeFailSiteOpt (CTLeaf _) = None
-treeFailSiteOpt (CTGuard _ t) = treeFailSiteOpt t
-treeFailSiteOpt (CTSwitch bs d) = match firstBranchFailSite bs
-  Some s => Some s
-  None => treeFailSiteOpt d
-treeFailSiteOpt (CTDrop t) = treeFailSiteOpt t
-
-firstBranchFailSite : List CTBranch -> Option FailSite
-firstBranchFailSite [] = None
-firstBranchFailSite ((CTBranch _ t) :: rest) = match treeFailSiteOpt t
-  Some s => Some s
-  None => firstBranchFailSite rest
+-- No tree a machine can hold has as many nodes.
+maxTreeNodes : Int
+maxTreeNodes = 4611686018427387903
 
 -- Guarded ARM INDICES as an `OrdMap Unit` membership set: O(log N) per leaf
 -- lookup where the `List Bool` walk was O(arm index).  Built once per
--- `compileTree` entry (twice per match at most — see `compileArms`), never
+-- `compileTree` entry (twice per match at most — see `compileArmsC`), never
 -- inside the recursion.  `nthBool guards i` was `False` for any `i` past the
 -- list's end, so an index absent from the set reads exactly as it did.
 guardSet : Int -> List Bool -> OrdMap Unit -> OrdMap Unit
@@ -708,27 +671,35 @@ guardSet i (True :: rest) acc =
   guardSet (i + 1) rest (omInsert (intToString i) () acc)
 guardSet i (False :: rest) acc = guardSet (i + 1) rest acc
 
-compileTreeG : OrdMap Unit -> List (List Pat, Int) -> CTree
-compileTreeG _ [] = CTFail (NoArm noDeclLoc)
-compileTreeG guards (row :: rest) = compileRows guards row rest (row :: rest)
+-- [spare] is how many nodes may still be made; once it is below zero the tree
+-- is given up, and what is returned stands for nothing.
+compileTreeG : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
+compileTreeG _ _ [] = CTFail (NoArm noDeclLoc)
+compileTreeG spare guards (row :: rest) =
+  if !spare < 0 then
+    CTFail (NoArm noDeclLoc)
+  else
+    spare := !spare - 1
+    compileRows spare guards row rest (row :: rest)
 
-compileRows : OrdMap Unit ->
+compileRows : Ref Int ->
+  OrdMap Unit ->
   (List Pat, Int) ->
   List (List Pat, Int) ->
   List (List Pat, Int) ->
   CTree
-compileRows guards (pats, i) rest rows
-  | allWild pats = leafOrGuard guards i rest
-  | anyList rowHasCon rows = buildConSwitch guards rows
-  | anyList rowHasLit rows = buildLitSwitch guards rows
-  | otherwise = CTDrop (compileTreeG guards (map dropHead rows))
+compileRows spare guards (pats, i) rest rows
+  | allWild pats = leafOrGuard spare guards i rest
+  | anyList rowHasCon rows = buildConSwitch spare guards rows
+  | anyList rowHasLit rows = buildLitSwitch spare guards rows
+  | otherwise = CTDrop (compileTreeG spare guards (map dropHead rows))
 
 -- the first (highest-priority still-viable) row matches everything reaching
 -- here: a guarded clause becomes a CTGuard whose failure resumes at `rest`; an
 -- unguarded one terminates (later rows are unreachable, exactly as ordered).
-leafOrGuard : OrdMap Unit -> Int -> List (List Pat, Int) -> CTree
-leafOrGuard guards i rest
-  | omHasKey (intToString i) guards = CTGuard i (compileTreeG guards rest)
+leafOrGuard : Ref Int -> OrdMap Unit -> Int -> List (List Pat, Int) -> CTree
+leafOrGuard spare guards i rest
+  | omHasKey (intToString i) guards = CTGuard i (compileTreeG spare guards rest)
   | otherwise = CTLeaf i
 
 -- #408: the switch's rows are bucketed by head in ONE pass and each branch is
@@ -739,45 +710,49 @@ leafOrGuard guards i rest
 -- `c2 == c`), so it is invisible to both the op arm and the alloc arm of
 -- perf_scaling and only surfaced once diff_compiler_stage_ir_scaling.sh graded
 -- per-stage Callgrind Ir.  See `conBuckets` for the wildcard/ordering argument.
-buildConSwitch : OrdMap Unit -> List (List Pat, Int) -> CTree
-buildConSwitch guards rows =
+buildConSwitch : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
+buildConSwitch spare guards rows =
   let buckets = conBuckets 0 rows omEmpty
   let wilds = wildTailRows 0 rows
   CTSwitch
-    (map (conBranch guards buckets wilds) (distinctConHeads rows))
-    (compileTreeG guards (defaultMatrix rows))
+    (map (conBranch spare guards buckets wilds) (distinctConHeads rows))
+    (compileTreeG spare guards (defaultMatrix rows))
 
-conBranch : OrdMap Unit ->
+conBranch : Ref Int ->
+  OrdMap Unit ->
   OrdMap (List (Int, (List Pat, Int))) ->
   List (Int, (List Pat, Int)) ->
   (String, Int) ->
   CTBranch
-conBranch guards buckets wilds (c, a) =
+conBranch spare guards buckets wilds (c, a) =
   CTBranch
     (decodeHead c a)
     (compileTreeG
+      spare
       guards
       (mergeByOrd (reverseL (bucketRows c buckets)) (map (padWildRow a) wilds)))
 
-buildLitSwitch : OrdMap Unit -> List (List Pat, Int) -> CTree
-buildLitSwitch guards rows =
+buildLitSwitch : Ref Int -> OrdMap Unit -> List (List Pat, Int) -> CTree
+buildLitSwitch spare guards rows =
   let buckets = litBuckets 0 rows omEmpty
   let wilds = wildTailRows 0 rows
   CTSwitch
-    (map (litBranch guards buckets wilds) (distinctLits rows))
-    (compileTreeG guards (defaultMatrix rows))
+    (map (litBranch spare guards buckets wilds) (distinctLits rows))
+    (compileTreeG spare guards (defaultMatrix rows))
 
 -- Literal heads have arity 0, so a wildcard row contributes its tail unpadded —
 -- exactly what the old `specLitRow _ (PWild::rest, i) = Some (rest, i)` did.
-litBranch : OrdMap Unit ->
+litBranch : Ref Int ->
+  OrdMap Unit ->
   OrdMap (List (Int, (List Pat, Int))) ->
   List (Int, (List Pat, Int)) ->
   Lit ->
   CTBranch
-litBranch guards buckets wilds l =
+litBranch spare guards buckets wilds l =
   CTBranch
     (HLit l)
     (compileTreeG
+      spare
       guards
       (mergeByOrd (reverseL (bucketRows (litKey l) buckets)) wilds))
 
@@ -858,7 +833,7 @@ eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
 eraseByteGuard g = g
 
 -- exported for the LLVM backend (slice 7): impl-method clauses are canonicalised
--- into the matrix form before `compileTree` (same as `initialRows` does for match
+-- into the matrix form before `compileTree` (same as `cInitialRows` does for match
 -- arms) — part of the shared backend-neutral decision-tree pass (Axis-1).
 export
 canonPat : Pat -> Pat
@@ -2880,10 +2855,7 @@ rewriteExprRP fo (CMatch scrut arms) =
   CMatch (rewriteExprRP fo scrut) (map (rewriteArmRP fo) arms)
 rewriteExprRP fo (CDecision scrut arms tree) =
   let arms2 = map (rewriteArmRP fo) arms
-  CDecision
-    (rewriteExprRP fo scrut)
-    arms2
-    (compileArmsC (treeFailSite tree) arms2)
+  decisionOver (treeFailSite tree) (rewriteExprRP fo scrut) arms2
 rewriteExprRP fo (CIf c t e) =
   CIf (rewriteExprRP fo c) (rewriteExprRP fo t) (rewriteExprRP fo e)
 rewriteExprRP fo (CBinPrim op l r tag site) =
@@ -3119,11 +3091,23 @@ bindUpdateTemps fields body base =
     base
     (bindFieldTemps fields body)
 
--- recompile a CDecision's tree from rewritten arms (same call lowerMatch makes).
 compileArmsC : FailSite -> List CArm -> CTree
-compileArmsC site arms =
-  compileTree site (map carmHasGuard arms) (cInitialRows arms 0)
+compileArmsC site arms = optionOr (CTFail site) (armsWithin site None arms)
 
+armsWithin : FailSite -> Option Int -> List CArm -> Option CTree
+armsWithin site bound arms =
+  compileTreeWithin bound site (map carmHasGuard arms) (cInitialRows arms 0)
+
+-- The decision of [arms] over [scrut], in as many trees as keep it small
+-- (`ir.match_decision`).
+decisionOver : FailSite -> CExpr -> List CArm -> CExpr
+decisionOver site =
+  boundedDecision (n => armsWithin site (Some n)) (compileArmsC site)
+
+-- an arm whose pattern (recursively) contains PRng or PRec may not match the
+-- scrutinee at the leaf even though the matrix treated it as a wildcard — the
+-- tree leaf must therefore be a CTGuard (fall-through on matchPat failure) rather
+-- than a CTLeaf (which assumes the pattern is guaranteed to match the scrutinee).
 carmHasGuard : CArm -> Bool
 carmHasGuard (CArm pat gs _) = isNonEmptyL gs || patNeedsGuard pat
 carmHasGuard (CArmAlt pat gs _) = isNonEmptyL gs || patNeedsGuard pat
@@ -3132,10 +3116,6 @@ cInitialRows : List CArm -> Int -> List (List Pat, Int)
 cInitialRows [] _ = []
 cInitialRows (arm :: rest) i =
   ([canonPat (carmPat arm)], i) :: cInitialRows rest (i + 1)
-
-carmPat : CArm -> Pat
-carmPat (CArm pat _ _) = pat
-carmPat (CArmAlt pat _ _) = pat
 
 -- the top-level function-group half of lowerProgramWithFacts, exposed for the
 -- multi-module driver (core_ir_eval.cevalModules), which lowers each module's
