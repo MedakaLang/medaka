@@ -2628,8 +2628,7 @@ fi
 # The OTHER narrowing direction, and the one that decides how broad the new guard is:
 # a matching impl in the same module (`iface`) but with NO `requires` needs no
 # dictionary at all (R5 measured `define i64 @mdk_nest__nest(i64 %arg0)`, arity 1), so
-# it must still compile and RUN.  `unroutedGroundReqs` is deliberately narrower than
-# Door 4's own guard for exactly this program.
+# it must still compile and RUN.
 mkdir -p "$TMP/d4c"
 cp "$TMP/d4b/nest.mdk"  "$TMP/d4c/nest.mdk"
 cp "$TMP/d4b/main.mdk"  "$TMP/d4c/main.mdk"

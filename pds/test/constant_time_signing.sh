@@ -34,6 +34,11 @@ trap cleanup EXIT HUP INT TERM
 checked=0
 pass() { checked=$((checked + 1)); printf 'ok %s - %s\n' "$checked" "$1"; }
 fail() { printf 'not ok %s - %s\n' "$((checked + 1))" "$1" >&2; exit 1; }
+# A list's grade. A lambda's number counts the lambdas its module lifts before it, so
+# one more elsewhere in the module moves it: the grade reads the name without it.
+grade_list() {
+  sed -E 's/^(mdk\.gen\.lambda\.[0-9a-f]+\.\.)[0-9]+/\1N/' "$1" | cksum
+}
 blob_hash() { cksum "$1" | awk '{print $1 " " $2}'; }
 
 write_internal_claimed_source_files() {
@@ -786,7 +791,7 @@ index_ir_functions "$IR"
 pass 'native internal carrier retains the exact signature plus candidate-1/exhaustion and raw rejection witnesses'
 
 collect_full_closure mdk_lib_secp256k1__ecdsaSignDigestForTest
-closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
+closure_grade=$(grade_list "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # Re-derived when `sha256AssumeByteDomain` was parameterized into
 # `sha256ResumeFrom` (State/prior-byte-count) plus its zero-offset
 # caller (S-hmac-midstate). Measured against the previous closure, symbol by
@@ -906,10 +911,10 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # Re-derived when the walk began to follow every mention of a definition rather
 # than each `call i64` alone, symbol by symbol against the 100 above. Two enter
 # and none leaves: the byte accessor `processFullBlocks` passes to
-# `compressBlock` (`mdk.gen.lambda.<crypto.sha256>..4`, which reads a message
+# `compressBlock` (`mdk.gen.lambda.<crypto.sha256>..N`, which reads a message
 # byte) and `mdk.vectorcall.1`, the adapter an unknown call enters it through.
 # No narrow-result worker is reachable today. 102 definitions.
-[ "$closure_grade" = '2669653812 3028' ] || fail "emitted transitive closure drifted ($closure_grade)"
+[ "$closure_grade" = '2629888741 3028' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -933,7 +938,7 @@ pass 'secret signCandidate LLVM closure excludes byteArrayOk/byteRangeGo and con
 cp "$WORK/signing-full-closure.lst" "$WORK/full-closure.lst"
 
 write_control_manifest > "$WORK/control.manifest"
-control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
+control_grade=$(grade_list "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # Same closure change as above (S-hmac-midstate). Measured row-wise: the
 # `mdk_crypto_sha256__buildTail` row is gone, `mdk_crypto_sha256__sha256ResumeFrom`
 # gains a row identical in shape to the one `mdk_crypto_sha256__sha256AssumeByteDomain`
@@ -1102,7 +1107,7 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # and one trap, the overflow check of the public offset `base + j`; the adapter
 # is straight-line. A `switch` counts in the branch column with `br i1`; no
 # definition in the closure has one.
-[ "$control_grade" = '906317541 4688' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+[ "$control_grade" = '1701481707 4688' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -1346,8 +1351,8 @@ do
   grep -F -q "$symbol" "$WORK/full-closure.lst" || fail "public union manifest contains $symbol"
 done
 write_control_manifest > "$WORK/public-control.manifest"
-public_closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
-public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " " $2}')
+public_closure_grade=$(grade_list "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
+public_control_grade=$(grade_list "$WORK/public-control.manifest" | awk '{print $1 " " $2}')
 # Re-derived for SecretKey's at-rest Bytes representation, measured row by row
 # against the previous 189-row union. Two definitions entered (189 -> 191):
 # sign.secretScalar (1 branch, the public SecretKey tag; 2 calls, toArray and
@@ -1439,7 +1444,7 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # Re-derived for the walk that follows every mention: the same two symbols enter
 # as in the internal grades above (112 -> 114, none leaves) with the same two
 # control rows, and no other row moved.
-if [ "$public_closure_grade" != '2296455904 3383' ] || [ "$public_control_grade" != '4257459811 5240' ]; then
+if [ "$public_closure_grade" != '2893236926 3383' ] || [ "$public_control_grade" != '3433186204 5240' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"
