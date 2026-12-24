@@ -8672,14 +8672,23 @@ argParam i = LlvmParam "i64" ("%arg" ++ intToString i)
 closParam : LlvmParam
 closParam = LlvmParam "i64" "%clos"
 
--- bind each positional param to its `%argK` operand under a synthetic name aK
+-- The name a clause group's parameter `i` is bound to while its patterns are
+-- tested.  A lifted lambda's captures share the environment with these names, so
+-- the prefix is one no source binder can spell.
+clauseParamName : Int -> String
+clauseParamName i = clauseParamPrefix ++ intToString i
+
+clauseParamPrefix : String
+clauseParamPrefix = "$a"
+
+-- bind each positional param to its `%argK` operand under its synthetic name
 -- (the names the synthetic scrutinee CVars reference).
 implParamEnv : Int -> Int -> OrdMap (String, LTy)
 implParamEnv n i
   | i >= n = omEmpty
   | otherwise =
     omInsert
-      ("a" ++ intToString i)
+      (clauseParamName i)
       ("%arg" ++ intToString i, LTInt)
       (implParamEnv n (i + 1))
 
@@ -8709,7 +8718,7 @@ implParamEnvByPos tag positions n i0 = go i0
       | i >= n = omEmpty
     go i =
       let ty = if listContains positions i then tagToLTy tag else LTInt
-      omInsert ("a" ++ intToString i) ("%arg" ++ intToString i, ty) (go (i + 1))
+      omInsert (clauseParamName i) ("%arg" ++ intToString i, ty) (go (i + 1))
 
 listContains : List Int -> Int -> Bool
 listContains [] _ = False
@@ -8784,7 +8793,7 @@ paramEnvByPos ((PVar x _ _) :: rest) [] i =
 paramEnvByPos _ _ _ = omEmpty
 
 -- the shared decision-tree body for a coalesced multi-clause group (impl methods
--- AND top-level fns, slice 2/E1a).  `env` binds the synthetic `aK` scrutinee
+-- AND top-level fns, slice 2/E1a).  `env` binds the synthetic `$aK` scrutinee
 -- params to their `%argK` operands at the caller's chosen LTy (impl: all LTInt;
 -- top-level fn: the inferred signature param types).
 --
@@ -8913,7 +8922,7 @@ chainNextLabel e _ _ = "clause" ++ intToString (freshLocal e)
 implScrutVars : Int -> Int -> List CExpr
 implScrutVars n i
   | i >= n = []
-  | otherwise = CVar ("a" ++ intToString i) AGlobal :: implScrutVars n (i + 1)
+  | otherwise = CVar (clauseParamName i) AGlobal :: implScrutVars n (i + 1)
 
 -- one match arm per clause: arity 1 uses the lone pattern directly; arity ≥2
 -- keeps the clause's params as a `PTuple` — NOT because a tuple cell exists (it
@@ -9205,7 +9214,7 @@ emitRecLamDefine e env lamName f pats captured body =
 
 -- E2b — emit a lifted lambda whose params are NON-variable patterns, into the side
 -- buffer (same swap discipline as emitLamDefine).  Captures load from `%clos`
--- fields 1.., the patterned params are the synthetic `aK` scrutinee words
+-- fields 1.., the patterned params are the synthetic `$aK` scrutinee words
 -- (`%argK`, via `implParamEnv`), and the SINGLE clause's body is lowered by
 -- `emitTailClauseTree` — the SAME decision-tree path the patterned top-level fns use
 -- (E1a) — so a tuple/constructor param binds its vars via `bindPattern` and the
@@ -11647,8 +11656,7 @@ trmcReloadParams e (slot :: rest) tys i =
   let ty = match tys
     t :: _ => t
     [] => LTInt
-  ("a" ++ intToString i, (r, ty))
-    :: trmcReloadParams e rest (trmcTail tys) (i + 1)
+  (clauseParamName i, (r, ty)) :: trmcReloadParams e rest (trmcTail tys) (i + 1)
 
 trmcTail : List a -> List a
 trmcTail [] = []
@@ -12016,7 +12024,7 @@ emitGDispMembers e (m :: rest) =
 
 -- a member's entry block: reload its arity-many slots (typed from its inferred
 -- sig, LTInt-padded — the same trmcReloadParams the Stage-1 loop head uses,
--- binding the synthetic `aK` scrutinee names), then run the ordinary dispatch:
+-- binding the synthetic `$aK` scrutinee names), then run the ordinary dispatch:
 -- a single all-PVar clause descends its body directly (emitGDispBody); anything
 -- else reuses emitClauseTree verbatim (its emitLeaf/emitGuardedArm are
 -- gDispCtx-aware).  Each member's clause chain is emitted with "" as its outer
@@ -12192,7 +12200,7 @@ gDispDropMembers e ((n, v) :: rest) =
   else
     (n, v) :: gDispDropMembers e rest
 
--- like implParamEnv, but types each synthetic `aK` scrutinee param from the fn's
+-- like implParamEnv, but types each synthetic `$aK` scrutinee param from the fn's
 -- inferred signature param types (FnSig ts) instead of defaulting to LTInt.
 -- Params past the signature length (or with no sig) fall back to LTInt.
 implParamEnvTyped : Int -> List LTy -> Int -> OrdMap (String, LTy)
@@ -12200,12 +12208,12 @@ implParamEnvTyped n _ i
   | i >= n = omEmpty
 implParamEnvTyped n (ty :: tys) i =
   omInsert
-    ("a" ++ intToString i)
+    (clauseParamName i)
     ("%arg" ++ intToString i, ty)
     (implParamEnvTyped n tys (i + 1))
 implParamEnvTyped n [] i =
   omInsert
-    ("a" ++ intToString i)
+    (clauseParamName i)
     ("%arg" ++ intToString i, LTInt)
     (implParamEnvTyped n [] (i + 1))
 
@@ -14879,7 +14887,10 @@ slotVmEntry e key iface slot callee =
     emitVmBridgeArguments e (slotParamNames slot.contextDicts values)
     let args = slotGroupArguments e iface slot callee g values
     let types = patPosTys tag positions arity 0
-    let env = omFromPairs (zip (wordNames "a" arity 0) (zip args types)) omEmpty
+    let env =
+      omFromPairs
+        (zip (wordNames clauseParamPrefix arity 0) (zip args types))
+        omEmpty
     e.defaultReceiver := defaultReceiverOf e g
     setCurImplSelfFns
       e
