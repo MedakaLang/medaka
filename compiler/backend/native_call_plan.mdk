@@ -365,10 +365,11 @@ hostLeaves = [
 ]
 
 -- Calls the VM binds but never forwards to the runtime, as the evaluator binds
--- them: a guest program must not rewrite the host's abort report.
+-- them: a guest program must not rewrite the host's output channel or its abort
+-- report.
 export
 inertCalls : List String
-inertCalls = ["setAbortReport"]
+inertCalls = ["setAbortReport", "stashRunStdout", "enableRunStdoutFlush"]
 
 export
 nativeArgumentType : NativeArgument -> AbiType

@@ -1,5 +1,5 @@
 # META
-source_lines=1500
+source_lines=1501
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -459,7 +459,8 @@ extern sliceError : Int -> Int -> a
 -- `enableRunStdoutFlush` is called exactly once, only by the real
 -- `medaka run` CLI driver, never by the pure differential-oracle eval
 -- probes, which share this same source but never call it, so their captured
--- output is unaffected.
+-- output is unaffected.  Both do nothing when a program under `medaka run`
+-- calls them, so a guest cannot rewrite its host's output.
 extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 

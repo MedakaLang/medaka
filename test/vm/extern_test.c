@@ -520,12 +520,16 @@ static int output_boundary(const char *name, int to_stderr, int newline) {
   return to_stderr ? out_len == 0 && err_len == (ssize_t)length && !memcmp(stderr_bytes, expected, length) :
     err_len == 0 && out_len == (ssize_t)length && !memcmp(stdout_bytes, expected, length);
 }
-/* The abort report slots are private to the runtime, so inertness is read off
-   an abort: a real `setAbortReport` would put the note after the panic line (or
-   the template in its place); the adapter leaves the plain panic line alone. */
-static int abort_report_inert(void) {
-  const mdk_vm_extern *call = lookup("setAbortReport");
-  if (!call) return 0;
+/* The abort report slots and the stdout stash are private to the runtime, so
+   inertness is read off an abort: a real `setAbortReport` would put the note
+   after the panic line (or the template in its place), and a real
+   `stashRunStdout` armed by `enableRunStdoutFlush` would write its chunk to
+   stdout, which is the same pipe here; the adapters leave the plain panic line
+   alone. */
+static int run_hooks_inert(void) {
+  const mdk_vm_extern *call = lookup("setAbortReport"), *stash = lookup("stashRunStdout"),
+    *enable = lookup("enableRunStdoutFlush");
+  if (!call || !stash || !enable) return 0;
   int err[2];
   if (pipe(err)) return 0;
   if (fflush(NULL)) { close(err[0]); close(err[1]); return 0; }
@@ -533,8 +537,10 @@ static int abort_report_inert(void) {
   pid_t child = fork();
   if (child == 0) {
     GC_atfork_child();
-    if (dup2(err[1], STDERR_FILENO) < 0) _exit(2);
+    if (dup2(err[1], STDERR_FILENO) < 0 || dup2(err[1], STDOUT_FILENO) < 0) _exit(2);
     close(err[0]); close(err[1]);
+    mdk_vm_word unit = 1, chunk = mdk_runtime_string("guest chunk"), done;
+    if (!enable->invoke(&unit, &done, NULL) || !stash->invoke(&chunk, &done, NULL)) _exit(3);
     mdk_vm_word args[] = {mdk_runtime_string("guest note"), mdk_runtime_string("{\"x\":1}")}, result;
     if (!call->invoke(args, &result, NULL) || result != 1) _exit(3);
     mdk_panic_source(mdk_runtime_string("boom"), NULL);
@@ -550,6 +556,7 @@ static int abort_report_inert(void) {
   if (length <= 0 || !WIFEXITED(status) || WEXITSTATUS(status) == 0 || WEXITSTATUS(status) == 3) return 0;
   bytes[length] = 0;
   return strstr((char *)bytes, "[E-PANIC]: boom") && !strstr((char *)bytes, "guest note") &&
+    !strstr((char *)bytes, "guest chunk") &&
     !strstr((char *)bytes, "\"x\"");
 }
 static int output_boundaries(void) {
@@ -605,7 +612,7 @@ done:
 }
 
 int vm_extern_tests(void) {
-  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !abort_report_inert()) goto fail;
+  if (!boundary_tests() || !text_boundaries() || !float_string_boundary() || !file_boundaries() || !adapter_rows() || !output_boundaries() || !run_hooks_inert()) goto fail;
   if (!append_rows()) goto fail;
   object valid = fixture("intToString", MDK_BC_KIND_INT, (uint64_t)-42);
   if (!string_result(valid, "-42") || !string_result(fixture("floatToString", MDK_BC_KIND_FLOAT, UINT64_C(0x4045000000000000)), "42.0")) goto fail;
