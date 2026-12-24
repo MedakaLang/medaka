@@ -14,6 +14,7 @@ import backend.llvm_emit.{
   RawKind(..),
   RawWorker(..),
   noUnitFacts,
+  mergedUnitFacts,
   encodeUnitFacts,
   decodeUnitFacts,
 }
@@ -217,4 +218,51 @@ test "every truncation of a text is refused" =
   expectAll [
     expectEqual [text] (accepted [text]),
     expectEqual [] (accepted (map prefix [0..arrayLength chars - 1])),
+  ]
+
+arityIn : UnitFacts -> String -> Option Int
+arityIn facts name =
+  map ((fn : ForeignFn) => fn.ffArity) (omLookup name facts.ufFunctions)
+
+-- A unit is lowered from the facts of every unit it sees, and the order they
+-- are given in is the order they were emitted in.
+test "merged facts take the later unit's row for a name two units hold" =
+  let first = { noUnitFacts |
+    ufFunctions =
+      omFromPairs
+        [
+          ("shared", ForeignFn 1 (FnSig [LTInt] LTInt) None None False),
+          ("a.only", ForeignFn 2 (FnSig [] LTStr) None None False),
+        ]
+        omEmpty,
+    ufValues = omFromPairs [("v", (LTInt, None))] omEmpty,
+    ufInits = ["a"],
+  }
+  let second = { noUnitFacts |
+    ufFunctions =
+      omFromPairs
+        [
+          ("z.only", ForeignFn 3 (FnSig [] LTBool) None None False),
+          ("shared", ForeignFn 7 (FnSig [LTStr] LTStr) None None True),
+        ]
+        omEmpty,
+    ufValues = omFromPairs [("v", (LTU64, Some LTI64))] omEmpty,
+    ufInits = ["z"],
+  }
+  let merged = mergedUnitFacts [first, noUnitFacts, second]
+  let swapped = mergedUnitFacts [second, first]
+  expectAll [
+    expectEqual ["a.only", "shared", "z.only"] (omKeys merged.ufFunctions),
+    expectEqual (Some 7) (arityIn merged "shared"),
+    expectEqual (Some 1) (arityIn swapped "shared"),
+    expectEqual (Some 2) (arityIn merged "a.only"),
+    expectEqual (Some 3) (arityIn merged "z.only"),
+    expectEqual
+      (Some (valueText (LTU64, Some LTI64)))
+      (map valueText (omLookup "v" merged.ufValues)),
+    expectEqual ["a", "z"] merged.ufInits,
+    expectEqual ["z", "a"] swapped.ufInits,
+    expectEqual
+      (encodeUnitFacts noUnitFacts)
+      (encodeUnitFacts (mergedUnitFacts [])),
   ]

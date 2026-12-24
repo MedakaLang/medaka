@@ -2505,7 +2505,20 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
       emitPhase perfOn "clang" (tClang - tRtObj) inputAbs
       match ccRes
         Err e => buildErr "error: linking \{inputAbs} failed\n\{e}"
-        Ok _ => buildOk "built \{inputAbs} -> \{outPath}"
+        Ok _ => match unlinkedOutput cc outPath
+          Some why => buildErr "error: linking \{inputAbs} failed\n\{why}"
+          None => buildOk "built \{inputAbs} -> \{outPath}"
+
+-- What is wrong with [outPath] after a link [cc] reported as done: no file
+-- there, or an empty one.  The build would otherwise exit 0 with nothing to
+-- run.  A path that is not a regular file (`-o /dev/null`) is left alone.
+unlinkedOutput : String -> String -> <IO> Option String
+unlinkedOutput cc outPath = match statFile outPath
+  Err why => Some "\{cc} exited 0 and left no program at \{outPath}: \{why}"
+  Ok (0, _, True, _) =>
+    Some
+      "\{cc} exited 0 and left \{outPath} empty (0 bytes). Another process may have written the same path at the same time; if a second run fails the same way, report the command line."
+  Ok _ => None
 
 -- A link against libgc.a that fails is retried once against the shared library,
 -- so an archive this toolchain cannot link (non-PIC, or another compiler's LTO

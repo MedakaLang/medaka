@@ -125,6 +125,88 @@ sweepNew root work = "\{root}/medaka_build_sweepnew_\{replaceAll "/" "_" work}"
 sweepBin : String -> String
 sweepBin work = "\{work}/tempdir_sweep.bin"
 
+-- A C compiler that reports success and compiles nothing: an empty object for
+-- a `-c` call or a probe, and for the link what `FAKECC_LINK` says, an empty
+-- file (`empty`) or no file.
+silentCc : String
+silentCc =
+  """
+#!/bin/sh
+out=""; compile=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -c) compile=1 ;;
+    -o) out="$2"; shift ;;
+  esac
+  shift
+done
+[ -n "$out" ] || exit 0
+if [ "$compile" = 1 ]; then : > "$out"; exit 0; fi
+case "$out" in *probe*) : > "$out"; exit 0 ;; esac
+[ "${FAKECC_LINK:-}" = empty ] && : > "$out"
+exit 0
+"""
+
+-- The program and the executable `silentCc` at [cc], under [work].
+silentSetup : String -> String -> <Exec, IO, FileWrite> Result String Unit
+silentSetup work cc = match writeFile "\{work}/hi.mdk" "main = println \"hi\"\n"
+  Err e => Err "could not write the program: \{e}"
+  Ok _ => match writeFile cc silentCc
+    Err e => Err "could not write the compiler: \{e}"
+    Ok _ => match boundedVerb "chmod" ["+x", cc]
+      Err e => Err "could not chmod the compiler: \{e}"
+      Ok (0, _, _) => Ok ()
+      Ok (code, _, err) => Err "chmod exited \{intToString code}: \{err}"
+
+-- `build` of a one-line program with `silentCc` as the C compiler, linking as
+-- [mode] says: the exit code, the output and whether the program is there.
+-- The object cache is off, so that no object this compiler made reaches the
+-- box's cache.
+silentLink : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, Bool)
+silentLink work mode =
+  let cc = "\{work}/silentcc"
+  let out = "\{work}/out.\{mode}"
+  match silentSetup work cc
+    Err e => Err e
+    Ok _ => match boundedInTree 600 "env" [
+      "CC=\{cc}",
+      "FAKECC_LINK=\{mode}",
+      "MEDAKA_NO_OBJ_CACHE=1",
+      medakaBin (),
+      "build",
+      "\{work}/hi.mdk",
+      "-o",
+      out,
+    ]
+      Err e => Err "could not spawn build: \{e}"
+      Ok (code, stdout, stderr) => Ok (code, stdout ++ stderr, fileExists out)
+
+-- MedakaLang/medaka#3060: a build once exited 0 with a 0-byte binary.
+test "build_cmd: a link that reports success and leaves no program fails the build" = withScratchDir
+  (work => match silentLink work "missing"
+    Err e => fail e
+    Ok (code, text, present) => expectAll [
+      expectEqual 1 code,
+      expectEqual False present,
+      expectTextContainsAll
+        ["error: linking", "exited 0 and left no program at", "out.missing"]
+        text,
+      expectEqual False (contains "built " text),
+    ])
+
+test "build_cmd: a link that reports success and leaves an empty file fails the build" = withScratchDir
+  (work => match silentLink work "empty"
+    Err e => fail e
+    Ok (code, text, _) => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        ["error: linking", "exited 0 and left", "out.empty empty (0 bytes)"]
+        text,
+      expectEqual False (contains "built " text),
+    ])
+
 test "build_cmd: each top-level fixture builds natively and matches its golden" = withScratchDir
   (work => match fixtureStems (fixtures ())
     Err e => fail "could not list fixtures: \{e}"
