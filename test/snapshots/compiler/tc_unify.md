@@ -1,5 +1,5 @@
 # META
-source_lines=3612
+source_lines=3628
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -364,6 +364,23 @@ unifyIndexInOrder mctx qa qb = match (qa, qb)
   (a, b) =>
     wantAuthorityWith mctx True a b
     wantAuthorityWith mctx True b a
+
+-- Two qualifiers in an invariant slot are one authority: each lies within the
+-- other.  Two written bounds of different orders never are (`unifyIndex`),
+-- and that refusal names both, where the half that failed would name one as
+-- the bound of the other.  A variable is left to the solver, which gives each
+-- side of such an equation its own domain's top (`linkAuthvar`).
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
+unifyQualifiers mctx qa qb =
+  let a = authNorm qa
+  let b = authNorm qb
+  let written t = not (authHasVars t) && not (authIsTop t)
+  match indexOrders a b
+    Some orders if written a && written b =>
+      pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
+    _ =>
+      wantAuthority mctx qa qb
+      wantAuthority mctx qb qa
 
 -- The two orders of [a] and [b] when they differ.
 indexOrders : Authority -> Authority -> Option (String, String)
@@ -1264,8 +1281,7 @@ unifyN dyn (TEff r1) (TEff r2) = unifyIndexRow dyn r1 r2
 -- authorities must cover each other, in both directions, whatever the flow.
 unifyN dyn (TAuth qa) (TAuth qb) = unifyIndex dyn.dcModule qa qb
 unifyN dyn (TQual a qa) (TQual b qb) =
-  wantAuthority dyn.dcModule qa qb
-  wantAuthority dyn.dcModule qb qa
+  unifyQualifiers dyn.dcModule qa qb
   unifyIn dyn a b
 unifyN dyn (TQual a qa) b =
   wantAuthority dyn.dcModule (authTop (authDomainTop qa)) qa
@@ -3685,6 +3701,8 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyIndex" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoExpr (EMatch (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "orders")) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unifyIndexInOrder") (EVar "mctx")) (EVar "a")) (EVar "b")))))))
 (DTypeSig false "unifyIndexInOrder" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "unifyIndexInOrder" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EMatch (ETuple (EVar "qa") (EVar "qb")) (arm (PTuple (PCon "AVar" (PVar "a")) (PVar "b")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "a")) (EVar "b"))) (arm (PTuple (PVar "a") (PCon "AVar" (PVar "b"))) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "b")) (EVar "a")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "b")) (EVar "a"))) (arm (PTuple (PVar "a") (PVar "b")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EVar "mctx")) (EVar "True")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EVar "mctx")) (EVar "True")) (EVar "b")) (EVar "a")))))))
+(DTypeSig false "unifyQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
+(DFunDef false "unifyQualifiers" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoLet false true (PVar "written") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "t"))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EVar "t")))))) (DoExpr (EMatch (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "orders")) ((GBool (EBinOp "&&" (EApp (EVar "written") (EVar "a")) (EApp (EVar "written") (EVar "b"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qb")) (EVar "qa")))))))))
 (DTypeSig false "indexOrders" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "indexOrders" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "authOrder") (EVar "a")) (EApp (EVar "authOrder") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "oa")) (PCon "Some" (PVar "ob"))) ((GBool (EBinOp "/=" (EVar "oa") (EVar "ob")))) (EApp (EVar "Some") (ETuple (EVar "oa") (EVar "ob")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "substituteIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit")))))
@@ -3832,7 +3850,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyRow") (EVar "dyn")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TAuth" (PVar "qa")) (PCon "TAuth" (PVar "qb"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb")))
-(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qb")) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyQualifiers") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qb")))) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")))
@@ -4334,6 +4352,8 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyIndex" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoExpr (EMatch (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "orders")) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unifyIndexInOrder") (EVar "mctx")) (EVar "a")) (EVar "b")))))))
 (DTypeSig false "unifyIndexInOrder" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "unifyIndexInOrder" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EMatch (ETuple (EVar "qa") (EVar "qb")) (arm (PTuple (PCon "AVar" (PVar "a")) (PVar "b")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "a")) (EVar "b")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "a")) (EVar "b"))) (arm (PTuple (PVar "a") (PCon "AVar" (PVar "b"))) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "b")) (EVar "a")))) (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "b")) (EVar "a"))) (arm (PTuple (PVar "a") (PVar "b")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EVar "mctx")) (EVar "True")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EVar "mctx")) (EVar "True")) (EVar "b")) (EVar "a")))))))
+(DTypeSig false "unifyQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
+(DFunDef false "unifyQualifiers" ((PVar "mctx") (PVar "qa") (PVar "qb")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "authNorm") (EVar "qa"))) (DoLet false false (PVar "b") (EApp (EVar "authNorm") (EVar "qb"))) (DoLet false true (PVar "written") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "authHasVars") (EVar "t"))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EVar "t")))))) (DoExpr (EMatch (EApp (EApp (EVar "indexOrders") (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "orders")) ((GBool (EBinOp "&&" (EApp (EVar "written") (EVar "a")) (EApp (EVar "written") (EVar "b"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EApp (EVar "authorityOrderMsg") (EVar "a")) (EVar "b")) (EVar "orders")))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EVar "mctx")) (EVar "qb")) (EVar "qa")))))))))
 (DTypeSig false "indexOrders" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "indexOrders" ((PVar "a") (PVar "b")) (EMatch (ETuple (EApp (EVar "authOrder") (EVar "a")) (EApp (EVar "authOrder") (EVar "b"))) (arm (PTuple (PCon "Some" (PVar "oa")) (PCon "Some" (PVar "ob"))) ((GBool (EBinOp "/=" (EVar "oa") (EVar "ob")))) (EApp (EVar "Some") (ETuple (EVar "oa") (EVar "ob")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "substituteIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit")))))
@@ -4481,7 +4501,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a1")) (EVar "a2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyRow") (EVar "dyn")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "b1")) (EVar "b2")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) (EApp (EApp (EApp (EVar "unifyIndexRow") (EVar "dyn")) (EVar "r1")) (EVar "r2")))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TAuth" (PVar "qa")) (PCon "TAuth" (PVar "qb"))) (EApp (EApp (EApp (EVar "unifyIndex") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb")))
-(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qb")) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
+(DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyQualifiers") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "qa")) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PCon "TQual" (PVar "a") (PVar "qa")) (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qa")))) (EVar "qa"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PCon "TQual" (PVar "b") (PVar "qb"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantAuthority") (EFieldAccess (EVar "dyn") "dcModule")) (EApp (EVar "authTop") (EApp (EVar "authDomainTop") (EVar "qb")))) (EVar "qb"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DFunDef false "unifyN" ((PVar "dyn") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "typeMismatch") (EVar "dyn")) (EVar "a")) (EVar "b")))

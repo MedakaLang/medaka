@@ -184,6 +184,7 @@ tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> String -> List Kind -> List Ty -> Bool
 typeHeadsOf : Ty -> List TabKey
+unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError
 writesIo : EffAtomTy -> Bool

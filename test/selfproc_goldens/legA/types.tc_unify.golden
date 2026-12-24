@@ -232,6 +232,7 @@ unifyJoinRows : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyN : DynCtx -> Mono -> Mono -> Unit
 unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyParamsExpected : DynCtx -> List Mono -> List Mono -> Unit
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
 unifyRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
