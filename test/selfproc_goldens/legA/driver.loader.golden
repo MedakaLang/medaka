@@ -220,6 +220,8 @@ shadowRemedy : PackageNotes -> DepLine -> Shadowed -> String
 shadowText : PackageNotes -> String -> Shadowed -> String
 shadowedManifest : String -> String
 shadowedText : Shadowed -> String
+siblingPairFor : List String -> List (String, String, List Decl) -> String -> String -> <IO> List SiblingPair
+siblingPairsOf : List String -> List (String, String, List Decl) -> <IO> List SiblingPair
 siblingSubjectId : List (String, String) -> List String -> String -> <IO> Option String
 siblingSubjectName : String -> Option String
 siteFile : String -> String -> Option (String, Loc) -> String

@@ -32,6 +32,7 @@ import frontend.ast.{
   Loc,
   ModuleHome(..),
   ModuleId(..),
+  SiblingPair(..),
   moduleKey,
 }
 import frontend.parser.{
@@ -97,6 +98,7 @@ import driver.manifest_keys.{
   siteRootOf,
 }
 import support.util.{
+  anyList,
   contains,
   reverseL,
   startsWith,
@@ -2017,6 +2019,40 @@ siblingSubjectId deps roots path =
         else
           None)
     (siblingSubjectName (dropPrefix (stringLength cDir + 1) cPath))
+
+-- The graph's test sibling pairs: every module, wherever it
+-- sits in the graph, whose file is the test sibling of a module the graph loaded
+-- (`siblingSubjectId`, with the dependency roots the loader read for it).  They are
+-- read here, apart from the drivers that check a graph, so that a tool which only
+-- reads a graph's names (`tools/refindex.mdk`) imports no checker.
+export
+siblingPairsOf : List String ->
+  List (String, String, List Decl) ->
+  <IO> List SiblingPair
+siblingPairsOf roots mods =
+  flatMap ((mid, path, _) => siblingPairFor roots mods mid path) mods
+
+-- Module [mid]'s pair when the file at [path] is a test sibling whose subject is
+-- among [mods].  Only a `_test.mdk` file reads its project's dependency roots.
+export
+siblingPairFor : List String ->
+  List (String, String, List Decl) ->
+  String ->
+  String ->
+  <IO> List SiblingPair
+siblingPairFor roots mods mid path =
+  if endsWith "_test.mdk" (canonicalOrSelf path) then
+    let home = entryDirOfRoots roots path
+    let deps = readDeps (findProjectRootOrSelf home)
+    match siblingSubjectId deps roots path
+      Some subject =>
+        if anyList ((m, _, _) => m == subject) mods then
+          [SiblingPair { spSibling = mid, spSubject = subject }]
+        else
+          []
+      None => []
+  else
+    []
 
 -- `foo_test.mdk` → `foo.mdk`; a name without the `_test.mdk` suffix, or whose
 -- subject would itself be a test file, has no subject.

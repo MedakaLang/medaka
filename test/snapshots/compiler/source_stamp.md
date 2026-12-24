@@ -1,5 +1,5 @@
 # META
-source_lines=142
+source_lines=144
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/source_stamp.mdk — the staleness guard's stat cache.
@@ -36,11 +36,13 @@ data Rows = Rows { gathered : List String, newest : Float }
 
 -- A directory nested deeper than this ends the walk. Neither tree is this
 -- deep; the bound stops a symbolic-link loop.
+export
 maxDepth : Int
 maxDepth = 16
 
 -- The sources the fingerprint covers: `find -name '*.mdk' -not -name
 -- '*_test.mdk'`.
+export
 isSource : String -> Bool
 isSource name = endsWith ".mdk" name && not (endsWith "_test.mdk" name)
 
@@ -154,9 +156,9 @@ sourceFingerprintAt startedAt root hashContents =
 (DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "BuildSources")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UnknownSources") () (ELit (LString "UnknownSources"))) (arm (PCon "MatchingSources") () (ELit (LString "MatchingSources"))) (arm (PCon "StaleSources" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StaleSources ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Private "Rows" () ((variant "Rows" (ConNamed (field "gathered" (TyApp (TyCon "List") (TyCon "String"))) (field "newest" (TyCon "Float"))))) ())
-(DTypeSig false "maxDepth" (TyCon "Int"))
+(DTypeSig true "maxDepth" (TyCon "Int"))
 (DFunDef false "maxDepth" () (ELit (LInt 16)))
-(DTypeSig false "isSource" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isSource" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSource" ((PVar "name")) (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EVar "name")))))
 (DTypeSig false "dirRows" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Rows") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Rows")))))))
 (DFunDef false "dirRows" ((PVar "depth") (PVar "dir") (PVar "acc")) (EIf (EBinOp ">" (EVar "depth") (EVar "maxDepth")) (EVar "None") (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EApp (EVar "entryRows") (EVar "depth")) (EVar "dir")) (EVar "names")) (EVar "acc"))))))
@@ -185,9 +187,9 @@ sourceFingerprintAt startedAt root hashContents =
 (DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "BuildSources")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UnknownSources") () (ELit (LString "UnknownSources"))) (arm (PCon "MatchingSources") () (ELit (LString "MatchingSources"))) (arm (PCon "StaleSources" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StaleSources ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Private "Rows" () ((variant "Rows" (ConNamed (field "gathered" (TyApp (TyCon "List") (TyCon "String"))) (field "newest" (TyCon "Float"))))) ())
-(DTypeSig false "maxDepth" (TyCon "Int"))
+(DTypeSig true "maxDepth" (TyCon "Int"))
 (DFunDef false "maxDepth" () (ELit (LInt 16)))
-(DTypeSig false "isSource" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig true "isSource" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSource" ((PVar "name")) (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EVar "name")))))
 (DTypeSig false "dirRows" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Rows") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Rows")))))))
 (DFunDef false "dirRows" ((PVar "depth") (PVar "dir") (PVar "acc")) (EIf (EBinOp ">" (EVar "depth") (EVar "maxDepth")) (EVar "None") (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EApp (EApp (EVar "entryRows") (EVar "depth")) (EVar "dir")) (EVar "names")) (EVar "acc"))))))

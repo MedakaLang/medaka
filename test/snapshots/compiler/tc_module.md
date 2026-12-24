@@ -1,5 +1,5 @@
 # META
-source_lines=3499
+source_lines=3498
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -35,10 +35,11 @@ import frontend.resolved_check.{
   refFaultMessage,
 }
 import frontend.ast.{
-  BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
-  Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
-  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), identModule,
-  identityName, ifaceIdentity, mkIdent, orElseLoc
+  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), NameRef(..),
+  Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
+  Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..), UseMember(..),
+  UsePath(..), Variant(..), identModule, identityName, ifaceIdentity, mkIdent,
+  orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -98,9 +99,7 @@ import support.util.{
   allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
   listLen, orElseOpt, reverseL, zipL
 }
-import types.tc_occurrence.{
-  argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
-}
+import types.tc_occurrence.{argDispatchIndicesById, dropResolvedNumlits}
 import types.tc_init.{
   InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
   initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
@@ -3506,7 +3505,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_mark") ((mem "beginModuleMarking" false) (mem "finishModuleMarking" false) (mem "markGroupClauses" false) (mem "markRecursiveOccurrences" false) (mem "preludeDictNamesIn" false) (mem "scopeClassIn" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "resolved_check") ((mem "GlobalStanding" true) (mem "RefFault" false) (mem "clauseGlobalFaults" false) (mem "clauseOneIn" false) (mem "clauseRefFaults" false) (mem "declOriginFaults" false) (mem "localGlobalFaults" false) (mem "localRefFaults" false) (mem "refFaultLoc" false) (mem "refFaultMessage" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "NameRef" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "ConPayload" true) (mem "NameRef" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "funSlotTableWithout" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DeclEnvModule" true) (mem "DynCtx" true) (mem "DeclEnvs" true) (mem "OverlayHit" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "LocalBinder" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
@@ -3522,7 +3521,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "isPreludeMid" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "unquantifiedAuthIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "binopDispatchMethod" false) (mem "dropResolvedNumlits" false) (mem "unopMethod" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "dropResolvedNumlits" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "determineByUniqueInstance" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "uOblArgs" false))))
@@ -3836,7 +3835,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_mark") ((mem "beginModuleMarking" false) (mem "finishModuleMarking" false) (mem "markGroupClauses" false) (mem "markRecursiveOccurrences" false) (mem "preludeDictNamesIn" false) (mem "scopeClassIn" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "resolved_check") ((mem "GlobalStanding" true) (mem "RefFault" false) (mem "clauseGlobalFaults" false) (mem "clauseOneIn" false) (mem "clauseRefFaults" false) (mem "declOriginFaults" false) (mem "localGlobalFaults" false) (mem "localRefFaults" false) (mem "refFaultLoc" false) (mem "refFaultMessage" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "NameRef" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "ConPayload" true) (mem "NameRef" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "mkIdent" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "funSlotTableWithout" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DeclEnvModule" true) (mem "DynCtx" true) (mem "DeclEnvs" true) (mem "OverlayHit" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "LocalBinder" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
@@ -3852,7 +3851,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "isPreludeMid" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "unquantifiedAuthIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "zipL" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "binopDispatchMethod" false) (mem "dropResolvedNumlits" false) (mem "unopMethod" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "dropResolvedNumlits" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "determineByUniqueInstance" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "uOblArgs" false))))

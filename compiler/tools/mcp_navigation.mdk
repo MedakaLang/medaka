@@ -31,6 +31,7 @@ import tools.agent_symbols.{
   snapshotRoot, sourceText, symbolKinds, targetAt, tokenAt, tokensOnLine,
   unaccounted, allSymbols, hasIdentifier, othersWith
 }
+import tools.doc.{docsAbove}
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_schema.{objectSchema, property}
@@ -1077,7 +1078,7 @@ searchReply session stdlibDir args = do
   let found = if byWords then matched.wmSymbols else named
   let total = length found
   let end = start + limitOf 50 500 args
-  let page = detailsOf snap (take (end - start) (drop start found))
+  let page = detailsOf docsAbove snap (take (end - start) (drop start found))
   let withBody = boolField "body" False args
   Ok
     (jObject
