@@ -27,6 +27,12 @@ unit's own rows, the row tables from one list.
 same bytes. With the constructor plan of the report above, the same run was 361.0 G two
 changes ago.
 
+A second change of the same kind is in the commit after: Core lowering built a table of
+every constructor's "does its type have another constructor" twice a unit, for the few
+constructors a `let` pattern names. It now asks the constructor plan the program carries.
+The same run: 226.7 G instructions before, 220.1 G after (83.1 CPU-s, 80.1), the store
+again the same bytes.
+
 ## Method and controls
 
 - As in the report above: the emitter over `compiler/driver/medaka_cli.mdk`, one process,
@@ -58,8 +64,7 @@ do not allocate much, or the `perf stat` totals.
 ## Limits and follow-up
 
 - What still grows with the modules a unit sees, of 8.1 G for 12 units: the constructor
-  plan (231 M), the sibling table Core lowering builds twice from the same constructor
-  lists (225 M), the merge above (220 M), the row tables (240 M), `buildEmitState`
+  plan (231 M), the merge above (220 M), the row tables (240 M), `buildEmitState`
   (343 M), and a second emit plan made only for the description of what the unit hands on
   (`planPackage` reads four of its fields; about 350 M). None is above 4%.
 - The rest is the unit's own passes and emission, and the collector.
