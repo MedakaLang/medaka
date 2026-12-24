@@ -1,5 +1,5 @@
 # META
-source_lines=1576
+source_lines=1577
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -323,6 +323,7 @@ raisesUnsited e = match coreChildren e
   None => False
 
 -- The externs a library body stops the program with.
+export
 abortingExterns : List String
 abortingExterns =
   ["panic", "indexError", "indexErrorAt", "sliceError", "stringSliceBytes"]
@@ -1622,7 +1623,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "raisesUnsited" ((PCon "CApp" (PCon "CVar" (PVar "name") PWild) (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc")))) (EBinOp "||" (EBinOp "&&" (EApp (EVar "unsited") (EVar "loc")) (EApp (EApp (EVar "elem") (EVar "name")) (EVar "abortingExterns"))) (EApp (EApp (EVar "any") (EVar "raisesUnsited")) (EVar "args"))))
 (DFunDef false "raisesUnsited" ((PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "loc"))) (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "unsited") (EVar "loc")) (EApp (EApp (EVar "elem") (EVar "op")) (EListLit (ELit (LString "/")) (ELit (LString "%"))))) (EBinOp "/=" (EVar "tag") (ELit (LString "Float")))) (EApp (EVar "not") (EApp (EVar "isLiteral") (EVar "r")))) (EApp (EVar "raisesUnsited") (EVar "l"))) (EApp (EVar "raisesUnsited") (EVar "r"))))
 (DFunDef false "raisesUnsited" ((PVar "e")) (EMatch (EApp (EVar "coreChildren") (EVar "e")) (arm (PCon "Some" (PVar "kids")) () (EApp (EApp (EVar "any") (EVar "raisesUnsited")) (EVar "kids"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "abortingExterns" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "abortingExterns" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "abortingExterns" () (EListLit (ELit (LString "panic")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "stringSliceBytes"))))
 (DTypeSig false "passesLambda" (TyFun (TyCon "Callee") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))
 (DFunDef false "passesLambda" ((PVar "callee") (PVar "args")) (EApp (EApp (EVar "any") (ELam ((PVar "pair")) (EMatch (EVar "pair") (arm (PTuple (PCon "PVar" (PVar "v") PWild PWild) (PCon "CLam" PWild PWild)) () (EApp (EApp (EVar "passesOn") (EVar "v")) (EFieldAccess (EVar "callee") "ceBody"))) (arm PWild () (EVar "False"))))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "callee") "ceParams")) (EVar "args"))))
@@ -2028,7 +2029,7 @@ stmtExprs ((CSAssign _ x) :: rest) = x :: stmtExprs rest
 (DFunDef false "raisesUnsited" ((PCon "CApp" (PCon "CVar" (PVar "name") PWild) (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc")))) (EBinOp "||" (EBinOp "&&" (EApp (EVar "unsited") (EVar "loc")) (EApp (EApp (EDictApp "elem") (EVar "name")) (EVar "abortingExterns"))) (EApp (EApp (EDictApp "any") (EVar "raisesUnsited")) (EVar "args"))))
 (DFunDef false "raisesUnsited" ((PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") (PVar "loc"))) (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "unsited") (EVar "loc")) (EApp (EApp (EDictApp "elem") (EVar "op")) (EListLit (ELit (LString "/")) (ELit (LString "%"))))) (EBinOp "/=" (EVar "tag") (ELit (LString "Float")))) (EApp (EVar "not") (EApp (EVar "isLiteral") (EVar "r")))) (EApp (EVar "raisesUnsited") (EVar "l"))) (EApp (EVar "raisesUnsited") (EVar "r"))))
 (DFunDef false "raisesUnsited" ((PVar "e")) (EMatch (EApp (EVar "coreChildren") (EVar "e")) (arm (PCon "Some" (PVar "kids")) () (EApp (EApp (EDictApp "any") (EVar "raisesUnsited")) (EVar "kids"))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "abortingExterns" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "abortingExterns" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "abortingExterns" () (EListLit (ELit (LString "panic")) (ELit (LString "indexError")) (ELit (LString "indexErrorAt")) (ELit (LString "sliceError")) (ELit (LString "stringSliceBytes"))))
 (DTypeSig false "passesLambda" (TyFun (TyCon "Callee") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))
 (DFunDef false "passesLambda" ((PVar "callee") (PVar "args")) (EApp (EApp (EDictApp "any") (ELam ((PVar "pair")) (EMatch (EVar "pair") (arm (PTuple (PCon "PVar" (PVar "v") PWild PWild) (PCon "CLam" PWild PWild)) () (EApp (EApp (EVar "passesOn") (EVar "v")) (EFieldAccess (EVar "callee") "ceBody"))) (arm PWild () (EVar "False"))))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "callee") "ceParams")) (EVar "args"))))

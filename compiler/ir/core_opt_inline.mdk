@@ -319,6 +319,7 @@ raisesUnsited e = match coreChildren e
   None => False
 
 -- The externs a library body stops the program with.
+export
 abortingExterns : List String
 abortingExterns =
   ["panic", "indexError", "indexErrorAt", "sliceError", "stringSliceBytes"]
