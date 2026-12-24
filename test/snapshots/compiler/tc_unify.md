@@ -1,5 +1,5 @@
 # META
-source_lines=3554
+source_lines=3559
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -1725,14 +1725,22 @@ settleShapedJoins dyn shaped =
 -- A poisoned variable is one an earlier diagnostic already explained; whatever
 -- it is bound to inherits that, so an obligation on a variable reached only
 -- through the poisoned one (the result of applying it, a field of its shape)
--- is not reported as a second, unexplained error. The common case has nothing
--- poisoned and costs one emptiness test.
+-- is not reported as a second, unexplained error.
 propagatePoison : ModuleCtx -> Ref Tyvar -> Mono -> Unit
-propagatePoison mctx cell t = match mctx.mcCells.poisonedVars.value
-  [] => ()
-  poisoned =>
-    if containsI (tyvarId cell) poisoned then
-      mctx.mcCells.poisonedVars := monoUnboundIds t ++ poisoned
+propagatePoison mctx cell t =
+  if isPoisoned mctx (tyvarId cell) then poisonVars mctx (monoUnboundIds t)
+
+-- Whether an error already explains the variable [id]: one this module poisoned, or one
+-- that stands for a refused type (`refusedVar`), whichever module refused it.
+export
+isPoisoned : ModuleCtx -> Int -> Bool
+isPoisoned mctx id = id < 0 || IdMap.has id mctx.mcCells.poisonedVars.value
+
+export
+poisonVars : ModuleCtx -> List Int -> Unit
+poisonVars mctx ids =
+  mctx.mcCells.poisonedVars :=
+    fold (acc id => IdMap.insert id () acc) mctx.mcCells.poisonedVars.value ids
 
 -- Follows a binding of a variable the enclosing method body must leave free
 -- (`dcPins`).
@@ -1765,9 +1773,7 @@ notePin dyn cell t = match dyn.dcPins
 export
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonMismatchVars mctx a b =
-  let poisoned =
-    monoUnboundIds a ++ monoUnboundIds b ++ mctx.mcCells.poisonedVars.value
-  mctx.mcCells.poisonedVars := poisoned
+  poisonVars mctx (monoUnboundIds a ++ monoUnboundIds b)
 
 typeMismatch : DynCtx -> Mono -> Mono -> Unit
 typeMismatch dyn a b =
@@ -2170,8 +2176,7 @@ freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
 freshSubst _mctx [] = []
 freshSubst mctx (id :: rest) =
   let v = freshVar mctx ()
-  if id < 0 || containsI id mctx.mcCells.poisonedVars.value then
-    poisonMismatchVars mctx v v
+  if isPoisoned mctx id then poisonMismatchVars mctx v v
   (id, v) :: freshSubst mctx rest
 
 -- The quantified id of an error-recovery scheme for an ambiguous import.
@@ -3841,11 +3846,15 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "settleShapedJoins" ((PVar "_dyn") (PList)) (ELit LUnit))
 (DFunDef false "settleShapedJoins" ((PVar "dyn") (PVar "shaped")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "pj")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PTuple (PVar "loc") (PVar "value"))) (EApp (EApp (EApp (EApp (EApp (EVar "joinValueInto") (EVar "dyn")) (EFieldAccess (EVar "pj") "pjContext")) (EVar "loc")) (EFieldAccess (EVar "pj") "pjResult")) (EVar "value")))) (ELit LUnit)) (EFieldAccess (EVar "pj") "pjValues")))) (ELit LUnit)) (EVar "shaped")))
 (DTypeSig false "propagatePoison" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "propagatePoison" ((PVar "mctx") (PVar "cell") (PVar "t")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "poisoned") () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "poisoned")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars")) (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "t")) (EVar "poisoned"))) (ELit LUnit)))))
+(DFunDef false "propagatePoison" ((PVar "mctx") (PVar "cell") (PVar "t")) (EIf (EApp (EApp (EVar "isPoisoned") (EVar "mctx")) (EApp (EVar "tyvarId") (EVar "cell"))) (EApp (EApp (EVar "poisonVars") (EVar "mctx")) (EApp (EVar "monoUnboundIds") (EVar "t"))) (ELit LUnit)))
+(DTypeSig true "isPoisoned" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "isPoisoned" ((PVar "mctx") (PVar "id")) (EBinOp "||" (EBinOp "<" (EVar "id") (ELit (LInt 0))) (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))))
+(DTypeSig true "poisonVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Unit"))))
+(DFunDef false "poisonVars" ((PVar "mctx") (PVar "ids")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value")) (EVar "ids"))))
 (DTypeSig false "notePin" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "notePin" ((PVar "dyn") (PVar "cell") (PVar "t")) (EMatch (EFieldAccess (EVar "dyn") "dcPins") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "watch")) () (EBlock (DoLet false true (PVar "namesAt") (ELam ((PVar "id")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "v")) (EBinOp "==" (EApp (EVar "fst") (EVar "v")) (EVar "id")))) (EFieldAccess (EFieldAccess (EVar "watch") "pwVars") "value"))))) (DoExpr (EMatch (EApp (EVar "namesAt") (EApp (EVar "tyvarId") (EVar "cell"))) (arm (PList) () (ELit LUnit)) (arm (PVar "names") () (EBlock (DoLet false false (PVar "fixes") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "other")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "watch") "pwVars")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EApp (EVar "tyvarId") (EVar "other")) (EVar "n")))) (EVar "names")) (EFieldAccess (EFieldAccess (EVar "watch") "pwVars") "value")))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EVar "names"))))) (EApp (EVar "namesAt") (EApp (EVar "tyvarId") (EVar "other")))) (arm (PList) () (EListLit)) (arm (PVar "met") () (EBinOp "++" (EVar "names") (EVar "met"))))))) (arm PWild () (EVar "names"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "watch") "pwPins")) (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "watch") "pwPins") "value") (EVar "fixes"))))))))))))
 (DTypeSig true "poisonMismatchVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "poisonMismatchVars" ((PVar "mctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "poisoned") (EBinOp "++" (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars")) (EVar "poisoned")))))
+(DFunDef false "poisonMismatchVars" ((PVar "mctx") (PVar "a") (PVar "b")) (EApp (EApp (EVar "poisonVars") (EVar "mctx")) (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b")))))
 (DTypeSig false "typeMismatch" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "typeMismatch" ((PVar "dyn") (PVar "a") (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "typeMismatchReport") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DTypeSig false "activeDo" (TyFun (TyCon "DynCtx") (TyApp (TyCon "Option") (TyCon "DoCtx"))))
@@ -3910,7 +3919,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "freshAuthSubstOpeningIn" ((PVar "mctx") (PVar "ids") (PVar "cells")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))) (DoExpr (ETuple (EVar "id") (EVar "cell") (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value"))))))) (EVar "ids"))) (DoLet false false (PVar "opened") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "cell") (PVar "isOpen"))) (EIf (EVar "isOpen") (EListLit (EVar "cell")) (EListLit)))) (EVar "pairs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "cell")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EVar "m")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (EVar "opened")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openedAuthvarsRef")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "cell")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EVar "m")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openedAuthvarsRef") "value")) (EVar "opened")))) (DoExpr (ETuple (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "id") (PVar "cell") PWild)) (ETuple (EVar "id") (EApp (EVar "AVar") (EVar "cell"))))) (EVar "pairs")) (EVar "opened")))))
 (DTypeSig true "freshSubst" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))
 (DFunDef false "freshSubst" ((PVar "_mctx") (PList)) (EListLit))
-(DFunDef false "freshSubst" ((PVar "mctx") (PCons (PVar "id") (PVar "rest"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "id") (ELit (LInt 0))) (EApp (EApp (EVar "containsI") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))) (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "v")) (EVar "v")) (ELit LUnit))) (DoExpr (EBinOp "::" (ETuple (EVar "id") (EVar "v")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "rest"))))))
+(DFunDef false "freshSubst" ((PVar "mctx") (PCons (PVar "id") (PVar "rest"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "isPoisoned") (EVar "mctx")) (EVar "id")) (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "v")) (EVar "v")) (ELit LUnit))) (DoExpr (EBinOp "::" (ETuple (EVar "id") (EVar "v")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "rest"))))))
 (DTypeSig true "ambiguousImportTyvarId" (TyCon "Int"))
 (DFunDef false "ambiguousImportTyvarId" () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))))
 (DTypeSig true "refusedTvMap" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))
@@ -4478,11 +4487,15 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "settleShapedJoins" ((PVar "_dyn") (PList)) (ELit LUnit))
 (DFunDef false "settleShapedJoins" ((PVar "dyn") (PVar "shaped")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "pj")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PTuple (PVar "loc") (PVar "value"))) (EApp (EApp (EApp (EApp (EApp (EVar "joinValueInto") (EVar "dyn")) (EFieldAccess (EVar "pj") "pjContext")) (EVar "loc")) (EFieldAccess (EVar "pj") "pjResult")) (EVar "value")))) (ELit LUnit)) (EFieldAccess (EVar "pj") "pjValues")))) (ELit LUnit)) (EVar "shaped")))
 (DTypeSig false "propagatePoison" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "propagatePoison" ((PVar "mctx") (PVar "cell") (PVar "t")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "poisoned") () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "poisoned")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars")) (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "t")) (EVar "poisoned"))) (ELit LUnit)))))
+(DFunDef false "propagatePoison" ((PVar "mctx") (PVar "cell") (PVar "t")) (EIf (EApp (EApp (EVar "isPoisoned") (EVar "mctx")) (EApp (EVar "tyvarId") (EVar "cell"))) (EApp (EApp (EVar "poisonVars") (EVar "mctx")) (EApp (EVar "monoUnboundIds") (EVar "t"))) (ELit LUnit)))
+(DTypeSig true "isPoisoned" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "isPoisoned" ((PVar "mctx") (PVar "id")) (EBinOp "||" (EBinOp "<" (EVar "id") (ELit (LInt 0))) (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))))
+(DTypeSig true "poisonVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Unit"))))
+(DFunDef false "poisonVars" ((PVar "mctx") (PVar "ids")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value")) (EVar "ids"))))
 (DTypeSig false "notePin" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "notePin" ((PVar "dyn") (PVar "cell") (PVar "t")) (EMatch (EFieldAccess (EVar "dyn") "dcPins") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "watch")) () (EBlock (DoLet false true (PVar "namesAt") (ELam ((PVar "id")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "v")) (EBinOp "==" (EApp (EVar "fst") (EVar "v")) (EVar "id")))) (EFieldAccess (EFieldAccess (EVar "watch") "pwVars") "value"))))) (DoExpr (EMatch (EApp (EVar "namesAt") (EApp (EVar "tyvarId") (EVar "cell"))) (arm (PList) () (ELit LUnit)) (arm (PVar "names") () (EBlock (DoLet false false (PVar "fixes") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "other")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "watch") "pwVars")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EApp (EVar "tyvarId") (EVar "other")) (EVar "n")))) (EVar "names")) (EFieldAccess (EFieldAccess (EVar "watch") "pwVars") "value")))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "names"))))) (EApp (EVar "namesAt") (EApp (EVar "tyvarId") (EVar "other")))) (arm (PList) () (EListLit)) (arm (PVar "met") () (EBinOp "++" (EVar "names") (EVar "met"))))))) (arm PWild () (EVar "names"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "watch") "pwPins")) (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "watch") "pwPins") "value") (EVar "fixes"))))))))))))
 (DTypeSig true "poisonMismatchVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
-(DFunDef false "poisonMismatchVars" ((PVar "mctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "poisoned") (EBinOp "++" (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars")) (EVar "poisoned")))))
+(DFunDef false "poisonMismatchVars" ((PVar "mctx") (PVar "a") (PVar "b")) (EApp (EApp (EVar "poisonVars") (EVar "mctx")) (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoUnboundIds") (EVar "b")))))
 (DTypeSig false "typeMismatch" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "typeMismatch" ((PVar "dyn") (PVar "a") (PVar "b")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "poisonMismatchVars") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "a")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "typeMismatchReport") (EVar "dyn")) (EVar "a")) (EVar "b")))))
 (DTypeSig false "activeDo" (TyFun (TyCon "DynCtx") (TyApp (TyCon "Option") (TyCon "DoCtx"))))
@@ -4547,7 +4560,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "freshAuthSubstOpeningIn" ((PVar "mctx") (PVar "ids") (PVar "cells")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EBlock (DoLet false false (PVar "cell") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))) (DoExpr (ETuple (EVar "id") (EVar "cell") (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value"))))))) (EVar "ids"))) (DoLet false false (PVar "opened") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "cell") (PVar "isOpen"))) (EIf (EVar "isOpen") (EListLit (EVar "cell")) (EListLit)))) (EVar "pairs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "cell")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EVar "m")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (EVar "opened")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openedAuthvarsRef")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "cell")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EVar "m")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openedAuthvarsRef") "value")) (EVar "opened")))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "id") (PVar "cell") PWild)) (ETuple (EVar "id") (EApp (EVar "AVar") (EVar "cell"))))) (EVar "pairs")) (EVar "opened")))))
 (DTypeSig true "freshSubst" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))
 (DFunDef false "freshSubst" ((PVar "_mctx") (PList)) (EListLit))
-(DFunDef false "freshSubst" ((PVar "mctx") (PCons (PVar "id") (PVar "rest"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "id") (ELit (LInt 0))) (EApp (EApp (EVar "containsI") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "poisonedVars") "value"))) (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "v")) (EVar "v")) (ELit LUnit))) (DoExpr (EBinOp "::" (ETuple (EVar "id") (EVar "v")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "rest"))))))
+(DFunDef false "freshSubst" ((PVar "mctx") (PCons (PVar "id") (PVar "rest"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "isPoisoned") (EVar "mctx")) (EVar "id")) (EApp (EApp (EApp (EVar "poisonMismatchVars") (EVar "mctx")) (EVar "v")) (EVar "v")) (ELit LUnit))) (DoExpr (EBinOp "::" (ETuple (EVar "id") (EVar "v")) (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "rest"))))))
 (DTypeSig true "ambiguousImportTyvarId" (TyCon "Int"))
 (DFunDef false "ambiguousImportTyvarId" () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1))))
 (DTypeSig true "refusedTvMap" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))

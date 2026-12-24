@@ -7021,6 +7021,16 @@ test "an occurrence no value performs neither adds to nor takes from a declarati
         ]),
     ),
     (
+      "a consumer in the result handed the callback at the bare row",
+      expectRejectedWith
+        ["T-EFFECT-LAUNDER"]
+        (joinNl [
+          "data Take (e : Effect) = Take ((Unit -> <e> Unit) -> Unit)",
+          "feed : (Unit -> <Stdout | e> Unit) -> (Int, Take e -> Unit)",
+          "feed f = (0, (Take k) => k f)",
+        ]),
+    ),
+    (
       "a result with a second field that performs the bare row",
       expectRejectedWith
         ["T-EFFECT-ARG-UNCOVERED"]

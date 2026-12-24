@@ -93,6 +93,7 @@ ioJoinClause : GraphCtx -> List Atom -> List Atom -> String
 ioJoinIsNarrowed : GraphCtx -> Bool
 isCovariantPolarity : Polarity -> Bool
 isOuterVariable : Int -> Mono -> Bool
+isPoisoned : ModuleCtx -> Int -> Bool
 isPreludeDictName : GraphCtx -> String -> Bool
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
 joinDyn : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> DynCtx
@@ -142,6 +143,7 @@ paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
 pathReading : (Authority, Authority) -> List (Authority, Authority)
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
+poisonVars : ModuleCtx -> List Int -> Unit
 polarityAt : List Polarity -> Int -> Polarity
 postponePendingJoins : ModuleCtx -> Int -> Unit
 predicateSlotArgs : List PredicateSlot -> List (List Mono)

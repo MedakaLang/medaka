@@ -1,5 +1,5 @@
 # META
-source_lines=4508
+source_lines=4522
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -916,14 +916,28 @@ tyHoldsAlias aliases ty =
 export
 malformedHeadReaches : ModuleCtx -> IfaceRef -> List Mono -> Bool
 malformedHeadReaches mctx iface args =
-  let admits =
-    row => match openedHead mctx iface (ieRowTys row)
-      Some opened => isSome (matchTyMonos opened args)
-      None => False
   headsMayBeMalformed mctx
     && anyList
-      (row => ieRowOfIface iface row && admits row)
-      (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
+      ((owner, opened) =>
+        ieRowIfaceMatches owner iface && isSome (matchTyMonos opened args))
+      (malformedHeads mctx)
+
+-- The heads of the impls in scope their own checks reject, opened (`openedHead`), each
+-- with its interface.  A goal is reported once the module's declarations are registered,
+-- so the answer to the first holds for every later one.
+malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
+malformedHeads mctx = match mctx.mcCells.malformedHeadsRef.value
+  Some heads => heads
+  None =>
+    let heads =
+      filterMap
+        (row =>
+          map
+            (opened => (ieRowIface row, opened))
+            (openedHead mctx (ieRowIface row) (ieRowTys row)))
+        (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
+    mctx.mcCells.malformedHeadsRef := Some heads
+    heads
 
 -- Whether the goal [args] of [iface] is one a wrong number of interface arguments
 -- explains: the goal has another number than [iface] has parameters, as a refused
@@ -4653,7 +4667,9 @@ methodRowSameNameView rows =
 (DTypeSig false "tyHoldsAlias" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "tyHoldsAlias" ((PVar "aliases") (PVar "ty")) (EApp (EVar "snd") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) () (ETuple (EVar "t") (EApp (EVar "isSome") (EApp (EApp (EVar "lookupTab") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "aliases"))))) (arm PWild () (ETuple (EVar "t") (EVar "False")))))) (EVar "ty"))))
 (DTypeSig true "malformedHeadReaches" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
-(DFunDef false "malformedHeadReaches" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "admits") (ELam ((PVar "row")) (EMatch (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EVar "iface")) (EApp (EVar "ieRowTys") (EVar "row"))) (arm (PCon "Some" (PVar "opened")) () (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))) (arm (PCon "None") () (EVar "False"))))) (DoExpr (EBinOp "&&" (EApp (EVar "headsMayBeMalformed") (EVar "mctx")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EApp (EVar "admits") (EVar "row"))))) (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))))))
+(DFunDef false "malformedHeadReaches" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBinOp "&&" (EApp (EVar "headsMayBeMalformed") (EVar "mctx")) (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "owner") (PVar "opened"))) (EBinOp "&&" (EApp (EApp (EVar "ieRowIfaceMatches") (EVar "owner")) (EVar "iface")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))))) (EApp (EVar "malformedHeads") (EVar "mctx")))))
+(DTypeSig false "malformedHeads" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "malformedHeads" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef") "value") (arm (PCon "Some" (PVar "heads")) () (EVar "heads")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "filterMap") (ELam ((PVar "row")) (EApp (EApp (EVar "map") (ELam ((PVar "opened")) (ETuple (EApp (EVar "ieRowIface") (EVar "row")) (EVar "opened")))) (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EApp (EVar "ieRowIface") (EVar "row"))) (EApp (EVar "ieRowTys") (EVar "row")))))) (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef")) (EApp (EVar "Some") (EVar "heads")))) (DoExpr (EVar "heads"))))))
 (DTypeSig true "wrongCountReaches" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "wrongCountReaches" ((PVar "ce") (PVar "env") (PVar "iface") (PVar "args")) (EMatch (EApp (EApp (EVar "ceLookupGraph") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EVar "ce")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "row")) () (EBlock (DoLet false false (PVar "count") (EApp (EVar "listLen") (EApp (EVar "ceRowTyparams") (EVar "row")))) (DoLet false false (PVar "agrees") (ELam ((PVar "tys")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "min") (EApp (EVar "listLen") (EVar "tys"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EApp (EVar "listLen") (EVar "tys")) (EVar "count")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EVar "take") (EVar "shared")) (EVar "tys"))) (EApp (EApp (EVar "take") (EVar "shared")) (EVar "args"))))))))) (DoExpr (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EVar "count")) (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EVar "agrees") (EApp (EVar "ieRowTys") (EVar "r")))))) (EApp (EVar "ieRowsAll") (EVar "env")))))))))
 (DTypeSig false "headsMayBeMalformed" (TyFun (TyCon "ModuleCtx") (TyCon "Bool")))
@@ -5552,7 +5568,9 @@ methodRowSameNameView rows =
 (DTypeSig false "tyHoldsAlias" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "tyHoldsAlias" ((PVar "aliases") (PVar "ty")) (EApp (EVar "snd") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) () (ETuple (EVar "t") (EApp (EVar "isSome") (EApp (EApp (EVar "lookupTab") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "aliases"))))) (arm PWild () (ETuple (EVar "t") (EVar "False")))))) (EVar "ty"))))
 (DTypeSig true "malformedHeadReaches" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
-(DFunDef false "malformedHeadReaches" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "admits") (ELam ((PVar "row")) (EMatch (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EVar "iface")) (EApp (EVar "ieRowTys") (EVar "row"))) (arm (PCon "Some" (PVar "opened")) () (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))) (arm (PCon "None") () (EVar "False"))))) (DoExpr (EBinOp "&&" (EApp (EVar "headsMayBeMalformed") (EVar "mctx")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EApp (EVar "admits") (EVar "row"))))) (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))))))
+(DFunDef false "malformedHeadReaches" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBinOp "&&" (EApp (EVar "headsMayBeMalformed") (EVar "mctx")) (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "owner") (PVar "opened"))) (EBinOp "&&" (EApp (EApp (EVar "ieRowIfaceMatches") (EVar "owner")) (EVar "iface")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))))) (EApp (EVar "malformedHeads") (EVar "mctx")))))
+(DTypeSig false "malformedHeads" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "malformedHeads" ((PVar "mctx")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef") "value") (arm (PCon "Some" (PVar "heads")) () (EVar "heads")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "row")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "opened")) (ETuple (EApp (EVar "ieRowIface") (EVar "row")) (EVar "opened")))) (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EApp (EVar "ieRowIface") (EVar "row"))) (EApp (EVar "ieRowTys") (EVar "row")))))) (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "malformedHeadsRef")) (EApp (EVar "Some") (EVar "heads")))) (DoExpr (EVar "heads"))))))
 (DTypeSig true "wrongCountReaches" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "wrongCountReaches" ((PVar "ce") (PVar "env") (PVar "iface") (PVar "args")) (EMatch (EApp (EApp (EVar "ceLookupGraph") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EVar "ce")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "row")) () (EBlock (DoLet false false (PVar "count") (EApp (EVar "listLen") (EApp (EVar "ceRowTyparams") (EVar "row")))) (DoLet false false (PVar "agrees") (ELam ((PVar "tys")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EMethodRef "min") (EApp (EVar "listLen") (EVar "tys"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EApp (EVar "listLen") (EVar "tys")) (EDictApp "count")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EVar "take") (EVar "shared")) (EVar "tys"))) (EApp (EApp (EVar "take") (EVar "shared")) (EVar "args"))))))))) (DoExpr (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EDictApp "count")) (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EVar "agrees") (EApp (EVar "ieRowTys") (EVar "r")))))) (EApp (EVar "ieRowsAll") (EVar "env")))))))))
 (DTypeSig false "headsMayBeMalformed" (TyFun (TyCon "ModuleCtx") (TyCon "Bool")))

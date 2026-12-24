@@ -1721,14 +1721,22 @@ settleShapedJoins dyn shaped =
 -- A poisoned variable is one an earlier diagnostic already explained; whatever
 -- it is bound to inherits that, so an obligation on a variable reached only
 -- through the poisoned one (the result of applying it, a field of its shape)
--- is not reported as a second, unexplained error. The common case has nothing
--- poisoned and costs one emptiness test.
+-- is not reported as a second, unexplained error.
 propagatePoison : ModuleCtx -> Ref Tyvar -> Mono -> Unit
-propagatePoison mctx cell t = match mctx.mcCells.poisonedVars.value
-  [] => ()
-  poisoned =>
-    if containsI (tyvarId cell) poisoned then
-      mctx.mcCells.poisonedVars := monoUnboundIds t ++ poisoned
+propagatePoison mctx cell t =
+  if isPoisoned mctx (tyvarId cell) then poisonVars mctx (monoUnboundIds t)
+
+-- Whether an error already explains the variable [id]: one this module poisoned, or one
+-- that stands for a refused type (`refusedVar`), whichever module refused it.
+export
+isPoisoned : ModuleCtx -> Int -> Bool
+isPoisoned mctx id = id < 0 || IdMap.has id mctx.mcCells.poisonedVars.value
+
+export
+poisonVars : ModuleCtx -> List Int -> Unit
+poisonVars mctx ids =
+  mctx.mcCells.poisonedVars :=
+    fold (acc id => IdMap.insert id () acc) mctx.mcCells.poisonedVars.value ids
 
 -- Follows a binding of a variable the enclosing method body must leave free
 -- (`dcPins`).
@@ -1761,9 +1769,7 @@ notePin dyn cell t = match dyn.dcPins
 export
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonMismatchVars mctx a b =
-  let poisoned =
-    monoUnboundIds a ++ monoUnboundIds b ++ mctx.mcCells.poisonedVars.value
-  mctx.mcCells.poisonedVars := poisoned
+  poisonVars mctx (monoUnboundIds a ++ monoUnboundIds b)
 
 typeMismatch : DynCtx -> Mono -> Mono -> Unit
 typeMismatch dyn a b =
@@ -2166,8 +2172,7 @@ freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
 freshSubst _mctx [] = []
 freshSubst mctx (id :: rest) =
   let v = freshVar mctx ()
-  if id < 0 || containsI id mctx.mcCells.poisonedVars.value then
-    poisonMismatchVars mctx v v
+  if isPoisoned mctx id then poisonMismatchVars mctx v v
   (id, v) :: freshSubst mctx rest
 
 -- The quantified id of an error-recovery scheme for an ambiguous import.

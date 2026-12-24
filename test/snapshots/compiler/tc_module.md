@@ -1,5 +1,5 @@
 # META
-source_lines=3449
+source_lines=3451
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -1318,7 +1318,9 @@ judgeQuiescentGoals mctx _ =
 -- The variables a later group can still ground (§6.2 T2): those no scheme
 -- quantifies in the types of this group's members [monos] and of every earlier
 -- top-level member of the module.  The members that still carry one are kept for
--- the groups after this one; a member grounded since is dropped.
+-- the groups after this one; a member grounded since is dropped.  A variable that stands
+-- for a refused type (`refusedVar`) is no group's to ground: its error explains every goal
+-- on it, in this module and in an importer.
 liveMemberIds : ModuleCtx -> List Mono -> OrdMap Unit
 liveMemberIds mctx monos =
   let open =
@@ -1333,7 +1335,7 @@ liveMemberIds mctx monos =
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 liveVarIdsOf mctx m =
   filterList
-    (i => not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
+    (i => i >= 0 && not (IdMap.has i mctx.mcCells.deferrableVarIds.value))
     (monoUnboundIds m)
 
 -- The DECLARATION-site sibling of `externSchemes` (#2072).
@@ -3577,7 +3579,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "liveMemberIds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "liveMemberIds" ((PVar "mctx") (PVar "monos")) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "liveVarIdsOf") (EVar "mctx")) (EVar "m"))))) (EBinOp "++" (EVar "monos") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "liveMemberMonosRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "liveMemberMonosRef")) (EVar "open"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "intToString")) (EApp (EVar "dedupI") (EApp (EApp (EVar "flatMap") (EApp (EVar "liveVarIdsOf") (EVar "mctx"))) (EVar "open"))))) (EVar "omEmpty")))))
 (DTypeSig false "liveVarIdsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "liveVarIdsOf" ((PVar "mctx") (PVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value"))))) (EApp (EVar "monoUnboundIds") (EVar "m"))))
+(DFunDef false "liveVarIdsOf" ((PVar "mctx") (PVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")))))) (EApp (EVar "monoUnboundIds") (EVar "m"))))
 (DTypeSig false "userExternSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
 (DFunDef false "userExternSchemes" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EVar "nonGeneratedExternDecls") (EApp (EVar "externDecls") (EVar "decls")))))
 (DTypeSig true "externSchemesGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
@@ -3903,7 +3905,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "liveMemberIds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "liveMemberIds" ((PVar "mctx") (PVar "monos")) (EBlock (DoLet false false (PVar "open") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "liveVarIdsOf") (EVar "mctx")) (EVar "m"))))) (EBinOp "++" (EVar "monos") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "liveMemberMonosRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "liveMemberMonosRef")) (EVar "open"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EApp (EVar "dedupI") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "liveVarIdsOf") (EVar "mctx"))) (EVar "open"))))) (EVar "omEmpty")))))
 (DTypeSig false "liveVarIdsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "liveVarIdsOf" ((PVar "mctx") (PVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value"))))) (EApp (EVar "monoUnboundIds") (EVar "m"))))
+(DFunDef false "liveVarIdsOf" ((PVar "mctx") (PVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")))))) (EApp (EVar "monoUnboundIds") (EVar "m"))))
 (DTypeSig false "userExternSchemes" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))
 (DFunDef false "userExternSchemes" ((PVar "mctx") (PVar "decls")) (EApp (EApp (EVar "externSchemesGo") (EVar "mctx")) (EApp (EVar "nonGeneratedExternDecls") (EApp (EVar "externDecls") (EVar "decls")))))
 (DTypeSig true "externSchemesGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))

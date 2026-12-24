@@ -9,14 +9,8 @@
 
 import types.tc_types.{StepKeys(..)}
 import test.{
-  Expectation,
-  expectAll,
-  expectEach,
-  expectEqual,
-  expectFalse,
-  expectTextContainsAll,
-  expectTrue,
-  fail,
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectTextContainsAll, expectTrue, fail, expectLessThan
 }
 import support.diag_codes.{codeText, DiagCode(..)}
 import frontend.desugar.{desugar}
@@ -31,7 +25,7 @@ import types.typecheck.{
 }
 import types.publish.{TcDiag, tcLoc}
 import frontend.ast.{Decl(..), Loc(..), Ty(..), TyConOrigin(..)}
-import support.util.{listLen}
+import support.util.{joinNl, listLen}
 import types.repr.{Mono(..), ppMono, ppTy}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
@@ -1400,6 +1394,29 @@ test "a rejected written type excuses no error of a type beside it" = expectEach
     ),
   ]
 
+-- The bytes the check of [n] functions that take a refused type allocates.
+refusedArgumentsAllocation : Int -> <IO> Float
+refusedArgumentsAllocation n =
+  let src =
+    joinNl
+      (map
+        (i => "f\{intToString i} : Option -> Int\nf\{intToString i} _ = 0")
+        [1..=n])
+  let before = allocBytes ()
+  let count = length (checkedErrors src)
+  let bytes = allocBytes () - before
+  if count == n then
+    bytes
+  else
+    panic "expected \{intToString n} errors, got \{intToString count}"
+
+-- A refused type's variable stays open in the type of the function that takes it, and no
+-- later group reads it again.
+test "a module's refused types are checked in linear allocation" =
+  let small = refusedArgumentsAllocation 200
+  let large = refusedArgumentsAllocation 800
+  expectLessThan (small * 6.0) large
+
 -- The instance of a scheme at a variable no refused type stands for is a goal of its own.
 test "a rejected written type leaves another scheme's open result ambiguous" =
   expectEqual
@@ -1439,27 +1456,32 @@ test "a type refused in one module causes no error in its importer" =
         export
         mk : Int -> Option
         mk n = Some n
+        export
+        cell : Option
+        cell = mk 1
         """,
       ),
-      ("main", "import lib.{Shw, mk, shw, use}\n\{body}\n"),
+      ("main", "import lib.{Shw, cell, mk, shw, use}\n\{body}\n"),
     ]
-  let refused = ("lib", "T-WRITTEN-KIND-MISMATCH", optionUnapplied)
+  let refusedSignature = ("lib", "T-WRITTEN-KIND-MISMATCH", optionUnapplied)
+  let refused = [refusedSignature, refusedSignature]
   expectEach [
     (
+      "a method at a value no scheme quantifies",
+      expectEqual refused (errorsOf "main = shw cell"),
+    ),
+    (
       "a method at the result",
-      expectEqual [refused] (errorsOf "main = shw (mk 1)"),
+      expectEqual refused (errorsOf "main = shw (mk 1)"),
     ),
     (
       "a constrained function at the result",
-      expectEqual [refused] (errorsOf "main = use (mk 1)"),
+      expectEqual refused (errorsOf "main = use (mk 1)"),
     ),
     (
       "an error of the importer's own",
       expectEqual
-        [
-          refused,
-          ("main", "T-TYPE-MISMATCH", "type mismatch: Int vs Char"),
-        ]
+        (refused ++ [("main", "T-TYPE-MISMATCH", "type mismatch: Int vs Char")])
         (errorsOf "main = mk 'c'"),
     ),
   ]

@@ -173,6 +173,7 @@ import types.tc_unify.{
   exitLevel,
   freshTvMap,
   instantiateMethodTracked,
+  poisonVars,
   rowInto,
   settlePatLitsDeclared,
   unifyInto,
@@ -1924,9 +1925,7 @@ implBodyHead mctx iface tys =
       let names = flatMap tyVarNames tys
       let (tvMap, headSig, headMonos) = implHeadScope mctx opened
       let (own, unknown) = partition (b => contains (fst b) names) tvMap
-      mctx.mcCells.poisonedVars :=
-        flatMap (b => monoUnboundIds (snd b)) unknown
-          ++ mctx.mcCells.poisonedVars.value
+      poisonVars mctx (flatMap (b => monoUnboundIds (snd b)) unknown)
       (own, headSig, headMonos)
 
 -- The impls of [decls], each with the span a check in it that names no construct

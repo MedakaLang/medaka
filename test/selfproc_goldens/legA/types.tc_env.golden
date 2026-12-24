@@ -246,6 +246,7 @@ lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
 lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
 lookupVar : TcEnv -> String -> Option Scheme
 malformedHeadReaches : ModuleCtx -> IfaceRef -> List Mono -> Bool
+malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
 markMalformedHeads : List (TabKey, AliasDecl) -> ImplEnv -> ImplEnv
 memberBinding : UseMember -> (String, String)
 mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry

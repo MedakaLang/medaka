@@ -1248,6 +1248,7 @@ mcCells - -- one ModuleCells value, the record that holds every other row of thi
 mcGraph - -- one GraphCtx value, the drive's graph record the module is checked in; not a table. A ModuleCtx field, not a GraphCtx one: the module record names its graph, set by the mint and by moduleCtxFrom's run class, never assigned
 mcJudged - -- one Option Loc value, the span of the body being held to its declared type; not a table. Scoped as mcLoc is, so it is never assigned
 mcLoc - -- one Option Loc value, the span of the innermost construct around the check; not a table. A construct hands its sub-walk an updated copy of the record, so it is never assigned
+malformedHeadsRef W -- list of (interface, opened head) pairs, tested in order against a goal; not keyed
 methodAliasEntriesRef W -- OrdMap keyed by the alias method spelling (`A.mth`) of this module`s own imports
 methodDispatchIdxByIdRef W -- assoc list keyed ((IfaceRef, String), Int): interface identity carries the origin, so same-spelled interfaces do not collide
 methodPredicateSlotsRef W -- assoc list keyed by the method slot key (interface identity and method name)
@@ -1270,7 +1271,7 @@ ownPopsRef W -- this module`s own constructor and record population rows, writte
 patLitDeferred W -- list; not keyed
 patLitPending W -- list; not keyed
 pendingJoinsRef W -- list of undecided joins; not keyed
-poisonedVars W -- list of variable ids; not keyed
+poisonedVars W -- Map keyed by type-variable id; ids are run-unique
 promotedRef W -- list of this module`s promoted function names; the cross-module harvest is GraphCtx.promotionHarvestRef (check 2)
 quiescentGoalsRef W -- list of goals; not keyed
 recordPopRef W -- one SpellingPop of the records this module sees, rows keyed by declaration identity and indexed by the constructor name: the universe rows it starts from (universeRecordPop) and its own

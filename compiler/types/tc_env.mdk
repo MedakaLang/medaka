@@ -912,14 +912,28 @@ tyHoldsAlias aliases ty =
 export
 malformedHeadReaches : ModuleCtx -> IfaceRef -> List Mono -> Bool
 malformedHeadReaches mctx iface args =
-  let admits =
-    row => match openedHead mctx iface (ieRowTys row)
-      Some opened => isSome (matchTyMonos opened args)
-      None => False
   headsMayBeMalformed mctx
     && anyList
-      (row => ieRowOfIface iface row && admits row)
-      (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
+      ((owner, opened) =>
+        ieRowIfaceMatches owner iface && isSome (matchTyMonos opened args))
+      (malformedHeads mctx)
+
+-- The heads of the impls in scope their own checks reject, opened (`openedHead`), each
+-- with its interface.  A goal is reported once the module's declarations are registered,
+-- so the answer to the first holds for every later one.
+malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
+malformedHeads mctx = match mctx.mcCells.malformedHeadsRef.value
+  Some heads => heads
+  None =>
+    let heads =
+      filterMap
+        (row =>
+          map
+            (opened => (ieRowIface row, opened))
+            (openedHead mctx (ieRowIface row) (ieRowTys row)))
+        (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
+    mctx.mcCells.malformedHeadsRef := Some heads
+    heads
 
 -- Whether the goal [args] of [iface] is one a wrong number of interface arguments
 -- explains: the goal has another number than [iface] has parameters, as a refused
