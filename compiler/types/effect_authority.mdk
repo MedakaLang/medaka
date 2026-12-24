@@ -11,7 +11,7 @@
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, retagParam, joinsInAnyGrouping
+  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -113,11 +113,58 @@ markAuthvarPattern cell = match !cell
 -- (`authPatternClose`), which leaves a term already in the range unchanged.
 -- A caller that must refuse a term outside the range (an index equality with
 -- an exact element) decides that before linking.
+-- Nor does a variable link outside its order (`authInOrder`).  A caller that
+-- must refuse a term of another order (an index equality) decides that before
+-- linking, as it does for the range.
 export
 linkAuthvar : Ref Authvar -> Authority -> Unit
 linkAuthvar cell a =
-  let target = if authvarIsPattern cell then authPatternClose a else a
-  cell := ALink (authvarId cell) (authvarDomain cell) target (closedNorm target)
+  let top = authvarDomain cell
+  let own = if hasOrder top then authInOrder top a else a
+  let target = if authvarIsPattern cell then authPatternClose own else own
+  cell := ALink (authvarId cell) top target (closedNorm target)
+
+-- Whether [top] is the top of a Prefix domain, whose elements compare in one
+-- of three orders (`orderKey`).
+hasOrder : Param -> Bool
+hasOrder (PPrefix _ | PPath _ | PProgram _) = True
+hasOrder (PUnit | PSet _ | PProduct _) = False
+
+-- [a] as what a variable of the domain [top] stands for (EFFECTS-SEMANTICS
+-- §4.1).  One pattern admits different strings in each order, so a path or a
+-- program authority says nothing in a domain that compares another way: the
+-- least solution above one there is that domain's top.  A text authority is
+-- read in a path or a program domain's own order (`retagParam`), since a
+-- string enters a text bound only when it lies within it as a path too
+-- (`pathReading`, compiler/types/tc_unify.mdk).  A variable of another order
+-- that is not text is the top likewise; a text variable is kept, and what it
+-- comes to stand for is read through this again (`collect`).
+export
+authInOrder : Param -> Authority -> Authority
+authInOrder top a = match authNorm a
+  AConst p => AConst (constInOrder top p)
+  AVar v => if foreignVar top v then authTop top else AVar v
+  AJoin ms => authJoinAll (map (authInOrder top) ms)
+  other@(AProduct _) => other
+
+constInOrder : Param -> Param -> Param
+constInOrder top p
+  | not (hasOrder p) || orderKey p == orderKey top = p
+  | isSubTop p || orderKey p /= "" = subTopOf top
+  | otherwise = retagParam top p
+
+foreignVar : Param -> Ref Authvar -> Bool
+foreignVar top v =
+  let own = authvarDomain v
+  hasOrder own && orderKey own /= "" && orderKey own /= orderKey top
+
+-- The order [a] is compared in, when its domain has one: a variable's
+-- domain's, or its first constant's.
+export
+authOrder : Authority -> Option String
+authOrder a =
+  let top = authDomainTop (authNorm a)
+  if hasOrder top then Some (orderKey top) else None
 
 -- The least term of the pattern range above [a] (the closure π of
 -- EFFECTS-SEMANTICS §4.1): each constant extended to the pattern it begins,
@@ -205,7 +252,8 @@ export
 authNorm : Authority -> Authority
 authNorm (AVar cell) = match !cell
   ALink _ _ _ (Some normed) => normed
-  ALink _ _ target None => authNorm target
+  ALink _ top target None =>
+    if hasOrder top then authInOrder top target else authNorm target
   AUnbound _ _ _ _ _ => AVar cell
 authNorm a =
   let (consts, tuples, vars) = collect [a] (Parts [] [] M.empty)
@@ -215,7 +263,11 @@ authNorm a =
 closedNorm : Authority -> Option Authority
 closedNorm (AVar cell) = match !cell
   ALink _ _ _ (normed@(Some _)) => normed
-  ALink _ _ target None => closedNorm target
+  ALink _ top target None =>
+    if hasOrder top then
+      map (authInOrder top) (closedNorm target)
+    else
+      closedNorm target
   AUnbound _ _ _ _ _ => None
 closedNorm a = match collect [a] (Parts [] [] M.empty)
   (consts, [], vars) if M.isEmpty vars => Some (normParts consts [] vars)
@@ -245,8 +297,17 @@ collect : List Authority ->
 collect [] (Parts consts tuples vars) = (consts, reverseL tuples, vars)
 collect ((AConst p) :: rest) (Parts consts tuples vars) =
   collect rest (Parts (p :: consts) tuples vars)
+-- A linked variable's operands are read in its own order: a solution that
+-- held a variable when it was linked may have come to hold a constant of
+-- another order since (`authInOrder`).
 collect ((AVar cell) :: rest) (Parts consts tuples vars) = match !cell
-  ALink _ _ target _ => collect (target :: rest) (Parts consts tuples vars)
+  ALink _ _ _ (Some normed) =>
+    collect (normed :: rest) (Parts consts tuples vars)
+  ALink _ top target None =>
+    if hasOrder top then
+      collect (authInOrder top target :: rest) (Parts consts tuples vars)
+    else
+      collect (target :: rest) (Parts consts tuples vars)
   AUnbound id _ _ _ _ =>
     collect rest (Parts consts tuples (M.insert id cell vars))
 collect ((AJoin ms) :: rest) parts = collect (ms ++ rest) parts
@@ -542,6 +603,33 @@ renderAuthorityWith name a = match authNorm a
   AVar cell => " " ++ name cell
   AJoin ms => " (" ++ joinWith " | " (map (renderOperand name) ms) ++ ")"
   AProduct axes => " " ++ renderTuple name axes
+
+-- A qualifier's term as `@` reads it back.  A qualifier names no label, and an
+-- unlabelled literal is text, so a constant of a path or a program domain is
+-- written under the built-in label of its order.  A term with a binder needs
+-- none: the binder's domain is the term's.
+export
+renderQualifierWith : (Ref Authvar -> String) -> Authority -> String
+renderQualifierWith name a = match authNorm a
+  AConst p => labelledConst p
+  AJoin (ms@(_ :: _)) if allList isConst ms =>
+    "(" ++ joinWith " | " (map labelledOperand ms) ++ ")"
+  other => trimLeft (renderAuthorityWith name other)
+
+labelledOperand : Authority -> String
+labelledOperand (AConst p) = labelledConst p
+labelledOperand a = trimLeft (renderAuthorityWith (_ => "_") a)
+
+labelledConst : Param -> String
+labelledConst p =
+  let written = trimLeft (drender p)
+  match orderLabel p
+    Some l if written /= "" => "\{l} \{written}"
+    _ => written
+
+isConst : Authority -> Bool
+isConst (AConst _) = True
+isConst _ = False
 
 renderOperand : (Ref Authvar -> String) -> Authority -> String
 renderOperand _ (AConst p) = trimLeft (drender p)

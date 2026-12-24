@@ -407,6 +407,15 @@ orderKey (PPath _) = "path"
 orderKey (PProgram _) = "program"
 orderKey _ = ""
 
+-- The built-in label a literal of [p]'s order is written under where nothing
+-- else names its label, a qualifier's `@FileRead "a/*"`; None for text, which
+-- an unlabelled literal already is.
+export
+orderLabel : Param -> Option String
+orderLabel (PPath _) = Some "FileRead"
+orderLabel (PProgram _) = Some "Exec"
+orderLabel _ = None
+
 -- A group: its other axes (as a key that cannot collide, and as axes), its
 -- members on the regroup axis, `None` for the whole axis, and the axes of
 -- its first tuple, in schema order, that it is rebuilt in.
@@ -645,15 +654,16 @@ dsubN (PPrefix None) (PPrefix (Some _)) = False
 dsubN _ (PPath None) = True
 dsubN (PPath (Some a)) (PPath (Some b)) = pathSub (pathKey a) (pathKey b)
 dsubN (PPrefix (Some a)) (PPath (Some b)) = pathSub (pathKey a) (pathKey b)
-dsubN (PPath (Some a)) (PPrefix (Some b)) =
-  dsubN (PPrefix (Some a)) (PPrefix (Some b))
+-- A path element admits every spelling of its paths (`.//a/x` under `a/*`)
+-- and a text element only the strings it begins, so no path or program
+-- element lies within a text one.
+dsubN (PPath (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PProgram None) = True
 dsubN (PProgram (Some a)) (PProgram (Some b)) =
   pathSub (programKey a) (programKey b)
 dsubN (PPrefix (Some a)) (PProgram (Some b)) =
   pathSub (programKey a) (programKey b)
-dsubN (PProgram (Some a)) (PPrefix (Some b)) =
-  dsubN (PPrefix (Some a)) (PPrefix (Some b))
+dsubN (PProgram (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
 dsubN (PSet None) (PSet (Some _)) = False
