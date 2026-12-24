@@ -313,45 +313,46 @@ probed datagram others shared watch = unlines [
 
 test "the system call filter holds what Landlock does not judge" =
   let held net = policyOf (["Exec = \"./bin/probe\""] ++ net)
-  expectEach [
-    (
-      "without Net",
-      expectHeld
-        probeTree
-        "probed"
-        (held [])
-        []
-        (probed "EACCES" "EPERM" "ENOSYS" "ENOSYS"),
-    ),
-    -- A run that may read every file learns nothing from a watch.
-    (
-      "with FileRead whole",
-      expectHeld
-        probeTree
-        "probed"
-        (held ["FileRead = true"])
-        []
-        (probed "EACCES" "EPERM" "ENOSYS" "done"),
-    ),
-    (
-      "with Net",
-      expectHeld
-        probeTree
-        "probed"
-        (held ["Net = true"])
-        []
-        (probed "done" "EPERM" "ENOSYS" "ENOSYS"),
-    ),
-    (
-      "--no-confine",
-      expectHeld
-        probeTree
-        "probed"
-        (held [])
-        ["--no-confine"]
-        (probed "done" "done" "done" "done"),
-    ),
-  ]
+  expectEach
+    [
+      (
+        "without Net",
+        expectHeld
+          probeTree
+          "probed"
+          (held [])
+          []
+          (probed "EACCES" "EPERM" "ENOSYS" "ENOSYS"),
+      ),
+      -- A run that may read every file learns nothing from a watch.
+      (
+        "with FileRead whole",
+        expectHeld
+          probeTree
+          "probed"
+          (held ["FileRead = true"])
+          []
+          (probed "EACCES" "EPERM" "ENOSYS" "done"),
+      ),
+      (
+        "with Net",
+        expectHeld
+          probeTree
+          "probed"
+          (held ["Net = true"])
+          []
+          (probed "done" "EPERM" "ENOSYS" "ENOSYS"),
+      ),
+      (
+        "--no-confine",
+        expectHeld
+          probeTree
+          "probed"
+          (held [])
+          ["--no-confine"]
+          (probed "done" "done" "done" "done"),
+      ),
+    ]
 
 edges : String -> String -> String
 edges beside process = unlines [
@@ -563,6 +564,61 @@ heldReachTree dir = do
 -- it tries, a link, a socket and the program it writes.
 test "a built program's own manifest admits what the program does" =
   expectBuilt reachTree "reach" [] [] (reached "done" "done" "done")
+
+-- The tree of `handed.mdk`: the file the test opens before the program starts.
+handedTree : String -> <FileWrite> Result String Unit
+handedTree dir = writeFile "\{dir}/kept.txt" "kept\n"
+
+-- With the kernel's profile off, a started program opens any file by name,
+-- and the descriptor is inherited as any program's is.
+test "under a profile a program runCommand starts is handed no descriptor its caller was started with" =
+  let started = ["sh", "-c", withSeven "kept.txt"]
+  expectEach [
+    (
+      "held",
+      expectBuilt
+        handedTree
+        "handed"
+        []
+        started
+        "one program: [none]\none of a batch: [none]\n",
+    ),
+    (
+      "with the profile off",
+      expectBuilt
+        handedTree
+        "handed"
+        []
+        ("MEDAKA_CONFINE=off" :: started)
+        "one program: [handed]\none of a batch: [handed]\n",
+    ),
+  ]
+
+-- `sh` opening descriptor 7 on a file of the tree, then running its arguments.
+withSeven : String -> String
+withSeven file = "exec 7<\{file}; exec \"$0\" \"$@\""
+
+test "a run under a policy hands what it starts no descriptor it was started with" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => withScratchDir (dir =>
+      let ready = do
+        handedTree dir
+        writeFile "\{dir}/policy.toml" (policyOf ["Exec = [\"/bin/sh\"]"])
+      match ready
+        Err e => fail e
+        Ok _ =>
+          expectEqual
+            (Ok (0, "one program: [none]\none of a batch: [none]\n"))
+            (inTree dir "sh" [
+              "-c",
+              withSeven "kept.txt",
+              medakaBin (),
+              "run",
+              "--policy",
+              "policy.toml",
+              fixture "handed",
+            ]))
+    _ => pass
 
 -- A here-document a shell keeps in a file is such a file on standard input.
 test "a file with no name any more is read by the name of the descriptor that holds it" =

@@ -1,5 +1,5 @@
 # META
-source_lines=3223
+source_lines=3179
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -96,7 +96,7 @@ import array.{partitionPoint}
 import list.{last, sortBy}
 import hex as Hex
 import bytes as B
-import support.char.{isUpper, isIdentChar}
+import support.char.{hiddenAlone, hiddenInSource, isUpper, isIdentChar}
 import frontend.lex_literal.{readCharacter, readByteLiteral}
 import string as S
 
@@ -935,50 +935,6 @@ escapeByteLit n = match charFromCode n
 
 byteHexEscape : Int -> String
 byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
-
--- Written raw, the character cannot be seen in source, moves the text around
--- it, ends the line, or reads as damage to the file: a control (C0, DEL, C1),
--- the soft hyphen, the zero width space, a directional mark or control, a line
--- or paragraph separator, the word joiner and the invisible operators, the
--- byte order mark, an interlinear annotation character, the object
--- replacement and replacement characters. The printer writes a literal from its
--- value, so this decides the spelling whatever the author wrote. The ranges
--- are tests in the function, not a table: a top-level value of this module is
--- initialised after the globals of modules that reach the printer.
-export
-hiddenInSource : Int -> Bool
-hiddenInSource n
-  | n < 127 = n < 32
-  | n < 160 = True
-  | otherwise =
-    n == 0xAD
-      || n == 0x61C
-      || n == 0x180E
-      || n == 0x200B
-      || within 0x200E 0x200F n
-      || within 0x2028 0x202E n
-      || within 0x2060 0x206F n
-      || n == 0xFEFF
-      || within 0xFFF9 0xFFFD n
-
--- Also hidden when it is a char literal's whole content, though it belongs
--- raw in running text: a space other than U+0020, a joiner (emoji sequences,
--- Indic and Persian text), a variation selector, a tag character.
-hiddenAlone : Int -> Bool
-hiddenAlone n =
-  hiddenInSource n
-    || n == 0xA0
-    || n == 0x1680
-    || within 0x2000 0x200A n
-    || within 0x200C 0x200D n
-    || n == 0x202F
-    || n == 0x205F
-    || n == 0x3000
-    || within 0xFE00 0xFE0F n
-    || within 0xE0000 0xE0FFF n
-
-within : Int -> Int -> Int -> Bool
-within lo hi n = n >= lo && n <= hi
 
 -- `\u{...}` with an even number of hex digits.
 unicodeEscape : Int -> String
@@ -3234,7 +3190,7 @@ effAxesDoc axes =
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sortBy" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("support" "char") ((mem "isUpper" false) (mem "isIdentChar" false))))
+(DUse false (UseGroup ("support" "char") ((mem "hiddenAlone" false) (mem "hiddenInSource" false) (mem "isUpper" false) (mem "isIdentChar" false))))
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "readCharacter" false) (mem "readByteLiteral" false))))
 (DUse false (UseAlias ("string") "S"))
 (DData Public "Doc" () ((variant "Nil" (ConPos)) (variant "Text" (ConPos (TyCon "String"))) (variant "Cat" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Line" (ConPos)) (variant "Softline" (ConPos)) (variant "Hardline" (ConPos)) (variant "BlankLine" (ConPos)) (variant "Nest" (ConPos (TyCon "Int") (TyCon "Doc"))) (variant "Group" (ConPos (TyCon "Doc"))) (variant "FlatAlt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Alt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "AltBelow" (ConPos (TyCon "Int") (TyCon "Doc") (TyCon "Doc"))) (variant "Hang" (ConPos (TyCon "String") (TyCon "Doc"))) (variant "LineComment" (ConPos (TyCon "String"))) (variant "Fill" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "Doc"))))) ())
@@ -3558,12 +3514,6 @@ effAxesDoc axes =
 (DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoExpr (EMatch (EApp (EVar "shortCharEscape") (EVar "s")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127)))) (EVar "s") (EApp (EVar "byteHexEscape") (EVar "n")))))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
 (DTypeSig false "byteHexEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "byteHexEscape" ((PVar "n")) (EBinOp "++" (ELit (LString "\\x")) (EApp (EVar "Hex.encodeUpper") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (EVar "n"))))))
-(DTypeSig true "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8206))) (ELit (LInt 8207))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8232))) (ELit (LInt 8238))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8288))) (ELit (LInt 8303))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65529))) (ELit (LInt 65533))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8192))) (ELit (LInt 8202))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8204))) (ELit (LInt 8205))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65024))) (ELit (LInt 65039))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 917504))) (ELit (LInt 921599))) (EVar "n"))))
-(DTypeSig false "within" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "within" ((PVar "lo") (PVar "hi") (PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
 (DTypeSig false "unicodeEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "unicodeEscape" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "codeHex") (EVar "n")))) (ELit (LString "}"))))
 (DTypeSig false "codeHex" (TyFun (TyCon "Int") (TyCon "String")))
@@ -4267,7 +4217,7 @@ effAxesDoc axes =
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sortBy" false))))
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseAlias ("bytes") "B"))
-(DUse false (UseGroup ("support" "char") ((mem "isUpper" false) (mem "isIdentChar" false))))
+(DUse false (UseGroup ("support" "char") ((mem "hiddenAlone" false) (mem "hiddenInSource" false) (mem "isUpper" false) (mem "isIdentChar" false))))
 (DUse false (UseGroup ("frontend" "lex_literal") ((mem "readCharacter" false) (mem "readByteLiteral" false))))
 (DUse false (UseAlias ("string") "S"))
 (DData Public "Doc" () ((variant "Nil" (ConPos)) (variant "Text" (ConPos (TyCon "String"))) (variant "Cat" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Line" (ConPos)) (variant "Softline" (ConPos)) (variant "Hardline" (ConPos)) (variant "BlankLine" (ConPos)) (variant "Nest" (ConPos (TyCon "Int") (TyCon "Doc"))) (variant "Group" (ConPos (TyCon "Doc"))) (variant "FlatAlt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "Alt" (ConPos (TyCon "Doc") (TyCon "Doc"))) (variant "AltBelow" (ConPos (TyCon "Int") (TyCon "Doc") (TyCon "Doc"))) (variant "Hang" (ConPos (TyCon "String") (TyCon "Doc"))) (variant "LineComment" (ConPos (TyCon "String"))) (variant "Fill" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "Doc"))))) ())
@@ -4591,12 +4541,6 @@ effAxesDoc axes =
 (DFunDef false "escapeByteLit" ((PVar "n")) (EMatch (EApp (EVar "charFromCode") (EVar "n")) (arm (PCon "Some" (PVar "c")) () (EBlock (DoLet false false (PVar "s") (EApp (EVar "charToStr") (EVar "c"))) (DoExpr (EMatch (EApp (EVar "shortCharEscape") (EVar "s")) (arm (PCon "Some" (PVar "escaped")) () (EVar "escaped")) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 32))) (EBinOp "<" (EVar "n") (ELit (LInt 127)))) (EVar "s") (EApp (EVar "byteHexEscape") (EVar "n")))))))) (arm (PCon "None") () (EApp (EVar "byteHexEscape") (EVar "n")))))
 (DTypeSig false "byteHexEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "byteHexEscape" ((PVar "n")) (EBinOp "++" (ELit (LString "\\x")) (EApp (EVar "Hex.encodeUpper") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (EVar "n"))))))
-(DTypeSig true "hiddenInSource" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "hiddenInSource" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 127))) (EBinOp "<" (EVar "n") (ELit (LInt 32))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 160))) (EVar "True") (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 173))) (EBinOp "==" (EVar "n") (ELit (LInt 1564)))) (EBinOp "==" (EVar "n") (ELit (LInt 6158)))) (EBinOp "==" (EVar "n") (ELit (LInt 8203)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8206))) (ELit (LInt 8207))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8232))) (ELit (LInt 8238))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8288))) (ELit (LInt 8303))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 65279)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65529))) (ELit (LInt 65533))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "hiddenAlone" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "hiddenAlone" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "hiddenInSource") (EVar "n")) (EBinOp "==" (EVar "n") (ELit (LInt 160)))) (EBinOp "==" (EVar "n") (ELit (LInt 5760)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8192))) (ELit (LInt 8202))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 8204))) (ELit (LInt 8205))) (EVar "n"))) (EBinOp "==" (EVar "n") (ELit (LInt 8239)))) (EBinOp "==" (EVar "n") (ELit (LInt 8287)))) (EBinOp "==" (EVar "n") (ELit (LInt 12288)))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 65024))) (ELit (LInt 65039))) (EVar "n"))) (EApp (EApp (EApp (EVar "within") (ELit (LInt 917504))) (ELit (LInt 921599))) (EVar "n"))))
-(DTypeSig false "within" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "within" ((PVar "lo") (PVar "hi") (PVar "n")) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
 (DTypeSig false "unicodeEscape" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "unicodeEscape" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\u{")) (EApp (EVar "$core.display") (EApp (EVar "codeHex") (EVar "n")))) (ELit (LString "}"))))
 (DTypeSig false "codeHex" (TyFun (TyCon "Int") (TyCon "String")))
