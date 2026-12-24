@@ -243,6 +243,15 @@ the `Product` domain; `Prefix` is its sound, coarse one-axis approximation. Only
 trailing-`*` wildcards are admitted — general globs/regex break decidability of
 `⊑` and are rejected.
 
+So a `*` that is not the last character of an element is no wildcard, and source
+does not write one: in a row, a qualifier or an authority argument, on a `Prefix`
+label or a `Prefix` axis, `check` refuses it at the element (`T-EFFECT-PARAM`,
+`test/effect_builtin_param_fixtures/interior_star_reject.mdk`). There is no escape
+for a literal `*`. A value can still hold one, since a file name can: the element
+derived from `readFile "a*b"` is exact, a manifest prints it, and a manifest is
+accepted back as a policy, so a policy may name it, with the same exact meaning. A
+`Set` member is a name, where `*` is an ordinary character.
+
 **A file path is confined by its canonical form, at the call.** The order above
 is on strings, and a string is not a file: `"cfg/" ++ "../secret.txt"` lies
 within `"cfg/*"`, and the operating system resolves the `..`. So each

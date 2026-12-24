@@ -1,5 +1,5 @@
 # META
-source_lines=222
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
@@ -10,7 +10,9 @@ import types.effect_domain.{
 import types.effect_rows.{
   EffLabel, Atom, labelKey, builtinLabel, atomWith, effLabelName
 }
-import support.util.{sortUniqS, filterList, contains, joinWith}
+import support.util.{
+  sortUniqS, filterList, contains, escStr, initList, joinWith
+}
 import string.{split}
 
 lookupDomain : String -> List (String, Param) -> Param
@@ -87,6 +89,54 @@ splitOnComma s = split "," s
 prefixPatternOk : String -> Bool
 prefixPatternOk s = stringLength s > 0
 
+-- The problems a written parameter's elements have where a row, a qualifier or
+-- an authority argument of the source spells them.  Only a pattern has a `*`,
+-- and only as its last character (EFFECTS-SEMANTICS §2.3).  A Set's members are
+-- names, where `*` is an ordinary character.  A policy and a manifest are not
+-- judged here: an element derived from a value may hold a `*`, since a file name
+-- can, and a manifest is accepted back as a policy.
+export
+wildcardProblems : Param -> EffParamTy -> List String
+wildcardProblems (PPrefix None | PPath None | PProgram None) (EPLit pat) =
+  wildcardProblem "" pat
+wildcardProblems (PProduct ((name, PPrefix _) :: _)) (EPLit pat) =
+  wildcardProblem "\{name} " pat
+wildcardProblems (PProduct _) (EPProduct axes) =
+  flatMap
+    ((name, value) => match value
+      EPLit pat => wildcardProblem "\{name} " pat
+      _ => [])
+    axes
+wildcardProblems _ _ = []
+
+wildcardProblem : String -> String -> List String
+wildcardProblem axis pat = match stringIndexOf "*" pat
+  Some at if at < stringLength pat - 1 =>
+    let begins = escStr (stringSlice 0 at pat ++ "*")
+    let whole =
+      if at == 0 then
+        "every \{axis}element"
+      else
+        "every \{axis}element that begins with \{escStr (stringSlice 0 at pat)}"
+    [
+      "\{axis}element \{escStr pat} has a `*` before its last character, where it matches nothing but itself; write \{begins} for \{whole}, or write out each exact element, such as \{escStr (exampleOf pat)}",
+    ]
+  _ => []
+
+-- [pat] with a name in the place of each run of `*`.
+exampleOf : String -> String
+exampleOf pat = joinWith "x" (starless (split "*" pat))
+
+starless : List String -> List String
+starless (first :: rest) =
+  first :: filterList (/= "") (initList rest) ++ lastPart rest
+starless [] = []
+
+lastPart : List String -> List String
+lastPart [] = []
+lastPart [part] = [part]
+lastPart (_ :: rest) = lastPart rest
+
 -- v2 Stage 2a: diagnostic for a rejected written effect param.
 export
 effectParamMsg : String -> String -> String
@@ -102,7 +152,8 @@ prefixPatternErrMsg noun =
 -- is [top], each a message; empty when it is an element.  One rule for every
 -- consumer: the typechecker reports them at the atom, and `check-policy`
 -- refuses an `--allow` entry that has any, so a policy is read exactly as a
--- source atom is.
+-- source atom is.  A `*` inside an element is refused in source alone
+-- (`wildcardProblems`).
 export
 effectParamProblems : String -> Param -> EffParamTy -> List String
 effectParamProblems l PUnit (EPName _) = [atomicLabelParamText l]
@@ -229,7 +280,7 @@ axisProblems schema name p = match lookupAxis name schema
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" false) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DTypeSig false "lookupDomain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
 (DFunDef false "lookupDomain" (PWild (PList)) (EVar "PUnit"))
@@ -261,6 +312,22 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "splitOnComma" ((PVar "s")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "s")))
 (DTypeSig false "prefixPatternOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "prefixPatternOk" ((PVar "s")) (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))))
+(DTypeSig true "wildcardProblems" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wildcardProblems" ((POr (PCon "PPrefix" (PCon "None")) (PCon "PPath" (PCon "None")) (PCon "PProgram" (PCon "None"))) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "wildcardProblem") (ELit (LString ""))) (EVar "pat")))
+(DFunDef false "wildcardProblems" ((PCon "PProduct" (PCons (PTuple (PVar "name") (PCon "PPrefix" PWild)) PWild)) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "wildcardProblem") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ")))) (EVar "pat")))
+(DFunDef false "wildcardProblems" ((PCon "PProduct" PWild) (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "value"))) (EMatch (EVar "value") (arm (PCon "EPLit" (PVar "pat")) () (EApp (EApp (EVar "wildcardProblem") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ")))) (EVar "pat"))) (arm PWild () (EListLit))))) (EVar "axes")))
+(DFunDef false "wildcardProblems" (PWild PWild) (EListLit))
+(DTypeSig false "wildcardProblem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wildcardProblem" ((PVar "axis") (PVar "pat")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "*"))) (EVar "pat")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp "<" (EVar "at") (EBinOp "-" (EApp (EVar "stringLength") (EVar "pat")) (ELit (LInt 1)))))) (EBlock (DoLet false false (PVar "begins") (EApp (EVar "escStr") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "pat")) (ELit (LString "*"))))) (DoLet false false (PVar "whole") (EIf (EBinOp "==" (EVar "at") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "every ")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "element"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "every ")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "element that begins with "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "pat"))))) (ELit (LString ""))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "element "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "pat")))) (ELit (LString " has a `*` before its last character, where it matches nothing but itself; write "))) (EApp (EVar "$core.display") (EVar "begins"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString ", or write out each exact element, such as "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EApp (EVar "exampleOf") (EVar "pat"))))) (ELit (LString ""))))))) (arm PWild () (EListLit))))
+(DTypeSig false "exampleOf" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "exampleOf" ((PVar "pat")) (EApp (EApp (EVar "joinWith") (ELit (LString "x"))) (EApp (EVar "starless") (EApp (EApp (EVar "split") (ELit (LString "*"))) (EVar "pat")))))
+(DTypeSig false "starless" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "starless" ((PCons (PVar "first") (PVar "rest"))) (EBinOp "::" (EVar "first") (EBinOp "++" (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "initList") (EVar "rest"))) (EApp (EVar "lastPart") (EVar "rest")))))
+(DFunDef false "starless" ((PList)) (EListLit))
+(DTypeSig false "lastPart" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "lastPart" ((PList)) (EListLit))
+(DFunDef false "lastPart" ((PList (PVar "part"))) (EListLit (EVar "part")))
+(DFunDef false "lastPart" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastPart") (EVar "rest")))
 (DTypeSig true "effectParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectParamMsg" ((PVar "label") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid effect parameter on <")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ">: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
 (DTypeSig false "prefixPatternErrMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -308,7 +375,7 @@ axisProblems schema name p = match lookupAxis name schema
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" false) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DTypeSig false "lookupDomain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
 (DFunDef false "lookupDomain" (PWild (PList)) (EVar "PUnit"))
@@ -340,6 +407,22 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "splitOnComma" ((PVar "s")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "s")))
 (DTypeSig false "prefixPatternOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "prefixPatternOk" ((PVar "s")) (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))))
+(DTypeSig true "wildcardProblems" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wildcardProblems" ((POr (PCon "PPrefix" (PCon "None")) (PCon "PPath" (PCon "None")) (PCon "PProgram" (PCon "None"))) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "wildcardProblem") (ELit (LString ""))) (EVar "pat")))
+(DFunDef false "wildcardProblems" ((PCon "PProduct" (PCons (PTuple (PVar "name") (PCon "PPrefix" PWild)) PWild)) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "wildcardProblem") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ")))) (EVar "pat")))
+(DFunDef false "wildcardProblems" ((PCon "PProduct" PWild) (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "value"))) (EMatch (EVar "value") (arm (PCon "EPLit" (PVar "pat")) () (EApp (EApp (EVar "wildcardProblem") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " ")))) (EVar "pat"))) (arm PWild () (EListLit))))) (EVar "axes")))
+(DFunDef false "wildcardProblems" (PWild PWild) (EListLit))
+(DTypeSig false "wildcardProblem" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "wildcardProblem" ((PVar "axis") (PVar "pat")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "*"))) (EVar "pat")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp "<" (EVar "at") (EBinOp "-" (EApp (EVar "stringLength") (EVar "pat")) (ELit (LInt 1)))))) (EBlock (DoLet false false (PVar "begins") (EApp (EVar "escStr") (EBinOp "++" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "pat")) (ELit (LString "*"))))) (DoLet false false (PVar "whole") (EIf (EBinOp "==" (EVar "at") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "every ")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "element"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "every ")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "element that begins with "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "at")) (EVar "pat"))))) (ELit (LString ""))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "element "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "pat")))) (ELit (LString " has a `*` before its last character, where it matches nothing but itself; write "))) (EApp (EVar "$core.display") (EVar "begins"))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "whole"))) (ELit (LString ", or write out each exact element, such as "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EApp (EVar "exampleOf") (EVar "pat"))))) (ELit (LString ""))))))) (arm PWild () (EListLit))))
+(DTypeSig false "exampleOf" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "exampleOf" ((PVar "pat")) (EApp (EApp (EVar "joinWith") (ELit (LString "x"))) (EApp (EVar "starless") (EApp (EApp (EVar "split") (ELit (LString "*"))) (EVar "pat")))))
+(DTypeSig false "starless" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "starless" ((PCons (PVar "first") (PVar "rest"))) (EBinOp "::" (EVar "first") (EBinOp "++" (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "initList") (EVar "rest"))) (EApp (EVar "lastPart") (EVar "rest")))))
+(DFunDef false "starless" ((PList)) (EListLit))
+(DTypeSig false "lastPart" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "lastPart" ((PList)) (EListLit))
+(DFunDef false "lastPart" ((PList (PVar "part"))) (EListLit (EVar "part")))
+(DFunDef false "lastPart" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastPart") (EVar "rest")))
 (DTypeSig true "effectParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectParamMsg" ((PVar "label") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid effect parameter on <")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ">: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
 (DTypeSig false "prefixPatternErrMsg" (TyFun (TyCon "String") (TyCon "String")))

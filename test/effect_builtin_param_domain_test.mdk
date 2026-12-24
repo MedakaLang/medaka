@@ -85,6 +85,22 @@ test "an interpolation extends an exact FileRead prefix to the pattern it begins
 test "an interpolation under the pattern it begins is accepted" =
   expectCheckAccept (fixture "fileread_interp_pattern_accept.mdk")
 
+test "a star inside a written element is refused wherever the element stands" = expectCheckReject
+  (fixture "interior_star_reject.mdk")
+  [
+    "interior_star_reject.mdk:3:17: invalid effect parameter on <Net>: element \"*.b.com\"",
+    "interior_star_reject.mdk:6:19: invalid authority in the qualifier `@\"a/*/b\"`",
+    "interior_star_reject.mdk:9:14: invalid effect parameter on <FileRead>: element \"a/*/c\"",
+    "interior_star_reject.mdk:14:17: invalid effect parameter on <Web>: Host element \"*.c.com\"",
+    "interior_star_reject.mdk:17:16: invalid effect parameter on <Web>: Host element \"*.d.com\"",
+  ]
+
+test "a star a file name holds is one exact element of the manifest" =
+  expectManifest
+    "literal_star_value_accept.mdk"
+    "main"
+    "[package.capabilities]\nFileRead = \"a*b\"\nStdout = true"
+
 test "a callback stored in a module-level Ref is refused only where a pure function runs it" =
   expectVerbExitStartsWithAndContains
     "check"

@@ -218,6 +218,7 @@ import types.effect_param_decode.{
   effectParamProblems,
   repeatedNames,
   writtenAxis,
+  wildcardProblems,
   writtenParam,
 }
 import types.registry.{regKeyOfTab}
@@ -1237,7 +1238,7 @@ checkOneEffectParam mctx l top p =
     (_ m =>
       pushTypeErrorOncePerSite mctx TEffectParam None (effectParamMsg l m))
     ()
-    (effectParamProblems l top p)
+    (effectParamProblems l top p ++ wildcardProblems top p)
 
 -- A binder an effect atom names must have a type the domain can abstract
 -- (a `String`, in this increment), and every label naming it must draw
@@ -1859,7 +1860,8 @@ isEPSet _ = False
 -- problem must never be read as the whole domain.
 writtenTermProblems : String -> Param -> List EffParamTy -> List String
 writtenTermProblems l top lits =
-  let each = flatMap (effectParamProblems l top) lits
+  let each =
+    flatMap (p => effectParamProblems l top p ++ wildcardProblems top p) lits
   match each
     [] => match writtenSetProblem (map (writtenParam top) lits)
       Some why => [why]
