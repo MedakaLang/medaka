@@ -55,6 +55,7 @@ foreignFiles : String -> List String -> String -> List (String, String, List Dec
 formFaultText : DepLine -> FormFault -> String
 hasNote : LineNote -> PackageNotes -> DepLine -> Bool
 heldEntryTrust : String -> String -> <IO> EntryTrust
+heldSourceOverride : String -> String -> String -> Option String
 heldTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 holdsModules : String -> List String -> <IO> Bool
 holdsOtherFile : String -> String -> String -> <IO> Bool

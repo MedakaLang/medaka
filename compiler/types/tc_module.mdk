@@ -3009,8 +3009,8 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
     ordHere
   -- I4: a top-level `main` is never initialised, so no declaration may read it.
   match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
-    Some (loc, spelling) =>
-      pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling)
+    Some (loc, spelling, user) =>
+      pushTypeErrorAt mctx TMainUsed loc (mainUsedMsg spelling user)
     None => ()
   (
     schemes,

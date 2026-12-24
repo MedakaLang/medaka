@@ -43,7 +43,7 @@ import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..)}
-import driver.loader.{loadProgramFilesLocatedCachedSourcesE}
+import driver.loader.{loadProgramFilesLocatedCachedSourcesE, heldSourceOverride}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{
@@ -1680,6 +1680,28 @@ test "a name private to the subject is not reported as a public ambiguity" =
       expectFalse (contains "is exported by both" text),
     ),
   ]
+
+-- `check --json`'s message text for [target] when its caller holds [held] as
+-- the text it read there.
+heldMessages : String -> String -> <IO> String
+heldMessages target held = withPreludeOr
+  "the prelude pair could not be read"
+  (rsrc csrc =>
+    let files = { sourceCheckFiles | cfRead = heldSourceOverride target held }
+    let (cj, _, _) = checkJsonFileParts files False rsrc csrc target "stdlib"
+    ppCheckJson cj)
+
+test "a check whose caller read the target checks that text and does not read the file again" = withScratchDir
+  (dir =>
+    let target = "\{dir}/main.mdk"
+    match writeFile target "main = println onDisk\n"
+      Err e => fail "could not write the target: \{e}"
+      Ok _ =>
+        let text = heldMessages target "main = println inHand\n"
+        expectEach [
+          ("the text in hand is checked", expectTrue (contains "inHand" text)),
+          ("the file's text is not", expectFalse (contains "onDisk" text)),
+        ])
 
 -- A scratch project holding `thing_test.mdk` and `alias.mdk`, a link to it.
 aliasedTestImport : String -> <Exec, IO, FileRead, FileWrite> Expectation

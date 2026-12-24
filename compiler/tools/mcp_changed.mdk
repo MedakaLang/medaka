@@ -26,6 +26,7 @@ import tools.agent_symbols.{
 }
 import tools.change_check.{ScopeCheck(..), Toolchain(..), checkScope}
 import tools.diagnostic_delta.{Finding(..)}
+import tools.import_hints.{withImportHints}
 import tools.mcp_edits.{findingFiles, profileText}
 import tools.mcp_summary.{counted, fileLines, items}
 
@@ -157,7 +158,8 @@ projectReport session toolchain limit (within, mayStart) files =
   let snap = openSnapshot session stdlibDir (optionOr "." (head files))
   let held = filterMap (pathInSnapshot snap) files
   let outside = filter (f => isNone (pathInSnapshot snap f)) files
-  let check = checkScope toolchain snap limit mayStart held
+  let scoped = checkScope toolchain snap limit mayStart held
+  let check = { scoped | skFindings = withImportHints snap scoped.skFindings }
   let asked = hmNew ()
   each (p => hmSet p () asked) held
   let isAsked f = isSome (hmGet f.fdFile asked)

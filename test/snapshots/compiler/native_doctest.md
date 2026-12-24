@@ -1,5 +1,5 @@
 # META
-source_lines=715
+source_lines=721
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
@@ -164,19 +164,25 @@ forgedTranscript backend =
 -- That judges the prelude this toolchain compiles against.  A prelude-shaped
 -- file anywhere else is a whole-file error: its examples would be judged against
 -- another file's definitions.
+--
+-- The same holds of the extern catalog: every module has its names, and a copy
+-- of its externs in a probe would be the probe's own foreign declarations.
 probedSource : ProbeBackend ->
   String ->
   String ->
   List Decl ->
   <IO> Result String String
 probedSource backend target tsrc userDecls
+  | isToolchain "runtime.mdk" = Ok ""
   | not (programIsCore userDecls) = Ok tsrc
-  | canonicalOrSelf target == canonicalOrSelf toolchainCore = Ok ""
+  | isToolchain "core.mdk" = Ok ""
   | otherwise =
     Err
-      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchainCore}. No example was executed \{skippedHow backend}."
+      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchain "core.mdk"}. No example was executed \{skippedHow backend}."
   where
-    toolchainCore = joinPath (probeBuildPaths "" "").bpRoot "stdlib/core.mdk"
+    toolchain file = joinPath (probeBuildPaths "" "").bpRoot "stdlib/\{file}"
+    isToolchain file =
+      canonicalOrSelf target == canonicalOrSelf (toolchain file)
 
 -- Where the examples would have run, for the skip text.
 skippedHow : ProbeBackend -> String
@@ -742,7 +748,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DTypeSig false "forgedTranscript" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "forgedTranscript" ((PVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."))))
 (DTypeSig false "probedSource" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "probedSource" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls")) (ELetGroup ((lgb "toolchainCore" (clause () (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (ELit (LString "stdlib/core.mdk")))))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "userDecls"))) (EApp (EVar "Ok") (EVar "tsrc")) (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EVar "toolchainCore"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: SKIPPED "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against "))) (EApp (EVar "$core.display") (EVar "toolchainCore"))) (ELit (LString ". No example was executed "))) (EApp (EVar "$core.display") (EApp (EVar "skippedHow") (EVar "backend")))) (ELit (LString ".")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "probedSource" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls")) (ELetGroup ((lgb "toolchain" (clause ((PVar "file")) (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))) (lgb "isToolchain" (clause ((PVar "file")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EApp (EVar "toolchain") (EVar "file"))))))) (EIf (EApp (EVar "isToolchain") (ELit (LString "runtime.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "userDecls"))) (EApp (EVar "Ok") (EVar "tsrc")) (EIf (EApp (EVar "isToolchain") (ELit (LString "core.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: SKIPPED "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against "))) (EApp (EVar "$core.display") (EApp (EVar "toolchain") (ELit (LString "core.mdk"))))) (ELit (LString ". No example was executed "))) (EApp (EVar "$core.display") (EApp (EVar "skippedHow") (EVar "backend")))) (ELit (LString ".")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "skippedHow" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "skippedHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
 (DFunDef false "skippedHow" ((PCon "WasmProbe")) (ELit (LString "on wasm")))
@@ -857,7 +863,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DTypeSig false "forgedTranscript" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "forgedTranscript" ((PVar "backend")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which example each value belongs to. No example was judged from it."))))
 (DTypeSig false "probedSource" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
-(DFunDef false "probedSource" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls")) (ELetGroup ((lgb "toolchainCore" (clause () (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (ELit (LString "stdlib/core.mdk")))))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "userDecls"))) (EApp (EVar "Ok") (EVar "tsrc")) (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EVar "toolchainCore"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: SKIPPED "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against "))) (EApp (EVar "$core.display") (EVar "toolchainCore"))) (ELit (LString ". No example was executed "))) (EApp (EVar "$core.display") (EApp (EVar "skippedHow") (EVar "backend")))) (ELit (LString ".")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "probedSource" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls")) (ELetGroup ((lgb "toolchain" (clause ((PVar "file")) (EApp (EApp (EVar "joinPath") (EFieldAccess (EApp (EApp (EVar "probeBuildPaths") (ELit (LString ""))) (ELit (LString ""))) "bpRoot")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))) (lgb "isToolchain" (clause ((PVar "file")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "target")) (EApp (EVar "canonicalOrSelf") (EApp (EVar "toolchain") (EVar "file"))))))) (EIf (EApp (EVar "isToolchain") (ELit (LString "runtime.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EApp (EVar "not") (EApp (EVar "programIsCore") (EVar "userDecls"))) (EApp (EVar "Ok") (EVar "tsrc")) (EIf (EApp (EVar "isToolchain") (ELit (LString "core.mdk"))) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: SKIPPED "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against "))) (EApp (EVar "$core.display") (EApp (EVar "toolchain") (ELit (LString "core.mdk"))))) (ELit (LString ". No example was executed "))) (EApp (EVar "$core.display") (EApp (EVar "skippedHow") (EVar "backend")))) (ELit (LString ".")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))
 (DTypeSig false "skippedHow" (TyFun (TyCon "ProbeBackend") (TyCon "String")))
 (DFunDef false "skippedHow" ((PCon "NativeProbe")) (ELit (LString "natively")))
 (DFunDef false "skippedHow" ((PCon "WasmProbe")) (ELit (LString "on wasm")))

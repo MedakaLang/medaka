@@ -2207,10 +2207,10 @@ test "a stdlib test sibling named under the stdlib root runs on the VM" =
     Ok (0, _, _) => pass
     other => fail "expected exit 0, got \{debug other}"
 
--- A program whose `main` returns `main`'s own function as its value: the entry
--- type is Unit, so the result carries no value and eval prints nothing more.
--- The argument takes the branch that reads `main`.
-test "a main that returns main under an argument exits 0 on every VM policy as eval does" = withScratchDir
+-- A `main` that mentions `main` has no value to read (language-design I4), so
+-- no engine runs it: before the rule covered `main`'s own body, eval and the VM
+-- printed `tick` once and the native build failed in the emitter.
+test "a main that reads main is refused before it runs, by eval and on every VM policy" = withScratchDir
   (dir =>
     let path = dir ++ "/loop.mdk"
     match (writeFile
@@ -2222,6 +2222,11 @@ main =
 """)
       Err reason => fail reason
       Ok () =>
+        let refused =
+          spawned => match spawned
+            Ok (1, "", err) =>
+              expectTrue (contains "its own body cannot use it" err)
+            other => fail "expected a refusal, got \{debug other}"
         let viaPolicy =
           policy => boundedVerb "env" [
             "MEDAKA_VM_LINK=\{policy}",
@@ -2233,14 +2238,13 @@ main =
             "1",
           ]
         expectAll [
-          expectEqual
-            (Ok (0, "tick\n", ""))
+          refused
             (boundedVerb (underRoot "medaka") [
               "run", "--engine=eval", path, "1"
             ]),
-          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "auto"),
-          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "require"),
-          expectEqual (Ok (0, "tick\n", "")) (viaPolicy "closed"),
+          refused (viaPolicy "auto"),
+          refused (viaPolicy "require"),
+          refused (viaPolicy "closed"),
         ])
 
 -- `$1` scratch dir, `$2` the stdlib to copy, `$3` the medaka binary, `$4` the

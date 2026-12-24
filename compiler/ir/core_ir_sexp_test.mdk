@@ -395,6 +395,7 @@ test "two occurrences of one binder id stay one binder" =
         factEntryOutcome = None,
         factExterns = noDeclFacts.factExterns,
         factLinked = noDeclFacts.factLinked,
+        factConstructors = None,
         factManifests = [],
         factBinders = [
           BinderRow {

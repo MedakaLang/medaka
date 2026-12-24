@@ -136,6 +136,13 @@ a tool error. The server continues handling subsequent requests.
   projects, each part starts `In <root>:`.
 - **Errors are reported wherever they are, warnings only in the files asked for.** A
   line counts the warnings left out elsewhere.
+- **A name nothing binds is answered with its import.** The compiler's own help names
+  the modules it loaded and the library's. For a value, a type or a constructor that
+  only a module of the project the file does not import declares, the project's index
+  adds the `help`: ``add `import lib.{shout}` `` (for a constructor,
+  `import lib.{Shape(..)}`), or, where its module does not export it, where it is
+  declared. Where the library exports the name too, the project's module is named
+  before the compiler's advice (`compiler/tools/import_hints.mdk`).
 - **One load for the dependents.** A file is checked through a program or a test that
   loads it. The programs and tests that depend on the files asked for are loaded
   together, from one file that imports each of them and that is never written, so a

@@ -68,6 +68,40 @@ test "VM session and saved-value primitives require explicit internal access" = 
           ])
         rows))
 
+-- A module's alias, a selector's rename and a re-export of `runtime` all name the one
+-- built-in.
+test "a runtime extern keeps its primitive under an alias, a rename and a re-export" = withScratchDir
+  (tmp =>
+    let main = "\{tmp}/main.mdk"
+    let engine =
+      name => (name, expectRun ["run", "--engine", name, main] "a\nb\nc\nd\n")
+    match writeFile "\{tmp}/hub.mdk" "export import runtime.{putStrLn}\n"
+      Err reason => fail (debug reason)
+      Ok _ =>
+        match (writeFile
+          main
+          """
+import runtime as R
+import runtime.{putStrLn as say}
+import hub as H
+import hub.{putStrLn as pass_on}
+
+main =
+  R.putStrLn "a"
+  say "b"
+  H.putStrLn "c"
+  pass_on "d"
+""")
+          Err reason => fail (debug reason)
+          Ok _ => expectEach [engine "eval", engine "vm"])
+
+-- `medaka` with [args] exits 0 and prints exactly [want].
+expectRun : List String -> String -> <Exec, IO, FileRead> Expectation
+expectRun args want = match spawn args
+  Ok (0, out) => expectEqual want out
+  Ok (_, out) => fail out
+  Err reason => fail reason
+
 -- Run a command; stdout then stderr, as the script's `2>&1` read them.
 runWith : String ->
   List String ->
