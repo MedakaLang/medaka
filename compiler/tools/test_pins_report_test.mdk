@@ -65,10 +65,10 @@ errorPin = Pin {
 }
 
 pins : TargetPins
-pins = TargetPins { file = "main.mdk", index = pinned }
+pins = TargetPins { file = "main.mdk", index = pinned, rootSpellings = [] }
 
 noPins : TargetPins
-noPins = TargetPins { file = "main.mdk", index = omEmpty }
+noPins = TargetPins { file = "main.mdk", index = omEmpty, rootSpellings = [] }
 
 pinned : PinIndex
 pinned =

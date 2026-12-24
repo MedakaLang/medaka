@@ -108,7 +108,11 @@ loadTargetPins target = do
     (propNamesOf target.decls)
     (testNamesOf target.decls)
   index <- buildPinIndex context.contextPins
-  Ok TargetPins { file = context.contextFile, index = index }
+  Ok TargetPins {
+    file = context.contextFile,
+    index = index,
+    rootSpellings = context.contextSpellings,
+  }
 
 propNamesOf : List Decl -> List String
 propNamesOf [] = []
