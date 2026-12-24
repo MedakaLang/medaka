@@ -266,6 +266,7 @@ trmcBodyOk ic ar self arity ex0 = go ex0
     go (CIf c t f) = selfFree self c && go t && go f
     go (CLet _ _ rhs b) = selfFree self rhs && go b
     go (CLetGroup binds b) = not (selfRefersToBinds self binds) && go b
+    go (CBlock stmts) = goStmts stmts
     -- B-match-descent (TRMC-DESIGN §"Phase 2 sub-part 3"): a tail-position decision
     -- tree (CDecision — `lowerMatch` lowers a constructor/list/tuple/literal match to
     -- this; a non-treeable CMatch has NO emit arm and is left to disqualify) is
@@ -285,6 +286,10 @@ trmcBodyOk ic ar self arity ex0 = go ex0
         True
       else
         selfFree self ex
+    -- a block's statements run before its last expression, which is the tail
+    goStmts [CSExpr ex] = go ex
+    goStmts [] = True
+    goStmts (stmt :: rest) = selfFree self (stmtExpr stmt) && goStmts rest
 
 -- every match-arm body is TRMC-safe in tail position (guards must be self-free —
 -- a self-call inside a guard would run outside the loop's tail position).
@@ -332,6 +337,9 @@ trmcBodyHasCons ic ar self arity ex0 = go ex0
     go (CIf _ t f) = go t || go f
     go (CLet _ _ _ b) = go b
     go (CLetGroup _ b) = go b
+    go (CBlock stmts) = match lastStmtExpr stmts
+      Some ex => go ex
+      None => False
     go (CDecision _ arms _) = trmcArmsHaveCons ic ar self arity arms
     go ex = isCtorTail ic ar self arity ex
 
