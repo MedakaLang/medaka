@@ -160,19 +160,25 @@ forgedTranscript backend =
 -- That judges the prelude this toolchain compiles against.  A prelude-shaped
 -- file anywhere else is a whole-file error: its examples would be judged against
 -- another file's definitions.
+--
+-- The same holds of the extern catalog: every module has its names, and a copy
+-- of its externs in a probe would be the probe's own foreign declarations.
 probedSource : ProbeBackend ->
   String ->
   String ->
   List Decl ->
   <IO> Result String String
 probedSource backend target tsrc userDecls
+  | isToolchain "runtime.mdk" = Ok ""
   | not (programIsCore userDecls) = Ok tsrc
-  | canonicalOrSelf target == canonicalOrSelf toolchainCore = Ok ""
+  | isToolchain "core.mdk" = Ok ""
   | otherwise =
     Err
-      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchainCore}. No example was executed \{skippedHow backend}."
+      "\{probeLabel backend} doctest runner: SKIPPED \{target}: it declares both `data Ordering` and `interface Foldable`, which makes it a prelude, and every program is compiled against \{toolchain "core.mdk"}. No example was executed \{skippedHow backend}."
   where
-    toolchainCore = joinPath (probeBuildPaths "" "").bpRoot "stdlib/core.mdk"
+    toolchain file = joinPath (probeBuildPaths "" "").bpRoot "stdlib/\{file}"
+    isToolchain file =
+      canonicalOrSelf target == canonicalOrSelf (toolchain file)
 
 -- Where the examples would have run, for the skip text.
 skippedHow : ProbeBackend -> String
