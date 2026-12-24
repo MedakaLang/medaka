@@ -122,16 +122,23 @@ runs:
         apt_cache="$RUNNER_TEMP/medaka-apt"
         mkdir -p "$apt_cache"
         cache_args=(-o "Dir::Cache::archives=$apt_cache" -o APT::Keep-Downloaded-Packages=true)
+        # shellcheck disable=SC2086
+        sudo apt-get "${cache_args[@]}" --no-install-recommends install -y $pkgs
         if [ "${{ inputs.package-artifact }}" = "produce" ]; then
           # Missing packages and their dependencies come from the same signed
           # indexes apt uses during installation. Consumers retain apt's normal
           # version selection and download any archive absent from this bundle.
-          # shellcheck disable=SC2086
-          sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y $pkgs sqlite3 valgrind strace
+          #
+          # Fetched beside the steps that follow, the build among them, and waited
+          # for after it ("Wait for the package archives"): no consumer starts before
+          # this job ends, and a slow mirror took five minutes here ahead of the
+          # build (2026-12-24, 118 kB/s).
           printf '%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" > "$apt_cache/runner-image.txt"
+          # shellcheck disable=SC2086
+          nohup sudo apt-get "${cache_args[@]}" --no-install-recommends --download-only install -y $pkgs sqlite3 valgrind strace \
+            > "$RUNNER_TEMP/medaka-apt-fetch.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/medaka-apt-fetch.pid"
         fi
-        # shellcheck disable=SC2086
-        sudo apt-get "${cache_args[@]}" --no-install-recommends install -y $pkgs
         export PATH="/usr/lib/llvm-21/bin:$PATH"
         export CC=/usr/lib/llvm-21/bin/clang
         export MEDAKA_LLVM_BINDIR=/usr/lib/llvm-21/bin
@@ -143,18 +150,6 @@ runs:
         echo "$MEDAKA_LLVM_BINDIR" >> "$GITHUB_PATH"
         echo "CC=$CC" >> "$GITHUB_ENV"
         echo "MEDAKA_LLVM_BINDIR=$MEDAKA_LLVM_BINDIR" >> "$GITHUB_ENV"
-
-    - name: Share package archives with this run's consumers
-      if: inputs.package-artifact == 'produce'
-      uses: actions/upload-artifact@v4
-      with:
-        name: medaka-toolchain-packages
-        path: |
-          ${{ runner.temp }}/medaka-apt/*.deb
-          ${{ runner.temp }}/medaka-apt/runner-image.txt
-        compression-level: 0
-        retention-days: 1
-        if-no-files-found: error
 
     - name: Set up Node.js ${{ inputs.wasm-node-version }} (wasm arm)
       if: inputs.wasm == 'true'
@@ -239,6 +234,39 @@ runs:
         else
           make medaka
         fi
+
+    # The fetch "Install toolchain" started. One still running two minutes after
+    # the build is stopped: a consumer downloads what the bundle lacks.
+    - name: Wait for the package archives
+      if: inputs.package-artifact == 'produce'
+      shell: bash
+      run: |
+        pid="$(cat "$RUNNER_TEMP/medaka-apt-fetch.pid")"
+        waited=0
+        while sudo kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 120 ]; do
+          sleep 2
+          waited=$((waited + 2))
+        done
+        if sudo kill -0 "$pid" 2>/dev/null; then
+          sudo pkill -P "$pid" || true
+          sudo kill "$pid" || true
+          echo "::warning::The package mirror is slow: the shared package archives are incomplete, and each consumer downloads the rest."
+        fi
+        cat "$RUNNER_TEMP/medaka-apt-fetch.log"
+        echo "waited ${waited}s after the build for the package archives."
+        ls -la "$RUNNER_TEMP/medaka-apt"
+
+    - name: Share package archives with this run's consumers
+      if: inputs.package-artifact == 'produce'
+      uses: actions/upload-artifact@v4
+      with:
+        name: medaka-toolchain-packages
+        path: |
+          ${{ runner.temp }}/medaka-apt/*.deb
+          ${{ runner.temp }}/medaka-apt/runner-image.txt
+        compression-level: 0
+        retention-days: 1
+        if-no-files-found: error
 
     # Only scheduled/default-branch and explicit runs produce archives; PR and
     # merge-queue refs consume the default-branch archive without filling the
