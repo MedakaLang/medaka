@@ -282,7 +282,7 @@ rows = [
     prelude = [runtimeMod, coreMod],
     shape = DirFixture "main.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 34,
+    fixtures = 35,
   },
 ]
 

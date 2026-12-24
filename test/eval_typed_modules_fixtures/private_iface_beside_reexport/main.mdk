@@ -1,0 +1,8 @@
+import hub.*
+import hub.{area as named}
+import hub as H
+
+main =
+  println (area 1)
+  println (named 2)
+  println (H.area 3)

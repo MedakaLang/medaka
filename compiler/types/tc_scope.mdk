@@ -1214,7 +1214,7 @@ anyUsePathBinds gctx me xs0 reach n c = go xs0
 --   * the dependency's row CARRIES *that declaration* of the name — asked of
 --     `meExports`, the graph's (module id → name → declaring `Ident`)
 --     index, so a re-export chain resolves transitively and by identity.
---     "carries", not "exports": the row has no `pub` filter (F3, `declMethodIdentsOf`).
+--     "carries": what the module declares and exports, and what it re-exports.
 --
 -- The second conjunct is not a bare-INTERFACE-NAME comparison, because interface names
 -- are NOT globally unique, and a spelling compare mis-witnesses in two ways:
@@ -1274,16 +1274,13 @@ usePathWitnesses gctx me path reach n (ident, (iface, _, _, _)) =
 -- Does [dep]'s row, as module [me] reads it (`importerMethodRows`), carry a method
 -- spelled [n] whose DECLARATION is [ident]?
 --
--- "Row carries", not "dep exports": the row has no `pub` filter, so it also holds a
--- private interface's methods (F3, `declMethodIdentsOf`).
---
 -- A per-`dep` miss is the honest answer to "this dependency's row does not carry that
 -- declaration".  A miss does not always decline: the ladder decides on exactly one
 -- witnessed declaration, so dropping one of two witnesses turns "2 → undecided" into
 -- "1 → that one".  A wholesale miss — the index absent — is a programming error;
 -- `meExports` lives on `DeclEnvs`, which the one Module-mode driver entry
 -- (`graphPreamble`) overwrites whole and nothing resets in between.
--- Reads [dep]'s method row as [me] sees it: private methods included, despite the name.
+-- A private interface's methods are in the row only when [me] is [dep]'s test sibling.
 depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 depExportsMethodIdent gctx me dep n ident =
   exportsIdentFor n ident (importerMethodRows gctx me dep)

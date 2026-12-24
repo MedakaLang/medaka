@@ -78,8 +78,8 @@ declKindEntriesPublicIn : GraphCtx -> List (TabKey, List Kind) -> List Decl -> L
 declKindsIn : GraphCtx -> List (TabKey, List Kind) -> List Decl -> List (Option (TabKey, List Kind))
 declKindsReadKnown : GraphCtx -> List Decl -> Bool
 declKindsSolved : GraphCtx -> List (TabKey, List Kind) -> List Decl -> List (Option (Bool, (TabKey, List Kind)))
-declMethodIdents : List Decl -> List (String, Ident)
-declMethodIdentsOf : Decl -> List (String, Ident)
+declMethodIdentsOf : ExportView -> Decl -> List (String, Ident)
+declMethodIdentsUnder : ExportView -> List Decl -> List (String, Ident)
 declParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List Kind
 declTopFnNames : List Decl -> List String
 declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
@@ -174,6 +174,7 @@ ifaceNamedMethodNames : UsePath -> List (String, List String) -> List String
 ifaceNamedMethodRows : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
 ifaceParamKindsDecl : GraphCtx -> KindReads -> Option KindAnn -> String -> List Super -> List IfaceMethod -> List Kind
 ifaceParamKindsOf : String -> List IfaceMethod -> List Kind
+ifaceRowUnder : ExportView -> Map String (List (String, List String)) -> List Decl -> List (String, List String)
 ifaceSlotKinds : Int -> Int -> List (List Ty, List String) -> List Kind
 ifaceTabKey : TyConOrigin -> String -> TabKey
 implAccFinish : ImplAcc -> ImplEnv
@@ -193,7 +194,6 @@ importerIfaceIndex : GraphCtx -> String -> Map String (List (String, List String
 importerMethodRows : GraphCtx -> String -> String -> List (String, Ident)
 importerReachGo : Map String (List String) -> List (String, List Decl) -> Map String (Map String Unit) -> Map String (Map String Unit)
 importerReachIndex : List (String, List Decl) -> Map String (Map String Unit)
-insertUnlessEmpty : String -> List a -> List a -> Map String (List a) -> Map String (List a)
 instRefMid : InstRef -> String
 instRefSeq : InstRef -> Int
 isHeadArg : Ty -> Bool
@@ -262,6 +262,7 @@ methodRowTestNum : String -> Ty -> Decl
 methodRowTestSameA : Decl
 methodRowTestSameB : Decl
 methodRowTestUserFromInt : Decl
+methodRowUnder : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
 methodRowsByIdentity : List MethodSchemeRow -> Registry MethodSchemeRow -> Registry MethodSchemeRow
 methodRowsInto : GraphCtx -> Int -> List Decl -> Map String (List MethodRow) -> Map String (List MethodRow)
 methodRowsOfIface : Int -> IfaceRef -> RegKey -> List String -> List (String, List Kind) -> List IfaceMethod -> Map String (List MethodRow) -> Map String (List MethodRow)

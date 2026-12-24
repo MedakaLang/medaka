@@ -8,6 +8,7 @@ import list.{sort}
 import map as ScopeMap
 import test.{
   expectAll,
+  expectEach,
   expectEqual,
   expectFalse,
   expectNotEqual,
@@ -69,7 +70,7 @@ import types.tc_state.{blankModuleCtx, emptyClassEnv, probeGraphCtx}
 import types.tc_types.{
   ClassEnv,
   DeclEnvAcc(..),
-  DeclEnvModule,
+  DeclEnvModule(..),
   GraphCtx,
   ImplEnv(..),
   TcEnv,
@@ -1171,3 +1172,24 @@ prop "a hub naming an interface carries its method at every later hop, never the
           == Some [("pick", ppScheme intScheme)]
         && lookupAssoc mid sets == Some ["pick"]
   all (m => carried (fst m)) hubs
+
+test "a private interface's methods are in no row but the one its test sibling reads" =
+  let g = probeGraphCtx ()
+  let src =
+    "export interface Open a where\n  shown : a -> Int\ninterface Closed a where\n  hidden : a -> Int\n"
+  let row = declEnvModule g 1 "m" (parsedIn "m" src)
+  let subject = { row | demSiblingOrd = Some 2 }
+  let methods = index => map (rs => map fst rs) (omLookup "m" index)
+  let menv = methodEnvGo g [subject] g.declEnvsRef.value.deMethods
+  expectEach [
+    ("methods", expectEqual (Some ["shown"]) (methods menv.meExports)),
+    ("interfaces", expectEqual (Some ["Open"]) (methods menv.meIfaceExports)),
+    (
+      "the sibling's methods",
+      expectEqual (Some ["shown", "hidden"]) (methods menv.meSubjectExports),
+    ),
+    (
+      "the sibling's interfaces",
+      expectEqual (Some ["Open", "Closed"]) (methods menv.meSubjectIfaceExports),
+    ),
+  ]
