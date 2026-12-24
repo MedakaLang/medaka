@@ -10,7 +10,8 @@ import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
 import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
-import types.publish.{EntryOutcome(..)}
+import types.publish.{EntryOutcome(..), TcDiag(..)}
+import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{rowFileBounds}
 
 -- The head node of a left-spine type application.
@@ -41,6 +42,22 @@ mainAsyncPayloadIsUnitNow gctx _ = match gctx.mainSchemeRef.value
       _ => False
     _ => False
   None => False
+
+export
+asyncPayloadMsg : String
+asyncPayloadMsg =
+  "main : Async e a must have a Unit payload (`main : Async e Unit`) — the driver runs the program for its effects and has nowhere to put a value; print it inside the program instead"
+
+-- The one `Async` main no driver takes, reported where `main` is written: a
+-- payload other than `Unit`.  A check that runs nothing reports it too, as it
+-- reports a value `main` that cannot be printed: the file is a program.
+export
+asyncPayloadDiags : ModuleCtx -> List Decl -> List TcDiag
+asyncPayloadDiags mctx entry =
+  if mainAsyncPayloadIsUnitNow mctx.mcGraph () then
+    []
+  else
+    [TcDiag WMainShape 1 (mainBodySpan entry) asyncPayloadMsg None None]
 
 -- Unit-shaped includes an unconstrained result variable, which cannot produce a
 -- printable value. A constrained variable remains ambiguous, so the caller

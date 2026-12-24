@@ -1,0 +1,6 @@
+-- An `Async` main whose payload is not `Unit`: the driver runs the program for
+-- its effects and has nowhere to put the value, so all three verbs refuse it
+-- with the same located error.
+import async.{liftIO}
+
+main = liftIO (_ => 3)
