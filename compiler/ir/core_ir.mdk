@@ -675,7 +675,7 @@ linkedRowsOf : List LinkedBinding ->
   LinkedRows
 linkedRowsOf bindings instances unfoldings =
   let byName =
-    fold (acc (b : LinkedBinding) => omInsert b.lbName b acc) omEmpty bindings
+    omFromPairs (map ((b : LinkedBinding) => (b.lbName, b)) bindings) omEmpty
   LinkedRows {
     linkedBindings = bindings,
     linkedInstances = instances,
@@ -696,10 +696,9 @@ export
 exposeBodies : LinkedRows -> List CBind -> List CImplEntry -> LinkedRows
 exposeBodies rows binds entries = { rows |
   linkedBodies =
-    fold
-      (acc (b@(CBind name _ _ _)) => omInsert name b acc)
-      rows.linkedBodies
-      binds,
+    omFromPairs
+      (map ((b@(CBind name _ _ _)) => (name, b)) binds)
+      rows.linkedBodies,
   linkedEntryBodies =
     fold
       (acc ent =>

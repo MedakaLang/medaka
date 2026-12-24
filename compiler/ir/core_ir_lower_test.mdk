@@ -1,5 +1,6 @@
 import types.symbol_origins.{SymbolOrigin(..)}
-import ir.core_ir_lower.{OriginClause(..), groupOriginClauses}
+import ir.core_ir_lower.{OriginClause(..), groupOriginClauses, patCanMiss}
+import ir.constructor_facts.{planConstructors, withConstructorPlan}
 import frontend.ast.{BinderId(..)}
 -- `noInlineFnNames` is the whole route from a `@noinline` attribute to the LLVM
 -- emitter's `noinline` function attribute: the build driver hands its result to
@@ -647,4 +648,34 @@ test "a program's arities read the linked rows' tables, its own binding winning"
         (k => omLookup k entries)
         [entryArityKey "m" "I@A", entryArityKey "m" "I@B"]),
     expectEqual (Some 1) (omLookup "m" least),
+  ]
+
+-- A `let` whose pattern cannot miss is lowered without a check, so the answer
+-- has to be the one the emitter gives for the same constructor table.
+test "a constructor pattern can miss when its type has another row" =
+  let tys = [
+    ("Only", "Single"),
+    ("A", "Pair"),
+    ("B", "Pair"),
+    ("Twice", "Repeated"),
+    ("Twice", "Repeated"),
+    ("First", "Alone"),
+    ("Other", "Crowd"),
+    ("First", "Crowd"),
+  ]
+  let prog = CProgram [] (map ((c, _) => (c, 0)) tys) tys [] [] noDeclFacts
+  let misses facts name = patCanMiss facts (PCon name OriginUnresolved [])
+  let planned = planConstructors prog
+  let carried = planConstructors (withConstructorPlan prog)
+  let names = ["Only", "A", "B", "Twice", "First", "Other", "Absent"]
+  expectAll [
+    expectEqual
+      [False, True, True, True, False, True, True]
+      (map (misses planned) names),
+    expectEqual (map (misses planned) names) (map (misses carried) names),
+    expectTrue
+      (patCanMiss planned (PTuple [PWild, PCon "A" OriginUnresolved []])),
+    expectTrue
+      (not
+        (patCanMiss planned (PTuple [PWild, PCon "Only" OriginUnresolved []]))),
   ]

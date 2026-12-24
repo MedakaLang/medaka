@@ -293,6 +293,23 @@ are on disk at the call. What a name means is the reference index's answer
   directory below with its own `medaka.toml`, unless the project depends on it, reads
   its imports from its own place. In the compiler's repository, whose root is no
   project, search with `file: "compiler"`.
+- **An answer about a name of the library says where it is declared**
+  (`libraryDeclaration`, and a first line with the place and the source line), since
+  the library's own files are not among the references.
+- **The library below a project's directory is the library.** At the root of the
+  compiler's repository `stdlib/` is below the session's directory: its files are
+  read as the library, so `scope: "library"` finds them and its private declarations
+  and test files are left out, as they are for a project elsewhere on the disk.
+- **A name the project of a call does not declare is looked for below it.** A
+  session's directory is often above the project it works on. When a `name`, or a
+  `query` that is a part of a name, comes with no `file` and finds nothing, the
+  files of the projects below are read for it, as text: with the name in one
+  project, that project answers, and a rename by `name` is of it; with the name in
+  several, the error names them and none is opened. A word of a comment or a string
+  is no name. From the root of the compiler's repository,
+  `medaka_find {"name": "checkScope"}` answers from `compiler`. A search that stays
+  in its own project says which of the projects below have what was asked in a file
+  (`heldBelow`, and a line that starts `Not searched:`), so the next call can name one.
 
 **Memory (#850).** The server keeps the last snapshot of up to two projects: the text
 of every file and the index packed into flat arrays, not the parsed trees. After a
