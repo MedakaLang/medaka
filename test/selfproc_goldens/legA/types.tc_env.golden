@@ -302,7 +302,6 @@ scopeRows : ImplScope -> List ImplRow -> List ImplRow
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 selectIfaceRows : UsePath -> List (String, List String) -> List (String, List String)
 siblingCarriedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List Decl -> List String
-siblingCarriedPaths : List Decl -> List UsePath
 superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)
 superParamKinds : (TyConOrigin -> String -> Option (List Kind)) -> String -> Super -> List Kind
 tabNameIndex : List (TabKey, a) -> Map String (List (TabKey, a))

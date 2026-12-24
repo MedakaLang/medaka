@@ -1,5 +1,5 @@
 # META
-source_lines=1701
+source_lines=1708
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -505,12 +505,19 @@ pubUsesLocated = filterMap (d => match d
 -- The paths of a module's plain imports, the complement of `pubUsePaths`: what
 -- its full view carries beyond its exported one.  The full view carries a plain
 -- import as an `export import` of the same path would, and an `export import`
--- cannot rename, so a renamed member (`import m.{a as b}`) is not carried.
+-- cannot rename, so neither a renamed member (`import m.{a as b}`) nor an alias
+-- (`import m as A`) is carried: the sibling may bind `A` to another module.  Nor is
+-- the method import the typechecker writes beside an alias (`writtenImportsOf`): it
+-- binds no name in the module, so it can give none to the sibling.
 export
 plainUsePaths : List Decl -> List UsePath
-plainUsePaths = filterMap (d => match d
-  DUse False path _ => Some (unrenamedPath path)
-  _ => None)
+plainUsePaths decls =
+  filterMap
+    (d => match d
+      DUse False (UseAlias _ _) _ => None
+      DUse False path _ => Some (unrenamedPath path)
+      _ => None)
+    (writtenImportsOf decls)
 
 unrenamedPath : UsePath -> UsePath
 unrenamedPath (UseGroup ns members) =
@@ -1821,7 +1828,7 @@ overPubUse coreExp known f path =
 (DTypeSig true "pubUsesLocated" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyCon "Loc")))))
 (DFunDef false "pubUsesLocated" () (EApp (EVar "filterMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" (PCon "True") (PVar "path") (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "loc")))) (arm PWild () (EVar "None"))))))
 (DTypeSig true "plainUsePaths" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
-(DFunDef false "plainUsePaths" () (EApp (EVar "filterMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" (PCon "False") (PVar "path") PWild) () (EApp (EVar "Some") (EApp (EVar "unrenamedPath") (EVar "path")))) (arm PWild () (EVar "None"))))))
+(DFunDef false "plainUsePaths" ((PVar "decls")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" (PCon "False") (PCon "UseAlias" PWild PWild) PWild) () (EVar "None")) (arm (PCon "DUse" (PCon "False") (PVar "path") PWild) () (EApp (EVar "Some") (EApp (EVar "unrenamedPath") (EVar "path")))) (arm PWild () (EVar "None"))))) (EApp (EVar "writtenImportsOf") (EVar "decls"))))
 (DTypeSig false "unrenamedPath" (TyFun (TyCon "UsePath") (TyCon "UsePath")))
 (DFunDef false "unrenamedPath" ((PCon "UseGroup" (PVar "ns") (PVar "members"))) (EApp (EApp (EVar "UseGroup") (EVar "ns")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EApp (EVar "useMemberLocal") (EVar "m")) (EApp (EVar "useMemberName") (EVar "m"))))) (EVar "members"))))
 (DFunDef false "unrenamedPath" ((PVar "path")) (EVar "path"))
@@ -2150,7 +2157,7 @@ overPubUse coreExp known f path =
 (DTypeSig true "pubUsesLocated" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyCon "Loc")))))
 (DFunDef false "pubUsesLocated" () (EApp (EMethodRef "filterMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" (PCon "True") (PVar "path") (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "loc")))) (arm PWild () (EVar "None"))))))
 (DTypeSig true "plainUsePaths" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
-(DFunDef false "plainUsePaths" () (EApp (EMethodRef "filterMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" (PCon "False") (PVar "path") PWild) () (EApp (EVar "Some") (EApp (EVar "unrenamedPath") (EVar "path")))) (arm PWild () (EVar "None"))))))
+(DFunDef false "plainUsePaths" ((PVar "decls")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" (PCon "False") (PCon "UseAlias" PWild PWild) PWild) () (EVar "None")) (arm (PCon "DUse" (PCon "False") (PVar "path") PWild) () (EApp (EVar "Some") (EApp (EVar "unrenamedPath") (EVar "path")))) (arm PWild () (EVar "None"))))) (EApp (EVar "writtenImportsOf") (EVar "decls"))))
 (DTypeSig false "unrenamedPath" (TyFun (TyCon "UsePath") (TyCon "UsePath")))
 (DFunDef false "unrenamedPath" ((PCon "UseGroup" (PVar "ns") (PVar "members"))) (EApp (EApp (EVar "UseGroup") (EVar "ns")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EApp (EVar "useMemberLocal") (EVar "m")) (EApp (EVar "useMemberName") (EVar "m"))))) (EVar "members"))))
 (DFunDef false "unrenamedPath" ((PVar "path")) (EVar "path"))
