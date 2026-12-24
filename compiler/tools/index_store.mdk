@@ -1,0 +1,175 @@
+-- compiler/tools/index_store.mdk — the symbol index's entries, kept in a directory
+-- for the next process.
+--
+-- A server that starts in a project has to index every file of it before it
+-- answers.  A store holds what the last one made of each file (`tools/index_entry.mdk`),
+-- and an entry is used again under the rule a running server uses for what it
+-- holds in memory: the file's text and the prelude's are the same, and the other
+-- files answer its questions as they did.  So a store can cost time and never an
+-- answer: an entry that is absent, damaged, of another text or of another scope
+-- is no entry, and the file is indexed.
+--
+-- A store is for one scope: the compiler that wrote the entries and the set of
+-- files they were made over (`tools/agent_symbols.mdk`, `filesKey`).  The compiler is
+-- named by the sources it was built from, so one built again from the same
+-- sources reads what its predecessor wrote.
+--
+-- It is a directory of the project, `<root>/.medaka/mcp-index/<view>/<scope>`, with
+-- one file for each source, and a project of fewer than `storeFloor` files has
+-- none: indexing it takes less than reading a store would.  A scope has a
+-- directory of its own so that a compiler reads nothing of another's, and the
+-- one that writes removes the others: a view holds the entries of one scope.
+-- `MEDAKA_MCP_INDEX_DIR` names another place for every project and lifts the
+-- floor; `MEDAKA_NO_MCP_INDEX` set to anything turns the store off.
+
+import bytes as Bytes
+import fs.{makeDirAll}
+import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
+import string.{endsWith, startsWith}
+import support.char.{isHexDigit}
+import support.path.{canonicalOrSelf}
+import support.util.{envOr}
+import tools.index_entry.{Extra, decodeEntry, encodeEntry}
+import tools.refindex.{Held}
+import tools.run_cache.{binaryIdentity}
+
+-- [stDir] holds the entries, and [stScope] is what each of them says it is for;
+-- [stView] is the directory [stDir] is in, beside those of other scopes.  [stMade]
+-- says whether the directory is known to be there.
+export data Store = Store {
+  stView : String,
+  stDir : String,
+  stScope : String,
+  stMade : Ref Bool,
+}
+
+-- The files of its own a project has before it gets a store.
+export
+storeFloor : Int
+storeFloor = 32
+
+entrySuffix : String
+entrySuffix = ".ix"
+
+stageSuffix : String
+stageSuffix = ".new"
+
+-- The store of the project at [root] over the library at [stdlibDir], for the set
+-- of files [files], of which [own] are the project's.  None when the project is
+-- to have none, or when this compiler cannot say what it was built from.
+export
+openStore : String -> String -> String -> Int -> <IO> Option Store
+openStore stdlibDir root files own =
+  let override = envOr "MEDAKA_MCP_INDEX_DIR" ""
+  let view = hashStringHex "\{stdlibDir}\n\{root}"
+  let dir =
+    if envOr "MEDAKA_NO_MCP_INDEX" "" /= "" then
+      None
+    else if startsWith "/" override then
+      Some "\{override}/\{hashStringHex (canonicalOrSelf root)}/\{view}"
+    else if own >= storeFloor then
+      Some "\{root}/.medaka/mcp-index/\{view}"
+    else
+      None
+  do
+    path <- dir
+    maker <- makerOf ()
+    Some (storeIn path "\{maker} \{files}")
+
+-- The store for the scope [scope] under the directory [view].
+export
+storeIn : String -> String -> Store
+storeIn view scope = Store {
+  stView = view,
+  stDir = "\{view}/\{scopeName scope}",
+  stScope = scope,
+  stMade = Ref False,
+}
+
+-- The name of a scope's directory.  An entry repeats the scope, so two scopes of
+-- one name cost each other their entries and nothing else.
+scopeName : String -> String
+scopeName scope = hashStringHex scope
+
+-- What says which compiler wrote an entry: the fingerprint of the sources it was
+-- built from, or for a compiler that has none its file as it stands.
+makerOf : Unit -> <IO> Option String
+makerOf _ = match buildFingerprint ()
+  "" => binaryIdentity ()
+  fingerprint => Some "sources \{fingerprint}"
+
+-- The file of the entry of [path].  A name is the hash of the path, which the entry
+-- repeats: two paths of one name cost each other a miss.
+entryFile : Store -> String -> String
+entryFile store path = "\{store.stDir}/\{hashStringHex path}\{entrySuffix}"
+
+-- What the store holds of the file [path], whose text has the digest [text].
+export
+loadEntry : Store -> String -> String -> <IO> Option (Held, Extra)
+loadEntry store path text = match readFileBytes (entryFile store path)
+  Err _ => None
+  Ok bytes =>
+    decodeEntry store.stScope path text (Bytes.fromArrayAssumeByteDomain bytes)
+
+-- Keep what a build made of the file [path].  A file is staged under a name of
+-- this process and renamed into place, so no reader meets half of one.
+export
+saveEntry : Store -> String -> Held -> Extra -> <IO> Unit
+saveEntry store path held extra =
+  if not !store.stMade then
+    bestEffort
+      "a store that cannot be made keeps nothing, and the next build indexes"
+      (makeDirAll store.stDir)
+    store.stMade := True
+  let target = entryFile store path
+  let stage = "\{target}.\{intToString (processIdRaw ())}\{stageSuffix}"
+  match encodeEntry store.stScope path held extra
+    None => ()
+    Some bytes =>
+      let kept = do
+        _ <- writeFileBytes stage (Bytes.toArray bytes)
+        rename stage target
+      match kept
+        Ok _ => ()
+        Err _ =>
+          bestEffort
+            "a stage that was never written is not there"
+            (removeFile stage)
+
+-- Remove what the store holds beside the entries of [paths]: the entries of files
+-- that are gone, what a process that stopped while writing left, and the
+-- directories of other scopes.
+export
+pruneStore : Store -> List String -> <IO> Unit
+pruneStore store paths =
+  let wanted = hmNew ()
+  each (path => hmSet "\{hashStringHex path}\{entrySuffix}" () wanted) paths
+  removeEntries store.stDir (name => isNone (hmGet name wanted))
+  each
+    (name =>
+      if name /= scopeName store.stScope && isScopeName name then
+        let dir = "\{store.stView}/\{name}"
+        removeEntries dir (_ => True)
+        bestEffort
+          "a directory with a file of another kind stays"
+          (removeDir dir))
+    (resultOr [] (listDir store.stView))
+
+-- Whether [name] is one `scopeName` gives: the directories a view holds beside
+-- those are not the store's to remove.
+isScopeName : String -> Bool
+isScopeName name =
+  stringLength name == stringLength (scopeName "")
+    && all isHexDigit (stringToChars name)
+
+-- Remove from [dir] the entries whose names [gone] accepts, and every stage.
+removeEntries : String -> (String -> Bool) -> <IO> Unit
+removeEntries dir gone =
+  each
+    (name =>
+      if endsWith entrySuffix name && gone name
+        || endsWith stageSuffix name then
+        bestEffort
+          "what stays is read as no entry"
+          (removeFile "\{dir}/\{name}"))
+    (resultOr [] (listDir dir))

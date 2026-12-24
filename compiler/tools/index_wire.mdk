@@ -1,0 +1,292 @@
+-- compiler/tools/index_wire.mdk — values as bytes, for a file one process writes and
+-- another reads.
+--
+-- A writer appends integers, texts and what is built from them; a reader takes them
+-- back in the order they were written.  An integer is a variable-length quantity.
+-- A text is a number, and the texts themselves follow the numbers as one block, a
+-- line each: a reader decodes them all at once.  So a text with a line break in it
+-- cannot be written, and `written` gives None for a writer that was given one.
+--
+-- A reader that runs past its bytes, or meets what no writer wrote, has `failed`,
+-- and answers zeros and empty texts from then on.  A caller reads a whole value and
+-- asks once at the end; nothing read from a failed reader is to be used.
+
+import byte_builder as Builder
+import bytes as Bytes
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{reverse}
+import string.{contains, join, split}
+import u8 as U8
+
+-- # Writing
+
+-- [wrTexts] numbers the texts written so far and [wrOrder] has them, the last
+-- first.  [wrPlain] says that none of them has a line break.
+export data Writer = Writer {
+  wrOut : Builder.Builder,
+  wrTexts : HashMap String Int,
+  wrOrder : Ref (List String),
+  wrCount : Ref Int,
+  wrPlain : Ref Bool,
+}
+
+export
+newWriter : Unit -> Writer
+newWriter () = Writer {
+  wrOut = Builder.new (),
+  wrTexts = hmNew (),
+  wrOrder = Ref [],
+  wrCount = Ref 0,
+  wrPlain = Ref True,
+}
+
+-- What was written: how many bytes the numbers take and how many texts there
+-- are, the numbers, and the texts.  None when a text had a line break.
+export
+written : Writer -> Option Bytes.Bytes
+written w =
+  if not !w.wrPlain then
+    None
+  else
+    let numbers = Builder.buildBytes w.wrOut
+    let whole = Builder.new ()
+    emitNatural (Bytes.length numbers) whole
+    emitNatural !w.wrCount whole
+    Builder.emitBytes numbers whole
+    Builder.emitBytes (Bytes.encodeUtf8 (join "\n" (reverse !w.wrOrder))) whole
+    Some (Builder.buildBytes whole)
+
+-- A number that is not negative: seven bits to a byte, the low ones first, and the
+-- high bit of a byte says another follows.
+emitNatural : Int -> Builder.Builder -> Unit
+emitNatural n out =
+  if n < 128 then
+    Builder.emitU8 (U8.truncate n) out
+  else
+    Builder.emitU8 (U8.truncate (bitOr (bitAnd n 127) 128)) out
+    emitNatural (shiftRight n 7) out
+
+export
+putNatural : Int -> Writer -> Unit
+putNatural n w = emitNatural n w.wrOut
+
+-- Any integer whose double is one.
+export
+putInt : Int -> Writer -> Unit
+putInt n w = putNatural (if n < 0 then (0 - n) * 2 - 1 else n * 2) w
+
+export
+putBool : Bool -> Writer -> Unit
+putBool b w = putNatural (if b then 1 else 0) w
+
+export
+putText : String -> Writer -> Unit
+putText text w = match hmGet text w.wrTexts
+  Some n => putNatural n w
+  None =>
+    let n = !w.wrCount
+    hmSet text n w.wrTexts
+    w.wrOrder := text :: !w.wrOrder
+    w.wrCount := n + 1
+    if contains "\n" text then w.wrPlain := False
+    putNatural n w
+
+export
+putList : (a -> Writer -> Unit) -> List a -> Writer -> Unit
+putList put items w =
+  putNatural (length items) w
+  each (item => put item w) items
+
+export
+putOption : (a -> Writer -> Unit) -> Option a -> Writer -> Unit
+putOption _ None w = putBool False w
+putOption put (Some item) w =
+  putBool True w
+  put item w
+
+export
+putInts : Array Int -> Writer -> Unit
+putInts items w =
+  let n = arrayLength items
+  putNatural n w
+  let go i =
+    if i < n then
+      putInt (arrayGetUnsafe i items) w
+      go (i + 1)
+  go 0
+
+export
+putTexts : Array String -> Writer -> Unit
+putTexts items w =
+  let n = arrayLength items
+  putNatural n w
+  let go i =
+    if i < n then
+      putText (arrayGetUnsafe i items) w
+      go (i + 1)
+  go 0
+
+-- # Reading
+
+-- The numbers are the bytes of [rdBytes] from [rdAt] to [rdEnd].
+export data Reader = Reader {
+  rdBytes : ByteBlock,
+  rdAt : Ref Int,
+  rdEnd : Ref Int,
+  rdFailed : Ref Bool,
+  rdTexts : Ref (Array String),
+}
+
+-- A reader of what `written` gave.
+export
+newReader : Bytes.Bytes -> Reader
+newReader bytes =
+  let whole = Bytes.length bytes
+  let r = Reader {
+    rdBytes = Bytes.lendByteBlockUnsafe bytes,
+    rdAt = Ref 0,
+    rdEnd = Ref whole,
+    rdFailed = Ref False,
+    rdTexts = Ref [||],
+  }
+  let size = getNatural r
+  let count = getNatural r
+  let from = !r.rdAt + size
+  if failed r || from > whole then
+    refuse r
+  else match Bytes.decodeUtf8 (Bytes.drop from bytes)
+    None => refuse r
+    Some block =>
+      let texts = if count == 0 then [||] else arrayFromList (split "\n" block)
+      if arrayLength texts == count && (count > 0 || block == "") then
+        r.rdEnd := from
+        r.rdTexts := texts
+      else
+        refuse r
+  r
+
+-- Whether the reader has met bytes no writer wrote.
+export
+failed : Reader -> Bool
+failed r = !r.rdFailed
+
+-- Whether every number has been read, and none of them wrongly.
+export
+finished : Reader -> Bool
+finished r = not !r.rdFailed && !r.rdAt == !r.rdEnd
+
+remaining : Reader -> Int
+remaining r = !r.rdEnd - !r.rdAt
+
+-- Say that the bytes are not what a writer wrote: a caller read a number that
+-- stands for nothing.
+export
+refuse : Reader -> Unit
+refuse r =
+  r.rdFailed := True
+  r.rdAt := !r.rdEnd
+
+getByte : Reader -> Int
+getByte r =
+  let at = !r.rdAt
+  if at < !r.rdEnd then
+    r.rdAt := at + 1
+    byteBlockGetUnsafe at r.rdBytes
+  else
+    refuse r
+    0
+
+export
+getNatural : Reader -> Int
+getNatural r = go 0 0
+  where
+    go shift acc =
+      let b = getByte r
+      let total = acc + shiftLeft (bitAnd b 127) shift
+      if b < 128 then
+        total
+      else if shift >= 56 then
+        refuse r
+        0
+      else
+        go (shift + 7) total
+
+export
+getInt : Reader -> Int
+getInt r =
+  let n = getNatural r
+  if bitAnd n 1 == 0 then n / 2 else 0 - (n + 1) / 2
+
+export
+getBool : Reader -> Bool
+getBool r = match getNatural r
+  0 => False
+  1 => True
+  _ =>
+    refuse r
+    False
+
+export
+getText : Reader -> String
+getText r =
+  let n = getNatural r
+  if n >= 0 && n < arrayLength !r.rdTexts then
+    arrayGetUnsafe n !r.rdTexts
+  else
+    refuse r
+    ""
+
+-- A count the bytes left can hold: each item is a byte at least.
+export
+getCount : Reader -> Int
+getCount r =
+  let n = getNatural r
+  if n < 0 || n > remaining r then
+    refuse r
+    0
+  else
+    n
+
+export
+getList : (Reader -> a) -> Reader -> List a
+getList get r = go (getCount r) []
+  where
+    go n held =
+      if n <= 0 || failed r then
+        reverse held
+      else
+        let item = get r
+        go (n - 1) (item :: held)
+
+export
+getOption : (Reader -> a) -> Reader -> Option a
+getOption get r =
+  if getBool r then
+    let item = get r
+    Some item
+  else
+    None
+
+export
+getInts : Reader -> Array Int
+getInts r =
+  let n = getCount r
+  let items = arrayMake n 0
+  let go i =
+    if i < n then
+      arraySetUnsafe i (getInt r) items
+      go (i + 1)
+  go 0
+  items
+
+export
+getTexts : Reader -> Array String
+getTexts r =
+  let n = getCount r
+  let items = arrayMake n ""
+  let go i =
+    if i < n then
+      arraySetUnsafe i (getText r) items
+      go (i + 1)
+  go 0
+  items

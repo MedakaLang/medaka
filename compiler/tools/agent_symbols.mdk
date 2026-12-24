@@ -54,9 +54,11 @@ import support.source_index.{
   utf16PositionToOffset,
 }
 import tools.doc.{docsAbove}
+import tools.index_entry.{ExternalUse(..), Extra(..)}
+import tools.index_store.{Store, loadEntry, openStore, pruneStore, saveEntry}
 import tools.packed_index.{
-  FilePack, PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf,
-  looseUsesNamed, looseUsesOf, packFile, usesOf
+  PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
+  looseUsesOf, packFile, usesOf
 }
 import tools.refindex.{
   DeclForm(..),
@@ -81,7 +83,9 @@ import tools.refindex.{
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
 import tools.doctest_code.{doctestSources, doctestTokens, withDoctests}
-import tools.source_tokens.{identifierTokens, identifiersAmong, lastLineOf}
+import tools.source_tokens.{
+  identifierTokens, identifiersAmong, lastLineFrom, linesBelow
+}
 import tools.token_account.{
   accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
@@ -139,41 +143,95 @@ export data Snapshot = Snapshot {
 -- says which set, [kpIndexed] is what the index made of a file, and [kpExtras] what
 -- its parse and its accounting gave.  A build over other texts of the same files
 -- uses what still holds and replaces the rest; [kpWalked] are the files the last
--- build indexed, which are the ones it could not use again.
+-- build indexed, which are the ones it could not use again.  [kpStore] is where
+-- those are kept for a later process, and [kpOwed] what is still to be written
+-- there, the files of [kpPaths] being all that it is to hold when that is set.
 data Kept = Kept {
   kpFiles : String,
   kpIndexed : HashMap String Held,
   kpExtras : HashMap String Extra,
   kpWalked : Ref (List String),
+  kpStore : Option Store,
+  kpOwed : Ref (List (String, Held, Extra)),
+  kpPaths : Ref (Option (List String)),
 }
 
--- What one file gave a build.  [exWritten], [exLeft] and [exExampleLines] are of a
--- project file: its imports as written, its identifiers that nothing accounts for, and
--- the lines its doctests' expressions are on.  [exPack] is
--- what the index recorded of it, and the rest are the index's smaller tables:
--- [exDeclared] in source order, [exImpls] newest first, and in [exExternal] each use
--- of a name that no source declares, by namespace and name.
-data Extra = Extra {
-  exWritten : Option (List (List String)),
-  exLastLine : Option (Int -> Int),
-  exLeft : Option (List Tok),
-  exExampleLines : Option (HashMap Int Unit),
-  exPack : FilePack,
-  exDeclared : List Declared,
-  exImpls : List ImplSite,
-  exModules : List (String, List String),
-  exAliases : List (String, String),
-  exRenames : List (String, List String),
-  exExternal : List (String, String, Site),
-}
-
-newKept : String -> Kept
-newKept files = Kept {
+newKept : String -> Option Store -> Kept
+newKept files store = Kept {
   kpFiles = files,
   kpIndexed = hmNew (),
   kpExtras = hmNew (),
   kpWalked = Ref [],
+  kpStore = store,
+  kpOwed = Ref [],
+  kpPaths = Ref None,
 }
+
+-- The store of a set of files, by its key and how many of them are the project's.
+type StoreFor = String -> Int -> <IO> Option Store
+
+-- What is kept of the files [files] when no build of this process was over them:
+-- what their store holds of each text as it is now.
+keptFromStore : StoreFor -> String -> Files -> <IO> Kept
+keptFromStore storeFor key files =
+  let own = count (f => not f.gaLibrary && isSome f.gaText) files.flRows
+  let kept = newKept key (storeFor key own)
+  each
+    (store =>
+      each
+        (f =>
+          let found = andThen f.gaText (text =>
+            loadEntry store f.gaPath (hashStringHex text))
+          match found
+            None => ()
+            Some (held, extra) =>
+              hmSet f.gaPath held kept.kpIndexed
+              hmSet f.gaPath extra kept.kpExtras)
+        files.flRows
+      kept.kpPaths := Some (map (f => f.gaPath) files.flRows))
+    (toList kept.kpStore)
+  kept
+
+-- Note for the store what the build of [snap] indexed, which is what the store did
+-- not have.  A prelude module is indexed by every build, so its entry would be read
+-- by none.  Nothing is written here: the caller that waits for [snap] is not made
+-- to wait for the store, and `flushStores` writes.
+oweWalked : Snapshot -> Unit
+oweWalked snap =
+  let kept = snap.snKept
+  if isSome kept.kpStore then
+    each
+      (path => match (hmGet path kept.kpIndexed, hmGet path kept.kpExtras)
+        (Some held, Some extra) if not (isPrelude snap path) =>
+          kept.kpOwed := (path, held, extra) :: !kept.kpOwed
+        _ => ())
+      !kept.kpWalked
+
+-- Write to the stores what the builds of [session] noted for them.  A server calls
+-- this when it has answered; a session nobody calls it for writes nothing, and
+-- reads what another wrote.
+export
+flushStores : Session -> <IO> Unit
+flushStores session =
+  each
+    (snap =>
+      let kept = snap.snKept
+      each
+        (store =>
+          each
+            ((path, held, extra) => saveEntry store path held extra)
+            (reverse !kept.kpOwed)
+          kept.kpOwed := []
+          each (pruneStore store) (toList !kept.kpPaths)
+          kept.kpPaths := None)
+        (toList kept.kpStore))
+    !session
+
+isPrelude : Snapshot -> String -> Bool
+isPrelude snap path =
+  any
+    (s => s.scModule == "core" || s.scModule == "runtime")
+    (hmGet path snap.snSources)
 
 -- Which files a build is over: their paths, packages and manifests, and whether each
 -- could be read.  Module ids and the resolution of every import follow from these.
@@ -361,6 +419,11 @@ rootOf stdlibDir path =
 
 snapshotOf : Session -> String -> String -> <IO> Snapshot
 snapshotOf session stdlibDir root =
+  snapshotWith (openStore stdlibDir root) session stdlibDir root
+
+-- `snapshotOf` with the store a first build over a set of files reads.
+snapshotWith : StoreFor -> Session -> String -> String -> <IO> Snapshot
+snapshotWith storeFor session stdlibDir root =
   let files = gatherFiles stdlibDir root
   let id = digestOf root files
   match find (s => s.snId == id && s.snRoot == root) !session
@@ -371,11 +434,12 @@ snapshotOf session stdlibDir root =
       let files' = filesKey stdlibDir root files
       let kept = match find (s => s.snRoot == root) !session
         Some old if old.snKept.kpFiles == files' => old.snKept
-        _ => newKept files'
+        _ => keptFromStore storeFor files' files
       -- The snapshot being replaced is let go first, so the two are never both held.
       session :=
         take (keptSnapshots - 1) (filter (s => s.snRoot /= root) !session)
       let snap = buildSnapshot stdlibDir root id files kept
+      oweWalked snap
       session := snap :: !session
       snap
 
@@ -567,6 +631,10 @@ buildSnapshot stdlibDir root id files kept =
   let isOwn = path => any (s => not s.scLibrary) (hmGet path sources)
   let written = hmNew ()
   let lastLines = hmNew ()
+  let belows = hmNew ()
+  let noteBelow path below =
+    hmSet path below belows
+    hmSet path (lastLineFrom below) lastLines
   let exampleSources = hmNew ()
   let parse =
     path src =>
@@ -586,7 +654,7 @@ buildSnapshot stdlibDir root id files kept =
               path
               (withDoctests inExamples (identifiersAmong src tokens offsets))
               tally.tlTokens
-          hmSet path (lastLineOf src tokens offsets) lastLines
+          noteBelow path (linesBelow src tokens offsets)
           Some
             (
               rekeyImports (keyOf (hmGet path packages) path decls) decls,
@@ -606,7 +674,7 @@ buildSnapshot stdlibDir root id files kept =
           path
           Extra {
             exWritten = hmGet path written,
-            exLastLine = hmGet path lastLines,
+            exBelow = hmGet path belows,
             exLeft = hmGet path tally.tlOwn,
             exExampleLines = hmGet path tally.tlExampleLines,
             exPack = packFile rows,
@@ -632,7 +700,7 @@ buildSnapshot stdlibDir root id files kept =
           each
             (spellings => hmSet path spellings written)
             (toList extra.exWritten)
-          each (line => hmSet path line lastLines) (toList extra.exLastLine)
+          each (noteBelow path) (toList extra.exBelow)
           each
             (lines => hmSet path lines tally.tlExampleLines)
             (toList extra.exExampleLines)
@@ -748,14 +816,16 @@ linesOfTokens tokens =
 
 -- The uses [rows] has of names that no source declares: those of a key the index
 -- made for one, by namespace and name.
-externalUses : RefIndex -> List (String, String, Site)
+externalUses : RefIndex -> List ExternalUse
 externalUses rows =
   let external key = match split "\t" key
     ["?ext", ns, name] => Some (ns, name)
     _ => None
+  let use path loc (ns, name) =
+    ExternalUse { xuNs = ns, xuName = name, xuPath = path, xuLoc = loc }
   flatMap
       ((key, uses) => match external key
-        Some (ns, name) => map ((path, loc) => (ns, name, Site path loc)) !uses
+        Some named => map ((path, loc) => use path loc named) !uses
         None => [])
       (hmEntries rows.refs)
     ++ flatMap
@@ -763,11 +833,7 @@ externalUses rows =
         filterMap
           (u =>
             map
-              ((ns, name) => (
-                ns,
-                name,
-                Site u.luUri (Loc "" u.luFirst 0 u.luLast 0),
-              ))
+              (use u.luUri (Loc "" u.luFirst 0 u.luLast 0))
               (external u.luKey))
           !uses)
       (hmEntries rows.looseIn)
@@ -775,17 +841,16 @@ externalUses rows =
 -- File as left over each of the uses [external] in a project file of a name that
 -- nothing declares and the language does not have.  A field access is filed by its
 -- name alone, so it is one only when no record anywhere has the field.
-addUndeclared : List Declared -> List (String, String, Site) -> Tally -> Unit
+addUndeclared : List Declared -> List ExternalUse -> Tally -> Unit
 addUndeclared declared external tally =
   let fields = hmNew ()
   each (d => if d.dcNs == nsField then hmSet d.dcName () fields) declared
   each
-    ((ns, name, site) =>
-      let (Site path _) = site
-      if not (isBuiltinName ns name)
-        && not (ns == nsField && isSome (hmGet name fields))
-        && isSome (hmGet path tally.tlFiles) then
-        fileSite tally name site)
+    (use =>
+      if not (isBuiltinName use.xuNs use.xuName)
+        && not (use.xuNs == nsField && isSome (hmGet use.xuName fields))
+        && isSome (hmGet use.xuPath tally.tlFiles) then
+        fileSite tally use.xuName (Site use.xuPath use.xuLoc))
     external
 
 unreadable : Gathered -> Bool

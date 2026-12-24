@@ -27,7 +27,7 @@ import test_process.{
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
-  expectTextContainsAll, expectFalse, expectTrue, fail, pass
+  expectNotEqual, expectTextContainsAll, expectFalse, expectTrue, fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
@@ -35,7 +35,7 @@ import json.{Json(..), jObject, jArray, render, parse, get, asString}
 import string.{
   split, endsWith, join, contains, repeat, lines, unlines, startsWith
 }
-import list.{drop, unsnoc, zipWith}
+import list.{drop, head, unsnoc, zipWith}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -1664,9 +1664,10 @@ test "mcp check and test report an unknown [target] profile as the manifest's lo
 
 -- The server runs in a project with `MEDAKA_ROOT` unset, as an editor starts
 -- it. Positional args: $1 the project, $2 the binary, $3 the request stream.
+-- The arguments after the input are assignments for the server's environment.
 projectScript : String
 projectScript =
-  "cd \"$1\" || exit 1; exec env -u MEDAKA_ROOT -u MEDAKA_MCP_STRUCTURED \"$2\" mcp < \"$3\""
+  "cd \"$1\" || exit 1; bin=\"$2\"; input=\"$3\"; shift 3; exec env -u MEDAKA_ROOT -u MEDAKA_MCP_STRUCTURED -u MEDAKA_MCP_INDEX_DIR -u MEDAKA_NO_MCP_INDEX \"$@\" \"$bin\" mcp < \"$input\""
 
 sortByMain : String
 sortByMain =
@@ -2246,7 +2247,14 @@ test "mcp results: by default 2025-06-18 gets the text alone, the same text" = w
 sessionAnswers : String ->
   List (String, Json) ->
   <Exec, IO, FileRead> Result String (List Json)
-sessionAnswers dir calls = do
+sessionAnswers = sessionAnswersWith []
+
+-- `sessionAnswers` of a server with the assignments [env] in its environment.
+sessionAnswersWith : List String ->
+  String ->
+  List (String, Json) ->
+  <Exec, IO, FileRead> Result String (List Json)
+sessionAnswersWith env dir calls = do
   let requests =
     initializeAsking "2025-06-18"
       :: zipWith
@@ -2254,14 +2262,10 @@ sessionAnswers dir calls = do
         [2..=length calls + 1]
         calls
   input <- writeOk "\{dir}/session.jsonl" (unlines requests)
-  (code, out, err) <- boundedVerbSeconds 60 "sh" [
-    "-c",
-    projectScript,
-    "sh",
-    dir,
-    medakaBin (),
-    input,
-  ]
+  (code, out, err) <- boundedVerbSeconds
+    60
+    "sh"
+    (["-c", projectScript, "sh", dir, medakaBin (), input] ++ env)
   let answers = filterMap parsedMessage (lines out)
   if code /= 0 then
     Err "medaka mcp exited \{code}: \{err}"
@@ -3948,3 +3952,86 @@ chosenImplRun dir =
     Ok _ => fail "expected two answers"
 
 test "tool against shell: the impl a call uses" = withScratchDir chosenImplRun
+
+-- A server keeps what it indexed where the next one reads it, when it is told where
+-- or the project is large; the answers of the two are the same.
+indexStoreRun : String -> <Exec, IO, FileRead> Expectation
+indexStoreRun dir =
+  let project = "\{dir}/project"
+  let entriesIn store =
+    flatMap
+      (root =>
+        flatMap
+          (view =>
+            flatMap
+              (scope =>
+                resultOr [] (listDir "\{store}/\{root}/\{view}/\{scope}"))
+              (resultOr [] (listDir "\{store}/\{root}/\{view}")))
+          (resultOr [] (listDir "\{store}/\{root}")))
+      (resultOr [] (listDir store))
+  let calls = [
+    (
+      "medaka_find",
+      jObject [("name", JString "shared"), ("references", JBool True)],
+    ),
+    ("medaka_find", jObject [("query", JString "shared")]),
+    ("medaka_find", jObject [("file", JString "lib.mdk")]),
+  ]
+  let texts answers = map resultText answers
+  let kept = ["MEDAKA_MCP_INDEX_DIR=\{dir}/store"]
+  let staged = do
+    _ <- mapErr display (makeDirAll project)
+    _ <- writeOk "\{project}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{project}/lib.mdk"
+      "export shared : Int\nshared = 1\n\nexport other : Int\nother = shared + 1\n"
+    _ <- writeOk
+      "\{project}/main.mdk"
+      "import lib.{shared}\n\nmain = println (shared + 2)\n"
+    plain <- sessionAnswers project calls
+    let nothingHere = fileExists "\{project}/.medaka/mcp-index"
+    first <- sessionAnswersWith kept project calls
+    let written = length (entriesIn "\{dir}/store")
+    second <- sessionAnswersWith kept project calls
+    _ <- writeOk
+      "\{project}/lib.mdk"
+      "export shared : Int\nshared = 1\n\nexport other : Int\nother = shared + shared\n"
+    third <- sessionAnswersWith kept project calls
+    edited <- sessionAnswers project calls
+    off <- sessionAnswersWith
+      ["MEDAKA_MCP_INDEX_DIR=\{dir}/unused", "MEDAKA_NO_MCP_INDEX=1"]
+      project
+      calls
+    Ok (
+      (texts plain, texts first, texts second),
+      (texts third, texts edited, texts off),
+      (nothingHere, written, fileExists "\{dir}/unused"),
+    )
+  match staged
+    Err e => fail e
+    Ok ((plain, first, second), (third, edited, off), (nothingHere, written, unused)) => expectEach
+      [
+        (
+          "the answers name the uses in both files",
+          expectTextContainsAll
+            ["in 2 files", "lib.mdk", "main.mdk"]
+            (optionOr "" (head plain)),
+        ),
+        ("a small project keeps no store of its own", expectFalse nothingHere),
+        (
+          "a server told where keeps an entry for each file",
+          expectTrue (written > 10),
+        ),
+        ("and answers as one that keeps none", expectEqual plain first),
+        ("the next server answers the same from it", expectEqual plain second),
+        (
+          "after an edit the next server answers as one with no store",
+          expectEqual edited third,
+        ),
+        ("the edit is in the answers", expectNotEqual plain edited),
+        ("a server told to keep none answers the same", expectEqual edited off),
+        ("and makes no directory", expectFalse unused),
+      ]
+
+test "mcp keeps its index for the next server, and answers the same with it" =
+  withScratchDir indexStoreRun
