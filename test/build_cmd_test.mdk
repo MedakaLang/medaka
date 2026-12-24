@@ -1039,6 +1039,14 @@ edits = [
     "later : (Ord a, Num a) => a -> a"
     baseOutput
     (Some 1),
+  -- a definition with no parameter whose signature writes no context is told
+  -- the same way: its importers are checked against the signature alone
+  Edit
+    "a new exported value the importer does not name"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = [7, 8]\n\nexport\nscale"
+    baseOutput
+    (Some 1),
   -- `mid` calls `plain`, which now takes two dictionaries
   Edit
     "the signature of a function the importer calls"
@@ -1469,6 +1477,32 @@ recordEdits = [
     "export\nlater : Int -> Int"
     "later : Int -> Int"
     FromPart,
+  -- a definition with no parameter whose signature writes no context: its
+  -- body is no part of what an importer is checked against
+  RecordEdit
+    "a new value no other module names"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = [7, 8]\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "the body of that value"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = [7, 9, 11]\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "that body is no longer a value"
+    "export\nscale"
+    "export\nwidths : List Int\nwidths = map (+ scale) [7, 9, 11]\n\nexport\nscale"
+    FromPart,
+  RecordEdit "the first sources once more" "scale = 3" "scale = 3" FromPart,
+  -- a use of a name whose signature writes a context takes a dictionary, and
+  -- the definition says whether that is a value
+  RecordEdit
+    "a new value whose signature writes a context"
+    "export\nscale"
+    "export\nnought : Num a => a\nnought = 0\n\nexport\nscale"
+    FromWhole,
+  RecordEdit "the first sources after it" "scale = 3" "scale = 3" FromWhole,
   -- `mid` calls `plain` and binds `parts`, so it read both names
   RecordEdit
     "the signature of a function the importer calls"
