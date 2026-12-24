@@ -718,7 +718,9 @@ test "a built program that starts another has a temporary directory of its own, 
   ]
 
 -- valgrind runs a program on a machine of its own, which has no call that
--- installs the system call filter.
+-- installs the system call filter.  `make test` in CI has no valgrind and
+-- passes this test unrun; the memcheck rows of the sqlite3 gates run built
+-- programs under it there.
 test "a built program where no call installs the filter runs with its own checks, and refuses where the kernel is required" =
   match (boundedVerb "uname" ["-s"], boundedVerb "valgrind" ["--version"])
     (Ok (0, "Linux\n", _), Ok (0, _, _)) => expectEach [

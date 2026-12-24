@@ -4525,7 +4525,11 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * A label with no line is not granted.  The answer is "" when the profile
  * holds, "elsewhere" on a system with no such mechanism, "none" on a Linux
  * kernel that has no Landlock, "old" on one whose Landlock cannot keep a file
- * from being emptied (before Linux 6.2), and otherwise what failed.
+ * from being emptied (before Linux 6.2), "processor" where the system call
+ * filter is not written for the machine, "filter" where nothing installs one
+ * (valgrind is running the program, or the kernel has no seccomp filters),
+ * "deep" inside as many profiles as the kernel stacks, and otherwise what
+ * failed.
  *
  * The kernel reads a rule as a file or a whole directory, so the profile is
  * wider than the authority it comes from, never narrower where it can help it:
@@ -5168,26 +5172,10 @@ static const char *mdk_confine_temp_make(void) {
   return "";
 }
 
-const char *medakaConfineTemp(void) {
-  /* A kernel that cannot hold the run gives it no directory: the profile
-   * says why when the driver asks for it. */
-  if (syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION) < 3) return "";
-  return mdk_confine_temp_make();
-}
-
-/* Landlock holds the thread that asks, and the threads and processes that
- * thread makes afterwards.  The process runtime's launch thread is made at
- * start-up, so it is retired before the profile and made again after it
- * (runtime/medaka_process.c). */
-extern void mdk_process_launch_thread_retire(void) __attribute__((weak));
-extern int mdk_process_launch_thread_make(void) __attribute__((weak));
-
-/* `temp` is whether the process gets a temporary directory of its own: 0 for
- * none, 1 for one it does not run without, 2 for one when it can be made. */
 /* Whether valgrind is running this program.  This is valgrind's own request
  * for the question (RUNNING_ON_VALGRIND of its valgrind.h, request 0x1001):
- * instructions that leave every register as it was on a real processor, and
- * that valgrind's machine answers in the result register.  Asked this way
+ * instructions that do nothing on a real processor, where the answer stays 0,
+ * and that valgrind's machine answers in the result register.  Asked this way
  * because the answer is needed before any call valgrind would report. */
 static int mdk_on_valgrind(void) {
   volatile unsigned long request[6] = {0x1001, 0, 0, 0, 0, 0};
@@ -5213,11 +5201,13 @@ static int mdk_on_valgrind(void) {
   return answer != 0;
 }
 
-static const char *mdk_confine_install(const char *profile, int temp) {
-  /* The system call filter is half of the hold, and it is installed after the
-   * file rules are in place.  valgrind runs the program on a machine of its
-   * own that passes on no call that installs one, so under it nothing is
-   * installed, as on a kernel with no Landlock. */
+/* Why this system cannot hold a run, or NULL when it can, with the Landlock
+ * version in `version`.  Asked before anything is installed: the system call
+ * filter is half of the hold and goes in after the file rules, so a system
+ * that takes the rules and not the filter is one that cannot hold the run. */
+static const char *mdk_confine_unable(int *version) {
+  /* valgrind runs the program on a machine of its own that passes on no call
+   * that installs a filter. */
   if (mdk_on_valgrind()) return "filter";
   int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION);
   if (abi < 1) return "none";
@@ -5228,10 +5218,36 @@ static const char *mdk_confine_install(const char *profile, int temp) {
 #endif
   /* Before version 3 a file outside every grant can be emptied. */
   if (abi < 3) return "old";
-  /* The same on a kernel built without the call that installs the filter. */
-  uint32_t refuse = SECCOMP_RET_ERRNO;
-  if (syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &refuse) != 0 && errno == ENOSYS)
+  /* A kernel that installs filters faults on the missing one; one built
+   * without them, or a sandbox that hides the call, says so. */
+  if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, NULL) != 0 &&
+      (errno == ENOSYS || errno == EINVAL))
     return "filter";
+  *version = abi;
+  return NULL;
+}
+
+const char *medakaConfineTemp(void) {
+  /* A system that cannot hold the run gives it no directory: the profile
+   * says why when the driver asks for it. */
+  int abi = 0;
+  if (mdk_confine_unable(&abi)) return "";
+  return mdk_confine_temp_make();
+}
+
+/* Landlock holds the thread that asks, and the threads and processes that
+ * thread makes afterwards.  The process runtime's launch thread is made at
+ * start-up, so it is retired before the profile and made again after it
+ * (runtime/medaka_process.c). */
+extern void mdk_process_launch_thread_retire(void) __attribute__((weak));
+extern int mdk_process_launch_thread_make(void) __attribute__((weak));
+
+/* `temp` is whether the process gets a temporary directory of its own: 0 for
+ * none, 1 for one it does not run without, 2 for one when it can be made. */
+static const char *mdk_confine_install(const char *profile, int temp) {
+  int abi = 0;
+  const char *unable = mdk_confine_unable(&abi);
+  if (unable) return unable;
   long errata = syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_ERRATA);
   mdk_confine_profile = profile;
   struct mdk_ll_ruleset attr = {0};
@@ -9779,8 +9795,9 @@ void medakaUnitExit(int64_t code) {
  * leaves the profile out of one run; whoever starts the program sets it, and
  * by then the program has run nothing.  Where the system cannot hold the
  * program (not Linux, no Landlock, Landlock before Linux 6.2, a processor
- * the system call filter is not written for, sixteen profiles around the
- * program already, which is as many as the kernel stacks) it runs
+ * the system call filter is not written for, valgrind running the program or
+ * a kernel without seccomp filters, sixteen profiles around the program
+ * already, which is as many as the kernel stacks) it runs
  * without the profile, checked call by call alone, unless
  * `MEDAKA_CONFINE=require` asks for a refusal instead.  Any other failure
  * to install the profile refuses the run, and so does another value of the

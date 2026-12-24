@@ -1852,8 +1852,9 @@ needs.
 The profile also admits a temporary directory made new for the run, which
 `TMPDIR` names from the program's first step and which is removed after the
 run ends; the run's own calls are still judged against the policy's bounds.
-`--no-confine` leaves the kernel out, and a kernel without Landlock, or with
-one older than Linux 6.2, refuses the run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+`--no-confine` leaves the kernel out, and a kernel without Landlock or
+seccomp filters, or with Landlock older than Linux 6.2, refuses the run, as
+does a run that valgrind makes. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 lists what the profile admits.
 
 A binary `medaka build` makes for a native target carries the manifest of its
@@ -1868,7 +1869,8 @@ and names `Net` installs nothing. The temporary directory is made only for a
 manifest with `Exec` or `FFI` and without `FileWrite` whole, and a binary
 that cannot be given one runs without it. On a system that
 cannot hold the program (not Linux, no Landlock, Landlock older than Linux
-6.2, a processor other than x86-64 and 64-bit Arm, sixteen profiles around
+6.2, a processor other than x86-64 and 64-bit Arm, a kernel without seccomp
+filters, valgrind running the program, sixteen profiles around
 the program already) the binary runs with its bounds alone; `MEDAKA_CONFINE=require` in its
 environment makes it refuse to run there, `MEDAKA_CONFINE=off` leaves the
 profile out of one run, any other value refuses the run, and
