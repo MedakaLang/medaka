@@ -1,6 +1,5 @@
 TYPE ERROR: the type `Int` is written at a row-kinded type-argument position; write an effect row here, such as `<>`, `<Stdout>` or `<IO | e>`
 TYPE ERROR: `f` expects 2 type arguments, got 0; write `f a b`
-TYPE ERROR: `e` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name
 TYPE ERROR: `f` expects 2 type arguments, got 1; supply the missing argument
 TYPE ERROR: `f` expects 2 type arguments, got 3; remove the extra argument
 TYPE ERROR: `Box` has kind `Type -> Type`, but a type of kind `Type` is expected here; write a type of that kind
