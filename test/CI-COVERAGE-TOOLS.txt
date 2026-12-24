@@ -57,6 +57,9 @@ test/gate_cost_ingest          folds run_gates.sh per-gate timing reports into t
                                report from a narrowable `pull_request` run — IS graded, by
                                test/diff_compiler_gate_cost.sh, which is a registry entry with
                                its own CI job.
+test/inlang_step_shell         the SHELL `make test` runs an in-language step with: it runs the
+                               step's one command and prints how long it took. It asserts
+                               nothing of its own; the step's exit status is its own.
 test/gate_cost_collect         the AUTOMATED half of #2180's baseline auto-advance
                                (S-1-baseline-autoadvance): downloads recent successful runs'
                                gate-timings artifacts, hands them to the real

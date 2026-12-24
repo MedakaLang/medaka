@@ -753,6 +753,9 @@ data EmitInputData = EmitInputData {
   -- the unit this emission is, when the program is emitted a module at a time
   -- (`withUnit`)
   unitInput : Option UnitInput,
+  -- the profile the program hands to the kernel before `main`
+  -- (`withProgramProfile`)
+  programProfile : Option String,
 }
 
 -- The constructor is intentionally private: callers supply raw declaration facts
@@ -780,6 +783,7 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
   noMain = False,
   selfChecks = True,
   unitInput = None,
+  programProfile = None,
 }
 
 -- With [on] False the emitter skips the two checks that only a compiler defect
@@ -788,6 +792,12 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
 export
 withSelfChecks : Bool -> EmitInput -> EmitInput
 withSelfChecks on input = { input | selfChecks = on }
+
+-- The input of a program that holds itself to [profile] before its `main`
+-- runs (`driver.confine_profile`), or holds itself to none.
+export
+withProgramProfile : Option String -> EmitInput -> EmitInput
+withProgramProfile profile input = { input | programProfile = profile }
 
 -- The input with the top-level functions a `@noinline` attribute marks, by bind
 -- name (`ir.core_ir_lower.noInlineFnNames`).
@@ -15182,6 +15192,7 @@ noteUnprovidedExterns e (f :: rest) =
 emitProgramMain : Emit -> EmitPlan -> List CBind -> CExpr -> Unit
 emitProgramMain e plan groups mainRhs =
   setScope e scopeProgram
+  emitProgramProfile e
   let bindMap = bindNameMap groups
   e.symOrigin := match omLookup "main" bindMap
     Some (CBind name _ site _) => bindingOrigin name site
@@ -15228,6 +15239,30 @@ emitProgramMain e plan groups mainRhs =
   let _ = if mainIsUnit plan e mty2 then () else emitPrint e mv mty2
   emit e "  ret i32 0"
   closeDefine e
+
+-- `@mdk_program_profile`, the profile's text, and
+-- `@mdk_program_confine_hook`, the address of the runtime's
+-- `mdk_program_confine`, which the runtime calls through before
+-- `@mdk_program_main` (runtime/medaka_rt.c).  A program that defines neither
+-- links none of the runtime's profile code.  They stand beside `main`, so one
+-- unit of a program defines them, and they take no generated name: a
+-- program's other names are the same with a profile as without.
+emitProgramProfile : Emit -> Unit
+emitProgramProfile e = match e.input.programProfile
+  None => ()
+  Some profile =>
+    let bytes = strBytes profile
+    let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+    let sym = LN.llvmName LN.LProgramProfile
+    let confine = LN.llvmName LN.LProgramConfine
+    let hook = LN.llvmName LN.LProgramConfineHook
+    let proto = FuncProto CCall "void" [] ""
+    registerGlobal e False sym ty
+    emitGlobal e "@\{sym} = constant \{ty} c\"\{escBytes bytes}\\00\""
+    registerL e (declareSymbol (Foreign confine) proto moduleOrigin)
+    emitGlobal e ("declare " ++ prototypeText confine proto)
+    registerGlobal e False hook "ptr"
+    emitGlobal e "@\{hook} = constant ptr @\{confine}"
 
 emitPreamble : Emit -> Unit
 emitPreamble e =

@@ -1,0 +1,7 @@
+-- Starts the built `reach.mdk` from a `main` whose row is narrower than what
+-- `reach.mdk` tries, and prints what it could reach.  Built, it is held by
+-- the kernel to that row, and so is what it starts.
+main : <Exec "./bin/reach", FileRead "in/*", FileWrite "work/*", Stdout> Unit
+main = match runCommand "./bin/reach" []
+  Ok (_, out, _) => putStr out
+  Err e => println e

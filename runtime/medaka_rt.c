@@ -4573,6 +4573,7 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  *   r<e> w<e> x<e>   one element of the label
  *   N                some Net grant
  *   L                FileLink granted
+ *   F                FFI performed (a built program's profile alone; no rule)
  * A label with no line is not granted.  The answer is "" when the profile
  * holds, "elsewhere" on a system with no such mechanism, "none" on a Linux
  * kernel that has no Landlock, "old" on one whose Landlock cannot keep a file
@@ -4586,17 +4587,53 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  *   replacing one name needs the right to write the directory, and no rule
  *   when it names a directory that is there;
  *   an exact FileRead or Exec element is the file it names now, and nothing
- *   when no file is there; one that is also a FileWrite element is the
- *   directory holding it, so that the run can read what it wrote;
+ *   when no file is there; one that is also a FileWrite element, or that
+ *   names no file yet where a FileWrite grant admits making it, is the
+ *   directory holding it, so that the run can read or start what it wrote;
  *   FileWrite granted whole is every directory of `/` but `/proc` and `/sys`,
  *   and so is any write rule that would fall on `/`;
+ *   a write rule on a directory lets it and the directories under it be
+ *   listed: flushing a directory to disk opens it, and a held program that
+ *   writes a file and renames it into place flushes the directory after;
  *   Exec granted whole is the right to execute any file, and so to read it:
  *   the kernel opens a program to read it, and has no right to execute alone.
  * Beside the grants every run may read the system's own directories and use
  * the common device files, and a run granted `Exec` may execute programs in
  * the system directories, which is what a started program needs before its
  * first line.  Every run may also read and write a temporary directory made
- * for it (medakaConfineTemp, below). */
+ * for it (medakaConfineTemp, below).
+ *
+ * A binary made by `medaka build` holds itself the same way, with no policy:
+ * the build bakes in what its `main` is checked to perform, as a profile
+ * (compiler/driver/confine_profile.mdk), and mdk_program_confine hands it
+ * to the kernel before any thread but the collector's is made and before
+ * `main` runs.  So the kernel holds a built program, the programs it starts
+ * and its foreign code to what `medaka manifest` prints for it.
+ *
+ * Such a program defines the two symbols below
+ * (compiler/backend/llvm_emit.mdk, emitProgramProfile): the profile's text,
+ * and the address of mdk_program_confine, through which main() calls it.  A
+ * binary built with `--no-confine`, by another verb or from the seed defines
+ * neither.  Nothing else names mdk_program_confine, so that binary links
+ * none of the profile's code, and a program that holds itself does not link
+ * with a runtime object that has no mdk_program_confine. */
+#ifdef __APPLE__
+/* Mach-O links no reference to a name that nothing defines.  There the
+ * runtime defines both weakly, as no profile, and a program's own definitions
+ * take their place. */
+__attribute__((weak)) const char mdk_program_profile[1] = "";
+__attribute__((weak)) void (*const mdk_program_confine_hook)(void) = 0;
+#else
+extern const char mdk_program_profile[] __attribute__((weak));
+extern void (*const mdk_program_confine_hook)(void) __attribute__((weak));
+#endif
+
+/* Whether `profile` has a line that begins with `kind`. */
+static int mdk_profile_has(const char *profile, char kind) {
+  for (const char *line = profile; line && *line; line = strchr(line, '\n'), line += !!line)
+    if (line[0] == kind) return 1;
+  return 0;
+}
 #ifdef __linux__
 static int mdk_confined; /* a profile holds this process */
 #include <linux/seccomp.h>
@@ -4710,7 +4747,11 @@ static int mdk_confine_rule_held(int fd, uint64_t rights) {
   if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
   rights &= mdk_confine_handled;
   struct mdk_ll_path_beneath rule = {.allowed_access = rights, .parent_fd = fd};
-  return !rights || syscall(MDK_LL_SYS_ADD_RULE, mdk_confine_ruleset, 1, &rule, 0) == 0;
+  if (!rights || syscall(MDK_LL_SYS_ADD_RULE, mdk_confine_ruleset, 1, &rule, 0) == 0) return 1;
+  /* What the path led to is no file of a file system: a pipe or a socket, as
+   * `/dev/stdin` is for a program started with one.  The kernel takes no rule
+   * for it and judges no open of it. */
+  return errno == EBADFD;
 }
 
 /* `path` without its last component: the directory that holds the entry. */
@@ -4723,10 +4764,15 @@ static void mdk_confine_holder(char *path) {
 
 /* A write rule on all of `/`: every entry of `/` that is not the kernel's own
  * view of processes and devices, where a write changes a running process or
- * the system and not a file. */
+ * the system and not a file.
+ *
+ * A program started inside another hold that does not let it list `/` cannot
+ * name those entries.  Its rule is then `/` itself, which leaves what it may
+ * write to the hold around it: this profile narrows that one and cannot widen
+ * it. */
 static int mdk_confine_write_all(uint64_t rights) {
   DIR *root = opendir("/");
-  if (!root) return 0;
+  if (!root) return errno == EACCES && mdk_confine_rule("/", rights);
   struct dirent *entry;
   int added = 1;
   while (added && (entry = readdir(root))) {
@@ -4758,21 +4804,60 @@ static int mdk_confine_directory(const char *path, uint64_t rights, int write) {
   return mdk_confine_rule(path, rights);
 }
 
-/* Whether the profile has the line `kind` followed by `elem`. */
-static int mdk_confine_has_line(char kind, const char *elem) {
-  size_t n = strlen(elem);
+/* Whether some FileWrite element of the profile admits writing the entry
+ * `canon`, a canonical path: a file or directory the element admits, or with
+ * `made` the directory of a pattern that has no stem, which such a pattern
+ * admits making.  A FileWrite that is whole, the element that is every path,
+ * and a pattern on `/` name no place: they answer no, or every element read
+ * under them would stand for its directory. */
+static int mdk_confine_writes(const char *canon, int made) {
   for (const char *line = mdk_confine_profile; line && *line;) {
     const char *end = strchr(line, '\n');
     size_t len = end ? (size_t)(end - line) : strlen(line);
-    if (line[0] == kind && len == n + 1 && !memcmp(line + 1, elem, n)) return 1;
+    struct mdk_element_form form;
+    if (line[0] == 'w' && len > 1) {
+      mdk_element_resolve(line + 1, (long long)len - 1, 0, &form);
+      int placed = form.has_followed && form.kind != 0;
+      if (placed && form.kind == 1) {
+        char held[PATH_MAX];
+        memcpy(held, form.followed, strlen(form.followed) + 1);
+        mdk_confine_holder(held);
+        placed = strcmp(held, "/") != 0;
+        if (placed && made && form.has_named && !strcmp(held, canon)) return 1;
+      }
+      if (placed && mdk_form_admits(form.kind, form.followed, 0, canon, 0)) return 1;
+    }
     line = end ? end + 1 : 0;
   }
   return 0;
 }
 
+/* The directory a read or start rule is put on for what the run may write in
+ * `dir`: the nearest directory, `dir` or one above it, that the run may not
+ * itself put another in the place of.  A directory that is there and that the run may
+ * remove and make again is no more lasting than one that is not there yet.
+ * 0 when that directory is not there, and when it is `/`, which is every
+ * file. */
+static int mdk_confine_standing(char *dir) {
+  struct stat st;
+  for (;;) {
+    int there = stat(dir, &st) == 0;
+    if (!strcmp(dir, "/")) return 0;
+    if (!mdk_confine_writes(dir, !there)) return there;
+    mdk_confine_holder(dir);
+  }
+}
+
 /* The rule for one file element of the label `label` ('r', 'w' or 'x'),
- * whose rights are `rights`.  An exact element the run may write is held by
- * the directory it is in, for writing and for reading back. */
+ * whose rights are `rights`.
+ *
+ * The kernel's rule names a file or a directory that is there when the
+ * profile is made, and not a name.  So an element the run may also write, by
+ * a FileWrite element, is held by a directory the run cannot put another in
+ * the place of (`mdk_confine_standing`): the run may make the file later or
+ * put another in its place, and reads back or starts what it wrote.  An Exec
+ * element that is a name is the program PATH finds when the profile is made
+ * (`mdk_confine_program`), whatever the run may write. */
 static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
   struct mdk_element_form form;
   struct stat st;
@@ -4782,19 +4867,32 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
   if (!form.has_followed) return 1;
   if (form.kind == 1) {
     mdk_confine_holder(form.followed);
-    /* The pattern admits making its own directory. */
-    if (write && lstat(form.followed, &st) != 0) mdk_confine_holder(form.followed);
-    return mdk_confine_directory(form.followed, rights, write);
+    char dir[PATH_MAX];
+    memcpy(dir, form.followed, strlen(form.followed) + 1);
+    if (write) {
+      /* The pattern admits making its own directory. */
+      if (lstat(dir, &st) != 0) mdk_confine_holder(dir);
+    } else if (!mdk_confine_standing(dir)) {
+      memcpy(dir, form.followed, strlen(form.followed) + 1);
+    }
+    return mdk_confine_directory(dir, rights, write);
   }
   int there = stat(form.followed, &st) == 0;
   int directory = there && S_ISDIR(st.st_mode);
-  if (!directory && (write || (label == 'r' && mdk_confine_has_line('w', elem)))) {
+  if (write) {
+    /* A directory named exactly is the one name: its holder would take the
+     * right to write for everything beside it. */
+    if (directory) return 1;
     mdk_confine_holder(form.followed);
-    return mdk_confine_directory(form.followed, rights, write);
+    return mdk_confine_directory(form.followed, rights, 1);
   }
-  /* A directory named exactly is the one name: its holder would take the
-   * right to write for everything beside it. */
-  if (!there || (write && directory)) return 1;
+  if (!directory && mdk_confine_writes(form.followed, 0)) {
+    char dir[PATH_MAX];
+    memcpy(dir, form.followed, strlen(form.followed) + 1);
+    mdk_confine_holder(dir);
+    if (mdk_confine_standing(dir)) return mdk_confine_rule(dir, rights);
+  }
+  if (!there) return 1;
   if (directory) rights &= MDK_LL_READ_DIR;
   return mdk_confine_rule(form.followed, rights);
 }
@@ -5136,9 +5234,16 @@ const char *medakaConfineTemp(void) {
 extern void mdk_process_launch_thread_retire(void) __attribute__((weak));
 extern int mdk_process_launch_thread_make(void) __attribute__((weak));
 
-static const char *mdk_confine_install(const char *profile) {
+/* `temp` is whether the process gets a temporary directory of its own: 0 for
+ * none, 1 for one it does not run without, 2 for one when it can be made. */
+static const char *mdk_confine_install(const char *profile, int temp) {
   int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION);
   if (abi < 1) return "none";
+#if !defined(__x86_64__) && !defined(__aarch64__)
+  /* The system call filter is written for those two, and Landlock without it
+   * leaves a started program the calls the filter refuses. */
+  return "processor";
+#endif
   /* Before version 3 a file outside every grant can be emptied. */
   if (abi < 3) return "old";
   long errata = syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_ERRATA);
@@ -5166,7 +5271,9 @@ static const char *mdk_confine_install(const char *profile) {
   mdk_confine_ruleset = (int)syscall(MDK_LL_SYS_CREATE_RULESET, &attr, attr_size, 0);
   if (mdk_confine_ruleset < 0) return mdk_confine_failed("landlock_create_ruleset");
   fcntl(mdk_confine_ruleset, F_SETFD, FD_CLOEXEC);
-  uint64_t write = MDK_LL_WRITE | (links ? MDK_LL_MAKE_SYM : 0);
+  /* Flushing a directory opens it, which the kernel counts as reading it, so
+   * a write rule lets its directories be listed. */
+  uint64_t write = MDK_LL_WRITE | MDK_LL_READ_DIR | (links ? MDK_LL_MAKE_SYM : 0);
   int added = mdk_confine_baseline(exec);
   char element[PATH_MAX];
   for (const char *line = profile; added && line && *line;) {
@@ -5191,30 +5298,54 @@ static const char *mdk_confine_install(const char *profile) {
     line = end ? end + 1 : 0;
   }
   if (!added) return mdk_confine_failed("landlock_add_rule");
-  if (*mdk_confine_temp_make()) return mdk_confine_failure;
-  if (!mdk_confine_rule_held(mdk_confine_temp_held, MDK_LL_READ | write))
-    return mdk_confine_failed("landlock_add_rule");
-  close(mdk_confine_temp_held);
-  mdk_confine_temp_held = -1;
-  if (setenv("TMPDIR", mdk_confine_temp, 1)) return mdk_confine_failed("TMPDIR");
+  char former[PATH_MAX];
+  const char *was = temp ? getenv("TMPDIR") : 0;
+  int had = was && strlen(was) < sizeof former;
+  if (had) memcpy(former, was, strlen(was) + 1);
+  if (temp && *mdk_confine_temp_make()) {
+    if (temp == 1) return mdk_confine_failure;
+    temp = 0;
+  }
+  if (temp) {
+    if (!mdk_confine_rule_held(mdk_confine_temp_held, MDK_LL_READ | write))
+      return mdk_confine_failed("landlock_add_rule");
+    close(mdk_confine_temp_held);
+    mdk_confine_temp_held = -1;
+    if (setenv("TMPDIR", mdk_confine_temp, 1)) return mdk_confine_failed("TMPDIR");
+  }
   /* The runtime's own log is opened by its path on first use. */
   (void)mdk_performed_on();
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return mdk_confine_failed("no_new_privs");
-  if (!mdk_confine_filter(net)) return mdk_confine_failed("seccomp");
   if (mdk_process_launch_thread_retire) mdk_process_launch_thread_retire();
-  if (syscall(MDK_LL_SYS_RESTRICT_SELF, mdk_confine_ruleset, 0))
-    return mdk_confine_failed("landlock_restrict_self");
+  int stacked = syscall(MDK_LL_SYS_RESTRICT_SELF, mdk_confine_ruleset, 0) == 0;
+  int failure = errno;
   close(mdk_confine_ruleset);
-  mdk_confined = 1;
+  mdk_confine_ruleset = -1;
   mdk_confine_profile = 0;
+  /* The kernel stacks sixteen profiles and this process is inside that many.
+   * They stay, and nothing of this one is in place: the filter comes after,
+   * and the directory made for it is no longer where temporary files go. */
+  int deep = !stacked && failure == E2BIG;
+  if (deep && temp) {
+    if (had) setenv("TMPDIR", former, 1);
+    else unsetenv("TMPDIR");
+  }
+  if (!stacked && !deep) {
+    errno = failure;
+    return mdk_confine_failed("landlock_restrict_self");
+  }
+  if (stacked) {
+    if (!mdk_confine_filter(net)) return mdk_confine_failed("seccomp");
+    mdk_confined = 1;
+  }
   if (mdk_process_launch_thread_make && (errno = mdk_process_launch_thread_make()))
     return mdk_confine_failed("the launch thread");
-  return "";
+  return deep ? "deep" : "";
 }
 
 const char *medakaConfineRun(const char *profile) {
   if (mdk_confined) return "a profile already holds this run";
-  return mdk_confine_install(profile);
+  return mdk_confine_install(profile, 1);
 }
 
 /* A file no path names, for what the runtime stages for itself where it can
@@ -6942,11 +7073,23 @@ long long mdk_set_modified_time(long long path, double seconds, long long grant)
 
 /* fsync : String -> Result String Unit — open(O_RDONLY)+fsync(2)+close.
  * O_RDONLY opens both a regular file and a directory, since the durability
- * of a rename is a property of the containing directory, not either file. */
+ * of a rename is a property of the containing directory, not either file.
+ * Under a kernel profile the open of a directory rests on the write rule's
+ * right to list it (mdk_confine_install). */
 long long mdk_fsync(long long path, long long grant) {
   mdk_performed_extern("fsync", 1, path);
   MDK_CONFINE(path, grant, 0, 1);
-  MDK_OPEN_HELD(fd, path, grant, 1, O_RDONLY, 0);
+  long long refused = 0;
+  int fd = mdk_open_held(path, grant, 1, O_RDONLY, 0, &refused);
+  /* A file the program may write and not read, by its mode or by a profile
+   * that grants FileWrite alone, is flushed through a descriptor to write it. */
+  if (fd < 0 && !refused && errno == EACCES) {
+    fd = mdk_open_held(path, grant, 1, O_WRONLY, 0, &refused);
+    /* A directory is not opened to write: what refused it is the first open. */
+    if (fd < 0 && !refused && errno == EISDIR) errno = EACCES;
+  }
+  if (fd < 0)
+    return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
   if (fsync(fd) != 0) {
     int saved_errno = errno;
     close(fd);
@@ -9643,6 +9786,78 @@ void medakaUnitExit(int64_t code) {
   _exit((int)code);
 }
 
+/* Hands the profile the build baked in to the kernel, when there is one.
+ *
+ * A profile that grants the whole of every label the kernel can hold is not
+ * installed: there is nothing to hold the program to.  `MEDAKA_CONFINE=off`
+ * leaves the profile out of one run; whoever starts the program sets it, and
+ * by then the program has run nothing.  Where the system cannot hold the
+ * program (not Linux, no Landlock, Landlock before Linux 6.2, a processor
+ * the system call filter is not written for, sixteen profiles around the
+ * program already, which is as many as the kernel stacks) it runs
+ * without the profile, checked call by call alone, unless
+ * `MEDAKA_CONFINE=require` asks for a refusal instead.  Any other failure
+ * to install the profile refuses the run, and so does another value of the
+ * variable, which would be read as neither.
+ *
+ * The temporary directory of a held run is made for a program that can start
+ * another or call foreign code, which are what write temporary files its own
+ * checks never see, unless FileWrite is granted whole.  Where it cannot be
+ * made (no `TMPDIR` that can be written, as in a container with a read-only
+ * root) the program runs without one: what it starts would have found no
+ * place for a temporary file there either. */
+void mdk_program_confine(void) {
+  const char *profile = &mdk_program_profile[0];
+  if (!profile) return;
+  const char *asked = getenv("MEDAKA_CONFINE");
+  if (asked && !*asked) asked = 0;
+  int off = asked && !strcmp(asked, "off"), require = asked && !strcmp(asked, "require");
+  if (asked && !off && !require) {
+    fprintf(stderr,
+            "medaka: MEDAKA_CONFINE is `%s`; `off` runs this program without the kernel "
+            "holding it to its manifest, and `require` refuses to run it where the kernel "
+            "cannot\n",
+            asked);
+    exit(1);
+  }
+  if (off) return;
+  int exec = mdk_profile_has(profile, 'X') || mdk_profile_has(profile, 'x');
+  int writes = mdk_profile_has(profile, 'W');
+  if (mdk_profile_has(profile, 'R') && writes && mdk_profile_has(profile, 'X') &&
+      mdk_profile_has(profile, 'N') && mdk_profile_has(profile, 'L'))
+    return;
+#ifdef __linux__
+  const char *answer =
+      mdk_confine_install(profile, (exec || mdk_profile_has(profile, 'F')) && !writes ? 2 : 0);
+#else
+  const char *answer = "elsewhere";
+  (void)exec;
+#endif
+  if (!*answer) return;
+  const char *why = !strcmp(answer, "elsewhere") ? "this system has no way to hold a program"
+                    : !strcmp(answer, "none")    ? "this kernel has no Landlock"
+                    : !strcmp(answer, "old")     ? "this kernel's Landlock is older than Linux 6.2"
+                    : !strcmp(answer, "processor")
+                        ? "Medaka has no system call filter for this processor"
+                    : !strcmp(answer, "deep")
+                        ? "the kernel stacks sixteen profiles and this program is started inside "
+                          "that many"
+                        : 0;
+  if (why && !require) return;
+  if (why)
+    fprintf(stderr,
+            "medaka: %s, so nothing but the program's own checks would hold it to its "
+            "manifest, and MEDAKA_CONFINE=require asks for the kernel; without that variable "
+            "the program runs checked call by call alone\n",
+            why);
+  else
+    fprintf(stderr,
+            "medaka: the kernel did not take this program's profile: %s; MEDAKA_CONFINE=off "
+            "runs the program checked call by call alone\n",
+            answer);
+  exit(1);
+}
+
 static void *mdk_main_thread(void *p) {
   struct mdk_main_args *a = (struct mdk_main_args *)p;
   mdk_record_stack_bounds();
@@ -9654,6 +9869,10 @@ static void *mdk_main_thread(void *p) {
 int main(int argc, char **argv) {
   /* A stale emitter must not link its incompatible closure layout. */
   (void)MDK_PROGRAM_ABI_SYMBOL;
+  /* Before the launch thread and the program's own are made: a profile holds
+   * the thread that takes it and the threads that thread makes. */
+  mdk_set_args(argc, argv);
+  if (&mdk_program_confine_hook && mdk_program_confine_hook) mdk_program_confine_hook();
   if (mdk_process_submission_init) mdk_process_submission_init();
   mdk_program_named(argc, argv);
   struct mdk_main_args a;

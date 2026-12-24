@@ -1,6 +1,7 @@
 -- A bound names the files its elements named when it was entered, so a link a
 -- child process makes afterwards is not followed, though the program has made
--- no file call yet.
+-- no file call yet.  `main` names `FileWrite` and `FileLink` for `ln`: built,
+-- the kernel holds what the program starts to this row.
 said : Result String String -> String
 said (Ok _) = "Ok"
 said (Err e) = "Err \{e}"
@@ -13,7 +14,7 @@ later () =
 again : Unit -> <FileRead "new/*"> Result String String
 again () = readFile "new/a.txt"
 
-main : <FileRead, Exec "/bin/ln", Stdout> Unit
+main : <FileRead, FileWrite, FileLink, Exec "/bin/ln", Stdout> Unit
 main =
   println "during: \{said (later ())}"
   println "next entry: \{said (again ())}"

@@ -1,0 +1,6 @@
+-- Starts the built `reach.mdk` from a `main` that performs `IO` whole, which
+-- leaves the kernel nothing to hold the program to.
+main : <IO> Unit
+main = match runCommand "./bin/reach" []
+  Ok (_, out, _) => putStr out
+  Err e => println e

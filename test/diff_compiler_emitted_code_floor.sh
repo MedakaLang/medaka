@@ -121,6 +121,9 @@ trap 'rm -rf "$WORK"' EXIT INT TERM
 # fixtures build against a GC_PREFIX holding only the installed shared library.
 # Without pkg-config or brew there is nothing to build one from, and detectGC's
 # bare `-lgc` arm links shared anyway, so GC_PREFIX stays unset.
+# For the same reason the fixtures are built `--no-confine`: a program that
+# holds itself links the runtime's profile code (about 16 KB), which is the
+# runtime's size and not the backend's.
 GC_SHARED_PREFIX=""
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
   _gc_inc="$(pkg-config --variable=includedir bdw-gc)"
@@ -158,7 +161,7 @@ measure() {
   M_BYTES=""
   M_IR=""
   if ! env ${GC_SHARED_PREFIX:+GC_PREFIX="$GC_SHARED_PREFIX"} MEDAKA_STRICT=1 \
-      "$MEDAKA" build "$_src" -o "$_bin" >/dev/null 2>"$WORK/build.$_name.err"; then
+      "$MEDAKA" build --no-confine "$_src" -o "$_bin" >/dev/null 2>"$WORK/build.$_name.err"; then
     printf 'measure: `medaka build %s` failed — not grading a fixture that will not build.\n' "$_src" >&2
     cat "$WORK/build.$_name.err" >&2
     return 1

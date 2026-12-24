@@ -105,20 +105,33 @@ INLANG_STEPS := $(shell awk '/^. inlang-steps: begin/{f=1;next} /^. inlang-steps
 ## CI splits the suite across runners with INLANG_SHARD=k/N; unset, every step runs.
 ## Each step named in INLANG_SOLO has a shard of its own, the first ones in order:
 ## `inlang-types` is a directory of ~180 files and costs about as much as a third
-## of the other steps together.  The other steps are dealt round-robin over the
-## remaining shards, each `-o2` rerun with its base step, because an order-only
-## prerequisite is still built and would otherwise run in two shards.  A shard
-## that selects no step is an error, never a green run of nothing.
+## of the other steps together.  The other steps are dealt over the remaining shards
+## by what they cost, the dearest first and each onto the shard that holds least so
+## far, each `-o2` rerun with its base step, because an order-only prerequisite is
+## still built and would otherwise run in two shards.  A step's cost is its wall
+## seconds in CI (INLANG_COSTS; `python3 scripts/inlang_costs.py <run id>` rewrites
+## the file from a run's logs), and a step with no row there costs the mean of the
+## rows.  A shard that selects no step is an error, never a green run of nothing.
 INLANG_SOLO ?= inlang-types
 INLANG_SHARD ?=
-INLANG_SELECTED := $(if $(INLANG_SHARD),$(shell printf '%s\n' $(INLANG_STEPS) | awk -v spec='$(INLANG_SHARD)' -v solo='$(INLANG_SOLO)' ' \
+INLANG_COSTS ?= test/inlang_step_costs.txt
+INLANG_SELECTED := $(if $(INLANG_SHARD),$(shell printf '%s\n' $(INLANG_STEPS) | awk -v spec='$(INLANG_SHARD)' -v solo='$(INLANG_SOLO)' -v costs='$(INLANG_COSTS)' ' \
   BEGIN { split(spec, p, "/"); k = p[1] + 0; n = p[2] + 0; ns = split(solo, s, " "); \
           for (i = 1; i <= ns; i++) slot[s[i]] = i; \
-          if (spec !~ /^[0-9]+\/[0-9]+$$/ || k < 1 || k > n || n <= ns) { print "inlang-shard-invalid"; exit } } \
-  { if ($$0 in slot) sh = slot[$$0]; \
-    else if ($$0 ~ /-o2$$/) { b = substr($$0, 1, length($$0) - 3); if (!(b in got)) { print "inlang-shard-invalid"; exit } sh = got[b] } \
-    else { sh = ns + 1 + (r % (n - ns)); r++ } \
-    got[$$0] = sh; if (sh == k) print $$0 }'),$(INLANG_STEPS))
+          if (spec !~ /^[0-9]+\/[0-9]+$$/ || k < 1 || k > n || n <= ns) { bad = 1; exit } \
+          while ((getline row < costs) > 0) if (split(row, c, " ") == 2 && c[1] ~ /^inlang-/) { cost[c[1]] = c[2] + 0; sum += c[2]; rows++ } \
+          mean = rows ? sum / rows : 1 } \
+  { step[NR] = $$0; w = ($$0 in cost) ? cost[$$0] : mean; \
+    if ($$0 ~ /-o2$$/) { b = substr($$0, 1, length($$0) - 3); if (!(b in head)) { bad = 1; exit } head[$$0] = b } \
+    else { head[$$0] = $$0; order[++m] = $$0 } \
+    weight[head[$$0]] += w } \
+  END { if (bad) { print "inlang-shard-invalid"; exit } \
+        for (i = 1; i <= m; i++) if (order[i] in slot) { sh[order[i]] = slot[order[i]] } \
+        for (;;) { pick = 0; for (i = 1; i <= m; i++) if (!(order[i] in sh) && (!pick || weight[order[i]] > weight[order[pick]])) pick = i; \
+                   if (!pick) break; \
+                   to = ns + 1; for (j = ns + 2; j <= n; j++) if (load[j] < load[to]) to = j; \
+                   sh[order[pick]] = to; load[to] += weight[order[pick]] } \
+        for (i = 1; i <= NR; i++) if (sh[head[step[i]]] == k) print step[i] }'),$(INLANG_STEPS))
 ifneq ($(filter inlang-shard-invalid,$(INLANG_SELECTED)),)
 $(error INLANG_SHARD=$(INLANG_SHARD): want k/N with 1 <= k <= N and N above the $(words $(INLANG_SOLO)) solo step(s), and every -o2 step after its base)
 endif
@@ -153,6 +166,14 @@ test: medaka
 
 .PHONY: inlang-steps $(INLANG_STEPS)
 inlang-steps: $(INLANG_SELECTED)
+
+## Each step says how long it took (test/inlang_step_shell.sh), which is where the
+## costs above come from.  GNU make 3.81 takes no SHELL for a target alone.
+INLANG_STEP_SHELL := $(if $(INLANG_SERIAL),,$(wildcard $(CURDIR)/test/inlang_step_shell.sh))
+ifneq ($(INLANG_STEP_SHELL),)
+$(INLANG_STEPS): SHELL := $(INLANG_STEP_SHELL)
+$(INLANG_STEPS): export INLANG_STEP_NAME = $@
+endif
 
 ## Within a step, files of one directory that take the same flags share one
 ## `medaka test` line: a run given several files compiles the test-only files of
@@ -441,7 +462,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/emitter_stamp_test.mdk
+	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/confine_profile_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/module_store_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/emitter_stamp_test.mdk
 
 inlang-tools-run-cache-test:
 	./medaka test --native compiler/tools/run_cache_test.mdk
