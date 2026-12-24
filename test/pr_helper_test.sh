@@ -710,7 +710,8 @@ resync "re-run after a partial run" 0 1 yes
 # when the ignored file `stale` exists, and `run` prints one line.
 GD="$WORK/gates"
 mkdir -p "$GD/test/must_fail_fixtures/1-old"
-cp "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/gate_native_rows.sh" \
+cp "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/lib_stale_warning.sh" \
+  "$ROOT/test/gate_native_rows.sh" \
   "$ROOT/test/diff_compiler_must_fail.sh" "$ROOT/test/gates.toml" "$GD/test/"
 cat >"$GD/medaka" <<'EOF'
 #!/bin/sh
@@ -754,6 +755,38 @@ driver "a pin this branch adds is suspect" 1 '^SUSPECT    2-new ' "$GD/test/diff
 driver "a fresh binary is graded" 0 '1 passed' "$GD/test/run_gates.sh" diff_compiler_stub
 touch "$GD/stale"
 driver "must-fail refuses a stale binary" 2 '^STALE BINARY' "$GD/test/diff_compiler_must_fail.sh"
+# `--build` builds for the patterns it is given, then runs them; a stub stands in for
+# the builder, and leaves the oracle the gate asks for.
+cat >"$GD/test/build_oracles.sh" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = "--for diff_compiler_probe" ] || exit 1
+mkdir -p "$(dirname "$0")/bin" && touch "$(dirname "$0")/bin/probe_main"
+EOF
+cat >"$GD/test/diff_compiler_probe.sh" <<'EOF'
+#!/bin/sh
+[ -f "$(dirname "$0")/bin/probe_main" ] || { echo "build the oracle first"; exit 2; }
+EOF
+rm "$GD/stale"
+driver "run_gates without --build skips a gate with no oracle" 1 'phantom skip' "$GD/test/run_gates.sh" diff_compiler_probe
+driver "run_gates --build builds the oracles, then runs" 0 '1 passed' "$GD/test/run_gates.sh" --build diff_compiler_probe
+driver "run_gates --build wants a pattern" 1 '^usage' "$GD/test/run_gates.sh" --build
+driver "run_gates --build stops when the build fails" 1 'no gate ran' "$GD/test/run_gates.sh" --build diff_compiler_stub
+
+# A gate run by hand refuses an oracle older than its source, except where mtimes
+# say nothing (CI) or the caller says so.
+cp "$ROOT/test/typecheck_compiler_source.sh" "$GD/test/"
+# `medaka gate balance` reads the oracles a gate needs from the paths it spells out.
+bin="$GD/test/bin"
+mkdir -p "$GD/compiler" "$GD/stdlib" "$GD/runtime"
+printf '#!/bin/sh\n' >"$bin/diagnostics_project_main"
+chmod +x "$bin/diagnostics_project_main"
+touch -t 202001010000 "$bin/diagnostics_project_main"
+echo x >"$GD/compiler/a.mdk"
+driver "typecheck_compiler_source refuses a stale oracle" 2 '^STALE ORACLE' \
+  -c 'unset CI; sh "$0"' "$GD/test/typecheck_compiler_source.sh"
+driver "NO_STALE_CHECK=1 lets it run" 1 'mis-glob' \
+  -c 'unset CI; NO_STALE_CHECK=1 sh "$0"' "$GD/test/typecheck_compiler_source.sh"
+touch "$GD/stale"
 driver "run_gates refuses a stale binary" 1 '^STALE BINARY' "$GD/test/run_gates.sh" diff_compiler_stub
 
 # ---------------------------------------------------------------------------

@@ -218,6 +218,7 @@ binary. Then:
 PREFLIGHT_DRY=1 sh test/preflight.sh               # derive the gate set; runs nothing
 make preflight                                     # gates + oracles derived from YOUR diff
 sh test/run_gates.sh 'diff_compiler_parse*'        # targeted (multiple patterns OK; no braces)
+sh test/run_gates.sh --build '<pattern>'           # the same, building the oracles they read first
 sh test/build_oracles.sh --for --list '<pattern>'  # derive oracle names only
 sh test/build_oracles.sh --for 'diff_compiler_*'   # fresh-worktree oracle build, ~2 min
 FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one <name>
