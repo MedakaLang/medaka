@@ -1,0 +1,22 @@
+-- A signed binder's variable is rigid, so its goals are closed: an instance that matches
+-- answers them, the constructed argument included, and the signature owes nothing.
+interface Sub a b where
+  sub : a -> b -> String
+
+impl Sub a b where
+  sub _ _ = "sub"
+
+useSub : Sub a b => a -> b -> String
+useSub x y = sub x y
+
+data Q = Q
+
+g : x -> String
+g v = useSub v (1 : Int)
+
+h : x -> String
+h v = useSub [v] (Some v)
+
+main =
+  println (g Q)
+  println (h True)
