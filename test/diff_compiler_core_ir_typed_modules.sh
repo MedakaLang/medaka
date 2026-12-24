@@ -106,6 +106,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MEDAKA="${MEDAKA:-$ROOT/medaka}"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
 CORE="$ROOT/stdlib/core.mdk"
+# A root of every probe, so a case may `import runtime` and the other modules.
+STDLIB="$ROOT/stdlib"
 FIXDIR="$ROOT/test/core_ir_typed_modules_fixtures"
 LEDGER="$ROOT/test/CORE-IR-TYPED-LEDGER.txt"
 
@@ -202,7 +204,7 @@ for dir in "$FIXDIR"/*/; do
           if [ $? -ne 0 ]; then out=""; rc=1
           else out="$("$WORK/bin" 2>/dev/null)"; rc=$?; fi ;;
         ceval-typed)
-          out="$("$CEVAL_TYPED" "$RUNTIME" "$CORE" "$entry" "${dir%/}" 2>/dev/null)"; rc=$? ;;
+          out="$("$CEVAL_TYPED" "$RUNTIME" "$CORE" "$entry" "${dir%/}" "$STDLIB" 2>/dev/null)"; rc=$? ;;
       esac
       got="$(printf '%s\n' "$out" | strip_unit | esc)"
       if [ "$rc" -ne 0 ] || [ "$got" != "$expected" ]; then
@@ -215,8 +217,8 @@ for dir in "$FIXDIR"/*/; do
     [ "$tier1_bad" -eq 0 ] && printf 'ok   %s  tier1 typed arms == %s\n' "$key" "$expected"
 
     # ── TIER 2: the two UNTYPED module drivers must agree with EACH OTHER ─────
-    eu="$("$EVAL_UNTYPED" "$CORE" "$entry" "${dir%/}" 2>/dev/null | strip_unit | esc)"
-    cu="$("$CEVAL_UNTYPED" "$CORE" "$entry" "${dir%/}" 2>/dev/null | strip_unit | esc)"
+    eu="$("$EVAL_UNTYPED" "$CORE" "$entry" "${dir%/}" "$STDLIB" 2>/dev/null | strip_unit | esc)"
+    cu="$("$CEVAL_UNTYPED" "$CORE" "$entry" "${dir%/}" "$STDLIB" 2>/dev/null | strip_unit | esc)"
     if [ "$eu" != "$cu" ]; then
       fail=$((fail+1))
       printf 'FAIL %s TIER 2 (LOCKSTEP — NOT LEDGERABLE)\n' "$key"

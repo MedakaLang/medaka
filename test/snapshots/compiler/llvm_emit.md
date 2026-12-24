@@ -1,5 +1,5 @@
 # META
-source_lines=15605
+source_lines=15607
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -2512,8 +2512,10 @@ emitFixedWidthExtern e env "u8ToInt" args = emitFixedWidthToInt e env args
 emitFixedWidthExtern e env "u16ToInt" args = emitFixedWidthToInt e env args
 emitFixedWidthExtern e env "u32ToInt" args = emitFixedWidthToInt e env args
 emitFixedWidthExtern e env "i32ToInt" args = emitFixedWidthToInt e env args
-emitFixedWidthExtern e _ name _ =
-  gapE e ("unsupported fixed-width extern " ++ name)
+emitFixedWidthExtern e _ name args =
+  gapE
+    e
+    "no fixed-width lowering of \{name} at \{intToString (listLen args)} arguments"
 
 emitFixedWidthToInt : Emit ->
   OrdMap (String, LTy) ->
@@ -16047,7 +16049,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitFixedWidthExtern" ((PVar "e") (PVar "env") (PLit (LString "u16ToInt")) (PVar "args")) (EApp (EApp (EApp (EVar "emitFixedWidthToInt") (EVar "e")) (EVar "env")) (EVar "args")))
 (DFunDef false "emitFixedWidthExtern" ((PVar "e") (PVar "env") (PLit (LString "u32ToInt")) (PVar "args")) (EApp (EApp (EApp (EVar "emitFixedWidthToInt") (EVar "e")) (EVar "env")) (EVar "args")))
 (DFunDef false "emitFixedWidthExtern" ((PVar "e") (PVar "env") (PLit (LString "i32ToInt")) (PVar "args")) (EApp (EApp (EApp (EVar "emitFixedWidthToInt") (EVar "e")) (EVar "env")) (EVar "args")))
-(DFunDef false "emitFixedWidthExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported fixed-width extern ")) (EVar "name"))))
+(DFunDef false "emitFixedWidthExtern" ((PVar "e") PWild (PVar "name") (PVar "args")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no fixed-width lowering of ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " at "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "args"))))) (ELit (LString " arguments")))))
 (DTypeSig false "emitFixedWidthToInt" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitFixedWidthToInt" ((PVar "e") (PVar "env") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (ETuple (EVar "a") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: a fixed-width widening takes one argument"))))))
 (DTypeSig false "emitU64Extern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
@@ -18673,7 +18675,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitFixedWidthExtern" ((PVar "e") (PVar "env") (PLit (LString "u16ToInt")) (PVar "args")) (EApp (EApp (EApp (EVar "emitFixedWidthToInt") (EVar "e")) (EVar "env")) (EVar "args")))
 (DFunDef false "emitFixedWidthExtern" ((PVar "e") (PVar "env") (PLit (LString "u32ToInt")) (PVar "args")) (EApp (EApp (EApp (EVar "emitFixedWidthToInt") (EVar "e")) (EVar "env")) (EVar "args")))
 (DFunDef false "emitFixedWidthExtern" ((PVar "e") (PVar "env") (PLit (LString "i32ToInt")) (PVar "args")) (EApp (EApp (EApp (EVar "emitFixedWidthToInt") (EVar "e")) (EVar "env")) (EVar "args")))
-(DFunDef false "emitFixedWidthExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported fixed-width extern ")) (EVar "name"))))
+(DFunDef false "emitFixedWidthExtern" ((PVar "e") PWild (PVar "name") (PVar "args")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no fixed-width lowering of ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " at "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "args"))))) (ELit (LString " arguments")))))
 (DTypeSig false "emitFixedWidthToInt" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitFixedWidthToInt" ((PVar "e") (PVar "env") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (ETuple (EVar "a") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: a fixed-width widening takes one argument"))))))
 (DTypeSig false "emitU64Extern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))

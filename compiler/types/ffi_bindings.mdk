@@ -28,6 +28,7 @@ import types.repr.{ppTy}
 import support.util.{
   generatedExternSpelling,
   anyList,
+  joinWith,
   contains,
   filterList,
   startsWith,
@@ -147,7 +148,7 @@ ffiSymbolDiags d b = match b.ebHost
           (Some b.ebLoc)
           (ffiCSymbolMsg d.edName b.ebSymbol (isEmptyBinds d)),
       ]
-    else if startsWith "mdk_" b.ebSymbol then
+    else if isRuntimeSymbol b.ebSymbol then
       [
         FfiDiag
           TFfiReservedName
@@ -162,6 +163,12 @@ ffiSymbolDiags d b = match b.ebHost
     else
       [FfiDiag TFfiJsName (Some b.ebLoc) (ffiJsNameMsg d.edName b.ebSymbol)]
   _ => []
+
+-- A symbol the runtime or the code generator defines in every program: an extern
+-- that bound one would call it with a signature of its own.
+isRuntimeSymbol : String -> Bool
+isRuntimeSymbol sym =
+  sym == "main" || startsWith "mdk_" sym || startsWith "__mdk_" sym
 
 isEmptyBinds : ExternDecl -> Bool
 isEmptyBinds d = match d.edBinds
@@ -270,7 +277,31 @@ ffiReservedMsg n sym implied =
       "rename the extern, or bind another symbol with `bind c \"<symbol>\"`"
     else
       "bind another symbol"
-  "foreign declaration `\{n}` claims a reserved name: its C symbol `\{sym}` is in the `mdk_` prefix, the runtime's own C symbol namespace; \{fix}"
+  let why =
+    if sym == "main" then
+      "is the program's own entry point"
+    else if startsWith "__mdk_" sym then
+      "is in the `__mdk_` prefix, the runtime's own C symbol namespace"
+    else
+      "is in the `mdk_` prefix, the runtime's own C symbol namespace"
+  "foreign declaration `\{n}` claims a reserved name: its C symbol `\{sym}` \{why}; \{fix}"
+
+-- [first] is the declaration that bound [sym] already, and [owner] its module when
+-- that is another one.
+export
+ffiSymbolSignatureMsg : (String, (List String, String)) ->
+  String ->
+  (String, (List String, String)) ->
+  Option String ->
+  String
+ffiSymbolSignatureMsg (n, heads) sym (firstName, firstHeads) owner =
+  let place = match owner
+    Some m => " in module `\{m}`"
+    None => ""
+  "foreign declaration `\{n}` binds the C symbol `\{sym}` as `\{ffiHeadsText heads}`, but `\{firstName}`\{place} binds it as `\{ffiHeadsText firstHeads}`; one C symbol is one C function, so give both declarations the same signature, or bind one of them to another symbol"
+
+ffiHeadsText : (List String, String) -> String
+ffiHeadsText (args, ret) = joinWith " -> " (args ++ [ret])
 
 export
 ffiNonCrossableMsg : String -> Ty -> String

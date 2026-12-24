@@ -28,6 +28,7 @@ ambiguousAdmitted : Map String Unit -> UsePath -> List (String, List String) -> 
 annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
 anyUsePathBinds : GraphCtx -> String -> List Decl -> NameReach -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
 argDispatchOf : ModuleCtx -> String -> Option Int
+carriedValueNames : Map String (List (String, Unit)) -> List UsePath -> List String
 coreImportLocals : Decl -> List String
 deAliasMethodImports : List (String, List String) -> Decl -> List Decl
 declCtorNamed : String -> Decl -> Bool
@@ -35,6 +36,7 @@ declMethodNames : List Decl -> List String
 declMethodNamesOf : Decl -> List String
 depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Option Int
+exportedValuesPerMid : List (String, List Decl) -> Map String (List (String, Unit))
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
 graphAliasEntry : String -> List ((String, String), a) -> (String, (String, String)) -> List (String, a)
 ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
@@ -74,7 +76,7 @@ methodScopeAt : GraphCtx -> String -> Bool -> List Decl -> String -> Int -> Decl
 methodScopeHere : ModuleCtx -> String -> MethodScope
 methodUndecided : GraphCtx -> String -> List Decl -> String -> List MethodRow -> List MethodRow -> MethodScope
 methodVisibleHere : ModuleCtx -> String -> List MethodRow
-methodsPerMidGo : List SiblingPair -> List (String, List String) -> Map String (List (String, List String)) -> List (String, List Decl) -> List (String, List String, List String)
+methodsPerMid : List SiblingPair -> (Unit -> Map String (List (String, Unit))) -> List (String, List String) -> Map String (List (String, List String)) -> List (String, List Decl) -> List (String, List String, List String)
 moduleAliasEntry : String -> String -> ((String, String), a) -> List (String, a)
 moduleAliasKeys : GraphCtx -> String -> UsePath -> Loc -> List (String, String, String, Ident, Loc)
 nameableIfaceMethodSet : GraphCtx -> String -> List Decl -> Map String Unit
@@ -83,7 +85,7 @@ nameableIfaceRowsIn : Map String (List (String, List String)) -> List Decl -> Li
 ownMethodIdent : List Decl -> String -> Option Ident
 pushAmbiguousImports : ModuleCtx -> String -> Loc -> List (String, List String) -> Unit
 qualifiedAliasSpellings : GraphCtx -> String -> List Decl -> List (String, String)
-renameAliasedMethods : List SiblingPair -> List Decl -> List (String, List Decl) -> (Map String (List (String, String)), List (String, List Decl))
+renameAliasedMethods : List SiblingPair -> List Decl -> List (String, List Decl) -> List (String, List Decl)
 renameAliasedMethodsIn : List (String, List String) -> (String, List Decl) -> (String, List Decl)
 reportAmbiguousImport : ModuleCtx -> Map String Unit -> String -> UsePath -> Loc -> Unit
 reportAmbiguousImportsIn : ModuleCtx -> Map String Unit -> List Decl -> Unit
@@ -91,12 +93,11 @@ reportMixedAliasUse : ModuleCtx -> String -> Unit
 resolveMemberRows : (String, String) -> List (String, a) -> List (String, a)
 schemeOblEntriesFor : String -> UsePath -> List ((String, String), List VecObl) -> List (String, List VecObl)
 seedExplicitOverWild : (List Decl -> a -> List (String, (Option String, b))) -> List Decl -> a -> List (String, (Option String, b))
-seedFromBindings : List (String, Scheme) -> List (String, ExportBinding) -> ModuleSeed
+seedFromBindings : List (String, Scheme) -> List (String, ExportBinding) -> Map String (Option String) -> ModuleSeed
 seededRow : (String, (Bool, Option a)) -> List a
 sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef
-synthesizedAdmissions : List (String, List String) -> List Decl -> List (String, String)
 useKeyCands : (UsePath -> Loc -> List (String, String, String, Ident, Loc)) -> List Decl -> List (String, String, String, Ident, Loc)
 usePathAdmitsDecl : UsePath -> NameReach -> String -> IfaceRef -> Bool
 usePathBindsName : UsePath -> String -> Bool

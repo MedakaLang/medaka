@@ -1,52 +1,53 @@
-assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
+assignName : Ref TypeNames -> Ref Int -> Int -> String
 commaStr : Int -> String
 contextText : List String -> List String -> String
 effStr : List Atom -> String
-effectNameOf : Ref (List (Int, String)) -> Int -> String
+effectNameOf : Ref TypeNames -> Int -> String
 effvarNameKey : Int -> Int
-firstEffectName : Int -> List (Int, String) -> String
+firstEffectName : Int -> TypeNames -> (Int, String)
 ifaceLabelAmong : List IfaceRef -> IfaceRef -> String
 letters : String
 lookupAssocI : Int -> List (Int, a) -> Option a
-nameOf : Ref (List (Int, String)) -> Ref Int -> Int -> String
-nameTaken : String -> List (Int, String) -> Bool
+nameOf : Ref TypeNames -> Ref Int -> Int -> String
+nameTaken : String -> TypeNames -> Bool
+noTypeNames : TypeNames
 normalize : Mono -> Mono
 normalizeLink : Ref Tyvar -> Mono -> Mono
 openResiduals : List AuthResidual -> List AuthResidual
-ppApp : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> Mono -> String
-ppAuthArg : Ref (List (Int, String)) -> Ref Int -> Authority -> String
-ppAuthority : Ref (List (Int, String)) -> Ref Int -> Authority -> String
-ppAuthvarName : Ref (List (Int, String)) -> Ref Int -> Ref Authvar -> String
-ppBinding : Ref (List (Int, String)) -> Ref Int -> EffRow -> Mono -> String
+ppApp : Ref TypeNames -> Ref Int -> Int -> Mono -> Mono -> String
+ppAuthArg : Ref TypeNames -> Ref Int -> Authority -> String
+ppAuthority : Ref TypeNames -> Ref Int -> Authority -> String
+ppAuthvarName : Ref TypeNames -> Ref Int -> Ref Authvar -> String
+ppBinding : Ref TypeNames -> Ref Int -> EffRow -> Mono -> String
 ppConName : String -> String
 ppConstraint : Constraint -> String
 ppConstraints : List Constraint -> String
-ppDomain : Ref (List (Int, String)) -> Ref Int -> Mono -> String
-ppEach : Ref (List (Int, String)) -> Ref Int -> Int -> List Mono -> List String
-ppEachShared : Ref (List (Int, String)) -> Ref Int -> List Mono -> List String
-ppEffArg : Ref (List (Int, String)) -> Ref Int -> EffRow -> String
+ppDomain : Ref TypeNames -> Ref Int -> Mono -> String
+ppEach : Ref TypeNames -> Ref Int -> Int -> List Mono -> List String
+ppEachShared : Ref TypeNames -> Ref Int -> List Mono -> List String
+ppEffArg : Ref TypeNames -> Ref Int -> EffRow -> String
 ppEffArgFmt : String -> String -> String
 ppEffAtomTy : EffAtomTy -> String
 ppEffInsideTy : List EffAtomTy -> List String -> String
-ppEffectPrefix : Ref (List (Int, String)) -> Ref Int -> (List Atom, List (Ref Effvar)) -> String
-ppEffvarName : Ref (List (Int, String)) -> Ref Effvar -> String
-ppFun : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
-ppGo : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> String
+ppEffectPrefix : Ref TypeNames -> Ref Int -> (List Atom, List (Ref Effvar)) -> String
+ppEffvarName : Ref TypeNames -> Ref Effvar -> String
+ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
+ppGo : Ref TypeNames -> Ref Int -> Int -> Mono -> String
 ppMono : Mono -> String
 ppMonosShared : List Mono -> String
 ppPredArgsShared : List Mono -> String
-ppQual : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> Authority -> String
-ppQualTerm : Ref (List (Int, String)) -> Ref Int -> Authority -> String
+ppQual : Ref TypeNames -> Ref Int -> Int -> Mono -> Authority -> String
+ppQualTerm : Ref TypeNames -> Ref Int -> Authority -> String
 ppScheme : Scheme -> String
 ppSchemeCon : List VecObl -> Scheme -> String
 ppTy : Ty -> String
 ppTyAtom : Ty -> String
 ppTyFunArg : Ty -> String
-ppVar : Ref (List (Int, String)) -> Ref Int -> Ref Tyvar -> String
+ppVar : Ref TypeNames -> Ref Int -> Ref Tyvar -> String
 qualifiedIfaceLabel : IfaceRef -> String
 qualifiedLabel : TyConOrigin -> String -> String
-renderConstraintCtx : Ref (List (Int, String)) -> Ref Int -> List VecObl -> List String
-renderResiduals : Ref (List (Int, String)) -> Ref Int -> List AuthResidual -> List String
+renderConstraintCtx : Ref TypeNames -> Ref Int -> List VecObl -> List String
+renderResiduals : Ref TypeNames -> Ref Int -> List AuthResidual -> List String
 sharesSpelling : IfaceRef -> IfaceRef -> Bool
 spineParts : Mono -> (Mono, List Mono)
 standInId : String -> Option Int
@@ -55,4 +56,7 @@ tupleHeadTagTc : Int -> String
 tupleSpine : Mono -> Option (List Mono)
 tupleTagArity : String -> Option Int
 tupleTagArityGo : String -> Int -> Option Int
+typeNameOf : Int -> TypeNames -> Option String
+typeNamesOf : List (Int, String) -> TypeNames
+withTypeName : Int -> String -> TypeNames -> TypeNames
 wrapIf : Bool -> String -> String

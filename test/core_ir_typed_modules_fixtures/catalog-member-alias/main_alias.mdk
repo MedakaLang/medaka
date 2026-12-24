@@ -1,0 +1,6 @@
+-- L2 rung 3: `import runtime.{intToString as floatToString}` binds the spelling
+-- `floatToString` to the catalog's `intToString`, so `floatToString 5` is "5",
+-- not the catalog's own `floatToString`.
+import runtime.{intToString as floatToString}
+
+main = println (floatToString 5)

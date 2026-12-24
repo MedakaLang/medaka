@@ -1,5 +1,5 @@
 # META
-source_lines=1004
+source_lines=996
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -33,10 +33,7 @@ import ir.dce.{
   ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
 }
 -- compiler/tools/check_policy.mdk — the native `medaka check-policy` capability
--- policy checker (WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md).
---
--- A faithful port of bin/main.ml's `check-policy` arm (the §7c "minimal wow demo"
--- from CAPABILITY-PLATFORM.md), byte-identical accept/reject output.  Given a
+-- policy checker.  Given a
 -- plugin file, a policy (`--allow L1,L2,…`) and an entry function (`--fn name`):
 --   1. the CLI loads the file and its imports as `medaka check` does and refuses
 --      what `check` refuses; `analyzeProgram` elaborates the loaded program once,
@@ -46,22 +43,20 @@ import ir.dce.{
 --   3. the inferred schemes include prelude names -- `--fn <name>` is arbitrary
 --      user input looked up DIRECTLY in the effect table (see `analyzeProgram`);
 --   4. read each fn's inferred effect row → its concrete labels
---      (effrowLabels/atomLabel — the native analog of OCaml's effrow_labels);
+--      (effrowLabels/atomLabel);
 --   5. policy compare: a label is forbidden iff it is NOT in the policy set
---      (WS-1a = BARE-LABEL compare — see the `-- WS-1b:` seam below; parameter-
---      level compare `--allow 'Net=host/*'` is the later WS-1b task);
+--      or its parameter is outside every entry the policy gives that label
+--      (`--allow 'Net=host/*'`);
 --   6. if any forbidden label → REJECT with the call chain that introduces the
 --      forbidden effects (`effectRoute`); else ACCEPT and run the plugin on a sample
 --      request with stub platform capabilities (cacheGet/cacheSet/logEvent).
 --
--- Divergence note vs the OCaml oracle: OCaml runs the accepted plugin via
--- Eval.extra_prims (host-injected VPrim stubs for cacheGet/cacheSet/logEvent).
--- compiler's externBindings is fixed and user-declared `extern`s get no eval
--- cell, so we instead SYNTHESIZE Medaka stub funDefs (parsed from a tiny source
--- string) that shadow those names, prepend them to the prelude, and drive
+-- The evaluator's externBindings is fixed and user-declared `extern`s get no eval
+-- cell, so the platform stubs are SYNTHESIZED Medaka funDefs (parsed from a tiny source
+-- string) that shadow those names, prepended to the prelude and driven by
 -- evalModulesRootEnvFacts + apply.  The stubbed `logEvent` writes the `   [LOG] …`
--- line directly to the captured output buffer (eval's outputChunks), reproducing
--- OCaml's log-then-result ordering byte-for-byte.
+-- line directly to the captured output buffer (eval's outputChunks), so the log
+-- comes before the result.
 
 import frontend.ast.{
   EffParamTy(..), effParamSurface, Decl(..), Expr(..), noBinderId, noDeclLoc
@@ -144,7 +139,7 @@ filterNonEmpty [] = []
 filterNonEmpty (x :: xs) =
   if x == "" then filterNonEmpty xs else x :: filterNonEmpty xs
 
--- ── WS-1b: policy as (label, written parameter) ────────────────────────────
+-- ── policy as (label, written parameter) ───────────────────────────────────
 -- Each comma-separated token is a bare label `L` (the label's whole domain) or
 -- `L=rhs`, whose rhs is a parameter written as an atom writes one: a pattern
 -- (`Net=a.com/*`), a set (`Env={HOME,PATH}`) or a product's axes
@@ -266,9 +261,9 @@ policyLabels ((l, p) :: rest) =
 -- ── 7. accept: run the plugin on a sample request with stub capabilities ─────
 -- Synthetic stub funDefs that shadow the user-declared platform externs.  Parsed
 -- from source so we don't hand-build the `stringConcat`/literal AST.  `logEvent`
--- writes the OCaml-format `   [LOG] <s>\n` line straight to the captured output
+-- writes a `   [LOG] <s>\n` line straight to the captured output
 -- buffer (eval forces putStr → outputChunks), so the log lines land BEFORE the
--- transform-result line we print afterward — matching the oracle's ordering.
+-- transform-result line printed afterward.
 --
 -- The stdlib platform externs (getEnv/runCommand/readFile/writeFile/… — the
 -- file/net/env catalog declared in stdlib/runtime.mdk) are native-only: they
@@ -667,13 +662,12 @@ listIsEmpty : List a -> Bool
 listIsEmpty [] = True
 listIsEmpty _ = False
 
--- ── WS-1c: capability manifest emission ─────────────────────────────────────
+-- ── capability manifest emission ────────────────────────────────────────────
 -- Emit a module's verified capability manifest as a TOML artifact.
 -- M(module) = verified-row of the entry point — §7 of EFFECTS-SEMANTICS.md.
 --
--- Every effect label is a host capability now (the old internal-only `Mut`/`Panic`
--- purity labels were removed 2026-07-14), so the whole verified row goes in the
--- manifest — there is no longer a class of labels to filter out.
+-- Every effect label is a host capability, so the whole verified row goes in the
+-- manifest.
 --
 -- TOML value rendering:
 --   PPrefix (Some s) → key = "s"   (concrete prefix/param as a string value)
@@ -682,10 +676,8 @@ listIsEmpty _ = False
 -- Output order: labels sorted ascending (stable/gateable).
 -- Labels already arrive sorted from the canonical atom join.
 --
--- WS-1c (deferred): Wasm custom section — would embed M(module) into the
--- compiled .wasm binary as a custom section.  Touches wasm_emit.mdk; left
--- as a seam.  Add a `-- WS-1c wasm: encode M as custom section bytes` marker
--- in backend/wasm_emit.mdk when that work is picked up.
+-- M(module) is not embedded in a compiled .wasm binary: backend/wasm_emit.mdk
+-- writes no custom section for it.
 
 paramToml : Param -> String
 paramToml p = match canonParam p

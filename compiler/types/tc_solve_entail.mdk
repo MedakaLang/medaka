@@ -2268,11 +2268,7 @@ freshRowHeads mctx row = snd (freshRowHeadsTvs mctx row)
 export
 freshRowHeadsTvs : ModuleCtx -> ImplRow -> (List (String, Mono), List Mono)
 freshRowHeadsTvs mctx row =
-  let head =
-    openMalformedHead
-      mctx.mcGraph.declEnvsRef.value.deData.deAliases
-      mctx.mcCells.bodyImplEnvRef.value
-      row
+  let head = openMalformedHead mctx row
   match implHeadScope mctx head
     (tvs, _, heads) => (tvs, heads)
 

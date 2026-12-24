@@ -173,7 +173,21 @@ command -v grep >/dev/null 2>&1 || { echo "FAIL: grep not found"; exit 2; }
 #             same symbol-claiming agent-facing text — so it must not fall out
 #             of this gate on the way. (`docs/ops/*.md` is deliberately NOT a
 #             member, which is exactly why the dossier does not live there.)
-git ls-files 'AGENTS.md' '.claude/skills/*/SKILL.md' '.claude/workstreams/*.md' '.claude/ORCHESTRATING.md' \
+#             docs/design is in this tier by name, not whole: DESIGN_DOCS holds the
+#             contracts of subsystems that are built, whose API names a reader acts
+#             on. The other design docs record decisions, and name rejected
+#             spellings, removed code and unbuilt APIs by purpose. Read whole, the
+#             directory has 1,111 such names, and 139 under the SCOPED rule, so a
+#             ledger for it would excuse more than it checks.
+#             A design doc joins the list when what it describes is built.
+DESIGN_DOCS='docs/design/PROCESS-SUPERVISION.md docs/design/MCP-WORKER-PROTOCOL.md
+  docs/design/MCP-AGENT-SERVICE.md docs/design/HOST-AUTHORITY-DESIGN.md
+  docs/design/FILE-LINKS-DESIGN.md'
+for _doc in $DESIGN_DOCS; do
+  [ -f "$_doc" ] || { echo "FAIL: DESIGN_DOCS names $_doc, which does not exist"; exit 1; }
+done
+# shellcheck disable=SC2086  # DESIGN_DOCS is a list of paths
+git ls-files $DESIGN_DOCS 'AGENTS.md' '.claude/skills/*/SKILL.md' '.claude/workstreams/*.md' '.claude/ORCHESTRATING.md' \
                 '.claude/dossier/*.md' \
   > "$WORK/doc_files_broad.txt"
 # docs/stdlib/*.md (S-reference-lands, #2249) joins the SCOPED tier, not
@@ -666,6 +680,7 @@ fi
 # ── 8. Report. ────────────────────────────────────────────────────────────
 echo
 echo "checked $TOTAL_CLAIMS symbol claims ($N_DISTINCT distinct tokens) across $TOTAL_FILES agent-facing docs"
+echo "  docs/design: only the $(printf '%s\n' $DESIGN_DOCS | grep -c .) files DESIGN_DOCS names; the others are not checked"
 echo "  live:    $LIVE"
 echo "  excused: $EXCUSED  (via $((N_EXC_SYM + N_EXC_FILE)) ledger entries: $N_EXC_SYM SYM, $N_EXC_FILE FILE)"
 echo "  dead:    $DEAD"

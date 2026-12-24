@@ -434,7 +434,7 @@ inlang-backend-llvm-emit-tail-call-test-o2: | inlang-backend-llvm-emit-tail-call
 ## fixtures that never execute. It also picks up the isProsePath/underDir
 ## doctests already in the file, which were equally unrun.
 inlang-tools-gate-cmd:
-	./medaka test compiler/tools/gate_cmd.mdk
+	./medaka test compiler/tools/gate_cmd.mdk compiler/tools/gate_source.mdk
 
 ## S-the-one-file-wall (#3234): same reason, for gate_cmd.mdk's `*_test.mdk`
 ## sibling. It drives the native-grading clause's import-following rules
@@ -784,7 +784,8 @@ gen-ci: medaka
 ##           analysis (no build, no toolchain, safe to run anywhere): checks
 ##           every backticked, symbol-shaped token in AGENTS.md,
 ##           .claude/skills/*/SKILL.md, .claude/workstreams/*.md,
-##           .claude/ORCHESTRATING.md (BROAD tier — every inline claim) and
+##           .claude/ORCHESTRATING.md (BROAD tier — every inline claim; so are the
+##           docs/design files its DESIGN_DOCS names) and
 ##           docs/spec/*.md, docs/stdlib/*.md and test/*.sh (SCOPED tier —
 ##           only a claim whose line also cites a compiler/stdlib/runtime
 ##           path; see the script header for why)

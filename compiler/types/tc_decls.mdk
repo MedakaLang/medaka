@@ -35,6 +35,8 @@ import types.tc_types.{
   DeclEnvs(..),
   DeclEnvSeedAcc(..),
   Kind(..),
+  Polarity(..),
+  PolarityTable,
   MethodPredicateSlot(..),
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
@@ -78,6 +80,7 @@ import types.tc_state.{
 import types.tc_env.{
   tabNameLookup,
   tabNameIndexOnto,
+  padAnns,
   addCtor,
   aliasUniverseAt,
   buildClassEnvGo,
@@ -128,6 +131,7 @@ import types.tc_unify.{
   freshEffMap,
   freshEffvar,
   freshTvMap,
+  refusedTvMap,
   freshVar,
   namedArgDomains,
   freshVars,
@@ -135,6 +139,8 @@ import types.tc_unify.{
 import types.invocation_basis.{setPolarityTable}
 import types.tc_decls_variance.{
   declEnvPolarityChain,
+  declEnvPolarityEntriesFix,
+  paramOccurrences,
   payloadAstTypes,
   seedParamPolarityFixpointScoped,
   variantPayload,
@@ -166,6 +172,7 @@ import types.tc_decls_types.{
   writtenBindingForce,
   kindScopeOf,
   recoveredScope,
+  recoveredVariants,
   reportWrittenKinds,
 }
 import types.effect_authority.{
@@ -239,12 +246,12 @@ import support.util.{
   reverseL,
   zipL,
 }
-import list.{elemIndex, head}
+import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
-  ExportView(..), useModId, carriedPaths, directUnder, nsValues, subjectOf,
-  valueNamesUnder, viewFor
+  ExportView(..), useModId, carriedPaths, directUnder, nsIfaceMethods, nsValues,
+  subjectOf, valueNamesUnder, viewFor
 }
 import frontend.resolve.{stampGraphTyOrigins}
 import map.{Map}
@@ -331,10 +338,9 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- everything strictly before [m]" stamping.
     dePolaritiesBefore = snd a.daPolarity,
     -- The ATOM-GUARANTEE seed, a third chain for a DIFFERENT reason
-    -- than the variance one above: `inferParamRowAtoms` composes with NOTHING
-    -- (see its note -- an occurrence reached through another type's spine drives
-    -- the intersection empty), so this chain needs neither its own read edge nor
-    -- a fixpoint.
+    -- than the variance one above: `inferParamRowAtoms` reads the finished
+    -- polarities and no atom row of another declaration (see its note), so this
+    -- chain needs no fixpoint.
     --
     -- It is derived over EVERY row here rather than resumed from `acc`, and that
     -- placement is load-bearing: an entry's ⊤ parameter comes from `dtopFor`,
@@ -344,7 +350,10 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- process happened to take.  See `DeclEnvAcc`.
     deAtomsBefore =
       snd
-        (declEnvRowAtomsChain gctx mods (omEmpty, omInsert "" omEmpty omEmpty)),
+        (declEnvRowAtomsChain gctx (snd a.daPolarity) mods (
+          omEmpty,
+          omInsert "" omEmpty omEmpty,
+        )),
     deOwnersBefore = a.daSeeds.dsOwners,
     -- #1597: the two halves of the field-owner REACHABILITY filter.  Both are
     -- whole-graph and reader-independent (the reader is applied at the READ, in
@@ -436,17 +445,18 @@ declEnvSeedChain gctx (m :: rest) s =
 -- The state is the PAIR -- (accumulator, per-module seed table) -- that
 -- `declEnvPolarityChain` carries, for the same reason.  This chain is NOT resumed
 -- from a cached prefix, though: see `deAtomsBefore`'s note in `buildDeclEnvs`.
+-- [polarities] is `dePolaritiesBefore`.
 declEnvRowAtomsChain : GraphCtx ->
+  OrdMap PolarityTable ->
   List DeclEnvModule ->
-  (OrdMap (List (TabKey, List (List Atom))), OrdMap (OrdMap (List (TabKey, List (List Atom))))) ->
-  (OrdMap (List (TabKey, List (List Atom))), OrdMap (OrdMap (List (TabKey, List (List Atom)))))
-declEnvRowAtomsChain _gctx [] s = s
-declEnvRowAtomsChain gctx (m :: rest) (aacc, am) =
-  let entries = declEnvRowAtomsEntries gctx (m.demOrd + 1) m
-  declEnvRowAtomsChain gctx rest (
-    tabNameIndexOnto entries aacc,
-    omInsert m.demId aacc am,
-  )
+  (OrdMap (List (TabKey, List (Option (List Atom)))), OrdMap (OrdMap (List (TabKey, List (Option (List Atom)))))) ->
+  (OrdMap (List (TabKey, List (Option (List Atom)))), OrdMap (OrdMap (List (TabKey, List (Option (List Atom))))))
+declEnvRowAtomsChain gctx polarities mods0 s0 = go mods0 s0
+  where
+    go [] s = s
+    go (m :: rest) (aacc, am) =
+      let entries = declEnvRowAtomsEntries gctx polarities (m.demOrd + 1) m
+      go rest (tabNameIndexOnto entries aacc, omInsert m.demId aacc am)
 
 -- The atom entries of row [m] a reader at ordinal [cur] may see — the peer of
 -- `declEnvRowKindEntries` and `declEnvRowPolarityEntries`, composed from the
@@ -456,26 +466,42 @@ declEnvRowAtomsChain gctx (m :: rest) (aacc, am) =
 -- its VARIANCE do — #804/#1028: the importer can write the type even though it
 -- cannot see the constructors).
 --
--- This one may pre-FILTER, AND #2112's split does not apply.  The variance
--- peer had to move its publicity filter to the OUTPUT because a public
--- wrapper's variance COMPOSES with a private declaration's row, so pre-filtering
--- silently dropped the private half of the wrapper's meaning.  Atom guarantees
--- compose with nothing: `inferParamRowAtoms` reads no table, and an occurrence
--- of the parameter reached through ANOTHER type's application spine contributes
--- the empty atom list by construction (see its ).  Each entry is therefore a
--- function of its own declaration alone, so filtering the input and filtering
--- the output are the same set — and pre-filtering is what `declEnvRowKindEntries`
--- does.  If this table ever grows a composing arm, this filter must move to the
--- output the way #2112 moved the variance one.
+-- The publicity filter may stand on the input: an entry reads its own declaration and
+-- the polarities, and those are computed over the whole row, private declarations
+-- included, since a public wrapper's occurrences compose with a private type's
+-- polarity.
 declEnvRowAtomsEntries : GraphCtx ->
+  OrdMap PolarityTable ->
   Int ->
   DeclEnvModule ->
-  List (TabKey, List (List Atom))
-declEnvRowAtomsEntries gctx cur m
-  | declEnvVisibleTo cur m.demOrd False = declEnvRowAtomEntries gctx m.demDecls
+  List (TabKey, List (Option (List Atom)))
+declEnvRowAtomsEntries gctx polarities cur m
+  | declEnvVisibleTo cur m.demOrd False = entriesOf m.demDecls
   | declEnvVisibleTo cur m.demOrd True =
-    declEnvRowAtomEntries gctx (filterList kindPublicDataDecl m.demDecls)
+    entriesOf (filterList kindPublicDataDecl m.demDecls)
   | otherwise = []
+  where
+    entriesOf ds =
+      if anyList hasEffectParam ds then
+        let before = optionOr [] (map fst (omLookup m.demId polarities))
+        declEnvRowAtomEntries
+          gctx
+          (declEnvPolarityEntriesFix before m.demDecls ++ before)
+          ds
+      else
+        []
+
+-- Whether a declaration has an `Effect` parameter, the only kind an entry of the
+-- atom-guarantee table answers for.
+hasEffectParam : Decl -> Bool
+hasEffectParam (DAttrib _ d) = hasEffectParam d
+hasEffectParam (DData { dataParamKinds = ks, ... } | DNewtype { newtypeParamKinds = ks, ... }) =
+  anyList isEffectKind ks
+hasEffectParam _ = False
+
+isEffectKind : Option KindAnn -> Bool
+isEffectKind (Some KindEffect) = True
+isEffectKind _ = False
 
 -- The population half, mirroring `declEnvKindEntries` arm for arm — including
 -- its `DAttrib` unwrap and its lack of a `DTypeAlias` arm.  That last omission
@@ -484,17 +510,20 @@ declEnvRowAtomsEntries gctx cur m
 -- `DNewtype` arms only (its alias arm writes `aliasTableRef` instead), so an
 -- alias has no per-run row either.  Adding one here would publish a
 -- cross-module entry with no single-file counterpart.
-declEnvRowAtomEntries : GraphCtx -> List Decl -> List (TabKey, List (List Atom))
-declEnvRowAtomEntries _gctx [] = []
-declEnvRowAtomEntries gctx ((DAttrib _ d) :: rest) =
-  declEnvRowAtomEntries gctx (d :: rest)
-declEnvRowAtomEntries gctx ((DData { dataName = n, dataParams = ps, dataCtors = vs, dataOrigin = o }) :: rest) =
-  (tyTabKey o n, inferParamRowAtoms gctx ps vs)
-    :: declEnvRowAtomEntries gctx rest
-declEnvRowAtomEntries gctx ((DNewtype { newtypeName = n, newtypeParams = ps, newtypeCtor = con, newtypeFieldTy = fty, newtypeOrigin = o }) :: rest) =
-  (tyTabKey o n, inferParamRowAtoms gctx ps [Variant con (ConPos [fty])])
-    :: declEnvRowAtomEntries gctx rest
-declEnvRowAtomEntries gctx (_ :: rest) = declEnvRowAtomEntries gctx rest
+declEnvRowAtomEntries : GraphCtx ->
+  List (TabKey, List Polarity) ->
+  List Decl ->
+  List (TabKey, List (Option (List Atom)))
+declEnvRowAtomEntries gctx tab ds0 = go ds0
+  where
+    go [] = []
+    go ((DAttrib _ d) :: rest) = go (d :: rest)
+    go ((DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o }) :: rest) =
+      (tyTabKey o n, inferParamRowAtoms gctx tab ps ks vs) :: go rest
+    go ((DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtor = con, newtypeFieldTy = fty, newtypeOrigin = o }) :: rest) =
+      let vs = [Variant con (ConPos [fty])]
+      (tyTabKey o n, inferParamRowAtoms gctx tab ps ks vs) :: go rest
+    go (_ :: rest) = go rest
 
 declEnvDeclFieldOwners : List Decl ->
   OrdMap (List String) ->
@@ -794,7 +823,7 @@ addAliasDecl name o params rhs ord env =
 -- rows: `Ref`/`Array` have no KRow parameter, so they guarantee no atoms and a
 -- miss (`None`) already says exactly that.
 export
-paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (List Atom))
+paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (Option (List Atom)))
 paramRowAtomsOf mctx key =
   tabNameLookup mctx.mcCells.dataParamRowAtomsRef.value key
 
@@ -1277,9 +1306,8 @@ dedupBinders ((n, top) :: rest) acc =
 -- Structurally identical to `rowArgNamesIn` (`tc_decls_types`) — same arms, same spine
 -- match, same arity guard, same fallback — but each KRow-slot occurrence is
 -- reported as a PAIR `(var, atoms this head's declaration charges at that
--- slot)` instead of a bare name.  `map fst (rowArgAtomsIn s t)` is
--- `rowArgNamesIn s t`, occurrence for occurrence; the two are kept as separate
--- walkers only because `rowArgNamesIn` has a dozen callers that want names.
+-- slot)` instead of a bare name, and an occurrence at a slot the head's values
+-- never perform (`inferParamRowAtoms`) is not reported.
 --
 -- Why the atoms are needed (the #2110 over-rejection).  `methodEffRetOccs`
 -- padded every such occurrence to `(e, [])` — "this return position carries `e`
@@ -1355,23 +1383,31 @@ rowArgAtomsVarApp mctx scope h args = match lookupAssoc h scope
 export
 krowArgVarAtoms : GraphCtx ->
   List Kind ->
-  List (List Atom) ->
+  List (Option (List Atom)) ->
   List Ty ->
   List (String, List Atom)
 krowArgVarAtoms _gctx [] _ _ = []
 krowArgVarAtoms _gctx _ _ [] = []
 krowArgVarAtoms gctx (KRow :: ks) decls ((TyVar n) :: as2) =
-  (n, optionOr [] (head decls)) :: krowArgVarAtoms gctx ks (restAtoms decls) as2
+  slotAtoms [n] [] decls ++ krowArgVarAtoms gctx ks (restAtoms decls) as2
 krowArgVarAtoms gctx (KRow :: ks) decls ((TyRow labels tails _) :: as2) =
-  map
-      (n =>
-        (n, atomsNorm (atomsOfWritten gctx labels ++ optionOr [] (head decls))))
-      tails
+  slotAtoms tails (atomsOfWritten gctx labels) decls
     ++ krowArgVarAtoms gctx ks (restAtoms decls) as2
 krowArgVarAtoms gctx (_ :: ks) decls (_ :: as2) =
   krowArgVarAtoms gctx ks (restAtoms decls) as2
 
-restAtoms : List (List Atom) -> List (List Atom)
+-- [tails], written in the slot [decls] starts at beside the atoms [written], each with
+-- those atoms and the ones the declaration guarantees there; nothing for a slot whose
+-- row its values never perform.
+slotAtoms : List String ->
+  List Atom ->
+  List (Option (List Atom)) ->
+  List (String, List Atom)
+slotAtoms tails written decls = match optionOr (Some []) (head decls)
+  None => []
+  Some declared => map (n => (n, atomsNorm (written ++ declared))) tails
+
+restAtoms : List (Option (List Atom)) -> List (Option (List Atom))
 restAtoms [] = []
 restAtoms (_ :: rest) = rest
 
@@ -1489,6 +1525,8 @@ registeringAt loc env register =
 -- registerRecordInfoKeyed uses a distinct registry KEY and result TYPE name:
 -- for a record they coincide, but a named-field data variant is keyed by its
 -- constructor (DInterface) while its values have the data type (Decl).
+-- ([refused] are the variables that stand for field types the declaration's check
+-- refuses, `recoveredVariants`.)
 -- (`o` is the DECLARATION's identity, carried down from `registerVariants` — see
 -- its note.  It belongs to `typeName`, not to `key`: the result type is the data
 -- type, and a named-field variant is keyed by its constructor.)
@@ -1498,12 +1536,14 @@ registerRecordInfoKeyed : ModuleCtx ->
   String ->
   List String ->
   List Kind ->
+  List String ->
   List (String, KindAnn) ->
   List Field ->
   Unit
-registerRecordInfoKeyed mctx o key typeName params kinds binders fields =
+registerRecordInfoKeyed mctx o key typeName params kinds refused binders fields =
   let paramReprs = mintParamReprs mctx params kinds
-  let tvs = ktypeTvs params kinds paramReprs
+  let refusedTvs = refusedTvMap mctx refused
+  let tvs = refusedTvs ++ ktypeTvs params kinds paramReprs
   let opened = existentialCells mctx binders
   recordExistentials mctx.mcGraph opened
   let etbl = sigVarsWithAuths opened (paramEtbl params kinds paramReprs)
@@ -1511,7 +1551,7 @@ registerRecordInfoKeyed mctx o key typeName params kinds binders fields =
   let fieldMonos = map (recFieldMono mctx etbl tvs) fields
   let ri =
     RecordInfo
-      (collectTyIds paramReprs)
+      (collectTyIds (paramReprs ++ map snd refusedTvs))
       (collectAuthvarIds paramReprs ++ map (c => authvarId (snd c)) opened)
       result
       fieldMonos
@@ -1557,24 +1597,32 @@ registerVariants : TyConOrigin ->
   List Variant ->
   List (List (String, KindAnn)) ->
   TcEnv
-registerVariants o env name params anns variants binders =
+registerVariants o env name params anns written binders =
   -- the head's kinds were recorded ahead of every declaration (`recordDeclKinds`)
   let kinds = declParamKinds env.teDyn.dcModule.mcGraph params anns
+  -- a field type the declaration's check refuses is any type to its uses
+  let (variants, refused) =
+    recoveredVariants env.teDyn.dcModule o name params written
   -- The VARIANCE row is not written here: `seedParamPolarityFixpointScoped` runs over
   -- every declaration list before its declarations are registered, and a single pass
   -- would read a self or forward reference as an unknown variance.
-  -- #2110: the ATOM-GUARANTEE twin, registered in the same breath and from the
-  -- same decl-borne identity for the same reason the polarity twin is.  Unlike
-  -- that one it reads NO table, so its ordering among these three lines is free.
+  -- #2110: the atom-guarantee twin, from the same decl-borne identity.  It reads the
+  -- polarity table that fixpoint wrote.
   recordParamRowAtoms
     env.teDyn.dcModule
     o
     name
-    (inferParamRowAtoms env.teDyn.dcModule.mcGraph params variants)
+    (inferParamRowAtoms
+      env.teDyn.dcModule.mcGraph
+      env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
+      params
+      anns
+      variants)
   let paramReprs = mintParamReprs env.teDyn.dcModule params kinds
-  let tvs = ktypeTvs params kinds paramReprs
+  let refusedTvs = refusedTvMap env.teDyn.dcModule refused
+  let tvs = refusedTvs ++ ktypeTvs params kinds paramReprs
   let etbl = paramEtbl params kinds paramReprs
-  let paramTyIds = collectTyIds paramReprs
+  let paramTyIds = collectTyIds (paramReprs ++ map snd refusedTvs)
   let rowEffvarIds = collectRowEffvarIds paramReprs
   let authvarIds = collectAuthvarIds paramReprs
   let result = applyParams (tconFrom o name) paramReprs
@@ -1584,6 +1632,7 @@ registerVariants o env name params anns variants binders =
     name
     params
     kinds
+    refused
     variants
     binders
   addVariants
@@ -1658,70 +1707,65 @@ recordParamKinds mctx o name kinds =
 recordParamRowAtoms : ModuleCtx ->
   TyConOrigin ->
   String ->
-  List (List Atom) ->
+  List (Option (List Atom)) ->
   Unit
 recordParamRowAtoms mctx o name atomss =
   let entry = (tyTabKey o name, atomss)
   mctx.mcCells.dataParamRowAtomsRef :=
     tabNameIndexOnto [entry] mctx.mcCells.dataParamRowAtomsRef.value
 
--- Per parameter, the atoms GUARANTEED at every one of its occurrences in the
--- declaration's fields.  Mirrors the kind pass and `inferParamPolarities`'
--- shape: one pass over `payloadAstTypes`, positional result.
+-- Per `Effect` parameter, the atoms guaranteed at every one of its occurrences in the
+-- declaration's fields that a value of the type performs, and `None` when no field
+-- performs it.  Mirrors the kind pass and `inferParamPolarities`' shape: one pass over
+-- `payloadAstTypes`, positional result.
 --
--- Intersection, not union, and every occurrence counts — including the ones
--- that carry no labels at all.  `data D e = D (Unit -> <Stdout | e> Unit) (Inner
--- e)` guarantees NOTHING about `e`: a caller at `e := <>` can project the second
--- field and observe `e` through whatever `Inner`'s own slot is.  So a bare
--- `TyVar e` occurrence contributes the EMPTY atom list and drives the
--- intersection to empty, and an occurrence reached through another type's
--- application spine does the same — this table composes with nothing (contrast
--- `inferParamPolarities`, which reads the polarity table for the head and
--- therefore needs a fixpoint).  Non-composition is what makes it a plain
--- one-pass fact about this declaration alone, and it can only UNDER-report.
-inferParamRowAtoms : GraphCtx -> List String -> List Variant -> List (List Atom)
-inferParamRowAtoms gctx params variants =
+-- Intersection, not union, and every performed occurrence counts, one that carries no
+-- labels included.  `data D (e : Effect) = D (Unit -> <Stdout | e> Unit) (Inner e)`
+-- guarantees nothing about `e`: a caller at `e := <>` can project the second field and
+-- observe `e` through whatever `Inner`'s own slot is.  So a bare `TyVar e` occurrence
+-- contributes the empty atom list and drives the intersection to empty; no other
+-- declaration's atoms are read, which can only under-report.
+--
+-- An occurrence at a contravariant position (`polMul` over [tab], the polarity table) is
+-- no guarantee either way: the callback in `data Demand (e : Effect) =
+-- Demand ((Unit -> <Stdout | e> Unit) -> Unit)` is run by whoever supplies it, and no
+-- `Demand e` performs `e`.  A declaration that writes no constructor (an `extern data`)
+-- says nothing of its values, so it guarantees nothing and may perform every parameter.
+inferParamRowAtoms : GraphCtx ->
+  List (TabKey, List Polarity) ->
+  List String ->
+  List (Option KindAnn) ->
+  List Variant ->
+  List (Option (List Atom))
+inferParamRowAtoms gctx tab params anns variants =
   let fieldTys = flatMap (v => payloadAstTypes (variantPayload v)) variants
   map
-    (p =>
-      intersectDeclAtoms
-        gctx
-        (flatMap (t => paramRowAtomOccs gctx p t) fieldTys))
-    params
+    ((p, ann) =>
+      if isEffectKind ann && isNonEmptyL variants then
+        performedAtoms
+          gctx
+          (flatMap (t => paramOccurrences tab p PCo t) fieldTys)
+      else
+        Some [])
+    (zipL params (padAnns params anns))
 
--- Every occurrence of parameter [p] in [t], each reported with the atoms
--- WRITTEN beside it at that occurrence (a tail position `<Stdout | p>` reports
--- `[Stdout]`; every other occurrence reports `[]`).
-paramRowAtomOccs : GraphCtx -> String -> Ty -> List (List Atom)
-paramRowAtomOccs gctx p x0 = go x0
-  where
-    go (TyVar n) = if n == p then [[]] else []
-    go (TyCon { tyConName = _ }) = []
-    go (TyEffect labels tails t) = paramRowAtomsFor gctx p tails labels ++ go t
-    go (TyRow labels tails _) = paramRowAtomsFor gctx p tails labels
-    go (TyFun a b) = go a ++ go b
-    go (TyTuple ts) = flatMap (paramRowAtomOccs gctx p) ts
-    go (TyApp a b) = go a ++ go b
-    go (TyConstrained _ t) = go t
-    go (TyNamed _ t _) = go t
-    go (TyQual t _ _) = go t
-    go (TyAuth _ _) = []
+performedAtoms : GraphCtx ->
+  List (Polarity, List EffAtomTy) ->
+  Option (List Atom)
+performedAtoms gctx occs = match filterMap performedLabels occs
+  [] => None
+  performed =>
+    Some (intersectDeclAtoms gctx (map (atomsOfWritten gctx) performed))
 
--- The row's written atoms, once per tail var that IS [p] (a join names several).
-paramRowAtomsFor : GraphCtx ->
-  String ->
-  List String ->
-  List EffAtomTy ->
-  List (List Atom)
-paramRowAtomsFor gctx p tails labels =
-  map (_ => atomsOfWritten gctx labels) (filterList (== p) tails)
+-- The labels beside an occurrence a value of the type may perform.
+performedLabels : (Polarity, List EffAtomTy) -> Option (List EffAtomTy)
+performedLabels (PCo | PInv, labels) = Some labels
+performedLabels (PContra | PPhantom, _) = None
 
 -- The atoms present at EVERY occurrence, under the same subsumption relation
 -- the coverage check itself uses (`atomsEscape`, so a whole label at one
 -- occurrence covers a narrow atom at another, and a parameterized atom is kept only where
--- every occurrence's row admits it).  NO occurrences at all — a phantom
--- parameter — guarantees nothing, hence `[]`: the conservative verdict, since
--- nothing here may widen acceptance on a shape this pass cannot see.
+-- every occurrence's row admits it).
 intersectDeclAtoms : GraphCtx -> List (List Atom) -> List Atom
 intersectDeclAtoms _gctx [] = []
 intersectDeclAtoms gctx (first :: rest) =
@@ -1829,16 +1873,18 @@ registerNamedFieldVariants : ModuleCtx ->
   String ->
   List String ->
   List Kind ->
+  List String ->
   List Variant ->
   List (List (String, KindAnn)) ->
   Unit
-registerNamedFieldVariants mctx o tyName params kinds variants binders =
+registerNamedFieldVariants mctx o tyName params kinds refused variants binders =
   registerNamedFieldVariantsGo
     mctx
     o
     tyName
     params
     kinds
+    refused
     variants
     (padCtorBinders variants binders)
 
@@ -1847,13 +1893,14 @@ registerNamedFieldVariantsGo : ModuleCtx ->
   String ->
   List String ->
   List Kind ->
+  List String ->
   List Variant ->
   List (List (String, KindAnn)) ->
   Unit
-registerNamedFieldVariantsGo mctx o tyName params kinds xs0 xs1 = go xs0 xs1
+registerNamedFieldVariantsGo mctx o tyName params kinds refused xs0 xs1 = go xs0 xs1
   where
     go ((Variant cname (ConNamed fields _)) :: rest) (bs :: brest) =
-      registerRecordInfoKeyed mctx o cname tyName params kinds bs fields
+      registerRecordInfoKeyed mctx o cname tyName params kinds refused bs fields
       go rest brest
     go (_ :: rest) (_ :: brest) = go rest brest
     go _ _ = ()
@@ -2771,15 +2818,20 @@ modulePubDefiners before mid decls =
   moduleDefinersUnder ExportedView before mid decls
 
 -- A module's definer rows under [view]: its own functions and externs, then the rows
--- its carried paths add.
+-- its carried paths add.  A method it declares settles that name, as a function does
+-- by its row in front: a carried value of the name is not what the module exports.
 moduleDefinersUnder : ExportView ->
   OrdMap (List (String, (String, String))) ->
   String ->
   List Decl ->
   List (String, (String, String))
 moduleDefinersUnder view before mid decls =
+  let methods =
+    omFromNames (flatMap snd (directUnder view nsIfaceMethods decls)) omEmpty
   map (n => (n, (mid, n))) (topValueNamesUnder view decls)
-    ++ reexportDefiners before (carriedPaths view decls)
+    ++ filterList
+      (row => not (omHasKey (fst row) methods))
+      (reexportDefiners before (carriedPaths view decls))
 
 -- the rows a module's carried paths (`carriedPaths`: its `export import`s, or every
 -- import for the full view) add to its table.  A plain `import` is not re-exported,
@@ -2905,21 +2957,20 @@ privateModuleExports dictionaries prog bindings own =
       prog
       bindings)
 
--- [envs]' export bindings, with the private bindings of [mid]'s test subject
--- beside its exports when [mid] is a test sibling.
+-- The export bindings of the modules so far, with [mid]'s test subject's under the
+-- full view when [mid] is a test sibling.
 export
 siblingDepEnv : ModuleCtx ->
   String ->
   (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
   List (String, List (String, ExportBinding))
-siblingDepEnv prev mid (depEnv, privEnv) =
-  match subjectOf prev.mcGraph.config.value.tcSibling mid
-    Some subject => match (
-      lookupAssoc subject depEnv,
-      lookupAssoc subject privEnv,
-    )
-      (Some own, Some priv) => (subject, own ++ priv) :: depEnv
-      _ => depEnv
+siblingDepEnv prev mid (depEnv, fullEnv) =
+  let full = do
+    subject <- subjectOf prev.mcGraph.config.value.tcSibling mid
+    rows <- lookupAssoc subject fullEnv
+    Some (subject, rows)
+  match full
+    Some row => row :: depEnv
     None => depEnv
 
 -- [prog]'s value bindings under [view], [fns] the functions among them whose

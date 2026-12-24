@@ -1,6 +1,7 @@
 #ifndef GC_THREADS
 #define GC_THREADS
 #endif
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/closure.h"
 #include "vm/object.h"
@@ -122,18 +123,18 @@ static int worker(void *(*fn)(void *), lifetime *t) {
 int vm_global_ownership_test(void) {
   lifetime t = {0}; t.result = calloc(1, sizeof(*t.result));
   t.weak = GC_malloc_atomic_uncollectable(3 * sizeof(*t.weak));
-  if (!t.result || !t.weak) goto fail;
+  if (!t.result || !t.weak) FAIL();
   memset(t.weak, 0, 3 * sizeof(*t.weak)); GC_allow_register_threads();
-  if (!worker(create_escaped, &t) || !t.ok) goto fail;
+  if (!worker(create_escaped, &t) || !t.ok) FAIL();
   GC_gcollect();
-  if (!worker(verify_escaped, &t) || !t.ok || !worker(release_escaped, &t)) goto fail;
+  if (!worker(verify_escaped, &t) || !t.ok || !worker(release_escaped, &t)) FAIL();
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
-    GC_gcollect(); if (!worker(check_weak, &t)) goto fail; alive = t.ok;
+    GC_gcollect(); if (!worker(check_weak, &t)) FAIL(); alive = t.ok;
   }
   if (alive) {
     fputs("escaped global still reachable after destroying its result\n", stderr);
-    goto fail;
+    FAIL();
   }
   for (int i = 0; i < 3; ++i) GC_unregister_disappearing_link(&t.weak[i]);
   GC_free(t.weak); free(t.result); return 0;
@@ -155,7 +156,7 @@ int vm_global_tests(void) {
   const mdk_vm_limits limits = {100, 32, 1000};
   object o = fixture(init, sizeof(init)); mdk_vm_fault fault; mdk_vm_result result = {0};
   mdk_vm_program *p = mdk_vm_load(o.bytes, o.size, &fault);
-  if (!p) goto fail;
+  if (!p) FAIL();
   mdk_vm_word closure = mdk_vm_closure_new(p, 1, NULL);
   if (!closure || mdk_vm_run(p, 0, limits, &result, &fault) ||
       !fault.reason || strcmp(fault.reason, "VM program is not initialized") ||
@@ -164,23 +165,23 @@ int vm_global_tests(void) {
       !mdk_vm_initialize(p, limits, &fault) || !mdk_vm_initialize(p, limits, &fault) ||
       mdk_vm_run(p, 2, limits, &result, &fault) ||
       !fault.reason || strcmp(fault.reason, "initializer is not a public entry") ||
-      !mdk_vm_run(p, 0, limits, &result, &fault) || result.value != 85) goto fail;
+      !mdk_vm_run(p, 0, limits, &result, &fault) || result.value != 85) FAIL();
   mdk_vm_result_destroy(&result);
-  if (!mdk_vm_apply(closure, NULL, 0, limits, &result, &fault) || result.value != 85) goto fail;
+  if (!mdk_vm_apply(closure, NULL, 0, limits, &result, &fault) || result.value != 85) FAIL();
   mdk_vm_result_destroy(&result); mdk_vm_program_destroy(p); p = NULL;
 
   o = fixture(init, sizeof(init)); o.bytes[o.second_name] = 'a';
-  if (!rejected(o, "duplicate global identity")) goto fail;
+  if (!rejected(o, "duplicate global identity")) FAIL();
   o = fixture(init, sizeof(init)); o.bytes[o.initializer_tag] = 0; o.size -= 4;
-  if (!rejected(o, "globals require a module initializer")) goto fail;
+  if (!rejected(o, "globals require a module initializer")) FAIL();
   o = fixture(init, sizeof(init)); o.bytes[o.initializer_arity] = 1; o.bytes[o.initializer_arity + 4] = 1;
-  if (!rejected(o, "initializer must be closed and nullary")) goto fail;
+  if (!rejected(o, "initializer must be closed and nullary")) FAIL();
   o = fixture(init, sizeof(init)); o.bytes[o.function_ref] = 2;
-  if (!rejected(o, "initializer cannot be a function reference")) goto fail;
+  if (!rejected(o, "initializer cannot be a function reference")) FAIL();
   o = fixture(init, sizeof(init)); o.bytes[o.main_code + 1] = 2;
-  if (!rejected(o, "reference is not a global definition")) goto fail;
+  if (!rejected(o, "reference is not a global definition")) FAIL();
   o = fixture(init, sizeof(init)); o.bytes[o.main_code] = MDK_BC_GLOBAL_INIT;
-  if (!rejected(o, "global write outside module initializer")) goto fail;
+  if (!rejected(o, "global write outside module initializer")) FAIL();
 
   const unsigned char read_first[] = {MDK_BC_GLOBAL_GET, 0, 0, 0, 0, MDK_BC_DROP, MDK_BC_CONST, 1, 0, 0, 0, MDK_BC_RETURN};
   const unsigned char duplicate[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_GLOBAL_INIT, 0, 0, 0, 0,
@@ -192,25 +193,25 @@ int vm_global_tests(void) {
       !init_failure(duplicate, sizeof(duplicate), limits, "invalid or repeated global initialization") ||
       !init_failure(unset, sizeof(unset), limits, "initializer left a global unset") ||
       !init_failure(not_unit, sizeof(not_unit), limits, "initializer did not return Unit") ||
-      !init_failure(init, sizeof(init), (mdk_vm_limits){100, 32, 2}, "VM instruction limit reached")) goto fail;
+      !init_failure(init, sizeof(init), (mdk_vm_limits){100, 32, 2}, "VM instruction limit reached")) FAIL();
   const unsigned char null_witness[] = {MDK_BC_NULL_DICT, MDK_BC_GLOBAL_INIT, 0, 0, 0, 0,
     MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_GLOBAL_INIT, 1, 0, 0, 0,
     MDK_BC_CONST, 1, 0, 0, 0, MDK_BC_RETURN};
   o = fixture(null_witness, sizeof(null_witness)); p = mdk_vm_load(o.bytes, o.size, &fault);
   if (!p || !mdk_vm_initialize(p, limits, &fault) || !p->references[0].global->written ||
-      p->references[0].global->value != 0) goto fail;
+      p->references[0].global->value != 0) FAIL();
   mdk_vm_program_destroy(p); p = NULL;
   const unsigned char heap_init[] = {MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_TUPLE, 1, 0, 0, 0,
     MDK_BC_GLOBAL_INIT, 0, 0, 0, 0, MDK_BC_CONST, 0, 0, 0, 0, MDK_BC_GLOBAL_INIT, 1, 0, 0, 0,
     MDK_BC_CONST, 1, 0, 0, 0, MDK_BC_RETURN};
   o = fixture(heap_init, sizeof(heap_init)); p = mdk_vm_load(o.bytes, o.size, &fault);
-  if (!p || !mdk_vm_initialize(p, limits, &fault)) goto fail;
+  if (!p || !mdk_vm_initialize(p, limits, &fault)) FAIL();
   closure = mdk_vm_closure_new(p, 1, NULL);
-  if (!closure) goto fail;
+  if (!closure) FAIL();
   mdk_vm_program_destroy(p); p = NULL; GC_gcollect();
-  if (!mdk_vm_apply(closure, NULL, 0, limits, &result, &fault)) goto fail;
+  if (!mdk_vm_apply(closure, NULL, 0, limits, &result, &fault)) FAIL();
   mdk_vm_word *tuple = (void *)(uintptr_t)result.value;
-  if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 85) goto fail;
+  if (!tuple || tuple[0] != MDK_TUPLE_TAG || tuple[1] != 85) FAIL();
   mdk_vm_result_destroy(&result);
   return 0;
 fail:

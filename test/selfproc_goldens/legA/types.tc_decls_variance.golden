@@ -11,7 +11,8 @@ inferParamPolarities : List (TabKey, List Polarity) -> List String -> List (Opti
 joinPolarities : List Polarity -> Polarity
 joinPolaritiesGo : Polarity -> List Polarity -> Polarity
 paramOccPolarities : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List Polarity
-paramOccPolaritiesArgs : List (TabKey, List Polarity) -> String -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List Polarity
+paramOccurrences : List (TabKey, List Polarity) -> String -> Polarity -> Ty -> List (Polarity, List EffAtomTy)
+paramOccurrencesArgs : List (TabKey, List Polarity) -> String -> Polarity -> Option (List Polarity) -> Int -> List Ty -> List (Polarity, List EffAtomTy)
 payloadAstTypes : ConPayload -> List Ty
 polJoin : Polarity -> Polarity -> Polarity
 polMul : Polarity -> Polarity -> Polarity

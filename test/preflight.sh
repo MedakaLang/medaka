@@ -31,8 +31,8 @@
 #     derives and prints its own live count, and the time is whatever your box does
 #     today. Measure it; do not trust a cardinal in a comment.)
 #     ⚠️ That skip lives in ONE place — the LOCAL_SKIP block, which is BELOW the
-#     PREFLIGHT_DRY exit. It must never be expressed in the change→gate map: CI reads
-#     that map to narrow its PR run, so a "local" skip written there is not local. See
+#     PREFLIGHT_DRY exit. It must never be expressed in the selection: CI reads that
+#     to narrow its PR run, so a "local" skip written there is not local. See
 #     #402 and the LOCAL_SKIP comment.
 #   * selfcompile_build_fixpoint — minutes. Derived only for a BACKEND or seed
 #                               change, because for the emitter it is the decisive
@@ -77,7 +77,7 @@ trap 'rm -rf "$CHANGED_PATHS" "$CHANGED_PATHS.index"' EXIT HUP INT TERM
 # This parameterizes only the INPUT ("what changed"), never the DERIVATION
 # ("which gates does that touch"). The derivation below stays the single
 # implementation — CI narrowing its PR run must not become a second, drifting
-# copy of this file's change→gate map. See .github/workflows/ci.yml.
+# copy of this file's selection. See .github/workflows/ci.yml.
 if [ -n "${PREFLIGHT_CHANGED_FILE:-}" ]; then
   [ -f "$PREFLIGHT_CHANGED_FILE" ] || {
     echo "preflight: PREFLIGHT_CHANGED_FILE='$PREFLIGHT_CHANGED_FILE' does not exist."
@@ -307,6 +307,9 @@ _native_gate_candidates() {
   done
 }
 
+# Every gate, script or native, as an absolute path.
+_all_gates() { { _gate_candidates; _native_gate_candidates; } | sort -u; }
+
 # The PATTERN form of a resolved gate — the token run_gates.sh,
 # build_oracles.sh --for, ci.yml's `plan` step and this file's own resolver all
 # resolve back to this same gate. For a script it is the repo-relative path minus
@@ -487,15 +490,12 @@ $_g"
 #
 # "What is a project in this monorepo?" has exactly one answer, and it is not a
 # list anybody maintains: a directory with a `medaka.toml`, outside `compiler/`
-# (the compiler is a project, but it has its own arms above and its own gates)
+# (the compiler is a project, but its gates name what they read in their own rows)
 # and outside `test/` (those manifests are FIXTURES for the loader's multi-project
 # tests, not projects to CI).
 #
-# This used to be three hand-written case arms — sqlite, gzip, pds — each pasted
-# from the last. a project that arrives with a manifest and gates but
-# no arm leaves every change to it derived ZERO gates and ONE UNMAPPED
-# path, which ci.yml then widened to the FULL suite: the most expensive possible
-# answer, arrived at by a map gap rather than by blast radius.
+# A project's path that no rule claimed would be UNMAPPED, which ci.yml widens to the
+# FULL suite: the most expensive possible answer, and not for any blast radius.
 #
 # Computed ONCE, here, not re-shelled per changed file.
 _projects="$(git -C "$ROOT" ls-files '*medaka.toml' 2>/dev/null \
@@ -504,9 +504,7 @@ _projects="$(git -C "$ROOT" ls-files '*medaka.toml' 2>/dev/null \
 
 # ── PROJECT-GRAPH EDGES (dependency + corpus) ─────────────────────────────────
 #
-# The generic project arm below used to answer "what changed?" with ONLY the
-# changed project's own gates — but a project can be reached transitively two
-# ways, and the arm was blind to both:
+# A project's gates can be reached from a path outside the project in two ways:
 #
 #   DEPENDENCY edge (project → project, from `[dependencies]` in a manifest):
 #   when `app/medaka.toml` declares `lib = "../lib"`, a lib/ change can break
@@ -603,103 +601,135 @@ _corpus_gates_for_set() {
   done
 }
 
-# Gates that live-reference changed path $1 — the same direct/one-hop scan
-# `_gates_for_fixture_dir` uses, but keyed on a PATH rather than on a fixture
-# directory, walking the path AND every one of its ancestor directories. Stops
-# after the TOP-LEVEL directory (a path with no `/` left), so it can never climb
-# to `.` and trivially match every gate in the repo.
+# ── THE SELECTION: each gate's own row in test/gates.toml ────────────────────
 #
-# ⚠️ This is a UNION over every level, NOT first-match-wins (#1987 F5). It used to
-# stop at the first level with any hit, which made a gate that references only an
-# ANCESTOR of the changed path invisible the moment a narrower level also matched
-# — and the narrower hit did not even have to be a real one. Both live cases:
+# A changed path selects a gate when the gate's row says the gate reads it:
+#   sources   a glob of the row matches the path (`*` crosses `/`);
+#   corpus    the path is one of the row's directories, or lies in one;
+#   run       the path is the gate itself;
+#   oracles   the path is the entry module of a probe the gate builds.
+# `medaka gate explain <path>` answers from the same rows by the same rules, and
+# test/diff_compiler_gate_registry.sh compares the two. A gate that is missing for
+# some path is therefore a row to correct, never an arm to add here.
 #
-#   playground/e2e/tests/playground.spec.mjs derived exactly ONE gate
-#   (diff_compiler_project_enrolment, via a one-hop match on LOCAL_SKIP's
-#   `playground/e2e/run` string) and the gate that actually EXECUTES that spec,
-#   playground/e2e/run.sh, never surfaced — masked at the file level.
+# Three refinements, each shared with `gate explain`:
 #
-#   playground/worker.js matched the (since retired) wasm shim-parity gate at the file level
-#   only through that gate's `echo "… expected at least playground/worker.js …"`
-#   diagnostic, which short-circuited the climb before the same gate's REAL
-#   reference (`grep -rl … "$ROOT/playground"`, one level up) was ever consulted.
-#   Same gate, right answer, wrong reason — and any OTHER playground/-level gate
-#   would have been lost behind it.
+#   WHOLE TREE. A glob starting with `*`, `compiler/*` or `test/*` selects its gate
+#   but does not make the path MAPPED. Such a gate looks at one property of every
+#   file, so it is no evidence that anything examines what this file does.
 #
-# The union costs one extra scan per ancestor level (paths here are 1-4 levels
-# deep) and can only ever WIDEN a path's set, which is the safe direction for a
-# derivation whose whole failure mode is a silently-missing gate.
+#   SIBLING TESTS. A `compiler/**/*_test.mdk` module is linked into no binary, so
+#   `compiler/types/*` does not claim a test module there; only a glob that
+#   starts with `*` or ends in `_test.mdk` does. The in-language suite runs it.
 #
-# This exists for `demo/` and `playground/`: both are graded by real gates, and
-# NEITHER is a project (no manifest), so the manifest-derived arm cannot see
-# them and a hand-written gate list would be exactly the drift this file spent
-# five separate comments arguing against. `playground/` in particular is
-# heterogeneous — worker.js is graded by the shim-parity gate, medaka_tokenizer.js
-# by the keyword-sync gate, build_playground_wasm.sh by the wasm playground gate
-# — so per-file derivation with a directory-level fallback is the only shape that
-# is both narrow where it can be and honest where it cannot.
-_gates_for_path() {
-  _pp="$1"
-  _pfound=""
-  while : ; do
-    if _indexable "$_pp"; then _indexed=1; _pool="$(_indexed_consumers "$_pp")"
-    else _indexed=0; _pool="$(_gate_candidates; _native_gate_candidates)"; fi
-    for _g in $_pool; do
-      case "$_pfound" in
-        *"
-$_g
-"*) continue ;;
-      esac
-      [ "$_indexed" -eq 1 ] || _consumes "$_g" "$_pp" || continue
-      _pfound="$_pfound
-$_g
-"
-    done
-    case "$_pp" in
-      */*) _pp="$(dirname "$_pp")" ;;
-      *)   break ;;
-    esac
-  done
-  [ -n "$_pfound" ] || return 1
-  printf '%s' "$_pfound" | grep -v '^$'
-  return 0
+#   NIGHTLY. A row without the `merge` tier runs on no pull request, so it is
+#   reported and not selected, unless its own file changed.
+#
+# Output, one line each:
+#   GATE <pattern>  ·  NIGHTLY <pattern> <run>  ·  FULL <reason>  ·  MAPPED <path>
+_registry_selection() {
+  [ -f "$ROOT/test/gates.toml" ] || set -- /dev/null
+  awk '
+    # A glob is split at each `*`: the first piece is a prefix, the last a suffix,
+    # and those between are found left to right.
+    function globs(g, p,    n, parts, i, at, rest) {
+      n = split(g, parts, "*")
+      if (n == 1) return g == p
+      if (substr(p, 1, length(parts[1])) != parts[1]) return 0
+      rest = substr(p, length(parts[1]) + 1)
+      for (i = 2; i < n; i++) {
+        if (parts[i] == "") continue
+        at = index(rest, parts[i])
+        if (!at) return 0
+        rest = substr(rest, at + length(parts[i]))
+      }
+      return length(rest) >= length(parts[n]) && \
+             substr(rest, length(rest) - length(parts[n]) + 1) == parts[n]
+    }
+    function starts(s, prefix) { return substr(s, 1, length(prefix)) == prefix }
+    function ends(s, suffix) {
+      return length(s) >= length(suffix) && substr(s, length(s) - length(suffix) + 1) == suffix
+    }
+    function strings(line, out,    n, i, parts) {
+      n = split(line, parts, "\"")
+      for (i = 2; i <= n; i += 2) out[i / 2] = parts[i]
+      return int(n / 2)
+    }
+    function pattern(g,    p) {
+      p = run[g]
+      if (p ~ /\.mdk$/) return name[g]
+      sub(/^test\//, "", p); sub(/\.sh$/, "", p)
+      return p
+    }
+    part == "registry" && /^\[\[/ { inside = 0 }
+    part == "registry" && /^\[\[gate\]\]/ { inside = 1; gates++ }
+    part == "registry" && inside && /^name = "/ { strings($0, v); name[gates] = v[1] }
+    part == "registry" && inside && /^run = "/ { strings($0, v); run[gates] = v[1] }
+    part == "registry" && inside && /^tiers = \[/ { if ($0 ~ /"merge"/) merge[gates] = 1 }
+    part == "registry" && inside && /^sources = \[/ {
+      sources[gates] = strings($0, v)
+      for (i = 1; i <= sources[gates]; i++) source[gates, i] = v[i]
+    }
+    part == "registry" && inside && /^corpus = \[/ {
+      corpora[gates] = strings($0, v)
+      for (i = 1; i <= corpora[gates]; i++) corpus[gates, i] = v[i]
+    }
+    part == "registry" && inside && /^oracles = \[/ {
+      n = strings($0, v)
+      for (i = 1; i <= n; i++) builds[gates, "compiler/entries/" v[i] ".mdk"] = 1
+    }
+    part == "registry" { next }
+    {
+      path = $0
+      sibling = starts(path, "compiler/") && ends(path, "_test.mdk")
+      mapped = sibling
+      if (!sibling) {
+        if (starts(path, "compiler/support/")) print "FULL compiler/support"
+        else if (starts(path, "compiler/entries/")) print "FULL compiler/entries"
+        else if (starts(path, "stdlib/") || starts(path, "runtime/")) print "FULL stdlib-or-runtime"
+        if (path ~ /^(compiler\/(support|entries)|stdlib|runtime)\//) mapped = 1
+      }
+      for (g = 1; g <= gates; g++) {
+        hit = 0; own = 0
+        if (path == run[g]) { hit = 1; own = 1; mapped = 1 }
+        if ((g, path) in builds) hit = 1
+        for (i = 1; i <= sources[g]; i++) {
+          s = source[g, i]
+          if (sibling && !starts(s, "*") && !ends(s, "_test.mdk")) continue
+          if (!globs(s, path)) continue
+          hit = 1
+          if (!starts(s, "*") && !starts(s, "compiler/*") && !starts(s, "test/*")) mapped = 1
+        }
+        for (i = 1; i <= corpora[g]; i++)
+          if (path == corpus[g, i] || starts(path, corpus[g, i] "/")) { hit = 1; mapped = 1 }
+        if (!hit) continue
+        if (merge[g] || own) print "GATE " pattern(g)
+        else print "NIGHTLY " pattern(g) " " run[g]
+      }
+      if (mapped) print "MAPPED " path
+    }
+  ' part=registry "$1" part=paths "$CHANGED_PATHS" | awk '!seen[$0]++'
 }
 
-# ── UNMAPPED: a changed path that hits NO arm of the table below ─────────────
+# ── UNMAPPED: a changed path no gate's row names ─────────────────────────────
 #
-# The table is a semantic map (path → the gates that could plausibly notice a change
-# there). Plenty of real paths are outside it: Makefile, .github/**, test/run_gates.sh,
-# test/CI-COVERAGE-*.txt, compiler/entries/**, .claude/**, playground/**, and every
-# prose .md. Locally that is harmless — preflight is a filter, and an unmapped file
-# just contributes no gates.
-#
-# But the moment a CONSUMER uses this derivation to decide what to SKIP, "contributes
-# no gates" and "I have no opinion about this file" become dangerously different
-# answers, and this script was returning the first for both. So it now says which
-# files it had no opinion about. .github/workflows/ci.yml reads this list and refuses
-# to narrow a PR run when anything on it is not provably prose — i.e. an unmapped file
-# widens CI back to the full suite rather than silently shrinking it.
-#
-# It is also a genuine local finding: `compiler/entries/*.mdk` (the oracle probe
-# sources) hits no arm, so a change there derives only the snapshot gates today —
-# under-running the gates that read the oracle it builds. Being loud about it is how
-# that gets fixed rather than forgotten.
+# Locally that is harmless: preflight is a filter, and such a file contributes no
+# gate. But for a consumer that decides what to SKIP, "contributes no gate" and "I
+# have no opinion about this file" are different answers, so the second is said out
+# loud. .github/workflows/ci.yml refuses to narrow a pull request when a path listed
+# here is not provably prose: an unmapped file widens CI to the full suite.
 unmapped=""
 note_unmapped() { case " $unmapped " in *" $1 "*) ;; *) unmapped="$unmapped $1" ;; esac; }
 
 # ── BLAST RADIUS: the changed path is used EVERYWHERE. Run the whole suite. ───
 #
-# `add 'diff_compiler_*'` was doing double duty here and it is NOT the same thing as
-# "the whole suite". That glob selects the registry's diff_compiler_* gates and MISSES
-# every gate outside the family: build_cmd, bootstrap_*, selfcompile_*, effect_*_domain,
-# diff_native_*, native_fixtures/run, every library project's gates, and more. The set is
-#   ./medaka gate list | grep -v diff_compiler_
-# For a prelude change, every one of those is in the blast radius.
+# The compiler's private mini-stdlib is in every stage, an entry probe IS the binary
+# its gates read, and the stdlib and the C runtime are in every program. That is a
+# rule about the path, not a fact about any one gate, so it is not in the rows.
 #
-# So a blast-radius path now raises a distinct FLAG rather than widening a glob. Locally
-# it still adds 'diff_compiler_*' (unchanged behaviour — preflight is a fast filter and
-# is explicit that it under-runs). But it SAYS SO, and CI reads the flag and refuses to
-# narrow the PR run at all.
+# `diff_compiler_*` is NOT "the whole suite": it misses build_cmd, bootstrap_*,
+# every library project's gates, and more. So the flag is raised as well: locally
+# the glob is what runs, and CI reads the flag and does not narrow at all.
 full_suite=0
 full_reasons=""
 mark_full() {
@@ -708,959 +738,87 @@ mark_full() {
   add 'diff_compiler_*'
 }
 
+nightly=""
+_mapped=" "
+while read -r _kind _what _more; do
+  case "$_kind" in
+    GATE)    add "$_what" ;;
+    FULL)    mark_full "$_what" ;;
+    NIGHTLY) nightly="$nightly $_more" ;;
+    MAPPED)  _mapped="$_mapped$_what " ;;
+  esac
+done <<SELECTION
+$(_registry_selection "$ROOT/test/gates.toml")
+SELECTION
+
+# ── What a row cannot say ────────────────────────────────────────────────────
+#
+# Three edges are derived from the tree, because a list of them would drift: which
+# gates read a fixture directory, which native gates import a shared test module, and
+# which projects depend on which. Each ADDS to what the rows selected.
+_fixture_dirs=""        # changed fixture directories
+_gateless_dirs=" "      # those no gate reads, judged again below against `make test`
 while IFS= read -r f; do
+  case "$_mapped" in *" $f "*) _is_mapped=1 ;; *) _is_mapped=0 ;; esac
   case "$f" in
-    # ── front-end: everything downstream of it is suspect ──
-    compiler/frontend/lexer.mdk|compiler/frontend/lex_token.mdk|compiler/frontend/lex_scan.mdk|compiler/frontend/lex_literal.mdk|compiler/frontend/lex_layout.mdk)
-      # The self-lex token-stream rows (the former diff_compiler_lex_files) are
-      # rows of the survivor diff_compiler_fmt, whose name no `lex*` glob reaches.
-      add 'diff_compiler_fmt'
-      # parse_main/parse_result_main (the former diff_compiler_parse_errors/
-      # _result) are now legs of the survivor diff_compiler_check, whose name
-      # the diff_compiler_parse* glob no longer matches — named explicitly.
-      add 'diff_compiler_parse*'; add 'diff_compiler_check'
-      add 'diff_compiler_snapshot*' ;;
-    # #1131: parser.mdk/ast.mdk are cited implementing sites in BOTH
-    # docs/spec/SHADOW-SEMANTICS.md §3 and docs/spec/DICT-SEMANTICS.md's own
-    # enforcement table (`grep -oE 'compiler/[a-zA-Z_/]+\.mdk' docs/spec/*-SEMANTICS.md`),
-    # so both spec-conformance gates belong here too.
-    compiler/frontend/parser.mdk|compiler/frontend/parse_hints.mdk|compiler/frontend/parse_locate.mdk|compiler/frontend/ast.mdk|compiler/frontend/parse_engine.mdk|compiler/frontend/parse_positions.mdk|compiler/frontend/parse_result.mdk|compiler/frontend/parse_diagnostic.mdk|compiler/frontend/parse_recovery.mdk|compiler/frontend/recovery_result.mdk|compiler/frontend/syntax_source.mdk)
-      # Same diff_compiler_check repoint as the lexer.mdk arm above.
-      add 'diff_compiler_parse*'; add 'diff_compiler_check'
-      add 'diff_compiler_snapshot*'; add 'diff_compiler_fmt'
-      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'; add 'diff_compiler_prelude_shadow_census' ;;
-    # #1131: desugar.mdk is a cited DICT-SEMANTICS site.
-    compiler/frontend/desugar.mdk)
-      add 'diff_compiler_snapshot*'; add 'diff_compiler_eval*'
-      add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute' ;;
-    # #1131: resolve.mdk is a cited DICT-SEMANTICS site (marker.mdk is cited in
-    # neither table — derived via the same grep, not assumed from the issue's
-    # "plausibly").
-    # #1319 unit 0: resolve.mdk expands every import spelling into the name set it
-    # binds and attributes each to a module — the fact every import-clause ordering
-    # defect in the tracker (#733/#1253/#1284) is decided by. Goldens cannot see an
-    # over-widening there; the permutation differential can.
-    compiler/frontend/resolve.mdk|compiler/frontend/visibility.mdk|compiler/frontend/marker.mdk|compiler/frontend/name_scope.mdk)
-      add 'diff_compiler_snapshot*'; add 'diff_compiler_check*'
-      add 'diff_compiler_import_order'
-      # G-0: the SAME argument on a different axis. resolve/marker decide which
-      # interface an occurrence of a shared method name belongs to, so they own the
-      # interface-DECLARATION-order dependence the way they own the clause-order one.
-      add 'diff_compiler_iface_order'
-      # #1608, same argument as the compiler/types/* arm: marker.mdk decides which
-      # occurrences become EMethodRef and therefore which ones can carry a route at
-      # all, so it owns the one gate that grades route CONSUMPTION on the typed
-      # multi-module path.
-      add 'diff_compiler_core_ir_typed_modules'
-      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_prelude_shadow_census'
-      add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute' ;;
-    compiler/frontend/exhaust.mdk)
-      # diff_compiler_check_match's match-exhaustiveness corpus is a leg of
-      # the diff_compiler_check sweep; the gate that now carries it is named
-      # by the survivor, not by the retired script.
-      # The guard-exhaustiveness golden rows (the former diff_compiler_exhaust)
-      # are rows of the survivor diff_compiler_fmt.
-      add 'diff_compiler_fmt'; add 'diff_compiler_check' ;;
-
-    # ── types ── (also the TYPES snapshot family: typecheck.mdk renders the
-    #    `# TYPES` section of test/snapshots/typecheck{,_panic}_fixtures, #81 R5)
-    #
-    # diff_compiler_engines is included here too (#489): typecheck.mdk STAMPS the
-    # dispatch routes (impl keys, dict wiring) that all three engines consume at
-    # runtime, so a types/ bug can move cross-engine agreement WITHOUT touching any
-    # engine's own file. PR #460 was exactly this — a typecheck.mdk-only fix for a
-    # build-vs-run divergence — and `gates (engines)` ran 17s / 0 gates on it, because
-    # this arm did not derive it. diff_compiler_typecheck*/snapshot*/check*/eval_typed*
-    # compare against captured GOLDENS, which cannot see "eval and native now disagree
-    # with each other" — only "output changed from what was recorded". Only
-    # diff_compiler_engines asks the cross-engine question directly.
-    # #1131: typecheck.mdk is a cited implementing site in BOTH
-    # docs/spec/SHADOW-SEMANTICS.md §3 and docs/spec/DICT-SEMANTICS.md's own
-    # enforcement table — the conformance gates for the class of defect this
-    # subsystem produces, and the ones a `check*`/`snapshot*`/goldens-only diff
-    # cannot see (they compare against captured output, not the spec).
-    compiler/types/*)
-      add 'diff_compiler_fmt'; add 'diff_compiler_snapshot*'
-      add 'diff_compiler_check*'; add 'diff_compiler_fmt'
-      add 'diff_compiler_fmt'; add 'diff_compiler_eval*'
-      add 'diff_compiler_engines_part*'
-      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'; add 'diff_compiler_prelude_shadow_census'
-      # #2551: the catch-all clause ratchet reads typecheck.mdk's clause heads directly.
-      add 'diff_compiler_catch_all_census'
-      # #1319 unit 0: typecheck.mdk owns universeCtorPop, universeRecordPop and
-      # the A-2.6 import-scoped overlay — the tables whose keying decides which
-      # declaration an import clause's constructor name lands on.
-      add 'diff_compiler_import_order'
-      # G-0: typecheck.mdk is where the interface-declaration-order dependence was
-      # MEASURED and written down — grep 'interface declarations SWAPPED' in it. It
-      # attributes an unmet obligation to the LAST-DECLARED interface, which is the
-      # mechanism both ledgered rows of the interface-order differential record.
-      add 'diff_compiler_iface_order'
-      # #1608: elaborateModules is what STAMPS the routes on the graph path, and
-      # diff_compiler_core_ir_typed_modules is the only gate that grades a route
-      # being CONSUMED there — its own positive control is "remove elaborateModules
-      # from the driver and watch the typed arm fall back to arg-tag". The rest of
-      # the diff_compiler_core_ir* family runs the UNTYPED path and is structurally
-      # blind to this; it is not selected by this arm and would not cover it.
-      add 'diff_compiler_core_ir_typed_modules'
-      # (found deriving this row) diff_compiler_analyze_project pins DIAGNOSTICS —
-      # analyzeProject's per-file bucketed severity/message output, the channel the
-      # value-golden gates above (typecheck*/check*/eval_typed*) cannot see because
-      # they compare a computed VALUE, not what got reported and to which file. It
-      # exercises analyzeProject (compiler/driver/diagnostics.mdk), a driver distinct
-      # from both checkProgramSeededSplit and elaborateModules, through its own
-      # per-module resolve+typecheck+exhaust-oracle-seed call site with no
-      # A-2.11/A-2.12 override above it. It hosts the #1554 control
-      # (analyze_project_fixtures/1554_ctor_overlay_oracle_control) for the
-      # import-scoped ctor overlay this arm's #1319 note above already flags as
-      # typecheck.mdk-owned — that regression went undetected by every gate this
-      # arm already listed. Listed in ci.yml's `types` shard pattern, so it runs at
-      # the merge queue; missing here it ran neither locally nor on the PR check.
-      add 'diff_compiler_fmt'
-      # S-arity-census: derives call/define arity skew from emitted LLVM IR —
-      # typecheck.mdk's usesImplDict decides whether a dict param exists at all
-      # (the #1648 half), so a types/* change can move it without touching backend/*.
-      add 'diff_compiler_call_arity'
-      # S-1-perf-gates-on-pr (#2330/#2262): check_ir_floor measures cachegrind Ir
-      # for `medaka check` over the full lex->parse->resolve->typecheck pipeline —
-      # typecheck.mdk is squarely in what it guards.
-      #
-      # ⚠️ THIS LINE IS REDUNDANT TODAY AND IS KEPT ONLY AS A PIN (2026-08-31, F-1,
-      # end-of-sprint review finding S2-3). It shipped with the claim that
-      # check_ir_floor "was reaching zero compiler-source arms before this change";
-      # THAT CLAIM IS FALSE and is removed here. `add 'diff_compiler_check*'` at the
-      # head of this same arm ALREADY glob-matches diff_compiler_check_ir_floor, and
-      # so do the compiler/frontend/{resolve,marker}.mdk, compiler/driver/* and
-      # compiler/tools/* arms. Measured by neutralizing this line and re-deriving:
-      # the gate is selected either way, and a sweep of all 58 non-support,
-      # non-entries compiler/*.mdk files with this line disabled still reaches
-      # check_ir_floor from 21 of them.
-      #   Reproduce: comment this line out, then
-      #     echo compiler/types/typecheck.mdk > /tmp/chg.txt
-      #     PREFLIGHT_CHANGED_FILE=/tmp/chg.txt PREFLIGHT_DRY=1 sh test/preflight.sh \
-      #       | grep check_ir_floor
-      # (The general form of the false claim — the contract's F2, "no perf gate is
-      # reachable from a compiler-source PR" — was derived by grepping gate NAMES,
-      # which is blind to glob matches. Its two SIBLINGS in this commit are sound:
-      # ir_size on compiler/ir/* and closure_alloc + ir_size on compiler/backend/*
-      # each reach ZERO compiler-source arms when neutralized, verified by the same
-      # sweep. That is S-1's real new coverage.)
-      #
-      # Kept rather than deleted for the same reason compiler/tools/gate_cost.mdk's
-      # arm below re-states `diff_compiler_check*` explicitly: a later narrowing of
-      # this arm's glob must not silently drop the gate. It costs one dedup'd entry.
-      add 'diff_compiler_check_ir_floor'
-      # #2186: a compiler/types/* change can silently drain a must-fail pin
-      # (an ill-typed program that used to be rejected starts being accepted)
-      # without touching diff_compiler_must_fail.sh's own sources or corpus
-      # (test/gates.toml's row keys it to test/diff_compiler_must_fail.sh and
-      # test/must_fail_fixtures only) — so gates.toml's corpus-membership
-      # mapping under-selects it and a local preflight run misses the exact
-      # defect class this arm exists to catch. Q1's incidental drain reaching
-      # the review round undetected by a local run is the concrete incident.
-      add 'diff_compiler_must_fail'
-      # #2016: the registry keying ratchet reads typecheck.mdk and the tc_* layer
-      # modules, so a types/ edit can move its result without touching any gate above.
-      add 'registry_keying_ratchet' ;;
-
-    # ── THE THREE ENGINES ─────────────────────────────────────────────────────
-    #
-    # diff_compiler_engines is the differential that proves eval == native == wasm on
-    # the SAME programs (it found 4 bug classes on its first run). Its subject is not a
-    # directory — it is the three engines themselves, and each one has an owning arm:
-    #
-    #     eval    -> compiler/eval/* , compiler/ir/core_ir_eval.mdk
-    #     native  -> compiler/backend/llvm_emit.mdk
-    #     wasm    -> compiler/backend/wasm_emit.mdk
-    #
-    # ...and compiler/ir/* is the Core IR lowering that FEEDS two of the three, so a
-    # change there moves what the differential compares just as directly. compiler/
-    # types/* is a FOURTH owner, above, NOT listed in this trio — it doesn't execute
-    # any engine, it STAMPS what all three execute (the dispatch routes), which is why
-    # it needed its own explanation rather than fitting this "each engine has an arm"
-    # framing (#489). Treat this list as "known owners found so far", not exhaustive:
-    # compiler/frontend/desugar.mdk and compiler/ir/core_ir_lower.mdk are other
-    # route/shape-feeding candidates worth auditing the same way.
-    #
-    # None of the three engine arms derived it (#402). A WasmGC emitter change derived
-    # the llvm, core_ir and snapshot gates and NOT the gate whose entire job is to
-    # notice that the wasm engine now disagrees with the other two. It is the
-    # exclusion this file's own rule warns about — "when in doubt, run MORE" — and
-    # ci.yml's: "a gate wrongly INCLUDED costs CI minutes, which are free on a public
-    # repo. A gate wrongly EXCLUDED is a bug that reaches the queue."
-    #
-    # The CI cost is close to nil: `engines` owns its runner alone, so it is wall-clock
-    # parallel with the shard a types/backend/eval/ir change is already paying for
-    # (types is the actual critical-path shard; engines is not on it). Locally it
-    # costs nothing at all — LOCAL_SKIP drops it below the PREFLIGHT_DRY exit, which
-    # is the whole point of that block.
-
-    # ── eval: also the in-language suite and the capability matrix ──
-    # diff_compiler_snapshot* covers diff_compiler_snapshot_frontend, whose eval
-    # families carry an `# EVAL` section the eval pipeline produces — eval.mdk moves it.
-    # #1131: eval/eval.mdk is a cited site in BOTH semantics tables.
-    compiler/eval/*|compiler/ir/core_ir_eval.mdk)
-      add 'diff_compiler_eval*'; add 'diff_compiler_snapshot*'; add 'diff_compiler_core_ir*'
-      add 'diff_compiler_ported'; add 'diff_compiler_fmt'; add 'diff_compiler_capability_matrix'
-      add 'diff_compiler_engines_part*'
-      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'; add 'diff_compiler_prelude_shadow_census'
-      # F-S3-6/F-2-mechanical-fixes: gates.toml now declares compiler/eval/eval.mdk
-      # a source of diff_compiler_check_ir_floor (it grades the `run`/`test` verbs,
-      # both driven by this file) — same reasoning as closure_alloc/ir_size above.
-      add 'diff_compiler_check_ir_floor' ;;
-
-    # #1131: ir/core_ir_lower.mdk (SHADOW) and ir/core_ir.mdk (DICT) are both
-    # cited sites under compiler/ir/*.
-    compiler/ir/*)
-      add 'diff_compiler_core_ir*'; add 'diff_compiler_eval*'; add 'diff_compiler_llvm*'; add 'diff_compiler_snapshot*'
-      add 'diff_compiler_fmt'
-      add 'diff_compiler_engines_part*'
-      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'; add 'diff_compiler_prelude_shadow_census'
-      # S-arity-census: derives call/define arity skew from emitted LLVM IR —
-      # core_ir_lower.mdk's methodArgTys decides declared arity for the #1034 half,
-      # so an ir/* change can move it without touching backend/*.
-      add 'diff_compiler_call_arity'
-      # S-1-perf-gates-on-pr (#2330/#2262): ir_size measures emitted LLVM text-IR
-      # line count + linear-scaling ratio, driven by core_ir_lower.mdk (feeds the
-      # emitter) — it was reaching zero compiler-source arms before this change
-      # (F1/F2, contract).
-      add 'diff_compiler_ir_size'
-      # The Core passes make the generated functions whose partition this grades.
-      add 'diff_compiler_partition_edits' ;;
-
-    # ── backend: the FIXPOINT is the decisive gate; do not defer it to CI ──
-    #
-    # diff_compiler_tmc_parity is here and NOT on the arms above: it proves both backends
-    # TMC the SAME functions, and the shared analysis it guards (backend/trmc_analysis.mdk)
-    # plus both emitters that consume it all live under this arm. It self-provisions its
-    # own emit probes, so it needs no oracle wiring here.
-    # #1131: llvm_emit.mdk/wasm_emit.mdk (both tables) and private_mangle.mdk
-    # (SHADOW) are all cited sites under compiler/backend/*.
-    compiler/backend/*)
-      add 'diff_compiler_llvm*'; add 'diff_compiler_build'; add 'diff_compiler_core_ir*'; add 'diff_compiler_eval*'
-      add 'diff_compiler_capability_matrix'
-      add 'diff_compiler_engines_part*'; add 'diff_compiler_tmc_parity'
-      add 'diff_compiler_shadow_semantics'; add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'; add 'diff_compiler_prelude_shadow_census'
-      # #1319 unit 0: private_mangle.mdk keeps its OWN ctor-import index — a
-      # separate order-observable structure from typecheck's, and #674's root cause
-      # was the two disagreeing. The permutation gate grades the `build` arm, so it
-      # is the one differential that can see the mangler decide by clause order.
-      add 'diff_compiler_import_order'
-      # S-arity-census: derives call/define arity skew from emitted LLVM IR —
-      # the exact instrument a backend change could silently defeat.
-      add 'diff_compiler_call_arity'
-      # S-1-perf-gates-on-pr (#2330/#2262): closure_alloc pins llvm_emit.mdk's
-      # closure-hoisting fix directly (gates.toml:3614 declares llvm_emit.mdk as
-      # its source), but diff_compiler_llvm* above does not glob-match it — it was
-      # reaching zero compiler-source arms before this change (F1/F2, contract).
-      # ir_size is driven by compiler/backend/* (emits the text-IR it counts) too.
-      add 'diff_compiler_closure_alloc'
-      add 'diff_compiler_ir_size'
-      # F-3-backend-arm-gap: gates.toml's diff_compiler_check_ir_floor.sources lists
-      # llvm_emit.mdk (F-2/F-S3-6) — same reasoning as F-S3-7's compiler/eval/* addition.
-      add 'diff_compiler_check_ir_floor'
-      # F8: gates.toml's diff_compiler_emitted_code_floor.sources also lists
-      # compiler/backend/llvm_emit.mdk (and trmc_analysis.mdk/ir/dce.mdk) — same
-      # backend-arm-gap reasoning as diff_compiler_check_ir_floor above.
-      add 'diff_compiler_emitted_code_floor'
-      # wasm/diff_wasm_typed runs wasm_emit.mdk over the typed corpus, and
-      # wasm/diff_wasm_ffi_wall grades core_validate.mdk's refusal of a NotProvided
-      # row; gates.toml lists these files as their sources.
-      add 'wasm/diff_wasm_typed'; add 'wasm/diff_wasm_ffi_wall'
-      # llvm_emit.mdk writes the `; mdk-module` markers the partitions are cut by.
-      add 'diff_compiler_partition_edits'
-      add 'selfcompile_build_fixpoint' ;;
-
-    # #1131: driver/loader.mdk is a cited DICT-SEMANTICS site.
-    # #1319 unit 0: loader.mdk owns the dependency walk and topo sort — the module
-    # ORDER every table downstream is populated in.
-    compiler/driver/*)
-      add 'diff_compiler_check*'; add 'diff_compiler_fmt'; add 'diff_compiler_build'
-      add 'diff_compiler_import_order'
-      # G-0: same reason — the loader fixes the order every downstream table is
-      # populated in, interface declarations included.
-      add 'diff_compiler_iface_order'
-      add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'
-      add 'diff_compiler_fmt_write_safety'
-      # driver/diagnostics.mdk is where analyzeProject/analyzeProjectToLines are
-      # DEFINED (not just called) — the driver diff_compiler_analyze_project diffs
-      # against the OCaml oracle. Narrower than the compiler/types/* row's reason
-      # (that arm gets it because typecheck.mdk STAMPS what analyzeProject reports;
-      # this row gets it because this file IS analyzeProject's own implementation) ;
-      # still absent from this arm before this change for the same reason it was
-      # absent from types/* — grep 'analyze_project' test/preflight.sh (pre-fix) had
-      # zero hits.
-      # #2354 (S-help-truthfulness): medaka_cli.mdk holds every help/usage string
-      # AND the parse arms they describe, so a change here can move either side of
-      # the help/parse-arm agreement this gate asserts.
-      add 'diff_compiler_cli_help_conformance'
-      # #2354 (F1): the same file holds every verb's unknown-flag rejection arm
-      # AND the `requireArgs <verb>ArgSpec` call sites the reject-floor gate derives
-      # its covered set from, so a change here moves both of that gate's inputs.
-      add 'diff_compiler_cli_reject_floor'
-      add 'diff_compiler_fmt' ;;
-    # diff_compiler_fmt carries the autofix golden rows (the former
-    # diff_compiler_lint_fix), which no `lint*` glob reaches.
-    # check_ir_floor's sources name compiler/tools/lint*.mdk. This arm selects it
-    # for the two driver files only; the lint_rule_* files fall through to the
-    # glob arm below, which does not select it.
-    compiler/tools/lint.mdk|compiler/tools/lint_cmd.mdk)
-      add 'diff_compiler_lint*'; add 'diff_compiler_fmt'; add 'diff_compiler_check_ir_floor' ;;
-    compiler/tools/lint*.mdk)      add 'diff_compiler_lint*'; add 'diff_compiler_fmt' ;;
-    compiler/tools/fmt.mdk|compiler/tools/printer.mdk) add 'diff_compiler_fmt'; add 'diff_compiler_snapshot*' ;;
-    compiler/tools/lsp.mdk)        add 'diff_compiler_lsp*' ;;
-    compiler/tools/source_snapshot*.mdk|compiler/tools/snapshot_syntax*.mdk|compiler/tools/syntax_queries*.mdk) add 'diff_compiler_lsp*'; add 'diff_compiler_mcp*' ;;
-    compiler/tools/snapshot.mdk)
-                                   add 'diff_compiler_snapshot*' ;;
-    compiler/tools/repl.mdk)       add 'diff_compiler_fmt' ;;
-    # #1131: tools/test_cmd.mdk (matched by the `*test*` glob below) is a
-    # cited DICT-SEMANTICS site.
-    compiler/tools/*test*|compiler/tools/doctest.mdk|compiler/tools/prop_runner.mdk)
-      add 'diff_compiler_fmt'; add 'diff_compiler_ported'
-      # #1229: diff_compiler_test_typecheck.sh pins the typecheck-first gate in
-      # test_gate.mdk (`gateRefusal`) and test_trees.mdk (`prepareMulti`) — including
-      # the zero-doctest cell, whose whole failure mode is exit 0 with no output,
-      # i.e. invisible to every golden gate, and cell n, which pins that `medaka
-      # test` and `medaka check` cannot reach different verdicts on one tree.
-      add 'diff_compiler_test_typecheck'
-      add 'diff_compiler_dict_semantics'; add 'diff_compiler_dict_semantics_ir'; add 'diff_compiler_dict_semantics_permute'
-      # #81 Stage 4: diff_compiler_test_native.sh is the CI gate protecting the
-      # native-engine half of this arm (`medaka test --native` / `--engines`);
-      # without this line a change to test_cmd.mdk derives a gate set that omits
-      # the one gate that would catch it regressing native doctest execution.
-      add 'diff_compiler_test_native'
-      # diff_native_cli grades test/native_cli_goldens/test/*.golden, which `medaka test`'s report text writes.
-      add 'diff_native_cli' ;;
-    # #2191 (S-4-gate-verify): gate_cmd.mdk implements `medaka gate verify`/
-    # `explain` — a change here moves the registry drift gate's OWN behavior.
-    # It is ALSO an ordinary compiler/tools/*.mdk file, so it must keep the
-    # catch-all's `diff_compiler_check*` line too — a bare single-`add` arm
-    # here would silently shadow the catch-all below (`case` is first-match-
-    # wins) and reintroduce the exact under-selection class this gate exists
-    # to catch (found by end-of-sprint review, gate-registry sprint #2176).
-    compiler/tools/gate_cmd.mdk)
-      add 'diff_compiler_gate_registry'
-      add 'diff_compiler_gate_budget'
-      add 'diff_compiler_ci_gen_drift'
-      # #2177 (S-4-coverage-authority): the coverage gate now reads
-      # `medaka gate list --json` for shard membership instead of parsing
-      # ci.yml's matrix, and `medaka gate explain --prose` is what the prose
-      # drift gate diffs ci.yml against — both are this file's behavior now.
-      add 'diff_compiler_ci_shard_coverage'
-      add 'diff_compiler_prose_classifier'
-      # #2178 (S-3-S-balancer): `medaka gate balance` lives here too, so a
-      # change to this file moves the balancer's own gate.
-      add 'diff_compiler_gate_balance'
-      # #2354 (S-help-truthfulness): `gate`'s per-subcommand help text and its
-      # `(known: …)` rosters both live here, and both are inputs to the CLI
-      # help/parse-arm agreement gate.
-      add 'diff_compiler_cli_help_conformance'
-      # #2354 (F1): `gate`'s own unknown-subcommand rejection lives here, and the
-      # reject-floor gate asserts it — `gate` is one of the verbs R floors.
-      add 'diff_compiler_cli_reject_floor'
-      # #2181 (S-tier-is-data): `tiers` is read here, and `gate verify`'s
-      # shape check for it lives here too.
-      add 'diff_compiler_tier_drift'
-      add 'diff_compiler_check*' ;;
-    # S-gate-registry (#2735): gate_registry.mdk holds the schema types,
-    # migration/kind/tiers vocab, the TOML reader, the matrix rows, glob/
-    # selector matching and the JSON/text renderers that gate_cmd.mdk's
-    # verify/explain/ci/balance/coverage/help/reject-floor machinery all read
-    # through, so it mirrors that arm's gate set rather than a hand-picked
-    # subset — the split moved code between two files, not between concerns.
-    # Same shadowing rule as gate_cmd.mdk above — it is also an ordinary
-    # compiler/tools/*.mdk file, so it must keep the catch-all's
-    # `diff_compiler_check*` line or this arm silently narrows it away.
-    compiler/tools/gate_registry.mdk)
-      add 'diff_compiler_gate_registry'
-      add 'diff_compiler_gate_budget'
-      add 'diff_compiler_ci_gen_drift'
-      add 'diff_compiler_ci_shard_coverage'
-      add 'diff_compiler_prose_classifier'
-      add 'diff_compiler_gate_balance'
-      add 'diff_compiler_cli_help_conformance'
-      add 'diff_compiler_cli_reject_floor'
-      add 'diff_compiler_tier_drift'
-      add 'diff_compiler_check*' ;;
-    # S-gate-pack (#2735): gate_pack.mdk holds the bin-packing scheduler and the
-    # budget governor that `medaka gate balance` and `medaka gate budget` are
-    # the CLI wrappers around, so it mirrors gate_cmd.mdk's arm rather than a
-    # hand-picked subset — the split moved code between two files, not between
-    # concerns. Same shadowing rule as gate_cmd.mdk above — it is also an
-    # ordinary compiler/tools/*.mdk file, so it must keep the catch-all's
-    # `diff_compiler_check*` line or this arm silently narrows it away.
-    compiler/tools/gate_pack.mdk)
-      add 'diff_compiler_gate_registry'
-      add 'diff_compiler_gate_budget'
-      add 'diff_compiler_ci_gen_drift'
-      add 'diff_compiler_ci_shard_coverage'
-      add 'diff_compiler_prose_classifier'
-      add 'diff_compiler_gate_balance'
-      add 'diff_compiler_cli_help_conformance'
-      add 'diff_compiler_cli_reject_floor'
-      add 'diff_compiler_tier_drift'
-      add 'diff_compiler_check*' ;;
-    # #2178 (S-3-S-balancer): the cost-baseline READER the balancer joins on.
-    # Same shadowing rule as gate_cmd.mdk above — it is also an ordinary
-    # compiler/tools/*.mdk file, so it must keep the catch-all's
-    # `diff_compiler_check*` line or this arm silently narrows it away.
-    compiler/tools/gate_cost.mdk)
-      add 'diff_compiler_gate_balance'
-      add 'diff_compiler_gate_budget'
-      add 'diff_compiler_check*' ;;
-    compiler/tools/*)              add 'diff_compiler_check*' ;;
-
-    # ── the compiler's private mini-stdlib: used by every stage. ──
-    compiler/support/*)            mark_full 'compiler/support' ;;
-
-    # ── the oracle probe SOURCES. Changing one changes the BINARY the gates read. ──
-    # There was no arm for these at all, so `compiler/entries/eval_main.mdk` derived
-    # only the snapshot gates — i.e. preflight would rebuild the very probe that
-    # diff_compiler_eval reads and then not run diff_compiler_eval.
-    compiler/entries/*)            mark_full 'compiler/entries' ;;
-
-    # ── the compiler's own build inputs that are not .mdk source ──
-    # `compiler/medaka.toml` declares the compiler's internal-extern privilege
-    # (diff_compiler_internal_extern grades it) and its `site-root`, which names
-    # the trap-site files in every native build of the compiler, so it moves the
-    # emitted compiler and the seed. The seed is what the fixpoint and the cold
-    # bootstrap build from, and wasm/diff_gzip inflates it as a corpus input.
-    # test/refresh_seed.sh is the tool that mints it (ledgered in
-    # test/CI-COVERAGE-TOOLS.txt, so no gate runs it); the fixpoint is the gate
-    # whose cold path rebuilds what it writes. Left unmapped, each of these
-    # widens the PR run to the full suite ([W-THIRD-CONSUMER]).
-    compiler/medaka.toml)          add 'diff_compiler_internal_extern'
-                                   add 'selfcompile_build_fixpoint' ;;
-    compiler/seed/emitter.ll.gz)   add 'wasm/diff_gzip'
-                                   add 'selfcompile_build_fixpoint' ;;
-    test/refresh_seed.sh)          add 'selfcompile_build_fixpoint' ;;
-
-    # ── a compiler-internal `*_test.mdk` sibling under frontend/ ──
-    # frontend/ has per-file arms and no catch-all, so a sibling test matched
-    # none of them. Its runner is the Makefile's `test:` recipe, which the
-    # in-language step below derives on its own; the gates that read it are the
-    # two tree-wide scans over every tracked .mdk.
-    compiler/frontend/*_test.mdk)  add 'check_removed_constructs'
-                                   add 'diff_compiler_source_bytes' ;;
-
-    # ── stdlib / runtime: BLAST RADIUS. This arm used to be the narrowest in the file. ──
-    #
-    # It derived FIVE gates for `stdlib/core.mdk` — the IMPLICIT PRELUDE, prepended to
-    # every program the compiler ever sees. A change there moves essentially every
-    # golden in the tree (eval, core_ir, llvm, engines, typecheck, check, build, …), and
-    # preflight would have reported green having run lexer + snapshot + doctests.
-    # AGENTS.md already says this in prose — "stdlib/core.mdk → it is used *everywhere*;
-    # the blast radius genuinely is the whole suite" — the map just never agreed with it.
-    #
-    # The whole of stdlib/, not just core: `medaka build` links the entire stdlib root
-    # into every binary, `runtime.mdk` is the extern catalog every engine reads, and
-    # since 2026-06-29 the COMPILER ITSELF imports stdlib (support/ordmap.mdk wraps
-    # stdlib `Map`), so `stdlib/map.mdk` is transitively compiler source. runtime/ is the
-    # C runtime linked into every binary. There is no narrow answer here that is true.
-    stdlib/*|runtime/*)            mark_full 'stdlib-or-runtime' ;;
-
-    # ── a changed GATE SCRIPT runs itself ─────────────────────────────────────
-    #
-    # ⚠️ CASE-ARM ORDER IS LOAD-BEARING, AND THIS ARM MUST STAY ABOVE THE CORPUS ARM.
-    # `test/native_fixtures/run.sh` matches BOTH this arm and `test/*fixtures*/*` below,
-    # and in a `case` the FIRST match wins. The split is deliberate and is the whole rule:
-    #
-    #     you changed a GATE      -> run that gate
-    #     you changed a FIXTURE   -> derive the gates that CONSUME that fixture dir
-    #
-    # Not covered by the corpus derivation, and not redundant with it: the derivation
-    # answers "who READS this corpus", which is a different question from "I edited this
-    # gate's own code".
-    #
-    # The pattern is the repo-relative path minus `.sh`, minus a leading `test/` —
-    # 'diff_compiler_lexer', 'native_fixtures/run', 'build_cmd'. run_gates.sh,
-    # build_oracles.sh --for and the coverage gate all resolve a slash-bearing pattern
-    # from the repo ROOT, so these are exactly the names CI's shards use.
-    #
-    # ── …but ONLY if the gate still EXISTS (#337) ────────────────────────────
-    # `changed` (see the `git diff --name-only` at the top) lists DELETED paths too,
-    # and a deleted gate script derives a gate NAME with no backing script — which the
-    # "matches NO gate" guard below then treats as a broken map and ABORTS on. That is
-    # a false positive: the map is fine, the gate is simply gone. You cannot run a gate
-    # that does not exist, and its absence is not a coverage gap in YOUR diff.
-    #
-    # This bites hardest via a STALE LOCAL `main`: `git diff main...HEAD` forks at an old
-    # merge-base, so every gate deleted on main since then reads as "deleted by you".
-    # That is exactly how #337 reproduced — `test/diff_compiler_check_modules_batch.sh`,
-    # deleted in 00afa27d, aborted `make preflight` for agents who had never heard of it.
-    #
-    # Derived from the filesystem, NOT an exception list: nothing here is named, so this
-    # cannot drift the way a hand-maintained skip list would.
-    test/diff_compiler_*.sh|test/build_cmd.sh|test/native_fixtures/run.sh)
-      _p="${f#test/}"
-      if [ -f "$ROOT/$f" ]; then
-        add "${_p%.sh}"
-      else
-        echo "preflight: note — gate '${_p%.sh}' is DELETED in this diff; nothing to run for it."
-      fi ;;
-    # The WasmGC gate scripts self-run the same way; their registry names are
-    # `wasm/<stem>`, which is the path minus `test/` and `.sh`.
-    test/wasm/diff_*.sh)
-      _p="${f#test/}"
-      if [ -f "$ROOT/$f" ]; then
-        add "${_p%.sh}"
-      else
-        echo "preflight: note — gate '${_p%.sh}' is DELETED in this diff; nothing to run for it."
-      fi ;;
-    # The extern domain-verdict and row-verdict ledgers: loose files under test/
-    # that `_fixture_dir_for` cannot see, read by the capability matrix only.
-    test/EXTERN-DOMAIN-LEDGER.txt | test/EXTERN-ROW-LEDGER.txt) add 'diff_compiler_capability_matrix' ;;
-    # The engines body is a tool (test/CI-COVERAGE-TOOLS.txt) that the three part
-    # gates exec, so editing it means running them.
-    test/lib_engines_differential.sh) add 'diff_compiler_engines_part*' ;;
-    # The ratchet script is the run command of the `registry_keying_ratchet` row.
-    test/registry_keying_ratchet.sh) add 'registry_keying_ratchet' ;;
-    # Sourced, not invoked, by the two partition gates.
-    test/lib/pcg_partition.sh)     add 'diff_compiler_partition_stability'
-                                   add 'diff_compiler_partition_edits' ;;
-    # Sourced by the build script; the preflight-base gate holds its cases.
-    test/lib/builder_share.sh)     add 'diff_compiler_preflight_base' ;;
-    test/lib/interface_stamp.sh)   add 'diff_compiler_preflight_base' ;;
-    # This script itself: a tool (test/CI-COVERAGE-TOOLS.txt), run by the two
-    # gates that grade its derivation, base-ref handling and project arm.
-    test/preflight.sh)             add 'diff_compiler_preflight_base'
-                                   add 'diff_compiler_project_enrolment' ;;
-
-    # (the `kind = "native"` self-run arm for a changed `test/*_test.mdk` lives
-    # AFTER the fixture/golden arm below — see the note there for why order here
-    # is load-bearing, not cosmetic)
-
-    # ── the snapshot corpus: goldens, but NOT in a *fixtures*/*goldens* directory ──
-    #
-    # `_fixture_dir_for` only fires for a path with a `*fixtures*`/`*goldens*` ancestor,
-    # and `test/snapshots/{compiler,stdlib,...}` has neither — so these 167 golden .md
-    # files hit NO arm at all. That is not a corner case: AGENTS.md REQUIRES the moved
-    # snapshot be blessed in the SAME COMMIT as the source change that moved it, so the
-    # single most common compiler PR in this repo carries one. Leaving them unmapped
-    # makes every such PR look like "I have no opinion about this file".
-    #
-    # Only the snapshot gates read them, and they read the tree as a whole (SNAPDIR),
-    # never a per-file path — so the answer is the same for every file under it.
-    test/snapshots/*)              add 'diff_compiler_snapshot*' ;;
-
-    # ── the snapshot suite's WRITE half ──────────────────────────────────────
-    # `test/snapshot_bless.sh` is a tool, not a gate (it is ledgered in
-    # test/CI-COVERAGE-TOOLS.txt so `_gate_candidates` never offers to RUN it),
-    # but the gate reads it: `diff_compiler_snapshot_frontend`'s second test
-    # compares the write tool's family table against its own rows. So an edit
-    # here can red that gate, and the map has to say so — a tool that is
-    # correctly invisible as a gate would otherwise be UNMAPPED as a SOURCE.
-    test/snapshot_bless.sh)        add 'diff_compiler_snapshot*' ;;
-
-    test/vm/profile.c)            add 'diff_compiler_eval_scaling' ;;
-
-    # ── the first-visitor program corpus (#3699) ─────────────────────────────
-    # Not read by any differential gate yet; its driver is a TOOL (ledgered in
-    # test/CI-COVERAGE-TOOLS.txt). Two tree-wide scans do read every tracked
-    # .mdk, these included, so they are what a change here can red. Without this
-    # arm every edit to the corpus is UNMAPPED and widens the PR run to the full
-    # suite ([W-THIRD-CONSUMER]).
-    test/visitor_battery/*)        add 'check_removed_constructs' 'diff_compiler_source_bytes' ;;
-
-    # ── the LSP suite's two shell halves ─────────────────────────────────────
-    # Neither is a gate — `test/lsp_bless.sh` only writes goldens (ledgered in
-    # test/CI-COVERAGE-TOOLS.txt) and `test/lsp_warm_session.sh` is the live
-    # session diff_compiler_lsp spawns (ledgered in
-    # test/CI-COVERAGE-EXCEPTIONS.txt) — but that gate READS both: one test
-    # compares the bless tool's golden list against its own rows, and another
-    # grades the warm session's exit code and transcript. An edit to either can
-    # red it, so both have to be mapped as SOURCES; a tool that is correctly
-    # invisible as a gate is otherwise UNMAPPED, which widens the whole PR run.
-    test/lsp_bless.sh|test/lsp_warm_session.sh)
-                                   add 'diff_compiler_lsp' ;;
-
-    # ── #1319 unit 0: the import-order ledger, which `_fixture_dir_for` cannot see ──
-    # It is a loose file under test/, not inside a `*fixtures*` directory, so the
-    # corpus derivation never fires for it. This arm matters more than most: the
-    # ledger is precisely the file someone edits ALONE when this gate goes red, and
-    # a preflight that derives NOTHING from a ledger edit is the masking path the
-    # ledger's own header warns about.
-    # ── #2066: the shared shape library, which no other arm can see ───────────
-    # test/perf_shapes.sh is `.`-sourced (not `sh`-invoked) by two gates, so neither the
-    # gate-script arm above nor `_gates_for_path`'s one-hop `_invokes` scrape — which is
-    # anchored on the `sh "$ROOT/test/…` idiom, deliberately — can reach it. Left
-    # unmapped it is not merely under-run: an UNMAPPED non-prose path widens the whole PR
-    # run back to the full suite ([W-THIRD-CONSUMER]), so the gap costs the most expensive
-    # possible answer while proving nothing about the two gates that actually read it.
-    # Derive the consumer set before editing this arm: `grep -rln perf_shapes.sh test/`.
-    test/perf_shapes.sh)           add 'diff_compiler_perf_scaling'
-                                   add 'diff_compiler_ir_scaling' ;;
-    # ── #2354: the shared CLI-derivation library, same shape as perf_shapes above ──
-    # test/cli_conformance_lib.sh is `.`-sourced by the census (a TOOL, no gate) and by
-    # TWO gates — diff_compiler_cli_help_conformance and diff_compiler_cli_reject_floor
-    # (#2354 F1) — so neither the gate-script arm above nor the one-hop
-    # `sh "$ROOT/test/…` scrape can reach it. Derive the consumer set before editing:
-    # `grep -rln cli_conformance_lib.sh test/`.
-    test/cli_conformance_lib.sh|test/cli_conformance_census.sh)
-                                   add 'diff_compiler_cli_help_conformance'
-                                   add 'diff_compiler_cli_reject_floor' ;;
-    # #2514 review F-9: the packaging source of `dist_install_smoke` (declared
-    # in its own `sources` in gates.toml, but preflight derives its map
-    # independently — [W-THIRD-CONSUMER]). Left unmapped, a packaging-only
-    # diff ran no gate at all (preflight's UNMAPPED path only WARNS locally).
-    scripts/make_dist.sh)         add 'dist_install_smoke' ;;
-    # Same shape as F-9 above: `check_fingerprint_parity` also lacks the
-    # `diff_compiler_` prefix, and its arm-2 input is a `.awk` file the generic
-    # gate-script arm cannot match either. The derived `_gates_for_path` scan WOULD
-    # find it (check_fingerprint_parity.sh names the path literally), but that scan
-    # runs only for demo//playground/ paths in the catch-all below — every other
-    # unmatched path goes straight to note_unmapped.
-    test/emitter_source_set.awk|test/lib/emitter_fingerprint.sh) add 'check_fingerprint_parity' ;;
-    test/IMPORT-ORDER-LEDGER.txt)  add 'diff_compiler_import_order' ;;
-    # Same argument again: the sidecar emitter-verdict ledger is also a loose file
-    # under test/ that `_fixture_dir_for` cannot see, and it feeds the SAME gate
-    # (RUN-XMOD-022/023, packet L1-L2-driver-asymmetry-observation).
-    test/EMITTER-VERDICT-LEDGER.txt) add 'diff_compiler_import_order' ;;
-    # Same argument, same shape, second axis (G-0). Both ledgers are loose files
-    # under test/ that `_fixture_dir_for` cannot see, and both are exactly what
-    # someone edits ALONE when their gate goes red.
-    test/IFACE-ORDER-LEDGER.txt)   add 'diff_compiler_iface_order' ;;
-    # The prelude shadow census ratchet: a loose ledger under test/ that the gate
-    # reads and that is re-pinned alone when the census moves.
-    test/prelude_shadow_census.ledger) add 'diff_compiler_prelude_shadow_census' ;;
-    # #2191 (S-4-gate-verify): the registry itself. A loose file under test/
-    # that `_fixture_dir_for` cannot see (no *fixtures*/*goldens* ancestor),
-    # and exactly what someone edits ALONE when enrolling or fixing a gate.
-    # (S-4-coverage-authority adds the coverage gate: a `shard` field edited
-    # here is now the ONLY thing that decides shard membership.)
-    # (#2178, S-3-S-balancer adds the balancer: `shard` is the field it derives,
-    # so the registry is both its input and the file it rewrites.)
-    # (#2181, S-tier-is-data adds the tier gate: `tiers` is edited here and is
-    # checked against the workflows, so the registry is its declared side.)
-    test/gates.toml)               add 'diff_compiler_gate_registry'; add 'diff_compiler_ci_gen_drift'; add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_gate_balance'; add 'diff_compiler_gate_budget'; add 'diff_compiler_tier_drift' ;;
-    # #2177 (S-3-generation-drift-gate): the per-shard rationale files that feed
-    # `medaka gate ci`'s generated gates-matrix region. Not read by anything
-    # else — a loose file under test/ that someone edits ALONE when adding a
-    # gate to a shard.
-    test/gate_shards/*)            add 'diff_compiler_ci_gen_drift' ;;
-    # gates.toml lists run_gates.sh as a source of diff_compiler_gate_cost only:
-    # it is the runner that writes the timing record that gate reads.
-    test/run_gates.sh)             add 'diff_compiler_gate_cost' ;;
-    # #2178 (S-1-S-cost-record): the per-gate cost transport. Two loose files
-    # under test/ that `_fixture_dir_for` cannot see — the ingest TOOL (in
-    # CI-COVERAGE-TOOLS.txt, so it is not a gate candidate and derives nothing
-    # by itself) and the committed baseline .json it writes. Both are exactly
-    # what someone edits ALONE when re-ingesting timings, and an UNMAPPED
-    # non-prose path widens the whole PR run to the FULL suite
-    # ([W-THIRD-CONSUMER]) — the most expensive possible answer for a file whose
-    # only consumer is one millisecond-cost gate.
-    # (#2178, S-3-S-balancer: the baseline is ALSO the balancer's cost input —
-    # re-ingesting timings can move every shard assignment, so the balancer's
-    # gate has to run on a baseline change, not just the transport's.)
-    test/gate_cost_ingest.sh|test/gate_cost_baseline.json)
-                                   add 'diff_compiler_gate_cost'
-                                   add 'diff_compiler_gate_budget'
-                                   add 'diff_compiler_gate_balance'
-                                   add 'diff_compiler_ci_gen_drift' ;;
-    # #2619 (S-lint-baseline): the per-(file, rule) lint count baseline and the
-    # hook that reads it. Both are loose non-.mdk files `_fixture_dir_for`
-    # cannot see, and both are exactly what someone edits ALONE (re-pinning a
-    # count, adding a rule to BASELINED_LINT_RULES) — and an UNMAPPED non-prose
-    # path widens the whole PR run to the FULL suite ([W-THIRD-CONSUMER]). The
-    # hook is in the arm because diff_compiler_lint_baseline.sh READS its
-    # BASELINED_LINT_RULES and LINT_ROOTS rather than re-typing them, so a hook
-    # edit moves the gate's own inputs.
-    test/lint_baseline.toml|.githooks/pre-commit)
-                                   add 'diff_compiler_lint_baseline' ;;
-    # FIX1 (epic #3134): the per-file `Array Int` position count baseline and
-    # the scanner that reads/writes it. Two loose files under test/ that
-    # `_fixture_dir_for` cannot see — an UNMAPPED non-prose path widens the
-    # whole PR run to the FULL suite ([W-THIRD-CONSUMER]).
-    test/bytes_census.sh|test/bytes_census_baseline.toml)
-                                   add 'diff_compiler_bytes_census' ;;
-    # FR-3 (fix round, S1-1/S3-5): the nightly auto-advance TOOL (in
-    # CI-COVERAGE-TOOLS.txt, so it is not a gate candidate either). It shares
-    # the ingest/balance/gen-ci gates above (it calls all three), plus the two
-    # checks that police its OWN classification: `medaka gate verify`'s
-    # unenrolled-script scan and the CI-reachability ledger — the gap that let
-    # this exact file go unclassified until the fix round caught it.
-    test/gate_cost_collect.sh)
-                                   add 'diff_compiler_gate_cost'
-                                   add 'diff_compiler_gate_balance'
-                                   add 'diff_compiler_ci_gen_drift'
-                                   add 'diff_compiler_gate_registry'
-                                   add 'diff_compiler_ci_shard_coverage' ;;
-    # S2-5 (end-of-sprint review, #2177): the generated file itself had no arm
-    # at all, so a change here fell through to the catch-all — the two gates
-    # that actually police its generated content are the ones that read it.
-    # (#2181, S-tier-is-data adds the tier gate: ci.yml is one of the two files
-    # the registry's `tiers` field is checked against, so editing a `run:` step
-    # here can move which tier a gate runs at.)
-    .github/workflows/ci.yml)      add 'diff_compiler_ci_gen_drift'; add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_gate_budget'; add 'diff_compiler_tier_drift' ;;
-    # #2181 (S-tier-is-data): nightly.yml had NO arm at all, so a change to it
-    # fell through to the unmapped fail-open — the most expensive answer for a
-    # file whose gate-relevant content is exactly one question, "which gates
-    # does nightly run, and how". That question is now `tiers` in the registry,
-    # and this is the gate that checks it.
-    .github/workflows/nightly.yml) add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_tier_drift' ;;
-    # #2533: the macOS smoke. Its steps are a composite action nightly.yml uses,
-    # so they move `tiers` exactly as a nightly.yml edit does, and both files are
-    # read by the CI-reachability gate. Nothing else on Linux can exercise them.
-    .github/workflows/macos.yml|.github/actions/macos-smoke/*)
-                                   add 'diff_compiler_ci_shard_coverage'; add 'diff_compiler_tier_drift' ;;
-    # Two gates, two different questions, and the guide needs both answered.
-    # `check_syntax_examples` proves the chapters' code EXECUTES (native `medaka
-    # run`); it says nothing about whether the chapter RENDERS. Since #2386 the
-    # guide is a DEPLOYED artifact (playground/build_site.sh renders it into
-    # site/guide/), so a chapter whose cross-links broke, whose TOC pointed at
-    # nothing, or which rendered blank would ship green on the execution gate
-    # alone. `diff_compiler_guide_render` is the render half.
-    #
-    # The renderer's OWN files (playground/render_docs.mjs, build_guide.sh,
-    # guide_render_test.mjs) do NOT need an arm here: they fall through to the
-    # derived `demo/*|playground/*` arm below, and `_gates_for_path` finds this
-    # same gate because test/diff_compiler_guide_render.sh references all three
-    # by path in live (non-comment) lines. Deriving beats listing, and a
-    # hand-written arm here would also SHADOW that derivation (`case` fires its
-    # first matching arm only), silently dropping every other playground/-level
-    # gate those files legitimately reach. Verified by putting those three paths
-    # in a list file and running `PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE=<that
-    # file> sh test/preflight.sh` — each derives diff_compiler_guide_render AND
-    # keeps all nine playground/-level gates it had before.
-    #
-    # THIRD gate, third question (F-guide-gate-hardening, review finding S3-1b):
-    # `check_doc_links` is the only thing in the tree that resolves a chapter's
-    # OUT-OF-SET links (`../spec/FOO.md`, bare `compiler/…` citations) against
-    # what is actually on disk. The renderer cannot: an out-of-set target is
-    # rewritten to a repo blob URL by construction, so a link to a file that does
-    # not exist renders as a plausible, 404ing URL and passes the render gate
-    # clean. Without this line that defect reached `main` on any docs/guide/*.md
-    # PR — `case` fires its FIRST matching arm only, so the arm that names the
-    # two render/execution gates was the whole gate set for such a diff, and
-    # check_doc_links only ran in the merge tier.
-    docs/guide/*.md)               add 'check_syntax_examples'
-                                   add 'diff_compiler_guide_render'
-                                   add 'check_doc_links' ;;
-    # docs/advanced/*.md is the guide's sibling doc set (the Advanced Topics
-    # section, rendered by playground/build_advanced_docs.sh into
-    # site/advanced/): the same three questions, the same three gates.
-    docs/advanced/*.md)            add 'check_syntax_examples'
-                                   add 'diff_compiler_guide_render'
-                                   add 'check_doc_links' ;;
-    # S-reference-lands (#2249): docs/stdlib/*.md (+ index.md/inventory.json) is a
-    # GENERATED tree (`./medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk`), not prose —
-    # without this arm it falls through to the generic docs/*.md "nothing to run"
-    # path and a hand-edit of a committed page would be invisible locally.
-    # (stdlib/*.mdk itself already forces the FULL suite via the blast-radius arm
-    # above, `diff_compiler_snapshot*`'s stdlib/*.mdk case — [L-BLAST-RADIUS] — so
-    # this arm only needs to cover an edit to the generated tree itself.)
-    # S-conventions-ratchet (#2306 leg 9): `diff_compiler_stdlib_conventions`
-    # reads `docs/stdlib/inventory.json` directly (a THIRD independent
-    # consumer, [W-THIRD-CONSUMER] — its own `.sh` is already covered by the
-    # generic `test/diff_compiler_*.sh` arm above), so an inventory-only edit
-    # must reach it too, not just the freshness gate.
-    # S-site-wiring (#2384): since S-stdlib-renders, `diff_compiler_guide_render`
-    # grades docs/stdlib/*.md too (it renders the whole set through
-    # playground/build_stdlib_docs.sh and asserts the derived page set), so a
-    # docs/stdlib edit must reach it — the same widening the guide's own arm
-    # needed when its render gate landed. It has to be named HERE rather than
-    # left to derivation: this hand-written arm SHADOWS the derived
-    # `demo/*|playground/*` fallback that finds the gate for the renderer's own
-    # files (`case` fires its first matching arm only — the mechanism the guide
-    # arm's comment above describes).
-    docs/stdlib/*)                 add 'diff_compiler_doc_stdlib_reference'
-                                   add 'diff_compiler_stdlib_conventions'
-                                   add 'diff_compiler_guide_render' ;;
-    # S-fence-corpus (#2080): check_syntax_examples' corpus is every tracked
-    # *.md carrying a Medaka fence, minus four path prefixes (see the selection
-    # block in test/check_syntax_examples.sh) — 23 documents, not the 13 the
-    # `docs/guide/*.md` arm above covers. preflight is the THIRD consumer of
-    # that corpus definition ([W-THIRD-CONSUMER]), and it had no arm for ANY of
-    # the other ten, `docs/spec/SYNTAX.md` — the document the gate was written
-    # for — included: each was UNMAPPED, which for a path CI's classifier reads
-    # as prose means the gate simply never ran on the PR that broke it.
-    #
-    # Stated as prefixes rather than as the gate's own grep because a `case`
-    # pattern cannot express the exclusions, and because running one cheap gate
-    # on a fence-less doc under these prefixes costs less than the derivation.
-    # The complement is real but bounded: a fence-bearing doc landing OUTSIDE
-    # compiler/ and docs/ is covered only in the merge tier until an arm names
-    # it. Both arms above run first, so guide and stdlib keep their richer sets.
-    compiler/*.md|docs/*.md)       add 'check_syntax_examples' ;;
-    # Third ledger, same structural blind spot (#1608). Its rows pin a WRONG VALUE
-    # rather than a divergence — see its own header — but the masking path is
-    # identical: a loose file under test/ that someone edits ALONE when the gate reds.
-    test/CORE-IR-TYPED-LEDGER.txt) add 'diff_compiler_core_ir_typed_modules' ;;
-    # Fourth ledger, same structural blind spot: a loose file under test/ that
-    # `_fixture_dir_for` cannot see, and exactly what someone edits ALONE when
-    # the wrapper-callers gate reds (S-migrate-tool-consumers-remainder).
-    test/CHECK-WRAPPER-CALLERS.txt) add 'diff_compiler_check_wrapper_callers' ;;
-    # Fifth ledger, same shape: the names the stdlib reference may backtick
-    # without showing them on the page, read by the reference gate's
-    # name-visibility check and edited ALONE when that check reds.
-    test/STDLIB-DOC-NAME-EXCEPTIONS.txt) add 'diff_compiler_doc_stdlib_reference' ;;
-
-    # #1315: engine value pins (`test/engine_value_pins/<corpus>/<name>.pin`, e.g.
-    # `test/engine_value_pins/llvmM/foo.pin`) are the same structural blind spot as
-    # the three ledgers above — a corpus `_fixture_dir_for` cannot see, since none
-    # of `engine_value_pins` or its corpus subdirs (`llvm`, `llvmT`, `llvmM`, `wasm`,
-    # `engine`) contain "fixtures" or "goldens" as a path substring. A pin-only diff
-    # therefore fell through to the catch-all and was reported UNMAPPED — locally
-    # invisible (green having graded nothing), even though CI's `detect` job
-    # correctly escalated the unmapped path to the full suite (confirmed on #1297).
-    # `lib_engines_differential.sh` reads every `$PINDIR/$key.pin` on its PINFAIL path
-    # (PINDIR="$ROOT/test/engine_value_pins") regardless of corpus; each part reads
-    # the pins its own slice owns, so together they read the WHOLE tree — map here.
-    #
-    # `diff_compiler_capability_matrix` (extern_catalog_gate_test.mdk) also touches pin paths, but only for
-    # BOUNDARY-listed keys under corpora its own `fixtureDir` recognizes (llvm,
-    # llvmT, wasm, wasmT) — `llvmM` is NOT one of them, so a `llvmM/*.pin` change is
-    # genuinely invisible to that gate today (verified by reading `fixtureDir`
-    # directly, not by trusting this claim). Not added here: mapping it would be
-    # over-broad for the common `llvmM` case and, for the reachable corpora, the
-    # gate only checks the pin's mere EXISTENCE (`fileExists pin`), never its
-    # value — `diff_compiler_engines` is the gate that actually exercises content.
-    test/engine_value_pins/*)      add 'diff_compiler_engines_part*' ;;
-
-    # ── fixture/golden corpus change: run its ACTUAL consumers, not everything.
-    # See _gates_for_fixture_dir above. A directory with zero discoverable
-    # consumers is a real finding (dead corpus, or a gap in this derivation) —
-    # loudly fall back to the full suite rather than silently running nothing.
-    #
-    # T8 note: this now composes with the gates that do not live in test/. The
-    # derivation scans the FULL gate universe (see _gate_candidates), so
-    # `test/native_fixtures/*.mdk` correctly derives `native_fixtures/run` and
-    # `test/build_cmd_fixtures/*` correctly derives `build_cmd` — no explicit arm
-    # needed for either, and none is present. Before the universe was widened, both
-    # corpora had ZERO discoverable consumers and hit the full-suite fallback.
     test/*fixtures*/*|test/*goldens*/*)
       _fdir="$(_fixture_dir_for "$f")" || _fdir=""
-      # Everything below depends on the directory alone, and the consumer scan costs
-      # a second or more, so a directory is judged at its first changed file (#4967).
-      case " ${_judged_dirs:-} " in *" ${_fdir:-?} "*) continue ;; esac
-      _judged_dirs="${_judged_dirs:-} $_fdir"
+      # The answer depends on the directory alone, and the scan costs a second or
+      # more, so a directory is judged at its first changed file (#4967).
+      case " ${_judged_dirs:-} " in *" ${_fdir:-?}:$_is_mapped "*) continue ;; esac
+      _judged_dirs="${_judged_dirs:-} ${_fdir:-?}:$_is_mapped"
+      [ -n "$_fdir" ] && [ -d "$ROOT/$_fdir" ] && _fixture_dirs="$_fixture_dirs $_fdir"
       if [ -z "$_fdir" ]; then
+        [ "$_is_mapped" -eq 1 ] && continue
         echo "preflight: WARNING — could not identify a fixture directory for '$f'; falling back to the FULL suite."
         mark_full "unidentifiable-fixture-dir:$f"
-      else
-        _gset="$(_gates_for_fixture_dir "$_fdir")"
-        # A corpus DELETED in this diff has no consumers because it no longer exists —
-        # that is not the "dead fixture or derivation gap" the warning below diagnoses,
-        # and widening to the full suite over it is pure cost (#337). Same stale-`main`
-        # trigger as the deleted-gate arm above: test/core_ir_sexp_fixtures, removed in
-        # b5170cab by the snapshot migration, dragged agents into the full gate suite.
-        # `_fixture_dir_for` is purely lexical, so it happily names a dir that is gone.
-        if [ ! -d "$ROOT/$_fdir" ]; then
-          echo "preflight: note — fixture dir '$_fdir' is DELETED in this diff; nothing to run for it."
-        elif [ -z "$_gset" ]; then
-          echo "preflight: WARNING — '$_fdir' has NO discoverable consumer (checked live references across every tracked gate script in the repo — every .sh not excluded by test/CI-COVERAGE-TOOLS.txt, a universe that now includes sqlite/test/, test/native_fixtures/ and playground/e2e/ — including one hop through any helper script a gate invokes). This is either a DEAD fixture directory or a gap in this derivation — investigate '$_fdir'. Falling back to the FULL suite for safety."
-          mark_full "no-consumer:$_fdir"
-        else
-          printf 'preflight: %s → %s\n' "$_fdir" \
-            "$(printf '%s\n' "$_gset" | xargs -n1 basename | tr '\n' ' ')"
-          for _g in $_gset; do
-            # See `_pattern_for_gate` for why this is not a plain suffix strip
-            # (#1992: a gate outside test/, and #2591: a gate with no script).
-            add "$(_pattern_for_gate "$_g")"
-          done
-        fi
-      fi ;;
+      # `_fixture_dir_for` is lexical, so it names a directory that is gone. A corpus
+      # deleted in this diff has no reader for that reason, not for want of one (#337).
+      elif [ ! -d "$ROOT/$_fdir" ]; then
+        echo "preflight: note — fixture dir '$_fdir' is DELETED in this diff; nothing to run for it."
+      elif _gset="$(_gates_for_fixture_dir "$_fdir")" && [ -n "$_gset" ]; then
+        printf 'preflight: %s → %s\n' "$_fdir" \
+          "$(printf '%s\n' "$_gset" | xargs -n1 basename | tr '\n' ' ')"
+        for _g in $_gset; do
+          add "$(_pattern_for_gate "$_g")"
+        done
+      elif [ "$_is_mapped" -eq 0 ]; then
+        _gateless_dirs="$_gateless_dirs$_fdir "
+      fi
+      continue ;;
 
-    # ── shared support for native gates derives every consumer ────────────────
-    # A helper is executable only through the native gate-test files that import
-    # it, so changing the helper must run every importer. Keep the consumer set
-    # derived from live import references: compiler_cli_test_support.mdk is
-    # currently shared by four rows, but that count is allowed to change. Scan
-    # importers even when the helper was deleted: surviving consumers are then
-    # the exact gates needed to expose the broken import.
+    # A shared module of native gates runs only through the gates that import it.
+    # The scan also answers for a DELETED module: its importers are what breaks.
     test/*_test_support.mdk)
       _ntmod="${f##*/}"
       _ntmod="${_ntmod%.mdk}"
-      _nts=""
       for _ntg in $(_native_gate_candidates); do
-        if _refs "$_ntg" "$_ntmod"; then
-          _nts="$_nts $_ntg"
+        _refs "$_ntg" "$_ntmod" || continue
+        add "$(_pattern_for_gate "$_ntg")"
+        _is_mapped=1
+      done ;;
+
+    # A gate deleted in this diff has no row left, and nothing to run.
+    test/diff_compiler_*.sh|test/wasm/diff_*.sh|test/*_test.mdk)
+      if [ "$_is_mapped" -eq 0 ]; then
+        if [ ! -f "$ROOT/$f" ]; then
+          echo "preflight: note — gate '$f' is DELETED in this diff; nothing to run for it."
+          continue
         fi
-      done
-      if [ -z "$_nts" ]; then
-        note_unmapped "$f"
-      else
-        for _g in $_nts; do
-          add "$(_pattern_for_gate "$_g")"
-        done
+        case "$f" in *.mdk)
+          echo "preflight: note — '$f' is no gate's \`run\` in test/gates.toml; only the in-language suite can run it."
+          continue ;;
+        esac
       fi ;;
 
-    # ── a changed `kind = "native"` gate's own `.mdk` runs itself (#2591, #2636) ──
-    # The `.sh` self-run arm above is `.sh`-shaped only, so a changed
-    # `test/*_test.mdk` never matched it — `_pattern_for_gate` already resolves a
-    # `.mdk` path via `_native_rows` (see above), just unused here until now.
-    #
-    # ORDER IS LOAD-BEARING: this arm MUST come after the `*fixtures*/*goldens*`
-    # arm above, not before it. A shell `case` glob (unlike git's pathspec glob)
-    # crosses `/`, so a bare `test/*_test.mdk)` placed first would also swallow a
-    # nested fixture like `test/construct_fixtures/prop_test.mdk`, stealing it
-    # from the fixture arm and silently dropping every gate that arm would have
-    # added. Every tracked file this arm is meant for sits directly under `test/`
-    # and names no `fixtures`/`goldens` ancestor (`git ls-files 'test/*_test.mdk'`
-    # today: `test/construct_fixtures/prop_test.mdk` — handled above — and
-    # `test/effect_set_domain_test.mdk` — handled here), so ordering the fixture
-    # arm first is sufficient; no depth guard is needed on top of it.
-    test/*_test.mdk)
-      if [ -f "$ROOT/$f" ]; then
-        _ntp="$(_pattern_for_gate "$f")"
-        if [ -n "$_ntp" ]; then
-          add "$_ntp"
-        else
-          echo "preflight: note — '$f' matches no kind=\"native\" row in test/gates.toml; nothing to run for it."
-        fi
-      else
-        echo "preflight: note — native-gate fixture '$f' is DELETED in this diff; nothing to run for it."
-      fi ;;
-
-    # ── ONE generic arm for every MANIFEST-BEARING PROJECT ────────────────────
-    #
-    # Every manifest-bearing project is derived from
-    # `$_projects` (see its definition above) — the same `git ls-files '*medaka.toml'`
-    # rule ci.yml and diff_compiler_project_enrolment.sh use, so the three consumers
-    # of "what is a project" cannot drift apart silently.
-    #
-    # WHY AN ARM IS NEEDED AT ALL (the reasoning the three old banners carried, and
-    # it is unchanged): `_fixture_dir_for` only fires for a path with a
-    # `*fixtures*`/`*goldens*` ANCESTOR directory. No project has one — every
-    # project's goldens and vector corpora sit loose in `<project>/test/`, next to
-    # the oracles that read them — so the corpus derivation below can never trigger
-    # for them and they would derive NOTHING. That is not a redundant arm; it is the
-    # only thing standing between "edit the SQLite library" and "preflight runs
-    # nothing about it and prints green" (#1333).
-    #
-    # `<project>/test/*` and not `<project>/test/*oracle`: the arm does not need to
-    # know each project's gate-naming convention (sqlite/gzip name theirs
-    # `*_oracle.sh`, pds and the three new projects do not), only that all of a
-    # project's committed gates live under `<project>/test/`. Verified equivalent on
-    # today's tree: every tracked sqlite/test/*.sh and gzip/test/*.sh ends in
-    # `oracle.sh`, so both globs select the same 24 and 2 gates respectively. Tools
-    # that must stay OUT of reach — sqlite/findings/verify_compiler_bugs.sh,
-    # pds/tools/*.sh, pds/oracle/run.sh — live outside `<project>/test/` and are
-    # naturally excluded.
-    #
-    # The arm is deliberately `<project>/*`, i.e. as broad as the old `pds/*)` rather
-    # than as narrow as the old four-alternative sqlite/gzip arms: an UNMAPPED
-    # non-prose path widens every PR run to the FULL suite (ci.yml `detect`), so a
-    # narrow arm pays the whole suite for `sqlite/findings/*` or a new
-    # `<project>/oracle/` subdir that nobody remembered to add.
-    #
-    # ── demo/ and playground/: graded, but NOT projects ───────────────────────
-    # Neither has a manifest, so neither belongs in `$_projects` — but both are read
-    # by real gates, and being UNMAPPED costs the full suite. They get the derived
-    # `_gates_for_path` treatment instead of a hand-written gate list: see that
-    # function's header for why per-file-with-directory-fallback is the only honest
-    # shape for playground/ in particular.
     *)
-      _proj=""
+      # A change to a project runs the gates of every project that depends on it, and
+      # each compiler gate whose corpus is one of those projects ("PROJECT-GRAPH
+      # EDGES" above). `<project>/*` and not a list of its parts: a part nobody named
+      # would be UNMAPPED, which costs a pull request the full suite.
       for _pr in $_projects; do
-        case "$f" in "$_pr"/*) _proj="$_pr"; break ;; esac
-      done
-      if [ -n "$_proj" ]; then
-        # Widen across the dependency graph (project → project: a change
-        # also runs the gates of every project that depends on it) and
-        # the corpus graph (project → gate, e.g. it also runs wasm/diff_gzip on
-        # any gzip/ change) — see the "PROJECT-GRAPH EDGES" block above.
-        _proj_set="$(_affected_projects "$_proj")"
+        case "$f" in "$_pr"/*) ;; *) continue ;; esac
+        _proj_set="$(_affected_projects "$_pr")"
         for _ap in $_proj_set; do
           # A gate name spells a directory's '-' as '_'; '?' matches both.
           add "$(printf '%s' "$_ap" | tr - '?')/test/*"
@@ -1668,131 +826,19 @@ while IFS= read -r f; do
         for _cg in $(_corpus_gates_for_set "$_proj_set"); do
           add "$_cg"
         done
-      else
-        case "$f" in
-          demo/*|playground/*)
-            _pgset="$(_gates_for_path "$f")" || _pgset=""
-            if [ -z "$_pgset" ]; then
-              # No gate in the repo names this path or any ancestor of it. That is a
-              # real "no opinion", not a narrow answer — say so rather than inventing
-              # a plausible gate list.
-              note_unmapped "$f"
-            else
-              case " ${_reported_paths:-} " in
-                *" $f "*) ;;
-                *) _reported_paths="${_reported_paths:-} $f"
-                   printf 'preflight: %s → %s\n' "$f" \
-                     "$(printf '%s\n' "$_pgset" | xargs -n1 basename | tr '\n' ' ')" ;;
-              esac
-              for _g in $_pgset; do
-                add "$(_pattern_for_gate "$_g")"
-              done
-            fi ;;
-
-          # ── no arm matched: record it, do not silently ignore it. See `unmapped` above.
-          *) note_unmapped "$f" ;;
-        esac
-      fi ;;
+        _is_mapped=1
+        break
+      done ;;
   esac
+  [ "$_is_mapped" -eq 1 ] || note_unmapped "$f"
 done < "$CHANGED_PATHS"
-
-# ── the snapshot corpus is not a fixture dir; it is the SOURCE TREE ──────────
-# Every compiler/**.mdk and stdlib/*.mdk is IN the snapshot corpus (each one carries its
-# own `# SOURCE` section), so ANY edit to one moves its snapshot — a pure `medaka fmt`
-# reflow is enough. That cuts across every arm of the table above, and `case` fires only
-# its FIRST matching arm, so it cannot be expressed there: a second pass is the only
-# correct shape.
-#
-# Without this, preflight reported GREEN on (say) a compiler/eval/ change while
-# diff_compiler_snapshot_frontend was red — the exact "your change would have been tested
-# by NOTHING" failure the gate-existence check below exists to prevent, one level up.
-#
-# ── the SAME reasoning applies to LEG A of diff_compiler_selfproc (#189) ─────
-# LEG A runs the WHOLE compiler/*.mdk source through itself in one union closure
-# (compiler/entries/all_modules_entry.mdk forces every module in) and diffs each
-# module's inferred schemes against test/selfproc_goldens/legA/<module>.golden.
-# ANY compiler/*.mdk change that adds/renames/removes a top-level binding can move
-# that module's legA golden — same shape as the snapshot corpus, and for the same
-# reason: no single arm of the table above names this gate, so it never fires there.
-# Bit #161 and #185 identically (each needed a second rebless commit after CI, not
-# preflight, caught it).
-#
-# stdlib/core.mdk and stdlib/runtime.mdk belong in this trigger too — for a DIFFERENT
-# reason than the compiler modules. legA's closure is not just compiler source: the
-# harness passes $CORE (stdlib/core.mdk, the implicit prelude) and $RUNTIME
-# (stdlib/runtime.mdk, the extern catalog) into check_all_main
-# (diff_compiler_selfproc.sh:103 — `"$CHECK_ALL" "$RUNTIME" "$CORE" "$ENTRY" ...`). A
-# prelude- or runtime-signature change can therefore shift the inferred schemes of the
-# COMPILER modules that reference it, moving a compiler module's legA golden even though
-# core/runtime carry no golden of their own (the legA golden set is exactly the 13
-# compiler-only dotted mids in MODULES — verified: `ls test/selfproc_goldens/legA/`).
-# So the stdlib side of this trigger is scoped to exactly the two files legA loads by
-# name. A LEAF stdlib module (map, set, …) is not passed into the closure by name, so it
-# gets no entry here; a change to one still reaches selfproc via the blast-radius
-# `stdlib/*|runtime/*` arm above (which does `add 'diff_compiler_*'`, matching selfproc).
-
-# The `sources` list of the diff_interface_onoff row, as written in gates.toml.
-_onoff_sources="$(awk '/^name = "diff_interface_onoff"$/{row=1; next} /^name = /{row=0} row && /^sources = \[/{print; exit}' "$ROOT/test/gates.toml")"
-while IFS= read -r f; do
-  case "$f" in
-    compiler/*.mdk|compiler/*/*.mdk|stdlib/*.mdk) add 'diff_compiler_snapshot*' ;;
-  esac
-  case "$f" in
-    compiler/*.mdk|compiler/*/*.mdk|stdlib/core.mdk|stdlib/runtime.mdk) add 'diff_compiler_selfproc' ;;
-  esac
-  # The prelude interface on/off differential (diff_interface_onoff): the files
-  # that write, key, read, load and seed the interface, and the two prelude
-  # sources it is a function of: the gate's own `sources` row in
-  # test/gates.toml, read once into `_onoff_sources` above the loop.  The
-  # `stdlib/*` blast-radius arm above adds only `diff_compiler_*`, which does
-  # not match this gate's name.
-  case "$_onoff_sources" in
-    *"\"$f\""*) add 'diff_interface_onoff' ;;
-  esac
-done < "$CHANGED_PATHS"
-
-# ── the control-byte ratchet applies to EVERY tracked source file (#1987 F4) ──
-# diff_compiler_source_bytes_test.mdk scans the whole tree (`git ls-files`, filtered by
-# extension) and has no per-file consumer anywhere: no arm of the table above names
-# it, and `_gates_for_path` can only reach it when a path happens to be mentioned
-# inside the gate's own source (which is how playground/* reaches it today — via the
-# gate's `playground/vendor/` exclusion line, by accident rather than by rule).
-#
-# So before this block, a change to demo/ or to any manifest-derived project
-# (sqlite, gzip, pds) derived that gate NEVER. That was a
-# real regression against the old UNMAPPED→FULL fallback, which ran it incidentally.
-# A CR or a NUL pasted into gzip/main.mdk would have reached the merge queue with the
-# local loop green.
-#
-# Unconditional by design, and cheap by construction: the gate re-scans the whole
-# tree regardless of what changed, so there is nothing to narrow — the only honest
-# derivation is "any change at all". Guarded by `-s "$CHANGED_PATHS"` so an
-# empty changed-path file still derives an empty gate set.
-#
-# ⚠️ This makes source_bytes the one gate a `<project>/` change derives from OUTSIDE
-# `<project>/test/`. test/diff_compiler_project_enrolment.sh's PREFLIGHT leg knows
-# about it BY NAME (see its UNIVERSAL_GATES) — any OTHER stray gate still fails there.
-if [ -s "$CHANGED_PATHS" ]; then
-  add 'diff_compiler_source_bytes'
-fi
-
-# ── the emoji-shout ratchet is the same shape: whole-tree sources = ["*"] ──
-# diff_compiler_comment_shout_diff_test.mdk (#2621) rejects a commit/diff that ADDS a
-# new 🚨/⚠️/🔒 line to any .mdk, so like diff_compiler_source_bytes above it has
-# no single per-file consumer to hang off of — it is registered `sources = ["*"]`
-# and must derive unconditionally, or the local fast-feedback loop this gate
-# exists for is silently absent even though CI's matrix always includes it
-# regardless (#2624 review S2-2/S3-1).
-if [ -s "$CHANGED_PATHS" ]; then
-  add 'diff_compiler_comment_shout_diff'
-fi
 
 # ── the IN-LANGUAGE suite (`make test`) is NOT a gate, so nothing above can reach it ──
 #
 # `$gates` is a set of `test/*.sh` scripts run through run_gates.sh. `make test` is a
 # different animal: it invokes `./medaka test <file>` directly on a handful of .mdk
-# modules, and it is a REQUIRED check of its own (`inlang`). So every arm above can
-# fire, every gate can pass, and the doctests of the very file you edited never run.
+# modules, and it is a REQUIRED check of its own (`inlang`). So every gate
+# selected above can pass, and the doctests of the very file you edited never run.
 #
 # That is not hypothetical — it is why this block exists. PR #1270 changed
 # compiler/types/registry.mdk; `make preflight` was run TWICE, including on the merged
@@ -1878,6 +924,19 @@ _inlang_configs() {
   done | awk '!seen[$0]++'
 }
 inlang_run=""
+
+# One line for each command of `make test` the diff selects.
+_print_inlang() {
+  for _if in $inlang_run; do
+    _configs=$(_inlang_configs "$_if")
+    [ -n "$_configs" ] || { echo "preflight: no in-language profile for $_if" >&2; exit 1; }
+    while IFS='|' read -r _env _flags; do
+      printf '  INLANG    %s./medaka test %s%s\n' "${_env:+$_env }" "${_flags:+$_flags }" "$_if"
+    done <<EOF
+$_configs
+EOF
+  done
+}
 # The targets as one string to match a file against, and those that are
 # directories, so a changed path is not compared with every target in turn.
 _inlang_named=" "
@@ -1888,7 +947,7 @@ for _if in $inlang_files; do
 done
 while IFS= read -r f; do
   # Only if it still exists — a DELETED module cannot be doctested, and `changed`
-  # lists deletions (same reasoning as the gate-self-run arm above, #337).
+  # lists deletions (#337).
   [ -f "$ROOT/$f" ] || continue
   _hit=0
   case "$_inlang_named" in *" $f "*) _hit=1 ;; esac
@@ -1899,14 +958,32 @@ while IFS= read -r f; do
   case " $inlang_run " in *" $f "*) ;; *) inlang_run="$inlang_run $f" ;; esac
 done < "$CHANGED_PATHS"
 
-# A fixture corpus an in-language test reads, but no gate does: a change under it
-# re-runs the module that reads it.
-if grep -q '^test/lint_internal_fixtures/' "$CHANGED_PATHS"; then
+# A changed fixture directory re-runs the in-language tests that read it. When no
+# gate reads it either, nothing would grade the change, and the suite runs whole.
+_inlang_readers() {
   for _if in $inlang_files; do
-    [ "$_if" = "compiler/tools/lint_test.mdk" ] || continue
+    if [ -d "$ROOT/$_if" ]; then
+      (cd "$ROOT" && find "$_if" -name '*_test.mdk')
+    else
+      printf '%s\n' "$_if"
+    fi
+  done | sort -u | while IFS= read -r _if; do
+    _refs "$ROOT/$_if" "$1" && printf '%s\n' "$_if"
+  done
+}
+for _fdir in $_fixture_dirs; do
+  _readers="$(_inlang_readers "$_fdir")"
+  for _if in $_readers; do
     case " $inlang_run " in *" $_if "*) ;; *) inlang_run="$inlang_run $_if" ;; esac
   done
-fi
+  case "$_gateless_dirs" in *" $_fdir "*) ;; *) continue ;; esac
+  if [ -n "$_readers" ]; then
+    echo "preflight: $_fdir → no gate; make test's $(printf '%s ' $_readers)"
+    continue
+  fi
+  echo "preflight: WARNING — '$_fdir' has NO discoverable consumer: no gate's row names it, no gate script (every .sh not in test/CI-COVERAGE-TOOLS.txt, and one hop through a helper it runs) refers to it, and no test \`make test\` runs does. Either it is a DEAD fixture directory or a gate's \`corpus\` in test/gates.toml is missing it. Falling back to the FULL suite for safety."
+  mark_full "no-consumer:$_fdir"
+done
 
 # The interpreter's extern tables are graded by in-language tests no gate runs
 # (the catalog's interpreter column, #3913; the engine matrix's drift guard): a
@@ -1923,20 +1000,10 @@ fi
 #
 # ⚠️ A PATTERN THAT MATCHES ZERO GATES IS AN ERROR, NOT AN EMPTY SET.
 #
-# The change→gate map above hardcodes gate-name globs. When a gate is RENAMED or
-# DELETED — which the snapshot migration does, on purpose, family by family — a stale
-# glob silently matches NOTHING. The mapped file then resolves to NO GATE AT ALL, and
-# preflight cheerfully reports success having tested that file with nothing.
-#
-# This ALREADY happened: the snapshot migration deleted diff_compiler_{parse,desugar,
-# mark,desugar_batch,mark_batch}.sh, and preflight's `'diff_compiler_desugar*'` /
-# `'diff_compiler_mark*'` globs went dead. A change to frontend/desugar.mdk would have
-# mapped to zero gates and passed.
-#
-# It is the same bug as `$ROOT/compiler/*.mdk` globbing to zero files after the
-# subfolder reorg (which silently dropped the compiler's own sources from the desugar
-# corpus), and the same as a gate matching no CI shard. "This didn't run" must never be
-# indistinguishable from "this passed."
+# A pattern comes from a row, whose `run` may be gone, or from a project's
+# `<project>/test/*`, which may hold no gate. The changed file would then resolve to
+# NO GATE AT ALL, and preflight would report success having tested it with nothing.
+# "This didn't run" must never be indistinguishable from "this passed."
 gates=""
 # `set -f` (noglob), NOT just for this outer split: $pats is an unquoted variable
 # expansion, so without it a pattern that happens to literally match a real
@@ -1945,9 +1012,7 @@ gates=""
 # real oracle files end '_oracle.sh' not literal 'oracle') gets pathname-
 # expanded HERE, before the intended two-arm resolution below ever runs —
 # corrupting the pattern into an already-extensioned filename that then fails
-# the '$pat.sh' suffix the inner loop appends. Found first-hand adding the pds
-# arm (S-pds-skeleton): 'sqlite/test/*oracle' and 'gzip/test/*oracle' never
-# tripped this because their patterns coincidentally never match a real path.
+# the '$pat.sh' suffix the inner loop appends.
 # `set +f` for the INNER loop, which relies on genuine glob expansion to
 # resolve '$pat.sh' against real files.
 set -f
@@ -1957,9 +1022,8 @@ for pat in $pats; do
   # Resolve against BOTH $ROOT/test/ and $ROOT/ — the same rule run_gates.sh,
   # build_oracles.sh --for, diff_compiler_ci_shard_coverage.sh and ci.yml's `plan`
   # step use, so a pattern naming a gate outside test/ ('sqlite/test/*oracle')
-  # resolves identically in every one of them. Without this arm, preflight's own
-  # "matches NO gate" guard fired on the very patterns its change→gate map had
-  # just emitted.
+  # resolves identically in every one of them. Without it the
+  # guard below would fire on a pattern the selection had just emitted.
   for g in "$ROOT"/test/$pat.sh "$ROOT"/$pat.sh; do
     [ -f "$g" ] || continue
     matched=1
@@ -1981,15 +1045,9 @@ for pat in $pats; do
   done
   if [ "$matched" -eq 0 ]; then
     set +f
-    echo "preflight: FAIL — the change→gate map points at '$pat', which matches NO gate."
-    # Distinguish the two ways a pattern can match nothing: an EXISTING project's
-    # gate was renamed/deleted out from under a stale glob (the historical case,
-    # see the derivation's header above), vs. the generic manifest-keyed arm
-    # (~line 877, `add "$_proj/test/*"`) firing for a project that has a manifest
-    # but has NEVER had a floor gate yet — a brand-new, not-yet-enrolled project.
-    # Those are different diagnoses and the wrong one sends the reader looking for
-    # a rename that never happened. `diff_compiler_project_enrolment.sh`'s FLOOR
-    # check already has the right wording for the second case; match it here.
+    echo "preflight: FAIL — the selection names '$pat', which matches NO gate."
+    # Two causes with different remedies: a registry row whose gate file is gone, or a
+    # project that has a manifest and no floor gate yet.
     _no_floor_proj=""
     for _pr in $_projects; do
       if [ "$pat" = "$_pr/test/*" ]; then
@@ -2001,19 +1059,16 @@ for pat in $pats; do
         [ -z "$(git -C "$ROOT" ls-files "$_no_floor_proj/test/*.sh" 2>/dev/null)" ]; }; then
       echo "  A project with a manifest and no floor gate cannot be enrolled:"
       echo "  a ci.yml shard pattern matching NO gate is a hard ::error::."
-      # ⚠️ The remedy DIFFERS between these two branches, and getting it wrong
-      # sends the reader to the wrong file. Here the map is CORRECT — the generic
-      # manifest-keyed arm rightly named '$_no_floor_proj/test/*'. What is missing
-      # is the gate itself plus its ci.yml shard glob, which is what
-      # diff_compiler_project_enrolment.sh's own FLOOR/CI failures already say.
-      echo "  Your change would have been tested by NOTHING. The map is right; the"
+      # The selection is right here; what is missing is the gate and its row, as
+      # diff_compiler_project_enrolment.sh's own FLOOR and CI failures say.
+      echo "  Your change would have been tested by NOTHING. The selection is right; the"
       echo "  ENROLMENT is incomplete. Add a floor gate under $_no_floor_proj/test/,"
       echo "  then a glob (e.g. '$_no_floor_proj/test/*') to a shard's pattern: in"
       echo "  .github/workflows/ci.yml, chosen by measured cost (sh scripts/ci_shard_cost.sh)."
       echo "  sh test/diff_compiler_project_enrolment.sh checks all three legs."
     else
-      echo "  A gate was probably renamed or deleted (the snapshot migration does this)."
-      echo "  Your change would have been tested by NOTHING. Fix the map in $0."
+      echo "  A gate was probably renamed or deleted without its row."
+      echo "  Your change would have been tested by NOTHING. Correct the row's \`run\` in test/gates.toml."
     fi
     exit 1
   fi
@@ -2039,7 +1094,7 @@ done
 #
 # Three machine-readable prefixes, deliberately stable — CI parses them:
 #   GATE      <repo-relative path of a gate this diff selects>
-#   UNMAPPED  <changed path the map has NO OPINION about>
+#   UNMAPPED  <changed path no gate names>
 #   FULL      <reason this diff has whole-suite blast radius>
 # CI narrows a `pull_request` run ONLY when there is no FULL line and every UNMAPPED
 # path is provably prose (its own docs allowlist decides that). Anything else widens
@@ -2051,9 +1106,10 @@ done
 # below, in LOCAL_SKIP. Putting a cost decision above this line silently exports it to
 # every PR: `gates (engines)` reported SUCCESS in 5s having run ZERO gates on every
 # backend PR because `diff_compiler_engines` was "locally skipped" by being absent from
-# the map that CI reads.
+# the selection that CI reads.
 if [ -n "${PREFLIGHT_DRY:-}" ]; then
-  printf '── would run %s gate(s) ─────\n' "$(printf '%s\n' $gates | grep -c .)"
+  printf '── would run %s of %s gate(s) ─────\n' \
+    "$(printf '%s\n' $gates | grep -c .)" "$(_all_gates | wc -l | tr -d ' ')"
   for g in $gates; do printf '  GATE      %s\n' "${g#"$ROOT"/}"; done
   if [ "$full_suite" -eq 1 ]; then
     printf '── BLAST RADIUS: this diff touches something used everywhere ─────\n'
@@ -2070,57 +1126,43 @@ if [ -n "${PREFLIGHT_DRY:-}" ]; then
     # SURFACED IN DRY ON PURPOSE: a step the real run will perform must appear in the
     # dry-run's account of the real run.
     printf '── would also run the IN-LANGUAGE suite (`make test`; the `inlang` check) ─────\n'
-    for _if in $inlang_run; do
-      _configs=$(_inlang_configs "$_if")
-      [ -n "$_configs" ] || { echo "preflight: no in-language profile for $_if" >&2; exit 1; }
-      while IFS='|' read -r _env _flags; do
-        printf '  INLANG    %s./medaka test %s%s\n' "${_env:+$_env }" "${_flags:+$_flags }" "$_if"
-      done <<EOF
-$_configs
-EOF
-    done
+    _print_inlang
   fi
   if [ -n "$unmapped" ]; then
-    printf '── %s path(s) the change→gate map has NO OPINION about ─────\n' \
+    printf '── %s path(s) no gate names in test/gates.toml ─────\n' \
       "$(printf '%s\n' $unmapped | grep -c .)"
     for u in $unmapped; do printf '  UNMAPPED  %s\n' "$u"; done
+  fi
+  if [ -n "$nightly" ]; then
+    printf '── nightly gates that read these paths, run by no pull request ─────\n'
+    for _g in $nightly; do printf '  NIGHTLY   %s\n' "$_g"; done
   fi
   exit 0
 fi
 
 # ⚠️ `$inlang_run` is part of the "is there anything to do?" test, not just `$pats`.
-# A diff touching ONLY a module named in the Makefile's `test:` recipe derives no
-# gate pattern from some future arm layout, and exiting here would skip the one check
-# that can see it — reinstating, in this script, exactly the blind spot the block that
-# builds `$inlang_run` exists to close.
+# A module that only the Makefile's `test:` recipe runs may select no gate, and exiting
+# here would skip the one check that can see it.
 [ -n "$pats" ] || [ -n "$inlang_run" ] || { echo "preflight: no gates map to these changes (docs/config only?) — nothing to run."; exit 0; }
 
 # ── UNMAPPED, on the REAL run path too — not just under PREFLIGHT_DRY ────────
 #
-# $unmapped is computed for every run but used to be PRINTED only inside the
-# PREFLIGHT_DRY block above. That was survivable only while a diff the map has no
-# opinion about ALSO derived no gate pattern and so fell into the "nothing to run"
-# exit directly above, which said so loudly.
-#
-# It no longer does. The coverage floor adds an unconditional
-# `add 'diff_compiler_source_bytes'` for any non-empty CHANGED_PATHS file, so $pats
-# is never empty when there IS a diff and that exit is unreachable for a real change. Without
-# this block a Makefile-only diff runs one whole-tree safety-net gate, prints a clean
-# green, and says NOTHING about the fact that not one per-file-targeted gate was
-# derived for it — the same "green while testing nothing" shape the header warns
-# about, reintroduced by a fix that was otherwise correct.
+# The whole-tree gates run for any diff, so `$pats` is not empty for a path no row
+# names, and the exit above is not what reports it. Without this block a Makefile-only
+# diff would run them, print a clean green, and say NOTHING about having examined no
+# part of what changed.
 #
 # ⚠️ DIAGNOSTIC ONLY. This block must never skip, exit, or drop a gate:
 # diff_compiler_source_bytes legitimately covers these paths and still runs below.
 # Do not turn this back into an exit-0 short-circuit.
 if [ -n "$unmapped" ]; then
-  printf '── %s path(s) the change→gate map has NO OPINION about ─────\n' \
+  printf '── %s path(s) no gate names in test/gates.toml ─────\n' \
     "$(printf '%s\n' $unmapped | grep -c .)"
   for u in $unmapped; do printf '  UNMAPPED  %s\n' "$u"; done
   printf '  No per-file-targeted gate was derived for the path(s) above — only whole-tree\n'
   printf '  gates (diff_compiler_source_bytes and friends) reach them. A green run below\n'
   printf '  is NOT evidence that anything examined them. If they deserve targeted\n'
-  printf '  coverage, add a map arm in %s.\n' "$0"
+  printf '  coverage, name them in the `sources` of the gate that reads them (test/gates.toml).\n'
 fi
 
 # ── LOCAL_SKIP: what THIS BOX declines to pay for. Not what the diff misses. ──
@@ -2129,10 +1171,10 @@ fi
 #
 # The two questions this script answers are different, and only one of them is CI's:
 #
-#     which gates does this diff TOUCH?   -> the change→gate map above. CI READS THIS.
+#     which gates does this diff TOUCH?   -> the selection above. CI READS THIS.
 #     which of those will I run HERE?     -> this block. Local only. CI never sees it.
 #
-# They were the same answer until #402, and the map was where the cost decision lived —
+# They were the same answer until #402, and the selection was where the cost decision lived —
 # `diff_compiler_engines` was skipped locally by simply never being added. .github/
 # workflows/ci.yml derives its `pull_request` gate set by running this script with
 # PREFLIGHT_DRY=1 (deliberately — one derivation, not two drifting copies), so it
@@ -2152,26 +1194,26 @@ fi
 # rots the same way and is invisible when it does — the count written here before
 # 2026-08-26 had drifted by hundreds. Measure, don't quote.
 #
-# Only an EXACT pattern is dropped. A wildcard ('diff_compiler_*', a blast-radius diff)
+# A pattern is dropped when an entry below matches it whole. A wildcard ('diff_compiler_*', a blast-radius diff)
 # that still matches the gate legitimately pulls it back in and it runs like any other —
 # the re-resolve below is what makes that fall out for free rather than needing a rule.
 #
-# `playground/e2e/run` joined it when the playground arm started DERIVING gates: it
-# launches the SYSTEM Google Chrome through Playwright and needs a freshly built
-# playground/dist/playground.wasm (~2.6 MB, gitignored). It is a NIGHTLY gate, not a
+# `playground/e2e/run` launches the SYSTEM Google Chrome through Playwright and needs a
+# freshly built playground/dist/playground.wasm (~2.6 MB, gitignored). It is a NIGHTLY
+# gate, selected only when its own script changes, not a
 # PR gate (.github/workflows/nightly.yml `playground-e2e`; see the reasoning in
-# test/CI-COVERAGE-EXCEPTIONS.txt), so no PR shard would run it either — but it must
-# still be PRINTED above, because the derivation is a statement about the DIFF and
-# "the playground e2e covers this file" is true whoever chooses to pay for it.
+# test/CI-COVERAGE-EXCEPTIONS.txt), so no PR shard runs it either.
 LOCAL_SKIP='diff_compiler_engines_part* playground/e2e/run'
 
 local_skipped=""
 _np=""
 for _p in $pats; do
-  case " $LOCAL_SKIP " in
-    *" $_p "*) local_skipped="$local_skipped $_p" ;;
-    *)         _np="$_np $_p" ;;
-  esac
+  _skip=0
+  for _s in $LOCAL_SKIP; do
+    # shellcheck disable=SC2254  # a LOCAL_SKIP entry is a glob over gate patterns
+    case "$_p" in $_s) _skip=1 ;; esac
+  done
+  if [ "$_skip" -eq 1 ]; then local_skipped="$local_skipped $_p"; else _np="$_np $_p"; fi
 done
 pats="$_np"
 
@@ -2228,7 +1270,7 @@ if [ "$full_suite" -eq 1 ]; then
   echo
   echo "── ⚠️  BLAST RADIUS — THIS IS THE FULL SUITE ─────────────────"
   for r in $full_reasons; do echo "  FULL      $r"; done
-  echo "  A path in this diff is used everywhere, so the change→gate map widened to the"
+  echo "  A path in this diff is used everywhere, so the selection widened to the"
   echo "  'diff_compiler_*' catch-all: this run IS the whole local gate suite, not a"
   echo "  targeted subset. On this SHARED box that takes the load average past 10 and"
   echo "  turns everyone else's 30-second gate into minutes."
@@ -2246,8 +1288,22 @@ if [ "$full_suite" -eq 1 ]; then
     echo "  This is NOT a pass and NOT a coverage statement: zero gates ran here."
     echo "  Nothing about this diff has been verified locally. Push and let CI answer —"
     echo "  CI is the authority regardless (preflight is a filter, never an authority)."
+    # The in-language tests of the changed files are cheap, and no gate runs them, so
+    # declining the gate suite does not decline these too without being asked.
+    if [ -n "$inlang_run" ] && [ "${PREFLIGHT_SKIP_INLANG:-}" != 1 ]; then
+      echo "  NOT RUN: inlang ($(printf '%s\n' $inlang_run | grep -c .) entries)"
+      _print_inlang
+      echo "  Run them, or set PREFLIGHT_SKIP_INLANG=1 to decline them as well."
+      exit 1
+    fi
     exit 0
   fi
+fi
+
+# ── who still names what this diff deletes (#5014) ───────────────────────────
+# Printed before the build: each hit is a row some gate below, or CI, would red on.
+if [ -z "${PREFLIGHT_CHANGED_FILE:-}" ] && [ -f "$ROOT/test/removed_names.sh" ]; then
+  sh "$ROOT/test/removed_names.sh" "$BASE"
 fi
 
 # ── build the compiler ───────────────────────────────────────────────────────
@@ -2348,45 +1404,16 @@ fi
 
 # ── SAY WHAT YOU DID NOT RUN. Never be quiet about this. ─────────────────────
 #
-# Two things this block must get right, both learned the hard way:
-#
-# 1. The TOTAL must be derived from the SAME universe `$gates` is actually drawn
-#    from — not a narrower glob that happens to be convenient. `$gates` is
-#    populated from three sources: the static change→gate pattern table
-#    (`diff_compiler_*`, `sqlite/test/*oracle`, `native_fixtures/run`,
-#    `build_cmd`, …), the "you edited a gate script" self-run arm, and
-#    `_gates_for_fixture_dir`'s corpus-consumer scan — and that last one can name
-#    ANY gate in the repo, not just a `diff_compiler_*` one (`bootstrap_*`,
-#    `selfcompile_*`, the 22 `sqlite/test/*oracle` gates, `wasm/*`,
-#    `cross_project_*`, …). A total that counts only `test/diff_compiler_*.sh`
-#    undercounts that universe, and the moment enough non-`diff_compiler_*`
-#    gates get pulled in, `ran_count` exceeds it (issue #113: 118 ran vs 87
-#    counted, on a change whose fixture dir had non-`diff_compiler_*` consumers).
-#    `_gate_candidates()` (defined above, ~line 144) is already the
-#    authoritative "what is a gate" universe — it is the SAME function
-#    `_gates_for_fixture_dir` walks to find corpus consumers, and every pattern
-#    the static table adds names a gate that is a member of it (verified: none
-#    of `diff_compiler_*`, `sqlite/test/*oracle`, `native_fixtures/run`, or
-#    `build_cmd` appear in test/CI-COVERAGE-TOOLS.txt, the exclude-list
-#    `_gate_candidates()` subtracts). So it is the correct denominator: every
-#    gate `$gates` can ever contain is, by construction, counted here too — no
-#    more baked-in literal to drift (72/82/83/84/87 — see AGENTS.md).
-# 2. `diff_compiler_engines` is called out here as a standing skip, but a
-#    wildcard `add 'diff_compiler_*'` (support/corpus changes) pulls it INTO
-#    $gates and it runs above like everything else — printing it here
-#    unconditionally then contradicts its own PASS/FAIL line a few lines up.
-#    Check whether it actually ran before naming it a skip.
-total_gates=$(_gate_candidates | wc -l | tr -d ' ')
+# The total comes from the universe `$gates` is drawn from, scripts and native gates
+# alike; a narrower one would count more gates run than exist (#113, #4941). And
+# `diff_compiler_engines` is named as a skip only when it was one: a wildcard pattern
+# brings it back into `$gates`.
+total_gates=$(_all_gates | wc -l | tr -d ' ')
 ran_count=$(printf '%s\n' $gates | grep -vc '^$')
 remaining=$(( total_gates - ran_count ))
 if [ "$remaining" -lt 0 ]; then
-  # $gates only ever gains a member by resolving a pattern to a real .sh file
-  # (~line 480), and every pattern this script emits — the static table, the
-  # gate-self-run arm, and _gates_for_fixture_dir's corpus-consumer scan — names
-  # a file drawn from the same _gate_candidates() universe total_gates counts,
-  # so ran_count > total_gates should be impossible. Surface it loudly rather
-  # than silently clamping and hiding a real bookkeeping bug (this guard is
-  # what caught #113 in the first place — keep it as a backstop).
+  # Every pattern resolves to a gate file of the universe counted above, so this is
+  # a bookkeeping bug (#113): say so rather than clamp it away.
   echo "preflight: INTERNAL INCONSISTENCY — ran_count ($ran_count) exceeds total_gates ($total_gates); the skip-count math below is WRONG. Report this, don't trust the number."
   remaining=0
 fi
@@ -2399,7 +1426,7 @@ engines_gate="$ROOT/test/diff_compiler_engines_part"
 case " $gates $local_skipped " in
   *" $engines_gate"[0-9]*)
     engines_line="  diff_compiler_engines_part* ran above (pulled in by a wildcard gate match) — not a skip" ;;
-  *" diff_compiler_engines_part* "*)
+  *" diff_compiler_engines_part"[0-9]*)
     engines_line="  diff_compiler_engines_part* the 3-engine differential (whole fixture corpus × clang, in
                              three parts). This diff DOES touch it — skipped HERE for cost
                              only; CI's PR run derives it and RUNS it." ;;

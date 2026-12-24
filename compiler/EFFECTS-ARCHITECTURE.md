@@ -867,7 +867,8 @@ rendering; normative text in [Effects semantics](../docs/spec/EFFECTS-SEMANTICS.
    and none bounded below by the top, found by one walk per component), and
    solves any ineligible quantifiable variable as before. `checkAuthorities`
    keeps an unproven obligation over eligible variables and constants for each
-   of those members (`keptResidual`, which may name an outside authority as it stands) and
+   of those members (`keptResidual`, which may name an outside authority as it stands;
+   `distinctResiduals` keeps one of several that state one relation) and
    decides the rest, handing an obligation over an outward authority or an
    outer variable to the enclosing scope, unless it names a binder of the
    group (`binderAuth`: its own universal, or a variable a member's type

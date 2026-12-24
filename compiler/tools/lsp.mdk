@@ -158,7 +158,8 @@ import types.target_profile.{selectedProfile}
 import tools.fmt.{formatSourceChecked}
 import support.pinned_paths.{pinnedRefusal}
 import tools.lint_scope.{
-  Binder(..), FileScopes, binderOf, buildScopes, isLocalBinder
+  Binder(..), BinderKind(..), FileScopes, bindersNamed, binderOf, buildScopes,
+  isLocalBinder
 }
 import tools.source_tokens.{Tok(..), identifierTokens}
 import tools.refindex.{
@@ -170,6 +171,7 @@ import frontend.ast.{
   ifaceMethodName,
   implMethodName,
   letBindName,
+  locLine,
   Decl(..),
   ExternDecl(..),
   Ty(..),
@@ -923,20 +925,23 @@ localSchemes = map ((n, s, _) => (n, s))
 -- An identifier under a cursor: its text and place, and as the source writes it,
 -- with the qualifier in front when it has one.  [wnField] marks a name after a
 -- `.` that no qualifier is before: a record's field, which no scheme here is for.
+-- [wnHead] marks the first name of a line, outside braces: where a clause of a
+-- `where` or `let` helper is named.
 data WrittenName = WrittenName {
   wnText : String,
   wnLoc : Loc,
   wnQualified : Option String,
   wnField : Bool,
+  wnHead : Bool,
 }
 
 -- The name that covers the (0-based) line and column, or None on a string's
 -- text, a comment, an operator or a blank.
 writtenNameAt : List Tok -> (Int, Int) -> Option WrittenName
-writtenNameAt tokens (line, col) = go None tokens
+writtenNameAt tokens (line, col) = go None 0 tokens
   where
-    go _ [] = None
-    go before (tok :: rest) = match tok.tkLoc
+    go _ _ [] = None
+    go before above (tok :: rest) = match tok.tkLoc
       Loc _ l c _ ec if l == line + 1 && c <= col && col < ec =>
         let qualifier =
           if tok.tkAfterDot && not tok.tkPath then before else None
@@ -945,8 +950,10 @@ writtenNameAt tokens (line, col) = go None tokens
           wnLoc = tok.tkLoc,
           wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
           wnField = tok.tkAfterDot && not tok.tkPath && isNone qualifier,
+          wnHead = above < l && not tok.tkInBrace,
         }
-      _ => go (if tok.tkQualifier then Some tok.tkText else None) rest
+      Loc _ l _ _ _ =>
+        go (if tok.tkQualifier then Some tok.tkText else None) l rest
 
 -- The lexical scopes of a buffer that parses.
 scopesOf : String -> Option FileScopes
@@ -972,12 +979,25 @@ globalScheme name env =
     None => map SeedHit (lookupSchemeL name env.heSeed)
 
 localBinderAt : WrittenName -> FileScopes -> Option Binder
-localBinderAt name scopes = do
-  binder <- binderOf scopes name.wnLoc
-  if isLocalBinder binder && binder.binderName == name.wnText then
-    Some binder
-  else
-    None
+localBinderAt name scopes = match binderOf scopes name.wnLoc
+  Some binder =>
+    if isLocalBinder binder && binder.binderName == name.wnText then
+      Some binder
+    else
+      None
+  None => if name.wnHead then clauseBinder name scopes else None
+
+-- The helper whose later clause [name] heads, a place the scope model holds no
+-- site for: layout puts it under the first clause, so it is the last binder of the
+-- name above it in its own column.
+clauseBinder : WrittenName -> FileScopes -> Option Binder
+clauseBinder name scopes =
+  let (Loc _ line col _ _) = name.wnLoc
+  let above b = match b.binderSpan
+    Loc _ l c _ _ => b.binderKind == BWhere && c == col && l < line
+  maximumBy
+    (a b => compare (locLine a.binderSpan) (locLine b.binderSpan))
+    (filter above (bindersNamed scopes name.wnText))
 
 -- The scheme the drive captured where [binder] stands.
 binderScheme : Binder ->

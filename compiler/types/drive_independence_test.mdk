@@ -2,14 +2,16 @@
 -- drive in the same process left behind (type-error flag and list, admitted methods,
 -- match oracle and warnings, a location) is not visible to the next one.
 import types.tc_types.{StepKeys(..)}
-import test.{expectEqual}
+import test.{expectAll, expectEqual, expectNotEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl}
 import list.{filter}
 import support.util.{joinNl}
 import types.publish.{ppPubScheme, PartialAnalysis(..)}
-import types.tc_types.{ElabResult(..), GraphCtx(..), ModuleCtx(..)}
+import types.tc_types.{
+  CrossRun(..), ElabResult(..), GraphCtx(..), ModuleCtx(..), funSlotRows
+}
 import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModulesPartialK, checkModulesChainReportForGraph,
@@ -195,3 +197,60 @@ test "a drive ends outside every construct, whatever its checks were located at"
       defaultDriveInputs
       (resolveGraph (openWalk [] (prelude ())) (mods [("b", badSrc)]))
   expectEqual (True, True) (not (isEmpty reported), isNone last.mcLoc)
+
+libSrc : String
+libSrc = joinNl [
+  "export interface Tag a where",
+  "  tag : a -> Int",
+  "  tagWith : Num b => a -> b -> b",
+  "export inferred x = tag x",
+  "export signed : Tag a => a -> Int",
+  "signed x = tag x",
+  "",
+]
+
+userSrc : String
+userSrc = joinNl [
+  "import lib.{Tag, inferred}",
+  "export twice x = inferred x",
+  "",
+]
+
+otherSrc : String
+otherSrc = joinNl [
+  "import lib.{Tag, signed}",
+  "export more x = signed x",
+  "export again x = more x",
+  "",
+]
+
+-- How many rows each table a drive carries from module to module ends with.
+crossModuleRows : List (String, String) -> List Int
+crossModuleRows ms =
+  let (_, gctx) = diagsGraph None ms
+  let run = gctx.crossRun
+  [
+    length (funSlotRows run.crossModuleFunPredicateSlotsRef.value),
+    length run.crossModuleFunPredicateSlotsQualRef.value,
+    length run.crossModuleFunConstraintDeclaredRef.value,
+    length run.crossModuleFunConstraintDeclaredQualRef.value,
+    length run.crossModuleMethodPredicateSlotsRef.value,
+    length run.crossModuleMethodPredicateSlotsQualRef.value,
+    length run.crossModuleSchemeOblsQualRef.value,
+    length run.universeMethodDispatchIdxByIdRef.value,
+    length run.universeDataCtors.value,
+    length run.initOrdersRef.value,
+  ]
+
+test "a drive's cross-module tables hold its own modules' rows, whatever drives ran before it" =
+  let first = crossModuleRows [("lib", libSrc), ("user", userSrc)]
+  let other =
+    crossModuleRows [("lib", libSrc), ("user", userSrc), ("other", otherSrc)]
+  let again = crossModuleRows [("lib", libSrc), ("user", userSrc)]
+  expectAll
+    [
+      expectEqual first again,
+      -- a table that no module of these programs fills would show no growth
+      expectEqual [] (filter (== 0) first),
+      expectNotEqual first other,
+    ]

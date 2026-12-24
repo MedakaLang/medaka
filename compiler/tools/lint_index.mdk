@@ -209,7 +209,7 @@ sigRowsOf m signed d0 = go d0
       [mkRow m name RkType (sigOf rhs) "" [] (listLen ps) pub loc]
     go (DInterface { pub = pub, name = name, typarams = ps, methods = ms, ifaceNameLoc = loc, ... }) =
       mkRow m name RkIface NoSig "" [] (listLen ps) pub loc
-        :: map (methodRow m name pub) ms
+        :: filterMap (methodRow m name pub) ms
     go _ = []
 
 isPublicVis : DataVis -> Bool
@@ -271,9 +271,12 @@ fieldTy (Field _ t) = t
 fieldName : Field -> String
 fieldName (Field n _) = n
 
-methodRow : String -> String -> Bool -> IfaceMethod -> IndexRow
+-- The row of a method's signature line.  A default body is a line of its own in
+-- the parsed interface, typed `_`, and declares no second method.
+methodRow : String -> String -> Bool -> IfaceMethod -> Option IndexRow
+methodRow _ _ _ (IfaceMethod _ (TyVar "_") _ _) = None
 methodRow m iface pub (IfaceMethod n ty _ loc) =
-  mkRow m n RkMethod (sigOf ty) iface [] 0 pub loc
+  Some (mkRow m n RkMethod (sigOf ty) iface [] 0 pub loc)
 
 -- A value with a body and no signature: a row with no signature.
 unsignedRowsOf : String ->

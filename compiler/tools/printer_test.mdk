@@ -276,6 +276,37 @@ test "a comment inside a `match`'s scrutinee moves to the first arm in one run" 
     expectEqual laidOut (formatSource laidOut),
   ]
 
+test "a comment inside a bracketed `match` scrutinee stays between the brackets" = expectEach
+  [
+    unchanged "a list" [
+      "f x = match [",
+      "  -- first",
+      "  alpha,  -- why",
+      "  beta,",
+      "  -- last",
+      "]",
+      "  -- arm",
+      "  [] => 0",
+      "  _ => 1",
+    ],
+    unchanged "a tuple" [
+      "f x = match (",
+      "  alpha,  -- one",
+      "  beta,  -- two",
+      ")",
+      "  (a, b) => a",
+    ],
+    unchanged "under a `let`" [
+      "f x =",
+      "  let y = match [",
+      "    alpha,  -- why",
+      "    beta,",
+      "  ]",
+      "    _ => 1",
+      "  y",
+    ],
+  ]
+
 test "a comment of a `where` block stays in the block" = expectEach [
   unchanged "under a match body" [
     "f : Option Int -> Int",

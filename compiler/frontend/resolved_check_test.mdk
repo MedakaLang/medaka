@@ -29,6 +29,7 @@ import frontend.ast.{
 }
 import frontend.name_scope_test.{declId}
 import frontend.resolved_check.{
+  GlobalStanding(..),
   clauseGlobalFaults,
   clauseOneIn,
   clauseRefFaults,
@@ -262,13 +263,16 @@ graphDeclares i = any (== i) [
   declId NsCtor "lib" "C",
 ]
 
+declaredOnly : String -> Ident -> GlobalStanding
+declaredOnly _ i = if graphDeclares i then Stands else Undeclared
+
 -- The faults of the node [mark] builds over the identity of the `ns` declaration [n] of
 -- module [m].
 markedMessages : (NameRef -> Expr) -> Ns -> String -> String -> List String
 markedMessages mark ns m n =
   map
     refFaultMessage
-    (localGlobalFaults graphDeclares (fn [] (mark (Global (declId ns m n)))))
+    (localGlobalFaults declaredOnly (fn [] (mark (Global (declId ns m n)))))
 
 globalMessages : Ns -> String -> String -> List String
 globalMessages ns m n = markedMessages (ERef n) ns m n
@@ -335,6 +339,17 @@ test "a marked node naming a declaration of the graph is no fault, and one namin
     ),
   ]
 
+test "a Global another declaration supplied the type of is a fault" =
+  expectEqual
+    [
+      "internal error: the reference `v` names the value `v` of module `lib`, but the imports did not supply its type from that declaration",
+    ]
+    (map
+      refFaultMessage
+      (clauseGlobalFaults
+        (_ _ => Missupplied)
+        (ERef "v" (Global (declId NsValue "lib" "v")))))
+
 test "a Global is checked wherever it stands, under its enclosing span" =
   let at = Loc "t.mdk" 3 4 3 5
   expectEqual
@@ -342,7 +357,7 @@ test "a Global is checked wherever it stands, under its enclosing span" =
     (map
       (f => refFaultLoc f == Some at)
       (clauseGlobalFaults
-        graphDeclares
+        declaredOnly
         (EApp
           (ELit (LInt 0))
           (ELoc

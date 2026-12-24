@@ -113,7 +113,10 @@ runs:
         pkgs="clang-21 lld-21 llvm-21 libgc-dev"
         if [ "${{ inputs.sqlite }}" = "true" ]; then pkgs="$pkgs sqlite3"; fi
         if [ "${{ inputs.valgrind }}" = "true" ]; then pkgs="$pkgs valgrind strace"; fi
-        sudo apt-get update -qq
+        # This fails when any one source does, and the runner image lists some that
+        # nothing here comes from: Microsoft's answers 403 at times. When a source
+        # that is needed is the one missing, the install below fails and names it.
+        sudo apt-get update -qq || echo "::warning::apt-get update: a package source did not answer"
         apt_cache="$RUNNER_TEMP/medaka-apt"
         mkdir -p "$apt_cache"
         cache_args=(-o "Dir::Cache::archives=$apt_cache" -o APT::Keep-Downloaded-Packages=true)

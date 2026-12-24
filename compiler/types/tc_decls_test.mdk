@@ -1382,6 +1382,27 @@ test "an extern reached by two paths is one declaration" =
     ([("foo", ("a", "foo"))], [("foo", ("a", "foo"))], [])
     (definerTableOf envs "h1", definerTableOf envs "h2", ambiguousIn envs "h2")
 
+test "a hub's own method settles a name it also carries as a value" =
+  let envs = envsOf [
+    ("a", "export foo : Int -> Int\nfoo n = n\n"),
+    (
+      "h",
+      """
+export import a.*
+export interface Foo a where
+  foo : a -> Int
+""",
+    ),
+    ("p", """
+export import a.*
+interface Foo a where
+  foo : a -> Int
+"""),
+  ]
+  expectEqual
+    ([], [("foo", ("a", "foo"))])
+    (definerTableOf envs "h", definerTableOf envs "p")
+
 test "a hub's own declaration settles a name it also carries twice" =
   let envs = envsOf [
     ("a", """

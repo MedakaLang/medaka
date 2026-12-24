@@ -210,6 +210,7 @@ thawInterface _ctx pi =
     coreSchemeObligationsRef = Ref (contextsOf pi.piCore),
     crossModuleSchemeOblsQualRef = Ref [],
     initOrdersRef = Ref [("core", pi.piInitOrder)],
+    foreignSymbolsRef = Ref omEmpty,
   }
   let seed = GraphRunSeed {
     grsCtorExistentials = pi.piCtorExistentials,

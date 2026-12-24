@@ -111,7 +111,7 @@ twoGrantScheme ids =
 -- ── effect summaries ──────────────────────────────────────────────────────
 
 -- The summary the rows [rows] join into, and the residual obligations its scope closed with.
-closeOver : List EffRow -> (EffRow, List (Int, AuthResidual))
+closeOver : List EffRow -> (EffRow, Map Int (List AuthResidual))
 closeOver rows =
   let m = fresh ()
   beginEffectSummaryScope m ()
@@ -145,7 +145,7 @@ test "a summary's open row joins in what the closed rows add" =
     (summaryOf [EffRow [] (Some (Ref (EUnbound 900 0))), stdout])
 
 test "closing a summary of plain labels leaves no residual obligation" =
-  expectTrue (isEmptyL (snd (closeOver [stdout, clock])))
+  expectTrue (Map.isEmpty (snd (closeOver [stdout, clock])))
 
 -- The labels each draw of the property joins: up to four rows of three labels.
 data SummaryCase = SummaryCase (List (List Int)) (List Int)

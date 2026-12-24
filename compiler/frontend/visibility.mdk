@@ -183,7 +183,7 @@ explicitImportNames namesOf decls =
     decls
 
 -- `explicitOverWild` against a name set built once for several row kinds
--- (`explicitImportNames`).
+-- (`explicitImportNames`), over the imports the source wrote like it.
 export
 withoutShadowedWild : OrdMap Unit ->
   (r -> String) ->
@@ -192,7 +192,9 @@ withoutShadowedWild : OrdMap Unit ->
   List r
 withoutShadowedWild explicit nameOf rowsOf decls =
   let forms = importFormsOf decls
-  flatMap (d => dropShadowedWild explicit nameOf (forms d, rowsOf d)) decls
+  flatMap
+    (d => dropShadowedWild explicit nameOf (forms d, rowsOf d))
+    (writtenImportsOf decls)
 
 dropShadowedWild : OrdMap Unit ->
   (r -> String) ->
@@ -501,12 +503,19 @@ pubUsesLocated = filterMap (d => match d
 -- The paths of a module's plain imports, the complement of `pubUsePaths`: what
 -- its full view carries beyond its exported one.  The full view carries a plain
 -- import as an `export import` of the same path would, and an `export import`
--- cannot rename, so a renamed member (`import m.{a as b}`) is not carried.
+-- cannot rename, so neither a renamed member (`import m.{a as b}`) nor an alias
+-- (`import m as A`) is carried: the sibling may bind `A` to another module.  Nor is
+-- the method import the typechecker writes beside an alias (`writtenImportsOf`): it
+-- binds no name in the module, so it can give none to the sibling.
 export
 plainUsePaths : List Decl -> List UsePath
-plainUsePaths = filterMap (d => match d
-  DUse False path _ => Some (unrenamedPath path)
-  _ => None)
+plainUsePaths decls =
+  filterMap
+    (d => match d
+      DUse False (UseAlias _ _) _ => None
+      DUse False path _ => Some (unrenamedPath path)
+      _ => None)
+    (writtenImportsOf decls)
 
 unrenamedPath : UsePath -> UsePath
 unrenamedPath (UseGroup ns members) =

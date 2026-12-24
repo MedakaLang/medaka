@@ -173,6 +173,7 @@ import types.tc_unify.{
   exitLevel,
   freshTvMap,
   instantiateMethodTracked,
+  poisonVars,
   rowInto,
   settlePatLitsDeclared,
   unifyInto,
@@ -284,8 +285,8 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy,
-  ppTyAtom, qualifiedIfaceLabel
+  TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI,
+  normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{
@@ -1384,8 +1385,8 @@ superRowExists rows subst (Super { superHead = n, superParams = ps, superOrigin 
   listLen tys /= listLen ps || superImplExists rows (ifaceTabKey so n) n tys
 
 -- The printed-name table a super-context finding renders its goals with.
-superNamed : SuperCheck -> Ref (List (Int, String))
-superNamed sc = Ref (map (p => (snd p, fst p)) sc.scRoots)
+superNamed : SuperCheck -> Ref TypeNames
+superNamed sc = Ref (typeNamesOf (map (p => (snd p, fst p)) sc.scRoots))
 
 -- The super is named by its spelling, as the checked impl's own interface is, so
 -- the text is the same on every verb and at every head.  A derived impl's remedy is
@@ -1909,21 +1910,22 @@ inferUserImplBodies env allProg ce cur decls =
   wPushAll env.teDyn.dcModule.mcCells.obls (reverseL keptCall)
   ()
 
--- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias in the head
--- is reported here, and says nothing of the type its writer meant, so the bodies are
--- checked at any type there: it is an open variable no goal is reported on.
-implBodyHead : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
-implBodyHead mctx tys =
+-- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
+-- in the head has its own report, and says nothing of the type its writer meant, so the
+-- bodies are checked at any type there: it is an open variable no goal is reported on.
+implBodyHead : ModuleCtx ->
+  IfaceRef ->
+  List Ty ->
+  (List (String, Mono), SigVars, List Mono)
+implBodyHead mctx iface tys =
   let written = implHeadMonos mctx tys
-  match openedHead mctx.mcGraph.declEnvsRef.value.deData.deAliases tys
+  match openedHead mctx iface tys
     None => written
     Some opened =>
       let names = flatMap tyVarNames tys
       let (tvMap, headSig, headMonos) = implHeadScope mctx opened
       let (own, unknown) = partition (b => contains (fst b) names) tvMap
-      mctx.mcCells.poisonedVars :=
-        flatMap (b => monoUnboundIds (snd b)) unknown
-          ++ mctx.mcCells.poisonedVars.value
+      poisonVars mctx (flatMap (b => monoUnboundIds (snd b)) unknown)
       (own, headSig, headMonos)
 
 -- The impls of [decls], each with the span a check in it that names no construct
@@ -1983,7 +1985,8 @@ inferPlainImpl env ce cur iface tys methods source =
   -- The head's variables live at a level of their own, below the module's
   -- bindings and above each body, so one that leaves the impl shows it.
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) = implBodyHead env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) =
+    implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
@@ -2034,7 +2037,8 @@ inferRequiresImpl : TcEnv ->
   Unit
 inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) = implBodyHead env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) =
+    implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
@@ -3033,7 +3037,11 @@ narrowedImplHead iface site =
         TypeVarRoot id => (id, n)
         RowVarRoot id => (effvarNameKey id, n))
       (implHeadVarRoots (implHeadVars site))
-  join " " ("impl" :: iface :: ppEach (Ref named) (Ref 0) 3 site.ibHeadMonos)
+  join
+    " "
+    ("impl"
+      :: iface
+      :: ppEach (Ref (typeNamesOf named)) (Ref 0) 3 site.ibHeadMonos)
 
 -- The constraint axis of W3-inst: every predicate this body leaves on head variables
 -- must be given by the impl.  Each goal mentioning a head variable is reduced through
@@ -3190,7 +3198,7 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   let ids = flatMap monoUnboundIds args
   let headIds = map snd roots
   let named = map (p => (snd p, fst p)) roots
-  let rendered = ppEach (Ref named) (Ref 0) 3 args
+  let rendered = ppEach (Ref (typeNamesOf named)) (Ref 0) 3 args
   let written = writtenIfaceHere mctx iface
   let pred = "\{written.wiName} \{join " " rendered}"
   if isEmptyL ids || not (anyList (i => containsI i headIds) ids) then

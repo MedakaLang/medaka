@@ -1,5 +1,5 @@
 # META
-source_lines=4191
+source_lines=4192
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -437,17 +437,14 @@ ppSeverity : Severity -> String
 ppSeverity SevError = "error"
 ppSeverity SevWarning = "warning"
 
--- Render a diagnostic as "severity: message" (loc-free, diffable against
--- the location-stripped oracle — the loc is consumed by the LSP, not this text
--- form, so the diff gate stays byte-identical).
+-- Render a diagnostic as "severity: message", without its loc.
 export
 ppDiag : Diag -> String
 ppDiag (Diag sev _ msg _ _ _) = "\{ppSeverity sev}: \{msg}"
 
 -- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
--- line is 1-based (matches the oracle's plain-text convention); col is 0-based.
--- With a loc this reproduces the OCaml oracle's carat diagnostic byte-for-byte
--- (bin/main.ml show_snippet :14-24):
+-- line is 1-based; col is 0-based.
+-- With a loc the source line and a caret follow:
 --
 --     file:line:col: message
 --       |
@@ -1121,13 +1118,19 @@ public export data FrontNaming = FrontNaming {
   fnStampedUnder : String,
 }
 
--- A single file driven and stamped under the id the loader named it.
+-- The program a verb that reads the elaborated trees back drives (`run`,
+-- `build --json`): a lone module driven and stamped under the id the loader named
+-- it, else the graph with its desugared [pairs].  `frontProgramOf` is the
+-- selection of a verb that only checks.
 export
-frontNamedFile : (String, String, List Decl) -> FrontProgram
-frontNamedFile (mid, path, raw) =
+frontNamedProgram : List (String, String, List Decl) ->
+  List (String, List Decl) ->
+  FrontProgram
+frontNamedProgram [(mid, path, raw)] _ =
   FrontNamedFile
     FrontNaming { fnDriveName = mid, fnStampedUnder = mid }
     (mid, path, raw)
+frontNamedProgram mods pairs = FrontGraph mods pairs
 
 -- How a graph's resolve verdict is reached and what a rejection drives; a
 -- single file resolve rejects is never driven, under any policy.
@@ -1225,7 +1228,6 @@ public export data FrontOutput a = FrontOutput {
   foDriven : Option a,
 }
 
--- A drive that keeps nothing beside its report and outputs.
 -- A drive that keeps the resolved program it ran over beside its report and
 -- outputs.
 keptResolved : ChainSteps ->
@@ -1566,7 +1568,7 @@ analyzeToLines runtimeSrc coreSrc progSrc =
 -- Result-returning loader + the per-module resolve/typecheck threading make
 -- "continue past a broken file" natural (no try/catch needed).
 --
--- Selfhost deviations from the OCaml model, all faithful where it matters:
+-- Two choices of the implementation:
 --   * Buckets / the last-good cache are ASSOCIATION LISTS (`List (file, …)`), not
 --     a Hashtbl/Map — the established compiler idiom (cf. lsp.mdk's `Docs`); a
 --     project opens a handful of files so linear scan is fine, and `Map` is not in
@@ -1578,8 +1580,7 @@ analyzeToLines runtimeSrc coreSrc progSrc =
 --     schemes/data are seeded) and harvests that module's own diagnostics by
 --     snapshotting the typeErrors/matchWarnings refs after its check (each module
 --     starts with a fresh `ModuleCtx`).  This keeps a private same-named helper in one
---     module from colliding with a different-typed one in another — the
---     per-module-frame property the OCaml oracle has.  Resolve uses
+--     module from colliding with a different-typed one in another.  Resolve uses
 --     the exported per-module `resolveModule` directly (it threads exports).
 
 -- A per-file bucket of diagnostics, in dependency order.  Newest pushed last.
@@ -2095,8 +2096,7 @@ bucketsResolveRejected buckets = anyList (b => resolveRejected (snd b)) buckets
 
 -- A load error (cycle / unknown module / unreadable file) is attributed to the
 -- entry file (the compiler loader returns a single Err string without a per-file
--- split, unlike the OCaml attribute_load_error; entry is the conservative
--- fallback there too for cycle/ambiguous).
+-- split).
 
 -- Load the graph rooted at `entry` (the same loader + cache + read disk-fallback
 -- analyzeProject uses) and return the ENTRY module's own top-level schemes, as that
@@ -2333,7 +2333,7 @@ classKey TrustHeld = "held"
 -- seeded ONCE and each module is checked in its OWN frame via `checkModuleFull`
 -- (only earlier modules' PUBLIC schemes/data carry forward), harvesting that
 -- module's own diagnostics from the typeErrors/matchWarnings refs.  This gives the
--- per-module isolation the OCaml oracle has, so a private helper named
+-- per-module isolation, so a private helper named
 -- the same across two modules but with different types never collides.
 -- Guard-exhaustiveness warnings still come from the RAW (pre-desugar) module decls
 -- (checkGuardExhaustiveness needs the surface `EGuards` shape, gone after desugar),
@@ -3119,8 +3119,7 @@ ifaceRowsText mid rows =
 -- ── project text entry point (diff gate) ────────────────────────────────────
 -- Render the per-file buckets as one block per file:
 --   "## FILE <path>"  followed by each diag's "severity: message" line.
--- The harness splits on the marker and sorts each file's lines, diffing against
--- the OCaml analyze_project's per-file buckets.
+-- The harness splits on the marker and sorts each file's lines.
 -- #1362: this diff-gate probe has no `--allow-internal`/trusted-root concept of
 -- its own (it is a raw multi-file diagnostics dump, not a `check` route) — kept
 -- unguarded (`allowInternal = True`, `trustedMods = []`) to preserve its prior
@@ -3156,8 +3155,8 @@ ppDiagLoc (Diag sev _ msg (Some (Loc _ sl sc _ _)) _ _) =
 
 -- ── check --json JSON shaping ────────────────────────────────────────────────
 -- Shared by medaka_cli.mdk (`medaka check --json`) and playground_main.mdk
--- (wasm playground). Field/key ordering matches OCaml/Yojson alphabetical
--- insertion so the JSON is byte-identical to `medaka check --json`:
+-- (wasm playground), so the two print the same bytes. Keys are in alphabetical
+-- order:
 --   file entry:   file, diagnostics
 --   diagnostic:   message, range, severity, source
 --   range:        end, start
@@ -3970,8 +3969,10 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
         _ => cjGraphParts target stdlibDir mods front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
 
--- The program [mods] as a front end reads it, the modules named by [unmemoed]
+-- The program [mods] a verb that only checks drives (`check`, `check --json`): a
+-- lone module under no name, else the graph, the modules named by [unmemoed]
 -- desugared outside the memo.
+export
 frontProgramOf : List (String, String, List Decl) -> List String -> FrontProgram
 frontProgramOf [m] _ = FrontFile m
 frontProgramOf mods unmemoed =
@@ -4379,8 +4380,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "perModuleWarns" ((PTuple PWild (PTuple PWild (PVar "warns")))) (EVar "warns"))
 (DData Public "FrontProgram" () ((variant "FrontFile" (ConPos (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (variant "FrontNamedFile" (ConPos (TyCon "FrontNaming") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (variant "FrontGraph" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))) ())
 (DData Public "FrontNaming" () ((variant "FrontNaming" (ConNamed (field "fnDriveName" (TyCon "String")) (field "fnStampedUnder" (TyCon "String"))))) ())
-(DTypeSig true "frontNamedFile" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "FrontProgram")))
-(DFunDef false "frontNamedFile" ((PTuple (PVar "mid") (PVar "path") (PVar "raw"))) (EApp (EApp (EVar "FrontNamedFile") (ERecordCreate "FrontNaming" ((fa "fnDriveName" (EVar "mid")) (fa "fnStampedUnder" (EVar "mid"))))) (ETuple (EVar "mid") (EVar "path") (EVar "raw"))))
+(DTypeSig true "frontNamedProgram" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "FrontProgram"))))
+(DFunDef false "frontNamedProgram" ((PList (PTuple (PVar "mid") (PVar "path") (PVar "raw"))) PWild) (EApp (EApp (EVar "FrontNamedFile") (ERecordCreate "FrontNaming" ((fa "fnDriveName" (EVar "mid")) (fa "fnStampedUnder" (EVar "mid"))))) (ETuple (EVar "mid") (EVar "path") (EVar "raw"))))
+(DFunDef false "frontNamedProgram" ((PVar "mods") (PVar "pairs")) (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EVar "pairs")))
 (DData Public "FrontPolicy" () ((variant "NeverDriveRejected" (ConPos)) (variant "CheckServedLibraries" (ConPos (TyCon "ServedLibraries"))) (variant "DriveUnblocked" (ConPos (TyCon "String") (TyCon "ChainSteps"))) (variant "DriveUnblockedServed" (ConPos (TyCon "String") (TyCon "ChainSteps") (TyCon "ServedFront"))) (variant "DriveUnblockedOf" (ConPos (TyCon "String") (TyCon "ChainSteps") (TyCon "ResolvedProgram"))) (variant "ResolvedByGate" (ConPos (TyCon "ResolvedProgram")))) ())
 (DData Public "ServedFront" () ((variant "ServedFront" (ConNamed (field "sfServed" (TyCon "ServedLibraries")) (field "sfHeaded" (TyCon "Bool")) (field "sfFull" (TyFun (TyCon "Unit") (TyCon "FrontProgram")))))) ())
 (DData Public "ChainSteps" () ((variant "RecordSteps" (ConPos)) (variant "RecordFiles" (ConPos (TyApp (TyCon "OrdMap") (TyCon "String")))) (variant "NoSteps" (ConPos))) ())
@@ -4870,7 +4872,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "sourceCheckFiles" () (ERecordCreate "CheckFiles" ((fa "cfParse" (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (fa "cfRead" (ELam (PWild) (EVar "None"))) (fa "cfSeed" (ELam (PWild PWild) (EVar "noServedLibraries"))) (fa "cfHeads" (ELam (PWild PWild PWild) (EVar "None"))) (fa "cfTrace" (EVar "None")))))
 (DTypeSig true "checkJsonFileParts" (TyFun (TyCon "CheckFiles") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "CheckDrive")))))))))))
 (DFunDef false "checkJsonFileParts" ((PVar "files") (PVar "allowInternal") (PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "stdlibDir")) (EBlock (DoLet false false (PVar "src") (EMatch (EApp (EFieldAccess (EVar "files") "cfRead") (EVar "target")) (arm (PCon "Some" (PVar "held")) () (EVar "held")) (arm (PCon "None") () (EApp (EVar "readFileSafe") (EVar "target"))))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesUsing") (EFieldAccess (EVar "files") "cfParse")) (EFieldAccess (EVar "files") "cfRead")) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (ETuple (EApp (EApp (EApp (EApp (EVar "cjLoadFailure") (EVar "target")) (EVar "src")) (EVar "stdlibDir")) (EVar "le")) (EVar "True") (EVar "None"))) (arm (PCon "Ok" (PTuple (PVar "modsWithPath") (PVar "notes"))) () (EBlock (DoLet false false (PVar "mods") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "served") (EApp (EApp (EFieldAccess (EVar "files") "cfSeed") (EVar "ownedStdlib")) (EVar "modsWithPath"))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EVar "target")) (EVar "roots"))) (DoLet false false (PVar "inputs") (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (fa "diTrace" (EFieldAccess (EVar "files") "cfTrace"))))) (DoLet false false (PVar "headed") (EApp (EApp (EApp (EFieldAccess (EVar "files") "cfHeads") (EVar "inputs")) (EVar "served")) (EVar "modsWithPath"))) (DoLet false false (PVar "loaded") (EApp (EApp (EVar "optionOr") (EVar "modsWithPath")) (EVar "headed"))) (DoLet false false (PVar "unmemoed") (EIf (EApp (EVar "isSome") (EVar "headed")) (EFieldAccess (EVar "served") "slIds") (EListLit))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (EApp (EVar "checkDriveReport") (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EApp (EApp (EApp (EVar "DriveUnblockedServed") (EVar "chainKey")) (EVar "NoSteps")) (ERecordCreate "ServedFront" ((fa "sfServed" (EVar "served")) (fa "sfHeaded" (EApp (EVar "isSome") (EVar "headed"))) (fa "sfFull" (ELam (PWild) (EApp (EApp (EVar "frontProgramOf") (EVar "modsWithPath")) (EListLit)))))))) (fa "fiProgram" (EApp (EApp (EVar "frontProgramOf") (EVar "loaded")) (EVar "unmemoed"))))))) (DoLet false false (PTuple (PVar "cj") (PVar "hasErr")) (EMatch (EVar "modsWithPath") (arm (PList (PTuple PWild PWild (PVar "decls"))) () (EApp (EApp (EApp (EApp (EVar "cjSingleParts") (EVar "target")) (EVar "src")) (EVar "decls")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "cjGraphParts") (EVar "target")) (EVar "stdlibDir")) (EVar "mods")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (ETuple (EApp (EApp (EVar "cjWithOverrideNotes") (EVar "notes")) (EVar "cj")) (EVar "hasErr") (EFieldAccess (EVar "front") "foDriven")))))))))
-(DTypeSig false "frontProgramOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "FrontProgram"))))
+(DTypeSig true "frontProgramOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "FrontProgram"))))
 (DFunDef false "frontProgramOf" ((PList (PVar "m")) PWild) (EApp (EVar "FrontFile") (EVar "m")))
 (DFunDef false "frontProgramOf" ((PVar "mods") (PVar "unmemoed")) (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EApp (EVar "desugarGraphSkipping") (EVar "unmemoed")) (EVar "mods"))))
 (DTypeSig true "checkJsonText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool"))))))))
@@ -5096,8 +5098,9 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "perModuleWarns" ((PTuple PWild (PTuple PWild (PVar "warns")))) (EVar "warns"))
 (DData Public "FrontProgram" () ((variant "FrontFile" (ConPos (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (variant "FrontNamedFile" (ConPos (TyCon "FrontNaming") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (variant "FrontGraph" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))) ())
 (DData Public "FrontNaming" () ((variant "FrontNaming" (ConNamed (field "fnDriveName" (TyCon "String")) (field "fnStampedUnder" (TyCon "String"))))) ())
-(DTypeSig true "frontNamedFile" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "FrontProgram")))
-(DFunDef false "frontNamedFile" ((PTuple (PVar "mid") (PVar "path") (PVar "raw"))) (EApp (EApp (EVar "FrontNamedFile") (ERecordCreate "FrontNaming" ((fa "fnDriveName" (EVar "mid")) (fa "fnStampedUnder" (EVar "mid"))))) (ETuple (EVar "mid") (EVar "path") (EVar "raw"))))
+(DTypeSig true "frontNamedProgram" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "FrontProgram"))))
+(DFunDef false "frontNamedProgram" ((PList (PTuple (PVar "mid") (PVar "path") (PVar "raw"))) PWild) (EApp (EApp (EVar "FrontNamedFile") (ERecordCreate "FrontNaming" ((fa "fnDriveName" (EVar "mid")) (fa "fnStampedUnder" (EVar "mid"))))) (ETuple (EVar "mid") (EVar "path") (EVar "raw"))))
+(DFunDef false "frontNamedProgram" ((PVar "mods") (PVar "pairs")) (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EVar "pairs")))
 (DData Public "FrontPolicy" () ((variant "NeverDriveRejected" (ConPos)) (variant "CheckServedLibraries" (ConPos (TyCon "ServedLibraries"))) (variant "DriveUnblocked" (ConPos (TyCon "String") (TyCon "ChainSteps"))) (variant "DriveUnblockedServed" (ConPos (TyCon "String") (TyCon "ChainSteps") (TyCon "ServedFront"))) (variant "DriveUnblockedOf" (ConPos (TyCon "String") (TyCon "ChainSteps") (TyCon "ResolvedProgram"))) (variant "ResolvedByGate" (ConPos (TyCon "ResolvedProgram")))) ())
 (DData Public "ServedFront" () ((variant "ServedFront" (ConNamed (field "sfServed" (TyCon "ServedLibraries")) (field "sfHeaded" (TyCon "Bool")) (field "sfFull" (TyFun (TyCon "Unit") (TyCon "FrontProgram")))))) ())
 (DData Public "ChainSteps" () ((variant "RecordSteps" (ConPos)) (variant "RecordFiles" (ConPos (TyApp (TyCon "OrdMap") (TyCon "String")))) (variant "NoSteps" (ConPos))) ())
@@ -5587,7 +5590,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "sourceCheckFiles" () (ERecordCreate "CheckFiles" ((fa "cfParse" (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (fa "cfRead" (ELam (PWild) (EVar "None"))) (fa "cfSeed" (ELam (PWild PWild) (EVar "noServedLibraries"))) (fa "cfHeads" (ELam (PWild PWild PWild) (EVar "None"))) (fa "cfTrace" (EVar "None")))))
 (DTypeSig true "checkJsonFileParts" (TyFun (TyCon "CheckFiles") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "CheckDrive")))))))))))
 (DFunDef false "checkJsonFileParts" ((PVar "files") (PVar "allowInternal") (PVar "rsrc") (PVar "csrc") (PVar "target") (PVar "stdlibDir")) (EBlock (DoLet false false (PVar "src") (EMatch (EApp (EFieldAccess (EVar "files") "cfRead") (EVar "target")) (arm (PCon "Some" (PVar "held")) () (EVar "held")) (arm (PCon "None") () (EApp (EVar "readFileSafe") (EVar "target"))))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesUsing") (EFieldAccess (EVar "files") "cfParse")) (EFieldAccess (EVar "files") "cfRead")) (EVar "target")) (EVar "roots")) (arm (PCon "Err" (PVar "le")) () (ETuple (EApp (EApp (EApp (EApp (EVar "cjLoadFailure") (EVar "target")) (EVar "src")) (EVar "stdlibDir")) (EVar "le")) (EVar "True") (EVar "None"))) (arm (PCon "Ok" (PTuple (PVar "modsWithPath") (PVar "notes"))) () (EBlock (DoLet false false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PVar "served") (EApp (EApp (EFieldAccess (EVar "files") "cfSeed") (EVar "ownedStdlib")) (EVar "modsWithPath"))) (DoLet false false (PVar "chainKey") (EApp (EApp (EVar "chainKeyOf") (EVar "target")) (EVar "roots"))) (DoLet false false (PVar "inputs") (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (fa "diTrace" (EFieldAccess (EVar "files") "cfTrace"))))) (DoLet false false (PVar "headed") (EApp (EApp (EApp (EFieldAccess (EVar "files") "cfHeads") (EVar "inputs")) (EVar "served")) (EVar "modsWithPath"))) (DoLet false false (PVar "loaded") (EApp (EApp (EVar "optionOr") (EVar "modsWithPath")) (EVar "headed"))) (DoLet false false (PVar "unmemoed") (EIf (EApp (EVar "isSome") (EVar "headed")) (EFieldAccess (EVar "served") "slIds") (EListLit))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (EApp (EVar "checkDriveReport") (EVar "chainKey"))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EVar "inputs")) (fa "fiAllowInternal" (EVar "allowInternal")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EApp (EApp (EApp (EVar "DriveUnblockedServed") (EVar "chainKey")) (EVar "NoSteps")) (ERecordCreate "ServedFront" ((fa "sfServed" (EVar "served")) (fa "sfHeaded" (EApp (EVar "isSome") (EVar "headed"))) (fa "sfFull" (ELam (PWild) (EApp (EApp (EVar "frontProgramOf") (EVar "modsWithPath")) (EListLit)))))))) (fa "fiProgram" (EApp (EApp (EVar "frontProgramOf") (EVar "loaded")) (EVar "unmemoed"))))))) (DoLet false false (PTuple (PVar "cj") (PVar "hasErr")) (EMatch (EVar "modsWithPath") (arm (PList (PTuple PWild PWild (PVar "decls"))) () (EApp (EApp (EApp (EApp (EVar "cjSingleParts") (EVar "target")) (EVar "src")) (EVar "decls")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "front") "foDiags")))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "cjGraphParts") (EVar "target")) (EVar "stdlibDir")) (EVar "mods")) (EFieldAccess (EVar "front") "foDiags"))))) (DoExpr (ETuple (EApp (EApp (EVar "cjWithOverrideNotes") (EVar "notes")) (EVar "cj")) (EVar "hasErr") (EFieldAccess (EVar "front") "foDriven")))))))))
-(DTypeSig false "frontProgramOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "FrontProgram"))))
+(DTypeSig true "frontProgramOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "FrontProgram"))))
 (DFunDef false "frontProgramOf" ((PList (PVar "m")) PWild) (EApp (EVar "FrontFile") (EVar "m")))
 (DFunDef false "frontProgramOf" ((PVar "mods") (PVar "unmemoed")) (EApp (EApp (EVar "FrontGraph") (EVar "mods")) (EApp (EApp (EVar "desugarGraphSkipping") (EVar "unmemoed")) (EVar "mods"))))
 (DTypeSig true "checkJsonText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool"))))))))

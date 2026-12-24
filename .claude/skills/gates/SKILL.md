@@ -42,7 +42,8 @@ deliberately NOT repeated here, so there is only one copy to drift.
 ⚠️ **[G-PIN-DRAIN]** DRAINED must-fail pin: prefer RE-POINTING at a regression gate over
 deleting. Derive the destination — a gate already owning siblings of that bug class.
 
-🚨 **[G-DRAIN-INVISIBLE]** Invisible locally — `test/preflight.sh` never maps `soundness`. A
+🚨 **[G-DRAIN-INVISIBLE]** Mostly invisible locally — preflight derives the must-fail gate
+for a `compiler/types/` change only. A
 failed must-fail step skips later steps in that job (`typecheck_compiler_source.sh`, C3b) — read
 the step list:
 ```sh

@@ -210,9 +210,10 @@ roster = [
   ("fs_host", NoAssertions),
   ("fs_links_test", Runs 14),
   (
-    "fs_test",
-    Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw", "runCommand"]),
+    "fs_system_test",
+    Refused 0 (externs ["fileOpenReadRaw", "runCommand"]),
   ),
+  ("fs_test", Refused 1 (externs ["fileOpenReadRaw", "fileOpenWriteRaw"])),
   (
     "fs_times_test",
     Ledgered 25 [

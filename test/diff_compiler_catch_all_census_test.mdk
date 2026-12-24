@@ -223,7 +223,7 @@ barCtor t = if startsWith "|" t then upperName (trimLeft (drop 1 t)) else None
 -- Character helpers, mirroring the census regexes.
 
 isNameChar : Char -> Bool
-isNameChar c = isAlphaNumAscii c || c == '_' || c == '\''
+isNameChar c = isIdentChar c || c == '\''
 
 isIdentChar : Char -> Bool
 isIdentChar c = isAlphaNumAscii c || c == '_'

@@ -73,7 +73,7 @@ headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List K
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
 implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
-implBodyHead : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> (List (String, Mono), SigVars, List Mono)
 implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)
@@ -135,7 +135,7 @@ substParams : List String -> List (String, Ty) -> List Ty
 superHeadCovers : List Ty -> List Ty -> Bool
 superHeadStep : Ty -> Ty -> MStep String Ty Ty
 superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
-superNamed : SuperCheck -> Ref (List (Int, String))
+superNamed : SuperCheck -> Ref TypeNames
 superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
 typeVarNames : List (String, Mono) -> List (Int, String)
 uOblIsDecidableNow : GraphCtx -> UObligation -> Bool

@@ -99,7 +99,8 @@ subjectInputs g seed0 imported xs0 = go seed0 xs0
     go seed ((mid, ds) :: rest) =
       let names = omFromNames (if isEmptyL rest then imported else []) omEmpty
       let selected = filter (row => omHasKey (fst row) names) seed
-      let ms = { seedFromBindings [] selected | msImportedNames = names }
+      let ms =
+        { seedFromBindings [] selected omEmpty | msImportedNames = names }
       let (b, marked, _, _, mctx) =
         checkModuleFullDiags g mid ms oracleAccEmpty [] ds
       match rest

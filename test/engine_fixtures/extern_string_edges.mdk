@@ -1,0 +1,55 @@
+-- What the `String` externs answer at the edges of their domains: positions before
+-- the first character and past the last, reversed ranges, positions no i32 or i31
+-- holds, and bytes that are not UTF-8. Ill-formed bytes give one U+FFFD for each
+-- maximal subpart (Unicode 17, section 3.9): a byte that starts no sequence, or
+-- the longest prefix of a sequence that could still have been completed.
+
+-- One, two, three, four and one bytes: characters start at 0, 1, 3, 6 and 10.
+text : String
+text = "aé漢😀z"
+
+slices : List (Int, Int) -> List String
+slices ranges = map ((lo, hi) => stringSlice lo hi text) ranges
+
+decoded : List Int -> (String, Bool)
+decoded bytes =
+  let array = arrayFromList bytes
+  let s = stringFromUtf8Bytes array
+  (s, byteBlockToString (byteBlockFromIntArray array) == s)
+
+main =
+  println "stringSlice inside: \{debug (slices [(0, 5), (1, 4), (2, 2), (4, 5)])}"
+  println "stringSlice clamped: \{debug
+    (slices [
+      (-3, 1), (4, 9), (5, 9), (3, 1), (intMinBound, intMaxBound),
+      (4, 4294967296), (4294967296, 4294967297), (1073741824, intMaxBound),
+      (-4294967295, 1)
+    ])}"
+  println "stringSlice of an empty string: \{debug (stringSlice 0 1 "")}"
+  println "stringSliceBytes: \{debug
+    (map
+      ((lo, hi) => stringSliceBytes lo hi text)
+      [(0, 0), (11, 11), (0, 11), (1, 3), (6, 10)])}"
+  -- A codepoint times eight, plus its width; 0 outside the string.
+  println "stringCodepointAtByte: \{map
+    (stringCodepointAtByte text)
+    [0, 1, 3, 6, 10, 11, -1, 1073741824, 4294967296, intMaxBound, intMinBound]}"
+  each
+    (bytes => println "\{debug bytes}: \{debug (decoded bytes)}")
+    [
+      [],
+      [0],
+      [0x80],
+      [0xc0, 0x80],
+      [0xc3],
+      [0xc3, 0xa9],
+      [0xe0, 0x80, 0x80],
+      [0xe1, 0x80, 0x41],
+      [0xed, 0xa0, 0x80],
+      [0xf0, 0x9f, 0x98],
+      [0xf0, 0x9f, 0x98, 0x80],
+      [0xf4, 0x8f, 0xbf, 0xbf],
+      [0xf4, 0x90, 0x80, 0x80],
+      [0xff, 0xfe],
+      [0x141, 0x42 - 256, 0x40000043, intMinBound + 0x44],
+    ]

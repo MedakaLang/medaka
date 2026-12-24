@@ -1348,7 +1348,8 @@ The number of elements.
 arrayMake : Int -> a -> Array a
 ```
 
-A new array of the given length, every element a copy of the value.
+A new array of the given length, every element a copy of the value. A
+negative length panics.
 
 ### `arrayMakeWith`
 
@@ -1357,7 +1358,7 @@ arrayMakeWith : Int -> (Int -> <e> a) -> <e> Array a
 ```
 
 A new array of the given length whose element at each index is the
-function applied to that index.
+function applied to that index. A negative length panics.
 
 ### `arrayCopy`
 

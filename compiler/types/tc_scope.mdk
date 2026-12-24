@@ -106,7 +106,10 @@ import frontend.visibility.{
   AliasSite(..),
   aliasImportSites,
   aliasMethodLoc,
+  carriedPaths,
+  ExportView(..),
   explicitOverWild,
+  exportedValueNames,
   isSubjectIn,
   subjectOf,
   useModId,
@@ -242,12 +245,14 @@ importFormRows path depRows = match importedBindings path
   None => depRows
   Some bindings => flatMap (b => resolveMemberRows b depRows) bindings
 
--- Each local spelling carries the facts of the binding its import selected.
+-- Each local spelling carries the facts of the binding its import selected, and
+-- [suppliers] the declaration that binding is.
 export
 seedFromBindings : List (String, Scheme) ->
   List (String, ExportBinding) ->
+  OrdMap (Option String) ->
   ModuleSeed
-seedFromBindings base selected = ModuleSeed {
+seedFromBindings base selected suppliers = ModuleSeed {
   msSchemes =
     base ++ map ((name, binding) => (name, binding.xbScheme)) selected,
   msImportedValues =
@@ -267,6 +272,7 @@ seedFromBindings base selected = ModuleSeed {
         ((name, binding) => if binding.xbExtern then [name] else [])
         selected)
       omEmpty,
+  msSuppliers = Some suppliers,
 }
 
 -- The declarations of [n] visible at ordinal [cur], in ordinal order.
@@ -421,8 +427,6 @@ aliasMethodNames decls names =
 -- values and an `import m.{…m's methods…}` is appended beside it, so the origin name is
 -- in scope for the occurrence `resolveAliasMethodSpellings` resolves it to.  A member
 -- alias's `DUse` loses the member in that same restore, after inference.
--- Beside the rewritten modules it returns each module's admissions, which the drive's
--- mint installs (`GraphCtx.graphAdmittedMethodsRef`, read by `admittedIn`).
 --
 -- Each importer reads a module's method set under `frontend.visibility.viewFor`
 -- [siblings]: a test sibling reads its subject's full set, every other importer the
@@ -431,11 +435,12 @@ export
 renameAliasedMethods : List SiblingPair ->
   List Decl ->
   List (String, List Decl) ->
-  (OrdMap (List (String, String)), List (String, List Decl))
+  List (String, List Decl)
 renameAliasedMethods siblings coreDecls modules =
   let coreEntry = ("core", declMethodNames coreDecls)
   let coreIfaces = addIfaceRows "core" coreDecls omEmpty
-  let sets = methodsPerMidGo siblings [coreEntry] coreIfaces modules
+  let values _ = exportedValuesPerMid (("core", coreDecls) :: modules)
+  let sets = methodsPerMid siblings values [coreEntry] coreIfaces modules
   let exported = coreEntry :: map ((m, e, _) => (m, e)) sets
   let fulls = map ((m, _, f) => (m, f)) sets
   let seenBy importer = match subjectOf siblings importer
@@ -443,28 +448,7 @@ renameAliasedMethods siblings coreDecls modules =
     Some s => match lookupAssoc s fulls
       Some full => (s, full) :: exported
       None => exported
-  let admitted =
-    omFromPairs
-      (map
-        ((mid, prog) => (mid, synthesizedAdmissions (seenBy mid) prog))
-        modules)
-      omEmpty
-  (admitted, map (p => renameAliasedMethodsIn (seenBy (fst p)) p) modules)
-
--- Every method of an alias-imported module, the names `deAliasMethodImports` admits.
--- The seed never sees that synthetic import (`explicitOverWild`), so `importSeed` reads
--- this only to leave a written import of one of those methods without a supplier.
-synthesizedAdmissions : List (String, List String) ->
-  List Decl ->
-  List (String, String)
-synthesizedAdmissions _ [] = []
-synthesizedAdmissions mm ((DAttrib _ d) :: rest) =
-  synthesizedAdmissions mm (d :: rest)
-synthesizedAdmissions mm ((DUse _ (path@(UseAlias _ _)) _) :: rest) =
-  let mid = useModId path
-  let methods = optionOr [] (lookupAssoc mid mm)
-  map (n => (mid, n)) methods ++ synthesizedAdmissions mm rest
-synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
+  map (p => renameAliasedMethodsIn (seenBy (fst p)) p) modules
 
 -- A module's method set is what it DECLARES *plus what it RE-EXPORTS*, folded in
 -- dependency-first (loader) order so a re-export resolves against its source's
@@ -480,29 +464,61 @@ synthesizedAdmissions mm (_ :: rest) = synthesizedAdmissions mm rest
 -- `unbound variable '<alias>'`.
 -- [ifaces] folds each module's interface rows beside, for `export import m.{I}`.
 -- Each row is (module, exported set, full set); the full set differs only for a test
--- subject, whose sibling also reads what its plain imports carry.
-methodsPerMidGo : List SiblingPair ->
+-- subject, whose sibling also reads what its plain imports carry.  [values] gives each
+-- module's exported value names.  A name the subject carries both as a method and as a
+-- value is ambiguous to its sibling, so it is no method of the full set: listed there,
+-- the import written beside an alias would bind the carried value over the sibling's
+-- own import of the name.
+methodsPerMid : List SiblingPair ->
+  (Unit -> OrdMap (List (String, Unit))) ->
   List (String, List String) ->
   OrdMap (List (String, List String)) ->
   List (String, List Decl) ->
   List (String, List String, List String)
-methodsPerMidGo _ _ _ [] = []
-methodsPerMidGo siblings acc ifaces ((mid, decls) :: rest) =
-  let names = declMethodNames decls ++ reexportedMethodNames acc ifaces decls
-  let exported = aliasMethodNames decls names
-  let full =
-    if isSubjectIn siblings mid then
+methodsPerMid siblings values = go
+  where
+    fullSet acc ifaces decls =
+      let carriedValues =
+        omFromNames
+          (carriedValueNames (values ()) (carriedPaths FullView decls))
+          omEmpty
+      let carried =
+        reexportedMethodNames acc ifaces decls
+          ++ siblingCarriedMethodNames acc ifaces decls
       aliasMethodNames
         decls
-        (names ++ siblingCarriedMethodNames acc ifaces decls)
-    else
-      exported
-  (mid, exported, full)
-    :: methodsPerMidGo
-      siblings
-      ((mid, exported) :: acc)
-      (addIfaceRows mid decls ifaces)
-      rest
+        (declMethodNames decls
+          ++ filterList (n => not (omHasKey n carriedValues)) carried)
+    go _ _ [] = []
+    go acc ifaces ((mid, decls) :: rest) =
+      let names =
+        declMethodNames decls ++ reexportedMethodNames acc ifaces decls
+      let exported = aliasMethodNames decls names
+      let full =
+        if isSubjectIn siblings mid then fullSet acc ifaces decls else exported
+      (mid, exported, full)
+        :: go ((mid, exported) :: acc) (addIfaceRows mid decls ifaces) rest
+
+-- Each module's exported value names, what its `export import`s carry included.
+-- [modules] is in dependency order, so a source's row is there before its re-exporter.
+exportedValuesPerMid : List (String, List Decl) -> OrdMap (List (String, Unit))
+exportedValuesPerMid modules =
+  fold
+    (acc (mid, decls) =>
+      let names =
+        exportedValueNames decls
+          ++ carriedValueNames acc (carriedPaths ExportedView decls)
+      omInsert mid (map (n => (n, ())) (dedup names)) acc)
+    omEmpty
+    modules
+
+-- The value names [paths] bring, given each source module's [values].
+carriedValueNames : OrdMap (List (String, Unit)) -> List UsePath -> List String
+carriedValueNames values paths =
+  flatMap
+    (p =>
+      map fst (importFormRows p (optionOr [] (omLookup (useModId p) values))))
+    paths
 
 -- Only a MODULE alias is rewritten before inference (`deAliasMethodImports`).  A
 -- member alias reaches inference as written, so `import m.{mth as loc}` binds `loc`
@@ -516,10 +532,9 @@ renameAliasedMethodsIn methodsPerMid (mid, prog) =
 
 -- `import m as A` is kept (its non-method values are still `A.f`) and gains a sibling
 -- `import m.{…m's methods…}`, the origin name `resolveAliasMethodSpellings` resolves
--- `A.area` to once inference is done.  The rewrite is recorded in
--- `graphAdmittedMethodsRef` (`synthesizedAdmissions`), because the resolver never saw
--- it.  The added import keeps the alias import's path and location, which is how the
--- method scope ladder tells it from a written one (`writtenImportsOf`).
+-- `A.area` to once inference is done.  The added import keeps the alias import's path
+-- and location, which is how every reader of the imports, the seed included, tells it
+-- from a written one (`writtenImportsOf`): it binds no name.
 deAliasMethodImports : List (String, List String) -> Decl -> List Decl
 deAliasMethodImports mm (DAttrib attrs d) =
   map (DAttrib attrs) (deAliasMethodImports mm d)
@@ -547,7 +562,7 @@ declMethodNamesOf _ = []
 
 -- The import seed's rows for [prog], one import at a time, under
 -- `explicitOverWild`.  A row with a supplier binds its name; one without (a
--- method admitted for dispatch) binds nothing.  An explicit `import core …`
+-- mangled twin) binds nothing.  An explicit `import core …`
 -- binds every local it names, though the seed holds a row only for a rename:
 -- the base seed already holds core's names under their own spellings.  Each
 -- local enters the rule as a binding row that seeds nothing.
@@ -1199,7 +1214,7 @@ anyUsePathBinds gctx me xs0 reach n c = go xs0
 --   * the dependency's row CARRIES *that declaration* of the name — asked of
 --     `meExports`, the graph's (module id → name → declaring `Ident`)
 --     index, so a re-export chain resolves transitively and by identity.
---     "carries", not "exports": the row has no `pub` filter (F3, `declMethodIdentsOf`).
+--     "carries": what the module declares and exports, and what it re-exports.
 --
 -- The second conjunct is not a bare-INTERFACE-NAME comparison, because interface names
 -- are NOT globally unique, and a spelling compare mis-witnesses in two ways:
@@ -1259,16 +1274,13 @@ usePathWitnesses gctx me path reach n (ident, (iface, _, _, _)) =
 -- Does [dep]'s row, as module [me] reads it (`importerMethodRows`), carry a method
 -- spelled [n] whose DECLARATION is [ident]?
 --
--- "Row carries", not "dep exports": the row has no `pub` filter, so it also holds a
--- private interface's methods (F3, `declMethodIdentsOf`).
---
 -- A per-`dep` miss is the honest answer to "this dependency's row does not carry that
 -- declaration".  A miss does not always decline: the ladder decides on exactly one
 -- witnessed declaration, so dropping one of two witnesses turns "2 → undecided" into
 -- "1 → that one".  A wholesale miss — the index absent — is a programming error;
 -- `meExports` lives on `DeclEnvs`, which the one Module-mode driver entry
 -- (`graphPreamble`) overwrites whole and nothing resets in between.
--- Reads [dep]'s method row as [me] sees it: private methods included, despite the name.
+-- A private interface's methods are in the row only when [me] is [dep]'s test sibling.
 depExportsMethodIdent : GraphCtx -> String -> String -> String -> Ident -> Bool
 depExportsMethodIdent gctx me dep n ident =
   exportsIdentFor n ident (importerMethodRows gctx me dep)

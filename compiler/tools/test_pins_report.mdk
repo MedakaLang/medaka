@@ -8,7 +8,6 @@ import tools.prop_runner.{
   PropFailureKind(..),
   propResultStatus,
   propResultFailureKind,
-  propResultCounterexample,
   propResultDetail,
   propResultEngine,
   propResultName,
@@ -46,8 +45,7 @@ propObservation : PropResult -> PinObservation
 propObservation raw = match propResultStatus raw
   PropPassedResult => PinPassed
   PropFailedResult => match propResultFailureKind raw
-    Some PropLawFalse =>
-      PinLawFailure (withoutPrinted (propResultCounterexample raw))
+    Some PropLawFalse => PinLawFailure (withoutPrinted (propResultDetail raw))
     _ => PinRuntimeError (propResultDetail raw)
   PropErroredResult => PinRuntimeError (propResultDetail raw)
 

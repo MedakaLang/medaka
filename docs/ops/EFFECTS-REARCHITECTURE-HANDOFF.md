@@ -94,14 +94,9 @@ it.
   instantiates to is poisoned. Poison now propagates through variable binding
   (`propagatePoison`), which is what makes an applied occurrence's result
   variable quiet too. The resolver counts interface methods as value exports,
-  and typecheck's own alias pass (`deAliasMethodImports`, run/build path only)
-  synthesizes admissions the resolver never saw: every method of an
-  alias-imported module, and a member-aliased method with its alias dropped.
-  The pass records them per module in `graphAdmittedMethodsRef`
-  (`synthesizedAdmissions`), and the import seed never counts an admission as
-  a supplier. Shadow cell I22 (`{size as sz}` beside `fmod.{size}`) is what
-  caught the first cut, which keyed on the alias import's location and missed
-  the member-alias rewrite.
+  and typecheck's own alias pass (`deAliasMethodImports`) adds an import of
+  every method of an alias-imported module, which binds no name: the import seed
+  reads the written imports only (`writtenImportsOf`).
 - *Diagnostic quality:* the new inclusion judgment had replaced several
   site-specific laundering messages with one generic sentence. It now has one
   message that names what escaped (concrete labels, or the caller's whole row)
@@ -1477,7 +1472,7 @@ the emitter fixpoint, `soundness`, `wasm`, `inlang`, `seed-health`,
 `ci-gen-drift`, `gate-balance`, `gate-budget` and `gate-cost` all succeeded.
 Locally on the same head: strict closure clean, whole-source typecheck PASS,
 C3a/C3b yes, matrix 28/28, 52 gates green (perf, Ir-scaling and llvm
-included). A PR run is narrowed by the change→gate map; the merge queue runs the
+included). A PR run is narrowed by the gates' own `sources`; the merge queue runs the
 whole suite.
 
 Before the recursive carrier additions: 69 binding, 26 solver, 5 value and 3 repr

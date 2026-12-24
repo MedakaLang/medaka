@@ -1,3 +1,4 @@
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/integer.h"
 #include "vm/opcodes.h"
@@ -71,7 +72,7 @@ static int repeated_small_results(void) {
 }
 
 int vm_integer_test(void) {
-  if (!cached_boxes() || !repeated_small_results()) goto fail;
+  if (!cached_boxes() || !repeated_small_results()) FAIL();
   const struct { unsigned op; int64_t input, expected; } cases[] = {
     {MDK_BC_U8_TRUNCATE, -1, 255}, {MDK_BC_U8_TRUNCATE, 256, 0},
     {MDK_BC_U16_TRUNCATE, -1, 65535}, {MDK_BC_U16_TRUNCATE, 65536, 0},
@@ -86,7 +87,7 @@ int vm_integer_test(void) {
     {MDK_BC_I32_TO_INT, INT32_MIN, INT32_MIN}, {MDK_BC_I32_TO_INT, INT32_MAX, INT32_MAX},
   };
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    if (!scalar_case(cases[i].op, cases[i].input, cases[i].expected)) goto fail;
+    if (!scalar_case(cases[i].op, cases[i].input, cases[i].expected)) FAIL();
   if (!rejects(MDK_BC_U8_TO_INT, scalar(-1), 0) ||
       !rejects(MDK_BC_U8_TO_INT, scalar(256), 0) ||
       !rejects(MDK_BC_U16_TO_INT, scalar(-1), 0) ||
@@ -94,25 +95,25 @@ int vm_integer_test(void) {
       !rejects(MDK_BC_U32_TO_INT, scalar(-1), 0) ||
       !rejects(MDK_BC_U32_TO_INT, scalar(INT64_C(4294967296)), 0) ||
       !rejects(MDK_BC_I32_TO_INT, scalar(INT64_C(2147483648)), 0) ||
-      !rejects(MDK_BC_I32_TO_INT, scalar(-INT64_C(2147483649)), 0)) goto fail;
+      !rejects(MDK_BC_I32_TO_INT, scalar(-INT64_C(2147483649)), 0)) FAIL();
 
   mdk_vm_word a = box(MDK_U64_TAG, UINT64_C(0xf0f0000000000001));
   mdk_vm_word b = box(MDK_U64_TAG, UINT64_C(0x0ff0ffffffffffff));
   mdk_vm_word top = box(MDK_U64_TAG, UINT64_MAX);
   mdk_vm_word signed_box = box(MDK_I64_TAG, UINT64_C(0x8000000000000001));
-  if (!a || !b || !top || !signed_box) goto fail;
+  if (!a || !b || !top || !signed_box) FAIL();
   if (!box_case(MDK_BC_U64_TRUNCATE, scalar(-1), 0, MDK_U64_TAG, UINT64_MAX) ||
       !box_case(MDK_BC_U64_AND, a, b, MDK_U64_TAG, UINT64_C(0x00f0000000000001)) ||
       !box_case(MDK_BC_U64_OR, a, b, MDK_U64_TAG, UINT64_C(0xfff0ffffffffffff)) ||
       !box_case(MDK_BC_U64_XOR, a, b, MDK_U64_TAG, UINT64_C(0xff00fffffffffffe)) ||
       !box_case(MDK_BC_U64_MUL_HIGH, top, top, MDK_U64_TAG, UINT64_C(0xfffffffffffffffe)) ||
       !box_case(MDK_BC_I64_FROM_BITS, a, 0, MDK_I64_TAG, UINT64_C(0xf0f0000000000001)) ||
-      !box_case(MDK_BC_I64_TO_BITS, signed_box, 0, MDK_U64_TAG, UINT64_C(0x8000000000000001))) goto fail;
+      !box_case(MDK_BC_I64_TO_BITS, signed_box, 0, MDK_U64_TAG, UINT64_C(0x8000000000000001))) FAIL();
   mdk_vm_word input[] = {top}, out = 0;
-  if (!mdk_vm_integer(MDK_BC_U64_TO_INT, input, &out) || out != scalar(-1)) goto fail;
+  if (!mdk_vm_integer(MDK_BC_U64_TO_INT, input, &out) || out != scalar(-1)) FAIL();
   input[0] = a;
   if (!mdk_vm_integer(MDK_BC_I64_FROM_BITS, input, &out) ||
-      !box_case(MDK_BC_I64_TO_BITS, out, 0, MDK_U64_TAG, UINT64_C(0xf0f0000000000001))) goto fail;
+      !box_case(MDK_BC_I64_TO_BITS, out, 0, MDK_U64_TAG, UINT64_C(0xf0f0000000000001))) FAIL();
   const struct { int64_t n; uint64_t left, right; } shifts[] = {
     {-1, 0, 0}, {0, UINT64_MAX, UINT64_MAX},
     {63, UINT64_C(0x8000000000000000), 1}, {64, 0, 0},
@@ -120,7 +121,7 @@ int vm_integer_test(void) {
   };
   for (size_t i = 0; i < sizeof(shifts) / sizeof(shifts[0]); ++i)
     if (!box_case(MDK_BC_U64_SHL, top, scalar(shifts[i].n), MDK_U64_TAG, shifts[i].left) ||
-        !box_case(MDK_BC_U64_SHR, top, scalar(shifts[i].n), MDK_U64_TAG, shifts[i].right)) goto fail;
+        !box_case(MDK_BC_U64_SHR, top, scalar(shifts[i].n), MDK_U64_TAG, shifts[i].right)) FAIL();
   if (!rejects(MDK_BC_U8_TRUNCATE, a, 0) ||
       !rejects(MDK_BC_U64_TRUNCATE, a, 0) ||
       !rejects(MDK_BC_U64_TO_INT, scalar(1), 0) ||
@@ -128,7 +129,7 @@ int vm_integer_test(void) {
       !rejects(MDK_BC_U64_SHL, a, b) ||
       !rejects(MDK_BC_I64_FROM_BITS, signed_box, 0) ||
       !rejects(MDK_BC_I64_TO_BITS, a, 0) ||
-      !rejects(MDK_BC_U64_TO_INT, 0, 0)) goto fail;
+      !rejects(MDK_BC_U64_TO_INT, 0, 0)) FAIL();
   return 0;
 fail:
   fprintf(stderr, "VM integer primitive regression failed\n");

@@ -28,8 +28,8 @@
 -- ⚠️ These four sibling fixtures (num/eq/ord/semigroup) discriminate a PER-CLASS gate
 -- that has gone off. They do NOT discriminate a swapped presence FIELD (bcOrdPresent
 -- read where bcEqPresent was meant): in any prelude-loaded program all four bits are
--- True together, so a swap is unobservable here by construction. Nothing in this tree
--- can see that swap while the prelude is the only source of the four classes.
+-- True together, so a swap is unobservable here by construction. That swap is the
+-- subject of `tc_solve_test` ("each operator class answers for itself").
 data Blob = Blob Int
 
 twice : Blob -> Blob

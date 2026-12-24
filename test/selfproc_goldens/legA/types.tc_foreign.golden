@@ -1,9 +1,13 @@
 addExternNames : List Decl -> Map String Unit -> Map String Unit
+bindForeignSymbol : ModuleCtx -> (ExternBind, ForeignSymbol) -> Unit
+claimSymbol : GraphCtx -> (ExternBind, ForeignSymbol) -> Unit
+claimSymbols : GraphCtx -> List (ExternBind, ForeignSymbol) -> Bool
 declExternNames : List Decl -> List String
 directExternSigs : List Decl -> List (String, Ty)
 externDecls : List Decl -> List Decl
 ffiCheckExternPos : ModuleCtx -> String -> Option Loc -> Ty -> Unit
 ffiCheckExternSig : ModuleCtx -> String -> Option Loc -> Ty -> Unit
+ffiCheckExternSymbols : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsCrossable : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsGo : ModuleCtx -> List Decl -> Unit
 ffiCheckExternsLabelled : ModuleCtx -> Bool -> List Decl -> Unit
@@ -18,5 +22,7 @@ ffiSigRetHeadWith : List (TabKey, (List String, Ty)) -> Ty -> String
 ffiStampMode : GraphCtx -> String -> Bool
 ffiStampModeOwned : GraphCtx -> String -> Bool
 ffiTyHeadNameWith : List (TabKey, (List String, Ty)) -> Ty -> String
+foreignSymbolsOf : List (TabKey, (List String, Ty)) -> String -> List Decl -> List (ExternBind, ForeignSymbol)
 nonGeneratedExternDecls : List Decl -> List Decl
 pushFfiDiag : ModuleCtx -> FfiDiag -> Unit
+symbolRival : GraphCtx -> (ExternBind, ForeignSymbol) -> Option ForeignSymbol

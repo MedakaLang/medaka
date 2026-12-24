@@ -1,5 +1,5 @@
 # META
-source_lines=4062
+source_lines=4133
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -92,7 +92,12 @@ import tools.gate_pack.{
   budgetOutput,
   timeoutFor,
 }
+import tools.gate_source.{
+  charAtOr, importedModules, nativeRootMarkers, rootedPaths, shellRootMarkers,
+  stripComments
+}
 import support.char.{isIdentChar}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
 import support.util.{
   envOr,
   anyList,
@@ -189,7 +194,9 @@ gateHelpText = stringConcat [
   "candidate (test/preflight.sh's own candidate universe) is enrolled or\n",
   "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n",
   "targets exist, every entry is reachable by a selector, no two entries\n",
-  "share a `name`, and every entry's `cost` and `tiers` are well formed.\n",
+  "share a `name`, every entry's `cost` and `tiers` are well formed, and\n",
+  "every merge-tier entry names something it reads, and every entry names\n",
+  "the files its gate can be seen to read.\n",
   "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n",
   "whether it agrees with the workflows — that is\n",
   "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n", "\n",
@@ -212,10 +219,14 @@ gateHelpText = stringConcat [
   "`gate explain <path>` is the reverse lookup: which entries select a\n",
   "changed path, and why. Two layers, printed with preflight's own prefixes:\n",
   "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n",
-  "an unmatched non-prose path; UNMAPPED alone on prose), then per-entry\n",
-  "`sources` globs and `corpus` directories on GATE lines. A bare token that\n",
-  "is also a field value (name/area/project/tier/run) gets TOKEN lines.\n",
-  "\n",
+  "an unmatched non-prose path; UNMAPPED alone on prose; INLANG on a test\n",
+  "module of the compiler, which `make test` runs), then, on GATE lines, the\n",
+  "entries whose `sources` globs, `corpus` directories, `run` file or\n",
+  "`oracles` probe name the path. A glob starting with `*`, `compiler/*` or\n",
+  "`test/*` is whole-tree: it selects its gate, but the path stays UNMAPPED\n",
+  "without another reason. A gate no pull request runs is on a NIGHTLY line.\n",
+  "A bare token that is also a field value (name/area/project/tier/run) gets\n",
+  "TOKEN lines.\n", "\n",
   "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n",
   "`NONDOC`, and reads no registry. It exists so that\n",
   "test/diff_compiler_prose_classifier.sh can diff this classifier against\n",
@@ -1228,7 +1239,10 @@ runRunCmdBody argv = match parseRunArgs argv
 --      `shell:*` migration is paired with its run script's own
 --      `shell-because:` header.  Each is written up at its definition below.
 --
--- `sources` is deliberately NOT checked the same way, and that is not an
+--   12. every file a gate can be seen to read is named by its row ("what a gate
+--      reads, against its row" below).
+--
+-- `sources` is deliberately NOT checked for existence, and that is not an
 -- oversight: a `sources` value is a GLOB (`compiler/*/*.mdk`, `stdlib/*`),
 -- every `*`/`?` string is syntactically valid by construction, and a glob that
 -- matches nothing TODAY can be exactly right (it names where a file will land).
@@ -1254,18 +1268,19 @@ gitLsFilesSh : String ->
   List String ->
   String ->
   <IO> Result String (List String)
-gitLsFilesSh root args pattern =
-  match runCommandOk "git" (["-C", root] ++ args ++ [pattern])
+gitLsFilesSh root args pattern = gitLsFiles root (args ++ [pattern])
+
+gitLsFiles : String -> List String -> <IO> Result String (List String)
+gitLsFiles root args =
+  match runCommandOk "git" (["-C", root, "ls-files"] ++ args)
     Err e => Err "git ls-files failed: \{e}"
     Ok (out, _) => Ok (filterList nonBlank (splitNl out))
 
 -- Every candidate for ONE glob pattern, tracked or untracked.
 candidatesFor : String -> String -> <IO> Result String (List String)
 candidatesFor root pattern = do
-  tracked <- gitLsFilesSh root ["ls-files"] pattern
-  map
-    (tracked ++ _)
-    (gitLsFilesSh root ["ls-files", "-o", "--exclude-standard"] pattern)
+  tracked <- gitLsFilesSh root [] pattern
+  map (tracked ++ _) (gitLsFilesSh root ["-o", "--exclude-standard"] pattern)
 
 -- Check 1's candidate universe: every `.sh` (the original corpus) PLUS every
 -- `test/*_test.mdk` — the [P-TEST-SIBLING] native-gate naming convention
@@ -1644,6 +1659,21 @@ invalidCostViolations (g :: gs)
   | otherwise =
     "\{g.name}: cost '\{g.cost}' is not one of cheap/medium/heavy"
       :: invalidCostViolations gs
+
+-- A gate of the merge tier runs on a pull request only when a changed path
+-- selects it, so a row that names nothing it reads is a gate the merge queue is
+-- the first to run.
+unselectableViolations : List Gate -> List String
+unselectableViolations gates =
+  map unselectableText (filterList neverSelected gates)
+
+neverSelected : Gate -> Bool
+neverSelected g =
+  anyEqStr "merge" g.tiers && isEmptyStrs g.sources && isEmptyStrs g.corpus
+
+unselectableText : Gate -> String
+unselectableText g =
+  "\{g.name}: `sources` and `corpus` are both empty, so no changed path selects this merge-tier gate — name what it reads"
 
 -- Check 9 (S-tier-is-data, #2181): every entry's `tiers` is a well-formed set of
 -- RUN TOKENS.  A bare `tier : String` has no enum check either, but a bad
@@ -2045,78 +2075,6 @@ data GateChunk = GateChunk {
   text : String,
 }
 
-charAtOr : Array Char -> Int -> Int -> Char
-charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
-
-{- | `src` with every comment blanked out, one output line per input line.
-
-   The clause reads source TEXT, so a marker inside a comment answers for
-   code that is not there (#2899 route 2), and prose naming `io.runVerb` in a
-   module header reads as a spawn site that was never written. String
-   literals are kept, so a flag like `"--json"` is not mistaken for the start
-   of a line comment; `\{…}` interpolation is blanked down to its contents,
-   which is what leaves `\{intToString code}` still matchable. A line that
-   starts inside a triple-quoted string is indented, so a program held in one
-   never puts a declaration of its own at column 0. -}
-stripComments : String -> List String
-stripComments src = stripLines (splitNl src) 0 Code
-
--- Where the scan stands outside a block comment.
-data ScanMode = Code | InString | InTripleString deriving (Eq)
-
-stripLines : List String -> Int -> ScanMode -> List String
-stripLines [] _ _ = []
-stripLines (l :: ls) depth mode =
-  let cs = stringToChars l
-  let indent = if mode == InTripleString then "  " else ""
-  match stripLine cs (arrayLength cs) depth mode
-    (kept, depth2, mode2) =>
-      "\{indent}\{fromChars kept}" :: stripLines ls depth2 mode2
-
--- Only a triple-quoted string is still open at the end of a line.
-stripLine : Array Char -> Int -> Int -> ScanMode -> (List Char, Int, ScanMode)
-stripLine cs n depth0 mode0 = go 0 depth0 mode0
-  where
-    go i depth mode
-      | i >= n =
-        ([], depth, if mode == InTripleString then InTripleString else Code)
-      | otherwise =
-        let c = arrayGetUnsafe i cs
-        let d = charAtOr cs n (i + 1)
-        let tripleQuote = c == '"' && d == '"' && charAtOr cs n (i + 2) == '"'
-        if depth > 0 then
-          if c == '{' && d == '-' then
-            go (i + 2) (depth + 1) Code
-          else if c == '-' && d == '}' then
-            go (i + 2) (depth - 1) Code
-          else
-            go (i + 1) depth Code
-        else if mode /= Code && c == '\\' then
-          keepChars [' ', ' '] (go (i + 2) depth mode)
-        else if mode /= InString && tripleQuote then
-          keepChars
-            ['"', '"', '"']
-            (go (i + 3) depth (if mode == Code then InTripleString else Code))
-        else if mode == InTripleString then
-          keepChars [c] (go (i + 1) depth InTripleString)
-        else if c == '"' then
-          keepChars
-            [c]
-            (go (i + 1) depth (if mode == Code then InString else Code))
-        else if mode == InString then
-          keepChars [c] (go (i + 1) depth InString)
-        else if c == '-' && d == '-' then
-          ([], depth, Code)
-        else if c == '{' && d == '-' then
-          go (i + 2) (depth + 1) Code
-        else
-          keepChars [c] (go (i + 1) depth Code)
-
-keepChars : List Char ->
-  (List Char, Int, ScanMode) ->
-  (List Char, Int, ScanMode)
-keepChars kept (cs, depth, mode) = (kept ++ cs, depth, mode)
-
 startsChunk : String -> Bool
 startsChunk l =
   let cs = stringToChars l
@@ -2153,11 +2111,8 @@ chunkNames l =
     Some lbl => ("test \{escStr lbl}", None)
     None => (h, Some h)
 
-{- | The chunks of one module: `src` comment-stripped, split into top-level
+{- | The chunks of one module: its comment-stripped lines, split into top-level
    bindings, each stamped with `file` so a violation can name its own module. -}
-chunksOf : String -> String -> List GateChunk
-chunksOf file src = gateChunks file (stripComments src)
-
 gateChunks : String -> List String -> List GateChunk
 gateChunks file ls = foldClauses (rawChunks file ls 1)
 
@@ -2430,65 +2385,6 @@ siteError name c =
    between "nothing to grade" and "nothing was looked at". -}
 export data ImportTarget = Followed String String | Elsewhere | Unresolvable
 
-{- | The module ids a source file imports, in source order.
-
-   Reads lines rather than the chunk list: an import line is a chunk too, but
-   folding is irrelevant here and a module id is a prefix of the line. `import m.{a, b}`, `import m.*` and `import m as
-   A` all name `m`; a dotted `import test.oracle_support.{…}` names
-   `test.oracle_support`, because the trailing `.{`/`.*` is what ends the id. -}
-importedModules : String -> List String
-importedModules src = importedGo (stripComments src)
-
-importedGo : List String -> List String
-importedGo [] = []
-importedGo (l :: ls) = match importModuleId l
-  Some m => m :: importedGo ls
-  None => importedGo ls
-
-importModuleId : String -> Option String
-importModuleId l =
-  let rest = afterImportKeyword l
-  if stringLength rest == 0 then
-    None
-  else
-    let id = stringTrimDots (dottedPrefix rest)
-    if stringLength id == 0 then None else Some id
-
--- The text after a column-0 `import ` (or `export import `), or "" when the
--- line is not an import at all.  Column 0 only: an indented `import` is inside
--- a string or a continuation line, not a declaration.
-afterImportKeyword : String -> String
-afterImportKeyword l =
-  if startsWith "import " l then
-    stringSlice 7 (stringLength l) l
-  else if startsWith "export import " l then
-    stringSlice 14 (stringLength l) l
-  else
-    ""
-
-dottedPrefix : String -> String
-dottedPrefix s =
-  let cs = stringToChars s
-  fromChars (dottedPrefixGo cs (arrayLength cs) 0)
-
-dottedPrefixGo : Array Char -> Int -> Int -> List Char
-dottedPrefixGo cs n i0 = go i0
-  where
-    go i
-      | i >= n = []
-      | isIdentChar (arrayGetUnsafe i cs) || arrayGetUnsafe i cs == '.' =
-        arrayGetUnsafe i cs :: go (i + 1)
-      | otherwise = []
-
--- `map.` (from `map.{X}` / `map.*`) is the module `map`; a bare `map` is
--- itself.
-stringTrimDots : String -> String
-stringTrimDots s =
-  if endsWith "." s then
-    stringTrimDots (stringSlice 0 (stringLength s - 1) s)
-  else
-    s
-
 {- | The chunks the grading clause judges for one gate module: its own, plus
    those of every project-local module it imports, together with a message for
    each import that could not be followed.
@@ -2503,12 +2399,11 @@ stringTrimDots s =
    a program. -}
 gradeChunks : (String -> <IO> ImportTarget) ->
   String ->
-  String ->
+  List String ->
   <IO> (List String, List GateChunk)
-gradeChunks resolve file src =
-  let imports = importedModules src
-  match followImports resolve file imports
-    (errs, helperChunks) => (errs, chunksOf file src ++ helperChunks)
+gradeChunks resolve file ls =
+  match followImports resolve file (importedModules ls)
+    (errs, helperChunks) => (errs, gateChunks file ls ++ helperChunks)
 
 followImports : (String -> <IO> ImportTarget) ->
   String ->
@@ -2534,6 +2429,7 @@ followOne resolve file m = match resolve m
     [],
   )
   Followed path src =>
+    let ls = stripComments src
     if path == file then
       (
         [
@@ -2541,7 +2437,7 @@ followOne resolve file m = match resolve m
         ],
         [],
       )
-    else if importsBack resolve file (importedModules src) then
+    else if importsBack resolve file (importedModules ls) then
       (
         [
           "imports '\{m}', which imports it back — an import cycle, which the loader rejects before any grading question arises",
@@ -2549,7 +2445,7 @@ followOne resolve file m = match resolve m
         [],
       )
     else
-      ([], chunksOf path src)
+      ([], gateChunks path ls)
 
 importsBack : (String -> <IO> ImportTarget) ->
   String ->
@@ -2622,8 +2518,9 @@ gradeViolations : (String -> <IO> ImportTarget) ->
   String ->
   <IO> List String
 gradeViolations resolve name file src =
-  let gateText = joinNl (stripComments src)
-  match gradeChunks resolve file src
+  let ls = stripComments src
+  let gateText = joinNl ls
+  match gradeChunks resolve file ls
     (errs, cs) =>
       map (e => "\{name}: \{file}: \{e}") errs
         ++ map (siteError name) (ungradedSpawnSites file gateText cs)
@@ -2632,6 +2529,128 @@ nativeGradeViolations : String -> List Gate -> <IO> List String
 nativeGradeViolations _ [] = []
 nativeGradeViolations root (g :: gs) =
   nativeGradeErrors root g ++ nativeGradeViolations root gs
+
+-- ── what a gate reads, against its row ──────────────────────────────────────
+--
+-- A row's `sources` and `corpus` are written by hand, and a file its gate reads
+-- that they leave out is a change no pull request runs the gate for.  Four kinds
+-- of input can be read off the tree with no exceptions to keep, so each is
+-- compared with the row:
+--
+--   * a file the `run` file opens by a path from the tree's root (`rootedPaths`).
+--     A path written any other way may be help text, a row of test data or a
+--     path in a scratch tree, so it says nothing;
+--   * a module of the tree a native gate imports;
+--   * the two readers of a manifest, for a native gate that names one;
+--   * the modules the gate's probes are built from.  Those are some two hundred
+--     modules for most probes, and a row names the stage its gate is about, so
+--     what is asked is that it names at least one.
+--
+-- A directory is not compared: test/preflight.sh finds the gates that read a
+-- changed fixture directory from their text.  A path that runs the whole suite
+-- anyway needs no entry: one the policy names (`blastRadiusPrefixes`,
+-- `isScopingPath`), and a shell script no row names, which fails open to every
+-- gate as a change to a shared part of the harness must.  Naming such a script in
+-- one row would narrow that to the row.
+
+manifestReaders : List String
+manifestReaders =
+  ["compiler/driver/loader.mdk", "compiler/driver/package_graph.mdk"]
+
+gateInputs : String -> Gate -> <IO> List String
+gateInputs root g = match readFile (joinPath root g.run)
+  Err _ => []
+  Ok src =>
+    if g.kind == "native" then
+      nativeInputs root g src
+    else
+      let live =
+        filterList (l => not (startsWith "#" (trimAscii l))) (splitNl src)
+      rootedPaths shellRootMarkers (joinNl live)
+
+nativeInputs : String -> Gate -> String -> <IO> List String
+nativeInputs root g src =
+  let ls = stripComments src
+  let text = joinNl ls
+  let roots = entrySearchRoots (dirOf (joinPath root g.run))
+  let readers = if strContains "medaka.toml" text then manifestReaders else []
+  rootedPaths nativeRootMarkers text
+    ++ readers
+    ++ followedPaths root roots (importedModules ls)
+
+followedPaths : String -> List String -> List String -> <IO> List String
+followedPaths root roots ms =
+  filterMap (m => map (relToRoot root) (moduleFileOf [] roots m)) ms
+
+-- The files of the tree among `paths`: not a directory, not a build output.
+treeFiles : String -> List String -> <IO> Result String (OrdMap Unit)
+treeFiles _ [] = Ok omEmpty
+treeFiles root paths =
+  map
+    (files => omFromNames files omEmpty)
+    (gitLsFiles root (["-c", "-o", "--exclude-standard", "--"] ++ paths))
+
+{- | One line for each file a gate reads that its row does not name. -}
+unnamedInputViolations : String -> List Gate -> <IO> List String
+unnamedInputViolations root gates =
+  let inputs = map (g => (g, sortUniqS (gateInputs root g))) gates
+  match treeFiles root (sortUniqS (flatMap snd inputs))
+    Err e => [e]
+    Ok files => flatMap ((g, ps) => unnamedInputs files gates g ps) inputs
+
+unnamedInputs : OrdMap Unit -> List Gate -> Gate -> List String -> List String
+unnamedInputs files gates g ps =
+  map
+    (p =>
+      "\{g.name}: reads \{p}, which no `sources` or `corpus` entry of its row names")
+    (filterList (p => omHasKey p files && isUnnamed gates g p) ps)
+
+isUnnamed : List Gate -> Gate -> String -> Bool
+isUnnamed gates g p =
+  not (runsWholeSuite p)
+    && isEmptyStrs (hitReasons (pathHit p g))
+    && not (endsWith ".sh" p && not (isMappedBy (explainPathHits p gates)))
+
+runsWholeSuite : String -> Bool
+runsWholeSuite p = isSome (blastHit blastRadiusPrefixes p) || isScopingPath p
+
+{- | One line for each gate of the pull request tier whose row names no module its
+   probes are built from: no compiler change selects such a gate. -}
+unnamedProbeViolations : String -> List Gate -> <IO> List String
+unnamedProbeViolations root gates =
+  flatMap (unnamedProbe root) (filterList isProbeGate gates)
+
+isProbeGate : Gate -> Bool
+isProbeGate g = anyEqStr "merge" g.tiers && not (isEmptyStrs g.oracles)
+
+unnamedProbe : String -> Gate -> <IO> List String
+unnamedProbe root g =
+  let entries = map (o => "compiler/entries/\{o}.mdk") g.oracles
+  if namesProbeModule root g entries then
+    []
+  else
+    [
+      "\{g.name}: reads the probes \{joinWith ", " g.oracles}, and no `sources` entry names a module they are built from",
+    ]
+
+-- Does the row name a module reached by imports from `entries`?
+namesProbeModule : String -> Gate -> List String -> <IO> Bool
+namesProbeModule root g entries = go omEmpty entries
+  where
+    go _ [] = False
+    go seen (p :: ps)
+      | omHasKey p seen = go seen ps
+      | not (runsWholeSuite p) && any (sourceClaims p) g.sources = True
+      | otherwise = go (omInsert p () seen) (probeImports root p ++ ps)
+
+probeImports : String -> String -> <IO> List String
+probeImports root p = match readFile (joinPath root p)
+  Err _ => []
+  Ok src =>
+    followedPaths
+      root
+      [joinPath root "compiler"]
+      (importedModules (stripComments src))
 
 -- ── assembling and rendering the violation classes ──────────────────────────
 
@@ -2656,6 +2675,7 @@ verifyClasses root gates shs = match gateCandidates root
       ("unsafe entry names", unsafeNameViolations gates shs),
       ("invalid cost class", invalidCostViolations gates),
       ("invalid tiers", invalidTiersViolations gates),
+      ("unselectable merge-tier gates", unselectableViolations gates),
       ("invalid migration class", invalidMigrationViolations gates),
       ("invalid link profile", invalidLinkViolations gates),
       ("invalid prepare", invalidPrepareViolations gates),
@@ -2668,6 +2688,8 @@ verifyClasses root gates shs = match gateCandidates root
         pairedHeaderViolations blockedPairing root gates,
       ),
       ("native gate stdout-only grading", nativeGradeViolations root gates),
+      ("gate inputs its row does not name", unnamedInputViolations root gates),
+      ("probes its row names no module of", unnamedProbeViolations root gates),
     ]
 
 renderClass : (String, List String) -> String
@@ -2762,18 +2784,21 @@ verifyCmdBody argv = match parseVerifyArgs argv
 --      path; `*` crosses `/`) and `corpus` (fixture/project DIRECTORIES — a
 --      path matches when it IS the dir or lives under it).
 --
--- ⚠️ A `sources` glob of exactly `*` is a WHOLE-TREE source (today only
--- two gates, diff_compiler_source_bytes and diff_compiler_comment_shout_diff
--- (#2621), each of which re-scans every tracked file whatever changed).  It
--- matches every path by construction, so it must never establish that a path
--- is MAPPED — otherwise layer 1's fail-open could never fire again and an
--- unmapped path would silently select one whole-tree gate instead of the
--- suite.  preflight draws exactly this line too: its unconditional `add` for
--- each of the two sits OUTSIDE the case table whose misses it reports as
--- UNMAPPED.
+-- Three refinements, each shared with `_registry_selection` in test/preflight.sh:
 --
--- Output uses preflight's own machine-readable prefixes (GATE / FULL /
--- UNMAPPED), so the two derivations can be diffed line-for-line.
+--   * WHOLE TREE (`wholeTreeGlob`).  A glob starting with `*`, `compiler/*` or
+--     `test/*` selects its gate and never establishes that a path is MAPPED.
+--     Such a gate looks at one property of every file, so it is no evidence
+--     that anything examines what the file does; were it evidence, layer 1's
+--     fail-open could never fire.
+--   * SIBLING TESTS (`isSiblingTest`).  A `compiler/**/*_test.mdk` module is
+--     linked into no binary, so a glob over its directory does not claim it.
+--     The in-language suite runs it, so it is not UNMAPPED either.
+--   * NIGHTLY.  A row without the `merge` tier runs on no pull request, so it
+--     is reported and not selected, unless the path is its own `run` file.
+--
+-- Output uses preflight's own machine-readable prefixes (GATE / NIGHTLY / FULL /
+-- UNMAPPED / INLANG), so the two derivations can be diffed line-for-line.
 
 -- Layer 1a: the blast-radius prefixes.  These are exactly the paths
 -- test/preflight.sh answers with mark_full (`compiler/support/*`,
@@ -2846,15 +2871,41 @@ proseVerdict p = if isProsePath p then "PROSE\n" else "NONDOC\n"
 
 -- Layer 2: per-entry matching.
 
-wholeTreeGlob : String -> Bool
-wholeTreeGlob g = g == "*"
+{- | Does this glob look at the tree rather than at the files of one subject?
 
-sourceMatches : String -> List String -> List String
-sourceMatches _ [] = []
-sourceMatches path (s :: ss)
-  | wholeTreeGlob s = sourceMatches path ss
-  | globMatch s path = "sources:\{s}" :: sourceMatches path ss
-  | otherwise = sourceMatches path ss
+   > map wholeTreeGlob ["*", "*.mdk", "compiler/*", "test/*_test.mdk"]
+   [True, True, True, True]
+
+   > map wholeTreeGlob ["compiler/types/*", "docs/spec/*.md", "test/gates.toml"]
+   [False, False, False] -}
+export
+wholeTreeGlob : String -> Bool
+wholeTreeGlob g =
+  startsWith "*" g || startsWith "compiler/*" g || startsWith "test/*" g
+
+{- | A test module of the compiler, which the in-language suite runs and no
+   binary links.
+
+   > isSiblingTest "compiler/types/repr_test.mdk"
+   True
+
+   > isSiblingTest "test/arch_boundaries_test.mdk"
+   False -}
+export
+isSiblingTest : String -> Bool
+isSiblingTest p = startsWith "compiler/" p && endsWith "_test.mdk" p
+
+sourceClaims : String -> String -> Bool
+sourceClaims path s =
+  globMatch s path
+    && (not (isSiblingTest path) || startsWith "*" s || endsWith "_test.mdk" s)
+
+-- The globs of one row that claim `path`, whole-tree ones and the others apart.
+sourceMatches : Bool -> String -> List String -> List String
+sourceMatches whole path ss =
+  map
+    (s => "sources:\{s}")
+    (filterList (s => wholeTreeGlob s == whole && sourceClaims path s) ss)
 
 {- | A `corpus` entry is a DIRECTORY, not a glob: a changed path is in it when
    the path is that directory or lives under it.
@@ -2874,37 +2925,53 @@ corpusMatches path (c :: cs)
   | underDir c path = "corpus:\{c}" :: corpusMatches path cs
   | otherwise = corpusMatches path cs
 
--- A gate's own `run` module is an implicit source: editing it is editing what
--- the gate most directly asserts, whether or not any `sources` glob happens
--- to also cover it (#2822) — a `sources` coincidence is not a design. Scoped
--- to `kind = "native"`: for a `kind = "exec"` gate, `run` names a shell
--- script, not the `*_test.mdk` module the gate's own assertions live in.
+-- A gate's own `run` file is an implicit source: editing it is editing what the
+-- gate asserts, whether or not a `sources` glob also covers it.
 runMatches : String -> Gate -> List String
-runMatches path g =
-  if g.kind == "native" && path == g.run then ["run:\{g.run}"] else []
+runMatches path g = if path == g.run then ["run:\{g.run}"] else []
+
+-- A probe's entry module IS the binary the gates naming it in `oracles` read.
+oracleMatches : String -> List String -> List String
+oracleMatches path os =
+  map
+    (o => "oracle:\{o}")
+    (filterList (o => path == "compiler/entries/\{o}.mdk") os)
 
 targetedReasons : String -> Gate -> List String
 targetedReasons path g =
-  sourceMatches path g.sources
+  sourceMatches False path g.sources
     ++ corpusMatches path g.corpus
     ++ runMatches path g
+    ++ oracleMatches path g.oracles
 
-explainPathHits : String -> List Gate -> List (Gate, List String)
-explainPathHits _ [] = []
-explainPathHits path (g :: gs) =
-  let rs = targetedReasons path g
-  let rest = explainPathHits path gs
-  if isEmptyStrs rs then rest else (g, rs) :: rest
+-- Why a gate runs for `path`: the reasons that map the path, then the whole-tree
+-- ones, which do not.
+data PathHit = PathHit {
+  gate : Gate,
+  targeted : List String,
+  wholeTree : List String,
+}
 
-hasWholeTree : List String -> Bool
-hasWholeTree [] = False
-hasWholeTree (s :: ss) = wholeTreeGlob s || hasWholeTree ss
+explainPathHits : String -> List Gate -> List PathHit
+explainPathHits path gates =
+  filterList (h => not (isEmptyStrs (hitReasons h))) (map (pathHit path) gates)
 
-wholeTreeGates : List Gate -> List Gate
-wholeTreeGates [] = []
-wholeTreeGates (g :: gs)
-  | hasWholeTree g.sources = g :: wholeTreeGates gs
-  | otherwise = wholeTreeGates gs
+pathHit : String -> Gate -> PathHit
+pathHit path g = PathHit {
+  gate = g,
+  targeted = targetedReasons path g,
+  wholeTree = map (s => "\{s}, whole-tree") (sourceMatches True path g.sources),
+}
+
+hitReasons : PathHit -> List String
+hitReasons h = h.targeted ++ h.wholeTree
+
+isMappedBy : List PathHit -> Bool
+isMappedBy hits = any (h => not (isEmptyStrs h.targeted)) hits
+
+-- Whether a pull request runs this gate for `path` at all.
+runsOnPr : String -> Gate -> Bool
+runsOnPr path g = anyEqStr "merge" g.tiers || path == g.run
 
 -- ── the selector-token half (S-4): a bare token that IS a field value ───────
 
@@ -2938,29 +3005,26 @@ isEmptyHits : List (Gate, List String) -> Bool
 isEmptyHits [] = True
 isEmptyHits _ = False
 
-renderGateLines : List (Gate, List String) -> String
-renderGateLines [] = ""
-renderGateLines ((g, rs) :: hs) =
-  "  GATE      \{g.name}  (\{joinWith ", " rs})\n" ++ renderGateLines hs
+renderHit : String -> (Gate -> String) -> PathHit -> String
+renderHit path extra h =
+  let tag = if runsOnPr path h.gate then "GATE   " else "NIGHTLY"
+  "  \{tag}   \{h.gate.name}  (\{joinWith ", " (hitReasons h)}\{extra h.gate})\n"
 
--- Under a blast-radius verdict the whole suite runs anyway; the entries whose
--- own sources or corpus name the path are still listed, with what each costs
--- to run locally, because they are the gates most likely to go red.
-renderBlastGateLines : List (Gate, List String) -> String
-renderBlastGateLines [] = ""
-renderBlastGateLines ((g, rs) :: hs) =
-  let needs =
-    if isEmptyStrs g.toolchain then
-      ""
-    else
-      "; toolchain \{joinWith ", " g.toolchain}"
-  "  GATE      \{g.name}  (\{joinWith ", " rs}; cost \{g.cost}\{needs})\n"
-    ++ renderBlastGateLines hs
+renderHits : String -> (Gate -> String) -> List PathHit -> String
+renderHits path extra hits = stringConcat (map (renderHit path extra) hits)
 
-renderWholeTree : List Gate -> String
-renderWholeTree [] = ""
-renderWholeTree (g :: gs) =
-  "  GATE      \{g.name}  (sources:*, whole-tree)\n" ++ renderWholeTree gs
+noExtra : Gate -> String
+noExtra _ = ""
+
+-- Under a blast-radius verdict the whole suite runs anyway; the entries that
+-- name the path are still listed, with what each costs to run locally, because
+-- they are the gates most likely to go red.
+blastExtra : Gate -> String
+blastExtra g =
+  if isEmptyStrs g.toolchain then
+    "; cost \{g.cost}"
+  else
+    "; cost \{g.cost}; toolchain \{joinWith ", " g.toolchain}"
 
 renderTokenLines : List (Gate, List String) -> String
 renderTokenLines [] = ""
@@ -2983,6 +3047,11 @@ failOpenNote =
   "  (no entry's sources/corpus claims this path and it is not prose, so the\n"
     ++ "   selection FAILS OPEN to the whole suite — never a silent empty set.)\n"
 
+inlangNote : String
+inlangNote =
+  "  (a test module of the compiler: `make test` runs it, and no binary links it,\n"
+    ++ "   so only a gate that names test modules or the whole tree reads it.)\n"
+
 proseNote : String
 proseNote =
   "  (prose: no entry claims it and it cannot widen the suite — ci.yml's own\n"
@@ -2993,27 +3062,29 @@ proseNote =
 export
 explainOutput : String -> List Gate -> String
 explainOutput path gates =
-  let wt = renderWholeTree (wholeTreeGates gates)
-  let tok = tokenSection path gates
   let hits = explainPathHits path gates
-  match blastHit blastRadiusPrefixes path
+  verdictLines path hits ++ tokenSection path gates
+
+verdictLines : String -> List PathHit -> String
+verdictLines path hits
+  | isSiblingTest path =
+    "  INLANG    \{path}\n" ++ inlangNote ++ renderHits path noExtra hits
+  | otherwise = match blastHit blastRadiusPrefixes path
     Some p =>
       "  FULL      blast-radius:\{p}\n"
         ++ blastNote
-        ++ renderBlastGateLines hits
-        ++ wt
-        ++ tok
-    None =>
-      if isEmptyHits hits then
-        (if isProsePath path then
-            "  UNMAPPED  \{path}\n" ++ proseNote
-          else
-            "  UNMAPPED  \{path}\n  FULL      unmatched-non-prose:\{path}\n"
-              ++ failOpenNote)
-          ++ wt
-          ++ tok
-      else
-        renderGateLines hits ++ wt ++ tok
+        ++ renderHits path blastExtra hits
+    None => mappingLines path hits
+
+mappingLines : String -> List PathHit -> String
+mappingLines path hits
+  | isMappedBy hits = renderHits path noExtra hits
+  | isProsePath path =
+    "  UNMAPPED  \{path}\n" ++ proseNote ++ renderHits path noExtra hits
+  | otherwise =
+    "  UNMAPPED  \{path}\n  FULL      unmatched-non-prose:\{path}\n"
+      ++ failOpenNote
+      ++ renderHits path noExtra hits
 
 data ExplainArgs = ExplainArgs {
   registry : Option String,
@@ -4079,12 +4150,14 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "Shard" false) (mem "Selector" false) (mem "parseRegistry" false) (mem "parseShards" false) (mem "globMatch" false) (mem "parseSelector" false) (mem "tierPartOf" false) (mem "selectGates" false) (mem "renderJson" false) (mem "renderShardsJson" false) (mem "renderShards" false) (mem "renderNames" false) (mem "joinSpace" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("tools" "gate_pack") ((mem "balNewText" false) (mem "balOtherJob" false) (mem "budgetOutput" false) (mem "timeoutFor" false))))
+(DUse false (UseGroup ("tools" "gate_source") ((mem "charAtOr" false) (mem "importedModules" false) (mem "nativeRootMarkers" false) (mem "rootedPaths" false) (mem "shellRootMarkers" false) (mem "stripComments" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "stripPrefix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
 (DTypeSig true "gateHelpText" (TyCon "String"))
-(DFunDef false "gateHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka gate — Query the gate registry (test/gates.toml)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka gate list    [<selector>...] [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate list    --shards [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate run     [<selector>...] [--dry-run] [--json] [--report <path>]\n")) (ELit (LString "                      [--timeout <secs>] [--jobs <n>] [--no-stale-check]\n")) (ELit (LString "                      [--registry <path>]\n")) (ELit (LString "  medaka gate verify  [--registry <path>]\n")) (ELit (LString "  medaka gate explain <path> [--prose] [--registry <path>]\n")) (ELit (LString "  medaka gate reach   [<changed-path>...] [--paths-from <file>] [--json]\n")) (ELit (LString "                      [--registry <path>] [--root <path>]\n")) (ELit (LString "  medaka gate ci      [--check] [--registry <path>] [--workflow <path>]\n")) (ELit (LString "  medaka gate balance [--check] [--registry <path>] [--baseline <path>]\n")) (ELit (LString "  medaka gate budget  [--registry <path>] [--baseline <path>]\n")) (ELit (LString "                      [--commit-message <text>]\n")) (ELit (LString "\n")) (ELit (LString "Selectors (conjunction — a gate must match all of them):\n")) (ELit (LString "  name:<glob>      gate name, e.g. name:diff_compiler_*\n")) (ELit (LString "  area:<glob>      semantic area, e.g. area:backend\n")) (ELit (LString "  project:<glob>   owning project, e.g. project:sqlite\n")) (ELit (LString "  tier:<glob>      a RUN of this gate: merge | nightly | ondemand, optionally\n")) (ELit (LString "                   /<mode> (the invocation delta, e.g. nightly/PERF_DEEP=1).\n")) (ELit (LString "                   A gate can have several; the glob matches a whole token or\n")) (ELit (LString "                   its tier part, so tier:nightly selects every mode.\n")) (ELit (LString "  <glob>           sugar for name:<glob>\n")) (ELit (LString "\n")) (ELit (LString "A selector matching zero gates is an error, not an empty list.\n")) (ELit (LString "\n")) (ELit (LString "  --json             list: the registry entries as JSON.\n")) (ELit (LString "  --shards           list: the ci.yml `gates` matrix rows, not the gates.\n")) (ELit (LString "                     run: the machine-readable run report as JSON.\n")) (ELit (LString "  --registry <path>  read this registry instead of <MEDAKA_ROOT>/test/gates.toml\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` only:\n")) (ELit (LString "  --check            derive the assignment in memory and report whether the\n")) (ELit (LString "                     committed one matches it; write nothing\n")) (ELit (LString "  --baseline <path>  read this cost baseline instead of\n")) (ELit (LString "                     <MEDAKA_ROOT>/test/gate_cost_baseline.json\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` CHOOSES each gate's `shard` row from the registry's own\n")) (ELit (LString "constraints plus the measured cost baseline, and rewrites the `shard = \"...\"`\n")) (ELit (LString "lines in test/gates.toml in place. A full_cores row is CLOSED: its members\n")) (ELit (LString "are declared by that [[shard]] row's `pinned_gates` and checked in both\n")) (ELit (LString "directions, so they are neither packed nor hand-assignable. A gate needing\n")) (ELit (LString "wasm-tools/node only lands on a\n")) (ELit (LString "row with wasm_arm = true, and a gate reading an oracle the `oracles` job\n")) (ELit (LString "builds only on a row with oracle_job = true, which starts after that job.\n")) (ELit (LString "It refuses rather than pack from a missing cost,\n")) (ELit (LString "and fails when the assignment it would emit misses its pole/floor budget.\n")) (ELit (LString "\n")) (ELit (LString "`gate run` only:\n")) (ELit (LString "  --dry-run          print the resolved invocation plan; execute nothing\n")) (ELit (LString "  --report <path>    write the per-gate timing report (JSON) to <path>\n")) (ELit (LString "  --timeout <secs>   override the per-gate fuse (default by `cost`:\n")) (ELit (LString "                     cheap 300s, medium 900s, heavy 3600s)\n")) (ELit (LString "  --jobs <n>         ACCEPTED BUT IGNORED — this runner is sequential; the\n")) (ELit (LString "                     value is recorded in the report.  Medaka has no\n")) (ELit (LString "                     concurrency primitive (stdlib/runtime.mdk has no\n")) (ELit (LString "                     fork/waitpid) and runCommand blocks.\n")) (ELit (LString "  --no-stale-check   skip the stale-oracle refusal (as NO_STALE_CHECK=1 does;\n")) (ELit (LString "                     it is also skipped whenever CI is set, on purpose)\n")) (ELit (LString "\n")) (ELit (LString "`gate run` reports each gate's RAW exit code and never normalizes polarity:\n")) (ELit (LString "diff_compiler_must_fail is healthy when RED ([G-MUST-FAIL]).\n")) (ELit (LString "\n")) (ELit (LString "`gate verify` is the drift gate: text-only, no build. Checks every gate\n")) (ELit (LString "candidate (test/preflight.sh's own candidate universe) is enrolled or\n")) (ELit (LString "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n")) (ELit (LString "targets exist, every entry is reachable by a selector, no two entries\n")) (ELit (LString "share a `name`, and every entry's `cost` and `tiers` are well formed.\n")) (ELit (LString "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n")) (ELit (LString "whether it agrees with the workflows — that is\n")) (ELit (LString "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n")) (ELit (LString "\n")) (ELit (LString "`gate ci` regenerates the marked GENERATED regions in\n")) (ELit (LString ".github/workflows/ci.yml — the matrix rows of the `gates` job and of\n")) (ELit (LString "the `gates-early` job, which does not wait for the oracles — from\n")) (ELit (LString "the registry's [[shard]] rows and every entry's `shard` field. Run it\n")) (ELit (LString "via `make gen-ci`.\n")) (ELit (LString "\n")) (ELit (LString "  --check            ci: compare only — compute the generated text and\n")) (ELit (LString "                     compare it IN MEMORY to the file on disk, writing\n")) (ELit (LString "                     nothing. Exit 0 when they agree, 1 with the first\n")) (ELit (LString "                     differing line when they do not. This is the drift\n")) (ELit (LString "                     check; regenerating first would heal an uncommitted\n")) (ELit (LString "                     hand-edit before any diff could see it, and diffing\n")) (ELit (LString "                     the whole file would also fire on an edit OUTSIDE\n")) (ELit (LString "                     the generated region.\n")) (ELit (LString "\n")) (ELit (LString "The named-gate steps in soundness/wasm are NOT\n")) (ELit (LString "generated — the registry cannot say which job runs which (see the\n")) (ELit (LString "`gate ci` section of compiler/tools/gate_cmd.mdk).\n")) (ELit (LString "\n")) (ELit (LString "`gate explain <path>` is the reverse lookup: which entries select a\n")) (ELit (LString "changed path, and why. Two layers, printed with preflight's own prefixes:\n")) (ELit (LString "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n")) (ELit (LString "an unmatched non-prose path; UNMAPPED alone on prose), then per-entry\n")) (ELit (LString "`sources` globs and `corpus` directories on GATE lines. A bare token that\n")) (ELit (LString "is also a field value (name/area/project/tier/run) gets TOKEN lines.\n")) (ELit (LString "\n")) (ELit (LString "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n")) (ELit (LString "`NONDOC`, and reads no registry. It exists so that\n")) (ELit (LString "test/diff_compiler_prose_classifier.sh can diff this classifier against\n")) (ELit (LString "the one .github/workflows/ci.yml's `detect` job runs (#2200).\n")) (ELit (LString "\n")) (ELit (LString "`gate reach <changed-path>...` is the project scoping of a pull request\n")) (ELit (LString "run and a merge-queue entry (#2179): which projects must run their gates\n")) (ELit (LString "for a diff touching those paths. A path under <project>/ selects that\n")) (ELit (LString "project, plus every project whose medaka.toml [dependencies] reaches it,\n")) (ELit (LString "plus the owning project of every gate whose `corpus` names a selected\n")) (ELit (LString "project. Any other path selects `compiler` and no library project. An\n")) (ELit (LString "empty list, an empty or absolute path, and a path that decides the\n")) (ELit (LString "scoping (.github/, test/gates.toml, test/preflight.sh) FAIL OPEN to every\n")) (ELit (LString "project.\n")) (ELit (LString "\n")) (ELit (LString "`gate budget` is #2180's governor: text-only, no build. Reds when (a) a\n")) (ELit (LString "schedulable gate has no cost baseline entry, (b) a gate's measured cost\n")) (ELit (LString "has eaten into the tolerance-adjusted timeout its declared `cost` class\n")) (ELit (LString "implies, (c) the projected pole/floor (the same number `gate balance\n")) (ELit (LString "--check` derives) exceeds S-4's budget, or (d) a baseline row names no\n")) (ELit (LString "gate the registry currently declares. Any violation may be accepted on\n")) (ELit (LString "purpose with a `Gate-Budget-Override: <token>` trailer on the commit\n")) (ELit (LString "message (there is no PR body in a merge_group run) — the failing gate\n")) (ELit (LString "prints the exact trailer to paste.\n")) (ELit (LString "\n")) (ELit (LString "  --commit-message <text>  budget: the commit message to scan for\n")) (ELit (LString "                     `Gate-Budget-Override:` trailers. Omit for none.\n")))))
+(DFunDef false "gateHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka gate — Query the gate registry (test/gates.toml)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka gate list    [<selector>...] [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate list    --shards [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate run     [<selector>...] [--dry-run] [--json] [--report <path>]\n")) (ELit (LString "                      [--timeout <secs>] [--jobs <n>] [--no-stale-check]\n")) (ELit (LString "                      [--registry <path>]\n")) (ELit (LString "  medaka gate verify  [--registry <path>]\n")) (ELit (LString "  medaka gate explain <path> [--prose] [--registry <path>]\n")) (ELit (LString "  medaka gate reach   [<changed-path>...] [--paths-from <file>] [--json]\n")) (ELit (LString "                      [--registry <path>] [--root <path>]\n")) (ELit (LString "  medaka gate ci      [--check] [--registry <path>] [--workflow <path>]\n")) (ELit (LString "  medaka gate balance [--check] [--registry <path>] [--baseline <path>]\n")) (ELit (LString "  medaka gate budget  [--registry <path>] [--baseline <path>]\n")) (ELit (LString "                      [--commit-message <text>]\n")) (ELit (LString "\n")) (ELit (LString "Selectors (conjunction — a gate must match all of them):\n")) (ELit (LString "  name:<glob>      gate name, e.g. name:diff_compiler_*\n")) (ELit (LString "  area:<glob>      semantic area, e.g. area:backend\n")) (ELit (LString "  project:<glob>   owning project, e.g. project:sqlite\n")) (ELit (LString "  tier:<glob>      a RUN of this gate: merge | nightly | ondemand, optionally\n")) (ELit (LString "                   /<mode> (the invocation delta, e.g. nightly/PERF_DEEP=1).\n")) (ELit (LString "                   A gate can have several; the glob matches a whole token or\n")) (ELit (LString "                   its tier part, so tier:nightly selects every mode.\n")) (ELit (LString "  <glob>           sugar for name:<glob>\n")) (ELit (LString "\n")) (ELit (LString "A selector matching zero gates is an error, not an empty list.\n")) (ELit (LString "\n")) (ELit (LString "  --json             list: the registry entries as JSON.\n")) (ELit (LString "  --shards           list: the ci.yml `gates` matrix rows, not the gates.\n")) (ELit (LString "                     run: the machine-readable run report as JSON.\n")) (ELit (LString "  --registry <path>  read this registry instead of <MEDAKA_ROOT>/test/gates.toml\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` only:\n")) (ELit (LString "  --check            derive the assignment in memory and report whether the\n")) (ELit (LString "                     committed one matches it; write nothing\n")) (ELit (LString "  --baseline <path>  read this cost baseline instead of\n")) (ELit (LString "                     <MEDAKA_ROOT>/test/gate_cost_baseline.json\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` CHOOSES each gate's `shard` row from the registry's own\n")) (ELit (LString "constraints plus the measured cost baseline, and rewrites the `shard = \"...\"`\n")) (ELit (LString "lines in test/gates.toml in place. A full_cores row is CLOSED: its members\n")) (ELit (LString "are declared by that [[shard]] row's `pinned_gates` and checked in both\n")) (ELit (LString "directions, so they are neither packed nor hand-assignable. A gate needing\n")) (ELit (LString "wasm-tools/node only lands on a\n")) (ELit (LString "row with wasm_arm = true, and a gate reading an oracle the `oracles` job\n")) (ELit (LString "builds only on a row with oracle_job = true, which starts after that job.\n")) (ELit (LString "It refuses rather than pack from a missing cost,\n")) (ELit (LString "and fails when the assignment it would emit misses its pole/floor budget.\n")) (ELit (LString "\n")) (ELit (LString "`gate run` only:\n")) (ELit (LString "  --dry-run          print the resolved invocation plan; execute nothing\n")) (ELit (LString "  --report <path>    write the per-gate timing report (JSON) to <path>\n")) (ELit (LString "  --timeout <secs>   override the per-gate fuse (default by `cost`:\n")) (ELit (LString "                     cheap 300s, medium 900s, heavy 3600s)\n")) (ELit (LString "  --jobs <n>         ACCEPTED BUT IGNORED — this runner is sequential; the\n")) (ELit (LString "                     value is recorded in the report.  Medaka has no\n")) (ELit (LString "                     concurrency primitive (stdlib/runtime.mdk has no\n")) (ELit (LString "                     fork/waitpid) and runCommand blocks.\n")) (ELit (LString "  --no-stale-check   skip the stale-oracle refusal (as NO_STALE_CHECK=1 does;\n")) (ELit (LString "                     it is also skipped whenever CI is set, on purpose)\n")) (ELit (LString "\n")) (ELit (LString "`gate run` reports each gate's RAW exit code and never normalizes polarity:\n")) (ELit (LString "diff_compiler_must_fail is healthy when RED ([G-MUST-FAIL]).\n")) (ELit (LString "\n")) (ELit (LString "`gate verify` is the drift gate: text-only, no build. Checks every gate\n")) (ELit (LString "candidate (test/preflight.sh's own candidate universe) is enrolled or\n")) (ELit (LString "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n")) (ELit (LString "targets exist, every entry is reachable by a selector, no two entries\n")) (ELit (LString "share a `name`, every entry's `cost` and `tiers` are well formed, and\n")) (ELit (LString "every merge-tier entry names something it reads, and every entry names\n")) (ELit (LString "the files its gate can be seen to read.\n")) (ELit (LString "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n")) (ELit (LString "whether it agrees with the workflows — that is\n")) (ELit (LString "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n")) (ELit (LString "\n")) (ELit (LString "`gate ci` regenerates the marked GENERATED regions in\n")) (ELit (LString ".github/workflows/ci.yml — the matrix rows of the `gates` job and of\n")) (ELit (LString "the `gates-early` job, which does not wait for the oracles — from\n")) (ELit (LString "the registry's [[shard]] rows and every entry's `shard` field. Run it\n")) (ELit (LString "via `make gen-ci`.\n")) (ELit (LString "\n")) (ELit (LString "  --check            ci: compare only — compute the generated text and\n")) (ELit (LString "                     compare it IN MEMORY to the file on disk, writing\n")) (ELit (LString "                     nothing. Exit 0 when they agree, 1 with the first\n")) (ELit (LString "                     differing line when they do not. This is the drift\n")) (ELit (LString "                     check; regenerating first would heal an uncommitted\n")) (ELit (LString "                     hand-edit before any diff could see it, and diffing\n")) (ELit (LString "                     the whole file would also fire on an edit OUTSIDE\n")) (ELit (LString "                     the generated region.\n")) (ELit (LString "\n")) (ELit (LString "The named-gate steps in soundness/wasm are NOT\n")) (ELit (LString "generated — the registry cannot say which job runs which (see the\n")) (ELit (LString "`gate ci` section of compiler/tools/gate_cmd.mdk).\n")) (ELit (LString "\n")) (ELit (LString "`gate explain <path>` is the reverse lookup: which entries select a\n")) (ELit (LString "changed path, and why. Two layers, printed with preflight's own prefixes:\n")) (ELit (LString "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n")) (ELit (LString "an unmatched non-prose path; UNMAPPED alone on prose; INLANG on a test\n")) (ELit (LString "module of the compiler, which `make test` runs), then, on GATE lines, the\n")) (ELit (LString "entries whose `sources` globs, `corpus` directories, `run` file or\n")) (ELit (LString "`oracles` probe name the path. A glob starting with `*`, `compiler/*` or\n")) (ELit (LString "`test/*` is whole-tree: it selects its gate, but the path stays UNMAPPED\n")) (ELit (LString "without another reason. A gate no pull request runs is on a NIGHTLY line.\n")) (ELit (LString "A bare token that is also a field value (name/area/project/tier/run) gets\n")) (ELit (LString "TOKEN lines.\n")) (ELit (LString "\n")) (ELit (LString "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n")) (ELit (LString "`NONDOC`, and reads no registry. It exists so that\n")) (ELit (LString "test/diff_compiler_prose_classifier.sh can diff this classifier against\n")) (ELit (LString "the one .github/workflows/ci.yml's `detect` job runs (#2200).\n")) (ELit (LString "\n")) (ELit (LString "`gate reach <changed-path>...` is the project scoping of a pull request\n")) (ELit (LString "run and a merge-queue entry (#2179): which projects must run their gates\n")) (ELit (LString "for a diff touching those paths. A path under <project>/ selects that\n")) (ELit (LString "project, plus every project whose medaka.toml [dependencies] reaches it,\n")) (ELit (LString "plus the owning project of every gate whose `corpus` names a selected\n")) (ELit (LString "project. Any other path selects `compiler` and no library project. An\n")) (ELit (LString "empty list, an empty or absolute path, and a path that decides the\n")) (ELit (LString "scoping (.github/, test/gates.toml, test/preflight.sh) FAIL OPEN to every\n")) (ELit (LString "project.\n")) (ELit (LString "\n")) (ELit (LString "`gate budget` is #2180's governor: text-only, no build. Reds when (a) a\n")) (ELit (LString "schedulable gate has no cost baseline entry, (b) a gate's measured cost\n")) (ELit (LString "has eaten into the tolerance-adjusted timeout its declared `cost` class\n")) (ELit (LString "implies, (c) the projected pole/floor (the same number `gate balance\n")) (ELit (LString "--check` derives) exceeds S-4's budget, or (d) a baseline row names no\n")) (ELit (LString "gate the registry currently declares. Any violation may be accepted on\n")) (ELit (LString "purpose with a `Gate-Budget-Override: <token>` trailer on the commit\n")) (ELit (LString "message (there is no PR body in a merge_group run) — the failing gate\n")) (ELit (LString "prints the exact trailer to paste.\n")) (ELit (LString "\n")) (ELit (LString "  --commit-message <text>  budget: the commit message to scan for\n")) (ELit (LString "                     `Gate-Budget-Override:` trailers. Omit for none.\n")))))
 (DData Private "ListArgs" () ((variant "ListArgs" (ConNamed (field "json" (TyCon "Bool")) (field "shards" (TyCon "Bool")) (field "registry" (TyApp (TyCon "Option") (TyCon "String"))) (field "selectors" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "missingValueOverride" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "missingValueOverride" ((PVar "sp") (PVar "xs0") (PVar "msg")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "msg")) (clause ((PCons (PTuple (PVar "flg") (PVar "custom")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "msg") (EApp (EApp (EVar "missingValueMessage") (EVar "sp")) (EVar "flg"))) (EVar "custom") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
@@ -4270,9 +4343,11 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "nonBlank" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "nonBlank" ((PVar "s")) (EBinOp "/=" (EApp (EVar "trimAscii") (EVar "s")) (ELit (LString ""))))
 (DTypeSig false "gitLsFilesSh" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "gitLsFilesSh" ((PVar "root") (PVar "args") (PVar "pattern")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "git"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-C")) (EVar "root")) (EVar "args")) (EListLit (EVar "pattern")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git ls-files failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EVar "filterList") (EVar "nonBlank")) (EApp (EVar "splitNl") (EVar "out")))))))
+(DFunDef false "gitLsFilesSh" ((PVar "root") (PVar "args") (PVar "pattern")) (EApp (EApp (EVar "gitLsFiles") (EVar "root")) (EBinOp "++" (EVar "args") (EListLit (EVar "pattern")))))
+(DTypeSig false "gitLsFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "gitLsFiles" ((PVar "root") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "git"))) (EBinOp "++" (EListLit (ELit (LString "-C")) (EVar "root") (ELit (LString "ls-files"))) (EVar "args"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git ls-files failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EVar "filterList") (EVar "nonBlank")) (EApp (EVar "splitNl") (EVar "out")))))))
 (DTypeSig false "candidatesFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "candidatesFor" ((PVar "root") (PVar "pattern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit (ELit (LString "ls-files")))) (EVar "pattern"))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "tracked") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit (ELit (LString "ls-files")) (ELit (LString "-o")) (ELit (LString "--exclude-standard")))) (EVar "pattern"))))))
+(DFunDef false "candidatesFor" ((PVar "root") (PVar "pattern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit)) (EVar "pattern"))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "tracked") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit (ELit (LString "-o")) (ELit (LString "--exclude-standard")))) (EVar "pattern"))))))
 (DTypeSig false "directlyUnderTest" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "directlyUnderTest" ((PVar "p")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (ELit (LInt 2))))
 (DTypeSig false "gateCandidates" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -4378,6 +4453,12 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "invalidCostViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "invalidCostViolations" ((PList)) (EListLit))
 (DFunDef false "invalidCostViolations" ((PCons (PVar "g") (PVar "gs"))) (EIf (EApp (EVar "costClassOk") (EFieldAccess (EVar "g") "cost")) (EApp (EVar "invalidCostViolations") (EVar "gs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": cost '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString "' is not one of cheap/medium/heavy"))) (EApp (EVar "invalidCostViolations") (EVar "gs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "unselectableViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "unselectableViolations" ((PVar "gates")) (EApp (EApp (EVar "map") (EVar "unselectableText")) (EApp (EApp (EVar "filterList") (EVar "neverSelected")) (EVar "gates"))))
+(DTypeSig false "neverSelected" (TyFun (TyCon "Gate") (TyCon "Bool")))
+(DFunDef false "neverSelected" ((PVar "g")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "anyEqStr") (ELit (LString "merge"))) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "sources"))) (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "corpus"))))
+(DTypeSig false "unselectableText" (TyFun (TyCon "Gate") (TyCon "String")))
+(DFunDef false "unselectableText" ((PVar "g")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": `sources` and `corpus` are both empty, so no changed path selects this merge-tier gate — name what it reads"))))
 (DTypeSig false "tierNameOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "tierNameOk" ((PVar "t")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "t") (ELit (LString "merge"))) (EBinOp "==" (EVar "t") (ELit (LString "nightly")))) (EBinOp "==" (EVar "t") (ELit (LString "ondemand")))))
 (DTypeSig false "hasModeSep" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -4456,19 +4537,6 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "hasGradingEvidence" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasGradingEvidence" ((PVar "text")) (EBinOp "||" (EApp (EApp (EVar "anyMarker") (EVar "gradeEvidenceMarkers")) (EVar "text")) (EApp (EVar "hasOkIntTuple") (EVar "text"))))
 (DData Private "GateChunk" () ((variant "GateChunk" (ConNamed (field "file" (TyCon "String")) (field "name" (TyCon "String")) (field "callName" (TyApp (TyCon "Option") (TyCon "String"))) (field "line" (TyCon "Int")) (field "text" (TyCon "String"))))) ())
-(DTypeSig false "charAtOr" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Char")))))
-(DFunDef false "charAtOr" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar " "))))
-(DTypeSig false "stripComments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stripComments" ((PVar "src")) (EApp (EApp (EApp (EVar "stripLines") (EApp (EVar "splitNl") (EVar "src"))) (ELit (LInt 0))) (EVar "Code")))
-(DData Private "ScanMode" () ((variant "Code" (ConPos)) (variant "InString" (ConPos)) (variant "InTripleString" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "ScanMode")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Code") (PCon "Code")) () (EVar "True")) (arm (PTuple (PCon "InString") (PCon "InString")) () (EVar "True")) (arm (PTuple (PCon "InTripleString") (PCon "InTripleString")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DTypeSig false "stripLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "stripLines" ((PList) PWild PWild) (EListLit))
-(DFunDef false "stripLines" ((PCons (PVar "l") (PVar "ls")) (PVar "depth") (PVar "mode")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoLet false false (PVar "indent") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (ELit (LString "  ")) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "stripLine") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "depth")) (EVar "mode")) (arm (PTuple (PVar "kept") (PVar "depth2") (PVar "mode2")) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "indent"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "fromChars") (EVar "kept")))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "stripLines") (EVar "ls")) (EVar "depth2")) (EVar "mode2"))))))))
-(DTypeSig false "stripLine" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))))
-(DFunDef false "stripLine" ((PVar "cs") (PVar "n") (PVar "depth0") (PVar "mode0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth") (PVar "mode")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EListLit) (EVar "depth") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EVar "InTripleString") (EVar "Code"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoLet false false (PVar "tripleQuote") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "d") (ELit (LChar "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (ELit (LChar "\""))))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "}")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code")))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "Code")) (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar " ")) (ELit (LChar " ")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EVar "mode"))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "InString")) (EVar "tripleQuote")) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar "\"")) (ELit (LChar "\"")) (ELit (LChar "\"")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InTripleString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InTripleString"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InString"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (ETuple (EListLit) (EVar "depth") (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code"))))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "depth0")) (EVar "mode0"))))
-(DTypeSig false "keepChars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))
-(DFunDef false "keepChars" ((PVar "kept") (PTuple (PVar "cs") (PVar "depth") (PVar "mode"))) (ETuple (EBinOp "++" (EVar "kept") (EVar "cs")) (EVar "depth") (EVar "mode")))
 (DTypeSig false "startsChunk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsChunk" ((PVar "l")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EApp (EVar "isAlphaAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))
 (DTypeSig false "identPrefix" (TyFun (TyCon "String") (TyCon "String")))
@@ -4479,8 +4547,6 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "testLabel" ((PVar "l")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\""))) (EVar "l")) (arm (PCons PWild (PCons (PVar "lbl") (PCons PWild PWild))) () (EApp (EVar "Some") (EVar "lbl"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "chunkNames" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "chunkNames" ((PVar "l")) (EBlock (DoLet false false (PVar "h") (EApp (EVar "identPrefix") (EVar "l"))) (DoExpr (EIf (EBinOp "/=" (EVar "h") (ELit (LString "test"))) (ETuple (EVar "h") (EApp (EVar "Some") (EVar "h"))) (EMatch (EApp (EVar "testLabel") (EVar "l")) (arm (PCon "Some" (PVar "lbl")) () (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "test ")) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "lbl")))) (ELit (LString ""))) (EVar "None"))) (arm (PCon "None") () (ETuple (EVar "h") (EApp (EVar "Some") (EVar "h")))))))))
-(DTypeSig false "chunksOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "GateChunk")))))
-(DFunDef false "chunksOf" ((PVar "file") (PVar "src")) (EApp (EApp (EVar "gateChunks") (EVar "file")) (EApp (EVar "stripComments") (EVar "src"))))
 (DTypeSig false "gateChunks" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk")))))
 (DFunDef false "gateChunks" ((PVar "file") (PVar "ls")) (EApp (EVar "foldClauses") (EApp (EApp (EApp (EVar "rawChunks") (EVar "file")) (EVar "ls")) (ELit (LInt 1)))))
 (DTypeSig false "rawChunks" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "GateChunk"))))))
@@ -4538,27 +4604,12 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "siteError" (TyFun (TyCon "String") (TyFun (TyCon "GateChunk") (TyCon "String"))))
 (DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"))))
 (DData Abstract "ImportTarget" () ((variant "Followed" (ConPos (TyCon "String") (TyCon "String"))) (variant "Elsewhere" (ConPos)) (variant "Unresolvable" (ConPos))) ())
-(DTypeSig false "importedModules" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedModules" ((PVar "src")) (EApp (EVar "importedGo") (EApp (EVar "stripComments") (EVar "src"))))
-(DTypeSig false "importedGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedGo" ((PList)) (EListLit))
-(DFunDef false "importedGo" ((PCons (PVar "l") (PVar "ls"))) (EMatch (EApp (EVar "importModuleId") (EVar "l")) (arm (PCon "Some" (PVar "m")) () (EBinOp "::" (EVar "m") (EApp (EVar "importedGo") (EVar "ls")))) (arm (PCon "None") () (EApp (EVar "importedGo") (EVar "ls")))))
-(DTypeSig false "importModuleId" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "importModuleId" ((PVar "l")) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "afterImportKeyword") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "rest")) (ELit (LInt 0))) (EVar "None") (EBlock (DoLet false false (PVar "id") (EApp (EVar "stringTrimDots") (EApp (EVar "dottedPrefix") (EVar "rest")))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "id")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "id")))))))))
-(DTypeSig false "afterImportKeyword" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "afterImportKeyword" ((PVar "l")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "import "))) (EVar "l")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 7))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "export import "))) (EVar "l")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 14))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")) (ELit (LString "")))))
-(DTypeSig false "dottedPrefix" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "dottedPrefix" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "dottedPrefixGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0)))))))
-(DTypeSig false "dottedPrefixGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "dottedPrefixGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ".")))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "stringTrimDots" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "stringTrimDots" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "s")) (EApp (EVar "stringTrimDots") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 1)))) (EVar "s"))) (EVar "s")))
-(DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
-(DFunDef false "gradeChunks" ((PVar "resolve") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "imports") (EApp (EVar "importedModules") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "followImports") (EVar "resolve")) (EVar "file")) (EVar "imports")) (arm (PTuple (PVar "errs") (PVar "helperChunks")) () (ETuple (EVar "errs") (EBinOp "++" (EApp (EApp (EVar "chunksOf") (EVar "file")) (EVar "src")) (EVar "helperChunks"))))))))
+(DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
+(DFunDef false "gradeChunks" ((PVar "resolve") (PVar "file") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "followImports") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "ls"))) (arm (PTuple (PVar "errs") (PVar "helperChunks")) () (ETuple (EVar "errs") (EBinOp "++" (EApp (EApp (EVar "gateChunks") (EVar "file")) (EVar "ls")) (EVar "helperChunks"))))))
 (DTypeSig false "followImports" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
 (DFunDef false "followImports" ((PVar "resolve") (PVar "file") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ETuple (EListLit) (EListLit))) (clause ((PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EApp (EApp (EVar "followOne") (EVar "resolve")) (EVar "file")) (EVar "m")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EMatch (EApp (EVar "go") (EVar "ms")) (arm (PTuple (PVar "errs2") (PVar "cs2")) () (ETuple (EBinOp "++" (EVar "errs") (EVar "errs2")) (EBinOp "++" (EVar "cs") (EVar "cs2")))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "followOne" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
-(DFunDef false "followOne" ((PVar "resolve") (PVar "file") (PVar "m")) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Elsewhere") () (ETuple (EListLit) (EListLit))) (arm (PCon "Unresolvable") () (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve")))) (EListLit))) (arm (PCon "Followed" (PVar "path") (PVar "src")) () (EIf (EBinOp "==" (EVar "path") (EVar "file")) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (EIf (EApp (EApp (EApp (EVar "importsBack") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "src"))) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which imports it back — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (ETuple (EListLit) (EApp (EApp (EVar "chunksOf") (EVar "path")) (EVar "src"))))))))
+(DFunDef false "followOne" ((PVar "resolve") (PVar "file") (PVar "m")) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Elsewhere") () (ETuple (EListLit) (EListLit))) (arm (PCon "Unresolvable") () (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve")))) (EListLit))) (arm (PCon "Followed" (PVar "path") (PVar "src")) () (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EVar "path") (EVar "file")) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (EIf (EApp (EApp (EApp (EVar "importsBack") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "ls"))) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which imports it back — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (ETuple (EListLit) (EApp (EApp (EVar "gateChunks") (EVar "path")) (EVar "ls"))))))))))
 (DTypeSig false "importsBack" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "importsBack" ((PVar "resolve") (PVar "file") (PVar "mods0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Followed" (PVar "path") PWild) () (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "file")) (EApp (EVar "go") (EVar "ms")))) (arm PWild () (EApp (EVar "go") (EVar "ms"))))))) (EApp (EVar "go") (EVar "mods0"))))
 (DTypeSig false "resolveGateImport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget")))))))
@@ -4568,12 +4619,41 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "nativeGradeErrors" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "nativeGradeErrors" ((PVar "root") (PVar "g")) (EIf (EBinOp "/=" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "g") "run"))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "m")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": kind 'native' but its module cannot be read to check process grading: "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "m")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "path"))) (DoLet false false (PVar "roots") (EApp (EVar "entrySearchRoots") (EVar "dir"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "dir")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "gradeViolations") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "resolveGateImport") (EVar "root")) (EVar "roots")) (EVar "deps")) (EVar "m")))) (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "run")) (EVar "src")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "gradeViolations" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "gradeViolations" ((PVar "resolve") (PVar "name") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "gateText") (EApp (EVar "joinNl") (EApp (EVar "stripComments") (EVar "src")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "gradeChunks") (EVar "resolve")) (EVar "file")) (EVar "src")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "errs")) (EApp (EApp (EVar "map") (EApp (EVar "siteError") (EVar "name"))) (EApp (EApp (EApp (EVar "ungradedSpawnSites") (EVar "file")) (EVar "gateText")) (EVar "cs")))))))))
+(DFunDef false "gradeViolations" ((PVar "resolve") (PVar "name") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoLet false false (PVar "gateText") (EApp (EVar "joinNl") (EVar "ls"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "gradeChunks") (EVar "resolve")) (EVar "file")) (EVar "ls")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "errs")) (EApp (EApp (EVar "map") (EApp (EVar "siteError") (EVar "name"))) (EApp (EApp (EApp (EVar "ungradedSpawnSites") (EVar "file")) (EVar "gateText")) (EVar "cs")))))))))
 (DTypeSig false "nativeGradeViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "nativeGradeViolations" (PWild (PList)) (EListLit))
 (DFunDef false "nativeGradeViolations" ((PVar "root") (PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EApp (EVar "nativeGradeErrors") (EVar "root")) (EVar "g")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gs"))))
+(DTypeSig false "manifestReaders" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "manifestReaders" () (EListLit (ELit (LString "compiler/driver/loader.mdk")) (ELit (LString "compiler/driver/package_graph.mdk"))))
+(DTypeSig false "gateInputs" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "gateInputs" ((PVar "root") (PVar "g")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "g") "run"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "==" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EApp (EApp (EApp (EVar "nativeInputs") (EVar "root")) (EVar "g")) (EVar "src")) (EBlock (DoLet false false (PVar "live") (EApp (EApp (EVar "filterList") (ELam ((PVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EApp (EVar "trimAscii") (EVar "l")))))) (EApp (EVar "splitNl") (EVar "src")))) (DoExpr (EApp (EApp (EVar "rootedPaths") (EVar "shellRootMarkers")) (EApp (EVar "joinNl") (EVar "live")))))))))
+(DTypeSig false "nativeInputs" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "nativeInputs" ((PVar "root") (PVar "g") (PVar "src")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoLet false false (PVar "text") (EApp (EVar "joinNl") (EVar "ls"))) (DoLet false false (PVar "roots") (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "g") "run"))))) (DoLet false false (PVar "readers") (EIf (EApp (EApp (EVar "strContains") (ELit (LString "medaka.toml"))) (EVar "text")) (EVar "manifestReaders") (EListLit))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "rootedPaths") (EVar "nativeRootMarkers")) (EVar "text")) (EVar "readers")) (EApp (EApp (EApp (EVar "followedPaths") (EVar "root")) (EVar "roots")) (EApp (EVar "importedModules") (EVar "ls")))))))
+(DTypeSig false "followedPaths" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "followedPaths" ((PVar "root") (PVar "roots") (PVar "ms")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EApp (EApp (EVar "map") (EApp (EVar "relToRoot") (EVar "root"))) (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EVar "roots")) (EVar "m"))))) (EVar "ms")))
+(DTypeSig false "treeFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "treeFiles" (PWild (PList)) (EApp (EVar "Ok") (EVar "omEmpty")))
+(DFunDef false "treeFiles" ((PVar "root") (PVar "paths")) (EApp (EApp (EVar "map") (ELam ((PVar "files")) (EApp (EApp (EVar "omFromNames") (EVar "files")) (EVar "omEmpty")))) (EApp (EApp (EVar "gitLsFiles") (EVar "root")) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "-o")) (ELit (LString "--exclude-standard")) (ELit (LString "--"))) (EVar "paths")))))
+(DTypeSig false "unnamedInputViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unnamedInputViolations" ((PVar "root") (PVar "gates")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EVar "map") (ELam ((PVar "g")) (ETuple (EVar "g") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "gateInputs") (EVar "root")) (EVar "g")))))) (EVar "gates"))) (DoExpr (EMatch (EApp (EApp (EVar "treeFiles") (EVar "root")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "inputs")))) (arm (PCon "Err" (PVar "e")) () (EListLit (EVar "e"))) (arm (PCon "Ok" (PVar "files")) () (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "g") (PVar "ps"))) (EApp (EApp (EApp (EApp (EVar "unnamedInputs") (EVar "files")) (EVar "gates")) (EVar "g")) (EVar "ps")))) (EVar "inputs")))))))
+(DTypeSig false "unnamedInputs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyCon "Gate") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "unnamedInputs" ((PVar "files") (PVar "gates") (PVar "g") (PVar "ps")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": reads "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ", which no `sources` or `corpus` entry of its row names"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "p")) (EVar "files")) (EApp (EApp (EApp (EVar "isUnnamed") (EVar "gates")) (EVar "g")) (EVar "p"))))) (EVar "ps"))))
+(DTypeSig false "isUnnamed" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "isUnnamed" ((PVar "gates") (PVar "g") (PVar "p")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "runsWholeSuite") (EVar "p"))) (EApp (EVar "isEmptyStrs") (EApp (EVar "hitReasons") (EApp (EApp (EVar "pathHit") (EVar "p")) (EVar "g"))))) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".sh"))) (EVar "p")) (EApp (EVar "not") (EApp (EVar "isMappedBy") (EApp (EApp (EVar "explainPathHits") (EVar "p")) (EVar "gates"))))))))
+(DTypeSig false "runsWholeSuite" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "runsWholeSuite" ((PVar "p")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "blastHit") (EVar "blastRadiusPrefixes")) (EVar "p"))) (EApp (EVar "isScopingPath") (EVar "p"))))
+(DTypeSig false "unnamedProbeViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unnamedProbeViolations" ((PVar "root") (PVar "gates")) (EApp (EApp (EVar "flatMap") (EApp (EVar "unnamedProbe") (EVar "root"))) (EApp (EApp (EVar "filterList") (EVar "isProbeGate")) (EVar "gates"))))
+(DTypeSig false "isProbeGate" (TyFun (TyCon "Gate") (TyCon "Bool")))
+(DFunDef false "isProbeGate" ((PVar "g")) (EBinOp "&&" (EApp (EApp (EVar "anyEqStr") (ELit (LString "merge"))) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "oracles")))))
+(DTypeSig false "unnamedProbe" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unnamedProbe" ((PVar "root") (PVar "g")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EBinOp "++" (EBinOp "++" (ELit (LString "compiler/entries/")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ".mdk"))))) (EFieldAccess (EVar "g") "oracles"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "namesProbeModule") (EVar "root")) (EVar "g")) (EVar "entries")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": reads the probes "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "g") "oracles")))) (ELit (LString ", and no `sources` entry names a module they are built from"))))))))
+(DTypeSig false "namesProbeModule" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "namesProbeModule" ((PVar "root") (PVar "g") (PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "False")) (clause ((PVar "seen") (PCons (PVar "p") (PVar "ps"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "p")) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "ps")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "runsWholeSuite") (EVar "p"))) (EApp (EApp (EVar "any") (EApp (EVar "sourceClaims") (EVar "p"))) (EFieldAccess (EVar "g") "sources"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "p")) (ELit LUnit)) (EVar "seen"))) (EBinOp "++" (EApp (EApp (EVar "probeImports") (EVar "root")) (EVar "p")) (EVar "ps"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "entries"))))
+(DTypeSig false "probeImports" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "probeImports" ((PVar "root") (PVar "p")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "p"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EApp (EVar "followedPaths") (EVar "root")) (EListLit (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler"))))) (EApp (EVar "importedModules") (EApp (EVar "stripComments") (EVar "src")))))))
 (DTypeSig false "verifyClasses" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "verifyClasses" ((PVar "root") (PVar "gates") (PVar "shs")) (EMatch (EApp (EVar "gateCandidates") (EVar "root")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not enumerate gate candidates: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "cands")) () (EBlock (DoLet false false (PVar "tools") (EApp (EVar "toolNames") (EVar "root"))) (DoLet false false (PVar "runs") (EApp (EVar "allRuns") (EVar "gates"))) (DoLet false false (PVar "known") (EApp (EVar "knownOracles") (EVar "root"))) (DoExpr (EApp (EVar "Ok") (EListLit (ETuple (ELit (LString "unenrolled gate scripts")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cands"))) (ETuple (ELit (LString "missing run targets")) (EApp (EApp (EVar "runTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "missing oracle targets")) (EApp (EApp (EVar "oracleTargetViolations") (EVar "known")) (EVar "gates"))) (ETuple (ELit (LString "missing corpus targets")) (EApp (EApp (EVar "corpusTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unreachable entries")) (EApp (EApp (EVar "reachabilityViolations") (EVar "gates")) (EVar "gates"))) (ETuple (ELit (LString "duplicate entry names")) (EApp (EVar "duplicateNameViolations") (EVar "gates"))) (ETuple (ELit (LString "duplicate baselineKeys")) (EApp (EVar "duplicateBaselineKeyViolations") (EVar "gates"))) (ETuple (ELit (LString "unsafe entry names")) (EApp (EApp (EVar "unsafeNameViolations") (EVar "gates")) (EVar "shs"))) (ETuple (ELit (LString "invalid cost class")) (EApp (EVar "invalidCostViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid tiers")) (EApp (EVar "invalidTiersViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid migration class")) (EApp (EVar "invalidMigrationViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid link profile")) (EApp (EVar "invalidLinkViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid prepare")) (EApp (EVar "invalidPrepareViolations") (EVar "gates"))) (ETuple (ELit (LString "unpaired shell-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "shellPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unpaired blocked-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "blockedPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "native gate stdout-only grading")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gates"))))))))))
+(DFunDef false "verifyClasses" ((PVar "root") (PVar "gates") (PVar "shs")) (EMatch (EApp (EVar "gateCandidates") (EVar "root")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not enumerate gate candidates: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "cands")) () (EBlock (DoLet false false (PVar "tools") (EApp (EVar "toolNames") (EVar "root"))) (DoLet false false (PVar "runs") (EApp (EVar "allRuns") (EVar "gates"))) (DoLet false false (PVar "known") (EApp (EVar "knownOracles") (EVar "root"))) (DoExpr (EApp (EVar "Ok") (EListLit (ETuple (ELit (LString "unenrolled gate scripts")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cands"))) (ETuple (ELit (LString "missing run targets")) (EApp (EApp (EVar "runTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "missing oracle targets")) (EApp (EApp (EVar "oracleTargetViolations") (EVar "known")) (EVar "gates"))) (ETuple (ELit (LString "missing corpus targets")) (EApp (EApp (EVar "corpusTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unreachable entries")) (EApp (EApp (EVar "reachabilityViolations") (EVar "gates")) (EVar "gates"))) (ETuple (ELit (LString "duplicate entry names")) (EApp (EVar "duplicateNameViolations") (EVar "gates"))) (ETuple (ELit (LString "duplicate baselineKeys")) (EApp (EVar "duplicateBaselineKeyViolations") (EVar "gates"))) (ETuple (ELit (LString "unsafe entry names")) (EApp (EApp (EVar "unsafeNameViolations") (EVar "gates")) (EVar "shs"))) (ETuple (ELit (LString "invalid cost class")) (EApp (EVar "invalidCostViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid tiers")) (EApp (EVar "invalidTiersViolations") (EVar "gates"))) (ETuple (ELit (LString "unselectable merge-tier gates")) (EApp (EVar "unselectableViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid migration class")) (EApp (EVar "invalidMigrationViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid link profile")) (EApp (EVar "invalidLinkViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid prepare")) (EApp (EVar "invalidPrepareViolations") (EVar "gates"))) (ETuple (ELit (LString "unpaired shell-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "shellPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unpaired blocked-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "blockedPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "native gate stdout-only grading")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "gate inputs its row does not name")) (EApp (EApp (EVar "unnamedInputViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "probes its row names no module of")) (EApp (EApp (EVar "unnamedProbeViolations") (EVar "root")) (EVar "gates"))))))))))
 (DTypeSig false "renderClass" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "renderClass" ((PTuple (PVar "title") (PList))) (EBinOp "++" (EBinOp "++" (ELit (LString "OK    ")) (EApp (EVar "$core.display") (EVar "title"))) (ELit (LString ": 0\n"))))
 (DFunDef false "renderClass" ((PTuple (PVar "title") (PVar "vs"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "joinNl") (EApp (EVar "indentedNames") (EVar "vs")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL  ")) (EApp (EVar "$core.display") (EVar "title"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "vs"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString "\n"))))))
@@ -4603,29 +4683,36 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "isProsePath" ((PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "test/"))) (EVar "p")) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "docs/spec/SYNTAX.md"))) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "compiler/DIAGNOSTIC-CODES-DESIGN.md"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/guide/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/advanced/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "docs/"))) (EVar "p")) (EVar "True") (EIf (EBinOp "==" (EVar "p") (ELit (LString "LICENSE"))) (EVar "True") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "LICENSE."))) (EVar "p")) (EVar "True") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p")) (EVar "True") (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))))
 (DTypeSig true "proseVerdict" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "proseVerdict" ((PVar "p")) (EIf (EApp (EVar "isProsePath") (EVar "p")) (ELit (LString "PROSE\n")) (ELit (LString "NONDOC\n"))))
-(DTypeSig false "wholeTreeGlob" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "wholeTreeGlob" ((PVar "g")) (EBinOp "==" (EVar "g") (ELit (LString "*"))))
-(DTypeSig false "sourceMatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sourceMatches" (PWild (PList)) (EListLit))
-(DFunDef false "sourceMatches" ((PVar "path") (PCons (PVar "s") (PVar "ss"))) (EIf (EApp (EVar "wholeTreeGlob") (EVar "s")) (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EVar "ss")) (EIf (EApp (EApp (EVar "globMatch") (EVar "s")) (EVar "path")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "sources:")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))) (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EVar "ss"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EVar "ss")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "wholeTreeGlob" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "wholeTreeGlob" ((PVar "g")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "*"))) (EVar "g")) (EApp (EApp (EVar "startsWith") (ELit (LString "compiler/*"))) (EVar "g"))) (EApp (EApp (EVar "startsWith") (ELit (LString "test/*"))) (EVar "g"))))
+(DTypeSig true "isSiblingTest" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isSiblingTest" ((PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "compiler/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EVar "p"))))
+(DTypeSig false "sourceClaims" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "sourceClaims" ((PVar "path") (PVar "s")) (EBinOp "&&" (EApp (EApp (EVar "globMatch") (EVar "s")) (EVar "path")) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isSiblingTest") (EVar "path"))) (EApp (EApp (EVar "startsWith") (ELit (LString "*"))) (EVar "s"))) (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EVar "s")))))
+(DTypeSig false "sourceMatches" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "sourceMatches" ((PVar "whole") (PVar "path") (PVar "ss")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "sources:")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "wholeTreeGlob") (EVar "s")) (EVar "whole")) (EApp (EApp (EVar "sourceClaims") (EVar "path")) (EVar "s"))))) (EVar "ss"))))
 (DTypeSig true "underDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "underDir" ((PVar "d") (PVar "path")) (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "d")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString "/")))) (EVar "path"))))
 (DTypeSig false "corpusMatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "corpusMatches" (PWild (PList)) (EListLit))
 (DFunDef false "corpusMatches" ((PVar "path") (PCons (PVar "c") (PVar "cs"))) (EIf (EApp (EApp (EVar "underDir") (EVar "c")) (EVar "path")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "corpus:")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString ""))) (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EVar "cs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EVar "cs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "runMatches" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "runMatches" ((PVar "path") (PVar "g")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EBinOp "==" (EVar "path") (EFieldAccess (EVar "g") "run"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "run:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (EListLit)))
+(DFunDef false "runMatches" ((PVar "path") (PVar "g")) (EIf (EBinOp "==" (EVar "path") (EFieldAccess (EVar "g") "run")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "run:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (EListLit)))
+(DTypeSig false "oracleMatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "oracleMatches" ((PVar "path") (PVar "os")) (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EBinOp "++" (EBinOp "++" (ELit (LString "oracle:")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EBinOp "==" (EVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "compiler/entries/")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ".mdk")))))) (EVar "os"))))
 (DTypeSig false "targetedReasons" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "targetedReasons" ((PVar "path") (PVar "g")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EFieldAccess (EVar "g") "sources")) (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EFieldAccess (EVar "g") "corpus"))) (EApp (EApp (EVar "runMatches") (EVar "path")) (EVar "g"))))
-(DTypeSig false "explainPathHits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "explainPathHits" (PWild (PList)) (EListLit))
-(DFunDef false "explainPathHits" ((PVar "path") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "rs") (EApp (EApp (EVar "targetedReasons") (EVar "path")) (EVar "g"))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "explainPathHits") (EVar "path")) (EVar "gs"))) (DoExpr (EIf (EApp (EVar "isEmptyStrs") (EVar "rs")) (EVar "rest") (EBinOp "::" (ETuple (EVar "g") (EVar "rs")) (EVar "rest"))))))
-(DTypeSig false "hasWholeTree" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "hasWholeTree" ((PList)) (EVar "False"))
-(DFunDef false "hasWholeTree" ((PCons (PVar "s") (PVar "ss"))) (EBinOp "||" (EApp (EVar "wholeTreeGlob") (EVar "s")) (EApp (EVar "hasWholeTree") (EVar "ss"))))
-(DTypeSig false "wholeTreeGates" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Gate"))))
-(DFunDef false "wholeTreeGates" ((PList)) (EListLit))
-(DFunDef false "wholeTreeGates" ((PCons (PVar "g") (PVar "gs"))) (EIf (EApp (EVar "hasWholeTree") (EFieldAccess (EVar "g") "sources")) (EBinOp "::" (EVar "g") (EApp (EVar "wholeTreeGates") (EVar "gs"))) (EIf (EVar "otherwise") (EApp (EVar "wholeTreeGates") (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "targetedReasons" ((PVar "path") (PVar "g")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "sourceMatches") (EVar "False")) (EVar "path")) (EFieldAccess (EVar "g") "sources")) (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EFieldAccess (EVar "g") "corpus"))) (EApp (EApp (EVar "runMatches") (EVar "path")) (EVar "g"))) (EApp (EApp (EVar "oracleMatches") (EVar "path")) (EFieldAccess (EVar "g") "oracles"))))
+(DData Private "PathHit" () ((variant "PathHit" (ConNamed (field "gate" (TyCon "Gate")) (field "targeted" (TyApp (TyCon "List") (TyCon "String"))) (field "wholeTree" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "explainPathHits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "PathHit")))))
+(DFunDef false "explainPathHits" ((PVar "path") (PVar "gates")) (EApp (EApp (EVar "filterList") (ELam ((PVar "h")) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EApp (EVar "hitReasons") (EVar "h")))))) (EApp (EApp (EVar "map") (EApp (EVar "pathHit") (EVar "path"))) (EVar "gates"))))
+(DTypeSig false "pathHit" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyCon "PathHit"))))
+(DFunDef false "pathHit" ((PVar "path") (PVar "g")) (ERecordCreate "PathHit" ((fa "gate" (EVar "g")) (fa "targeted" (EApp (EApp (EVar "targetedReasons") (EVar "path")) (EVar "g"))) (fa "wholeTree" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ", whole-tree"))))) (EApp (EApp (EApp (EVar "sourceMatches") (EVar "True")) (EVar "path")) (EFieldAccess (EVar "g") "sources")))))))
+(DTypeSig false "hitReasons" (TyFun (TyCon "PathHit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "hitReasons" ((PVar "h")) (EBinOp "++" (EFieldAccess (EVar "h") "targeted") (EFieldAccess (EVar "h") "wholeTree")))
+(DTypeSig false "isMappedBy" (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "Bool")))
+(DFunDef false "isMappedBy" ((PVar "hits")) (EApp (EApp (EVar "any") (ELam ((PVar "h")) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "h") "targeted"))))) (EVar "hits")))
+(DTypeSig false "runsOnPr" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyCon "Bool"))))
+(DFunDef false "runsOnPr" ((PVar "path") (PVar "g")) (EBinOp "||" (EApp (EApp (EVar "anyEqStr") (ELit (LString "merge"))) (EFieldAccess (EVar "g") "tiers")) (EBinOp "==" (EVar "path") (EFieldAccess (EVar "g") "run"))))
 (DTypeSig false "fieldHit" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldHit" (PWild (PCon "False")) (EListLit))
 (DFunDef false "fieldHit" ((PVar "field") (PCon "True")) (EListLit (EVar "field")))
@@ -4640,15 +4727,14 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "isEmptyHits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Bool")))
 (DFunDef false "isEmptyHits" ((PList)) (EVar "True"))
 (DFunDef false "isEmptyHits" (PWild) (EVar "False"))
-(DTypeSig false "renderGateLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
-(DFunDef false "renderGateLines" ((PList)) (ELit (LString "")))
-(DFunDef false "renderGateLines" ((PCons (PTuple (PVar "g") (PVar "rs")) (PVar "hs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  GATE      ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rs")))) (ELit (LString ")\n"))) (EApp (EVar "renderGateLines") (EVar "hs"))))
-(DTypeSig false "renderBlastGateLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
-(DFunDef false "renderBlastGateLines" ((PList)) (ELit (LString "")))
-(DFunDef false "renderBlastGateLines" ((PCons (PTuple (PVar "g") (PVar "rs")) (PVar "hs"))) (EBlock (DoLet false false (PVar "needs") (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "toolchain")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "; toolchain ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "g") "toolchain")))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  GATE      ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rs")))) (ELit (LString "; cost "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "needs"))) (ELit (LString ")\n"))) (EApp (EVar "renderBlastGateLines") (EVar "hs"))))))
-(DTypeSig false "renderWholeTree" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String")))
-(DFunDef false "renderWholeTree" ((PList)) (ELit (LString "")))
-(DFunDef false "renderWholeTree" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  GATE      ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  (sources:*, whole-tree)\n"))) (EApp (EVar "renderWholeTree") (EVar "gs"))))
+(DTypeSig false "renderHit" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Gate") (TyCon "String")) (TyFun (TyCon "PathHit") (TyCon "String")))))
+(DFunDef false "renderHit" ((PVar "path") (PVar "extra") (PVar "h")) (EBlock (DoLet false false (PVar "tag") (EIf (EApp (EApp (EVar "runsOnPr") (EVar "path")) (EFieldAccess (EVar "h") "gate")) (ELit (LString "GATE   ")) (ELit (LString "NIGHTLY")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "h") "gate") "name"))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "hitReasons") (EVar "h"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "extra") (EFieldAccess (EVar "h") "gate")))) (ELit (LString ")\n"))))))
+(DTypeSig false "renderHits" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Gate") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "String")))))
+(DFunDef false "renderHits" ((PVar "path") (PVar "extra") (PVar "hits")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EApp (EApp (EVar "renderHit") (EVar "path")) (EVar "extra"))) (EVar "hits"))))
+(DTypeSig false "noExtra" (TyFun (TyCon "Gate") (TyCon "String")))
+(DFunDef false "noExtra" (PWild) (ELit (LString "")))
+(DTypeSig false "blastExtra" (TyFun (TyCon "Gate") (TyCon "String")))
+(DFunDef false "blastExtra" ((PVar "g")) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "toolchain")) (EBinOp "++" (EBinOp "++" (ELit (LString "; cost ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; cost ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString "; toolchain "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "g") "toolchain")))) (ELit (LString "")))))
 (DTypeSig false "renderTokenLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderTokenLines" ((PList)) (ELit (LString "")))
 (DFunDef false "renderTokenLines" ((PCons (PTuple (PVar "g") (PVar "fs")) (PVar "hs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  TOKEN     ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  (selector field: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "fs")))) (ELit (LString ")\n"))) (EApp (EVar "renderTokenLines") (EVar "hs"))))
@@ -4658,10 +4744,16 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "blastNote" () (EBinOp "++" (ELit (LString "  (registry-level policy, not per-entry data: a blast-radius path runs the\n")) (ELit (LString "   WHOLE suite whatever any entry's sources say — design doc §2.)\n"))))
 (DTypeSig false "failOpenNote" (TyCon "String"))
 (DFunDef false "failOpenNote" () (EBinOp "++" (ELit (LString "  (no entry's sources/corpus claims this path and it is not prose, so the\n")) (ELit (LString "   selection FAILS OPEN to the whole suite — never a silent empty set.)\n"))))
+(DTypeSig false "inlangNote" (TyCon "String"))
+(DFunDef false "inlangNote" () (EBinOp "++" (ELit (LString "  (a test module of the compiler: `make test` runs it, and no binary links it,\n")) (ELit (LString "   so only a gate that names test modules or the whole tree reads it.)\n"))))
 (DTypeSig false "proseNote" (TyCon "String"))
 (DFunDef false "proseNote" () (EBinOp "++" (ELit (LString "  (prose: no entry claims it and it cannot widen the suite — ci.yml's own\n")) (ELit (LString "   docs allowlist, `detect` job.)\n"))))
 (DTypeSig true "explainOutput" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String"))))
-(DFunDef false "explainOutput" ((PVar "path") (PVar "gates")) (EBlock (DoLet false false (PVar "wt") (EApp (EVar "renderWholeTree") (EApp (EVar "wholeTreeGates") (EVar "gates")))) (DoLet false false (PVar "tok") (EApp (EApp (EVar "tokenSection") (EVar "path")) (EVar "gates"))) (DoLet false false (PVar "hits") (EApp (EApp (EVar "explainPathHits") (EVar "path")) (EVar "gates"))) (DoExpr (EMatch (EApp (EApp (EVar "blastHit") (EVar "blastRadiusPrefixes")) (EVar "path")) (arm (PCon "Some" (PVar "p")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FULL      blast-radius:")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\n"))) (EVar "blastNote")) (EApp (EVar "renderBlastGateLines") (EVar "hits"))) (EVar "wt")) (EVar "tok"))) (arm (PCon "None") () (EIf (EApp (EVar "isEmptyHits") (EVar "hits")) (EBinOp "++" (EBinOp "++" (EIf (EApp (EVar "isProsePath") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "proseNote")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n  FULL      unmatched-non-prose:"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "failOpenNote"))) (EVar "wt")) (EVar "tok")) (EBinOp "++" (EBinOp "++" (EApp (EVar "renderGateLines") (EVar "hits")) (EVar "wt")) (EVar "tok"))))))))
+(DFunDef false "explainOutput" ((PVar "path") (PVar "gates")) (EBlock (DoLet false false (PVar "hits") (EApp (EApp (EVar "explainPathHits") (EVar "path")) (EVar "gates"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "verdictLines") (EVar "path")) (EVar "hits")) (EApp (EApp (EVar "tokenSection") (EVar "path")) (EVar "gates"))))))
+(DTypeSig false "verdictLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "String"))))
+(DFunDef false "verdictLines" ((PVar "path") (PVar "hits")) (EIf (EApp (EVar "isSiblingTest") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  INLANG    ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "inlangNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "blastHit") (EVar "blastRadiusPrefixes")) (EVar "path")) (arm (PCon "Some" (PVar "p")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FULL      blast-radius:")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\n"))) (EVar "blastNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "blastExtra")) (EVar "hits")))) (arm (PCon "None") () (EApp (EApp (EVar "mappingLines") (EVar "path")) (EVar "hits")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mappingLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "String"))))
+(DFunDef false "mappingLines" ((PVar "path") (PVar "hits")) (EIf (EApp (EVar "isMappedBy") (EVar "hits")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits")) (EIf (EApp (EVar "isProsePath") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "proseNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n  FULL      unmatched-non-prose:"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "failOpenNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DData Private "ExplainArgs" () ((variant "ExplainArgs" (ConNamed (field "registry" (TyApp (TyCon "Option") (TyCon "String"))) (field "path" (TyApp (TyCon "Option") (TyCon "String"))) (field "prose" (TyCon "Bool"))))) ())
 (DTypeSig false "explainArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "explainArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "gate explain"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--registry")))) (ELit (LString "PATH"))) (ELit (LString "override the gate registry path"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--prose")))) (ELit (LString "print only the PROSE/NONDOC verdict")))))))
@@ -4873,12 +4965,14 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false) (mem "Shard" false) (mem "Selector" false) (mem "parseRegistry" false) (mem "parseShards" false) (mem "globMatch" false) (mem "parseSelector" false) (mem "tierPartOf" false) (mem "selectGates" false) (mem "renderJson" false) (mem "renderShardsJson" false) (mem "renderShards" false) (mem "renderNames" false) (mem "joinSpace" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
 (DUse false (UseGroup ("tools" "gate_pack") ((mem "balNewText" false) (mem "balOtherJob" false) (mem "budgetOutput" false) (mem "timeoutFor" false))))
+(DUse false (UseGroup ("tools" "gate_source") ((mem "charAtOr" false) (mem "importedModules" false) (mem "nativeRootMarkers" false) (mem "rootedPaths" false) (mem "shellRootMarkers" false) (mem "stripComments" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "anyList" false) (mem "contains" false) (mem "endsWith" false) (mem "escStr" false) (mem "filterList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "listLen" false) (mem "parseDecChecked" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false "strContains") (mem "fromChars" false) (mem "split" false "strSplit") (mem "stripPrefix" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("char") ((mem "isAlphaAscii" false) (mem "isDigit" false))))
 (DTypeSig true "gateHelpText" (TyCon "String"))
-(DFunDef false "gateHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka gate — Query the gate registry (test/gates.toml)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka gate list    [<selector>...] [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate list    --shards [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate run     [<selector>...] [--dry-run] [--json] [--report <path>]\n")) (ELit (LString "                      [--timeout <secs>] [--jobs <n>] [--no-stale-check]\n")) (ELit (LString "                      [--registry <path>]\n")) (ELit (LString "  medaka gate verify  [--registry <path>]\n")) (ELit (LString "  medaka gate explain <path> [--prose] [--registry <path>]\n")) (ELit (LString "  medaka gate reach   [<changed-path>...] [--paths-from <file>] [--json]\n")) (ELit (LString "                      [--registry <path>] [--root <path>]\n")) (ELit (LString "  medaka gate ci      [--check] [--registry <path>] [--workflow <path>]\n")) (ELit (LString "  medaka gate balance [--check] [--registry <path>] [--baseline <path>]\n")) (ELit (LString "  medaka gate budget  [--registry <path>] [--baseline <path>]\n")) (ELit (LString "                      [--commit-message <text>]\n")) (ELit (LString "\n")) (ELit (LString "Selectors (conjunction — a gate must match all of them):\n")) (ELit (LString "  name:<glob>      gate name, e.g. name:diff_compiler_*\n")) (ELit (LString "  area:<glob>      semantic area, e.g. area:backend\n")) (ELit (LString "  project:<glob>   owning project, e.g. project:sqlite\n")) (ELit (LString "  tier:<glob>      a RUN of this gate: merge | nightly | ondemand, optionally\n")) (ELit (LString "                   /<mode> (the invocation delta, e.g. nightly/PERF_DEEP=1).\n")) (ELit (LString "                   A gate can have several; the glob matches a whole token or\n")) (ELit (LString "                   its tier part, so tier:nightly selects every mode.\n")) (ELit (LString "  <glob>           sugar for name:<glob>\n")) (ELit (LString "\n")) (ELit (LString "A selector matching zero gates is an error, not an empty list.\n")) (ELit (LString "\n")) (ELit (LString "  --json             list: the registry entries as JSON.\n")) (ELit (LString "  --shards           list: the ci.yml `gates` matrix rows, not the gates.\n")) (ELit (LString "                     run: the machine-readable run report as JSON.\n")) (ELit (LString "  --registry <path>  read this registry instead of <MEDAKA_ROOT>/test/gates.toml\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` only:\n")) (ELit (LString "  --check            derive the assignment in memory and report whether the\n")) (ELit (LString "                     committed one matches it; write nothing\n")) (ELit (LString "  --baseline <path>  read this cost baseline instead of\n")) (ELit (LString "                     <MEDAKA_ROOT>/test/gate_cost_baseline.json\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` CHOOSES each gate's `shard` row from the registry's own\n")) (ELit (LString "constraints plus the measured cost baseline, and rewrites the `shard = \"...\"`\n")) (ELit (LString "lines in test/gates.toml in place. A full_cores row is CLOSED: its members\n")) (ELit (LString "are declared by that [[shard]] row's `pinned_gates` and checked in both\n")) (ELit (LString "directions, so they are neither packed nor hand-assignable. A gate needing\n")) (ELit (LString "wasm-tools/node only lands on a\n")) (ELit (LString "row with wasm_arm = true, and a gate reading an oracle the `oracles` job\n")) (ELit (LString "builds only on a row with oracle_job = true, which starts after that job.\n")) (ELit (LString "It refuses rather than pack from a missing cost,\n")) (ELit (LString "and fails when the assignment it would emit misses its pole/floor budget.\n")) (ELit (LString "\n")) (ELit (LString "`gate run` only:\n")) (ELit (LString "  --dry-run          print the resolved invocation plan; execute nothing\n")) (ELit (LString "  --report <path>    write the per-gate timing report (JSON) to <path>\n")) (ELit (LString "  --timeout <secs>   override the per-gate fuse (default by `cost`:\n")) (ELit (LString "                     cheap 300s, medium 900s, heavy 3600s)\n")) (ELit (LString "  --jobs <n>         ACCEPTED BUT IGNORED — this runner is sequential; the\n")) (ELit (LString "                     value is recorded in the report.  Medaka has no\n")) (ELit (LString "                     concurrency primitive (stdlib/runtime.mdk has no\n")) (ELit (LString "                     fork/waitpid) and runCommand blocks.\n")) (ELit (LString "  --no-stale-check   skip the stale-oracle refusal (as NO_STALE_CHECK=1 does;\n")) (ELit (LString "                     it is also skipped whenever CI is set, on purpose)\n")) (ELit (LString "\n")) (ELit (LString "`gate run` reports each gate's RAW exit code and never normalizes polarity:\n")) (ELit (LString "diff_compiler_must_fail is healthy when RED ([G-MUST-FAIL]).\n")) (ELit (LString "\n")) (ELit (LString "`gate verify` is the drift gate: text-only, no build. Checks every gate\n")) (ELit (LString "candidate (test/preflight.sh's own candidate universe) is enrolled or\n")) (ELit (LString "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n")) (ELit (LString "targets exist, every entry is reachable by a selector, no two entries\n")) (ELit (LString "share a `name`, and every entry's `cost` and `tiers` are well formed.\n")) (ELit (LString "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n")) (ELit (LString "whether it agrees with the workflows — that is\n")) (ELit (LString "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n")) (ELit (LString "\n")) (ELit (LString "`gate ci` regenerates the marked GENERATED regions in\n")) (ELit (LString ".github/workflows/ci.yml — the matrix rows of the `gates` job and of\n")) (ELit (LString "the `gates-early` job, which does not wait for the oracles — from\n")) (ELit (LString "the registry's [[shard]] rows and every entry's `shard` field. Run it\n")) (ELit (LString "via `make gen-ci`.\n")) (ELit (LString "\n")) (ELit (LString "  --check            ci: compare only — compute the generated text and\n")) (ELit (LString "                     compare it IN MEMORY to the file on disk, writing\n")) (ELit (LString "                     nothing. Exit 0 when they agree, 1 with the first\n")) (ELit (LString "                     differing line when they do not. This is the drift\n")) (ELit (LString "                     check; regenerating first would heal an uncommitted\n")) (ELit (LString "                     hand-edit before any diff could see it, and diffing\n")) (ELit (LString "                     the whole file would also fire on an edit OUTSIDE\n")) (ELit (LString "                     the generated region.\n")) (ELit (LString "\n")) (ELit (LString "The named-gate steps in soundness/wasm are NOT\n")) (ELit (LString "generated — the registry cannot say which job runs which (see the\n")) (ELit (LString "`gate ci` section of compiler/tools/gate_cmd.mdk).\n")) (ELit (LString "\n")) (ELit (LString "`gate explain <path>` is the reverse lookup: which entries select a\n")) (ELit (LString "changed path, and why. Two layers, printed with preflight's own prefixes:\n")) (ELit (LString "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n")) (ELit (LString "an unmatched non-prose path; UNMAPPED alone on prose), then per-entry\n")) (ELit (LString "`sources` globs and `corpus` directories on GATE lines. A bare token that\n")) (ELit (LString "is also a field value (name/area/project/tier/run) gets TOKEN lines.\n")) (ELit (LString "\n")) (ELit (LString "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n")) (ELit (LString "`NONDOC`, and reads no registry. It exists so that\n")) (ELit (LString "test/diff_compiler_prose_classifier.sh can diff this classifier against\n")) (ELit (LString "the one .github/workflows/ci.yml's `detect` job runs (#2200).\n")) (ELit (LString "\n")) (ELit (LString "`gate reach <changed-path>...` is the project scoping of a pull request\n")) (ELit (LString "run and a merge-queue entry (#2179): which projects must run their gates\n")) (ELit (LString "for a diff touching those paths. A path under <project>/ selects that\n")) (ELit (LString "project, plus every project whose medaka.toml [dependencies] reaches it,\n")) (ELit (LString "plus the owning project of every gate whose `corpus` names a selected\n")) (ELit (LString "project. Any other path selects `compiler` and no library project. An\n")) (ELit (LString "empty list, an empty or absolute path, and a path that decides the\n")) (ELit (LString "scoping (.github/, test/gates.toml, test/preflight.sh) FAIL OPEN to every\n")) (ELit (LString "project.\n")) (ELit (LString "\n")) (ELit (LString "`gate budget` is #2180's governor: text-only, no build. Reds when (a) a\n")) (ELit (LString "schedulable gate has no cost baseline entry, (b) a gate's measured cost\n")) (ELit (LString "has eaten into the tolerance-adjusted timeout its declared `cost` class\n")) (ELit (LString "implies, (c) the projected pole/floor (the same number `gate balance\n")) (ELit (LString "--check` derives) exceeds S-4's budget, or (d) a baseline row names no\n")) (ELit (LString "gate the registry currently declares. Any violation may be accepted on\n")) (ELit (LString "purpose with a `Gate-Budget-Override: <token>` trailer on the commit\n")) (ELit (LString "message (there is no PR body in a merge_group run) — the failing gate\n")) (ELit (LString "prints the exact trailer to paste.\n")) (ELit (LString "\n")) (ELit (LString "  --commit-message <text>  budget: the commit message to scan for\n")) (ELit (LString "                     `Gate-Budget-Override:` trailers. Omit for none.\n")))))
+(DFunDef false "gateHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka gate — Query the gate registry (test/gates.toml)\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka gate list    [<selector>...] [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate list    --shards [--json] [--registry <path>]\n")) (ELit (LString "  medaka gate run     [<selector>...] [--dry-run] [--json] [--report <path>]\n")) (ELit (LString "                      [--timeout <secs>] [--jobs <n>] [--no-stale-check]\n")) (ELit (LString "                      [--registry <path>]\n")) (ELit (LString "  medaka gate verify  [--registry <path>]\n")) (ELit (LString "  medaka gate explain <path> [--prose] [--registry <path>]\n")) (ELit (LString "  medaka gate reach   [<changed-path>...] [--paths-from <file>] [--json]\n")) (ELit (LString "                      [--registry <path>] [--root <path>]\n")) (ELit (LString "  medaka gate ci      [--check] [--registry <path>] [--workflow <path>]\n")) (ELit (LString "  medaka gate balance [--check] [--registry <path>] [--baseline <path>]\n")) (ELit (LString "  medaka gate budget  [--registry <path>] [--baseline <path>]\n")) (ELit (LString "                      [--commit-message <text>]\n")) (ELit (LString "\n")) (ELit (LString "Selectors (conjunction — a gate must match all of them):\n")) (ELit (LString "  name:<glob>      gate name, e.g. name:diff_compiler_*\n")) (ELit (LString "  area:<glob>      semantic area, e.g. area:backend\n")) (ELit (LString "  project:<glob>   owning project, e.g. project:sqlite\n")) (ELit (LString "  tier:<glob>      a RUN of this gate: merge | nightly | ondemand, optionally\n")) (ELit (LString "                   /<mode> (the invocation delta, e.g. nightly/PERF_DEEP=1).\n")) (ELit (LString "                   A gate can have several; the glob matches a whole token or\n")) (ELit (LString "                   its tier part, so tier:nightly selects every mode.\n")) (ELit (LString "  <glob>           sugar for name:<glob>\n")) (ELit (LString "\n")) (ELit (LString "A selector matching zero gates is an error, not an empty list.\n")) (ELit (LString "\n")) (ELit (LString "  --json             list: the registry entries as JSON.\n")) (ELit (LString "  --shards           list: the ci.yml `gates` matrix rows, not the gates.\n")) (ELit (LString "                     run: the machine-readable run report as JSON.\n")) (ELit (LString "  --registry <path>  read this registry instead of <MEDAKA_ROOT>/test/gates.toml\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` only:\n")) (ELit (LString "  --check            derive the assignment in memory and report whether the\n")) (ELit (LString "                     committed one matches it; write nothing\n")) (ELit (LString "  --baseline <path>  read this cost baseline instead of\n")) (ELit (LString "                     <MEDAKA_ROOT>/test/gate_cost_baseline.json\n")) (ELit (LString "\n")) (ELit (LString "`gate balance` CHOOSES each gate's `shard` row from the registry's own\n")) (ELit (LString "constraints plus the measured cost baseline, and rewrites the `shard = \"...\"`\n")) (ELit (LString "lines in test/gates.toml in place. A full_cores row is CLOSED: its members\n")) (ELit (LString "are declared by that [[shard]] row's `pinned_gates` and checked in both\n")) (ELit (LString "directions, so they are neither packed nor hand-assignable. A gate needing\n")) (ELit (LString "wasm-tools/node only lands on a\n")) (ELit (LString "row with wasm_arm = true, and a gate reading an oracle the `oracles` job\n")) (ELit (LString "builds only on a row with oracle_job = true, which starts after that job.\n")) (ELit (LString "It refuses rather than pack from a missing cost,\n")) (ELit (LString "and fails when the assignment it would emit misses its pole/floor budget.\n")) (ELit (LString "\n")) (ELit (LString "`gate run` only:\n")) (ELit (LString "  --dry-run          print the resolved invocation plan; execute nothing\n")) (ELit (LString "  --report <path>    write the per-gate timing report (JSON) to <path>\n")) (ELit (LString "  --timeout <secs>   override the per-gate fuse (default by `cost`:\n")) (ELit (LString "                     cheap 300s, medium 900s, heavy 3600s)\n")) (ELit (LString "  --jobs <n>         ACCEPTED BUT IGNORED — this runner is sequential; the\n")) (ELit (LString "                     value is recorded in the report.  Medaka has no\n")) (ELit (LString "                     concurrency primitive (stdlib/runtime.mdk has no\n")) (ELit (LString "                     fork/waitpid) and runCommand blocks.\n")) (ELit (LString "  --no-stale-check   skip the stale-oracle refusal (as NO_STALE_CHECK=1 does;\n")) (ELit (LString "                     it is also skipped whenever CI is set, on purpose)\n")) (ELit (LString "\n")) (ELit (LString "`gate run` reports each gate's RAW exit code and never normalizes polarity:\n")) (ELit (LString "diff_compiler_must_fail is healthy when RED ([G-MUST-FAIL]).\n")) (ELit (LString "\n")) (ELit (LString "`gate verify` is the drift gate: text-only, no build. Checks every gate\n")) (ELit (LString "candidate (test/preflight.sh's own candidate universe) is enrolled or\n")) (ELit (LString "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n")) (ELit (LString "targets exist, every entry is reachable by a selector, no two entries\n")) (ELit (LString "share a `name`, every entry's `cost` and `tiers` are well formed, and\n")) (ELit (LString "every merge-tier entry names something it reads, and every entry names\n")) (ELit (LString "the files its gate can be seen to read.\n")) (ELit (LString "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n")) (ELit (LString "whether it agrees with the workflows — that is\n")) (ELit (LString "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n")) (ELit (LString "\n")) (ELit (LString "`gate ci` regenerates the marked GENERATED regions in\n")) (ELit (LString ".github/workflows/ci.yml — the matrix rows of the `gates` job and of\n")) (ELit (LString "the `gates-early` job, which does not wait for the oracles — from\n")) (ELit (LString "the registry's [[shard]] rows and every entry's `shard` field. Run it\n")) (ELit (LString "via `make gen-ci`.\n")) (ELit (LString "\n")) (ELit (LString "  --check            ci: compare only — compute the generated text and\n")) (ELit (LString "                     compare it IN MEMORY to the file on disk, writing\n")) (ELit (LString "                     nothing. Exit 0 when they agree, 1 with the first\n")) (ELit (LString "                     differing line when they do not. This is the drift\n")) (ELit (LString "                     check; regenerating first would heal an uncommitted\n")) (ELit (LString "                     hand-edit before any diff could see it, and diffing\n")) (ELit (LString "                     the whole file would also fire on an edit OUTSIDE\n")) (ELit (LString "                     the generated region.\n")) (ELit (LString "\n")) (ELit (LString "The named-gate steps in soundness/wasm are NOT\n")) (ELit (LString "generated — the registry cannot say which job runs which (see the\n")) (ELit (LString "`gate ci` section of compiler/tools/gate_cmd.mdk).\n")) (ELit (LString "\n")) (ELit (LString "`gate explain <path>` is the reverse lookup: which entries select a\n")) (ELit (LString "changed path, and why. Two layers, printed with preflight's own prefixes:\n")) (ELit (LString "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n")) (ELit (LString "an unmatched non-prose path; UNMAPPED alone on prose; INLANG on a test\n")) (ELit (LString "module of the compiler, which `make test` runs), then, on GATE lines, the\n")) (ELit (LString "entries whose `sources` globs, `corpus` directories, `run` file or\n")) (ELit (LString "`oracles` probe name the path. A glob starting with `*`, `compiler/*` or\n")) (ELit (LString "`test/*` is whole-tree: it selects its gate, but the path stays UNMAPPED\n")) (ELit (LString "without another reason. A gate no pull request runs is on a NIGHTLY line.\n")) (ELit (LString "A bare token that is also a field value (name/area/project/tier/run) gets\n")) (ELit (LString "TOKEN lines.\n")) (ELit (LString "\n")) (ELit (LString "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n")) (ELit (LString "`NONDOC`, and reads no registry. It exists so that\n")) (ELit (LString "test/diff_compiler_prose_classifier.sh can diff this classifier against\n")) (ELit (LString "the one .github/workflows/ci.yml's `detect` job runs (#2200).\n")) (ELit (LString "\n")) (ELit (LString "`gate reach <changed-path>...` is the project scoping of a pull request\n")) (ELit (LString "run and a merge-queue entry (#2179): which projects must run their gates\n")) (ELit (LString "for a diff touching those paths. A path under <project>/ selects that\n")) (ELit (LString "project, plus every project whose medaka.toml [dependencies] reaches it,\n")) (ELit (LString "plus the owning project of every gate whose `corpus` names a selected\n")) (ELit (LString "project. Any other path selects `compiler` and no library project. An\n")) (ELit (LString "empty list, an empty or absolute path, and a path that decides the\n")) (ELit (LString "scoping (.github/, test/gates.toml, test/preflight.sh) FAIL OPEN to every\n")) (ELit (LString "project.\n")) (ELit (LString "\n")) (ELit (LString "`gate budget` is #2180's governor: text-only, no build. Reds when (a) a\n")) (ELit (LString "schedulable gate has no cost baseline entry, (b) a gate's measured cost\n")) (ELit (LString "has eaten into the tolerance-adjusted timeout its declared `cost` class\n")) (ELit (LString "implies, (c) the projected pole/floor (the same number `gate balance\n")) (ELit (LString "--check` derives) exceeds S-4's budget, or (d) a baseline row names no\n")) (ELit (LString "gate the registry currently declares. Any violation may be accepted on\n")) (ELit (LString "purpose with a `Gate-Budget-Override: <token>` trailer on the commit\n")) (ELit (LString "message (there is no PR body in a merge_group run) — the failing gate\n")) (ELit (LString "prints the exact trailer to paste.\n")) (ELit (LString "\n")) (ELit (LString "  --commit-message <text>  budget: the commit message to scan for\n")) (ELit (LString "                     `Gate-Budget-Override:` trailers. Omit for none.\n")))))
 (DData Private "ListArgs" () ((variant "ListArgs" (ConNamed (field "json" (TyCon "Bool")) (field "shards" (TyCon "Bool")) (field "registry" (TyApp (TyCon "Option") (TyCon "String"))) (field "selectors" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "missingValueOverride" (TyFun (TyCon "ArgSpec") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "missingValueOverride" ((PVar "sp") (PVar "xs0") (PVar "msg")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "msg")) (clause ((PCons (PTuple (PVar "flg") (PVar "custom")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "msg") (EApp (EApp (EVar "missingValueMessage") (EVar "sp")) (EVar "flg"))) (EVar "custom") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
@@ -5064,9 +5158,11 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "nonBlank" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "nonBlank" ((PVar "s")) (EBinOp "/=" (EApp (EVar "trimAscii") (EVar "s")) (ELit (LString ""))))
 (DTypeSig false "gitLsFilesSh" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "gitLsFilesSh" ((PVar "root") (PVar "args") (PVar "pattern")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "git"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-C")) (EVar "root")) (EVar "args")) (EListLit (EVar "pattern")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git ls-files failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EVar "filterList") (EVar "nonBlank")) (EApp (EVar "splitNl") (EVar "out")))))))
+(DFunDef false "gitLsFilesSh" ((PVar "root") (PVar "args") (PVar "pattern")) (EApp (EApp (EVar "gitLsFiles") (EVar "root")) (EBinOp "++" (EVar "args") (EListLit (EVar "pattern")))))
+(DTypeSig false "gitLsFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "gitLsFiles" ((PVar "root") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommandOk") (ELit (LString "git"))) (EBinOp "++" (EListLit (ELit (LString "-C")) (EVar "root") (ELit (LString "ls-files"))) (EVar "args"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git ls-files failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EVar "filterList") (EVar "nonBlank")) (EApp (EVar "splitNl") (EVar "out")))))))
 (DTypeSig false "candidatesFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "candidatesFor" ((PVar "root") (PVar "pattern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit (ELit (LString "ls-files")))) (EVar "pattern"))) (ELam ((PVar "tracked")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "tracked") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit (ELit (LString "ls-files")) (ELit (LString "-o")) (ELit (LString "--exclude-standard")))) (EVar "pattern"))))))
+(DFunDef false "candidatesFor" ((PVar "root") (PVar "pattern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit)) (EVar "pattern"))) (ELam ((PVar "tracked")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "tracked") (EVar "$sec$s")))) (EApp (EApp (EApp (EVar "gitLsFilesSh") (EVar "root")) (EListLit (ELit (LString "-o")) (ELit (LString "--exclude-standard")))) (EVar "pattern"))))))
 (DTypeSig false "directlyUnderTest" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "directlyUnderTest" ((PVar "p")) (EBinOp "==" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (ELit (LInt 2))))
 (DTypeSig false "gateCandidates" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -5172,6 +5268,12 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "invalidCostViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "invalidCostViolations" ((PList)) (EListLit))
 (DFunDef false "invalidCostViolations" ((PCons (PVar "g") (PVar "gs"))) (EIf (EApp (EVar "costClassOk") (EFieldAccess (EVar "g") "cost")) (EApp (EVar "invalidCostViolations") (EVar "gs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": cost '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString "' is not one of cheap/medium/heavy"))) (EApp (EVar "invalidCostViolations") (EVar "gs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "unselectableViolations" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "unselectableViolations" ((PVar "gates")) (EApp (EApp (EMethodRef "map") (EVar "unselectableText")) (EApp (EApp (EVar "filterList") (EVar "neverSelected")) (EVar "gates"))))
+(DTypeSig false "neverSelected" (TyFun (TyCon "Gate") (TyCon "Bool")))
+(DFunDef false "neverSelected" ((PVar "g")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "anyEqStr") (ELit (LString "merge"))) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "sources"))) (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "corpus"))))
+(DTypeSig false "unselectableText" (TyFun (TyCon "Gate") (TyCon "String")))
+(DFunDef false "unselectableText" ((PVar "g")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": `sources` and `corpus` are both empty, so no changed path selects this merge-tier gate — name what it reads"))))
 (DTypeSig false "tierNameOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "tierNameOk" ((PVar "t")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "t") (ELit (LString "merge"))) (EBinOp "==" (EVar "t") (ELit (LString "nightly")))) (EBinOp "==" (EVar "t") (ELit (LString "ondemand")))))
 (DTypeSig false "hasModeSep" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -5250,19 +5352,6 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "hasGradingEvidence" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasGradingEvidence" ((PVar "text")) (EBinOp "||" (EApp (EApp (EVar "anyMarker") (EVar "gradeEvidenceMarkers")) (EVar "text")) (EApp (EVar "hasOkIntTuple") (EVar "text"))))
 (DData Private "GateChunk" () ((variant "GateChunk" (ConNamed (field "file" (TyCon "String")) (field "name" (TyCon "String")) (field "callName" (TyApp (TyCon "Option") (TyCon "String"))) (field "line" (TyCon "Int")) (field "text" (TyCon "String"))))) ())
-(DTypeSig false "charAtOr" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Char")))))
-(DFunDef false "charAtOr" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar " "))))
-(DTypeSig false "stripComments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stripComments" ((PVar "src")) (EApp (EApp (EApp (EVar "stripLines") (EApp (EVar "splitNl") (EVar "src"))) (ELit (LInt 0))) (EVar "Code")))
-(DData Private "ScanMode" () ((variant "Code" (ConPos)) (variant "InString" (ConPos)) (variant "InTripleString" (ConPos))) ())
-(DImpl true "Eq" ((TyCon "ScanMode")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Code") (PCon "Code")) () (EVar "True")) (arm (PTuple (PCon "InString") (PCon "InString")) () (EVar "True")) (arm (PTuple (PCon "InTripleString") (PCon "InTripleString")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DTypeSig false "stripLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "stripLines" ((PList) PWild PWild) (EListLit))
-(DFunDef false "stripLines" ((PCons (PVar "l") (PVar "ls")) (PVar "depth") (PVar "mode")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoLet false false (PVar "indent") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (ELit (LString "  ")) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "stripLine") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "depth")) (EVar "mode")) (arm (PTuple (PVar "kept") (PVar "depth2") (PVar "mode2")) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "indent"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "fromChars") (EVar "kept")))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "stripLines") (EVar "ls")) (EVar "depth2")) (EVar "mode2"))))))))
-(DTypeSig false "stripLine" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))))
-(DFunDef false "stripLine" ((PVar "cs") (PVar "n") (PVar "depth0") (PVar "mode0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth") (PVar "mode")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EListLit) (EVar "depth") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EVar "InTripleString") (EVar "Code"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoLet false false (PVar "tripleQuote") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "d") (ELit (LChar "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (ELit (LChar "\""))))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "}")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code")))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "Code")) (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar " ")) (ELit (LChar " ")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EVar "mode"))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "InString")) (EVar "tripleQuote")) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar "\"")) (ELit (LChar "\"")) (ELit (LChar "\"")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InTripleString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InTripleString"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InString"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (ETuple (EListLit) (EVar "depth") (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code"))))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "depth0")) (EVar "mode0"))))
-(DTypeSig false "keepChars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))
-(DFunDef false "keepChars" ((PVar "kept") (PTuple (PVar "cs") (PVar "depth") (PVar "mode"))) (ETuple (EBinOp "++" (EVar "kept") (EVar "cs")) (EVar "depth") (EVar "mode")))
 (DTypeSig false "startsChunk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsChunk" ((PVar "l")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EApp (EVar "isAlphaAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))
 (DTypeSig false "identPrefix" (TyFun (TyCon "String") (TyCon "String")))
@@ -5273,8 +5362,6 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "testLabel" ((PVar "l")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\""))) (EVar "l")) (arm (PCons PWild (PCons (PVar "lbl") (PCons PWild PWild))) () (EApp (EVar "Some") (EVar "lbl"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "chunkNames" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "chunkNames" ((PVar "l")) (EBlock (DoLet false false (PVar "h") (EApp (EVar "identPrefix") (EVar "l"))) (DoExpr (EIf (EBinOp "/=" (EVar "h") (ELit (LString "test"))) (ETuple (EVar "h") (EApp (EVar "Some") (EVar "h"))) (EMatch (EApp (EVar "testLabel") (EVar "l")) (arm (PCon "Some" (PVar "lbl")) () (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "test ")) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "lbl")))) (ELit (LString ""))) (EVar "None"))) (arm (PCon "None") () (ETuple (EVar "h") (EApp (EVar "Some") (EVar "h")))))))))
-(DTypeSig false "chunksOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "GateChunk")))))
-(DFunDef false "chunksOf" ((PVar "file") (PVar "src")) (EApp (EApp (EVar "gateChunks") (EVar "file")) (EApp (EVar "stripComments") (EVar "src"))))
 (DTypeSig false "gateChunks" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk")))))
 (DFunDef false "gateChunks" ((PVar "file") (PVar "ls")) (EApp (EVar "foldClauses") (EApp (EApp (EApp (EVar "rawChunks") (EVar "file")) (EVar "ls")) (ELit (LInt 1)))))
 (DTypeSig false "rawChunks" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "GateChunk"))))))
@@ -5332,27 +5419,12 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "siteError" (TyFun (TyCon "String") (TyFun (TyCon "GateChunk") (TyCon "String"))))
 (DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"))))
 (DData Abstract "ImportTarget" () ((variant "Followed" (ConPos (TyCon "String") (TyCon "String"))) (variant "Elsewhere" (ConPos)) (variant "Unresolvable" (ConPos))) ())
-(DTypeSig false "importedModules" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedModules" ((PVar "src")) (EApp (EVar "importedGo") (EApp (EVar "stripComments") (EVar "src"))))
-(DTypeSig false "importedGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedGo" ((PList)) (EListLit))
-(DFunDef false "importedGo" ((PCons (PVar "l") (PVar "ls"))) (EMatch (EApp (EVar "importModuleId") (EVar "l")) (arm (PCon "Some" (PVar "m")) () (EBinOp "::" (EVar "m") (EApp (EVar "importedGo") (EVar "ls")))) (arm (PCon "None") () (EApp (EVar "importedGo") (EVar "ls")))))
-(DTypeSig false "importModuleId" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "importModuleId" ((PVar "l")) (EBlock (DoLet false false (PVar "rest") (EApp (EVar "afterImportKeyword") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "rest")) (ELit (LInt 0))) (EVar "None") (EBlock (DoLet false false (PVar "id") (EApp (EVar "stringTrimDots") (EApp (EVar "dottedPrefix") (EVar "rest")))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "stringLength") (EVar "id")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "id")))))))))
-(DTypeSig false "afterImportKeyword" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "afterImportKeyword" ((PVar "l")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "import "))) (EVar "l")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 7))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "export import "))) (EVar "l")) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 14))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")) (ELit (LString "")))))
-(DTypeSig false "dottedPrefix" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "dottedPrefix" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "dottedPrefixGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0)))))))
-(DTypeSig false "dottedPrefixGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "dottedPrefixGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ".")))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "stringTrimDots" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "stringTrimDots" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "s")) (EApp (EVar "stringTrimDots") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 1)))) (EVar "s"))) (EVar "s")))
-(DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
-(DFunDef false "gradeChunks" ((PVar "resolve") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "imports") (EApp (EVar "importedModules") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "followImports") (EVar "resolve")) (EVar "file")) (EVar "imports")) (arm (PTuple (PVar "errs") (PVar "helperChunks")) () (ETuple (EVar "errs") (EBinOp "++" (EApp (EApp (EVar "chunksOf") (EVar "file")) (EVar "src")) (EVar "helperChunks"))))))))
+(DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
+(DFunDef false "gradeChunks" ((PVar "resolve") (PVar "file") (PVar "ls")) (EMatch (EApp (EApp (EApp (EVar "followImports") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "ls"))) (arm (PTuple (PVar "errs") (PVar "helperChunks")) () (ETuple (EVar "errs") (EBinOp "++" (EApp (EApp (EVar "gateChunks") (EVar "file")) (EVar "ls")) (EVar "helperChunks"))))))
 (DTypeSig false "followImports" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
 (DFunDef false "followImports" ((PVar "resolve") (PVar "file") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ETuple (EListLit) (EListLit))) (clause ((PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EApp (EApp (EVar "followOne") (EVar "resolve")) (EVar "file")) (EVar "m")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EMatch (EApp (EVar "go") (EVar "ms")) (arm (PTuple (PVar "errs2") (PVar "cs2")) () (ETuple (EBinOp "++" (EVar "errs") (EVar "errs2")) (EBinOp "++" (EVar "cs") (EVar "cs2")))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "followOne" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
-(DFunDef false "followOne" ((PVar "resolve") (PVar "file") (PVar "m")) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Elsewhere") () (ETuple (EListLit) (EListLit))) (arm (PCon "Unresolvable") () (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve")))) (EListLit))) (arm (PCon "Followed" (PVar "path") (PVar "src")) () (EIf (EBinOp "==" (EVar "path") (EVar "file")) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (EIf (EApp (EApp (EApp (EVar "importsBack") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "src"))) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which imports it back — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (ETuple (EListLit) (EApp (EApp (EVar "chunksOf") (EVar "path")) (EVar "src"))))))))
+(DFunDef false "followOne" ((PVar "resolve") (PVar "file") (PVar "m")) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Elsewhere") () (ETuple (EListLit) (EListLit))) (arm (PCon "Unresolvable") () (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve")))) (EListLit))) (arm (PCon "Followed" (PVar "path") (PVar "src")) () (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EVar "path") (EVar "file")) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (EIf (EApp (EApp (EApp (EVar "importsBack") (EVar "resolve")) (EVar "file")) (EApp (EVar "importedModules") (EVar "ls"))) (ETuple (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "imports '")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "', which imports it back — an import cycle, which the loader rejects before any grading question arises")))) (EListLit)) (ETuple (EListLit) (EApp (EApp (EVar "gateChunks") (EVar "path")) (EVar "ls"))))))))))
 (DTypeSig false "importsBack" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
 (DFunDef false "importsBack" ((PVar "resolve") (PVar "file") (PVar "mods0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "ms"))) (EMatch (EApp (EVar "resolve") (EVar "m")) (arm (PCon "Followed" (PVar "path") PWild) () (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "file")) (EApp (EVar "go") (EVar "ms")))) (arm PWild () (EApp (EVar "go") (EVar "ms"))))))) (EApp (EVar "go") (EVar "mods0"))))
 (DTypeSig false "resolveGateImport" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget")))))))
@@ -5362,12 +5434,41 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "nativeGradeErrors" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "nativeGradeErrors" ((PVar "root") (PVar "g")) (EIf (EBinOp "/=" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "g") "run"))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "m")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": kind 'native' but its module cannot be read to check process grading: "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "m")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "path"))) (DoLet false false (PVar "roots") (EApp (EVar "entrySearchRoots") (EVar "dir"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "findProjectRootOrSelf") (EVar "dir")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "gradeViolations") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "resolveGateImport") (EVar "root")) (EVar "roots")) (EVar "deps")) (EVar "m")))) (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "run")) (EVar "src")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "gradeViolations" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "gradeViolations" ((PVar "resolve") (PVar "name") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "gateText") (EApp (EVar "joinNl") (EApp (EVar "stripComments") (EVar "src")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "gradeChunks") (EVar "resolve")) (EVar "file")) (EVar "src")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "errs")) (EApp (EApp (EMethodRef "map") (EApp (EVar "siteError") (EVar "name"))) (EApp (EApp (EApp (EVar "ungradedSpawnSites") (EVar "file")) (EVar "gateText")) (EVar "cs")))))))))
+(DFunDef false "gradeViolations" ((PVar "resolve") (PVar "name") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoLet false false (PVar "gateText") (EApp (EVar "joinNl") (EVar "ls"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "gradeChunks") (EVar "resolve")) (EVar "file")) (EVar "ls")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "errs")) (EApp (EApp (EMethodRef "map") (EApp (EVar "siteError") (EVar "name"))) (EApp (EApp (EApp (EVar "ungradedSpawnSites") (EVar "file")) (EVar "gateText")) (EVar "cs")))))))))
 (DTypeSig false "nativeGradeViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "nativeGradeViolations" (PWild (PList)) (EListLit))
 (DFunDef false "nativeGradeViolations" ((PVar "root") (PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EApp (EVar "nativeGradeErrors") (EVar "root")) (EVar "g")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gs"))))
+(DTypeSig false "manifestReaders" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "manifestReaders" () (EListLit (ELit (LString "compiler/driver/loader.mdk")) (ELit (LString "compiler/driver/package_graph.mdk"))))
+(DTypeSig false "gateInputs" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "gateInputs" ((PVar "root") (PVar "g")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "g") "run"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "src")) () (EIf (EBinOp "==" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EApp (EApp (EApp (EVar "nativeInputs") (EVar "root")) (EVar "g")) (EVar "src")) (EBlock (DoLet false false (PVar "live") (EApp (EApp (EVar "filterList") (ELam ((PVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "#"))) (EApp (EVar "trimAscii") (EVar "l")))))) (EApp (EVar "splitNl") (EVar "src")))) (DoExpr (EApp (EApp (EVar "rootedPaths") (EVar "shellRootMarkers")) (EApp (EVar "joinNl") (EVar "live")))))))))
+(DTypeSig false "nativeInputs" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "nativeInputs" ((PVar "root") (PVar "g") (PVar "src")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoLet false false (PVar "text") (EApp (EVar "joinNl") (EVar "ls"))) (DoLet false false (PVar "roots") (EApp (EVar "entrySearchRoots") (EApp (EVar "dirOf") (EApp (EApp (EVar "joinPath") (EVar "root")) (EFieldAccess (EVar "g") "run"))))) (DoLet false false (PVar "readers") (EIf (EApp (EApp (EVar "strContains") (ELit (LString "medaka.toml"))) (EVar "text")) (EVar "manifestReaders") (EListLit))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "rootedPaths") (EVar "nativeRootMarkers")) (EVar "text")) (EVar "readers")) (EApp (EApp (EApp (EVar "followedPaths") (EVar "root")) (EVar "roots")) (EApp (EVar "importedModules") (EVar "ls")))))))
+(DTypeSig false "followedPaths" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "followedPaths" ((PVar "root") (PVar "roots") (PVar "ms")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EApp (EApp (EMethodRef "map") (EApp (EVar "relToRoot") (EVar "root"))) (EApp (EApp (EApp (EVar "moduleFileOf") (EListLit)) (EVar "roots")) (EVar "m"))))) (EVar "ms")))
+(DTypeSig false "treeFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
+(DFunDef false "treeFiles" (PWild (PList)) (EApp (EVar "Ok") (EVar "omEmpty")))
+(DFunDef false "treeFiles" ((PVar "root") (PVar "paths")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "files")) (EApp (EApp (EVar "omFromNames") (EVar "files")) (EVar "omEmpty")))) (EApp (EApp (EVar "gitLsFiles") (EVar "root")) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "-o")) (ELit (LString "--exclude-standard")) (ELit (LString "--"))) (EVar "paths")))))
+(DTypeSig false "unnamedInputViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unnamedInputViolations" ((PVar "root") (PVar "gates")) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (ETuple (EVar "g") (EApp (EVar "sortUniqS") (EApp (EApp (EVar "gateInputs") (EVar "root")) (EVar "g")))))) (EVar "gates"))) (DoExpr (EMatch (EApp (EApp (EVar "treeFiles") (EVar "root")) (EApp (EVar "sortUniqS") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "inputs")))) (arm (PCon "Err" (PVar "e")) () (EListLit (EVar "e"))) (arm (PCon "Ok" (PVar "files")) () (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "g") (PVar "ps"))) (EApp (EApp (EApp (EApp (EVar "unnamedInputs") (EVar "files")) (EVar "gates")) (EVar "g")) (EVar "ps")))) (EVar "inputs")))))))
+(DTypeSig false "unnamedInputs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyCon "Gate") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "unnamedInputs" ((PVar "files") (PVar "gates") (PVar "g") (PVar "ps")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": reads "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ", which no `sources` or `corpus` entry of its row names"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "p")) (EVar "files")) (EApp (EApp (EApp (EVar "isUnnamed") (EVar "gates")) (EVar "g")) (EVar "p"))))) (EVar "ps"))))
+(DTypeSig false "isUnnamed" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyCon "Gate") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "isUnnamed" ((PVar "gates") (PVar "g") (PVar "p")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "runsWholeSuite") (EVar "p"))) (EApp (EVar "isEmptyStrs") (EApp (EVar "hitReasons") (EApp (EApp (EVar "pathHit") (EVar "p")) (EVar "g"))))) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".sh"))) (EVar "p")) (EApp (EVar "not") (EApp (EVar "isMappedBy") (EApp (EApp (EVar "explainPathHits") (EVar "p")) (EVar "gates"))))))))
+(DTypeSig false "runsWholeSuite" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "runsWholeSuite" ((PVar "p")) (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "blastHit") (EVar "blastRadiusPrefixes")) (EVar "p"))) (EApp (EVar "isScopingPath") (EVar "p"))))
+(DTypeSig false "unnamedProbeViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unnamedProbeViolations" ((PVar "root") (PVar "gates")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unnamedProbe") (EVar "root"))) (EApp (EApp (EVar "filterList") (EVar "isProbeGate")) (EVar "gates"))))
+(DTypeSig false "isProbeGate" (TyFun (TyCon "Gate") (TyCon "Bool")))
+(DFunDef false "isProbeGate" ((PVar "g")) (EBinOp "&&" (EApp (EApp (EVar "anyEqStr") (ELit (LString "merge"))) (EFieldAccess (EVar "g") "tiers")) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "oracles")))))
+(DTypeSig false "unnamedProbe" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "unnamedProbe" ((PVar "root") (PVar "g")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EBinOp "++" (EBinOp "++" (ELit (LString "compiler/entries/")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ".mdk"))))) (EFieldAccess (EVar "g") "oracles"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "namesProbeModule") (EVar "root")) (EVar "g")) (EVar "entries")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": reads the probes "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "g") "oracles")))) (ELit (LString ", and no `sources` entry names a module they are built from"))))))))
+(DTypeSig false "namesProbeModule" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "namesProbeModule" ((PVar "root") (PVar "g") (PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "False")) (clause ((PVar "seen") (PCons (PVar "p") (PVar "ps"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "p")) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "ps")) (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "runsWholeSuite") (EVar "p"))) (EApp (EApp (EDictApp "any") (EApp (EVar "sourceClaims") (EVar "p"))) (EFieldAccess (EVar "g") "sources"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "p")) (ELit LUnit)) (EVar "seen"))) (EBinOp "++" (EApp (EApp (EVar "probeImports") (EVar "root")) (EVar "p")) (EVar "ps"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "entries"))))
+(DTypeSig false "probeImports" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "probeImports" ((PVar "root") (PVar "p")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "p"))) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "src")) () (EApp (EApp (EApp (EVar "followedPaths") (EVar "root")) (EListLit (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler"))))) (EApp (EVar "importedModules") (EApp (EVar "stripComments") (EVar "src")))))))
 (DTypeSig false "verifyClasses" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "verifyClasses" ((PVar "root") (PVar "gates") (PVar "shs")) (EMatch (EApp (EVar "gateCandidates") (EVar "root")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not enumerate gate candidates: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "cands")) () (EBlock (DoLet false false (PVar "tools") (EApp (EVar "toolNames") (EVar "root"))) (DoLet false false (PVar "runs") (EApp (EVar "allRuns") (EVar "gates"))) (DoLet false false (PVar "known") (EApp (EVar "knownOracles") (EVar "root"))) (DoExpr (EApp (EVar "Ok") (EListLit (ETuple (ELit (LString "unenrolled gate scripts")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cands"))) (ETuple (ELit (LString "missing run targets")) (EApp (EApp (EVar "runTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "missing oracle targets")) (EApp (EApp (EVar "oracleTargetViolations") (EVar "known")) (EVar "gates"))) (ETuple (ELit (LString "missing corpus targets")) (EApp (EApp (EVar "corpusTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unreachable entries")) (EApp (EApp (EVar "reachabilityViolations") (EVar "gates")) (EVar "gates"))) (ETuple (ELit (LString "duplicate entry names")) (EApp (EVar "duplicateNameViolations") (EVar "gates"))) (ETuple (ELit (LString "duplicate baselineKeys")) (EApp (EVar "duplicateBaselineKeyViolations") (EVar "gates"))) (ETuple (ELit (LString "unsafe entry names")) (EApp (EApp (EVar "unsafeNameViolations") (EVar "gates")) (EVar "shs"))) (ETuple (ELit (LString "invalid cost class")) (EApp (EVar "invalidCostViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid tiers")) (EApp (EVar "invalidTiersViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid migration class")) (EApp (EVar "invalidMigrationViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid link profile")) (EApp (EVar "invalidLinkViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid prepare")) (EApp (EVar "invalidPrepareViolations") (EVar "gates"))) (ETuple (ELit (LString "unpaired shell-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "shellPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unpaired blocked-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "blockedPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "native gate stdout-only grading")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gates"))))))))))
+(DFunDef false "verifyClasses" ((PVar "root") (PVar "gates") (PVar "shs")) (EMatch (EApp (EVar "gateCandidates") (EVar "root")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "could not enumerate gate candidates: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "cands")) () (EBlock (DoLet false false (PVar "tools") (EApp (EVar "toolNames") (EVar "root"))) (DoLet false false (PVar "runs") (EApp (EVar "allRuns") (EVar "gates"))) (DoLet false false (PVar "known") (EApp (EVar "knownOracles") (EVar "root"))) (DoExpr (EApp (EVar "Ok") (EListLit (ETuple (ELit (LString "unenrolled gate scripts")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cands"))) (ETuple (ELit (LString "missing run targets")) (EApp (EApp (EVar "runTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "missing oracle targets")) (EApp (EApp (EVar "oracleTargetViolations") (EVar "known")) (EVar "gates"))) (ETuple (ELit (LString "missing corpus targets")) (EApp (EApp (EVar "corpusTargetViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unreachable entries")) (EApp (EApp (EVar "reachabilityViolations") (EVar "gates")) (EVar "gates"))) (ETuple (ELit (LString "duplicate entry names")) (EApp (EVar "duplicateNameViolations") (EVar "gates"))) (ETuple (ELit (LString "duplicate baselineKeys")) (EApp (EVar "duplicateBaselineKeyViolations") (EVar "gates"))) (ETuple (ELit (LString "unsafe entry names")) (EApp (EApp (EVar "unsafeNameViolations") (EVar "gates")) (EVar "shs"))) (ETuple (ELit (LString "invalid cost class")) (EApp (EVar "invalidCostViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid tiers")) (EApp (EVar "invalidTiersViolations") (EVar "gates"))) (ETuple (ELit (LString "unselectable merge-tier gates")) (EApp (EVar "unselectableViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid migration class")) (EApp (EVar "invalidMigrationViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid link profile")) (EApp (EVar "invalidLinkViolations") (EVar "gates"))) (ETuple (ELit (LString "invalid prepare")) (EApp (EVar "invalidPrepareViolations") (EVar "gates"))) (ETuple (ELit (LString "unpaired shell-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "shellPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "unpaired blocked-because")) (EApp (EApp (EApp (EVar "pairedHeaderViolations") (EVar "blockedPairing")) (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "native gate stdout-only grading")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "gate inputs its row does not name")) (EApp (EApp (EVar "unnamedInputViolations") (EVar "root")) (EVar "gates"))) (ETuple (ELit (LString "probes its row names no module of")) (EApp (EApp (EVar "unnamedProbeViolations") (EVar "root")) (EVar "gates"))))))))))
 (DTypeSig false "renderClass" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "String")))
 (DFunDef false "renderClass" ((PTuple (PVar "title") (PList))) (EBinOp "++" (EBinOp "++" (ELit (LString "OK    ")) (EApp (EVar "$core.display") (EVar "title"))) (ELit (LString ": 0\n"))))
 (DFunDef false "renderClass" ((PTuple (PVar "title") (PVar "vs"))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "joinNl") (EApp (EVar "indentedNames") (EVar "vs")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "FAIL  ")) (EApp (EVar "$core.display") (EVar "title"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "vs"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString "\n"))))))
@@ -5397,29 +5498,36 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "isProsePath" ((PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "test/"))) (EVar "p")) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "docs/spec/SYNTAX.md"))) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "compiler/DIAGNOSTIC-CODES-DESIGN.md"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/guide/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/advanced/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "docs/"))) (EVar "p")) (EVar "True") (EIf (EBinOp "==" (EVar "p") (ELit (LString "LICENSE"))) (EVar "True") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "LICENSE."))) (EVar "p")) (EVar "True") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p")) (EVar "True") (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))))
 (DTypeSig true "proseVerdict" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "proseVerdict" ((PVar "p")) (EIf (EApp (EVar "isProsePath") (EVar "p")) (ELit (LString "PROSE\n")) (ELit (LString "NONDOC\n"))))
-(DTypeSig false "wholeTreeGlob" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "wholeTreeGlob" ((PVar "g")) (EBinOp "==" (EVar "g") (ELit (LString "*"))))
-(DTypeSig false "sourceMatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "sourceMatches" (PWild (PList)) (EListLit))
-(DFunDef false "sourceMatches" ((PVar "path") (PCons (PVar "s") (PVar "ss"))) (EIf (EApp (EVar "wholeTreeGlob") (EVar "s")) (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EVar "ss")) (EIf (EApp (EApp (EVar "globMatch") (EVar "s")) (EVar "path")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "sources:")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))) (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EVar "ss"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EVar "ss")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "wholeTreeGlob" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "wholeTreeGlob" ((PVar "g")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "*"))) (EVar "g")) (EApp (EApp (EVar "startsWith") (ELit (LString "compiler/*"))) (EVar "g"))) (EApp (EApp (EVar "startsWith") (ELit (LString "test/*"))) (EVar "g"))))
+(DTypeSig true "isSiblingTest" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isSiblingTest" ((PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "compiler/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EVar "p"))))
+(DTypeSig false "sourceClaims" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "sourceClaims" ((PVar "path") (PVar "s")) (EBinOp "&&" (EApp (EApp (EVar "globMatch") (EVar "s")) (EVar "path")) (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isSiblingTest") (EVar "path"))) (EApp (EApp (EVar "startsWith") (ELit (LString "*"))) (EVar "s"))) (EApp (EApp (EVar "endsWith") (ELit (LString "_test.mdk"))) (EVar "s")))))
+(DTypeSig false "sourceMatches" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "sourceMatches" ((PVar "whole") (PVar "path") (PVar "ss")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "sources:")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "wholeTreeGlob") (EVar "s")) (EVar "whole")) (EApp (EApp (EVar "sourceClaims") (EVar "path")) (EVar "s"))))) (EVar "ss"))))
 (DTypeSig true "underDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "underDir" ((PVar "d") (PVar "path")) (EBinOp "||" (EBinOp "==" (EVar "path") (EVar "d")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString "/")))) (EVar "path"))))
 (DTypeSig false "corpusMatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "corpusMatches" (PWild (PList)) (EListLit))
 (DFunDef false "corpusMatches" ((PVar "path") (PCons (PVar "c") (PVar "cs"))) (EIf (EApp (EApp (EVar "underDir") (EVar "c")) (EVar "path")) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "corpus:")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString ""))) (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EVar "cs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EVar "cs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "runMatches" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "runMatches" ((PVar "path") (PVar "g")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "g") "kind") (ELit (LString "native"))) (EBinOp "==" (EVar "path") (EFieldAccess (EVar "g") "run"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "run:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (EListLit)))
+(DFunDef false "runMatches" ((PVar "path") (PVar "g")) (EIf (EBinOp "==" (EVar "path") (EFieldAccess (EVar "g") "run")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "run:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (EListLit)))
+(DTypeSig false "oracleMatches" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "oracleMatches" ((PVar "path") (PVar "os")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EBinOp "++" (EBinOp "++" (ELit (LString "oracle:")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EBinOp "==" (EVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "compiler/entries/")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ".mdk")))))) (EVar "os"))))
 (DTypeSig false "targetedReasons" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "targetedReasons" ((PVar "path") (PVar "g")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "sourceMatches") (EVar "path")) (EFieldAccess (EVar "g") "sources")) (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EFieldAccess (EVar "g") "corpus"))) (EApp (EApp (EVar "runMatches") (EVar "path")) (EVar "g"))))
-(DTypeSig false "explainPathHits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "explainPathHits" (PWild (PList)) (EListLit))
-(DFunDef false "explainPathHits" ((PVar "path") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "rs") (EApp (EApp (EVar "targetedReasons") (EVar "path")) (EVar "g"))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "explainPathHits") (EVar "path")) (EVar "gs"))) (DoExpr (EIf (EApp (EVar "isEmptyStrs") (EVar "rs")) (EVar "rest") (EBinOp "::" (ETuple (EVar "g") (EVar "rs")) (EVar "rest"))))))
-(DTypeSig false "hasWholeTree" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "hasWholeTree" ((PList)) (EVar "False"))
-(DFunDef false "hasWholeTree" ((PCons (PVar "s") (PVar "ss"))) (EBinOp "||" (EApp (EVar "wholeTreeGlob") (EVar "s")) (EApp (EVar "hasWholeTree") (EVar "ss"))))
-(DTypeSig false "wholeTreeGates" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Gate"))))
-(DFunDef false "wholeTreeGates" ((PList)) (EListLit))
-(DFunDef false "wholeTreeGates" ((PCons (PVar "g") (PVar "gs"))) (EIf (EApp (EVar "hasWholeTree") (EFieldAccess (EVar "g") "sources")) (EBinOp "::" (EVar "g") (EApp (EVar "wholeTreeGates") (EVar "gs"))) (EIf (EVar "otherwise") (EApp (EVar "wholeTreeGates") (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "targetedReasons" ((PVar "path") (PVar "g")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "sourceMatches") (EVar "False")) (EVar "path")) (EFieldAccess (EVar "g") "sources")) (EApp (EApp (EVar "corpusMatches") (EVar "path")) (EFieldAccess (EVar "g") "corpus"))) (EApp (EApp (EVar "runMatches") (EVar "path")) (EVar "g"))) (EApp (EApp (EVar "oracleMatches") (EVar "path")) (EFieldAccess (EVar "g") "oracles"))))
+(DData Private "PathHit" () ((variant "PathHit" (ConNamed (field "gate" (TyCon "Gate")) (field "targeted" (TyApp (TyCon "List") (TyCon "String"))) (field "wholeTree" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "explainPathHits" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "PathHit")))))
+(DFunDef false "explainPathHits" ((PVar "path") (PVar "gates")) (EApp (EApp (EVar "filterList") (ELam ((PVar "h")) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EApp (EVar "hitReasons") (EVar "h")))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "pathHit") (EVar "path"))) (EVar "gates"))))
+(DTypeSig false "pathHit" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyCon "PathHit"))))
+(DFunDef false "pathHit" ((PVar "path") (PVar "g")) (ERecordCreate "PathHit" ((fa "gate" (EVar "g")) (fa "targeted" (EApp (EApp (EVar "targetedReasons") (EVar "path")) (EVar "g"))) (fa "wholeTree" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ", whole-tree"))))) (EApp (EApp (EApp (EVar "sourceMatches") (EVar "True")) (EVar "path")) (EFieldAccess (EVar "g") "sources")))))))
+(DTypeSig false "hitReasons" (TyFun (TyCon "PathHit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "hitReasons" ((PVar "h")) (EBinOp "++" (EFieldAccess (EVar "h") "targeted") (EFieldAccess (EVar "h") "wholeTree")))
+(DTypeSig false "isMappedBy" (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "Bool")))
+(DFunDef false "isMappedBy" ((PVar "hits")) (EApp (EApp (EDictApp "any") (ELam ((PVar "h")) (EApp (EVar "not") (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "h") "targeted"))))) (EVar "hits")))
+(DTypeSig false "runsOnPr" (TyFun (TyCon "String") (TyFun (TyCon "Gate") (TyCon "Bool"))))
+(DFunDef false "runsOnPr" ((PVar "path") (PVar "g")) (EBinOp "||" (EApp (EApp (EVar "anyEqStr") (ELit (LString "merge"))) (EFieldAccess (EVar "g") "tiers")) (EBinOp "==" (EVar "path") (EFieldAccess (EVar "g") "run"))))
 (DTypeSig false "fieldHit" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldHit" (PWild (PCon "False")) (EListLit))
 (DFunDef false "fieldHit" ((PVar "field") (PCon "True")) (EListLit (EVar "field")))
@@ -5434,15 +5542,14 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "isEmptyHits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Bool")))
 (DFunDef false "isEmptyHits" ((PList)) (EVar "True"))
 (DFunDef false "isEmptyHits" (PWild) (EVar "False"))
-(DTypeSig false "renderGateLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
-(DFunDef false "renderGateLines" ((PList)) (ELit (LString "")))
-(DFunDef false "renderGateLines" ((PCons (PTuple (PVar "g") (PVar "rs")) (PVar "hs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  GATE      ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rs")))) (ELit (LString ")\n"))) (EApp (EVar "renderGateLines") (EVar "hs"))))
-(DTypeSig false "renderBlastGateLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
-(DFunDef false "renderBlastGateLines" ((PList)) (ELit (LString "")))
-(DFunDef false "renderBlastGateLines" ((PCons (PTuple (PVar "g") (PVar "rs")) (PVar "hs"))) (EBlock (DoLet false false (PVar "needs") (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "toolchain")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "; toolchain ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "g") "toolchain")))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  GATE      ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "rs")))) (ELit (LString "; cost "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "needs"))) (ELit (LString ")\n"))) (EApp (EVar "renderBlastGateLines") (EVar "hs"))))))
-(DTypeSig false "renderWholeTree" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String")))
-(DFunDef false "renderWholeTree" ((PList)) (ELit (LString "")))
-(DFunDef false "renderWholeTree" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  GATE      ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  (sources:*, whole-tree)\n"))) (EApp (EVar "renderWholeTree") (EVar "gs"))))
+(DTypeSig false "renderHit" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Gate") (TyCon "String")) (TyFun (TyCon "PathHit") (TyCon "String")))))
+(DFunDef false "renderHit" ((PVar "path") (PVar "extra") (PVar "h")) (EBlock (DoLet false false (PVar "tag") (EIf (EApp (EApp (EVar "runsOnPr") (EVar "path")) (EFieldAccess (EVar "h") "gate")) (ELit (LString "GATE   ")) (ELit (LString "NIGHTLY")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "h") "gate") "name"))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "hitReasons") (EVar "h"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "extra") (EFieldAccess (EVar "h") "gate")))) (ELit (LString ")\n"))))))
+(DTypeSig false "renderHits" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Gate") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "String")))))
+(DFunDef false "renderHits" ((PVar "path") (PVar "extra") (PVar "hits")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "renderHit") (EVar "path")) (EVar "extra"))) (EVar "hits"))))
+(DTypeSig false "noExtra" (TyFun (TyCon "Gate") (TyCon "String")))
+(DFunDef false "noExtra" (PWild) (ELit (LString "")))
+(DTypeSig false "blastExtra" (TyFun (TyCon "Gate") (TyCon "String")))
+(DFunDef false "blastExtra" ((PVar "g")) (EIf (EApp (EVar "isEmptyStrs") (EFieldAccess (EVar "g") "toolchain")) (EBinOp "++" (EBinOp "++" (ELit (LString "; cost ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; cost ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString "; toolchain "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "g") "toolchain")))) (ELit (LString "")))))
 (DTypeSig false "renderTokenLines" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Gate") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderTokenLines" ((PList)) (ELit (LString "")))
 (DFunDef false "renderTokenLines" ((PCons (PTuple (PVar "g") (PVar "fs")) (PVar "hs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  TOKEN     ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "  (selector field: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "fs")))) (ELit (LString ")\n"))) (EApp (EVar "renderTokenLines") (EVar "hs"))))
@@ -5452,10 +5559,16 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "blastNote" () (EBinOp "++" (ELit (LString "  (registry-level policy, not per-entry data: a blast-radius path runs the\n")) (ELit (LString "   WHOLE suite whatever any entry's sources say — design doc §2.)\n"))))
 (DTypeSig false "failOpenNote" (TyCon "String"))
 (DFunDef false "failOpenNote" () (EBinOp "++" (ELit (LString "  (no entry's sources/corpus claims this path and it is not prose, so the\n")) (ELit (LString "   selection FAILS OPEN to the whole suite — never a silent empty set.)\n"))))
+(DTypeSig false "inlangNote" (TyCon "String"))
+(DFunDef false "inlangNote" () (EBinOp "++" (ELit (LString "  (a test module of the compiler: `make test` runs it, and no binary links it,\n")) (ELit (LString "   so only a gate that names test modules or the whole tree reads it.)\n"))))
 (DTypeSig false "proseNote" (TyCon "String"))
 (DFunDef false "proseNote" () (EBinOp "++" (ELit (LString "  (prose: no entry claims it and it cannot widen the suite — ci.yml's own\n")) (ELit (LString "   docs allowlist, `detect` job.)\n"))))
 (DTypeSig true "explainOutput" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String"))))
-(DFunDef false "explainOutput" ((PVar "path") (PVar "gates")) (EBlock (DoLet false false (PVar "wt") (EApp (EVar "renderWholeTree") (EApp (EVar "wholeTreeGates") (EVar "gates")))) (DoLet false false (PVar "tok") (EApp (EApp (EVar "tokenSection") (EVar "path")) (EVar "gates"))) (DoLet false false (PVar "hits") (EApp (EApp (EVar "explainPathHits") (EVar "path")) (EVar "gates"))) (DoExpr (EMatch (EApp (EApp (EVar "blastHit") (EVar "blastRadiusPrefixes")) (EVar "path")) (arm (PCon "Some" (PVar "p")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FULL      blast-radius:")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\n"))) (EVar "blastNote")) (EApp (EVar "renderBlastGateLines") (EVar "hits"))) (EVar "wt")) (EVar "tok"))) (arm (PCon "None") () (EIf (EApp (EVar "isEmptyHits") (EVar "hits")) (EBinOp "++" (EBinOp "++" (EIf (EApp (EVar "isProsePath") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "proseNote")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n  FULL      unmatched-non-prose:"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "failOpenNote"))) (EVar "wt")) (EVar "tok")) (EBinOp "++" (EBinOp "++" (EApp (EVar "renderGateLines") (EVar "hits")) (EVar "wt")) (EVar "tok"))))))))
+(DFunDef false "explainOutput" ((PVar "path") (PVar "gates")) (EBlock (DoLet false false (PVar "hits") (EApp (EApp (EVar "explainPathHits") (EVar "path")) (EVar "gates"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "verdictLines") (EVar "path")) (EVar "hits")) (EApp (EApp (EVar "tokenSection") (EVar "path")) (EVar "gates"))))))
+(DTypeSig false "verdictLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "String"))))
+(DFunDef false "verdictLines" ((PVar "path") (PVar "hits")) (EIf (EApp (EVar "isSiblingTest") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  INLANG    ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "inlangNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "blastHit") (EVar "blastRadiusPrefixes")) (EVar "path")) (arm (PCon "Some" (PVar "p")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FULL      blast-radius:")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "\n"))) (EVar "blastNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "blastExtra")) (EVar "hits")))) (arm (PCon "None") () (EApp (EApp (EVar "mappingLines") (EVar "path")) (EVar "hits")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mappingLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PathHit")) (TyCon "String"))))
+(DFunDef false "mappingLines" ((PVar "path") (PVar "hits")) (EIf (EApp (EVar "isMappedBy") (EVar "hits")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits")) (EIf (EApp (EVar "isProsePath") (EVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "proseNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  UNMAPPED  ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n  FULL      unmatched-non-prose:"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\n"))) (EVar "failOpenNote")) (EApp (EApp (EApp (EVar "renderHits") (EVar "path")) (EVar "noExtra")) (EVar "hits"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DData Private "ExplainArgs" () ((variant "ExplainArgs" (ConNamed (field "registry" (TyApp (TyCon "Option") (TyCon "String"))) (field "path" (TyApp (TyCon "Option") (TyCon "String"))) (field "prose" (TyCon "Bool"))))) ())
 (DTypeSig false "explainArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "explainArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "gate explain"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--registry")))) (ELit (LString "PATH"))) (ELit (LString "override the gate registry path"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--prose")))) (ELit (LString "print only the PROSE/NONDOC verdict")))))))

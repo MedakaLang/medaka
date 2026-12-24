@@ -30,6 +30,7 @@ import types.tc_foreign.{
   addExternNames,
   ffiCheckExternsCrossable,
   ffiCheckExternsLabelled,
+  ffiCheckExternSymbols,
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -62,6 +63,9 @@ crossableCodes owned sig =
 labelCodes : Bool -> String -> List String
 labelCodes owned sig =
   codesFrom ffiCheckExternsLabelled (fresh ()) owned (externProgram sig)
+
+symbolCodes : Bool -> String -> List String
+symbolCodes owned decls = codesFrom ffiCheckExternSymbols (fresh ()) owned decls
 
 accepted : String -> Expectation
 accepted sig = expectEqual [] (crossableCodes True sig)
@@ -233,3 +237,94 @@ test "the extern names of a module are those of its extern declarations in sourc
       expectEqual [] (declExternNames (parse "f : Int -> Int")),
     ),
   ]
+
+-- ── one signature per C symbol ────────────────────────────────────────────
+
+-- Two externs that bind the C symbol `labs`, at the types [one] and [two].
+twoOfOneSymbol : String -> String -> String
+twoOfOneSymbol one two =
+  """
+  extern a : \{one}
+    bind c "labs"
+  extern b : \{two}
+    bind c "labs"
+  """
+
+test "two externs of one C symbol declare one signature" = expectEach [
+  (
+    "the same signature",
+    expectEqual
+      []
+      (symbolCodes
+        True
+        (twoOfOneSymbol "Int -> <FFI \"c\"> Int" "Int -> <FFI \"c\"> Int")),
+  ),
+  (
+    "another argument type",
+    expectEqual
+      ["T-FFI-SYMBOL-SIGNATURE"]
+      (symbolCodes
+        True
+        (twoOfOneSymbol "Int -> <FFI \"c\"> Int" "Float -> <FFI \"c\"> Int")),
+  ),
+  (
+    "another result type",
+    expectEqual
+      ["T-FFI-SYMBOL-SIGNATURE"]
+      (symbolCodes
+        True
+        (twoOfOneSymbol "Int -> <FFI \"c\"> Int" "Int -> <FFI \"c\"> Bool")),
+  ),
+  (
+    "another argument count",
+    expectEqual
+      ["T-FFI-SYMBOL-SIGNATURE"]
+      (symbolCodes
+        True
+        (twoOfOneSymbol
+          "Int -> <FFI \"c\"> Int"
+          "Int -> Int -> <FFI \"c\"> Int")),
+  ),
+  (
+    "a module the rule does not own",
+    expectEqual
+      []
+      (symbolCodes
+        False
+        (twoOfOneSymbol "Int -> <FFI \"c\"> Int" "Float -> <FFI \"c\"> Int")),
+  ),
+]
+
+test "a symbol a name implies clashes with one a clause writes" =
+  expectEqual
+    ["T-FFI-SYMBOL-SIGNATURE"]
+    (symbolCodes
+      True
+      """
+      extern labs : Int -> <FFI "c"> Int
+      extern b : Float -> <FFI "c"> Int
+        bind c "labs"
+      """)
+
+test "a JavaScript name two externs bind is no C symbol" =
+  expectEqual
+    []
+    (symbolCodes
+      True
+      """
+      extern a : Int -> <FFI "js"> Int
+        bind js "labs"
+      extern b : Float -> <FFI "js"> Int
+        bind js "labs"
+      """)
+
+test "an alias is read through before two signatures are compared" =
+  let src =
+    """
+    type Count = Int
+    extern a : Int -> <FFI "c"> Int
+      bind c "labs"
+    extern b : Count -> <FFI "c"> Int
+      bind c "labs"
+    """
+  expectEqual [] (codesFrom ffiCheckExternSymbols (aliasCtx src) True src)

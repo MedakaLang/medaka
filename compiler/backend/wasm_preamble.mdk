@@ -512,6 +512,86 @@ strSliceAtRuntimeLines callW tailW =
       "runtime error [\{EPanic}]: stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)\n"
     ++ ["    unreachable)"]
 
+intI32RuntimeLines : (String -> Int -> String) -> List String
+intI32RuntimeLines callW = [
+  "  ;; an Int as an i32, saturating: an index or bound past either end of i32 is that end,",
+  "  ;; so it is out of range wherever the Int was.",
+  "  (func $mdk_int_i32 (param $v (ref eq)) (result i32) (local $n i64)",
+  "    (if (ref.test (ref i31) (local.get $v))",
+  "      (then (return (i31.get_s (ref.cast (ref i31) (local.get $v))))))",
+  "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
+  "    (if (i64.lt_s (local.get $n) (i64.const -2147483648)) (then (return (i32.const -2147483648))))",
+  "    (if (i64.gt_s (local.get $n) (i64.const 2147483647)) (then (return (i32.const 2147483647))))",
+  "    (i32.wrap_i64 (local.get $n)))",
+]
+
+{- | What an extern does with an `Int` that must be a size or an offset, as
+   medaka_rt.c's allocators and `mdk_bytes_to_float64` do: the i32 when it can be
+   one, else their coded line and a trap.  An array is indexed by i32, so a size
+   past i32 is out of memory, reported with the bytes the native cell would take.
+   `overflow` holds the lines that refuse a size whose byte count passes 63 bits. -}
+argCheckRuntimeLines : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  List String
+argCheckRuntimeLines callW tailW =
+  sizeCheckW
+      callW
+      tailW
+      "mdk_array_size"
+      "arrayMake: invalid array length"
+      ([
+          "    (if (i64.gt_s (local.get $n) (i64.const 1152921504606846974)) (then",
+        ]
+        ++ asciiTrapBytesW
+          callW
+          tailW
+          "runtime error [\{EPanic}]: arrayMake: array size overflow\n"
+        ++ ["      unreachable))"])
+      "(i64.shl (i64.add (local.get $n) (i64.const 1)) (i64.const 3))"
+    ++ sizeCheckW
+      callW
+      tailW
+      "mdk_bb_size"
+      "byteBlockMake: invalid buffer length"
+      []
+      "(i64.and (i64.add (local.get $n) (i64.const 23)) (i64.const -8))"
+    ++ [
+      "  (func $mdk_float64_offset (param $v (ref eq)) (param $len i32) (result i32) (local $n i64)",
+      "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
+      "    (if (i64.le_u (local.get $n) (i64.extend_i32_s (i32.sub (local.get $len) (i32.const 8))))",
+      "      (then (if (i32.ge_s (local.get $len) (i32.const 8)) (then (return (i32.wrap_i64 (local.get $n)))))))",
+    ]
+    ++ asciiTrapBytesW
+      callW
+      tailW
+      "runtime error [\{EIndexOob}]: index out of bounds\n"
+    ++ ["    unreachable)"]
+
+sizeCheckW : (String -> Int -> String) ->
+  (String -> Int -> String) ->
+  String ->
+  String ->
+  List String ->
+  String ->
+  List String
+sizeCheckW callW tailW name negative overflow nativeBytes =
+  [
+      "  (func $\{name} (param $v (ref eq)) (result i32) (local $n i64)",
+      "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
+      "    (if (i64.lt_s (local.get $n) (i64.const 0)) (then",
+    ]
+    ++ asciiTrapBytesW callW tailW "runtime error [\{EPanic}]: \{negative}\n"
+    ++ ["      unreachable))"]
+    ++ overflow
+    ++ ["    (if (i64.gt_s (local.get $n) (i64.const 2147483647)) (then"]
+    ++ asciiTrapBytesW
+      callW
+      tailW
+      "runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate "
+    ++ ["      (\{callW "mdk_write_err_int" 1} \{nativeBytes})"]
+    ++ asciiTrapBytesW callW tailW " bytes)\n"
+    ++ ["      unreachable))", "    (i32.wrap_i64 (local.get $n)))"]
+
 siteFileArmW : (String -> Int -> String) ->
   (String -> Int -> String) ->
   (Int, List Int) ->
@@ -3439,7 +3519,7 @@ writeFileBytesLines : (String -> Int -> String) ->
   List String
 writeFileBytesLines callW _tailW = [
   "  ;; writeFileBytes : $str path -> $arr bytes -> Result String Unit.  1=Ok () / 0=Err msg.",
-  "  ;; Stream each i31 byte (masked to 0..255) to the host, then commit fs.writeFileSync.",
+  "  ;; Stream each element's low eight bits to the host, then commit fs.writeFileSync.",
   "  (func $mdk_write_file_bytes_io (param $path (ref $str)) (param $ba (ref $arr)) (param $g (ref eq)) (result (ref eq))",
   "    (local $st i32) (local $n i32) (local $i i32)",
   "    (\{callW "mdk_push_grant" 1} (local.get $g))",
@@ -3449,7 +3529,7 @@ writeFileBytesLines callW _tailW = [
   "    (local.set $i (i32.const 0))",
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
-  "      (\{callW "mdk_write_file_push" 1} (i32.and (i31.get_s (ref.cast (ref i31) (array.get $arr (local.get $ba) (local.get $i)))) (i32.const 255)))",
+  "      (\{callW "mdk_write_file_push" 1} (i32.and (i32.wrap_i64 (\{callW "mdk_unbox_int" 1} (ref.as_non_null (array.get $arr (local.get $ba) (local.get $i))))) (i32.const 255)))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.set $st (\{callW "mdk_write_file_commit" 0}))",
   "    (if (result (ref eq)) (local.get $st)",
@@ -3799,7 +3879,7 @@ strCodecRuntimeLines callW _tailW = [
   "      (array.set $arr (local.get $out) (local.get $i) (ref.i31 (array.get_u $u8arr (local.get $b) (local.get $i))))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $out))",
-  "  ;; stringFromUtf8Bytes: blit the low 8 bits of each i31 Int into a $u8arr, read",
+  "  ;; stringFromUtf8Bytes: blit the low 8 bits of each Int into a $u8arr, read",
   "  ;; as UTF-8 by $mdk_u8_to_str_lossy (medaka_rt.c mdk_string_from_utf8_bytes).",
   "  (func $mdk_utf8_bytes_to_str (param $a (ref $arr)) (result (ref $str))",
   "    (local $n i32) (local $buf (ref $u8arr)) (local $i i32)",
@@ -3809,7 +3889,7 @@ strCodecRuntimeLines callW _tailW = [
   "    (block $d (loop $l",
   "      (br_if $d (i32.ge_s (local.get $i) (local.get $n)))",
   "      (array.set $u8arr (local.get $buf) (local.get $i)",
-  "        (i32.and (i31.get_u (ref.cast (ref i31) (array.get $arr (local.get $a) (local.get $i)))) (i32.const 255)))",
+  "        (i32.and (i32.wrap_i64 (\{callW "mdk_unbox_int" 1} (ref.as_non_null (array.get $arr (local.get $a) (local.get $i))))) (i32.const 255)))",
   "      (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $l)))",
   "    (\{callW "mdk_u8_to_str_lossy" 1} (local.get $buf)))",
 ]
@@ -4353,5 +4433,9 @@ plannedHelperBlock callW tailW plan files "siteRuntimeLines" =
   siteRuntimeLines callW tailW files plan.nonexhaustiveRuntime
 plannedHelperBlock callW tailW _plan _files "strSliceAtRuntimeLines" =
   strSliceAtRuntimeLines callW tailW
+plannedHelperBlock callW tailW _plan _files "argCheckRuntimeLines" =
+  argCheckRuntimeLines callW tailW
+plannedHelperBlock callW _tailW _plan _files "intI32RuntimeLines" =
+  intI32RuntimeLines callW
 plannedHelperBlock _callW _tailW _ _ name =
   panic ("internal error: unplanned-wasm-helper: " ++ name)

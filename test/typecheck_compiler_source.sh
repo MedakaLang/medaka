@@ -45,7 +45,8 @@
 # Exit:  0 clean (zero error-severity diagnostics, entries count > 0);
 #        1 an error-severity diagnostic was found (offending FILE + lines printed),
 #          the oracle crashed, an entry was not analysed, or the entries glob matched zero files;
-#        2 oracle missing (build it first: FORCE=1 JOBS=1 sh test/build_oracles.sh),
+#        2 oracle missing, or older than its source outside CI (build it first:
+#          FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one diagnostics_project_main),
 #          or ./medaka + ./medaka_emitter missing for pass 3 (run `make medaka`).
 #
 # ⚠️ TWO DRIVERS, NOT ONE (issue #1811). Passes 1 and 2 below run the CHECK
@@ -70,6 +71,8 @@ ENTRY="compiler/driver/medaka_cli.mdk"
   echo "SKIP: build the oracle first: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$SELF") (missing $SELF)"
   exit 2
 }
+. "$ROOT/test/lib_stale_warning.sh"
+mdk_refuse_stale_oracle "$(basename "$SELF")"
 
 # ── Passes 1+2: ONE aggregate closure (medaka_cli + every compiler/entries/*.mdk) ──
 # Typechecking each entry as its own root re-checked the shared ~300-module compiler
@@ -636,9 +639,9 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # pattern and record fixtures add one line here rather than one per fixture.
 # `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
 # module name an explanation shows; without a module the name is left out.
-tc_originun_allowed="OriginBuiltin | OriginUnresolved => None,
+tc_originun_allowed="(\"no origin\", OriginUnresolved, 1),
+OriginBuiltin | OriginUnresolved => None,
 OriginUnresolved => \"<unresolved>\"
-OriginUnresolved => [TkBare NsIface ir.irName]
 bcEq = OriginUnresolved,
 bcNum = OriginUnresolved,
 bcOrd = OriginUnresolved,
@@ -885,6 +888,7 @@ runtimeTypeOf isCell (TCon n o) = headRuntimeType isCell n o
 appliedRuntimeType isCell (TCon n o) = match headRuntimeType isCell n o
 monoNode (TCon name origin) = tagged \"con\" [SAtom name, originNode origin]
 TCon n o =>
+(TCon n o, args) =>
 TCon name (OriginModule m) => [(name, m)]
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True

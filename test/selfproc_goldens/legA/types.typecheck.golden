@@ -1,5 +1,4 @@
 abstractTypeWords : String -> List Decl -> List String
-admittedIn : GraphCtx -> String -> List (String, String)
 aliasSchemeEntry : List (String, List (String, a)) -> String -> (String, a) -> (String, a)
 aliasSchemes : List (String, List (String, a)) -> String -> List (String, a) -> List (String, a)
 allModuleLines : List (String, List (String, PubScheme)) -> List String
@@ -95,16 +94,17 @@ foldModules : FoldPlan a b -> Option (ModuleServe a) -> b -> OracleAcc -> List D
 freezeFrom : Int -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, (List (String, PubScheme), List TcDiag, List TcDiag))
 graphCollect : GraphCtx -> GraphOut -> ModulePlace -> String -> DiagsPayload -> (List (String, List Decl), List (String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, InvocationView)) -> (List (String, List Decl), List (String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, InvocationView))
 graphModuleWorker : Map String Unit -> GraphOut -> ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, DiagsPayload, ModuleCtx)
-graphPreamble : DriveInputs -> Map String (List (String, String)) -> GraphOut -> Option (Int, Int) -> List Decl -> List Decl -> List (String, List Decl) -> GraphPreamble
+graphPreamble : DriveInputs -> GraphOut -> Option (Int, Int) -> List Decl -> List Decl -> List (String, List Decl) -> GraphPreamble
 hadMatchWarnings : DriveOutputs -> Bool
 hadTypeErrors : DriveOutputs -> Bool
 identKeysByName : Map String (List String) -> List (String, Ident) -> Map String (List String)
 ifaceSuperCountOfRow : GraphCtx -> ImplRow -> (String, Int)
 importFormSchemes : List (String, List (String, a)) -> UsePath -> List (String, a) -> List (String, a)
-importSeed : GraphCtx -> String -> List (String, a) -> List (String, String) -> List Decl -> List (String, List (String, a)) -> List (String, (Option String, a))
+importSeed : GraphCtx -> String -> List (String, a) -> List Decl -> List (String, List (String, a)) -> List (String, (Option String, a))
 importSupplierKey : String -> Map String (String, String) -> Map String (List String) -> String -> String
 importedBindingWinners : ModuleCtx -> List (String, (Option String, ExportBinding)) -> Map String Unit -> Map String Unit -> List (String, ExportBinding)
 ioJoinAtoms : List (String, Param) -> List (String, EffParamTy) -> List Atom
+isAliasPath : UsePath -> Bool
 isMangledExportOfAny : List (String, List (String, a)) -> String -> Bool
 isMangledFor : String -> String -> Bool
 judgeAutoPrintUse : ModuleCtx -> IfaceRef -> Scheme -> Option Loc -> Mono

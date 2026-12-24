@@ -44,7 +44,9 @@ import tools.gate_registry.{
   renderJson,
   renderShards,
 }
-import string.{contains}
+import string.{contains, replaceFirst}
+import fs.{makeDirAll}
+import io.{runCommandOk}
 import tools.gate_pack.{balNewText}
 import support.util.{joinNl, joinWith, listLen}
 
@@ -1272,7 +1274,7 @@ name = "\{name}"
 area = "a"
 shard = "s"
 project = "p"
-tiers = ["pr"]
+tiers = ["merge"]
 cost = "\{cost}"
 kind = "shell"
 migration = "none"
@@ -1306,6 +1308,86 @@ test "a blast-radius verdict lists the path's own entries, with cost, and toolch
         blastTomlRow "plain" "cheap" "[\"stdlib/*.mdk\"]" "[]",
         blastTomlRow "unrelated" "cheap" "[\"compiler/*.mdk\"]" "[]",
       ]))
+
+-- One registry row, for the selection rules below.
+selRow : String -> String -> String -> String -> String
+selRow name tiers oracles sources =
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "s"
+project = "p"
+tiers = \{tiers}
+cost = "cheap"
+kind = "exec"
+migration = "none"
+run = "test/\{name}.sh"
+oracles = \{oracles}
+sources = \{sources}
+corpus = []
+toolchain = []
+prepare = []
+link = "production"
+"""
+
+selRows : String
+selRows = joinNl [
+  selRow "types" "[\"merge\"]" "[]" "[\"compiler/types/*\"]",
+  selRow "census" "[\"merge\"]" "[]" "[\"compiler/*.mdk\"]",
+  selRow "siblings" "[\"merge\"]" "[]" "[\"compiler/types/*_test.mdk\"]",
+  selRow "slow" "[\"nightly\"]" "[]" "[\"compiler/types/*\"]",
+  selRow "probed" "[\"merge\"]" "[\"probe_main\"]" "[\"docs/a.md\"]",
+]
+
+explains : String -> String -> Expectation
+explains path want =
+  expectOkThen
+    (gs => expectEqual want (explainOutput path gs))
+    (parseRegistry selRows)
+
+test "a compiler module selects the rows over its directory; a nightly row is named, not selected" =
+  explains
+    "compiler/types/repr.mdk"
+    ("  GATE      types  (sources:compiler/types/*)\n"
+      ++ "  GATE      census  (sources:compiler/*.mdk, whole-tree)\n"
+      ++ "  NIGHTLY   slow  (sources:compiler/types/*)\n")
+
+test "a sibling test selects only the rows that name test modules" =
+  explains
+    "compiler/types/repr_test.mdk"
+    ("  INLANG    compiler/types/repr_test.mdk\n"
+      ++ "  (a test module of the compiler: `make test` runs it, and no binary links it,\n"
+      ++ "   so only a gate that names test modules or the whole tree reads it.)\n"
+      ++ "  GATE      siblings  (sources:compiler/types/*_test.mdk)\n")
+
+test "a whole-tree glob selects its gate and leaves the path unmapped" =
+  expectOkThen
+    (gs =>
+      expectTextContainsAll
+        [
+          "  UNMAPPED  compiler/newdir/x.mdk\n",
+          "  FULL      unmatched-non-prose:compiler/newdir/x.mdk\n",
+          "  GATE      census  (sources:compiler/*.mdk, whole-tree)\n",
+        ]
+        (explainOutput "compiler/newdir/x.mdk" gs))
+    (parseRegistry selRows)
+
+test "a probe's entry module names the gates that build the probe" =
+  expectOkThen
+    (gs =>
+      expectTextContainsAll
+        [
+          "  FULL      blast-radius:compiler/entries/*\n",
+          "  GATE      probed  (oracle:probe_main; cost cheap)\n"
+        ]
+        (explainOutput "compiler/entries/probe_main.mdk" gs))
+    (parseRegistry selRows)
+
+test "a gate's own script selects it, and selects a nightly gate too" =
+  explains
+    "test/slow.sh"
+    "  GATE      slow  (run:test/slow.sh)\n  TOKEN     slow  (selector field: run)\n"
 
 -- A path's gate explain verdict is mapped when some gate's own sources, corpus or run
 -- module selects it, or a blast-radius rule does.
@@ -1498,3 +1580,95 @@ test "a prepare killed by the timeout says it timed out, headed by its argv" = w
         expectTrue (not (contains "g.sh" (failureDetail r))),
       ])
       (runPreparedWithin 1 dir "[\"sleep\", \"3\"]"))
+
+-- ── what a gate reads, against its row ───────────────────────────────────────
+
+-- `script` opens the ledger, names `other.txt` as text alone, and runs a script
+-- no row names. `module` imports a helper and writes a manifest. `probe` is built
+-- from the lexer, which imports the token module.
+readerTree : List (String, String)
+readerTree = [
+  (
+    "test/script.sh",
+    "# $ROOT/test/other.tab\nLEDGER=\"$ROOT/test/ledger.tab\"\necho 'see test/other.tab'\nsh \"$ROOT/test/shared.sh\"\n",
+  ),
+  ("test/ledger.tab", "a\n"),
+  ("test/other.tab", "a\n"),
+  ("test/shared.sh", "true\n"),
+  (
+    "test/module_test.mdk",
+    "import helper.{h}\n\nfiles = [\"medaka.toml\", h]\n-- underRoot \"test/other.tab\"\nledger = underRoot \"test/ledger.tab\"\n",
+  ),
+  ("test/helper.mdk", "export h = \"x\"\n"),
+  ("compiler/driver/loader.mdk", "x = 1\n"),
+  ("compiler/driver/package_graph.mdk", "x = 1\n"),
+  ("compiler/entries/lex_main.mdk", "import frontend.lexer.{lex}\n"),
+  ("compiler/frontend/lexer.mdk", "import frontend.lex_token.{T}\n"),
+  ("compiler/frontend/lex_token.mdk", "x = 1\n"),
+]
+
+-- A pull request row with these `oracles` and `sources`.
+readerRow : String -> String -> String -> List String -> List String -> String
+readerRow kind name run oracles sources =
+  gateTomlKind kind name run "" "[]"
+    |> replaceFirst "tiers = [\"pr\"]" "tiers = [\"merge\"]"
+    |> replaceFirst "oracles = []" "oracles = \{debug oracles}"
+    |> replaceFirst "sources = []" "sources = \{debug sources}"
+
+scriptRow : List String -> String
+scriptRow = readerRow "exec" "script" "test/script.sh" ["lex_main"]
+
+moduleRow : List String -> String
+moduleRow = readerRow "native" "module" "test/module_test.mdk" []
+
+readerClasses : List String -> String -> <Exec, IO> Result String (List String)
+readerClasses rows dir = do
+  traverse
+    (d => mapErr display (makeDirAll "\{dir}/\{d}"))
+    ["test", "compiler/driver", "compiler/entries", "compiler/frontend"]
+  traverse ((file, text) => writeFile "\{dir}/\{file}" text) readerTree
+  runCommandOk "git" ["-C", dir, "init", "-q"]
+  gates <- parseRegistry (joinNl rows)
+  classes <- verifyClasses dir gates []
+  Ok
+    (optionOr [] (lookupClass "gate inputs its row does not name" classes)
+      ++ optionOr [] (lookupClass "probes its row names no module of" classes))
+
+leftOut : String -> String -> String
+leftOut gate file =
+  "\{gate}: reads \{file}, which no `sources` or `corpus` entry of its row names"
+
+test "a file a gate reads and its row leaves out is a violation" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok [
+        leftOut "script" "test/ledger.tab",
+        leftOut "module" "compiler/driver/loader.mdk",
+        leftOut "module" "compiler/driver/package_graph.mdk",
+        leftOut "module" "test/helper.mdk",
+        leftOut "module" "test/ledger.tab",
+        "script: reads the probes lex_main, and no `sources` entry names a module they are built from",
+      ])
+      (readerClasses
+        [scriptRow ["compiler/types/*"], moduleRow ["test/module_test.mdk"]]
+        dir))
+
+-- What the lexer imports is enough for its probe.
+scriptReads : List String
+scriptReads = ["test/ledger.tab", "compiler/frontend/lex_token.mdk"]
+
+moduleReads : List String
+moduleReads = ["compiler/driver/*.mdk", "test/*.tab", "test/helper.mdk"]
+
+test "a row that names what its gate reads is clean" = withScratchDir (dir =>
+  expectEqual
+    (Ok [])
+    (readerClasses [scriptRow scriptReads, moduleRow moduleReads] dir))
+
+test "a script one row names must be named by each row that runs it" = withScratchDir
+  (dir =>
+    expectEqual
+      (Ok [leftOut "script" "test/shared.sh"])
+      (readerClasses
+        [scriptRow scriptReads, moduleRow ("test/shared.sh" :: moduleReads)]
+        dir))

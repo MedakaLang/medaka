@@ -1,0 +1,17 @@
+CASE: an import that spells a runtime-catalog extern otherwise than the catalog does
+      (`import runtime.{intToString as floatToString}`), alone and beside an
+      in-scope method spelled `intToString`.
+OWNS: the typed Core-IR evaluator (`cevalModules`) reading a catalog reference by its
+      identity and not by its spelling, in lockstep with `evalModulesWith`
+      (MedakaLang/medaka#5523).
+
+── HOW THE EXPECTED VALUE WAS ESTABLISHED ────────────────────────────────────
+
+Derived from docs/spec/SHADOW-SEMANTICS.md L2 before any arm was run: a member alias
+binds its own spelling at rung 3 to the declaration it names, which is the catalog's
+`intToString`, over the catalog's own `floatToString` at rung 5. So
+`floatToString 5` is `intToString 5`, which prints `5`, in both entries.
+
+The untyped drivers (`eval_modules_main`, `core_ir_modules_main`) resolve by spelling,
+by construction: they call the catalog's `floatToString` with an Int, which panics
+before anything is printed. Their pins are empty.

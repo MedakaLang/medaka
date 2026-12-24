@@ -25,7 +25,7 @@ cslotVecKey : (CSlot, List Mono) -> String
 declaredPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot
 dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
-defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Mono -> Unit
+defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> List UObligation -> List Int -> Mono -> Unit
 defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Unit
 defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultGroupNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
@@ -43,6 +43,7 @@ gateRefutesSigned : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalIsAmbiguous : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalIsOpen : WrittenContext -> List Mono -> Bool
 goalJudgedElsewhere : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+goalPredsOver : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List Int -> List (IfaceRef, List Mono, Option Loc)
 goalResiduals : SiteCtx -> ReqWalk -> Map String Unit -> (IfaceRef -> List Mono -> Bool) -> (IfaceRef -> List Mono -> Bool) -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
 goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool
@@ -62,13 +63,13 @@ leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List 
 liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
 liveNumVarGo : Int -> List UObligation -> Option Mono
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
-localAbsSlots : ModuleCtx -> List Int -> Int -> Int -> List PredicateSlot
+localAbsSlots : ModuleCtx -> Int -> Int -> List Int -> List PredicateSlot
 localNumGuard : ModuleCtx -> List UObligation -> Int -> NumGuard
-lookupCtxKind : Loc -> List (Loc, JoinContext) -> Option JoinContext
-maybeInferConstraint : ModuleCtx -> List (String, Ty) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> String -> ScopeId -> Scheme -> Unit
+maybeInferConstraint : ModuleCtx -> (List Int -> List PredicateSlot) -> String -> ScopeId -> Scheme -> Unit
 memberTiedSurvivors : ModuleCtx -> Mono -> List UObligation -> Int -> Map String Unit
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -> Int
+noVarKey : Int
 noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
 numConstrainedIds : List UObligation -> List Int
 numDefaultOwnerAllows : Option Int -> Mono -> Bool
@@ -89,6 +90,8 @@ oblPredOf : GraphCtx -> UObligation -> List (IfaceRef, List Mono, Option Loc)
 predicateSlotFromExpanded : Map String PredicateSlot -> (CSlot, List Mono) -> PredicateSlot
 predicateSlotTableWithoutArgs : List (a, List PredicateSlot) -> List (a, List PredicateSlot)
 predicateSlotView : PredicateSlot -> (CSlot, List Mono)
+predsAbout : Map Int (Map Int (IfaceRef, List Mono, Option Loc)) -> List Int -> List (IfaceRef, List Mono, Option Loc)
+predsByVar : List (IfaceRef, List Mono, Option Loc) -> Map Int (Map Int (IfaceRef, List Mono, Option Loc))
 predsLeftOver : ModuleCtx -> List Int -> Int -> Int -> List (IfaceRef, Int, List Mono)
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
 prerequisiteOnWalk : ModuleCtx -> ReqWalk -> UObligation -> List (UObligation, ReqWalk)
@@ -98,9 +101,9 @@ registerAmbiguousGo : ModuleCtx -> List UObligation -> Int -> List Int -> List I
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit
 registerDispatchMonos : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Int -> List Int -> List Int -> Unit
 registerImplRequires : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> SigVars -> List (String, Mono) -> List String -> List Require -> List ScopedImplMethod -> Unit
-registerInferredConstraints : ModuleCtx -> List (String, Ty) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List ScopedScheme -> Unit
-registerInferredFor : ModuleCtx -> String -> ScopeId -> List (IfaceRef, Int, List Mono) -> Unit
-registerLocalAbs : ModuleCtx -> String -> ScopeId -> Scheme -> Int -> Int -> Unit
+registerInferredConstraints : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List ScopedScheme -> Unit
+registerInferredFor : ModuleCtx -> String -> ScopeId -> List PredicateSlot -> Unit
+registerLocalAbs : ModuleCtx -> String -> ScopeId -> Scheme -> (List Int -> List PredicateSlot) -> Unit
 registerMember : ModuleCtx -> String -> ScopeId -> List (IfaceRef, List Mono) -> List (List Mono) -> Unit
 registerOneAmbiguous : ModuleCtx -> IfaceRef -> List String -> Ty -> Mono -> Option Loc -> ScopeId -> Int -> List Int -> List Int -> Unit
 registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit
@@ -153,6 +156,7 @@ unprotectedNumCandidates : Map String Unit -> List UObligation -> List Int
 unroutedResidual : SiteCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 verdictCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
 verdictReach : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> List (ImplRow, List (Int, Mono)) -> GoalReach
+wholeReads : Int
 withHoles : GraphCtx -> (Int -> Bool) -> List Mono -> List Mono
 withKnownSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot
 withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation

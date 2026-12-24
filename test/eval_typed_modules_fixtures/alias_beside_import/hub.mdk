@@ -1,0 +1,3 @@
+-- `pick` is ambiguous here, so an importer of this module cannot name it.
+export import value.*
+export import method.{pick}

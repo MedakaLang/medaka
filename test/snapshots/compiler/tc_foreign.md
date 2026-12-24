@@ -1,5 +1,5 @@
 # META
-source_lines=331
+source_lines=417
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -19,6 +19,7 @@ stages=DESUGAR,MARK
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  ForeignSymbol(..),
   GraphCtx,
   ModuleCtx,
 }
@@ -44,14 +45,18 @@ import types.ffi_bindings.{
   FfiDiag(..),
   ffiDeclarationDiags,
   ffiNonCrossableMsg,
+  ffiSymbolSignatureMsg,
 }
 import support.ordmap.{
   omHasKey,
   omInsert,
+  omLookup,
   omSize,
   OrdMap,
 }
 import support.util.{
+  allList,
+  filterList,
   generatedExternSpelling,
 }
 
@@ -300,6 +305,87 @@ ffiCheckLabelsGo mctx ((DExtern d) :: rest) =
   ffiCheckLabelsGo mctx rest
 ffiCheckLabelsGo mctx (_ :: rest) = ffiCheckLabelsGo mctx rest
 
+-- One C symbol is one C function, so every extern of the program that binds it
+-- declares one signature, compared by the heads the marshalling reads.  The first
+-- checked owns the symbol, and a later one that differs is refused at its binding.
+-- Gated on the same `ffiStampMode` Bool as the other two rules.
+export
+ffiCheckExternSymbols : ModuleCtx -> Bool -> List Decl -> Unit
+ffiCheckExternSymbols _mctx False _ = ()
+ffiCheckExternSymbols mctx True ds =
+  each
+    (bindForeignSymbol mctx)
+    (foreignSymbolsOf
+      mctx.mcCells.aliasTableRef.value
+      mctx.mcCells.currentModuleRef.value
+      ds)
+
+-- The C symbols the externs of module [mid] bind, in declaration order, each with
+-- its binding's place and its signature read through [aliases].
+export
+foreignSymbolsOf : List (TabKey, (List String, Ty)) ->
+  String ->
+  List Decl ->
+  List (ExternBind, ForeignSymbol)
+foreignSymbolsOf aliases mid decls = flatMap symbolsIn decls
+  where
+    symbolsIn (DAttrib _ d) = symbolsIn d
+    symbolsIn (DExtern d) =
+      map
+        (b => (
+          b,
+          ForeignSymbol {
+            fsExtern = d.edName,
+            fsModule = mid,
+            fsHeads = (
+              ffiSigArgHeadsWith aliases d.edTy,
+              ffiSigRetHeadWith aliases d.edTy,
+            ),
+          },
+        ))
+        (filterList (b => b.ebHost == "c") (externBindings d))
+    symbolsIn _ = []
+
+-- The owner of [b]'s symbol among [gctx]'s modules so far, when it declares another
+-- signature than [sym].
+symbolRival : GraphCtx -> (ExternBind, ForeignSymbol) -> Option ForeignSymbol
+symbolRival gctx (b, sym) =
+  match omLookup b.ebSymbol gctx.crossRun.foreignSymbolsRef.value
+    Some first if first.fsHeads /= sym.fsHeads => Some first
+    _ => None
+
+-- Makes [sym] the owner of [b]'s symbol, unless it has one.
+claimSymbol : GraphCtx -> (ExternBind, ForeignSymbol) -> Unit
+claimSymbol gctx (b, sym) =
+  let owners = gctx.crossRun.foreignSymbolsRef.value
+  if not (omHasKey b.ebSymbol owners) then
+    gctx.crossRun.foreignSymbolsRef := omInsert b.ebSymbol sym owners
+
+-- Claims each of [syms], or none of them when one's symbol has an owner that
+-- declares another signature; the answer is whether they were claimed.
+export
+claimSymbols : GraphCtx -> List (ExternBind, ForeignSymbol) -> Bool
+claimSymbols gctx syms =
+  let free = allList (s => isNone (symbolRival gctx s)) syms
+  if free then each (claimSymbol gctx) syms
+  free
+
+bindForeignSymbol : ModuleCtx -> (ExternBind, ForeignSymbol) -> Unit
+bindForeignSymbol mctx (b, sym) = match symbolRival mctx.mcGraph (b, sym)
+  None => claimSymbol mctx.mcGraph (b, sym)
+  Some first =>
+    let owner =
+      if first.fsModule == sym.fsModule then None else Some first.fsModule
+    pushTypeErrorAt
+      mctx
+      TFfiSymbolSignature
+      (Some b.ebLoc)
+      (ffiSymbolSignatureMsg
+        (sym.fsExtern, sym.fsHeads)
+        b.ebSymbol
+        (first.fsExtern, first.fsHeads)
+        owner)
+
 pushFfiDiag : ModuleCtx -> FfiDiag -> Unit
 pushFfiDiag mctx (FfiDiag code loc msg) = pushTypeErrorAt mctx code loc msg
 
@@ -335,13 +421,13 @@ declExternNames : List Decl -> List String
 declExternNames decls = map fst (directExternSigs decls)
 # DESUGAR
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
-(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiNonCrossableMsg" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omSize" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false))))
+(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "generatedExternSpelling" false))))
 (DTypeSig true "addExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "addExternNames" ((PVar "ds") (PVar "names")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "acc")))) (EVar "names")) (EApp (EVar "declExternNames") (EVar "ds"))))
 (DTypeSig true "ffiStampMode" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -383,6 +469,19 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiCheckLabelsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "pushFfiDiag") (EVar "mctx"))) (EApp (EApp (EVar "ffiDeclarationDiags") (EVar "d")) (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy"))))) (DoExpr (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))
+(DTypeSig true "ffiCheckExternSymbols" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
+(DFunDef false "ffiCheckExternSymbols" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
+(DFunDef false "ffiCheckExternSymbols" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "each") (EApp (EVar "bindForeignSymbol") (EVar "mctx"))) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "ds"))))
+(DTypeSig true "foreignSymbolsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")))))))
+(DFunDef false "foreignSymbolsOf" ((PVar "aliases") (PVar "mid") (PVar "decls")) (ELetGroup ((lgb "symbolsIn" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "symbolsIn") (EVar "d"))) (clause ((PCon "DExtern" (PVar "d"))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EVar "b") (ERecordCreate "ForeignSymbol" ((fa "fsExtern" (EFieldAccess (EVar "d") "edName")) (fa "fsModule" (EVar "mid")) (fa "fsHeads" (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (ELit (LString "c"))))) (EApp (EVar "externBindings") (EVar "d"))))) (clause (PWild) (EListLit)))) (EApp (EApp (EVar "flatMap") (EVar "symbolsIn")) (EVar "decls"))))
+(DTypeSig false "symbolRival" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyApp (TyCon "Option") (TyCon "ForeignSymbol")))))
+(DFunDef false "symbolRival" ((PVar "gctx") (PTuple (PVar "b") (PVar "sym"))) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "b") "ebSymbol")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef") "value")) (arm (PCon "Some" (PVar "first")) ((GBool (EBinOp "/=" (EFieldAccess (EVar "first") "fsHeads") (EFieldAccess (EVar "sym") "fsHeads")))) (EApp (EVar "Some") (EVar "first"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "claimSymbol" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyCon "Unit"))))
+(DFunDef false "claimSymbol" ((PVar "gctx") (PTuple (PVar "b") (PVar "sym"))) (EBlock (DoLet false false (PVar "owners") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef") "value")) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "b") "ebSymbol")) (EVar "owners"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "b") "ebSymbol")) (EVar "sym")) (EVar "owners"))) (ELit LUnit)))))
+(DTypeSig true "claimSymbols" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol"))) (TyCon "Bool"))))
+(DFunDef false "claimSymbols" ((PVar "gctx") (PVar "syms")) (EBlock (DoLet false false (PVar "free") (EApp (EApp (EVar "allList") (ELam ((PVar "s")) (EApp (EVar "isNone") (EApp (EApp (EVar "symbolRival") (EVar "gctx")) (EVar "s"))))) (EVar "syms"))) (DoExpr (EIf (EVar "free") (EApp (EApp (EVar "each") (EApp (EVar "claimSymbol") (EVar "gctx"))) (EVar "syms")) (ELit LUnit))) (DoExpr (EVar "free"))))
+(DTypeSig false "bindForeignSymbol" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyCon "Unit"))))
+(DFunDef false "bindForeignSymbol" ((PVar "mctx") (PTuple (PVar "b") (PVar "sym"))) (EMatch (EApp (EApp (EVar "symbolRival") (EFieldAccess (EVar "mctx") "mcGraph")) (ETuple (EVar "b") (EVar "sym"))) (arm (PCon "None") () (EApp (EApp (EVar "claimSymbol") (EFieldAccess (EVar "mctx") "mcGraph")) (ETuple (EVar "b") (EVar "sym")))) (arm (PCon "Some" (PVar "first")) () (EBlock (DoLet false false (PVar "owner") (EIf (EBinOp "==" (EFieldAccess (EVar "first") "fsModule") (EFieldAccess (EVar "sym") "fsModule")) (EVar "None") (EApp (EVar "Some") (EFieldAccess (EVar "first") "fsModule")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiSymbolSignature")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EApp (EVar "ffiSymbolSignatureMsg") (ETuple (EFieldAccess (EVar "sym") "fsExtern") (EFieldAccess (EVar "sym") "fsHeads"))) (EFieldAccess (EVar "b") "ebSymbol")) (ETuple (EFieldAccess (EVar "first") "fsExtern") (EFieldAccess (EVar "first") "fsHeads"))) (EVar "owner"))))))))
 (DTypeSig false "pushFfiDiag" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "FfiDiag") (TyCon "Unit"))))
 (DFunDef false "pushFfiDiag" ((PVar "mctx") (PCon "FfiDiag" (PVar "code") (PVar "loc") (PVar "msg"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg")))
 (DTypeSig true "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -401,13 +500,13 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "declExternNames" ((PVar "decls")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "directExternSigs") (EVar "decls"))))
 # MARK
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
-(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiNonCrossableMsg" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omSize" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "generatedExternSpelling" false))))
+(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "filterList" false) (mem "generatedExternSpelling" false))))
 (DTypeSig true "addExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "addExternNames" ((PVar "ds") (PVar "names")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "acc")))) (EVar "names")) (EApp (EVar "declExternNames") (EVar "ds"))))
 (DTypeSig true "ffiStampMode" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -449,6 +548,19 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiCheckLabelsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons (PCon "DExtern" (PVar "d")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "pushFfiDiag") (EVar "mctx"))) (EApp (EApp (EVar "ffiDeclarationDiags") (EVar "d")) (EApp (EApp (EVar "ffiDeclaredRow") (EVar "mctx")) (EFieldAccess (EVar "d") "edTy"))))) (DoExpr (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))))
 (DFunDef false "ffiCheckLabelsGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckLabelsGo") (EVar "mctx")) (EVar "rest")))
+(DTypeSig true "ffiCheckExternSymbols" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
+(DFunDef false "ffiCheckExternSymbols" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
+(DFunDef false "ffiCheckExternSymbols" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EDictApp "each") (EApp (EVar "bindForeignSymbol") (EVar "mctx"))) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "ds"))))
+(DTypeSig true "foreignSymbolsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")))))))
+(DFunDef false "foreignSymbolsOf" ((PVar "aliases") (PVar "mid") (PVar "decls")) (ELetGroup ((lgb "symbolsIn" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "symbolsIn") (EVar "d"))) (clause ((PCon "DExtern" (PVar "d"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EVar "b") (ERecordCreate "ForeignSymbol" ((fa "fsExtern" (EFieldAccess (EVar "d") "edName")) (fa "fsModule" (EVar "mid")) (fa "fsHeads" (ETuple (EApp (EApp (EVar "ffiSigArgHeadsWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy")) (EApp (EApp (EVar "ffiSigRetHeadWith") (EVar "aliases")) (EFieldAccess (EVar "d") "edTy"))))))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (ELit (LString "c"))))) (EApp (EVar "externBindings") (EVar "d"))))) (clause (PWild) (EListLit)))) (EApp (EApp (EDictApp "flatMap") (EVar "symbolsIn")) (EVar "decls"))))
+(DTypeSig false "symbolRival" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyApp (TyCon "Option") (TyCon "ForeignSymbol")))))
+(DFunDef false "symbolRival" ((PVar "gctx") (PTuple (PVar "b") (PVar "sym"))) (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "b") "ebSymbol")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef") "value")) (arm (PCon "Some" (PVar "first")) ((GBool (EBinOp "/=" (EFieldAccess (EVar "first") "fsHeads") (EFieldAccess (EVar "sym") "fsHeads")))) (EApp (EVar "Some") (EVar "first"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "claimSymbol" (TyFun (TyCon "GraphCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyCon "Unit"))))
+(DFunDef false "claimSymbol" ((PVar "gctx") (PTuple (PVar "b") (PVar "sym"))) (EBlock (DoLet false false (PVar "owners") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef") "value")) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "b") "ebSymbol")) (EVar "owners"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "foreignSymbolsRef")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "b") "ebSymbol")) (EVar "sym")) (EVar "owners"))) (ELit LUnit)))))
+(DTypeSig true "claimSymbols" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol"))) (TyCon "Bool"))))
+(DFunDef false "claimSymbols" ((PVar "gctx") (PVar "syms")) (EBlock (DoLet false false (PVar "free") (EApp (EApp (EVar "allList") (ELam ((PVar "s")) (EApp (EVar "isNone") (EApp (EApp (EVar "symbolRival") (EVar "gctx")) (EVar "s"))))) (EVar "syms"))) (DoExpr (EIf (EVar "free") (EApp (EApp (EDictApp "each") (EApp (EVar "claimSymbol") (EVar "gctx"))) (EVar "syms")) (ELit LUnit))) (DoExpr (EVar "free"))))
+(DTypeSig false "bindForeignSymbol" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "ExternBind") (TyCon "ForeignSymbol")) (TyCon "Unit"))))
+(DFunDef false "bindForeignSymbol" ((PVar "mctx") (PTuple (PVar "b") (PVar "sym"))) (EMatch (EApp (EApp (EVar "symbolRival") (EFieldAccess (EVar "mctx") "mcGraph")) (ETuple (EVar "b") (EVar "sym"))) (arm (PCon "None") () (EApp (EApp (EVar "claimSymbol") (EFieldAccess (EVar "mctx") "mcGraph")) (ETuple (EVar "b") (EVar "sym")))) (arm (PCon "Some" (PVar "first")) () (EBlock (DoLet false false (PVar "owner") (EIf (EBinOp "==" (EFieldAccess (EVar "first") "fsModule") (EFieldAccess (EVar "sym") "fsModule")) (EVar "None") (EApp (EVar "Some") (EFieldAccess (EVar "first") "fsModule")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiSymbolSignature")) (EApp (EVar "Some") (EFieldAccess (EVar "b") "ebLoc"))) (EApp (EApp (EApp (EApp (EVar "ffiSymbolSignatureMsg") (ETuple (EFieldAccess (EVar "sym") "fsExtern") (EFieldAccess (EVar "sym") "fsHeads"))) (EFieldAccess (EVar "b") "ebSymbol")) (ETuple (EFieldAccess (EVar "first") "fsExtern") (EFieldAccess (EVar "first") "fsHeads"))) (EVar "owner"))))))))
 (DTypeSig false "pushFfiDiag" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "FfiDiag") (TyCon "Unit"))))
 (DFunDef false "pushFfiDiag" ((PVar "mctx") (PCon "FfiDiag" (PVar "code") (PVar "loc") (PVar "msg"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg")))
 (DTypeSig true "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
