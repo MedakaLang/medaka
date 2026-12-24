@@ -7,7 +7,7 @@ import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
 import tools.probe_transcript.{seedAssignments, testChildWords}
 import support.util.{
   envOr, testFileSuffix, filterList, endsWith, contains, joinWith, splitNl,
-  startsWith, anyList
+  startsWith, anyList, gitAsksOnly
 }
 import string.{replaceAll, split, words}
 import list.{uniqueBy, zipWith}
@@ -58,7 +58,8 @@ import int as Int
 export
 checkTestMdkRoster : String -> List String -> List String -> <IO> Bool
 checkTestMdkRoster root targets files =
-  match runCommand "git" (["ls-files", "--full-name", "--"] ++ targets)
+  let asked = gitAsksOnly ++ ["ls-files", "--full-name", "--"] ++ targets
+  match runCommand "git" asked
     Err _ => True
     Ok (0, out, _) =>
       let tracked =

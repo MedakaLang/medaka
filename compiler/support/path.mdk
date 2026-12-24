@@ -39,6 +39,26 @@ export
 joinPath : String -> String -> String
 joinPath a b = "\{a}/\{b}"
 
+{- | [path] as an argument another program reads as a path: `./` goes before
+   one whose first character would make it an option (`-`) or, to a compiler
+   driver, a file of more arguments (`@`).
+
+   > asArgument "@out"
+   "./@out"
+
+   > asArgument "-o"
+   "./-o"
+
+   > asArgument "out/@x"
+   "out/@x" -}
+export
+asArgument : String -> String
+asArgument path =
+  if stringStartsWith "@" path || stringStartsWith "-" path then
+    "./\{path}"
+  else
+    path
+
 -- The real path of `path`, or `path` itself when it has none.
 export
 canonicalOrSelf : (path : String) -> <FileRead path> String

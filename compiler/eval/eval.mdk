@@ -3216,8 +3216,16 @@ descriptorLink p hops =
         Ok target =>
           let next =
             if startsWith "/" target then target else appendComponent d target
+          -- A file removed while one of this process's descriptors holds
+          -- it is named by the path it had and ` (deleted)`.  A link of any
+          -- other kind whose text is a path is followed.
+          let removed =
+            startsWith "/" target
+              && endsWith " (deleted)" target
+              && resolvePath "/proc/self/fd" == Some d
           let written =
-            isSome (stringIndexOf ":[" target)
+            removed
+              || isSome (stringIndexOf ":[" target)
               || startsWith "anon_inode:" target
           if written && fileExists link && not (fileExists next) then
             Some link

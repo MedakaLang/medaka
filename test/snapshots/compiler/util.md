@@ -1,5 +1,5 @@
 # META
-source_lines=671
+source_lines=679
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -393,6 +393,14 @@ editLastInt (_ :: xs) = editLastInt xs
 export
 startsWith : String -> String -> Bool
 startsWith pre s = stdStartsWith pre s
+
+-- Options for a `git` call that only asks a question of a working tree the
+-- user did not write: the repository's own configuration names no program
+-- for the call to run.  A filter a `.gitattributes` names still runs when
+-- git compares a changed file.
+export
+gitAsksOnly : List String
+gitAsksOnly = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 
 -- The file-name suffix of a module's test sibling.
 export
@@ -793,6 +801,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "editLastInt" ((PCons PWild (PVar "xs"))) (EApp (EVar "editLastInt") (EVar "xs")))
 (DTypeSig true "startsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "startsWith" ((PVar "pre") (PVar "s")) (EApp (EApp (EVar "stdStartsWith") (EVar "pre")) (EVar "s")))
+(DTypeSig true "gitAsksOnly" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "gitAsksOnly" () (EListLit (ELit (LString "-c")) (ELit (LString "core.fsmonitor=false")) (ELit (LString "-c")) (ELit (LString "core.hooksPath=/dev/null"))))
 (DTypeSig true "testFileSuffix" (TyCon "String"))
 (DFunDef false "testFileSuffix" () (ELit (LString "_test.mdk")))
 (DTypeSig true "endsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -986,6 +996,8 @@ envOr name dflt = match getEnv name
 (DFunDef false "editLastInt" ((PCons PWild (PVar "xs"))) (EApp (EVar "editLastInt") (EVar "xs")))
 (DTypeSig true "startsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "startsWith" ((PVar "pre") (PVar "s")) (EApp (EApp (EVar "stdStartsWith") (EVar "pre")) (EVar "s")))
+(DTypeSig true "gitAsksOnly" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "gitAsksOnly" () (EListLit (ELit (LString "-c")) (ELit (LString "core.fsmonitor=false")) (ELit (LString "-c")) (ELit (LString "core.hooksPath=/dev/null"))))
 (DTypeSig true "testFileSuffix" (TyCon "String"))
 (DFunDef false "testFileSuffix" () (ELit (LString "_test.mdk")))
 (DTypeSig true "endsWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))

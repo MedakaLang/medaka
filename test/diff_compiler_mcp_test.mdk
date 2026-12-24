@@ -3303,6 +3303,28 @@ test "medaka check --changed refuses a file, another flag, and --since without i
     changedFlagRow ["--changed", "x.mdk"] "--changed takes no file",
   ]
 
+-- A directory that arrives as an archive brings its own `.git/config`, and
+-- git runs the file-system monitor that file names on any query of the work
+-- tree.  The monitor here leaves a file behind when it runs.
+monitoredRepository : String
+monitoredRepository =
+  "cd \"$1\" && git init -q . && printf 'main = println \"a\"\\n' > a.mdk && git add a.mdk && git -c user.email=a@b.c -c user.name=a commit -q -m a && printf '#!/bin/sh\\necho ran > \"%s/ran\"\\n' \"$1\" > mon.sh && chmod +x mon.sh && git config core.fsmonitor \"$1/mon.sh\" && printf 'main = println \"b\"\\n' > a.mdk && \"$2\" check --changed >/dev/null 2>&1 && if test -e ran; then echo 'the monitor ran'; else echo quiet; fi"
+
+test "medaka check --changed runs no program that the directory's git configuration names" = withScratchDir
+  (dir => match boundedVerbSeconds 60 "sh" [
+    "-c",
+    monitoredRepository,
+    "sh",
+    dir,
+    medakaBin (),
+  ]
+    Err e => fail e
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "exit \{intToString code}: \{err}"
+      else
+        expectAll [expectEqual "" err, expectEqual "quiet\n" out])
+
 -- One project for the tool-against-shell comparisons. Each module holds what a
 -- search by spelling cannot tell apart: `count` is also a local, a comment and a
 -- string; two records have a field `name`; one method has two impls.
