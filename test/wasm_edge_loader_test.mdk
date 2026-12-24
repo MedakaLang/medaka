@@ -80,6 +80,33 @@ test "edge build: the output directory is the wasm, both loaders and the host" =
         ])
     (msg => fail msg)
 
+-- A checkout can carry links under the names a build writes.  Each of the four
+-- output names is a link to one file outside the output directory here, and
+-- the build has to leave that file as it was.
+test "edge build: an output name that is a symbolic link is replaced, not written through" =
+  inFreshDirOf
+    (scratch =>
+      let laidOut = boundedVerbSeconds 30 "sh" [
+        "-c",
+        "mkdir \"$1/out\" && echo kept > \"$1/kept.txt\" && for f in hello.wasm hello.mjs hello.bytes.mjs medaka_host.mjs; do ln -s ../kept.txt \"$1/out/$f\"; done",
+        "sh",
+        scratch,
+      ]
+      let out = "\{scratch}/out/hello.wasm"
+      match laidOut
+        Ok (0, _, _) => match built "wasmgc/edge" "\{corpus ()}/hello.mdk" out
+          Err e => fail e
+          Ok (code, _, _) => expectAll [
+            expectEqual 0 code,
+            expectEqual (Ok "kept\n") (readFile "\{scratch}/kept.txt"),
+            expectEqual
+              (Ok "hello.bytes.mjs\nhello.mjs\nhello.wasm\nmedaka_host.mjs\n")
+              (listing "\{scratch}/out"),
+          ]
+        Ok (_, out, err) => fail (out ++ err)
+        Err e => fail e)
+    (msg => fail msg)
+
 test "edge build: both loaders export run and a default fetch that answers 200 with stdout" =
   inFreshDirOf
     (scratch =>

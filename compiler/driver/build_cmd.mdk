@@ -993,7 +993,7 @@ keepIrFailedCode = WKeepIrFailed
 -- not a rendered string) is what lets `build --json` report the failure at all
 -- (#2243); the plain CLI's wording is reassembled by `ppBuildReport`.
 keepIrOutcome : String -> String -> <IO> (Option String, List Diag)
-keepIrOutcome path contents = match writeFile path contents
+keepIrOutcome path contents = match writeOutput path contents
   Ok _ => (Some path, [])
   Err e => (
     None,
@@ -1720,6 +1720,7 @@ wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 -- never goes through this function, so names stay intact there.
 wasmAssemble : String -> String -> String -> <IO> Result BuildReport BuildReport
 wasmAssemble watPath outPath inputAbs =
+  ownName outPath
   match runCommandOk "wasm-tools" ["parse", watPath, "-o", outPath]
     Err e => buildErr "error: assembling \{inputAbs} failed\n\{e}"
     Ok _ =>
@@ -1786,13 +1787,29 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
         (joinPath (dirOf outPath) "medaka_host.mjs", host),
       ]
 
+-- Removes a symbolic link that has the name [path], which a build is about to
+-- write.  An output file is the build's own, as a native binary is, which
+-- the linker puts in a link's place.  Written through, a link that came with
+-- a checkout would choose a file outside the output directory for the build
+-- to overwrite.
+ownName : String -> <IO> Unit
+ownName path = match isSymlink path
+  Ok True => resultOr () (removeFile path)
+  _ => ()
+
+-- `writeFile` to an output file of the build, never through a link (`ownName`).
+writeOutput : String -> String -> <IO> Result String Unit
+writeOutput path text =
+  ownName path
+  writeFile path text
+
 -- The build error for an artifact that could not be written; [what] names it.
 couldNotWrite : String -> String -> String
 couldNotWrite what e = "error: could not write \{what}: \{hostTextAt what e}"
 
 firstWriteError : List (String, String) -> <IO> Option String
 firstWriteError [] = None
-firstWriteError ((path, text) :: rest) = match writeFile path text
+firstWriteError ((path, text) :: rest) = match writeOutput path text
   Err e => Some (couldNotWrite path e)
   Ok _ => firstWriteError rest
 
