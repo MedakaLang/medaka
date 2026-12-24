@@ -48,8 +48,10 @@ run(["clang", "-shared", "-fPIC", trace_source, "-ldl", "-o", trace_library])
 def startup(binary, process_used, marker=None, env=environment, cwd=scratch):
     trace = scratch / "threads.log"
     trace.unlink(missing_ok=True)
+    # The tracer writes its log from inside the program, where the profile of
+    # a built program refuses a file its `main` does not name.
     run([binary], marker, {**env, "LD_PRELOAD": str(trace_library),
-                          "MDK_THREAD_TRACE": str(trace)}, cwd)
+                          "MDK_THREAD_TRACE": str(trace), "MEDAKA_CONFINE": "off"}, cwd)
     stacks = list(map(int, trace.read_text().splitlines()))
     expected = ([512 * 1024] if process_used else []) + [256 * 1024 * 1024]
     assert stacks == expected, (binary, stacks, expected)

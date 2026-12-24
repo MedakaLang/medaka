@@ -434,7 +434,9 @@ remarkPolicy entry policy =
 -- The runtime's entry that hands a profile to the kernel
 -- (runtime/medaka_rt.c): "" when the profile holds the process, "elsewhere"
 -- on a system with no such mechanism, "none" on a Linux kernel without
--- Landlock, and otherwise what failed.
+-- Landlock, "old" on one whose Landlock is too old, "processor" where the
+-- system call filter is not written for the machine, "deep" inside as many
+-- profiles as the kernel stacks, and otherwise what failed.
 extern medakaConfineRun : String -> <FFI "c"> String
 
 -- Hands [policy] to the kernel, which from here holds this process and every
@@ -453,6 +455,12 @@ confineRun policy = match policyProfile policy
     else if outcome == "old" then
       runAbort
         "error: this kernel's Landlock is older than Linux 6.2 and cannot keep a started program from emptying a file, so it cannot hold the run to `\{policy.file}`; `--no-confine` runs the program checked call by call alone"
+    else if outcome == "processor" then
+      runAbort
+        "error: Medaka has no system call filter for this processor, so it cannot hold the run and the programs it starts to `\{policy.file}`; `--no-confine` runs the program checked call by call alone"
+    else if outcome == "deep" then
+      runAbort
+        "error: the kernel stacks sixteen profiles and this run is started inside that many, so it cannot add `\{policy.file}`; `--no-confine` runs the program checked call by call alone"
     else
       runAbort
         "error: the kernel did not take the profile of `\{policy.file}`: \{outcome}"

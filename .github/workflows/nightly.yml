@@ -841,6 +841,9 @@ jobs:
   #   selfcompile_fixpoint (nightly only)  selfcompile_build_fixpoint holds the same
   #       property at merge over the driver `medaka build` runs. The two drivers' module
   #       graphs differ in their entry modules alone.
+  #   selfcompile_unit_build (nightly only)  a build outside CI links ./medaka from
+  #       units, which no gate at merge runs: that binary must print the compiler's
+  #       IR as the whole-program emitter does.
   # Every step runs even when an earlier one failed. PLAIN pass/fail.
   compiler-breadth:
     name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
@@ -916,6 +919,10 @@ jobs:
           if grep -q 'C3a FAIL' /tmp/fp.log; then
             echo "::warning::The seed has drifted from current emission. Re-mint at the next checkpoint: sh test/refresh_seed.sh"
           fi
+
+      - name: Unit-built compiler prints the compiler's IR
+        if: success() || failure()
+        run: sh test/selfcompile_unit_build.sh
 
       - name: File or update the known-red issue on failure
         if: failure() || cancelled()

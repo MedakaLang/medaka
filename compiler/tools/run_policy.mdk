@@ -384,7 +384,8 @@ policyFileBounds domains policy =
 -- `r`, `w`, `x` before one element; `N` for some grant of `Net` and `L` for
 -- `FileLink`.  A grant by axes counts as the whole label: the profile may be
 -- wider than the policy and never narrower.  The `Err` is an element with a
--- line break in it, which no line can carry.
+-- line break in it, which no line can carry, or a NUL, where the text ends
+-- for the runtime.
 export
 policyProfile : RunPolicy -> Result String String
 policyProfile policy =
@@ -400,9 +401,11 @@ policyProfile policy =
       ++ fileLines "X" "x" "Exec"
       ++ flag "N" "Net"
       ++ flag "L" "FileLink"
-  if any (line => isSome (stringIndexOf "\n" line)) lines then
+  let carried line =
+    isNone (stringIndexOf "\n" line) && isNone (stringIndexOf "\u{0}" line)
+  if not (all carried lines) then
     Err
-      "an element holds a line break, which the kernel's profile of the run cannot carry"
+      "an element holds a line break or a NUL, which the kernel's profile of the run cannot carry"
   else
     Ok (join "\n" lines)
 

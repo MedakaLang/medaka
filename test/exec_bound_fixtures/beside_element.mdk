@@ -1,0 +1,7 @@
+-- Reads one file by an exact element and may write it.  The run may put
+-- another file in its place, so the kernel holds the element by its
+-- directory, and what this program starts reads the directory.
+main : <Exec "cat", FileRead "sub/kept", FileWrite "sub/kept", Stdout> Unit
+main = match runCommand "cat" ["sub/other"]
+  Ok (0, out, _) => putStr "read beside it: \{out}"
+  _ => println "read beside it: refused"
