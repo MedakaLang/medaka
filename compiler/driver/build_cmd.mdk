@@ -1719,8 +1719,15 @@ wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 -- against the artifact as assembled; gate-consumed WAT/`wasm-tools print` output
 -- never goes through this function, so names stay intact there.
 wasmAssemble : String -> String -> String -> <IO> Result BuildReport BuildReport
-wasmAssemble watPath outPath inputAbs =
-  ownName outPath
+wasmAssemble watPath outPath inputAbs = match ownName outPath
+  Err e => buildErr (couldNotWrite outPath e)
+  Ok _ => wasmAssembled watPath outPath inputAbs
+
+wasmAssembled : String ->
+  String ->
+  String ->
+  <IO> Result BuildReport BuildReport
+wasmAssembled watPath outPath inputAbs =
   match runCommandOk "wasm-tools" ["parse", watPath, "-o", outPath]
     Err e => buildErr "error: assembling \{inputAbs} failed\n\{e}"
     Ok _ =>
@@ -1789,17 +1796,18 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 
 -- Removes a symbolic link that has the name [path], which a build is about to
 -- write.  An output file is the build's own, as a native binary is, which
--- the linker puts in a link's place.  Written through, a link that came with
--- a checkout would choose a file outside the output directory for the build
--- to overwrite.
-ownName : String -> <IO> Unit
+-- takes a link's place.  Written through, a link that came with a checkout
+-- would choose a file outside the output directory for the build to
+-- overwrite.  A link that cannot be removed is an error, since the write that
+-- follows would go through it.
+ownName : String -> <IO> Result String Unit
 ownName path = match isSymlink path
-  Ok True => resultOr () (removeFile path)
-  _ => ()
+  Ok True => removeFile path
+  _ => Ok ()
 
--- `writeFile` to an output file of the build, never through a link (`ownName`).
+-- `writeFile` to an output file of the build, never through a link.
 writeOutput : String -> String -> <IO> Result String Unit
-writeOutput path text =
+writeOutput path text = do
   ownName path
   writeFile path text
 
