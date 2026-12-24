@@ -2,7 +2,10 @@
 -- test_pins_report_test so the pure grading controls remain runnable by eval.
 
 import driver.build_cmd.{cleanupTempDir, makeTempDir}
-import test.{Expectation, expectAll, expectEqual, expectTextContainsAll, fail}
+import fs.{makeDirAll}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
+}
 import test_process.{boundedVerbSeconds, medakaBin}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
 
@@ -13,7 +16,7 @@ withReportFixture files inspect = match makeTempDir ()
   Err message => fail message
   Ok dir =>
     let result =
-      match (writeFixtureFiles
+      match (writeUnder
         dir
         (("medaka.toml", """
 [package]
@@ -24,6 +27,12 @@ name = "test_pins_human_report"
         Ok _ => inspect dir
     cleanupTempDir dir
     result
+
+-- `writeFixtureFiles`, for a fixture whose modules sit in a `lib` directory.
+writeUnder : String -> List (String, String) -> <IO> Result String Unit
+writeUnder dir files = do
+  mapErr display (makeDirAll "\{dir}/lib")
+  writeFixtureFiles dir files
 
 runHumanReport : String ->
   String ->
@@ -217,3 +226,58 @@ replayFailureReport dir = match boundedVerbSeconds 120 (medakaBin ()) [
       ]
       out,
   ]
+
+-- A failure whose text names a project file: the pin records the path relative to
+-- the project, and holds however the target is typed.
+pathPinFixtures : List (String, String)
+pathPinFixtures = [
+  (
+    "medaka-test-pins.toml",
+    """
+version = 1
+
+[[pin]]
+file = "lib/located_test.mdk"
+kind = "test"
+name = "located"
+engine = "native"
+issue = 73
+detail_lines = ["native test run ended (probe exit 1) — lib/helper.mdk:3:10: runtime error [E-DIV-ZERO]: division by zero; the abort happened while this test was running"]
+failure = "error"
+""",
+  ),
+  ("lib/helper.mdk", "export\nshare : Int -> Int\nshare n = 10 / n\n"),
+  (
+    "lib/located_test.mdk",
+    """import lib.helper.{share}
+import test.{expectEqual}
+
+test "located" = expectEqual 0 (share 0)
+""",
+  ),
+]
+
+test "a pin whose detail holds a path holds under a relative and an absolute target" = withReportFixture
+  pathPinFixtures
+  (dir =>
+    let run =
+      script => boundedVerbSeconds 120 "sh" ["-c", script, medakaBin (), dir]
+    expectEach [
+      (
+        "absolute",
+        expectHeldPathPin
+          (run "cd / && exec \"$0\" test --native \"$1/lib/located_test.mdk\""),
+      ),
+      (
+        "from below",
+        expectHeldPathPin
+          (run "cd \"$1/lib\" && exec \"$0\" test --native located_test.mdk"),
+      ),
+    ])
+
+expectHeldPathPin : Result String (Int, String, String) -> Expectation
+expectHeldPathPin (Err message) = fail message
+expectHeldPathPin (Ok (code, out, err)) = expectAll [
+  expectTextContainsAll ["1 known-red"] "\{out}\{err}",
+  expectEqual 0 code,
+]

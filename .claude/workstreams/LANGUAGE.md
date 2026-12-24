@@ -48,7 +48,7 @@ bug; a SYNTAX/PLAN-vs-spec divergence is a *doc* bug.
 
 ⚠️ **REMOVED — hard parse errors, each with a dedicated removal diagnostic:** the **`function`
 keyword**, **`let mut`** (use a `Ref`), **backtick infix**, the **`record` keyword**, **`let-else`**,
-**named impls**, **`default impl`**. `test/check_removed_constructs.sh` is the tree-wide gate that
+**named impls**, **`default impl`**. `test/check_removed_constructs_test.mdk` is the tree-wide gate that
 keeps them out.
 
 ⚠️ But those removal diagnostics **fire on the bare token regardless of syntactic position** (#62), so

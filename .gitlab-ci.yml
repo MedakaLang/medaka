@@ -391,6 +391,7 @@ detect:
           # executable docs, not prose.
           docs/spec/SYNTAX.md) nondoc "$f" ;;
           compiler/DIAGNOSTIC-CODES-DESIGN.md) nondoc "$f" ;;
+          docs/ops/LINT-RULES.md) nondoc "$f" ;;
           docs/guide/*.md) nondoc "$f" ;;
           docs/advanced/*.md) nondoc "$f" ;;
 
@@ -453,7 +454,7 @@ detect:
         # test: target names for them, are not under compiler_touched, so they are
         # listed here too.
         case "$f" in
-          test/ported/*|test/diff_compiler_ported.sh|test/CAPABILITY-EXCEPTIONS.txt|test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk)
+          test/ported/*|test/diff_compiler_ported.sh|test/CAPABILITY-EXCEPTIONS.txt|test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk)
             inlang_corpora=true ;;
         esac
 

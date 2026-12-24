@@ -1,0 +1,44 @@
+-- Top-level values run in the order they are written, except that a value waits for
+-- the values its initialiser reaches (language-design.md, I1).  Where a function is
+-- written changes nothing: `first` calls `f`, which is written after `second`.
+-- `waits` calls `readsLate`, which reads `late`, so it runs after `late`, and
+-- `beforeLate`, which nothing makes wait, runs before it.
+
+logged : Ref (List Int)
+logged = Ref []
+
+note : Int -> Int -> Int
+note n x =
+  logged := n :: !logged
+  x
+
+first : Int
+first = f (note 1 3)
+
+second : Int
+second = note 2 4
+
+f : Int -> Int
+f x = g x + 1
+
+waits : Int
+waits = readsLate (note 5 1)
+
+beforeLate : Int
+beforeLate = note 3 1
+
+readsLate : Int -> Int
+readsLate x = x + late
+
+late : Int
+late = note 4 6
+
+last : Int
+last = note 6 0
+
+g : Int -> Int
+g x = x * 2
+
+main =
+  println (debug !logged)
+  println (debug [first, second, waits, beforeLate, late, last])

@@ -745,6 +745,37 @@ subagent's own worktree.
 `claude mcp list` is no test of a subagent's tools: it starts a new server from the
 subagent's worktree and can report a failure while calls succeed. Make a call.
 
+### The index kept on disk
+
+A compiler that starts in a project indexes every file of it before it can answer
+about a name: about 10 seconds in `compiler/`. That is paid by the first call of a
+session and by the first call after an idle stop. So a compiler keeps what it made of
+each file in the project, under `.medaka/mcp-index/`, and the next one to start there
+reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
+
+- **An answer from the store is the answer a compiler that reads no store gives.** An
+  entry is used again under the rule a running compiler uses for what it holds in
+  memory: the file's text and the prelude's are the same, and the files it imports
+  answer its questions about their names as they did. An entry that is absent, cut
+  short, changed where it was kept (each ends in a SHA-256 of itself), of another
+  text, of another set of files, or written by a compiler built from other sources is
+  not used, and its file is indexed.
+- **A compiler built from other sources reads nothing of the store**, so the first
+  call after a `make medaka` that followed an edit to `compiler/` or `stdlib/`
+  indexes every file again. So does the first call after a file is added to the
+  project or removed from it.
+- What a call indexed is written after its answer is sent, so no call waits for the
+  store.
+- A project with fewer than 32 files of its own has no store: indexing it takes less
+  than a second.
+- The store of `compiler/` is about 40 MB. `.medaka/` is in `.gitignore`, and the
+  directory can be removed at any time.
+
+| Setting | Meaning |
+| --- | --- |
+| `MEDAKA_MCP_INDEX_DIR` | an absolute directory to keep every project's store in, whatever its size |
+| `MEDAKA_NO_MCP_INDEX` | when set to anything, no store is read or written |
+
 ## 5. Honesty caveats — read before trusting a result
 
 - **`medaka_test` runs under the NATIVE backend by default**, the same engine

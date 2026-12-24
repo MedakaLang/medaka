@@ -1,0 +1,74 @@
+-- Fixture for rule-shell-interpolation: `${x}` in a string literal, where the
+-- file binds `x`.  The line below each `expect-next-line` marker is the line the
+-- rule reports.
+
+data Run = Run { code : Int, out : String }
+
+limit : Int
+limit = 3
+
+-- expect-next-line rule-shell-interpolation
+report code = "exit \{code}"
+
+-- expect-next-line rule-shell-interpolation
+labels rc out = "rc=\{rc} out=\{out}\n"
+
+-- expect-next-line rule-shell-interpolation
+fieldOf run = "exit \{run.code} of ${HOME}"
+
+-- expect-next-line rule-shell-interpolation
+topLevel _ = "at most \{limit}"
+
+-- expect-next-line rule-shell-interpolation
+mixed code out = "\{out}: exit \{code}"
+
+letBound n =
+  let total = n + 1
+  -- expect-next-line rule-shell-interpolation
+  "total \{total}"
+
+-- expect-next-line rule-shell-interpolation
+test "in a test body" = labels 1 "\{limit}" == ""
+
+-- expect-next-line rule-shell-interpolation
+prop "in a prop body" (n : Int) = report n /= "\{n}"
+
+interface Told a where
+  told : a -> String
+  -- expect-next-line rule-shell-interpolation
+  told value = "told \{value}"
+
+-- NEGATIVE: the name is the shell's, not the file's.
+home _ = "ls ${HOME}/bin ${file}"
+
+-- NEGATIVE: the command sets the name itself.
+script file = [file, "for file in *; do echo ${file}; done", "n=1; echo ${n}"]
+
+counted n = [n, "n=1; echo ${n}", "read n; echo ${n}"]
+
+inPage name = [name, "const name = 1; console.log(`${name}`)"]
+
+-- NEGATIVE: no name between the braces, or none closed.
+other n = [n, "${n + 1}", "${}", "${n", "$n", "$ {n}", "${n:-1}"]
+
+-- NEGATIVE: a raw string has no interpolation.
+raw n = [n, r"${n}"]
+
+-- NEGATIVE: a literal of several lines is a program or a page.
+page n = [
+  n,
+  """
+echo ${n}
+echo done
+""",
+]
+
+-- NEGATIVE: already an interpolation, after a dollar sign.
+price n = "$\{n}"
+
+-- The directive keeps the text.
+template n = [
+  n,
+  -- lint-disable-next-line rule-shell-interpolation
+  "a template reads ${n}",
+]

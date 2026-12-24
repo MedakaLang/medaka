@@ -1,5 +1,5 @@
 # META
-source_lines=157
+source_lines=161
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_selection.mdk — which doctests, properties and
@@ -112,7 +112,11 @@ loadTargetPins target = do
     (propNamesOf target.decls)
     (testNamesOf target.decls)
   index <- buildPinIndex context.contextPins
-  Ok TargetPins { file = context.contextFile, index = index }
+  Ok TargetPins {
+    file = context.contextFile,
+    index = index,
+    rootSpellings = context.contextSpellings,
+  }
 
 propNamesOf : List Decl -> List String
 propNamesOf [] = []
@@ -194,7 +198,7 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DTypeSig true "runsLaterPhases" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "runsLaterPhases" ((PVar "options") (PVar "target")) (EBinOp "||" (EApp (EVar "hasProps") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target"))))
 (DTypeSig true "loadTargetPins" (TyFun (TyCon "TestTarget") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "TargetPins")))))
-(DFunDef false "loadTargetPins" ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadPinContext") (EFieldAccess (EVar "target") "path"))) (ELam ((PVar "context")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "validatePinNames") (EFieldAccess (EVar "context") "contextPins")) (EFieldAccess (EVar "context") "contextFile")) (EApp (EVar "propNamesOf") (EFieldAccess (EVar "target") "decls"))) (EApp (EVar "testNamesOf") (EFieldAccess (EVar "target") "decls")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "buildPinIndex") (EFieldAccess (EVar "context") "contextPins"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (ERecordCreate "TargetPins" ((fa "file" (EFieldAccess (EVar "context") "contextFile")) (fa "index" (EVar "index"))))))))))))
+(DFunDef false "loadTargetPins" ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadPinContext") (EFieldAccess (EVar "target") "path"))) (ELam ((PVar "context")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "validatePinNames") (EFieldAccess (EVar "context") "contextPins")) (EFieldAccess (EVar "context") "contextFile")) (EApp (EVar "propNamesOf") (EFieldAccess (EVar "target") "decls"))) (EApp (EVar "testNamesOf") (EFieldAccess (EVar "target") "decls")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "buildPinIndex") (EFieldAccess (EVar "context") "contextPins"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (ERecordCreate "TargetPins" ((fa "file" (EFieldAccess (EVar "context") "contextFile")) (fa "index" (EVar "index")) (fa "rootSpellings" (EFieldAccess (EVar "context") "contextSpellings"))))))))))))
 (DTypeSig false "propNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propNamesOf" ((PList)) (EListLit))
 (DFunDef false "propNamesOf" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "propNamesOf") (EVar "rest"))))
@@ -246,7 +250,7 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DTypeSig true "runsLaterPhases" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "runsLaterPhases" ((PVar "options") (PVar "target")) (EBinOp "||" (EApp (EVar "hasProps") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target"))))
 (DTypeSig true "loadTargetPins" (TyFun (TyCon "TestTarget") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "TargetPins")))))
-(DFunDef false "loadTargetPins" ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadPinContext") (EFieldAccess (EVar "target") "path"))) (ELam ((PVar "context")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "validatePinNames") (EFieldAccess (EVar "context") "contextPins")) (EFieldAccess (EVar "context") "contextFile")) (EApp (EVar "propNamesOf") (EFieldAccess (EVar "target") "decls"))) (EApp (EVar "testNamesOf") (EFieldAccess (EVar "target") "decls")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "buildPinIndex") (EFieldAccess (EVar "context") "contextPins"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (ERecordCreate "TargetPins" ((fa "file" (EFieldAccess (EVar "context") "contextFile")) (fa "index" (EMethodRef "index"))))))))))))
+(DFunDef false "loadTargetPins" ((PVar "target")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "loadPinContext") (EFieldAccess (EVar "target") "path"))) (ELam ((PVar "context")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "validatePinNames") (EFieldAccess (EVar "context") "contextPins")) (EFieldAccess (EVar "context") "contextFile")) (EApp (EVar "propNamesOf") (EFieldAccess (EVar "target") "decls"))) (EApp (EVar "testNamesOf") (EFieldAccess (EVar "target") "decls")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "buildPinIndex") (EFieldAccess (EVar "context") "contextPins"))) (ELam ((PVar "index")) (EApp (EVar "Ok") (ERecordCreate "TargetPins" ((fa "file" (EFieldAccess (EVar "context") "contextFile")) (fa "index" (EMethodRef "index")) (fa "rootSpellings" (EFieldAccess (EVar "context") "contextSpellings"))))))))))))
 (DTypeSig false "propNamesOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propNamesOf" ((PList)) (EListLit))
 (DFunDef false "propNamesOf" ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "name") (EApp (EVar "propNamesOf") (EVar "rest"))))

@@ -1,0 +1,31 @@
+-- EXPECT-TMC: build labels
+-- A constructor-tail function whose clause or arm is a block: the statements run
+-- before the tail, which still loops.  Both are 2M deep.
+data Chain = End | Link Int Chain
+
+build : Int -> List Int
+build n =
+  if n <= 0 then
+    []
+  else
+    let half = n / 2
+    let rec down m k = if m <= 0 then k else down (m - 1) (k + 1)
+    half + down 2 0 :: build (n - 1)
+
+labels : List Int -> Chain
+labels xs = match xs
+  [] => End
+  y :: ys =>
+    let doubled = y * 2
+    if doubled > 1000 then
+      Link doubled (labels ys)
+    else
+      labels ys
+
+count : Chain -> Int -> Int
+count End acc = acc
+count (Link _ rest) acc = count rest (acc + 1)
+
+-- `doubled` is 2 * (n / 2 + 2), over 1000 exactly when n / 2 > 498, that is n >= 998:
+-- 2000000 - 997 elements
+main = count (labels (build 2000000)) 0

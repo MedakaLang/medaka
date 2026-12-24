@@ -27,9 +27,10 @@ deletion, references = orchestrator (`test-conversion-orchestrator`).
 5. Report per your agent def / packet.
 
 ## Rules (each one shipped a bug before)
-- Grade every spawn's exit, literally `if code /= 0 then fail "…exited \{intToString code}" else …`
-  (incl. cleanup `rm`). `gate verify` matches text `code /=`/`code ==` or an
-  `expectSpawn*`/`expectCheck*` helper; `expectEqual 0 code` not recognised. Refuse row:
+- Grade every spawn's exit, as `if code /= 0 then fail "…exited \{intToString code}" else …`
+  (incl. cleanup `rm`). `gate verify` accepts a comparison of the name the exit code was bound
+  to (`rc /= 0`, `expectEqual 0 rc`), an `Ok (0, …) =>` arm, or an `expectSpawn*`/`expectCheck*`
+  helper. Refuse row:
   `if code /= 1 then fail …`.
 - Exit 126/127 = launch failure, never a "must fail" pass.
 - No `-- lint-disable`. Hand-rolling a helper? `sig.py` first. Rule looks wrong → report.

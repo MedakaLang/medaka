@@ -383,4 +383,9 @@ test "verdict text names the owning issue" = expectEach [
 pinFor : List TestPin -> String -> PinKind -> String -> String -> Option TestPin
 pinFor pins file kind name engine = match buildPinIndex pins
   Err _ => None
-  Ok index => targetPin TargetPins { file, index } kind name engine
+  Ok index =>
+    targetPin
+      TargetPins { file = file, index = index, rootSpellings = [] }
+      kind
+      name
+      engine

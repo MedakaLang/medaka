@@ -20,7 +20,8 @@ import support.ordmap.{omEmpty}
 import test.{expectAll, expectEqual}
 
 quietPins : TargetPins
-quietPins = TargetPins { file = "q.mdk", index = quietPinIndex }
+quietPins =
+  TargetPins { file = "q.mdk", index = quietPinIndex, rootSpellings = [] }
 
 quietPinIndex : PinIndex
 quietPinIndex =

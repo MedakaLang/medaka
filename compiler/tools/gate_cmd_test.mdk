@@ -483,6 +483,41 @@ okVarTable = [
 test "an Ok (<var>, ...) match with no literal and no marker is still a violation" =
   expectEqual 1 (listLen (violations okVarTable gateOverOkIntSrc))
 
+-- The exit code read under a name of the author's choosing (#3892): comparing
+-- the name is a grade, however it is spelled, and binding it is not.
+spawnRowSrc : String -> String
+spawnRowSrc body =
+  """
+import io.{runVerb}
+import test.{expectEqual, fail, pass}
+
+test "one row" = match runVerb "medaka" ["check", "row.mdk"]
+\{body}
+  Err e => fail e
+"""
+
+test "an exit code compared under any name grades its spawn" =
+  let graded = [
+    "  Ok (code, out, err) => expectEqual 0 code",
+    "  Ok (rc, out, _) => expectEqual 1 rc",
+    "  Ok (rc, out, _) => if rc /= 0 then fail out else pass",
+    "  Ok (x, _, _) => if 0 == x then pass else fail \"no\"",
+    "  Ok (st, out, _) => expectEqual \"0\" \"\\{st}\"",
+  ]
+  let ungraded = [
+    "  Ok (rc, out, _) => expectEqual \"\" out",
+    "  Ok (rc, out, _) => if out == \"\" then fail out else pass",
+    "  Ok (rc, src, _) => expectEqual 0 (length src)",
+    "  Ok (_, out, _) => expectEqual 0 out",
+  ]
+  let sites =
+    body =>
+      listLen
+        (violations [("io", Elsewhere), ("test", Elsewhere)] (spawnRowSrc body))
+  expectEqual
+    (map (_ => 0) graded, map (_ => 1) ungraded)
+    (map sites graded, map sites ungraded)
+
 -- The same text without a `=>` after it is a `Result` being CONSTRUCTED, not
 -- an exit code being read: `emptyOutcome`'s `Ok (0, "", "")` is the empty
 -- answer the helper falls back to, and it grades nothing.
