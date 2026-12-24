@@ -1099,6 +1099,7 @@ checkPath runtimeSrc coreSrc stdlibDir note path =
   let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
   let files = CheckFiles {
     cfParse = stdlibModuleParser True note prelude,
+    cfRead = _ => None,
     cfSeed =
       owned loaded =>
         let (served, notice) = seedCheckedNotice prelude owned loaded
