@@ -1,5 +1,5 @@
 -- Fixture for rule-unused-local.  The line below each `expect-next-line`
--- marker holds a `let` binder that nothing reads.  Nothing is fixed: the
+-- marker holds a `let` or `<-` binder that nothing reads.  Nothing is fixed: the
 -- bound expression may run an effect.
 
 -- expect-next-line rule-unused-local unfixed
@@ -10,9 +10,30 @@ doUnused = do
   let b = 1
   pure 2
 
--- A `<-` bind pattern has no source location, so it is not reported.
-bindNotReported = do
+bindUnused = do
+  -- expect-next-line rule-unused-local unfixed
   c <- readIt
+  pure 1
+
+bindPartUnused = do
+  -- expect-next-line rule-unused-local unfixed
+  Pair j k <- readIt
+  pure j
+
+-- The annotation's own read of the binder is not a use of it.
+bindAnnotatedUnused = do
+  -- expect-next-line rule-unused-local unfixed
+  h : Int <- readIt
+  pure 1
+
+bindUsed = do
+  i <- readIt
+  l : Int <- readIt
+  pure (i + l)
+
+bindDiscards = do
+  _ <- readIt
+  _i <- readIt
   pure 1
 
 usedLater = let d = 1 in d + 1

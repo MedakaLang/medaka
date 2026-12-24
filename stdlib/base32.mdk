@@ -136,7 +136,7 @@ decodeChars chars i bits buffer acc =
 export
 decode : String -> Result String Bytes
 decode text = do
-  (decoded, bits, residual) <- decodeChars (toChars text) 0 0 0 []
+  (decoded, _, residual) <- decodeChars (toChars text) 0 0 0 []
   if residual /= 0 then
     Err "base32: non-zero trailing bits"
   else

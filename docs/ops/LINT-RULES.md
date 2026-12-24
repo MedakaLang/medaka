@@ -398,9 +398,9 @@ After:
 
 ## rule-unused-local
 
-a `let` binder that nothing reads
+a `let` or `<-` binder that nothing reads
 
-A `let` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` in `do` code and a bare statement elsewhere. Only plain and `do` `let` binders are checked; parameter, lambda, match-arm and `<-` bind binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.
+A `let` or `<-` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` or `_ <-` in `do` code and a bare statement elsewhere. Only `let` binders and the `<-` binders of a `do` block are checked; parameter, lambda, match-arm and guard binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.
 
 ```
 Before:
