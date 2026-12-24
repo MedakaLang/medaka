@@ -150,8 +150,8 @@ sliceError	UNTRACKED	-	panic with the slice-out-of-bounds code and both ends.
 __fallthrough__	UNTRACKED	-	The end of a desugared guard chain: raises the no-clause-matched signal, which the next clause catches or which ends the process as a panic does.
 
 # Run driver, VM and measurement hooks
-stashRunStdout	LISTED	-	(internal) Records a string for the run driver, which writes the recorded strings to stdout if the process aborts. It names no Stdout label; only the tree evaluator's driver calls it.
-enableRunStdoutFlush	LISTED	-	(internal) Arms the write stashRunStdout prepares. It names no Stdout label; only the tree evaluator's driver calls it.
+stashRunStdout	LISTED	-	(internal) Records a string for the run driver, which writes the recorded strings to stdout if the process aborts. It names no Stdout label; only the tree evaluator's driver calls it, and the VM and the tree evaluator bind it to do nothing for a guest.
+enableRunStdoutFlush	LISTED	-	(internal) Arms the write stashRunStdout prepares. It names no Stdout label; only the tree evaluator's driver calls it, and the VM and the tree evaluator bind it to do nothing for a guest.
 vmLoadObject	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
 vmPackageInterface	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Reads the VM's own tables and touches nothing outside the process.
 vmRunInt	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.

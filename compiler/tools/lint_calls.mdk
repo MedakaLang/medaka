@@ -190,9 +190,14 @@ discardOf _ _ _ _ = None
 callVerdict : ProjectIndex -> FileScopes -> String -> Expr -> Verdict
 callVerdict ix scopes file e = match spine e 0
   (hd, 0) => Abstain NotACall
-  (hd, n) => match unwrapLoc hd
-    EVar name => nameVerdict ix scopes file name (siteOf hd) n
-    _ => Abstain HeadNotAName
+  (hd, n) => headVerdict ix scopes file hd n
+
+-- The verdict for a call of `hd` with `n` arguments, however the call is written.
+export
+headVerdict : ProjectIndex -> FileScopes -> String -> Expr -> Int -> Verdict
+headVerdict ix scopes file hd n = match headRows ix scopes file hd
+  Err why => Abstain why
+  Ok rows => rowsVerdict ix n rows
 
 -- The head of an application chain and its argument count.
 spine : Expr -> Int -> (Expr, Int)
@@ -209,41 +214,41 @@ siteOf (ELoc l inner) = match siteOf inner
     _ => None
 siteOf _ = None
 
-nameVerdict : ProjectIndex ->
+-- The index rows a call's head may name, of any kind (a function, a method, a
+-- constructor), or why the index cannot say.
+export
+headRows : ProjectIndex ->
   FileScopes ->
   String ->
-  String ->
-  Option Loc ->
-  Int ->
-  Verdict
-nameVerdict _ _ _ _ None _ = Abstain NoSite
-nameVerdict ix scopes file name (Some l) n = match binderOf scopes l
-  None => unboundVerdict ix scopes n name
-  Some b => match b.binderKind
-    BTopLevel =>
-      rowsVerdict ix n (rowsInFile file (projectRowsNamed ix NsValue name))
-    BImport =>
-      rowsVerdict
-        ix
-        n
-        (rowsIn ix (joinWith "." b.binderFrom) NsValue b.binderOrigin)
-    _ => Abstain LocalBinder
+  Expr ->
+  Result AbstainReason (List IndexRow)
+headRows ix scopes file hd = match unwrapLoc hd
+  EVar name => match siteOf hd
+    None => Err NoSite
+    Some l => match binderOf scopes l
+      None => unboundRows ix scopes name
+      Some b => match b.binderKind
+        BTopLevel => Ok (rowsInFile file (projectRowsNamed ix NsValue name))
+        BImport =>
+          Ok (rowsIn ix (joinWith "." b.binderFrom) NsValue b.binderOrigin)
+        _ => Err LocalBinder
+  _ => Err HeadNotAName
 
 -- A head no binder in the file accounts for comes from the prelude, from
 -- `runtime` or from a module the file imports with `*`.  Those are the only
 -- modules whose rows can be the callee, so a same-spelled row anywhere else in
 -- the project decides nothing; and a wildcard module the index holds no rows
 -- for (a dependency, say) may declare the name, so the question stays open.
-unboundVerdict : ProjectIndex -> FileScopes -> Int -> String -> Verdict
-unboundVerdict ix scopes n name =
+unboundRows : ProjectIndex ->
+  FileScopes ->
+  String ->
+  Result AbstainReason (List IndexRow)
+unboundRows ix scopes name =
   let wild = map (joinWith ".") (wildImports scopes)
   if any (m => not (indexKnowsModule ix m)) wild then
-    Abstain NoRows
+    Err NoRows
   else
-    rowsVerdict
-      ix
-      n
-      (flatMap (m => rowsIn ix m NsValue name) ("core" :: "runtime" :: wild))
+    Ok (flatMap (m => rowsIn ix m NsValue name) ("core" :: "runtime" :: wild))
 
 -- The rows declared in the file at `file`.  The index holds the canonical path
 -- of each project file and `file` is the path the run was given, so a relative

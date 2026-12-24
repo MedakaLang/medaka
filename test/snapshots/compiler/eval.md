@@ -1,5 +1,5 @@
 # META
-source_lines=6120
+source_lines=6122
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -3454,18 +3454,20 @@ pPutStrLn : Value e -> <e> Value e
 pPutStrLn (VString s) = appendOutput (s ++ "\n")
 pPutStrLn _ = panic "putStrLn: not a String"
 
+-- The three run-driver hooks are inert for a guest program: it must not rewrite
+-- the host's output channel or its abort report, so none calls the C function.
+-- `backend.native_call_plan.inertCalls` names them for the VM.
 pStashRunStdout : Value e -> <e> Value e
-pStashRunStdout (VString s) = let _ = stashRunStdout s in VUnit
+pStashRunStdout (VString _) = VUnit
 pStashRunStdout _ = panic "stashRunStdout: not a String"
 
--- Inert, unlike pStashRunStdout: a guest program under the interpreter must
--- not rewrite the host's abort report, so this never calls the C function.
 pSetAbortReport : Value e -> Value e -> <e> Value e
 pSetAbortReport (VString _) (VString _) = VUnit
 pSetAbortReport _ _ = panic "setAbortReport: not a String"
 
 pEnableRunStdoutFlush : Value e -> <e> Value e
-pEnableRunStdoutFlush _ = let _ = enableRunStdoutFlush () in VUnit
+pEnableRunStdoutFlush VUnit = VUnit
+pEnableRunStdoutFlush _ = panic "enableRunStdoutFlush: expected Unit"
 
 pDiscard : Value e -> <e> Value e
 pDiscard _ = VUnit
@@ -7237,13 +7239,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pPutStrLn" ((PCon "VString" (PVar "s"))) (EApp (EVar "appendOutput") (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
 (DFunDef false "pPutStrLn" (PWild) (EApp (EVar "panic") (ELit (LString "putStrLn: not a String"))))
 (DTypeSig false "pStashRunStdout" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pStashRunStdout" ((PCon "VString" (PVar "s"))) (ELet false PWild (EApp (EVar "stashRunStdout") (EVar "s")) (EVar "VUnit")))
+(DFunDef false "pStashRunStdout" ((PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pStashRunStdout" (PWild) (EApp (EVar "panic") (ELit (LString "stashRunStdout: not a String"))))
 (DTypeSig false "pSetAbortReport" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pSetAbortReport" ((PCon "VString" PWild) (PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pSetAbortReport" (PWild PWild) (EApp (EVar "panic") (ELit (LString "setAbortReport: not a String"))))
 (DTypeSig false "pEnableRunStdoutFlush" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pEnableRunStdoutFlush" (PWild) (ELet false PWild (EApp (EVar "enableRunStdoutFlush") (ELit LUnit)) (EVar "VUnit")))
+(DFunDef false "pEnableRunStdoutFlush" ((PCon "VUnit")) (EVar "VUnit"))
+(DFunDef false "pEnableRunStdoutFlush" (PWild) (EApp (EVar "panic") (ELit (LString "enableRunStdoutFlush: expected Unit"))))
 (DTypeSig false "pDiscard" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pDiscard" (PWild) (EVar "VUnit"))
 (DTypeSig false "pPanic" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyVar "a"))))
@@ -9218,13 +9221,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pPutStrLn" ((PCon "VString" (PVar "s"))) (EApp (EVar "appendOutput") (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
 (DFunDef false "pPutStrLn" (PWild) (EApp (EVar "panic") (ELit (LString "putStrLn: not a String"))))
 (DTypeSig false "pStashRunStdout" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pStashRunStdout" ((PCon "VString" (PVar "s"))) (ELet false PWild (EApp (EVar "stashRunStdout") (EVar "s")) (EVar "VUnit")))
+(DFunDef false "pStashRunStdout" ((PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pStashRunStdout" (PWild) (EApp (EVar "panic") (ELit (LString "stashRunStdout: not a String"))))
 (DTypeSig false "pSetAbortReport" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pSetAbortReport" ((PCon "VString" PWild) (PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pSetAbortReport" (PWild PWild) (EApp (EVar "panic") (ELit (LString "setAbortReport: not a String"))))
 (DTypeSig false "pEnableRunStdoutFlush" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pEnableRunStdoutFlush" (PWild) (ELet false PWild (EApp (EVar "enableRunStdoutFlush") (ELit LUnit)) (EVar "VUnit")))
+(DFunDef false "pEnableRunStdoutFlush" ((PCon "VUnit")) (EVar "VUnit"))
+(DFunDef false "pEnableRunStdoutFlush" (PWild) (EApp (EVar "panic") (ELit (LString "enableRunStdoutFlush: expected Unit"))))
 (DTypeSig false "pDiscard" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pDiscard" (PWild) (EVar "VUnit"))
 (DTypeSig false "pPanic" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyVar "a"))))

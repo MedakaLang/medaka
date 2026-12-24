@@ -1976,7 +1976,7 @@ test "a character an editor does not show is named by its code point" = expectEa
           "unexpected character U+00A0, a no-break space, which looks like a space; write an ordinary space",
           (1, 3),
         ))
-        (rejection (parseResult "x = 1\n")),
+        (rejection (parseResult "x =\u{a0}1\n")),
     ),
     (
       "a character that shows is quoted",

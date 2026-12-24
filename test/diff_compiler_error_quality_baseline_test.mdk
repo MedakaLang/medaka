@@ -12,7 +12,7 @@ import list.{sort}
 import path.{basename, dirname, stem}
 import string.{endsWith, lines, replaceAll, startsWith, toLowerAscii, unlines}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqualText,
+  Expectation(..), expectAll, expectAtLeast, expectEach, expectEqualText,
   expectTextContainsAll, fail
 }
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, underRoot}
@@ -84,7 +84,24 @@ row p =
           "cmd: medaka \{sub}\nexit: \{intToString code}\n---\n\{body}"
       match readFile golden
         Err e => fail "\{rel}: no golden \{golden}: \{e}"
-        Ok text => expectEqualText (stripNewlines text) actual
+        Ok text =>
+          recaptureHint stage rel (expectEqualText (stripNewlines text) actual)
+
+{- A mismatch with the command that rewrites its record.  A `resolve` record can
+   list every stdlib module, or every one that exports a name, so a new stdlib
+   file moves it with no change to a message. -}
+recaptureHint : String -> String -> Expectation -> Expectation
+recaptureHint stage rel (Fail msg want got) =
+  let listing =
+    if stage == "resolve" then
+      " (a list of stdlib modules in it moves when a stdlib file is added)"
+    else
+      ""
+  Fail
+    "\{rel}: \{msg}\nif the new text is right\{listing}, re-capture it: sh test/error_quality_fixtures/capture.sh, then git diff test/error_quality_fixtures"
+    want
+    got
+recaptureHint _ _ result = result
 
 test "error-quality baseline: every fixture matches its committed .out record" =
   match fixtures ()

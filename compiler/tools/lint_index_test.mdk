@@ -95,6 +95,8 @@ modSource = joinWith "\n" [
   "",
   "export interface Sized a where",
   "  sizeOf : a -> Int",
+  "  bigger : a -> Int",
+  "  bigger x = sizeOf x + 1",
   "",
 ]
 
@@ -166,6 +168,10 @@ test "rowsOfDecls yields a row of every kind" =
     ("data type", expectEqual "type" (kindOf rows "Shape")),
     ("alias", expectEqual "type" (kindOf rows "Name")),
     ("interface", expectEqual "iface" (kindOf rows "Sized")),
+    (
+      "a method with a default body",
+      expectEqual "method" (kindOf rows "bigger"),
+    ),
     ("method", expectEqual "method" (kindOf rows "sizeOf")),
   ]
 

@@ -117,10 +117,10 @@ test "tableEntry of the last entry is present" =
     (tableEntry "gate" 2 (load multi) |> flatMap (getString "name"))
 
 test "a key holding a no-break space is no bare key" =
-  expectErrContains "is not a bare key" (parse "key  = 1\n")
+  expectErrContains "is not a bare key" (parse "key\u{a0} = 1\n")
 
 test "a table header with a no-break space inside the brackets is refused" =
-  expectErrContains "is not a TOML table name" (parse "[a ]\nk = \"v\"\n")
+  expectErrContains "is not a TOML table name" (parse "[a\u{a0}]\nk = \"v\"\n")
 
 -- Each header spelling, including brackets inside brackets and empty names.
 test "the one header matcher reads every spelling" = expectEach [
@@ -222,7 +222,7 @@ test "a key that is no TOML key is refused and says to quote it" = expectEach [
   ),
   (
     "a no-break space",
-    expectErrContains "write it in quotes" (parse "a b = 1"),
+    expectErrContains "write it in quotes" (parse "a\u{a0}b = 1"),
   ),
   (
     "a quote in a bare key",

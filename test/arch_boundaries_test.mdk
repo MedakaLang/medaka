@@ -132,10 +132,7 @@ dropExport l = match stripPrefix "export" l
 
 dottedPath : String -> String
 dottedPath s =
-  let raw =
-    takeWhile
-      (c => isAlphaNumAscii c || c == '_' || c == '.')
-      (toList (toChars s))
+  let raw = takeWhile (c => wordChar c || c == '.') (toList (toChars s))
   fromChars (dropWhileEnd (== '.') raw)
 
 importsOf : List String -> List String
@@ -212,7 +209,7 @@ refHead kw s = match stripPrefix kw s
   None => False
   Some rest => match toList (toChars rest)
     [] => True
-    c :: _ => not (isAlphaNumAscii c || c == '_')
+    c :: _ => not (wordChar c)
 
 cellCount : List String -> Int
 cellCount ls = length (filterMap cellName ls)
@@ -251,7 +248,7 @@ refWordAt prevWord (c :: cs) =
   if not prevWord && refHead "Ref" (fromChars (c :: cs)) then
     True
   else
-    refWordAt (isAlphaNumAscii c || c == '_') cs
+    refWordAt (wordChar c) cs
 
 -- Fields of the `data Hooks` extent of support/hooks.mdk: ` : ` annotations of
 -- a record, else the constructor arguments of a positional declaration. Zero
@@ -1019,7 +1016,11 @@ nameAtStart l = match toList (toChars l)
   _ => None
 
 identChar : Char -> Bool
-identChar c = isAlphaNumAscii c || c == '_' || c == '\''
+identChar c = wordChar c || c == '\''
+
+-- A character of the regex class `\w`.
+wordChar : Char -> Bool
+wordChar c = isAlphaNumAscii c || c == '_'
 
 namesOf : List (String, List String) -> String -> S.Set String
 namesOf mods m = match filter (p => fst p == m) mods

@@ -8,7 +8,7 @@
 
 import support.util.{fallthroughName}
 import string.{contains}
-import test.{expectAll, expectEqual, expectTrue, labelFail}
+import test.{expectAll, expectEach, expectEqual, expectTrue, labelFail}
 import tools.engine_table.{
   Cell(..),
   EngineRow(..),
@@ -53,12 +53,19 @@ test "an extern the evaluator binds inertly is canned on every evaluator column"
   match engineRows ()
     Err e => expectEqual "a readable stdlib/runtime.mdk" e
     Ok rows =>
-      expectEqual
-        (Some ["canned", "canned", "canned"])
+      expectEach
         (map
-          (row => match row
-            EngineRow _ oracle run tst _ _ _ => map cellText [oracle, run, tst])
-          (findRow "setAbortReport" rows))
+          (name => (
+            name,
+            expectEqual
+              (Some ["canned", "canned", "canned"])
+              (map
+                (row => match row
+                  EngineRow _ oracle run tst _ _ _ =>
+                    map cellText [oracle, run, tst])
+                (findRow name rows)),
+          ))
+          ["setAbortReport", "stashRunStdout", "enableRunStdoutFlush"])
 
 test "docs/stdlib/ENGINES.md is the render of the table" = match engineRows ()
   Err e => expectEqual "a readable stdlib/runtime.mdk" e
@@ -93,6 +100,8 @@ test "VM capability cells follow executable adapters and inline opcodes" =
       expectEqual (Some "real") (vmText "canonicalizePath" rows),
       expectEqual (Some "real") (vmText "allocBytes" rows),
       expectEqual (Some "canned") (vmText "setAbortReport" rows),
+      expectEqual (Some "canned") (vmText "stashRunStdout" rows),
+      expectEqual (Some "canned") (vmText "enableRunStdoutFlush" rows),
       expectEqual (Some "refused") (vmText "socketFd" rows),
       expectEqual (Some "refused") (vmText "listenSocketFd" rows),
       expectEqual (Some "policy") (vmText "runCommand" rows),

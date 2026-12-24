@@ -3450,18 +3450,20 @@ pPutStrLn : Value e -> <e> Value e
 pPutStrLn (VString s) = appendOutput (s ++ "\n")
 pPutStrLn _ = panic "putStrLn: not a String"
 
+-- The three run-driver hooks are inert for a guest program: it must not rewrite
+-- the host's output channel or its abort report, so none calls the C function.
+-- `backend.native_call_plan.inertCalls` names them for the VM.
 pStashRunStdout : Value e -> <e> Value e
-pStashRunStdout (VString s) = let _ = stashRunStdout s in VUnit
+pStashRunStdout (VString _) = VUnit
 pStashRunStdout _ = panic "stashRunStdout: not a String"
 
--- Inert, unlike pStashRunStdout: a guest program under the interpreter must
--- not rewrite the host's abort report, so this never calls the C function.
 pSetAbortReport : Value e -> Value e -> <e> Value e
 pSetAbortReport (VString _) (VString _) = VUnit
 pSetAbortReport _ _ = panic "setAbortReport: not a String"
 
 pEnableRunStdoutFlush : Value e -> <e> Value e
-pEnableRunStdoutFlush _ = let _ = enableRunStdoutFlush () in VUnit
+pEnableRunStdoutFlush VUnit = VUnit
+pEnableRunStdoutFlush _ = panic "enableRunStdoutFlush: expected Unit"
 
 pDiscard : Value e -> <e> Value e
 pDiscard _ = VUnit

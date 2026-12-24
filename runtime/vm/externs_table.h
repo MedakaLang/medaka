@@ -501,7 +501,6 @@ extern void mdk_enable_run_stdout_flush(long long);
 static int call_enableRunStdoutFlush(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "Unit")) return 0;
-  mdk_enable_run_stdout_flush(args[0]);
   *result = 1;
   return 1;
 }
@@ -1505,7 +1504,6 @@ extern void mdk_stash_run_stdout(long long);
 static int call_stashRunStdout(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "String")) return 0;
-  mdk_stash_run_stdout(args[0]);
   *result = 1;
   return 1;
 }
