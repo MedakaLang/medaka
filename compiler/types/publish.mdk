@@ -798,3 +798,9 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
         (walkEffCell name effIds authIds True)
         members
         (Walk (IdMap.insert id () seen) found)
+
+-- What each module of the graph binds, the entry last.
+export
+moduleSchemes : TcReport -> List (String, List (String, Scheme))
+moduleSchemes r =
+  map ((mid, (schemes, _, _)) => (mid, pubSchemes schemes)) r.trDiagnostics

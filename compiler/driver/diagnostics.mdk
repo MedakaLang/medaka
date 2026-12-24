@@ -121,7 +121,7 @@ import frontend.marker.{
 import types.repr.{Scheme}
 import types.publish.{
   PubScheme(..), pubSchemes, TcReport(..), PartialAnalysis(..), partialAnalysis,
-  noEntryTables, publishedEntrySchemes
+  noEntryTables, publishedEntrySchemes, pubSchemeIn, schemeLines, moduleSchemes
 }
 import types.typecheck.{
   TcDiag(..),
@@ -800,6 +800,8 @@ graphCheckDrive r outputs modPairs paths = CheckDrive {
 }
 
 modOwnSchemes : ModDiags -> (String, List (String, PubScheme))
+  cdModuleSchemes : List (String, List (String, Scheme)),
+  cdStdlibOwned : List String,
 modOwnSchemes (mid, (schemes, _, _)) = (mid, schemes)
 
 -- [inputs] for a drive over [modules] whose outputs the selected profile judges:
@@ -823,6 +825,8 @@ checkReportOf : ChainSteps -> String -> FrontDriveIn -> (TcReport, DriveOutputs)
 checkReportOf steps chainKey original =
   let d = { original |
     fdInputs =
+  cdModuleSchemes = moduleSchemes r,
+  cdStdlibOwned = [],
       judgedInputs original.fdInputs (resolvedModules original.fdResolved),
   }
   let r = d.fdResolved
@@ -847,17 +851,30 @@ checkDriveReport : String ->
   (CheckDrive, TcReport, DriveOutputs)
 checkDriveReport chainKey d =
   let (r, outputs) = checkReportOf NoSteps chainKey d
-  (checkDriveOf d.fdMods d.fdResolved r outputs, r, outputs)
+  (
+    checkDriveOf
+      (omKeys d.fdInputs.diStdlibOwned)
+      d.fdMods
+      d.fdResolved
+      r
+      outputs,
+    r,
+    outputs,
+  )
 
 -- The `CheckDrive` of a drive over [resolved] that returned [r] and [outputs];
 -- [mods] is the loaded graph, `[]` for a single file no loader read.
 export
-checkDriveOf : List LoadedDecls ->
+checkDriveOf : List String ->
+  List LoadedDecls ->
   ResolvedProgram ->
   TcReport ->
   DriveOutputs ->
   CheckDrive
-checkDriveOf mods resolved r outputs = match (mods, resolvedModules resolved)
+checkDriveOf owned mods resolved r outputs = match (
+  mods,
+  resolvedModules resolved,
+)
   ([], [up]) =>
     let (coreSchemes, schemes, _, _) = entrySplit r
     CheckDrive {
@@ -867,7 +884,9 @@ checkDriveOf mods resolved r outputs = match (mods, resolvedModules resolved)
       cdMods = [up],
       cdPaths = [],
     }
-  (_, pairs) => graphCheckDrive r outputs pairs (map modIdToPath mods)
+  (_, pairs) => { graphCheckDrive r outputs pairs (map modIdToPath mods) |
+    cdStdlibOwned = owned,
+  }
 
 -- `check`'s drive, the arm `frontEnd` runs for it.  A single file's renders the
 -- entry's `name : scheme` lines inside the drive, before any later elaboration:
@@ -893,6 +912,8 @@ checkFrontDrive target roots d =
 -- variable.  The raw guard pass has no scope, so it reads a guard spelled
 -- `otherwise` as the prelude's `True` only when this is False.  Over-conservative
 -- by design: a module that binds the name loses the reading for every guard in
+      cdModuleSchemes = moduleSchemes r,
+      cdStdlibOwned = owned,
 -- it, even when the binder is an unrelated parameter.  A top-level
 -- `otherwise = True` is the prelude's own binding (the same value) and does not
 -- count.  An import of the name (shadow ladder rung 3/4) is not seen.
@@ -1969,7 +1990,13 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
     paResolved = front.foDriven,
     paDrive =
       map
-        (resolved => checkDriveOf mods resolved front.foReport front.foOutputs)
+        (resolved =>
+          checkDriveOf
+            (omKeys inputs.diStdlibOwned)
+            mods
+            resolved
+            front.foReport
+            front.foOutputs)
         front.foDriven,
     paDiags = appendStale staleRef (withOverrideNotes notes front.foDiags),
   }
