@@ -898,7 +898,11 @@ variable of any other order, a text one included, since a term that kept the
 variable would change its order once the variable was solved. So a function
 that moves a value from a text-indexed type into a path-indexed one keeps a
 bound only where its signature writes the bound out
-(`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. Two
+(`asDir : Key "a/*" -> Dir "a/*"`); inferred, its result is `Dir *`. A
+value of a text-indexed type passed to a path label where its index is not yet
+solved (inside a local function) is likewise that label's whole domain, and an
+annotation on the value states its bound again: `wr (p : String @"a/x")`
+is held to the value as text and read at the label as written. Two
 indices of different orders are never equal (`T-AUTHORITY-DOMAIN`), and
 neither are two written qualifiers in an invariant slot, since a `Ref` would
 otherwise be written at one and read at the other.

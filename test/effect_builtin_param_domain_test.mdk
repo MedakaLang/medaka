@@ -1048,6 +1048,18 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
       ],
     ),
     (
+      "an annotation states a text-indexed value's bound at a path label",
+      expectCheckAccept (fixture "qualifier_text_annotation_into_path.mdk"),
+    ),
+    (
+      "an annotation the value is not within",
+      expectCheckRejectLine (fixture
+        "qualifier_text_annotation_into_path_reject.mdk") [
+        "qualifier_text_annotation_into_path_reject.mdk:16:",
+        "reaches \"a/x\" where its declared bound admits only \"b/x\"",
+      ],
+    ),
+    (
       "two written bounds of different orders in an invariant slot",
       expectCheckRejectLine (fixture
         "qualifier_order_written_invariant_reject.mdk") [
