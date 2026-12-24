@@ -1,0 +1,7 @@
+-- Starts the built `staged.mdk` under a row like its own.  Built with
+-- `--no-confine`, that program has no profile of its own and learns that it
+-- cannot read a temporary file back only when it is refused one.
+main : <FileRead "src.txt", FileWrite, Exec "./inner", Stdout> Unit
+main = match runCommand "./inner" []
+  Ok (_, out, _) => putStr out
+  Err e => println e

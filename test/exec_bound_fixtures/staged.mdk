@@ -1,0 +1,17 @@
+import fs.{copyFile}
+import string.{trim}
+
+-- Copies a file and starts a program under a row that writes anywhere and
+-- reads one file.  The runtime stages a copy, and what a started program
+-- prints, in files of its own.  The row lets it make one in the temporary
+-- directory and not read it back, and it has to leave none there.
+shown : Result e a -> String
+shown (Ok _) = "done"
+shown (Err _) = "refused"
+
+main : <FileRead "src.txt", FileWrite, Exec "/bin/echo", Stdout> Unit
+main =
+  println "copy: \{shown (copyFile "src.txt" "dst.txt")}"
+  match runCommand "/bin/echo" ["hello"]
+    Ok (code, out, _) => println "start: \{code} \{trim out}"
+    Err e => println "start: \{e}"

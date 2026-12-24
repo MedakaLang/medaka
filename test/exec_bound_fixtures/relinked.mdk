@@ -1,0 +1,15 @@
+import fs.{createSymlink}
+
+-- Removes two symbolic links its row names exactly, one that leads to a file
+-- in another directory and one that leads nowhere, and puts a link back in
+-- the first one's place.  Removing or making a link is a write to the
+-- directory that holds the link, wherever the link leads.
+shown : Result e a -> String
+shown (Ok _) = "done"
+shown (Err _) = "refused"
+
+main =
+  println "remove a link to a file elsewhere: \{shown (removeFile "links/cur")}"
+  println
+    "put another in its place: \{shown (createSymlink "../data/g" "links/cur")}"
+  println "remove a link to nowhere: \{shown (removeFile "links/gone")}"

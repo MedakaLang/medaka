@@ -4806,25 +4806,35 @@ static void mdk_confine_holder(char *path) {
   else *slash = '\0';
 }
 
-/* A write rule on all of `/`: every entry of `/` that is not the kernel's own
- * view of processes and devices, where a write changes a running process or
- * the system and not a file.
+/* A write rule on the entries of `/` whose names begin with `stem`, all of
+ * them when it is empty: every such entry that is there and is not the
+ * kernel's own view of processes and devices, where a write changes a running
+ * process or the system and not a file.  No rule is on `/` itself, so no
+ * grant makes a new entry in it.
+ *
+ * An entry that is a symbolic link gets no rule.  What it leads to is under
+ * another entry of `/`, which has its own rule or, as `/proc` and a name the
+ * stem does not admit, is to have none.
  *
  * A program started inside another hold that does not let it list `/` cannot
  * name those entries.  Its rule is then `/` itself, which leaves what it may
  * write to the hold around it: this profile narrows that one and cannot widen
  * it. */
-static int mdk_confine_write_all(uint64_t rights) {
+static int mdk_confine_write_root(const char *stem, uint64_t rights) {
   DIR *root = opendir("/");
   if (!root) return errno == EACCES && mdk_confine_rule("/", rights);
   struct dirent *entry;
+  size_t stemmed = strlen(stem);
   int added = 1;
   while (added && (entry = readdir(root))) {
     const char *name = entry->d_name;
     if (!strcmp(name, ".") || !strcmp(name, "..") || !strcmp(name, "proc") || !strcmp(name, "sys"))
       continue;
+    if (strncmp(name, stem, stemmed)) continue;
     char path[NAME_MAX + 2];
+    struct stat st;
     snprintf(path, sizeof path, "/%s", name);
+    if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode)) continue;
     added = mdk_confine_rule(path, rights);
   }
   int failure = errno;
@@ -4843,7 +4853,7 @@ static int mdk_confine_under(const char *path, const char *dir) {
  * rights are FileWrite's, which never reach `/proc` or `/sys`, by `/` or by
  * an element that names a place in them. */
 static int mdk_confine_directory(const char *path, uint64_t rights, int write) {
-  if (write && !strcmp(path, "/")) return mdk_confine_write_all(rights);
+  if (write && !strcmp(path, "/")) return mdk_confine_write_root("", rights);
   if (write && (mdk_confine_under(path, "/proc") || mdk_confine_under(path, "/sys"))) return 1;
   return mdk_confine_rule(path, rights);
 }
@@ -4892,6 +4902,35 @@ static int mdk_confine_standing(char *dir) {
   }
 }
 
+/* Whether the entry `path`, a canonical one, is held as what is there and no
+ * more, so that the run cannot put another in its place.  A device is not
+ * made or replaced by a file call, so its directory is no part of writing
+ * it.  The directory of an entry of `/` is every file, and that of an entry
+ * of `/dev` every device of the machine, which no element stands for. */
+static int mdk_confine_alone(const char *path) {
+  char dir[PATH_MAX];
+  struct stat st;
+  memcpy(dir, path, strlen(path) + 1);
+  mdk_confine_holder(dir);
+  if (!strcmp(dir, "/") || !strcmp(dir, "/dev")) return 1;
+  return lstat(path, &st) == 0 && (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode));
+}
+
+/* The write rule for the entry `path`, a canonical path of what is no
+ * directory: the directory that holds it, since making, removing or replacing
+ * a name is a write to its directory.  An entry held alone
+ * (`mdk_confine_alone`) is the file or device that is there, and a symbolic
+ * link or a name with nothing behind it gets no rule. */
+static int mdk_confine_entry(const char *path, uint64_t rights) {
+  char dir[PATH_MAX];
+  struct stat st;
+  memcpy(dir, path, strlen(path) + 1);
+  mdk_confine_holder(dir);
+  if (!mdk_confine_alone(path)) return mdk_confine_directory(dir, rights, 1);
+  if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode)) return 1;
+  return mdk_confine_directory(path, rights, 1);
+}
+
 /* The rule for one file element of the label `label` ('r', 'w' or 'x'),
  * whose rights are `rights`.
  *
@@ -4906,16 +4945,36 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
   struct mdk_element_form form;
   struct stat st;
   int write = label == 'w';
-  mdk_element_resolve(elem, (long long)strlen(elem), 0, &form);
+  mdk_element_resolve(elem, (long long)strlen(elem), write, &form);
   if (form.kind == 0) return mdk_confine_directory("/", rights, write);
+  /* An exact write element that names a symbolic link admits removing the
+   * link and putting another in its place, wherever the link leads and
+   * whether or not it leads anywhere.  Of the element's rights, removing a
+   * file and making a link are given on the directory that holds the link,
+   * and no other. */
+  if (write && form.kind == 2 && form.has_named &&
+      !(form.has_followed && !strcmp(form.named, form.followed)) &&
+      lstat(form.named, &st) == 0 && S_ISLNK(st.st_mode) &&
+      !mdk_confine_entry(form.named, rights & (MDK_LL_REMOVE_FILE | MDK_LL_MAKE_SYM)))
+    return 0;
   if (!form.has_followed) return 1;
   if (form.kind == 1) {
+    char stem[PATH_MAX];
+    const char *last = strrchr(form.followed, '/');
+    memcpy(stem, last ? last + 1 : "", last ? strlen(last + 1) + 1 : 1);
     mdk_confine_holder(form.followed);
     char dir[PATH_MAX];
     memcpy(dir, form.followed, strlen(form.followed) + 1);
     if (write) {
-      /* The pattern admits making its own directory. */
-      if (lstat(dir, &st) != 0) mdk_confine_holder(dir);
+      /* A pattern on `/` is the entries of `/` it admits that are there. */
+      if (!strcmp(dir, "/")) return mdk_confine_write_root(stem, rights);
+      /* The pattern admits making its own directory, which is a write to the
+       * directory that will hold it.  No grant makes an entry of `/`, and
+       * none stands for every device. */
+      if (lstat(dir, &st) != 0) {
+        mdk_confine_holder(dir);
+        if (!strcmp(dir, "/") || !strcmp(dir, "/dev")) return 1;
+      }
     } else if (!mdk_confine_standing(dir)) {
       memcpy(dir, form.followed, strlen(form.followed) + 1);
     }
@@ -4927,10 +4986,9 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
     /* A directory named exactly is the one name: its holder would take the
      * right to write for everything beside it. */
     if (directory) return 1;
-    mdk_confine_holder(form.followed);
-    return mdk_confine_directory(form.followed, rights, 1);
+    return mdk_confine_entry(form.followed, rights);
   }
-  if (!directory && mdk_confine_writes(form.followed, 0)) {
+  if (!directory && !mdk_confine_alone(form.followed) && mdk_confine_writes(form.followed, 0)) {
     char dir[PATH_MAX];
     memcpy(dir, form.followed, strlen(form.followed) + 1);
     mdk_confine_holder(dir);
@@ -5381,7 +5439,7 @@ static const char *mdk_confine_install(const char *profile, int temp) {
       element[n - 1] = '\0';
       switch (line[0]) {
       case 'R': added = mdk_confine_rule("/", MDK_LL_READ); break;
-      case 'W': added = mdk_confine_write_all(write); break;
+      case 'W': added = mdk_confine_write_root("", write); break;
       case 'X': added = mdk_confine_rule("/", MDK_LL_READ_FILE | MDK_LL_EXECUTE); break;
       case 'r': added = mdk_confine_element(element, MDK_LL_READ, 'r'); break;
       case 'w': added = mdk_confine_element(element, write, 'w'); break;
@@ -5459,6 +5517,40 @@ static int mdk_scratch_file(const char *name) {
   return -1;
 }
 #endif
+
+/* A file the runtime stages in: a temporary file at `path`, a template that
+ * ends `XXXXXX`, else a file no path names, with `path` empty.
+ *
+ * A profile may let a process make a file in the temporary directory and not
+ * read it back.  The kernel judges the open after it has made the name, so
+ * the open is refused and the empty file stays.  The name is this call's:
+ * one that was there already answers that it exists.  So a refused name is
+ * removed, which `mkstemp` cannot do, since not every C library says which
+ * name it tried. */
+static int mdk_temp_file(char *path, const char *name) {
+  static const char letters[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+  static unsigned long drawn;
+  char *suffix = path + strlen(path) - 6;
+  for (int tries = 0; tries < 64; tries++) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    unsigned long seed = (unsigned long)now.tv_nsec ^ ((unsigned long)now.tv_sec << 20) ^
+                         ((unsigned long)getpid() << 8) ^ (drawn += 0x9e3779b97f4a7c15UL);
+    for (int i = 0; i < 6; i++) {
+      seed = seed * 6364136223846793005UL + 1442695040888963407UL;
+      suffix[i] = letters[(seed >> 33) % (sizeof letters - 1)];
+    }
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd >= 0) return fd;
+    if (errno == EEXIST) continue;
+    int refused = errno;
+    if (refused == EACCES) unlink(path);
+    errno = refused;
+    break;
+  }
+  path[0] = '\0';
+  return mdk_scratch_file(name);
+}
 
 int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long grant) {
   if (mdk_file_bound_active(kind, grant)) return 0;
@@ -6525,11 +6617,11 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   }
   FILE *source = mdk_held_stream(source_fd, "rb");
   if (!source) return mdk_err_errno_path(errno, src);
-  FILE *staged = tmpfile();
-  if (!staged) {
-    int scratch = mdk_scratch_file("mdk_copy");
-    if (scratch >= 0 && !(staged = fdopen(scratch, "w+b"))) close(scratch);
-  }
+  char staging[] = "/tmp/mdk_copy_XXXXXX";
+  int scratch = mdk_temp_file(staging, "mdk_copy");
+  if (scratch >= 0 && staging[0]) unlink(staging);
+  FILE *staged = scratch >= 0 ? fdopen(scratch, "w+b") : NULL;
+  if (!staged && scratch >= 0) close(scratch);
   if (!staged) {
     int failure = errno ? errno : EIO;
     fclose(source);
@@ -7195,8 +7287,8 @@ long long mdk_fsync(long long path, long long grant) {
 
 /* runCommand : String -> List String -> Result (Int, String, String) String.
  * Spawns prog with args, captures stdout+stderr via temp files.
- * Ok (exitCode, stdout, stderr) once the child ran; Err osError when mkstemp or
- * fork fails.  A program that cannot be executed is Ok (127, "", strerror).
+ * Ok (exitCode, stdout, stderr) once the child ran; Err osError when no file
+ * can be made for its output or fork fails.  A program that cannot be executed is Ok (127, "", strerror).
  * Tuple cell layout: [header=TUPLE_TAG, tagged_exitcode, stdout_str, stderr_str].
  * TUPLE_TAG = hashName("$tuple") = djb2 of "$tuple" = 6950939912435. */
 
@@ -7257,12 +7349,7 @@ typedef struct {
 
 /* A file for one stream of a child: a temporary file at `path`, else one no
  * path names, with `path` empty. */
-static int mdk_cmd_capture(char *path, const char *name) {
-  int fd = mkstemp(path);
-  if (fd >= 0) return fd;
-  path[0] = '\0';
-  return mdk_scratch_file(name);
-}
+static int mdk_cmd_capture(char *path, const char *name) { return mdk_temp_file(path, name); }
 
 /* Lets go of one capture file, opened as `fd` when it is still open. */
 static void mdk_cmd_capture_drop(const char *path, int fd) {
@@ -7350,9 +7437,9 @@ static long long mdk_cmd_ended(int code, long long out, long long err) {
 /* Starts the program named by the String prog_w with the Medaka List String
  * args, its stdout and stderr redirected to fresh temp files.  Returns 0 once
  * the child is running.  Otherwise stores in *err the value runCommand reports
- * and returns fork's errno, or -1 when mkstemp failed, a name holds a NUL
- * (EINVAL), the authority refuses the program, or a confined name leads to no
- * program (the value an exec failure gives, with no child made).  An exec
+ * and returns fork's errno, or -1 when no file can be made for its output, a
+ * name holds a NUL (EINVAL), the authority refuses the program, or a confined
+ * name leads to no program (the value an exec failure gives, with no child made).  An exec
  * failure is not reported here: the child writes strerror to its captured
  * stderr and exits 127, so it reads back as an ordinary exit. */
 static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,

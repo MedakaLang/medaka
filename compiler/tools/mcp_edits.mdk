@@ -9,10 +9,13 @@
 
 import driver.diagnostics.{cjFileEntry, diagIsError}
 import frontend.ast.{Loc(..)}
+import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asArray, asString, get, jArray, jObject}
 import list.{groupBy, lookup, take}
+import set.{Set, fromList as setOf, has}
 import string.{join}
 import support.path.{hostTextAt}
+import support.pinned_paths.{pinnedRefusal}
 import support.source_index.{SourceIndex, indexSource}
 import tools.agent_rename.{
   Refusal(..), Rename(..), otherMentions, planRename, readersOf, withProse
@@ -24,6 +27,7 @@ import tools.agent_symbols.{
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkAfterFirst}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
 import tools.field_uses.{FieldCheck(..)}
+import tools.fmt.{formatSourceChecked, formattedParseFault}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_navigation.{
   boolField, documentUri, intField, location, placeProperties, targetOfCall,
@@ -537,6 +541,31 @@ written edits =
       Err why => Some (e.fePath, hostTextAt e.fePath why))
     edits
 
+-- [text] as the formatter writes it, when it parses.
+formattedText : String -> Option String
+formattedText text = match tokenizeWithOffsetPairs text
+  (toks, pairs) => match formatSourceChecked text toks pairs
+    Ok formatted => Some formatted
+    Err _ => None
+
+-- [e] with its new text formatted, and whether that changed it: a longer name moves
+-- a line past the width, and a file that was formatted before a rename is formatted
+-- after it.  A file that was not formatted keeps the text of the edits alone, and so
+-- does one of [located], whose diagnostics the reply places in that text, a
+-- byte-pinned one, and one whose formatted text does not parse.
+tidied : Set String -> FileEdit -> <IO> (FileEdit, Bool)
+tidied located e = match formattedText e.feAfter
+  Some after if after /= e.feAfter && not (has e.fePath located) =>
+    if formattedText e.feBefore /= Some e.feBefore then
+      (e, False)
+    else if isSome (formattedParseFault after) then
+      (e, False)
+    else if isSome (pinnedRefusal e.fePath) then
+      (e, False)
+    else
+      ({ e | feAfter = after }, True)
+  _ => (e, False)
+
 renamed : String -> Snapshot -> Bool -> Rename -> ChangeCheck -> <IO> ToolReply
 renamed stdlibDir snap dryRun plan check =
   let edits = plan.rnEdits
@@ -563,13 +592,23 @@ renamed stdlibDir snap dryRun plan check =
     let stale = plan.rnStale
     let mentions =
       map (location snap documentUri) (take mostNames plan.rnMentions)
-    let failures = if dryRun then [] else written edits
+    let located =
+      setOf
+        (map (kept => (snd kept).fdFile) check.ccDelta.dlKept
+          ++ flatMap
+            (u => map (f => f.fdFile) u.ucAfter)
+            check.ccDelta.dlUnclear)
+    let tidy = map (tidied located) edits
+    let formatted =
+      filterMap ((e, moved) => if moved then Some e.fePath else None) tidy
+    let failures = if dryRun then [] else written (map fst tidy)
     let doc =
       jObject
         (("renamed", JString plan.rnNames)
           :: ("newName", JString plan.rnNew)
           :: ("written", JBool (not dryRun && isEmpty failures))
           :: ("files", jArray files)
+          :: ("formatted", jArray (map JString formatted))
           :: ("keptUses", JInt (length plan.rnKept))
           :: ("mentionCount", JInt mentioned)
           :: ("mentions", jArray mentions)
@@ -607,6 +646,14 @@ renamed stdlibDir snap dryRun plan check =
       uses => [
         "\{counted (length uses) "other use"} of a field `\{plan.rnOld}` read another record or a `Ref`, as the check of each found, and keep the name.",
       ]
+    let layout = match formatted
+      [] => []
+      _ if dryRun => [
+        "The new name moves lines past the width in \{counted (length formatted) "file"} formatted now. Format after applying the edits (medaka_check with `fix`): \{join ", " (take mostSaid formatted)}",
+      ]
+      _ => [
+        "The new name moved lines past the width in \{counted (length formatted) "file"} formatted before the rename. Written formatted: \{join ", " (take mostSaid formatted)}",
+      ]
     let size = "\{counted total "edit"} in \{counted (length edits) "file"}"
     let subject = "\{plan.rnNames} to `\{plan.rnNew}`"
     let lines = match failures
@@ -618,6 +665,7 @@ renamed stdlibDir snap dryRun plan check =
               "Nothing was written (`dryRun`). To make the change, apply all of:",
             ]
             ++ flatMap fileEditLines files
+            ++ layout
             ++ followed
             ++ left
             ++ said
@@ -625,6 +673,7 @@ renamed stdlibDir snap dryRun plan check =
         "Renamed \{subject}: \{size}, written. Every use still means what it meant."
           :: report.drLines
             ++ ("Files written:" :: map editedLine edits)
+            ++ layout
             ++ kept
             ++ followed
             ++ left
