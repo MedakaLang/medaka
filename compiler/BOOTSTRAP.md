@@ -851,7 +851,7 @@ is kept in the build cache beside the binary (`iface-<digest>.tgz`, keyed by the
 its sources' digest; `iface_key`, `iface_restore`, `iface_store` in `test/lib/interface_stamp.sh`),
 so a build that restores a cached binary unpacks its set instead of checking the stdlib again. And a
 one-stage build that links starts the write with the linked binary while that binary emits the
-stdlib package for the comparison with the one linked (`iface_begin`), where the two used to run one
+stdlib package it is then linked with (`iface_begin`), where the two used to run one
 after the other; that package emit reads no interface file (`MEDAKA_NO_INTERFACE=1`).
 
 `interface write` also writes `stdlib/core.mdke` beside `core.mdki`: core elaborated once, the

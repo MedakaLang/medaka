@@ -1040,17 +1040,20 @@ SEED_STAGE=0
 # A builder whose runtime/ is not this tree's is still taken for one stage
 # (builder_fits). What that assumes is that it prints the IR this tree's own emitter
 # would, and an emitter is a program on the runtime: it prints a float literal with
-# the runtime's `floatToString`, for one. So the assumption is checked where the
-# build has both answers at no further cost. The binary a one-stage build links is
-# this tree's emitter, runtime included, and it emits the stdlib package again; the
-# package linked was emitted on the runtime $PKG_KEEP_RUNTIME names. When the two
-# packages differ and the two runtimes do, the difference may be the runtime's, and
-# the build starts again with two stages. When they are the same object, 20 MB of
-# IR came out the same on both runtimes, and the stamp then names this tree's: a
-# later difference is a source's doing.
+# the runtime's `floatToString`, for one. So the assumption is checked on a program
+# the build emits anyway. The binary a one-stage build links is this tree's emitter,
+# runtime included, and it emits the stdlib package; the builder emits the package
+# too, beside the link, from the same sources. When the two texts differ the build
+# starts again with two stages. When they are the same, 20 MB of IR came out the
+# same on both runtimes, and $PKG_KEEP_RUNTIME then names this tree's, so the builds
+# after this one do not ask again.
 #
-# runtime_unvouched: the builder's runtime/ is not this tree's, and no package was
-# yet emitted the same on both.
+# The texts also differ when the builder's front end and this tree's lower the
+# stdlib differently, which is no fault of the runtime. Two stages are right then
+# too: they are what gives the tree's own lowering.
+#
+# runtime_unvouched: the builder's runtime/ is not this tree's, and the two have
+# not yet printed the same package.
 runtime_unvouched() {
   [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" != "$FP_CODEGEN" ] \
     && [ "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" != "$FP_RUNTIME" ]
@@ -1058,8 +1061,8 @@ runtime_unvouched() {
 
 # builder_fits: the kept builder prints this tree's IR. Its compiler/backend and
 # compiler/ir are this tree's; its runtime/ need not be: the link takes this tree's
-# runtime, and the package the new binary emits says whether the runtime changed
-# what an emitter prints. A builder whose stamp names the whole code generator gets
+# runtime, and the package says whether the runtime changed what an emitter prints
+# (THE RUNTIME IN ONE STAGE). A builder whose stamp names the whole code generator gets
 # the stamp of the half.
 builder_fits() {
   [ -x "$BUILDER" ] || return 1
@@ -2111,6 +2114,78 @@ EMITTER_CURRENT=0
 if [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
   EMITTER_CURRENT=1
 fi
+# provenance_object EMITTER_FP: $PROV_O, the stamps of a `medaka` linked from this
+# tree (see PROVENANCE OBJECT in stage B). EMITTER_FP is what the binary answers as
+# the emitter.
+PROV_C="$WORK/provenance.c"
+PROV_O="$WORK/provenance.o"
+provenance_object() {
+  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\nconst char mdk_emitter_fingerprint_str[] = "%s";\n#include "%s"\n' \
+    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$1" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
+  "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"
+}
+
+# ---- STAGE A BY THE BUILDER ------------------------------------------------------
+#
+# Stage A's product is this tree's source as an earlier medaka compiled it. The
+# emitter that compiles itself gets there by printing its whole graph and compiling
+# every module of it that changed, and then every module that imports from those.
+# The builder gets there a unit at a time: it lowers the units whose key its store
+# does not hold, and the link compiles those. After an edit to compiler/backend that
+# is a few units where the other way is the whole program.
+#
+# What it links is the CLI, which runs as the emitter under that name, with the
+# last build's stdlib package: an emitter prints a package and reads none. Stage B
+# then goes as it does after any stage A, so ./medaka is the same bytes either way.
+#
+# Not taken, and stage A goes the other way, when: FORCE_EMITTER_REBUILD=1 (it asks
+# for the emitter's own build), CI, EMITTER_OPT or MEDAKA_STAGE_A_UNITS=0 set, no
+# units, no builder or no kept package, or the builder cannot compile this tree
+# (which is what MEDAKA_TWO_STAGE=1 is for: see ONE STAGE).
+#
+# stage_a_by_builder: 0 with $EMITTER this tree's, 1 with nothing changed.
+BUILDER_FAILED=0
+stage_a_by_builder() {
+  [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] && [ "$UNITS" = "1" ] \
+    && [ "$BUILDER_FAILED" != "1" ] && [ -z "${EMITTER_OPT:-}" ] && [ "${MEDAKA_STAGE_A_UNITS:-1}" != "0" ] \
+    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
+    && [ -x "$BUILDER" ] && [ -s "$PKG_KEEP_DIR/package.o" ] || return 1
+  _sb_t0="$(date +%s)"
+  _sb_ll="$WORK/stage_a_cli.ll"
+  _sb_pkg="$WORK/stage_a_package.o"
+  _sb_new="$EMITTER.new.$$"
+  echo "stage A: $BUILDER compiles this tree's emitter, a unit at a time ..."
+  if ! builder_emit "$BUILDER" "$_sb_ll" "$WORK/stage_a.err" "$CLI"; then
+    echo "stage A: the builder does not compile this tree, so the emitter compiles itself. It said:"
+    sed -n '1,6p' "$WORK/stage_a.err"
+    rm -rf "$UNIT_DIR"
+    return 1
+  fi
+  trim_unit "$_sb_ll"
+  if [ ! -s "$_sb_ll" ] || sources_moved || ! cp "$PKG_KEEP_DIR/package.o" "$_sb_pkg" 2>/dev/null \
+     || ! provenance_object "$FP_FULL"; then
+    rm -rf "$UNIT_DIR"
+    return 1
+  fi
+  rm -f "$_sb_new"
+  if ! cli_link "$_sb_ll" "$_sb_new" "${CLI_OPT:--O2}" "$WORK/stage_a_cc.err" "$PROV_O" "$_sb_pkg" "$PKG_LDFLAG" \
+     || ! grep -q MEDAKA_EMITTER_MODE "$_sb_new" 2>/dev/null; then
+    echo "stage A: the builder's units did not link, so the emitter compiles itself. The link said:"
+    sed -n '1,6p' "$WORK/stage_a_cc.err"
+    rm -f "$_sb_new"
+    rm -rf "$UNIT_DIR"
+    return 1
+  fi
+  rm -rf "$UNIT_DIR"
+  if runtime_moved; then
+    rm -f "$_sb_new"
+    echo "FAIL: a file under runtime/ changed while the emitter was linked, so its stamp would be false; run the build again."; exit 1
+  fi
+  promote_binary "$_sb_new" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
+  EMITTER_FP="$FP_FULL"
+  echo "stage A: $EMITTER is this tree's source as the builder compiled it ($PCG_MODE_USED, $(( $(date +%s) - _sb_t0 ))s for emit + link)."
+}
+
 # A function, unindented: a one-stage build whose builder fails takes it late.
 stage_a() {
 if [ "$FROM_SEED" = "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -z "$STAMP_FP" ] \
@@ -2132,6 +2207,10 @@ else
     echo "stage A: emitter provenance unknown (fresh bootstrap, or copied in from another tree) — rebuilding from current source ..."
   else
     echo "stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ..."
+  fi
+  if stage_a_by_builder; then
+    EMITTER_CURRENT=1
+    return 0
   fi
   STAGE_A_T0="$(date +%s)"
   EMIT_LL="$WORK/emitter.ll"
@@ -2348,8 +2427,17 @@ else
     esac
     if [ "$ONE_STAGE" != "1" ]; then
       cold_start
+      # The builder just failed on this tree, or there is no package to link.
+      BUILDER_FAILED=1
       stage_a
     fi
+  fi
+  # See THE RUNTIME IN ONE STAGE: the builder's text of the package, for the
+  # comparison after the link.
+  BUILDER_PKG_PID=""
+  if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ] && runtime_unvouched; then
+    ( PKG_WITH="$BUILDER"; pkg_emit > "$PKG_DIR/builder.package" 2>"$PKG_DIR/builder.error" ) &
+    BUILDER_PKG_PID=$!
   fi
   if [ "$ONE_STAGE" != "1" ]; then
   echo "stage B: package: emitting the stdlib package beside the CLI emit ..."
@@ -2410,8 +2498,6 @@ else
   # that changes puts a fresh ThinLTO cache key on every partition importing it.
   # medaka_rt.c stays in the LTO unit (taking it out cost ~7.7% of interpreter
   # runtime); only this generated file leaves. See "PARALLEL CODEGEN" above.
-  PROV_C="$WORK/provenance.c"
-  PROV_O="$WORK/provenance.o"
   # The fourth line is the compiler-only GC heap pre-expansion (runtime/medaka_rt.c
   # mdk_gc_init). 128 MiB: measured on this box, the trivial `check` and parser.mdk
   # `check` CPU drop ~20-30% at 128M-256M, while 16M-32M leave most of it behind.
@@ -2431,9 +2517,7 @@ else
   # moved, as stage A leaves it.
   CLI_EMITTER_FP="$FP_FULL"
   [ "$CLI_FP" = "$FP_COMPILER" ] || CLI_EMITTER_FP=""
-  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\nconst char mdk_emitter_fingerprint_str[] = "%s";\n#include "%s"\n' \
-    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$CLI_EMITTER_FP" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
-  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
+  if ! provenance_object "$CLI_EMITTER_FP"; then
     rm -f "$OUT_NEW"
     echo "FAIL (clang provenance.c): $(cat "$WORK/prov.err")"; exit 1
   fi
@@ -2489,15 +2573,20 @@ else
     fi
     PKG_WITH=""
     echo "stage B: package: $(cat "$PKG_DIR/summary")."
+    # See THE RUNTIME IN ONE STAGE. The emitter is the binary this build linked.
+    if [ -n "$BUILDER_PKG_PID" ]; then
+      if wait "$BUILDER_PKG_PID" && cmp -s "$PKG_DIR/builder.package" "$PKG_DIR/package"; then
+        echo "stage B: package: the builder, linked with another runtime/, prints the same IR for it as this tree's emitter."
+      else
+        echo "stage B: package: the builder, linked with another runtime/, prints other IR for it than this tree's emitter, so this build starts again with two stages."
+        iface_drop
+        rm -f "$OUT_NEW"
+        rm -rf "$WORK"
+        exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
+      fi
+    fi
     if cmp -s "$PKG_DIR/package.o" "$PKG_O"; then
       echo "stage B: package: the same object as the one linked."
-    elif runtime_unvouched; then
-      # See THE RUNTIME IN ONE STAGE. The emitter is the binary this build linked.
-      echo "stage B: package: it differs from the one linked, whose emitter ran on another runtime/. The builder may then print other IR than this tree's emitter does, so this build starts again with two stages."
-      iface_drop
-      rm -f "$OUT_NEW"
-      rm -rf "$WORK"
-      exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
     else
       PKG_O="$PKG_DIR/package.o"
       LINK_B_T0="$(date +%s)"
