@@ -23,6 +23,9 @@
 # Reports N/M passing; non-zero exit if any fixture diverges.  Opt-in skip (exit 2)
 # when the toolchain (wasm-tools / Node>=22 / clang) is unavailable, mirroring the
 # other native diff scripts.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 # Only ThinLTO is dropped: the oracle below stays -O2 for the deep TCO fixtures.
 export MEDAKA_NO_LTO="${MEDAKA_NO_LTO:-1}"

@@ -25,6 +25,9 @@
 # hand-wired, not part of the generated gates_N matrix), headroom over the
 # measured total so ordinary asset churn doesn't false-positive, while a
 # deliberate bloat (a stray file, a regressed dependency) still reds.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
