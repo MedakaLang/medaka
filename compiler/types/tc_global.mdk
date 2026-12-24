@@ -2969,32 +2969,7 @@ checkImplHeadRigidity mctx subject iface site before pins loc =
         (narrowsImplHeadMsg
           subject
           narrowed
-          (narrowedImplHead (writtenIfaceHere mctx iface).wiName site)
-          (not (anyList (rowInPartialType mctx) site.ibHeadMonos)))
-
--- Whether [m] applies a type to fewer arguments than it takes, one of them a row.
-rowInPartialType : ModuleCtx -> Mono -> Bool
-rowInPartialType mctx m =
-  let args = spineArgs m
-  let takes = match spineHeadMono m
-    TCon n o =>
-      map
-        listLen
-        (lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value)
-    _ => None
-  anyList (rowInPartialType mctx) args
-    || takes /= Some (listLen args) && isSome takes && anyList isRowMono args
-
-isRowMono : Mono -> Bool
-isRowMono m = match normalize m
-  TEff _ => True
-  _ => False
-
--- The arguments a type is applied to, the last first.
-spineArgs : Mono -> List Mono
-spineArgs m = match peelQual m
-  TApp f x => x :: spineArgs f
-  _ => []
+          (narrowedImplHead (writtenIfaceHere mctx iface).wiName site))
 
 -- A method variable an older binding now holds (`escapedVariables`): each use
 -- chooses it afresh, but that binding has one type.

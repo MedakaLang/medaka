@@ -903,7 +903,7 @@ krowSlotVarOccs : ModuleCtx ->
   List Ty ->
   List (String, List Atom)
 krowSlotVarOccs mctx scope perf h args = match lookupAssoc h scope
-  Some kinds if listLen kinds == listLen args =>
+  Some kinds if listLen args <= listLen kinds =>
     (if perf then krowArgVarAtoms mctx.mcGraph kinds [] args else [])
       ++ flatMap (argPerformableOccs mctx scope perf) args
   _ => flatMap (argPerformableOccs mctx scope perf) args

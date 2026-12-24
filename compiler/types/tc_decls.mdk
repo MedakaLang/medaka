@@ -1375,7 +1375,7 @@ rowArgAtomsVarApp : ModuleCtx ->
   List Ty ->
   Option (List (String, List Atom))
 rowArgAtomsVarApp mctx scope h args = match lookupAssoc h scope
-  Some kinds if listLen kinds == listLen args =>
+  Some kinds if listLen args <= listLen kinds =>
     Some
       (krowArgVarAtoms mctx.mcGraph kinds [] args
         ++ flatMap (rowArgAtomsIn mctx scope) args)
