@@ -446,6 +446,149 @@ selects "$blast_out" test/stdlib_wasm_suite_test.mdk "stdlib/toml.mdk"
 printf '%s\n' "$blast_out" | grep -q '^  INLANG .* compiler/tools/lint_test\.mdk$' ||
   fail "an edit of docs/ops/LINT-RULES.md does not select the test that compares it with the registry"
 
+# ── PREFLIGHT_INLANG_ONLY: the tests that reach the diff, and no gate ─────────────
+inlang_dry() {
+  printf '%s\n' "$1" > "$WORK/helper_changed.txt"
+  (cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_INLANG_ONLY=1 PREFLIGHT_INLANG_MAX="$2" \
+    PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1)
+}
+in_out="$(inlang_dry compiler/driver/loader.mdk 1000)"
+for test in compiler/driver/loader_test.mdk compiler/tools/test_pins_report_test.mdk; do
+  printf '%s\n' "$in_out" | grep -Fxq "  INLANG    ./medaka test $test" ||
+    fail "an edit of the loader does not select $test, which imports it at some distance"
+done
+[ "$(printf '%s\n' "$in_out" | grep '^  GATE ')" = "  GATE      arch_boundaries" ] ||
+  fail "the in-language mode names another gate than arch_boundaries for a compiler edit"
+in_out="$(inlang_dry compiler/driver/loader.mdk 1)"
+[ "$(printf '%s\n' "$in_out" | grep -c '^  INLANG ')" -eq 1 ] &&
+  printf '%s\n' "$in_out" | grep -q '^  NOT RUN: [1-9][0-9]* more .* PREFLIGHT_INLANG_MAX=1;' ||
+  fail "PREFLIGHT_INLANG_MAX=1 does not stop at one importer, or does not say what it left out"
+inlang_dry compiler/support/manifest.mdk 1000 |
+  grep -Fxq '  INLANG    ./medaka test --native test/compiler_module_roster_test.mdk' ||
+  fail "an edit of a module the doctest roster names does not select the roster"
+in_out="$(inlang_dry compiler/types/repr_test.mdk 0)"
+printf '%s\n' "$in_out" | grep -Fxq '  INLANG    ./medaka test compiler/types/repr_test.mdk' ||
+  fail "the in-language mode's limit left out a changed test"
+printf '%s\n' "$in_out" | grep -q '^  GATE ' &&
+  fail "the in-language mode runs arch_boundaries for a test module alone"
+
+# The run itself, on a stub binary that does with a test file what the file says.
+INRUN="$WORK/inrun"
+mkdir -p "$INRUN/test" "$INRUN/stdlib"
+cp "$ROOT/test/preflight.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/gate_native_rows.sh" "$INRUN/test/"
+cat > "$INRUN/medaka" <<'EOF'
+#!/bin/sh
+[ "$1" = test ] || exit 0
+shift
+for f in "$@"; do . "./$f"; echo "$f: 1/1 passed"; done
+EOF
+chmod +x "$INRUN/medaka"
+printf '# inlang-steps: begin\ninlang-a:\n\t./medaka test a.txt b.txt\n# inlang-steps: end\n' > "$INRUN/Makefile"
+printf 'a.txt\nb.txt\n' > "$WORK/helper_changed.txt"
+git -C "$INRUN" init -q .
+# inlang_run WANT_EXIT WANT_LINE LABEL B: what b.txt says is B.
+inlang_run() {
+  printf '%s\n' "$4" > "$INRUN/b.txt"
+  : > "$INRUN/a.txt"
+  _got="$(cd "$INRUN" && PREFLIGHT_INLANG_ONLY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1)"
+  _rc=$?
+  [ "$_rc" -eq "$1" ] && printf '%s\n' "$_got" | grep -Fqx "$2" || fail "in-language mode, $3: exit $_rc: $_got"
+}
+inlang_run 0 "b.txt: 1/1 passed" "two green files" ':'
+inlang_run 1 "why" "a red file" 'echo why; exit 1'
+inlang_run 1 "a.txt: 1/1 passed" "a command that is killed" 'kill -9 $PPID; exit 1'
+
+# ── The record of a pass, and whose red a red gate is ────────────────────────────
+#
+#   F(origin/main) ── H(HEAD)       both_red is red at F and H, mine at H alone.
+#
+# The build and the oracles are stubs; run_gates.sh is the real one.
+PASSES="$WORK/passes"
+passes_setup() {
+  mkdir -p "$PASSES/test" && cd "$PASSES" || return 1
+  git init -q . || return 1
+  git symbolic-ref HEAD refs/heads/main || return 1
+  git config user.email preflight@test.invalid || return 1
+  git config user.name preflight || return 1
+  git config commit.gpgsign false || return 1
+  cp "$ROOT/test/preflight.sh" "$ROOT/test/gate_vs_base.sh" "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" \
+    "$ROOT/test/lib_stale_warning.sh" "$ROOT/test/gate_native_rows.sh" test/ || return 1
+  printf 'medaka:\n\t@touch built\n# inlang-steps: begin\n# inlang-steps: end\n' > Makefile
+  printf 'built\n' > .gitignore
+  printf '#!/bin/sh\nexit 0\n' > test/build_oracles.sh
+  for g in watched both_red mine; do
+    printf '[[gate]]\nname = "%s"\nrun = "test/%s.sh"\ntiers = ["merge"]\nsources = ["%s.txt"]\n' "$g" "$g" "$g"
+  done > test/gates.toml
+  cd test || return 1
+  printf '#!/bin/sh\ngrep -q good "$(dirname "$0")/../watched.txt"\n' > watched.sh
+  printf '#!/bin/sh\nexit 1\n' > both_red.sh
+  printf '#!/bin/sh\n[ ! -f "$(dirname "$0")/../mine.txt" ]\n' > mine.sh
+  printf '#!/bin/sh\necho "build the oracle first"; exit 2\n' > no_oracle.sh
+  printf '#!/bin/sh\ntouch "%s/slow"; sleep 60\n' "$WORK" > slow.sh
+  cd .. || return 1
+  echo good > watched.txt
+  git add . && git commit -qm F || return 1
+  git update-ref refs/remotes/origin/main HEAD || return 1
+  echo still good >> watched.txt
+  git commit -qam H || return 1
+}
+passes_setup || {
+  echo "FAIL: could not build the repo for the pass and base cases, so they did not run."
+  exit 1
+}
+record="$PASSES/.git/preflight-ok/$(git -C "$PASSES" rev-parse HEAD)"
+PREFLIGHT_DRY=1 sh test/preflight.sh >/dev/null 2>&1
+[ ! -f "$record" ] || fail "a dry run recorded a pass"
+echo '# edit' >> Makefile
+sh test/preflight.sh >/dev/null 2>&1 || fail "preflight is red on the synthetic green branch"
+[ ! -f "$record" ] || fail "a pass over an edited tree was recorded for its commit"
+git checkout -q -- Makefile
+sh test/preflight.sh HEAD >/dev/null 2>&1
+[ ! -f "$record" ] || fail "a run over less than the branch's diff recorded a pass"
+sh test/preflight.sh >/dev/null 2>&1
+[ -f "$record" ] || fail "a green preflight left no record for scripts/pr.sh land"
+echo bad > watched.txt
+touch mine.txt
+(cd test && printf '#!/bin/sh\nexit 1\n' > fresh.sh)
+git add . && git commit -qm red
+record="$PASSES/.git/preflight-ok/$(git rev-parse HEAD)"
+sh test/preflight.sh >/dev/null 2>&1 && fail "preflight is green on the synthetic red branch"
+[ ! -f "$record" ] || fail "a red preflight recorded a pass"
+
+# vs_base WANT_EXIT WANT_VERDICTS GATE...
+vs_base() {
+  _want="$1"; _lines="$2"; shift 2
+  _before="$(git status --porcelain --ignored; git rev-parse HEAD)"
+  _got="$(sh test/preflight.sh --vs-base "$@" 2>"$WORK/vs_err")"
+  _rc=$?
+  _said="$(printf '%s\n' "$_got" | sed -n 's/^vs-base: \([A-Z]* [a-z_]*\)$/\1/p' | tr '\n' ',')"
+  [ "$_rc $_said" = "$_want $_lines" ] ||
+    fail "--vs-base $*: exit and verdicts '$_rc $_said', should be '$_want $_lines': $_got $(cat "$WORK/vs_err")"
+  [ "$_before" = "$(git status --porcelain --ignored; git rev-parse HEAD)" ] || fail "--vs-base $* touched the caller's tree"
+  [ "$(git worktree list | wc -l)" -eq 1 ] || fail "--vs-base $* left its worktree"
+}
+rm -f built
+vs_base 0 "BASE both_red," both_red
+vs_base 1 "BASE both_red,OURS mine,OURS fresh," both_red mine fresh
+vs_base 1 "OURS watched," --base origin/main watched
+vs_base 2 "UNKNOWN no_oracle," no_oracle
+vs_base 2 "" no_such_gate
+vs_base 2 "" --base no-such-ref mine
+# A signal to the script alone ends the gate it is running and removes the worktree.
+scratch="$WORK/vs_scratch"
+mkdir "$scratch"
+TMPDIR="$scratch" sh test/preflight.sh --vs-base slow >/dev/null 2>&1 &
+vs_pid=$!
+tries=0
+until [ -f "$WORK/slow" ] || [ "$tries" -ge 60 ]; do sleep 1; tries=$((tries + 1)); done
+[ -f "$WORK/slow" ] || fail "--vs-base did not start the slow gate"
+kill -TERM "$vs_pid"
+wait "$vs_pid"
+[ $? -eq 143 ] || fail "--vs-base under SIGTERM does not exit 143"
+[ "$(git worktree list | wc -l)" -eq 1 ] && ! ls "$scratch"/medaka-vs-base.* >/dev/null 2>&1 ||
+  fail "--vs-base under SIGTERM left its worktree"
+cd "$WORK" || exit 1
+
 # ── The denominator counts native gates as well as scripts ───────────────────────
 printf 'stdlib/list.mdk\n' > "$WORK/helper_changed.txt"
 count_line="$(cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1 | sed -n 's/^── would run \([0-9]*\) of \([0-9]*\) gate(s).*/\1 \2/p')"
@@ -653,4 +796,4 @@ if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1
 fi
-echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, when the interface files are left alone, and a kept set of them)"
+echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, when the interface files are left alone, a kept set of them, the in-language mode, the record of a pass, and --vs-base)"
