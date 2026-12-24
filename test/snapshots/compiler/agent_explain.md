@@ -1,5 +1,5 @@
 # META
-source_lines=144
+source_lines=150
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_explain.mdk — which interface dispatches a source position belongs
@@ -72,6 +72,12 @@ explainAt observed place = match observed.obSites
         NotKnown
           (map (judged observed) (filter (near place) some))
           (length some)
+
+{- | Every dispatch the check recorded for the module, each with what may be said of
+   it, or `None` where the check recorded nothing of the module. -}
+export
+explainAll : Observation -> Option (List Finding)
+explainAll observed = map (map (judged observed)) observed.obSites
 
 judged : Observation -> DispatchSite -> Finding
 judged observed site =
@@ -159,6 +165,8 @@ usedMethod use = usedName use
 (DData Public "Failure" () ((variant "Failure" (ConPos (TyApp (TyCon "Option") (TyCon "Goal")) (TyCon "NoEvidenceReason")))) ())
 (DTypeSig true "explainAt" (TyFun (TyCon "Observation") (TyFun (TyCon "Place") (TyCon "Answer"))))
 (DFunDef false "explainAt" ((PVar "observed") (PVar "place")) (EMatch (EFieldAccess (EVar "observed") "obSites") (arm (PCon "None") () (EIf (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0))) (EVar "ErrorsHide") (EVar "NotObserved"))) (arm (PCon "Some" (PVar "sites")) () (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "filter") (EApp (EVar "writtenAt") (EVar "place"))) (EVar "sites"))) (DoLet false false (PVar "named") (EIf (EApp (EVar "isEmpty") (EVar "here")) (EApp (EApp (EVar "filter") (EApp (EVar "namedOnly") (EFieldAccess (EVar "place") "plToken"))) (EVar "sites")) (EListLit))) (DoExpr (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "here")) (EApp (EVar "isEmpty") (EVar "named")))) (EApp (EApp (EVar "Dispatches") (EApp (EApp (EVar "map") (EApp (EVar "judged") (EVar "observed"))) (EVar "here"))) (EApp (EApp (EVar "map") (EApp (EVar "judged") (EVar "observed"))) (EVar "named"))) (EIf (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0))) (EVar "ErrorsHide") (EMatch (EApp (EApp (EVar "filter") (EApp (EVar "mayStandFor") (EFieldAccess (EVar "place") "plToken"))) (EVar "sites")) (arm (PList) () (EVar "NoDispatch")) (arm (PVar "some") () (EApp (EApp (EVar "NotKnown") (EApp (EApp (EVar "map") (EApp (EVar "judged") (EVar "observed"))) (EApp (EApp (EVar "filter") (EApp (EVar "near") (EVar "place"))) (EVar "some")))) (EApp (EVar "length") (EVar "some"))))))))))))
+(DTypeSig true "explainAll" (TyFun (TyCon "Observation") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Finding")))))
+(DFunDef false "explainAll" ((PVar "observed")) (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EVar "judged") (EVar "observed")))) (EFieldAccess (EVar "observed") "obSites")))
 (DTypeSig false "judged" (TyFun (TyCon "Observation") (TyFun (TyCon "DispatchSite") (TyCon "Finding"))))
 (DFunDef false "judged" ((PVar "observed") (PVar "site")) (EApp (EApp (EVar "Finding") (EVar "site")) (EApp (EApp (EApp (EVar "verdictOn") (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0)))) (EFieldAccess (EVar "site") "dsGoal")) (EFieldAccess (EVar "site") "dsEvidence"))))
 (DTypeSig true "verdictOn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Goal")) (TyFun (TyCon "Evidence") (TyCon "Verdict")))))
@@ -201,6 +209,8 @@ usedMethod use = usedName use
 (DData Public "Failure" () ((variant "Failure" (ConPos (TyApp (TyCon "Option") (TyCon "Goal")) (TyCon "NoEvidenceReason")))) ())
 (DTypeSig true "explainAt" (TyFun (TyCon "Observation") (TyFun (TyCon "Place") (TyCon "Answer"))))
 (DFunDef false "explainAt" ((PVar "observed") (PVar "place")) (EMatch (EFieldAccess (EVar "observed") "obSites") (arm (PCon "None") () (EIf (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0))) (EVar "ErrorsHide") (EVar "NotObserved"))) (arm (PCon "Some" (PVar "sites")) () (EBlock (DoLet false false (PVar "here") (EApp (EApp (EMethodRef "filter") (EApp (EVar "writtenAt") (EVar "place"))) (EVar "sites"))) (DoLet false false (PVar "named") (EIf (EApp (EMethodRef "isEmpty") (EVar "here")) (EApp (EApp (EMethodRef "filter") (EApp (EVar "namedOnly") (EFieldAccess (EVar "place") "plToken"))) (EVar "sites")) (EListLit))) (DoExpr (EIf (EApp (EVar "not") (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "here")) (EApp (EMethodRef "isEmpty") (EVar "named")))) (EApp (EApp (EVar "Dispatches") (EApp (EApp (EMethodRef "map") (EApp (EVar "judged") (EVar "observed"))) (EVar "here"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "judged") (EVar "observed"))) (EVar "named"))) (EIf (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0))) (EVar "ErrorsHide") (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EVar "mayStandFor") (EFieldAccess (EVar "place") "plToken"))) (EVar "sites")) (arm (PList) () (EVar "NoDispatch")) (arm (PVar "some") () (EApp (EApp (EVar "NotKnown") (EApp (EApp (EMethodRef "map") (EApp (EVar "judged") (EVar "observed"))) (EApp (EApp (EMethodRef "filter") (EApp (EVar "near") (EVar "place"))) (EVar "some")))) (EApp (EMethodRef "length") (EVar "some"))))))))))))
+(DTypeSig true "explainAll" (TyFun (TyCon "Observation") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Finding")))))
+(DFunDef false "explainAll" ((PVar "observed")) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EVar "judged") (EVar "observed")))) (EFieldAccess (EVar "observed") "obSites")))
 (DTypeSig false "judged" (TyFun (TyCon "Observation") (TyFun (TyCon "DispatchSite") (TyCon "Finding"))))
 (DFunDef false "judged" ((PVar "observed") (PVar "site")) (EApp (EApp (EVar "Finding") (EVar "site")) (EApp (EApp (EApp (EVar "verdictOn") (EBinOp ">" (EFieldAccess (EVar "observed") "obErrors") (ELit (LInt 0)))) (EFieldAccess (EVar "site") "dsGoal")) (EFieldAccess (EVar "site") "dsEvidence"))))
 (DTypeSig true "verdictOn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Goal")) (TyFun (TyCon "Evidence") (TyCon "Verdict")))))

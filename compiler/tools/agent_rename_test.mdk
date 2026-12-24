@@ -20,7 +20,7 @@ import test.{
 }
 import test_process.{boundedVerb, medakaBin}
 import frontend.ast.{Loc(..)}
-import tools.agent_rename.{Refusal(..), Rename(..), planRename}
+import tools.agent_rename.{Refusal(..), Rename(..), planRename, withProse}
 import tools.agent_symbols.{
   Answer(..), Site(..), Snapshot, Target, identifierTokens, newSession,
   openSnapshot, sourceText, targetAt, tokenAt
@@ -472,6 +472,172 @@ renameCase snap dir (about, place, new, want) = match planAt snap dir place new
       "refused: \{r.rfCode}: \{r.rfWhy} at \{join " | " (map (shown snap) r.rfPlaces)}",
   )
 
+-- A doctest's expression is code: `side` is used in a line comment, in a block comment
+-- on a continued line, and behind a qualifier that only a doctest writes.  The module's
+-- own qualifier is not bound in it, so that example names nothing and is left as text.
+doctested : List (String, String)
+doctested = [
+  (
+    "shapes.mdk",
+    "import map.{Map, entries}\n\n-- The side of a square.\n--\n-- > side 2\n-- 2\n--\n-- > length (entries (Map.fromList [(side 1, 2)]))\n-- 1\nexport side : Int -> Int\nside n = n\n\n{- | Twice the side.\n\n   > twice\n   >   (side 2)\n   4\n\n   > Shapes.side 3\n   3\n-}\nexport twice : Int -> Int\ntwice n = side n + side n\n",
+  ),
+]
+
+test "a rename edits the doctests that use the name, and lists the one that names nothing" = inProject
+  doctested
+  (dir =>
+    let snap = snapshotOf dir
+    match planAt snap dir "shapes.mdk: ^side n = n" "edge"
+      Err r => [("renamed", fail "refused: \{r.rfCode}: \{r.rfWhy}")]
+      Ok r => [
+        (
+          "the edits",
+          expectEqual
+            (sort [
+              "shapes.mdk: -- > edge 2",
+              "shapes.mdk: -- > length (entries (Map.fromList [(edge 1, 2)]))",
+              "shapes.mdk: export edge : Int -> Int",
+              "shapes.mdk: edge n = n",
+              "shapes.mdk:    >   (edge 2)",
+              "shapes.mdk: twice n = edge n + edge n",
+            ])
+            (sort (flatMap changedLines r.rnEdits)),
+        ),
+        (
+          "the places left as text",
+          expectEqual
+            [3, 13, 19]
+            (sort (map ((Site _ (Loc _ line _ _ _)) => line) r.rnMentions)),
+        ),
+      ])
+
+-- `stepCount` is in a comment twice, in a string a program reads, in the title of its
+-- test, and in a comment of a file that has a `stepCount` of its own.  `side` is a word
+-- of a sentence once and written as code once.
+prose : List (String, String)
+prose = [
+  (
+    "walker.mdk",
+    "-- `stepCount` is how far a walk went; stepCount is not reset.\nexport stepCount : Int -> Int\nstepCount n = n + 1\n\nexport label : String\nlabel = \"stepCount\"\n",
+  ),
+  (
+    "walker_test.mdk",
+    "import walker.{stepCount}\nimport test.{expectEqual}\n\ntest \"stepCount adds one\" = expectEqual 2 (stepCount 1)\n",
+  ),
+  (
+    "strider.mdk",
+    "-- This one has a stepCount of its own.\nexport stepCount : Int -> Int\nstepCount n = n\n",
+  ),
+  (
+    "square.mdk",
+    "-- The side of a square, as `side` gives it.\nexport side : Int -> Int\nside n = n\n",
+  ),
+]
+
+linesOf : List Site -> List String
+linesOf sites =
+  sort
+    (map
+      ((Site path (Loc _ line _ _ _)) => "\{baseName path}:\{intToString line}")
+      sites)
+
+proseCases : String -> <IO> List (String, Expectation)
+proseCases dir =
+  let snap = snapshotOf dir
+  let changed plan = sort (flatMap changedLines plan.rnEdits)
+  let compound =
+    match planAt snap dir "walker.mdk: ^stepCount n = n + 1" "paceCount"
+      Err r => [("a compound name", fail "refused: \{r.rfCode}: \{r.rfWhy}")]
+      Ok plan => [
+        (
+          "every place that holds the word",
+          expectEqual
+            [
+              "strider.mdk:1", "walker.mdk:1", "walker.mdk:1", "walker.mdk:6",
+              "walker_test.mdk:4"
+            ]
+            (linesOf plan.rnMentions),
+        ),
+        (
+          "those that can only be the renamed name",
+          expectEqual
+            ["walker.mdk:1", "walker.mdk:1", "walker_test.mdk:4"]
+            (linesOf plan.rnStale),
+        ),
+        (
+          "a comment and a test title follow, a string and another file's comment stay",
+          expectAll [
+            expectEqual
+              (sort [
+                "walker.mdk: -- `paceCount` is how far a walk went; paceCount is not reset.",
+                "walker.mdk: export paceCount : Int -> Int",
+                "walker.mdk: paceCount n = n + 1",
+                "walker_test.mdk: import walker.{paceCount}",
+                "walker_test.mdk: test \"paceCount adds one\" = expectEqual 2 (paceCount 1)",
+              ])
+              (changed (withProse False plan)),
+            expectEqual
+              ["strider.mdk:1", "walker.mdk:6"]
+              (linesOf (withProse False plan).rnMentions),
+          ],
+        ),
+      ]
+  let plain = match planAt snap dir "square.mdk: ^side n = n" "edge"
+    Err r => [("a plain word", fail "refused: \{r.rfCode}: \{r.rfWhy}")]
+    Ok plan => [
+      (
+        "a word of a sentence stays, the one written as code follows",
+        expectEqual
+          (sort [
+            "square.mdk: -- The side of a square, as `edge` gives it.",
+            "square.mdk: export edge : Int -> Int",
+            "square.mdk: edge n = n",
+          ])
+          (changed (withProse False plan)),
+      ),
+      (
+        "asked for, every such place follows",
+        expectEqual
+          (sort [
+            "square.mdk: -- The edge of a square, as `edge` gives it.",
+            "square.mdk: export edge : Int -> Int",
+            "square.mdk: edge n = n",
+          ])
+          (changed (withProse True plan)),
+      ),
+    ]
+  compound ++ plain
+
+test "a comment or a test title that can only name the renamed binder follows it" =
+  inProject prose proseCases
+
+-- A pin names a test by its title, so a pinned title is not one a rename may edit.
+pinnedTitle : String -> <IO> List (String, Expectation)
+pinnedTitle dir =
+  match (planAt
+    (snapshotOf dir)
+    dir
+    "walker.mdk: ^stepCount n = n + 1"
+    "paceCount")
+    Err r => [("pinned", fail "refused: \{r.rfCode}: \{r.rfWhy}")]
+    Ok plan => [
+      (
+        "the title a pin names is not stale",
+        expectEqual ["walker.mdk:1", "walker.mdk:1"] (linesOf plan.rnStale),
+      ),
+    ]
+
+test "a test title that a pin names stays" =
+  inProject
+    (prose
+      ++ [
+        (
+          "medaka-test-pins.toml",
+          "version = 1\n\n[[pin]]\nfile = \"walker_test.mdk\"\nkind = \"test\"\nname = \"stepCount adds one\"\nissue = 1\n",
+        ),
+      ])
+    pinnedTitle
+
 test "a renamed program prints what it printed" = inProject [] (dir =>
   let before = runMain dir
   ("the program", expectTextContainsAll ["😀 10 6 3"] before)
@@ -908,8 +1074,11 @@ test "medaka_rename answers with the edits, their digests and the delta, or refu
       ("nothing new", expectEqual (jArray []) (field "new" doc)),
       ("complete", expectEqual JNull (field "incomplete" doc)),
       (
-        "the comment's word is told, not changed",
-        expectEqual (JInt 1) (field "mentionCount" doc),
+        "the comment that writes the name as code follows",
+        expectAll [
+          expectEqual (JInt 0) (field "mentionCount" doc),
+          expectEqual (JInt 1) (field "mentionsEdited" doc),
+        ],
       ),
       (
         "a clash only a check sees",

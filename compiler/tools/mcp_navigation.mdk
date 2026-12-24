@@ -11,7 +11,7 @@
 
 import frontend.ast.{Loc(..)}
 import json.{Json(..), asInt, get, jArray, jObject}
-import list.{drop, last, lookup, sortOn, span, take}
+import list.{drop, last, lookup, sortOn, span, take, unique}
 import char.{toUpperAscii}
 import string.{chars, fromChars, join, lines, split, stripSuffix, trim}
 import support.path.{hostTextAt}
@@ -19,48 +19,14 @@ import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
 }
 import tools.agent_symbols.{
-  Answer(..),
-  Coverage(..),
-  Detail(..),
-  Filter(..),
-  HandleError(..),
-  Implementation(..),
-  References(..),
-  Scope(..),
-  Session,
-  Site(..),
-  Snapshot,
-  Symbol(..),
-  SymbolKind(..),
-  Target(..),
-  Tok(..),
-  coverageOf,
-  declarationText,
-  definitionSite,
-  detailsOf,
-  handleOf,
-  identifierTokens,
-  implementations,
-  implSubjects,
-  isUnaccounted,
-  manifests,
-  kindName,
-  lineAt,
-  named,
-  openSnapshot,
-  pathInSnapshot,
-  references,
-  resolveHandle,
-  search,
-  siteOrder,
-  snapshotId,
-  snapshotRoot,
-  sourceText,
-  symbolKinds,
-  targetAt,
-  tokenAt,
-  tokensOnLine,
-  unaccounted,
+  Answer(..), Coverage(..), Detail(..), Filter(..), HandleError(..),
+  Implementation(..), References(..), Scope(..), Session, Site(..), Snapshot,
+  Symbol(..), SymbolKind(..), Target(..), Tok(..), coverageOf, declarationText,
+  codeTokens, definitionSite, detailsOf, handleOf, implementations,
+  implSubjects, isUnaccounted, manifests, kindName, lineAt, named, openSnapshot,
+  pathInSnapshot, references, resolveHandle, search, siteOrder, snapshotId,
+  snapshotRoot, sourceText, symbolKinds, targetAt, tokenAt, tokensOnLine,
+  unaccounted, allSymbols
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -74,7 +40,7 @@ placeProperties = [
   property
     "name"
     "string"
-    "A declared name. To narrow it, write its module, its owner or a kind before it: `map.get`, `Gate.name`, `field Gate.name`.",
+    "A declared name. To narrow it, write its module, its owner or a kind before it: `map.get`, `Map.get`, `Gate.name`, `field Gate.name`.",
   property
     "file"
     "string"
@@ -104,7 +70,7 @@ findSchema =
         property
           "what"
           "string"
-          "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\".",
+          "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\". With a `file` alone, \"uses\": how much other files use each of its exports.",
         property
           "query"
           "string"
@@ -185,13 +151,44 @@ subjectOf tool session stdlibDir args = match textField "handle" args
       let name = match (named snap written, textField "file" args)
         ([], Some file) => unqualified snap file written
         _ => written
-      match named snap name
+      match declaredIn snap (textField "file" args) (named snap name)
         [] =>
           Err
-            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
+            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. \{nearNames snap name}"
         [symbol] => Ok (BySymbol snap symbol)
         several => Ok (Undecided snap (trim name) several)
     _ => map ByPlace (placeOf tool session stdlibDir args)
+
+-- What to say beside a name that nothing declares: the declared names that hold it, as
+-- a search by part finds them, each written as the `name` that means it.
+nearNames : Snapshot -> String -> String
+nearNames snap name =
+  let part = optionOr name (last (split "." (trim name)))
+  let found =
+    search snap Filter { fiText = part, fiKind = None, fiScope = Everywhere }
+  match take nearMost found
+    [] =>
+      "medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
+    near =>
+      let more =
+        if length found > nearMost then
+          ", and \{intToString (length found - nearMost)} more (medaka_find {\"query\": \"\{part}\"} lists them)"
+        else
+          ""
+      "Declared names that hold `\{part}`: \{join ", " (map (addressOf found) near)}\{more}. Call again with one of them; a local is addressed by `file`, `line` and `symbol`"
+
+-- How many near names a miss lists.
+nearMost : Int
+nearMost = 8
+
+-- Of several declarations of one name, those that [file] declares, when it declares
+-- any: the file a caller names beside a name says which of them is meant.
+declaredIn : Snapshot -> Option String -> List Symbol -> <FileRead> List Symbol
+declaredIn snap file symbols = match andThen file (pathInSnapshot snap)
+  None => symbols
+  Some path => match filter (s => pathOfSite s.sySite == path) symbols
+    [] => symbols
+    here => here
 
 -- [name] with the qualifier that an import of [file] binds written as the module it
 -- stands for: under `import map as M`, `M.get` is `map.get`, and under any import of
@@ -298,7 +295,7 @@ placeOf tool session stdlibDir args = match (
         Err "\{tool}: '\{file}' is not a .mdk file of the project it is in"
       Some path =>
         let text = optionOr "" (sourceText snap path)
-        let tokens = identifierTokens text
+        let tokens = codeTokens text
         Ok Place {
           plSnap = snap,
           plFile = file,
@@ -316,13 +313,22 @@ placeOf tool session stdlibDir args = match (
 -- the column chooses among its places on the line, so a column counted from 1 or in
 -- other units still finds the name.
 atOf : String -> Json -> Result String (At, Option Int)
-atOf tool args = match (intField "col" args, textField "symbol" args)
+atOf tool args = match (intField "col" args, nameOnLine args)
   (Some col, Some name) => Ok (AtName name, Some col)
   (None, None) =>
     Err
       "\{tool}: missing argument — provide 'col' (integer) or 'symbol' (string)"
   (Some col, None) => Ok (AtColumn col, None)
   (None, Some name) => Ok (AtName name, None)
+
+-- The name a call with a `line` looks for on it: its `symbol`, or else the last part
+-- of its `name`, so that a `name` given with a `line` is found there.
+nameOnLine : Json -> Option String
+nameOnLine args = match textField "symbol" args
+  Some symbol => Some symbol
+  None => andThen (textField "name" args) (written => andThen (last
+    (split " " (trim written))) (w =>
+    last (split "." w)))
 
 -- The place among [tokens], those of the line, that a name with a column means: the
 -- name's nearest to the column.  A name the line does not have stays a name, for the
@@ -463,7 +469,7 @@ columnOf index tok =
 export
 identifiersOnLine : String -> Int -> List (String, Int)
 identifiersOnLine text line =
-  columnsOf text (tokensOnLine (identifierTokens text) line)
+  columnsOf text (tokensOnLine (codeTokens text) line)
 
 columnsOf : String -> List Tok -> List (String, Int)
 columnsOf text tokens =
@@ -656,6 +662,107 @@ targetRow _ _ (OfLocal _ name) =
 
 -- ── medaka_find ────────────────────────────────────────────────────────
 
+{- | How much the project's other files use what [file] exports, as a text and the
+   document it says: an agent asks this before it removes an `export`, or to see what
+   of a module is dead.  An import of a name counts as a use of it.
+
+   A name is said to be used nowhere only where the index accounts for every place
+   spelled like it; otherwise it is listed apart, with the number of places in doubt. -}
+export
+fileUsesReply : Session -> String -> Json -> <IO> Result String (String, Json)
+fileUsesReply session stdlibDir args = match textField "file" args
+  None => Err "medaka_find: the uses of a file's exports need the `file`"
+  Some file =>
+    let snap = openSnapshot session stdlibDir file
+    match pathInSnapshot snap file
+      None =>
+        Err "medaka_find: '\{file}' is not a .mdk file of the project it is in"
+      Some path =>
+        let declared =
+          filter (s => pathOfSite s.sySite == path) (allSymbols snap)
+        let rows =
+          map (usedElsewhere snap path) (filter (s => s.syPublic) declared)
+        let unused = filter (r => r.euUses == 0 && r.euDoubtful == 0) rows
+        let doubtful = filter (r => r.euUses == 0 && r.euDoubtful > 0) rows
+        let used = filter (r => r.euUses > 0) rows
+        let named r =
+          let owned =
+            option
+              r.euSymbol.syName
+              (owner => "\{owner}.\{r.euSymbol.syName}")
+              r.euSymbol.syOwner
+          match r.euSymbol.syKind
+            KindValue => owned
+            kind => "\{owned} (\{kindName kind})"
+        let section title found render = match found
+          [] => []
+          _ => "\{title} (\{intToString (length found)}):" :: render found
+        let text =
+          join
+            "\n"
+            ("\{file} exports \{intToString (length rows)} names. Their uses in the other files of the project at \{snapshotRoot snap}, an import of a name counted as a use:"
+              :: section "Used by no other file" unused (found => [
+                  "  \{join ", " (map named found)}",
+                ])
+                ++ section
+                  "Not decided"
+                  doubtful
+                  (map (r =>
+                    "  \{named r}: \{intToString r.euDoubtful} places elsewhere are spelled like it and the index does not say what they mean"))
+                ++ section
+                  "Used by other files"
+                  used
+                  (map (r =>
+                    "  \{named r}: \{intToString r.euUses} in \{counted r.euFiles "file" "files"}")))
+        let row r = jObject [
+          ("name", JString r.euSymbol.syName),
+          ("kind", JString (kindName r.euSymbol.syKind)),
+          ("uses", JInt r.euUses),
+          ("files", JInt r.euFiles),
+          ("doubtful", JInt r.euDoubtful),
+        ]
+        Ok (
+          text,
+          jObject [
+            ("file", JString file),
+            ("exports", jArray (map row rows)),
+            ("private", JInt (length declared - length rows)),
+          ],
+        )
+
+-- What the other files of a project make of one export of a file.
+data ExportUse = ExportUse {
+  euSymbol : Symbol,
+  euUses : Int,
+  euFiles : Int,
+  -- places elsewhere spelled like it that the index does not account for
+  euDoubtful : Int,
+}
+
+usedElsewhere : Snapshot -> String -> Symbol -> ExportUse
+usedElsewhere snap path s =
+  let found = references snap False (OfSymbol s)
+  let elsewhere = filter (site => pathOfSite site /= path)
+  let sites =
+    elsewhere
+      (mergeSites (mergeSites found.rfSites found.rfOperators) found.rfImports)
+  ExportUse {
+    euSymbol = s,
+    euUses = length sites,
+    euFiles = length (unique (map pathOfSite sites)),
+    euDoubtful =
+      length (elsewhere found.rfPossible)
+        + length (elsewhere found.rfUnaccounted)
+        + length (elsewhere (map fst found.rfUnplaced)),
+  }
+
+pathOfSite : Site -> String
+pathOfSite (Site path _) = path
+
+counted : Int -> String -> String -> String
+counted 1 one _ = "1 \{one}"
+counted n _ many = "\{intToString n} \{many}"
+
 -- [readers] decides the uses of a field's name that the index cannot: `None` where it
 -- decides nothing.
 export
@@ -737,11 +844,23 @@ referencesOf snap limit target found elsewhere =
   let decided = match elsewhere
     0 => []
     n => [("otherRecordsUses", JInt n)]
-  if isEmpty missing && isEmpty decided then
+  -- Said only of a search that left nothing undecided.  The library's own files are
+  -- not listed, so a name of it may have no place here.
+  let unused = match (total, target)
+    (0, OfSymbol s) if isEmpty missing => [
+      (
+        "unused",
+        JString
+          "the \{kindName s.syKind} `\{s.syName}` of \{if s.syLibrary then "the library's " else ""}`\{s.syModule}`",
+      ),
+    ]
+    _ => []
+  if isEmpty missing && isEmpty decided && isEmpty unused then
     rows
   else
     jObject
       ([("locations", rows)]
+        ++ unused
         ++ decided
         ++ (if isEmpty missing then [] else [("incomplete", jObject missing)]))
 
