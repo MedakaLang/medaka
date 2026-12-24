@@ -57,7 +57,8 @@ import types.target_profile.{
   selectedProfile,
 }
 import ir.dce.{
-  ReachRoots(..), reachedExternChains, reachedExternRoutes, runtimeUnit
+  ReachRoots(..), declaresBuiltins, reachedExternChains, reachedExternRoutes,
+  runtimeUnit
 }
 import types.effect_rows.{Atom}
 import types.effect_policy.{PolicyVerdict(..), ofLabel, refusedLike}
@@ -790,7 +791,7 @@ builtinRefusals terms profile file paths analysis =
       analysis
       (filter
         (r =>
-          fst (fst r) == runtimeUnit
+          declaresBuiltins (fst (fst r))
             && not (startedOnVm terms column (routeBuiltin r)))
         (dedupBy routeBuiltin routes))
   else

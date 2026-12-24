@@ -24,7 +24,9 @@ import types.effect_policy.{
   topNames, viaChain, allOk
 }
 import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..)}
-import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
+import ir.dce.{
+  ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
+}
 -- compiler/tools/check_policy.mdk — the native `medaka check-policy` capability
 -- policy checker (WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md).
 --
@@ -358,7 +360,7 @@ unprovidedExterns fnName target =
       (startingAt fnName target.tiModules)
   -- A foreign function spelled like a built-in is not the built-in.
   let stubbed (mid, n) =
-    omHasKey n provided && (mid == runtimeUnit || isNone (runtimeAbi n))
+    omHasKey n provided && (declaresBuiltins mid || isNone (runtimeAbi n))
   unique (map snd (filter (key => not (stubbed key)) (map fst routes)))
 
 definedName : Decl -> Option String
