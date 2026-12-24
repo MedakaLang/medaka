@@ -308,6 +308,12 @@ python3 scripts/mcp_bench/evaluate.py run --root /var/tmp/mcp-eval-2 --label sea
 
 Then `judge` and `report`, each with the same `--root` and `--label`.
 
+This is the series of [the second evaluation](../../docs/findings/mcp-second-evaluation/REPORT.md).
+Before a series, run `evaluate.py check` with the toolchain under test: it exits 1 when a
+reference solution fails. The workspace trees under `--root` are sources of one commit, and
+a later compiler may not accept them. The second evaluation could not test a commit of main
+for that reason. Cut the workspace from the commit under test, and write the keys again.
+
 `--tool-search` sets `ENABLE_TOOL_SEARCH` (`true`, `auto`, `auto:N` or `false`) in the
 trial. For any value but `false` it also adds `ToolSearch` to the trial's `--tools`:
 Claude Code loads every MCP tool upfront when that list leaves it out, whatever the
