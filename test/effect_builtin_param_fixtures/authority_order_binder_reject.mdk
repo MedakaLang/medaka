@@ -1,0 +1,11 @@
+-- A binder of a text label is no bound at a label that compares paths:
+-- `cfg/../evil` begins with `cfg/` and is not a file under `cfg`.
+effect Store Prefix
+
+f : (p : String @Store) ->
+  (Unit -> <FileRead p> Result String String) ->
+  <FileRead p> Result String String
+f _ g = g ()
+
+main : <FileRead "cfg/*", Stdout> Unit
+main = println (debug (f "cfg/*" (_ => readFile "cfg/../evil")))

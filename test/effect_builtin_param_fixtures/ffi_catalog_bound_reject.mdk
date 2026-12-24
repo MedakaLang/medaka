@@ -1,0 +1,7 @@
+-- A built-in that is held to the bound of its call takes the bound from its
+-- named argument.  A row that leaves the argument out carries no bound.
+extern readFile : String -> <FileRead> Result String String
+
+extern rename : (src : String) -> String -> <FileWrite src, FileWrite> Result String Unit
+
+main = println 1

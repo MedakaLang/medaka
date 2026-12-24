@@ -1,0 +1,4 @@
+exit=1
+--- stdout
+--- stderr
+error: the policy <fixtures>/policy/two_lines.toml: `Exec` has two lines under `[agent.capabilities]`; write one, with an array for several values

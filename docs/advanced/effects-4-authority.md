@@ -418,9 +418,12 @@ main = putStrLn "\{fetchApi ()}"
 `<Http host>` lifts the argument into the primary axis, so it reads as
 `<Http Host=host>` when `host` is used at this label alone. The two spellings
 are not interchangeable when the same binder is also used at another label:
-`<Http Host=host, FileRead host>` is accepted, while `<Http host, FileRead host>`
+`<Http Host=host, Store host>` is accepted, while `<Http host, Store host>`
 is refused ("used at labels from different domains"), because a whole-parameter
-binder ranges over the product and an axis binder over the axis. An axis a row
+binder ranges over the product and an axis binder over the axis. The order a
+label compares in is part of its domain as well: `<Http Host=host, FileRead
+host>` is refused ("used at a label that compares text and at one that compares
+paths"), since one pattern admits different strings in each. An axis a row
 does not mention is the whole of that axis. A written product may pin several:
 `<Http Host="api.example.com/*" Method={"GET"}>`. Comparison is pointwise, so a
 row that says nothing about `Method` does not fit a bound that restricts it.

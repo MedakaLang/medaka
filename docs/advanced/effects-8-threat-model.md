@@ -168,8 +168,9 @@ program the run starts is another process, and nothing in it makes them. So on
 Linux `medaka run --policy` also gives the policy to the kernel, just before
 the program's first step, and the kernel holds the process and every process it
 starts from then on (Landlock, with a system-call filter). A kernel without
-Landlock, or with one older than Linux 6.2, refuses the run. `--no-confine`
-turns the kernel's part off.
+Landlock or seccomp filters, or with Landlock older than Linux 6.2, refuses
+the run, and so does valgrind running it. `--no-confine` turns the kernel's
+part off.
 
 A binary made by `medaka build` does the same with no policy. The build puts
 into the binary what `main` is checked to perform, which is what
@@ -189,7 +190,9 @@ and a run, with these differences:
   reads it. A row may name more than the body performs.
 - On a kernel without Landlock, or with one older than Linux 6.2, or on a
   processor other than x86-64 and 64-bit Arm, the binary runs with the
-  runtime's checks alone and says nothing. Start it with
+  runtime's checks alone and says nothing. So does a binary that valgrind
+  runs, since valgrind has no call that installs the system call filter, and a
+  binary on a kernel or inside a sandbox that has none. Start it with
   `MEDAKA_CONFINE=require` in its environment and it refuses to run there.
 - The kernel stacks sixteen profiles. A held program that starts a held
   program that starts another, seventeen deep, runs the seventeenth inside
@@ -315,8 +318,9 @@ What the kernel does not hold:
 - **Anything but `medaka run --policy` and a built binary, on Linux.**
   `medaka run` without a policy, `medaka test`, a binary built with
   `--no-confine` or started with `MEDAKA_CONFINE=off`, a built binary on a
-  kernel older than Linux 6.2, and everything on macOS or another system have
-  the runtime's checks alone.
+  kernel older than Linux 6.2 or without seccomp filters, on a processor other
+  than x86-64 and 64-bit Arm, or run by valgrind, and everything on macOS or
+  another system have the runtime's checks alone.
 - **What a library does while a built binary loads.** A C library linked into
   a binary can run code of its own when the binary is loaded, before `main`
   and before the profile is in place. The kernel holds the foreign code the
@@ -357,6 +361,31 @@ following a link. The profile's rule for the directory is given by descriptor
 too, the one opened when the directory was made, so a link put under its name
 while the program loads gains nothing. A program the run left running loses
 its temporary files when the run ends.
+
+## What the manifest says of itself
+
+A manifest is read by someone who decides whether to grant it, and some of its
+lines grant more than they appear to. `medaka manifest` prints a note for each
+such line on standard error, so the manifest on standard output is still the
+whole of what a policy file needs. `medaka run --policy` prints the notes
+about elements as warnings, on every run. A note refuses nothing.
+
+| The manifest has | The note says |
+|---|---|
+| `Exec`, in any form | a started program is not checked. The kernel holds it to this manifest's files and network in a built binary or under `run --policy`, on Linux, and nothing holds it anywhere else. |
+| `FFI` | foreign code is not checked and can do what the process can, held the same way and in the same places. |
+| `FileWrite` with no element | it admits the program's own source, the next run's policy, every program `Exec` admits, and on Linux the files under `/proc` that are a running process. |
+| `FileLink` | a link the program makes may name any file. Its own calls are judged by where a link leads; a program held to no manifest follows it. |
+| an `Exec` element and a `FileWrite` element that share a file | the program can write the file it may start. |
+| a `FileWrite` element that admits the source file | a run can change the program the next run starts. |
+| `FileRead` by element beside `Exec` with no element | a started program can read any file. |
+| an exact `FileWrite` element beside `Exec` | a started program can write every file in that directory. |
+| an exact `FileRead` element that a `FileWrite` element admits, beside `Exec` | a started program can read every file in that directory. |
+| a `Net` pattern with no `/` before its `*` | the pattern also admits a host in another domain. |
+
+The notes read the manifest and the path of the source file, and nothing else
+of the host. They do not see that a write grant covers a directory of `PATH`,
+or a file some other program reads and trusts.
 
 ## What the guarantee rests on
 

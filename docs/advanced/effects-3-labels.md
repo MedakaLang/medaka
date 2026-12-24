@@ -138,6 +138,22 @@ The manifest of `main` is the manifest of running the program. A `main` whose
 value is not `Unit` is printed when the program runs, so `main = 6 * 7` has
 `Stdout = true` in its manifest although nothing in it calls `println`.
 
+The manifest goes to standard output and nothing else does. Where a line of it
+grants more than it appears to, `medaka manifest` says so on standard error, in
+lines that begin `note:`. A program that starts another has one:
+
+```
+$ medaka manifest fetch.mdk
+[package.capabilities]
+Exec = "git"
+Stdout = true
+note: `Exec` hands this manifest on: a program it starts is not checked, and the kernel holds it to the files and the network of this manifest only in a built binary or a run under a policy, on Linux; anywhere else a started program is held by nothing
+```
+
+A note refuses nothing and does not change the exit status.
+[Chapter VIII](effects-8-threat-model.md#what-the-manifest-says-of-itself)
+lists the notes.
+
 The point of the manifest is that the author did not write it. It is the join of
 the rows of every primitive the entry can reach, and the escape check has already
 refused every attempt to hide a label. Adding a dependency that quietly opens a

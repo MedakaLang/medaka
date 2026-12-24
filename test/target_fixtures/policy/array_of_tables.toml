@@ -1,0 +1,3 @@
+# An array of tables where the one table of grants goes.
+[[agent.capabilities]]
+Stdout = true

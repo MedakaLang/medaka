@@ -14,7 +14,7 @@ ffiCheckExternsGo : ModuleCtx -> List Decl -> Unit
 ffiCheckExternsLabelled : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsShadow : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckLabelsGo : ModuleCtx -> List Decl -> Unit
-ffiCheckShadowGo : ModuleCtx -> List Decl -> Unit
+ffiCheckShadow : ModuleCtx -> Map String Unit -> Decl -> Unit
 ffiCheckSpineRow : ModuleCtx -> String -> Ty -> List (String, Int) -> List (String, Ty) -> String -> (List EffAtomTy, List String) -> (List EffAtomTy, List String) -> Unit
 ffiCrossableConName : String -> Bool
 ffiCrossableTy : ModuleCtx -> Ty -> Bool

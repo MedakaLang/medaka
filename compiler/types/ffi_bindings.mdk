@@ -285,6 +285,11 @@ ffiShadowMsg : String -> String -> String -> String
 ffiShadowMsg n want got =
   "foreign declaration `\{n}` redeclares a built-in at a type it does not have: the built-in is `\{want}`, this declaration claims `\{got}`; rename the extern, or declare it at the built-in's signature"
 
+export
+ffiBuiltinExportMsg : String -> String
+ffiBuiltinExportMsg n =
+  "foreign declaration `\{n}` redeclares a built-in and exports it; every module already sees the built-in as `\{n}`, and a built-in is known by that name alone, so drop `export`"
+
 -- `written` is the runtime.mdk spelling (`generatedExternSpelling`), never the
 -- generated name, which no program can write.
 export
