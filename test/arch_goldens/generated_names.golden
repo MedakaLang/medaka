@@ -19,6 +19,7 @@ backend.extern_catalog gapKindName "DEAD" unspellable	1
 backend.extern_catalog gapKindName "PERMANENT" unspellable	1
 backend.extern_catalog gapKindName "TODO" unspellable	1
 backend.extern_catalog gapKindName "WASM-GAP" unspellable	1
+backend.llvm_emit clauseParamPrefix "$a" unspellable	1
 backend.llvm_emit defaultFnPrefix "mdk.default." unspellable	1
 backend.llvm_emit valueRelName "ge" spellable	1
 backend.llvm_emit valueRelName "gt" spellable	1
