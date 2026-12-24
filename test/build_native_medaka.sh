@@ -1040,17 +1040,20 @@ SEED_STAGE=0
 # A builder whose runtime/ is not this tree's is still taken for one stage
 # (builder_fits). What that assumes is that it prints the IR this tree's own emitter
 # would, and an emitter is a program on the runtime: it prints a float literal with
-# the runtime's `floatToString`, for one. So the assumption is checked where the
-# build has both answers at no further cost. The binary a one-stage build links is
-# this tree's emitter, runtime included, and it emits the stdlib package again; the
-# package linked was emitted on the runtime $PKG_KEEP_RUNTIME names. When the two
-# packages differ and the two runtimes do, the difference may be the runtime's, and
-# the build starts again with two stages. When they are the same object, 20 MB of
-# IR came out the same on both runtimes, and the stamp then names this tree's: a
-# later difference is a source's doing.
+# the runtime's `floatToString`, for one. So the assumption is checked on a program
+# the build emits anyway. The binary a one-stage build links is this tree's emitter,
+# runtime included, and it emits the stdlib package; the builder emits the package
+# too, beside the link, from the same sources. When the two texts differ the build
+# starts again with two stages. When they are the same, 20 MB of IR came out the
+# same on both runtimes, and $PKG_KEEP_RUNTIME then names this tree's, so the builds
+# after this one do not ask again.
 #
-# runtime_unvouched: the builder's runtime/ is not this tree's, and no package was
-# yet emitted the same on both.
+# The texts also differ when the builder's front end and this tree's lower the
+# stdlib differently, which is no fault of the runtime. Two stages are right then
+# too: they are what gives the tree's own lowering.
+#
+# runtime_unvouched: the builder's runtime/ is not this tree's, and the two have
+# not yet printed the same package.
 runtime_unvouched() {
   [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" != "$FP_CODEGEN" ] \
     && [ "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" != "$FP_RUNTIME" ]
@@ -1058,8 +1061,8 @@ runtime_unvouched() {
 
 # builder_fits: the kept builder prints this tree's IR. Its compiler/backend and
 # compiler/ir are this tree's; its runtime/ need not be: the link takes this tree's
-# runtime, and the package the new binary emits says whether the runtime changed
-# what an emitter prints. A builder whose stamp names the whole code generator gets
+# runtime, and the package says whether the runtime changed what an emitter prints
+# (THE RUNTIME IN ONE STAGE). A builder whose stamp names the whole code generator gets
 # the stamp of the half.
 builder_fits() {
   [ -x "$BUILDER" ] || return 1
@@ -2429,6 +2432,13 @@ else
       stage_a
     fi
   fi
+  # See THE RUNTIME IN ONE STAGE: the builder's text of the package, for the
+  # comparison after the link.
+  BUILDER_PKG_PID=""
+  if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ] && runtime_unvouched; then
+    ( PKG_WITH="$BUILDER"; pkg_emit > "$PKG_DIR/builder.package" 2>"$PKG_DIR/builder.error" ) &
+    BUILDER_PKG_PID=$!
+  fi
   if [ "$ONE_STAGE" != "1" ]; then
   echo "stage B: package: emitting the stdlib package beside the CLI emit ..."
   pkg_build "$PKG_DIR" "$CLI_OPT" &
@@ -2563,15 +2573,20 @@ else
     fi
     PKG_WITH=""
     echo "stage B: package: $(cat "$PKG_DIR/summary")."
+    # See THE RUNTIME IN ONE STAGE. The emitter is the binary this build linked.
+    if [ -n "$BUILDER_PKG_PID" ]; then
+      if wait "$BUILDER_PKG_PID" && cmp -s "$PKG_DIR/builder.package" "$PKG_DIR/package"; then
+        echo "stage B: package: the builder, linked with another runtime/, prints the same IR for it as this tree's emitter."
+      else
+        echo "stage B: package: the builder, linked with another runtime/, prints other IR for it than this tree's emitter, so this build starts again with two stages."
+        iface_drop
+        rm -f "$OUT_NEW"
+        rm -rf "$WORK"
+        exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
+      fi
+    fi
     if cmp -s "$PKG_DIR/package.o" "$PKG_O"; then
       echo "stage B: package: the same object as the one linked."
-    elif runtime_unvouched; then
-      # See THE RUNTIME IN ONE STAGE. The emitter is the binary this build linked.
-      echo "stage B: package: it differs from the one linked, whose emitter ran on another runtime/. The builder may then print other IR than this tree's emitter does, so this build starts again with two stages."
-      iface_drop
-      rm -f "$OUT_NEW"
-      rm -rf "$WORK"
-      exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
     else
       PKG_O="$PKG_DIR/package.o"
       LINK_B_T0="$(date +%s)"

@@ -203,10 +203,13 @@ image must come from one code generator, since they share the layout of what the
 reads from both. An edit under `runtime/` alone takes one stage, and the build checks what
 that assumes. An emitter is a program on the runtime (it prints a float literal with the
 runtime's `floatToString`), so a runtime edit can change the IR it prints. The binary a
-one-stage build links is the tree's emitter, and it emits the stdlib package again: when
-that package is not the one linked, which an emitter on the earlier runtime made, the build
-starts again with two stages (`runtime_unvouched` in the build script). When it is the same
-object, `./medaka` is the bytes two stages give.
+one-stage build links is the tree's emitter, and it emits the stdlib package; the builder,
+on the earlier runtime, emits the package beside the link from the same sources. When the
+two texts differ the build starts again with two stages (`runtime_unvouched` in the build
+script); when they are the same, the builds after it do not ask again. The comparison
+used to be with the package linked, which an earlier build made from earlier sources, so a
+merge of `main` that brought a runtime edit and a stdlib edit took one stage and then two
+(183 s; a runtime edit beside a stdlib edit is 60 s now).
 
 Stage A of a two-stage build outside CI is the builder's work too
 (`stage_a_by_builder`): it compiles the tree's CLI a unit at a time and that binary is
