@@ -1,0 +1,7 @@
+-- L2 rung 3 beside an in-scope method spelled `intToString` (imported by
+-- interface name only, so it binds no bare name): the member alias still names
+-- the catalog's `intToString`, so `floatToString 5` is "5".
+import conv.{Conv}
+import runtime.{intToString as floatToString}
+
+main = println (floatToString 5)
