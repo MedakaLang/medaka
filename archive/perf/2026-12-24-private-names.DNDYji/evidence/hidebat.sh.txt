@@ -1,0 +1,39 @@
+#!/bin/sh
+# hidebat.sh: does a unit read anything of another unit that the other now hides?  Emit the CLI graph twice into
+# empty stores, once as the emitter does by default and once with MEDAKA_UNIT_HIDE=0, under which a unit hands on
+# every binding.  Every unit's IR and the entry's must be the same in both but for the site tables a unit defines for
+# the bodies it hands on: what was left out was read by none.
+S=<scratch>
+R=${R:-$S/vt}
+B=${B:-$S/scratchbat/bin/medaka_emitter}
+W=$S/hidebat; rm -rf $W; mkdir -p $W
+one() {
+  label=$1; shift
+  mkdir -p $W/$label.u $W/$label.units $W/$label.modules
+  /usr/bin/time -f "%e s %M KB" -o $W/$label.time systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
+    env GC_INITIAL_HEAP_SIZE=1073741824 "$@" MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$W/$label.u MEDAKA_UNIT_STORE=$W/$label.units MEDAKA_MODULE_STORE=$W/$label.modules \
+    MEDAKA_UNIT_COMPILER= MEDAKA_UNIT_JOBS=${JOBS:-3} MEDAKA_STORE_CUTOFF=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    $B $R/stdlib/runtime.mdk $R/stdlib/core.mdk $R/compiler/driver/medaka_cli.mdk $R/compiler $R/stdlib > $W/$label.ll 2> $W/$label.err
+  echo "  $label rc=$? $(tail -1 $W/$label.time) ll=$(sha256sum < $W/$label.ll | cut -c1-10) units=$(wc -l < $W/$label.u/manifest)"
+  grep -v '^stage\|^module store\|^units: ' $W/$label.err | head -5
+}
+uptime | sed 's/.*load/load/'
+one hide
+one all MEDAKA_UNIT_HIDE=0
+cmp -s $W/hide.ll $W/all.ll && echo "entry IR: same" || echo "entry IR: DIFFERENT"
+paste $W/hide.u/manifest $W/all.u/manifest > $W/pairs
+# A unit defines a site table for each body it hands on, so a unit that hands on fewer defines fewer: those lines
+# (^@mdk.sites.) are compared apart from the rest of the IR.
+n=0; tables=0; bad=0
+while read -r a b; do
+  n=$((n+1))
+  cmp -s "$a" "$b" && continue
+  grep -v -a '^@mdk\.sites\.' "$a" > $W/a.txt; grep -v -a '^@mdk\.sites\.' "$b" > $W/b.txt
+  if cmp -s $W/a.txt $W/b.txt; then tables=$((tables+1)); else bad=$((bad+1)); [ $bad -le 8 ] && echo "  differs: $(grep -m1 -a '^; mdk-module' $a | cut -c1-90)"; fi
+done < $W/pairs
+echo "unit IR: $n compared; $tables differ in the site tables they define and in nothing else; $bad differ otherwise"
+echo "site tables defined: $(cat $W/hide.units/*.ll | grep -c -a '^@mdk\.sites\.') with hiding, $(cat $W/all.units/*.ll | grep -c -a '^@mdk\.sites\.') without"
+for x in rows facts; do
+  echo "$x bytes: hidden $(cat $W/hide.units/*.$x | wc -c), all $(cat $W/all.units/*.$x | wc -c)"
+done
+uptime | sed 's/.*load/load/'
