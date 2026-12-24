@@ -290,7 +290,9 @@ in turn, read and write only the files the policy grants and the system's own
 directories, and open no network socket unless it grants `Net`. A command that
 needs a temporary file, such as a compiler or `mktemp`, has a directory made
 for the run: `TMPDIR` names it, and it is removed shortly after the run ends.
-`--no-confine` runs the script without the kernel's part.
+`--no-confine` runs the script without the kernel's part. A script you
+`medaka build` is held the same way with no policy file: the binary gives the
+kernel what its own `main` performs.
 [What the Check Guarantees](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 says exactly what the kernel admits.
 

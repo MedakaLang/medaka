@@ -260,6 +260,20 @@ with nothing in the type system to notice. The library name is a statement by
 the author, and the linker decides what is actually called. Treat a dependency
 that adds an `FFI` label with the care you would give any native code.
 
+On Linux a built binary puts one limit under the foreign code. When it starts
+it gives the kernel the row of its `main`, and the kernel holds the whole
+process to the files, programs and network use that row names
+([What the kernel holds](effects-8-threat-model.md#what-the-kernel-holds)).
+So a C function that opens a file fails unless `main`'s row has a `FileRead`
+or `FileWrite` that covers it:
+
+```
+main : <FFI "c/store", FileRead "data/*", FileWrite "data/*", Stdout> Unit
+```
+
+The row may name more than the body performs, which is how you say what the
+library touches. `medaka build --no-confine` builds a binary without the limit.
+
 ## Where foreign calls run
 
 A foreign call needs a host that can make it. A native build is one:
