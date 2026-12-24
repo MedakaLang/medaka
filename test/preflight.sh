@@ -214,7 +214,7 @@ add() { case " $pats " in *" $1 "*) ;; *) pats="$pats $1" ;; esac; }
 # (diff_compiler_*, bootstrap_*, selfcompile_*, wasm/diff_*) — wrong: this repo
 # has plenty of real corpus-consuming gates outside those families
 # (cross_project_deps_test.mdk reads test/cross_project_fixtures/twonames/goldens,
-# check_removed_constructs.sh, effect_*_domain.sh, build_construct_coverage.sh,
+# check_removed_constructs_test.mdk, effect_*_domain.sh, build_construct_coverage.sh,
 # manifest_emit.sh, lsp_harness.sh, assemble_check_main.sh, w1.sh, …), so an
 # include-list silently produced FALSE "no consumer found" on real corpora —
 # exactly the failure mode this derivation exists to prevent. An include-list
@@ -994,6 +994,12 @@ if grep -q -e '^compiler/eval/' -e '^stdlib/runtime\.mdk$' -e '^compiler/backend
     case "$_if" in compiler/backend/extern_catalog_test.mdk|compiler/tools/engine_table_test.mdk) ;; *) continue ;; esac
     case " $inlang_run " in *" $_if "*) ;; *) inlang_run="$inlang_run $_if" ;; esac
   done
+fi
+
+# The lint rules page is generated from the registry; the test that compares the two
+# reads the page, and no gate does.
+if grep -qx 'docs/ops/LINT-RULES\.md' "$CHANGED_PATHS"; then
+  case " $inlang_run " in *" compiler/tools/lint_test.mdk "*) ;; *) inlang_run="$inlang_run compiler/tools/lint_test.mdk" ;; esac
 fi
 
 # ── resolve gates → the ORACLES they actually need ───────────────────────────
