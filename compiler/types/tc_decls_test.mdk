@@ -1352,6 +1352,16 @@ prop "every hop of a hub chain carries the same declarations per name as the fir
         && ambiguousIn envs "h\{i}" == ["foo"])
     [1..=listLen forms + 1]
 
+test "an extern reached by two paths is one declaration" =
+  let envs = envsOf [
+    ("a", "export extern foo : Int -> <FFI \"c\"> Int\n"),
+    ("h1", "export import a.*\n"),
+    ("h2", "export import a.{foo}\nexport import h1.*\n"),
+  ]
+  expectEqual
+    ([("foo", ("a", "foo"))], [("foo", ("a", "foo"))], [])
+    (definerTableOf envs "h1", definerTableOf envs "h2", ambiguousIn envs "h2")
+
 test "a hub's own declaration settles a name it also carries twice" =
   let envs = envsOf [
     ("a", """

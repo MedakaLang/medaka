@@ -157,6 +157,7 @@ tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 takeUntilInclusiveS : String -> List String -> List String
 topFnNamesUnder : ExportView -> List Decl -> List String
+topValueNamesUnder : ExportView -> List Decl -> List String
 tyAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
 tyAliasNormalFormKids : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
@@ -164,6 +165,7 @@ tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
 tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
+valuesAmong : List String -> ExportView -> List Decl -> List String
 withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 writtenMono : ModuleCtx -> Ty -> Mono

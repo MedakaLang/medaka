@@ -1,5 +1,5 @@
 # META
-source_lines=2936
+source_lines=2947
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -2741,15 +2741,15 @@ modulePubDefiners : OrdMap (List (String, (String, String))) ->
 modulePubDefiners before mid decls =
   moduleDefinersUnder ExportedView before mid decls
 
--- A module's definer rows under [view]: its own functions, then the rows its
--- carried paths add.
+-- A module's definer rows under [view]: its own functions and externs, then the rows
+-- its carried paths add.
 moduleDefinersUnder : ExportView ->
   OrdMap (List (String, (String, String))) ->
   String ->
   List Decl ->
   List (String, (String, String))
 moduleDefinersUnder view before mid decls =
-  map (n => (n, (mid, n))) (topFnNamesUnder view decls)
+  map (n => (n, (mid, n))) (topValueNamesUnder view decls)
     ++ reexportDefiners before (carriedPaths view decls)
 
 -- the rows a module's carried paths (`carriedPaths`: its `export import`s, or every
@@ -2809,9 +2809,20 @@ pubTopFnNames : List Decl -> List String
 pubTopFnNames decls = topFnNamesUnder ExportedView decls
 
 topFnNamesUnder : ExportView -> List Decl -> List String
-topFnNamesUnder view decls =
-  let fns = namesToSet (declTopFnNames decls) omEmpty
-  dedup (filterList (n => omHasKey n fns) (directUnder view nsValues decls))
+topFnNamesUnder view decls = valuesAmong (declTopFnNames decls) view decls
+
+-- `topFnNamesUnder` with the externs: every standalone value a module declares.  An
+-- extern left out here has no declaration to compare by, so one reached through two
+-- imports reads as two (`importSupplierKey`, `types/typecheck.mdk`).
+topValueNamesUnder : ExportView -> List Decl -> List String
+topValueNamesUnder view decls =
+  let externs = map (ed => ed.edName) (externDecls decls)
+  valuesAmong (declTopFnNames decls ++ externs) view decls
+
+valuesAmong : List String -> ExportView -> List Decl -> List String
+valuesAmong names view decls =
+  let wanted = namesToSet names omEmpty
+  dedup (filterList (n => omHasKey n wanted) (directUnder view nsValues decls))
 
 -- The ordinary winner and standalone alternative travel together through
 -- import selection, aliases, re-exports, and graph memoization.
@@ -3392,7 +3403,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "modulePubDefiners" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "modulePubDefiners" ((PVar "before") (PVar "mid") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "moduleDefinersUnder") (EVar "ExportedView")) (EVar "before")) (EVar "mid")) (EVar "decls")))
 (DTypeSig false "moduleDefinersUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "moduleDefinersUnder" ((PVar "view") (PVar "before") (PVar "mid") (PVar "decls")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "topFnNamesUnder") (EVar "view")) (EVar "decls"))) (EApp (EApp (EVar "reexportDefiners") (EVar "before")) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls")))))
+(DFunDef false "moduleDefinersUnder" ((PVar "view") (PVar "before") (PVar "mid") (PVar "decls")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "topValueNamesUnder") (EVar "view")) (EVar "decls"))) (EApp (EApp (EVar "reexportDefiners") (EVar "before")) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls")))))
 (DTypeSig false "reexportDefiners" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "reexportDefiners" ((PVar "before") (PVar "paths")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportDefinersOf") (EVar "before"))) (EVar "paths")))
 (DTypeSig true "importerDefiners" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
@@ -3402,7 +3413,11 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "pubTopFnNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "pubTopFnNames" ((PVar "decls")) (EApp (EApp (EVar "topFnNamesUnder") (EVar "ExportedView")) (EVar "decls")))
 (DTypeSig false "topFnNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "topFnNamesUnder" ((PVar "view") (PVar "decls")) (EBlock (DoLet false false (PVar "fns") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "fns")))) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls")))))))
+(DFunDef false "topFnNamesUnder" ((PVar "view") (PVar "decls")) (EApp (EApp (EApp (EVar "valuesAmong") (EApp (EVar "declTopFnNames") (EVar "decls"))) (EVar "view")) (EVar "decls")))
+(DTypeSig false "topValueNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "topValueNamesUnder" ((PVar "view") (PVar "decls")) (EBlock (DoLet false false (PVar "externs") (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EVar "decls")))) (DoExpr (EApp (EApp (EApp (EVar "valuesAmong") (EBinOp "++" (EApp (EVar "declTopFnNames") (EVar "decls")) (EVar "externs"))) (EVar "view")) (EVar "decls")))))
+(DTypeSig false "valuesAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "valuesAmong" ((PVar "names") (PVar "view") (PVar "decls")) (EBlock (DoLet false false (PVar "wanted") (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "wanted")))) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls")))))))
 (DTypeSig true "tagModuleExports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))
 (DFunDef false "tagModuleExports" ((PVar "dictionaries") (PVar "standalones") (PVar "schemes")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "scheme"))) (ETuple (EVar "name") (ERecordCreate "ExportBinding" ((fa "xbScheme" (EVar "scheme")) (fa "xbStandalone" (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "standalones"))) (fa "xbExtern" (EVar "False")) (fa "xbDictionary" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "standalones")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "dictionaries"))))))))) (EVar "schemes")))
 (DTypeSig true "publicModuleExports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))
@@ -3869,7 +3884,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "modulePubDefiners" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "modulePubDefiners" ((PVar "before") (PVar "mid") (PVar "decls")) (EApp (EApp (EApp (EApp (EVar "moduleDefinersUnder") (EVar "ExportedView")) (EVar "before")) (EVar "mid")) (EVar "decls")))
 (DTypeSig false "moduleDefinersUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))))
-(DFunDef false "moduleDefinersUnder" ((PVar "view") (PVar "before") (PVar "mid") (PVar "decls")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "topFnNamesUnder") (EVar "view")) (EVar "decls"))) (EApp (EApp (EVar "reexportDefiners") (EVar "before")) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls")))))
+(DFunDef false "moduleDefinersUnder" ((PVar "view") (PVar "before") (PVar "mid") (PVar "decls")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "topValueNamesUnder") (EVar "view")) (EVar "decls"))) (EApp (EApp (EVar "reexportDefiners") (EVar "before")) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls")))))
 (DTypeSig false "reexportDefiners" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "reexportDefiners" ((PVar "before") (PVar "paths")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportDefinersOf") (EVar "before"))) (EVar "paths")))
 (DTypeSig true "importerDefiners" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
@@ -3879,7 +3894,11 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "pubTopFnNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "pubTopFnNames" ((PVar "decls")) (EApp (EApp (EVar "topFnNamesUnder") (EVar "ExportedView")) (EVar "decls")))
 (DTypeSig false "topFnNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "topFnNamesUnder" ((PVar "view") (PVar "decls")) (EBlock (DoLet false false (PVar "fns") (EApp (EApp (EVar "namesToSet") (EApp (EVar "declTopFnNames") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "fns")))) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls")))))))
+(DFunDef false "topFnNamesUnder" ((PVar "view") (PVar "decls")) (EApp (EApp (EApp (EVar "valuesAmong") (EApp (EVar "declTopFnNames") (EVar "decls"))) (EVar "view")) (EVar "decls")))
+(DTypeSig false "topValueNamesUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "topValueNamesUnder" ((PVar "view") (PVar "decls")) (EBlock (DoLet false false (PVar "externs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EVar "decls")))) (DoExpr (EApp (EApp (EApp (EVar "valuesAmong") (EBinOp "++" (EApp (EVar "declTopFnNames") (EVar "decls")) (EVar "externs"))) (EVar "view")) (EVar "decls")))))
+(DTypeSig false "valuesAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "valuesAmong" ((PVar "names") (PVar "view") (PVar "decls")) (EBlock (DoLet false false (PVar "wanted") (EApp (EApp (EVar "namesToSet") (EVar "names")) (EVar "omEmpty"))) (DoExpr (EApp (EVar "dedup") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "wanted")))) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls")))))))
 (DTypeSig true "tagModuleExports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))
 (DFunDef false "tagModuleExports" ((PVar "dictionaries") (PVar "standalones") (PVar "schemes")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "scheme"))) (ETuple (EVar "name") (ERecordCreate "ExportBinding" ((fa "xbScheme" (EVar "scheme")) (fa "xbStandalone" (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "standalones"))) (fa "xbExtern" (EVar "False")) (fa "xbDictionary" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "standalones")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "dictionaries"))))))))) (EVar "schemes")))
 (DTypeSig true "publicModuleExports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleBindings") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding")))))))
