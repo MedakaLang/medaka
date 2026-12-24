@@ -217,8 +217,10 @@ in doubt, serial.
    row left out of §6 is a row nobody runs (`packages-readers-on-change` F1:
    the fixer skipped the close-cost rows, the re-read agent ran them).
 4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
-   `make preflight` if the diff touches blast-radius paths, else let CI
-   answer. A local red read at box load above twice `nproc` is unattributed until the
+   `make preflight` if the diff touches blast-radius paths, else
+   `make preflight-inlang` (the in-language tests the diff reaches) and let CI
+   answer the rest. `sh test/preflight.sh --vs-base <gate>` says whether a red
+   gate was red before the sprint. A local red read at box load above twice `nproc` is unattributed until the
    gate is re-run alone (MedakaLang/medaka#5536); the merge queue is the authority. Mark the PR ready (`gh pr ready N`), then start
    `sh scripts/pr.sh land --number N` as one background Bash call. Do not
    write your own poll. The merge queue runs the full gate suite. It is the
@@ -227,12 +229,9 @@ in doubt, serial.
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
    before touching code.
-   Before a land-time resync, wait until no OPEN MR (armed or not) changes a path
-   the sprint also changes, counting each compiler source's snapshot, the LEG A
-   goldens and `test/arch_goldens` as shared paths: a landing attempt takes about
-   70 minutes (merged-results pipeline, then train pipeline) and any such merge
-   inside it bounces the request. Stopgap for MedakaLang/medaka#5518 (`mr.sh
-   overlap`); delete this when it closes.
+   Before a land-time resync, `sh scripts/pr.sh overlap --number N` lists the open
+   PRs that change a path the sprint also changes, generated files included: let an
+   armed or queued one merge first.
 5. **Wrap.** Close/update the tracking issue (what landed, what was filed,
    SHAs). An MR body or tracking issue quotes a performance figure only from
    a re-measure at the sprint head (the end review's, or the land-time one); a

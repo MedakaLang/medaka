@@ -1,7 +1,7 @@
 # PR-HELPER.md — `scripts/pr.sh`, the verified PR lifecycle helper
 
 **Status:** IMPLEMENTED — issue #1414, PR 2026-08-08; `land` and the one-read waiter 2026-10-22. Ships independent
-subcommands (`watch` / `land` / `body` / `receipt` / `enqueue` / `complete`) that wrap the raw `gh`
+subcommands (`watch` / `land` / `body` / `receipt` / `enqueue` / `complete` / `overlap`) that wrap the raw `gh`
 sequences behind AGENTS.md's standing rule — *read the state back, never the
 return code* — because `gh`'s write exit codes carry no signal for the shapes
 #1212 and #1213 record.
@@ -47,6 +47,7 @@ scripts/pr.sh body      --number N [--issue] --file F        [--repo OWNER/REPO]
 scripts/pr.sh receipt   (--number N | --sha SHA) --run ID
 scripts/pr.sh enqueue   --number N [--interval S] [--timeout S]
 scripts/pr.sh complete  --number N --sha SHA  [--interval S] [--timeout S]
+scripts/pr.sh overlap   (--number N | --files F) [--since DAYS]
 
 WAIT OPTIONS: [--interval S] [--timeout S] [--no-checks-grace S] [--required a,b,...]
               [--queue-grace S]
@@ -162,6 +163,19 @@ without it the issue also covers a real break of that gate, and `land` spends a 
 on it. Each issue is printed with its number of sightings, the workflow runs that it and its
 comments name; from three on the line ends `flake fix due: cut it now`.
 
+**What a wait says once.** After its first read, `watch` and `land` print what the PR's state
+does not show. These lines never change a verdict or an exit code, and each says so when it could
+not read what it is about.
+- `full-run:` (both; one `gh` call). The newest full CI run of the PR's branch started by hand
+  (`gh workflow run ci.yml --ref BRANCH`): `STALE` when it ran on another commit than the head,
+  otherwise how it went. A branch with no such run gets no line.
+- `warning: preflight:` (`land`; no `gh` call). `test/preflight.sh` has not passed for the head in
+  this clone. A pass leaves the file `preflight-ok/<sha>` in the clone's git directory, which its
+  worktrees share, and only when the tree was that commit's, unedited, and the diff was the whole
+  branch's. It is not printed once the required checks are green, since CI has then run those gates.
+- `note: open PRs that touch files of this one:` (`land`; one `gh` call). Drafts and files past the
+  first 100 of a PR are left out; `overlap` reads them all.
+
 Do not arm a PR you still intend to review: the queue does not wait for a review.
 
 ### 3. `receipt` — compact exact-head CI evidence
@@ -193,6 +207,33 @@ after enqueue may be absent from what actually landed. On failure it reports
 the PR's actual `mergeCommit` so the caller can see what did land. Fails if the
 given SHA is not on `main` after the PR closes, or if the repo's `main` cannot
 be fetched (never guesses).
+
+### 6. `overlap` — who else changes these files
+
+Lists every open PR (queued, armed, open or draft) that changes a path of PR `N`, or of the list in
+file `F` (one path a line, for work not started yet), and how many merges to `main` touched each
+path in the last `--since` days (default 7). Each compiler or stdlib source also counts as its
+snapshot, and as its LEG A golden if it has one: two PRs that edit different lines of one source
+still conflict in those. Such a path is marked `~`. A path no rule derives, `test/arch_goldens/`
+for one, counts when a PR changes it.
+
+It exits 0 when it read everything, overlap or not, and 1 when it did not. It then names what it
+could not read, and says "no other open PR" or "no merge to main" only of what it did read. There
+is no option to wait for a quiet moment: a draft can stay open for weeks, and `land` already ends
+on a conflict.
+
+## Is a red gate this branch's?
+
+```sh
+sh test/preflight.sh --vs-base [--base REF] <gate>...
+```
+
+Runs each gate at the commit the branch forked from `REF` (default `origin/main`; for a sprint, its
+cut commit), in a worktree it makes under the scratch directory and removes, and prints one line a
+gate: `vs-base: BASE` (red there too), `OURS` (green there, or not a gate there), or `UNKNOWN` (it
+did not run there). It exits 0, 1 or 2 in that order. It does not run the gate in your tree, so ask
+it about a gate that is red there. It compares one run with one run: a gate that fails now and then,
+or only on a loaded box, can read as either.
 
 ## The body self-check
 

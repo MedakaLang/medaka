@@ -67,6 +67,27 @@ if [ "$1" = api ] && printf '%s' "$*" | grep -q 'event=merge_group'; then
   exit 0
 fi
 
+# --- overlap, land: the open PRs with their files (already post-jq TSV) ---
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'states:OPEN'; then
+  [ -n "${MOCK_OPEN_PRS:-}" ] || exit 1
+  printf '%s\n' "$MOCK_OPEN_PRS"
+  exit 0
+fi
+
+# --- overlap: the files of one PR, by itself ---
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'pulls/[0-9]*/files'; then
+  [ -n "${MOCK_PR_FILES:-}" ] || exit 1
+  printf '%s\n' "$MOCK_PR_FILES"
+  exit 0
+fi
+
+# --- watch/land: the newest full CI run of the branch (ID SHA STATUS CONCLUSION) ---
+if [ "$1" = api ] && printf '%s' "$*" | grep -q 'event=workflow_dispatch'; then
+  [ -z "${MOCK_FULL_RUN_FAIL:-}" ] || exit 1
+  [ -z "${MOCK_FULL_RUN:-}" ] || printf '%s\n' "$MOCK_FULL_RUN"
+  exit 0
+fi
+
 # --- enqueue: GraphQL queue/state ---
 if [ "$1" = api ] && printf '%s' "$*" | grep -q graphql; then
   printf '%s\n' "${MOCK_GRAPHQL:-{\"isInMergeQueue\":true,\"state\":\"OPEN\"}}"
