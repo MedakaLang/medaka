@@ -10,6 +10,8 @@ declare i64 @mdk_apply_tail(i64, i64, ptr, ptr)
 declare void @mdk_register_tail_vectors(ptr, i64)
 declare void @mdk_register_static_cells(ptr, i64)
 declare ptr @mdk_array_alloc(i64)
+declare void @mdk_gc_barriers_emitted()
+declare void @mdk_gc_wb_base(ptr)
 declare void @mdk_oob() noreturn
 declare void @mdk_oob_at(i64) noreturn
 declare void @mdk_oob_msg(i64) noreturn
@@ -291,6 +293,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
+  notail call void @mdk_gc_barriers_emitted()
   %t1 = notail call tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f7264.6774.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f72645f37635f5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f725f37635f(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 171798691843, i64 171798691841)
   %t2 = alloca i64
   %t4 = icmp eq i64 %t1, 3
