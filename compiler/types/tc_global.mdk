@@ -48,7 +48,6 @@ import types.tc_types.{
   siteFor,
 }
 import types.tc_mono.{
-  spineHeadMono,
   allArrowEffs,
   allConcreteHeads,
   anyConcreteHead,

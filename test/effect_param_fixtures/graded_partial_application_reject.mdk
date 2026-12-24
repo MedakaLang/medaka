@@ -1,0 +1,23 @@
+-- The row of a graded variable applied in part is held like any other: a
+-- caller cannot run it under a smaller row, and a method cannot hide what an
+-- argument's row carries behind the partial application.
+data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+data Wr f a = Wr (f a)
+
+interface GR (m : Effect -> Type -> Type) where
+  gr : m e a -> <e> a
+
+interface Mk (m : Effect -> Type -> Type) where
+  mk : (Unit -> <Stdout | e> a) -> m e a -> <Stdout | e> Wr (m e) a
+
+impl GR Lz where
+  gr (Lz t) = t ()
+
+viaWr : GR m => Wr (m e) a -> <e> a
+viaWr (Wr x) = gr x
+
+quiet : Wr (Lz <Stdout>) Int -> <> Int
+quiet w = viaWr w
+
+main = println 1

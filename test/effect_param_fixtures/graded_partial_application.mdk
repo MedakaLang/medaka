@@ -1,0 +1,25 @@
+-- A graded interface variable applied in part keeps its row: `m e` under
+-- another type is `m` at the row `e`, as `m e a` is.
+data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+data Wr f a = Wr (f a)
+
+interface GR (m : Effect -> Type -> Type) where
+  gr : m e a -> <e> a
+  grIn : Wr (m e) a -> <e> a
+
+impl GR Lz where
+  gr (Lz t) = t ()
+  grIn (Wr (Lz t)) = t ()
+
+viaWr : GR m => Wr (m e) a -> <e> a
+viaWr (Wr x) = gr x
+
+loud : Unit -> <Stdout> Int
+loud () =
+  println "loud"
+  3
+
+main =
+  println (viaWr (Wr (Lz loud)))
+  println (grIn (Wr (Lz loud)))
