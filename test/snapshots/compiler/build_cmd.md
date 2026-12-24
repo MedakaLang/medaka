@@ -1,5 +1,5 @@
 # META
-source_lines=2804
+source_lines=2810
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/build_cmd.mdk — `medaka build`, self-hosted
@@ -1803,10 +1803,16 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 -- takes a link's place.  Written through, a link that came with a checkout
 -- would choose a file outside the output directory for the build to
 -- overwrite.  A link that cannot be removed is an error, since the write that
--- follows would go through it.
+-- follows would go through it.  So is a link to a device, a pipe or a
+-- directory: `-o /dev/stdout` names one, and removing it would take the
+-- name from every other program.
 ownName : String -> <IO> Result String Unit
 ownName path = match isSymlink path
-  Ok True => removeFile path
+  Ok True => match statFile path
+    Ok (_, _, False, _) =>
+      Err
+        "it is a symbolic link to something other than a file, and a build writes through no link"
+    _ => removeFile path
   _ => Ok ()
 
 -- `writeFile` to an output file of the build, never through a link.
@@ -3086,7 +3092,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "writeEdgeFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EApp (EVar "firstWriteError") (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "sourceForm")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "bytesForm")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EVar "host")))))))))))
 (DTypeSig false "ownName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "removeFile") (EVar "path"))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "False") PWild)) () (EApp (EVar "Err") (ELit (LString "it is a symbolic link to something other than a file, and a build writes through no link")))) (arm PWild () (EApp (EVar "removeFile") (EVar "path"))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "writeOutput" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "writeOutput" ((PVar "path") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ownName") (EVar "path"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")))))
 (DTypeSig false "couldNotWrite" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -3456,7 +3462,7 @@ emitRtObjGo cc root outObjPath = match makeTempDir ()
 (DTypeSig false "writeEdgeFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TargetProfile") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "writeEdgeFiles" ((PVar "root") (PVar "outPath") (PVar "_p") (PTuple (PVar "sourceForm") (PVar "bytesForm"))) (EBlock (DoLet false false (PVar "hostSrc") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "playground/medaka_host.mjs")))) (DoExpr (EMatch (EApp (EVar "readFile") (EVar "hostSrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: cannot read the wasm host module at `")) (EApp (EVar "$core.display") (EVar "hostSrc"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "hostSrc")) (EVar "e")))) (ELit (LString "; set MEDAKA_ROOT to your medaka checkout"))))) (arm (PCon "Ok" (PVar "host")) () (EBlock (DoLet false false (PVar "base") (EApp (EVar "chopExt") (EVar "outPath"))) (DoExpr (EApp (EVar "firstWriteError") (EListLit (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".mjs"))) (EVar "sourceForm")) (ETuple (EBinOp "++" (EVar "base") (ELit (LString ".bytes.mjs"))) (EVar "bytesForm")) (ETuple (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "outPath"))) (ELit (LString "medaka_host.mjs"))) (EVar "host")))))))))))
 (DTypeSig false "ownName" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
-(DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EApp (EVar "removeFile") (EVar "path"))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
+(DFunDef false "ownName" ((PVar "path")) (EMatch (EApp (EVar "isSymlink") (EVar "path")) (arm (PCon "Ok" (PCon "True")) () (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild (PCon "False") PWild)) () (EApp (EVar "Err") (ELit (LString "it is a symbolic link to something other than a file, and a build writes through no link")))) (arm PWild () (EApp (EVar "removeFile") (EVar "path"))))) (arm PWild () (EApp (EVar "Ok") (ELit LUnit)))))
 (DTypeSig false "writeOutput" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "writeOutput" ((PVar "path") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ownName") (EVar "path"))) (ELam (PWild) (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "text")))))
 (DTypeSig false "couldNotWrite" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

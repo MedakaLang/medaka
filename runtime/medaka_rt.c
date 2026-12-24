@@ -4056,18 +4056,57 @@ static int mdk_realpath(const char *p, char *out) {
   return 0;
 }
 
+static int mdk_fd_digit(char c) { return c >= '0' && c <= '9'; }
+
+/* Whether `link`, a canonical path, is the link of one of this process's own
+ * descriptors: `/proc/<pid>/fd/<n>` or `/proc/<pid>/task/<tid>/fd/<n>`.  No
+ * program can make a link there. */
+static int mdk_own_fd_link(const char *link) {
+  char own[64];
+  int n = snprintf(own, sizeof own, "/proc/%ld/", (long)getpid());
+  if (strncmp(link, own, (size_t)n) != 0) return 0;
+  const char *rest = link + n;
+  if (strncmp(rest, "task/", 5) == 0) {
+    rest += 5;
+    if (!mdk_fd_digit(*rest)) return 0;
+    while (mdk_fd_digit(*rest)) rest++;
+    if (*rest++ != '/') return 0;
+  }
+  if (strncmp(rest, "fd/", 3) != 0) return 0;
+  rest += 3;
+  if (!mdk_fd_digit(*rest)) return 0;
+  while (mdk_fd_digit(*rest)) rest++;
+  return *rest == '\0';
+}
+
+/* Whether the text of a descriptor's link, an absolute path, names a file
+ * that was removed while the descriptor held it: Linux writes the path the
+ * file had and ` (deleted)`, and that path leads nowhere, or to another file
+ * made there since.  A path that cannot be searched is not known to be gone. */
+static int mdk_fd_link_removed(const char *link, const char *target) {
+  struct stat held, named;
+  size_t n = strlen(target);
+  if (n <= 10 || strcmp(target + n - 10, " (deleted)") != 0) return 0;
+  if (stat(link, &held) != 0) return 0;
+  if (stat(target, &named) != 0) return errno == ENOENT || errno == ENOTDIR;
+  return held.st_dev != named.st_dev || held.st_ino != named.st_ino;
+}
+
 /* Linux names the file of an open descriptor that has no place in the
  * filesystem (a pipe, a socket, an anonymous inode) by a link whose target is
  * no path, such as `pipe:[4026]`; `/dev/stdin` reaches one through
- * `/proc/self/fd/0` when a pipe is on it.  A file whose name was removed is
- * named the same way, by the path it had and ` (deleted)`.  The text alone does not show one,
+ * `/proc/self/fd/0` when a pipe is on it.  The text alone does not show one,
  * since a program can make a link with any text: a descriptor's link reaches a
  * file while its text, read as a path, reaches none, and a link in the
  * filesystem reaches what its text reaches.  Such a link names a file the process
  * already holds, so the canonical form of a path that ends at one is the last
- * link on the way, in its canonical directory: `/proc/<pid>/fd/0`.  Into `out`,
- * or 0 when `p` does not end at one.  canonPath in compiler/eval/eval.mdk
- * follows the same steps. */
+ * link on the way, in its canonical directory: `/proc/<pid>/fd/0`.  A file
+ * whose name was removed while one of this process's own descriptors holds it
+ * has the same form (`mdk_fd_link_removed`); a link of any other kind whose
+ * text is a path is followed, since `/proc/<pid>/root` and its like lead
+ * into the file tree another process sees.  Into `out`, or 0 when `p` does
+ * not end at one.  canonPath in compiler/eval/eval.mdk follows the same
+ * steps. */
 static int mdk_canon_fd_link(const char *p, char *out) {
   char cur[PATH_MAX], dir[PATH_MAX], name[PATH_MAX], link[PATH_MAX], target[PATH_MAX];
   if (strlen(p) >= PATH_MAX) return 0;
@@ -4088,12 +4127,7 @@ static int mdk_canon_fd_link(const char *p, char *out) {
     if (n < 0) return 0;
     target[n] = '\0';
     if (target[0] == '/') {
-      /* A file that was removed while a descriptor holds it is named by a
-       * path that leads nowhere, or to a file made there since. */
-      struct stat held, named;
-      if (stat(link, &held) == 0
-          && (stat(target, &named) != 0 || held.st_dev != named.st_dev
-              || held.st_ino != named.st_ino)) {
+      if (mdk_own_fd_link(link) && mdk_fd_link_removed(link, target)) {
         strcpy(out, link);
         return 1;
       }
@@ -5650,6 +5684,9 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
   if (strchr(name, '/')) resolved = mdk_canon_path(name, 0, file);
   else if (mdk_find_program(name, found)) resolved = mdk_canon_path(found, 0, file);
   else { missing = 1; *error = errno; }
+  /* A program is a file that has a name.  One held on a descriptor with no
+   * name any more, or made in memory, is started under no bound. */
+  if (!missing && resolved && mdk_own_fd_link(file)) resolved = 0;
   const char *canon = missing ? 0 : file;
   long long refused = 0;
   if (grant != mdk_nil()

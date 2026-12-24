@@ -13,7 +13,8 @@
 import compiler_cli_test_support.{inFreshDirOf, wasmEmitter}
 import string.{contains}
 import test.{
-  Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail
+  Expectation, expectAll, expectEqual, expectNotEqual, expectTextContainsAll,
+  expectTrue, fail
 }
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot}
 
@@ -104,6 +105,26 @@ test "edge build: an output name that is a symbolic link is replaced, not writte
               (listing "\{scratch}/out"),
           ]
         Ok (_, out, err) => fail (out ++ err)
+        Err e => fail e)
+    (msg => fail msg)
+
+-- `/dev/stdout` is such a link.  Removing it, as a link to a file is removed,
+-- would take the name from every other program on the machine.
+test "edge build: an output name that is a link to a device is refused and left alone" =
+  inFreshDirOf
+    (scratch =>
+      let out = "\{scratch}/hello.wasm"
+      match boundedVerbSeconds 30 "ln" ["-s", "/dev/null", out]
+        Ok (0, _, _) => match built "wasmgc/edge" "\{corpus ()}/hello.mdk" out
+          Err e => fail e
+          Ok (code, shown, err) => expectAll [
+            expectNotEqual 0 code,
+            expectTextContainsAll
+              ["hello.wasm", "a symbolic link to something other than a file"]
+              (shown ++ err),
+            expectEqual (Ok "/dev/null") (readLink out),
+          ]
+        Ok (_, shown, err) => fail (shown ++ err)
         Err e => fail e)
     (msg => fail msg)
 

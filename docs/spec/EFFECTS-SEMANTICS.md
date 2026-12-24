@@ -280,6 +280,14 @@ refuses a path unless some granted element admits the path's canonical form:
   text is no path (`pipe:[4026]`). A path that ends at one has the canonical form
   of that link itself. Such a link reaches a file while its text, read as a path,
   reaches none; a link a program makes with text of that shape is an ordinary one.
+  A file whose name was removed while one of the process's own descriptors
+  holds it is named the same way: its link's text is the path it had and
+  ` (deleted)`, which leads nowhere or to a file made there since. A path that
+  ends at such a descriptor (`/dev/stdin` with a shell's here-document on it)
+  has the canonical form of the descriptor's link, so the grant that admits
+  the file is one that names the descriptor. No other link of `/proc` has this
+  form, and no program is started by it: `runCommand` on such a path is
+  refused under any `Exec` bound.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An
@@ -421,8 +429,10 @@ as `fetch` resolves it, so `"https://a.com/public/../x"` is refused under
 bound that leaves some URL out it follows no redirect, because nothing has
 judged the target; the call is an `Err` that begins `ENOTCAPABLE`. A URL whose
 host `fetch` reads as an IPv4 address that the URL does not spell, such as
-`http://127.1/` or `http://010.0.0.1/`, is an `Err` that begins `EINVAL`, under
-any grant: the label is charged at the text, and the address is another name.
+`http://127.1/` or `http://010.0.0.1/`, is an `Err` that begins `EINVAL` under
+any grant that admits the URL as written: the label is charged at the text,
+and the address is another name. An IPv6 address that holds an IPv4 one
+(`[::ffff:127.0.0.1]`) is spelled by the URL and is judged as written.
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
@@ -1936,8 +1946,9 @@ cannot move a bound it runs under (§2.3). Five edges bound that claim:
 - **Check, then use.** On Linux, a built binary and `medaka run` judge the
   file a call holds: the call opens the file or the directory that holds the
   entry, asks the kernel which file that is, judges that, and acts on what it
-  opened, so a symlink swapped inside the granted tree after the check changes
-  nothing. On macOS, and under the tree evaluator on any system, the path
+  opened, so a symlink swapped inside the granted tree after the check reaches
+  no file outside the bound. (A write whose name is swapped can still leave a
+  new, empty file where the link led; the threat model lists it.) On macOS, and under the tree evaluator on any system, the path
   string is resolved once to check it and the operating system resolves it
   again to perform the operation; a symlink swapped between the two can
   escape the tree there.
@@ -1945,7 +1956,8 @@ cannot move a bound it runs under (§2.3). Five edges bound that claim:
   (`"cfg/*"`) as for an exact path, against the call's grant and each enclosing
   declared bound (WASM-SEMANTICS §3). The browser's in-memory file system has no
   symbolic links, and the host measures a path against Linux's `PATH_MAX` on every
-  platform.
+  platform. Under node the file system is the real one, and the host checks a
+  path and then calls by it, as the macOS runtime does.
 - **Sourceless authorities.** An authority opened from an existential, and an
   instance head's index inside a method body, have no caller to supply them
   and are granted the whole domain. The escape check holds the declaration
