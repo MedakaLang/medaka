@@ -138,6 +138,11 @@ The manifest of `main` is the manifest of running the program. A `main` whose
 value is not `Unit` is printed when the program runs, so `main = 6 * 7` has
 `Stdout = true` in its manifest although nothing in it calls `println`.
 
+A label a program declares under the name of one the host grants, such as its
+own `effect FileWrite`, is written in the manifest of `main` with its module in
+front: `"labels.FileWrite" = true`. A bare `FileWrite` line is the host's
+grant, and a policy copied from the manifest would give the run the host's.
+
 The manifest goes to standard output and nothing else does. Where a line of it
 grants more than it appears to, `medaka manifest` says so on standard error, in
 lines that begin `note:`. A program that starts another has one:

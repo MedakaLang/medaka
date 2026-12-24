@@ -1,0 +1,2914 @@
+{
+ "models": [
+  "claude-sonnet-5-6"
+ ],
+ "tool_search": [
+  "true"
+ ],
+ "effort": "medium",
+ "seconds": 900,
+ "dollars": 1.25,
+ "judge": "claude-opus-5-6",
+ "runs": [
+  {
+   "run": "change-common-signature-shell-1",
+   "task": "change-common-signature",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:54:25Z",
+   "wall_seconds": 258.4,
+   "load": 9.3,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8324,
+   "answer": "`entryKey` in `ir/core_ir.mdk` is now `String -> CImplEntry -> String`, and every use passes its own module's dotted name as a literal. The new argument is ignored, so results don't depend on it.\n\nI updated uses in 14 files, tests included. I left alone the separate `entryKey` functions in `ir/core_opt_unfold.mdk` and `backend/impl_groups.mdk`, and the local variables of that name in `driver/`.\n\nThe longer lines broke the formatting, so I ran `medaka fmt --write` on the affected files. They were all formatter-clean before and are again; the extra differences are line wrapping.\n\n**Checks:**\n- `medaka check` passes on all 15 changed files (the 14 plus `core_ir.mdk`). It prints some warnings about non-exhaustive or unreachable clauses.\n- `medaka test` won't run in the project as it stands: it stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I left that file as it is.\n- I ran the three changed test files in scratch copies without the pins file, before and after the change:\n\n| Test file | Before | After |\n|---|---|---|\n| `backend/bc_emit_test.mdk` | 127/127 | 127/127 |\n| `backend/dispatch_reach_test.mdk` | 3/3 | 3/3 |\n| `ir/core_ir_sexp_test.mdk` | 15/18 | 15/18 |\n\n`core_ir_sexp_test.mdk` had three failures both before and after. The one shown in the output I kept reports `unknown module: disp_single`.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.1417863,
+   "input_tokens": 14,
+   "cache_write_tokens": 22927,
+   "cache_read_tokens": 116903,
+   "output_tokens": 3836,
+   "calls": {
+    "Grep": 1,
+    "Bash": 5
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_impls.mdk",
+    "backend/bc_emit_test.mdk",
+    "backend/bc_emit_trmc.mdk",
+    "backend/bc_native_exports.mdk",
+    "backend/dispatch_reach.mdk",
+    "backend/dispatch_reach_test.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/package_plan.mdk",
+    "ir/core_ir.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_ir_sexp_test.mdk",
+    "ir/core_opt_devirt.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_static_args.mdk",
+    "tools/vm_run.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "right-module-names",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-common-signature-shell-2",
+   "task": "change-common-signature",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:01:06Z",
+   "wall_seconds": 864.8,
+   "load": 7.4,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8324,
+   "answer": "`entryKey` in `ir/core_ir.mdk` is now `String -> CImplEntry -> String` and ignores the new argument. Every use passes the dotted name of its own module as a literal, across the source files, tests and `tools/vm_run.mdk`.\n\n- **Left alone:** `ir/core_opt_unfold.mdk` and `backend/impl_groups.mdk` have their own `entryKey` functions, so those and their uses are unchanged. So are the variables named `entryKey` in `driver/` and `entryKeyEqual`.\n- **Formatting:** some lines got too long for the formatter, so I ran `medaka fmt --write`. It only re-wrapped code I had edited, and the format check now passes.\n- **Type check:** all the files that mention `entryKey` pass `medaka check`.\n\n**Tests**\n\nAs the project stands, `medaka test` stops before running anything:\n\n```\nmedaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'\n```\n\nI didn't change that file. I ran the tests in scratch copies with it removed, covering each touched test file and the sibling test of each touched module where one exists:\n\n- **Passing:** 10 of the 14 test files pass in full.\n- **Failing:** the other four fail the same way on an untouched copy of the original, with matching pass and fail counts:\n\n| Test file | Passed |\n|---|---|\n| `driver/diagnostics_test.mdk` | 16/54 |\n| `driver/vm_probe_test.mdk` | 2/15 |\n| `ir/core_ir_sexp_test.mdk` | 15/18 |\n| `tools/vm_run_test.mdk` | 49/88 |\n\nThe only difference in the list of failing tests is that one in `core_ir_sexp_test.mdk` moved from line 771 to 774 because of the re-wrapping.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.146693,
+   "input_tokens": 16,
+   "cache_write_tokens": 21266,
+   "cache_read_tokens": 139170,
+   "output_tokens": 4768,
+   "calls": {
+    "Grep": 1,
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_impls.mdk",
+    "backend/bc_emit_test.mdk",
+    "backend/bc_emit_trmc.mdk",
+    "backend/bc_native_exports.mdk",
+    "backend/dispatch_reach.mdk",
+    "backend/dispatch_reach_test.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/package_plan.mdk",
+    "ir/core_ir.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_ir_sexp_test.mdk",
+    "ir/core_opt_devirt.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_static_args.mdk",
+    "tools/vm_run.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "right-module-names",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-common-signature-shell-3",
+   "task": "change-common-signature",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:25:14Z",
+   "wall_seconds": 179.9,
+   "load": 6.9,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8324,
+   "answer": "`entryKey` in `ir/core_ir.mdk` is now `String -> CImplEntry -> String` and ignores the new argument. Every use passes the dotted name of its own module, across 14 other files, tests included.\n\nThe other `entryKey`s are unchanged: the functions in `backend/impl_groups.mdk` and `ir/core_opt_unfold.mdk`, and the local variables of that name in `driver/`.\n\nI ran `medaka fmt --write` on the edited files, so some lines that got longer are now wrapped. That includes adding parentheses and trailing commas around a couple of wrapped tuples.\n\n**Checks**\n- **Type check and format:** all 15 edited files and `ir/core_opt_unfold.mdk` pass `medaka check`, and the edited files are format-clean.\n- **Tests as the project stands:** `medaka test` doesn't run any tests here. It stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I didn't change that file.\n- **Tests in a temporary copy without the pins file:**\n  - `backend/bc_emit_test.mdk`: 127/127 passed.\n  - `backend/dispatch_reach_test.mdk`: 3/3 passed.\n  - `ir/core_ir_sexp_test.mdk`: 15/18 passed. The untouched original also gets 15/18, with the same three tests failing (a missing `/opt/medaka/test/engine_fixtures` directory and `unknown module: disp_single`).\n\nI didn't run the tests in other test files.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.1297766,
+   "input_tokens": 16,
+   "cache_write_tokens": 18620,
+   "cache_read_tokens": 154146,
+   "output_tokens": 3985,
+   "calls": {
+    "Grep": 1,
+    "Bash": 6
+   },
+   "tool_errors": 2,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_impls.mdk",
+    "backend/bc_emit_test.mdk",
+    "backend/bc_emit_trmc.mdk",
+    "backend/bc_native_exports.mdk",
+    "backend/dispatch_reach.mdk",
+    "backend/dispatch_reach_test.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/package_plan.mdk",
+    "ir/core_ir.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_ir_sexp_test.mdk",
+    "ir/core_opt_devirt.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_static_args.mdk",
+    "tools/vm_run.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "right-module-names",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-common-signature-tree-1",
+   "task": "change-common-signature",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:51:11Z",
+   "wall_seconds": 184.8,
+   "load": 8.2,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9442,
+   "answer": "`entryKey` in `ir/core_ir.mdk` now has the type `String -> CImplEntry -> String` and ignores the new argument. Every use passes its own module's dotted name as a literal, across 14 other files, tests included. Bare uses such as `map entryKey impls` became `map (entryKey \"tools.vm_run\") impls`.\n\nThe type check of the edited files and the 208 files that depend on them found no errors (there are some warnings).\n\nI left these alone:\n- the separate `entryKey` functions in `backend/impl_groups.mdk` and `ir/core_opt_unfold.mdk`\n- the local variables of that name in `driver/`\n\nThe longer calls pushed some lines past the formatter's layout, so I ran the formatter on the affected files. The diff shows only the new argument and the line wrapping that followed.\n\n**Tests**\n- **Test runner:** `medaka test` stops before running anything here, with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I ran the tests in a scratch copy without that file and didn't change yours.\n- **Passing:** `backend/dispatch_reach_test.mdk` passed 3/3 and `backend/bc_emit_test.mdk` passed 127/127.\n- **Failing:** `ir/core_ir_sexp_test.mdk` passed 15/18. The same three tests also fail with the original sources in the scratch copy: two with `unknown module: disp_single`, one with a missing `test/engine_fixtures` directory.\n- **Not run:** I ran only those three test files, not the others that the checker lists as reaching the changed code.",
+   "ended": "success",
+   "turns": 14,
+   "cost_usd": 0.14915009999999995,
+   "input_tokens": 20,
+   "cache_write_tokens": 22670,
+   "cache_read_tokens": 175201,
+   "output_tokens": 4091,
+   "calls": {
+    "ToolSearch": 1,
+    "mcp__medaka__medaka_find": 2,
+    "Grep": 1,
+    "Bash": 5,
+    "mcp__medaka__medaka_check": 1,
+    "mcp__medaka__medaka_test": 3
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_impls.mdk",
+    "backend/bc_emit_test.mdk",
+    "backend/bc_emit_trmc.mdk",
+    "backend/bc_native_exports.mdk",
+    "backend/dispatch_reach.mdk",
+    "backend/dispatch_reach_test.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/package_plan.mdk",
+    "ir/core_ir.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_ir_sexp_test.mdk",
+    "ir/core_opt_devirt.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_static_args.mdk",
+    "tools/vm_run.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "right-module-names",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-common-signature-tree-2",
+   "task": "change-common-signature",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:04:14Z",
+   "wall_seconds": 64.1,
+   "load": 7.5,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9442,
+   "answer": "`entryKey` in `ir/core_ir.mdk` is now `String -> CImplEntry -> String`, and it ignores the new argument. Every use in the project, tests included, now passes its own module's dotted name, such as `entryKey \"tools.vm_run\" entry`.\n\nA type check of the 15 changed files and the 208 files that depend on them found **no errors**. It did report warnings about non-exhaustive and unreachable clauses, which this change doesn't touch. I didn't run any tests.\n\n- **Left alone:** the separate `entryKey` functions in `backend/impl_groups.mdk` and `ir/core_opt_unfold.mdk`, and the local variables of that name in `driver/diagnostics.mdk` and `driver/vm_probe.mdk`.\n- **Formatting:** the longer calls pushed some lines past the formatter's limits. The files passed the format check before the edit, so I ran the formatter on them. Some expressions are now split across several lines, but the diff shows no other code changes.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.0938915,
+   "input_tokens": 14,
+   "cache_write_tokens": 13938,
+   "cache_read_tokens": 98815,
+   "output_tokens": 2823,
+   "calls": {
+    "ToolSearch": 1,
+    "mcp__medaka__medaka_find": 2,
+    "Grep": 1,
+    "Bash": 2,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_impls.mdk",
+    "backend/bc_emit_test.mdk",
+    "backend/bc_emit_trmc.mdk",
+    "backend/bc_native_exports.mdk",
+    "backend/dispatch_reach.mdk",
+    "backend/dispatch_reach_test.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/package_plan.mdk",
+    "ir/core_ir.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_ir_sexp_test.mdk",
+    "ir/core_opt_devirt.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_static_args.mdk",
+    "tools/vm_run.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "right-module-names",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-common-signature-tree-3",
+   "task": "change-common-signature",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:27:47Z",
+   "wall_seconds": 178.3,
+   "load": 8.7,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9442,
+   "answer": "`entryKey` in `ir/core_ir.mdk` is now `String -> CImplEntry -> String` and ignores the new argument. All 29 uses, in 14 files including the tests, pass their own module's dotted name, for example `map (entryKey \"tools.vm_run\") impls`. The other two `entryKey` functions, in `backend/impl_groups.mdk` and `ir/core_opt_unfold.mdk`, are unchanged.\n\nThe longer lines meant 10 files were no longer formatted as they had been, so I ran the formatter on the changed files. The type check of the 15 changed files and the 208 that depend on them found no errors. It did report warnings.\n\n**Tests:** `medaka test` stops before running anything in your project, with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I left that file alone and ran three test files in a scratch copy without it:\n\n| Test file | Result |\n|---|---|\n| `backend/dispatch_reach_test.mdk` | 3/3 passed |\n| `backend/bc_emit_test.mdk` | 127/127 passed |\n| `ir/core_ir_sexp_test.mdk` | 15/18 passed |\n\nThe same three tests in `core_ir_sexp_test.mdk` also fail on a copy of the code from before my change, with a missing `test/engine_fixtures` directory and `unknown module: disp_single`. I didn't run the other test files that depend on the changed code.",
+   "ended": "success",
+   "turns": 14,
+   "cost_usd": 0.11749639999999999,
+   "input_tokens": 18,
+   "cache_write_tokens": 15862,
+   "cache_read_tokens": 161524,
+   "output_tokens": 3786,
+   "calls": {
+    "ToolSearch": 1,
+    "mcp__medaka__medaka_find": 2,
+    "Grep": 2,
+    "Bash": 4,
+    "mcp__medaka__medaka_check": 1,
+    "mcp__medaka__medaka_test": 3
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_impls.mdk",
+    "backend/bc_emit_test.mdk",
+    "backend/bc_emit_trmc.mdk",
+    "backend/bc_native_exports.mdk",
+    "backend/dispatch_reach.mdk",
+    "backend/dispatch_reach_test.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/package_plan.mdk",
+    "ir/core_ir.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_ir_sexp_test.mdk",
+    "ir/core_opt_devirt.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_static_args.mdk",
+    "tools/vm_run.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 29
+    },
+    {
+     "id": "right-module-names",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-table-shell-1",
+   "task": "dispatch-table",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:56:29Z",
+   "wall_seconds": 34.1,
+   "load": 8.6,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8566,
+   "answer": "I traced each call on a scratch copy and left the project unchanged. I tagged the hand-written and default string methods, and ran the comparison lines one at a time with `panic` in the hand-written `eq` and `compare` bodies. A derived body can't be tagged, so C12 rests on no probe firing, the `High` output and the `deriving` clause.\n\n- **Default methods:** `Team`, the pair and `Option` have no `brief` of their own, so the interface default runs. `Team` has no `banner` either.\n- **Overlapping instances:** the more specific `Render (List String)` wins over `Render (List a)` in C2, and for the list of strings that C9 renders.\n- **Comparisons inside derived instances:** the derived equality for `Team` (C5) and `Ticket` (C10) ends up in the hand-written `Eq Person`, which compares handles only. That is why both lines print `False`.\n- **Urgencies:** `Ord Ticket` in C7 compares tuples that contain urgencies, and those use the derived `Ord Urgency`.\n\n```\nQ1 render.mdk:8\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:16\nQ15 tickets.mdk:4\n```",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.0991024,
+   "input_tokens": 10,
+   "cache_write_tokens": 12776,
+   "cache_read_tokens": 62084,
+   "output_tokens": 4177,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-right",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-table-shell-2",
+   "task": "dispatch-table",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:16:49Z",
+   "wall_seconds": 25.5,
+   "load": 11.2,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8566,
+   "answer": "I checked these by reading the source and running the program. I also ran a temporary copy with markers on the default methods and the two list impls, which confirmed which of those are entered. The project is unchanged.\n\n- **Overlapping list impls (Q3, Q4):** `[\"a\", \"b\"]` uses the more specific `Render (List String)`. A list of `Person` uses the general `Render (List a)`.\n- **Defaults (Q1, Q2, Q6, Q7):** `Team`, pairs and `Option` don't define the method asked about, so the interface's default equations run.\n- **Equality and ordering (Q8, Q10, Q13):** The derived `Eq` for `Team` and `Ticket` still calls the hand-written `Eq Person`, which compares handles only. The hand-written `Ord Ticket` compares tuples, so urgency is compared by the derived `Ord Urgency`.\n\n```\nQ1 render.mdk:8\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:16\nQ15 tickets.mdk:4\n```",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.07200509999999999,
+   "input_tokens": 12,
+   "cache_write_tokens": 8302,
+   "cache_read_tokens": 73431,
+   "output_tokens": 3143,
+   "calls": {
+    "Bash": 5
+   },
+   "tool_errors": 3,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-right",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-table-shell-3",
+   "task": "dispatch-table",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:20:16Z",
+   "wall_seconds": 28.4,
+   "load": 9.2,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8566,
+   "answer": "I traced each call through the source and ran copies of the program in a temporary directory, so the project is unchanged. In those copies I tagged the method bodies and altered the comparisons one at a time, and the results agree with the answers below.\n\n- **Defaults (Q1, Q2, Q6, Q7):** the `Team`, pair and `Option` impls don't define the method called, so the interface's default in `render.mdk` is entered.\n- **The two `List` impls (Q3, Q4, Q11):** `[\"a\", \"b\"]` uses the more specific `Render (List String)`. Lists of persons and tickets use `Render (List a)`.\n- **Comparisons (Q8, Q10, Q13, Q15):** the derived instances on `Team` and `Ticket` still use the hand-written `Eq Person` for the person inside. The hand-written `Ord Ticket` compares urgencies with the derived `Ord Urgency`.\n- **`banner` for a ticket (Q14):** the body is on `tickets.mdk:18`, and it's named here by its impl header, line 16.\n\n```\nQ1 render.mdk:8\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:16\nQ15 tickets.mdk:4\n```",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.0691784,
+   "input_tokens": 12,
+   "cache_write_tokens": 6785,
+   "cache_read_tokens": 63144,
+   "output_tokens": 3570,
+   "calls": {
+    "Bash": 5
+   },
+   "tool_errors": 2,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-right",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-table-tree-1",
+   "task": "dispatch-table",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:56:13Z",
+   "wall_seconds": 23.8,
+   "load": 9.1,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9684,
+   "answer": "I ran `medaka run main.mdk`, which left the project unchanged, and read the answers from the sources. The output agrees with them, though several calls would print the same text whichever body ran. Those rest on Medaka's rules: the most specific `impl` wins, and a method an `impl` omits falls back to the interface default.\n\n- **Q1, Q2:** `Team`'s `Render` impl defines only `render`, so `banner` and `brief` both come from the interface defaults.\n- **Q3:** `Render (List String)` is more specific than `Render (List a)`, so it wins, although both would print `a, b`.\n- **Q6, Q7:** neither the pair impl nor the `Option` impl defines `brief`, so both use the default.\n- **Q8, Q13:** the outer `/=` goes through the derived or library `Eq` instances, but the two people are compared by the hand-written `Eq Person`, which looks only at `handle`.\n- **Q10:** `Ticket`'s `compare` compares tuples, and the urgencies inside them use the derived `Ord Urgency`.\n- **Q11:** `brief` on a list of tickets falls to the default, which calls `render` from `Render (List a)`.\n\n```\nQ1 render.mdk:8\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:16\nQ15 tickets.mdk:4\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.1025567,
+   "input_tokens": 10,
+   "cache_write_tokens": 16481,
+   "cache_read_tokens": 65627,
+   "output_tokens": 3005,
+   "calls": {
+    "Bash": 4,
+    "ToolSearch": 1,
+    "Read": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-right",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 15
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-table-tree-2",
+   "task": "dispatch-table",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:17:02Z",
+   "wall_seconds": 17.2,
+   "load": 10.7,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9684,
+   "answer": "I worked these out by reading the source and running the program unchanged. The output agrees wherever it can tell the candidates apart. Nothing in the project was modified.\n\n- **Defaults (Q1, Q2, Q6, Q7):** the `Team`, pair and `Option` impls don't define the method asked about (`banner` or `brief`), so the interface defaults run.\n- **Overlapping list impls (Q3, Q4, Q11):** `[\"a\", \"b\"]` uses the more specific `Render (List String)`. This rests on the language's most-specific-impl rule, since both impls would print `a, b`. Lists of persons or tickets use the general `Render (List a)`.\n- **Equality (Q8, Q13):** the derived `Eq` for `Team` and `Ticket` still reaches the hand-written `Eq Person`, which compares handles only. That is why C5 and C10 print `False` although the ages differ.\n- **Ordering (Q10, Q15):** urgencies use the derived `Ord`. Tickets and persons use their hand-written `compare`.\n\n```\nQ1 render.mdk:8\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:18\nQ15 tickets.mdk:4\n```",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.044066,
+   "input_tokens": 6,
+   "cache_write_tokens": 5104,
+   "cache_read_tokens": 30980,
+   "output_tokens": 2054,
+   "calls": {
+    "Bash": 2,
+    "ToolSearch": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-right",
+     "by": "program",
+     "passed": false,
+     "detail": "Q14 tickets.mdk:16",
+     "count": 1,
+     "of": 15
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": false,
+     "detail": "Q14 tickets.mdk:18",
+     "count": 1,
+     "of": 15
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "dispatch-table-tree-3",
+   "task": "dispatch-table",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:19:58Z",
+   "wall_seconds": 23.6,
+   "load": 8.1,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9684,
+   "answer": "These answers come from reading the source, applying most-specific `impl` selection, and comparing with the output of `medaka run main.mdk`. I changed nothing in the project. I didn't instrument each call, and some output (for example Q3) would look the same under either candidate `impl`.\n\n- **Defaults (Q1, Q2, Q6, Q7):** `Team`, pairs and `Option` don't override the method asked about, so the interface's equation in `render.mdk` is entered.\n- **Lists (Q3, Q4, Q11):** `[\"a\", \"b\"]` uses the more specific `Render (List String)`. Lists of persons or tickets use `Render (List a)`.\n- **Tickets (Q10, Q12):** `Ord Ticket` is hand-written. Inside it, the urgencies are compared using the derived `Ord Urgency`.\n- **Persons inside other values (Q8, Q13):** the derived `Eq` for `Team` and `Ticket` still reaches the hand-written `Eq Person`.\n\n```\nQ1 render.mdk:8\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:18\nQ15 tickets.mdk:4\n```",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0614586,
+   "input_tokens": 8,
+   "cache_write_tokens": 6772,
+   "cache_read_tokens": 45546,
+   "output_tokens": 2980,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-right",
+     "by": "program",
+     "passed": false,
+     "detail": "Q14 tickets.mdk:16",
+     "count": 1,
+     "of": 15
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": false,
+     "detail": "Q14 tickets.mdk:18",
+     "count": 1,
+     "of": 15
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "needs-an-instance-shell-1",
+   "task": "needs-an-instance",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:54:31Z",
+   "wall_seconds": 118.1,
+   "load": 9.3,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8412,
+   "answer": "**19 declarations need `Eq Loc` themselves: 17 top-level functions and 2 data types (`Fix` and `Diag`).**\n\nI found them in a copy of the project (`/tmp/w`) by removing `deriving (Eq)` from `Loc` and running `medaka check driver/medaka_cli.mdk`. I stubbed or un-derived each failing declaration and re-checked until it passed, so errors hidden behind the first ones would show up. Your files are unchanged.\n\n- **First pass:** it reported exactly these 19.\n- **Later pass:** removing `Eq` from `Diag` then broke `answerOf` and `publishedAt` in `tools/lsp_publish.mdk`. They are left out because they only compare `Diag` values, and I read their source to confirm they compare no `Loc` directly.\n- **Final pass:** the copy type checked cleanly.\n\n```\nfrontend/visibility.mdk isAliasMethodImport\nfrontend/resolve.mdk spannedLine\nfrontend/resolve.mdk siteOrBody\nfrontend/decl_heads.mdk isHeadBody\ntypes/tc_mono.mdk locEq\nir/core_opt_inline.mdk isMark\ndriver/diagnostic_value.mdk Fix\ndriver/diagnostic_value.mdk Diag\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_unused_param.mdk paramFix\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.16321300000000002,
+   "input_tokens": 14,
+   "cache_write_tokens": 23556,
+   "cache_read_tokens": 107510,
+   "output_tokens": 5821,
+   "calls": {
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "needs-an-instance-shell-2",
+   "task": "needs-an-instance",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:17:15Z",
+   "wall_seconds": 96.1,
+   "load": 9.8,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8412,
+   "answer": "19 declarations need `Eq Loc` themselves: 17 top-level functions and 2 data types (`Fix` and `Diag`).\n\nI found them in a copy of the project (`/tmp/w`) by removing `deriving (Eq)` from `Loc`, replacing each failing expression or derive with a stand-in, and re-running `medaka check driver/medaka_cli.mdk` until it passed. That took two rounds of errors. Your files are unchanged.\n\nLeft out, because they only call a listed function or compare a listed type:\n\n- **Callers of `locEq`:** these include `sameSpan` in `types/tc_state.mdk` and the uses in `types/tc_solve_check.mdk`.\n- **`Diag` comparisons:** two in `tools/lsp_publish.mdk` (lines 273 and 300) stopped checking once `Diag` lost its `Eq`.\n\n`Fix` compares a `Loc` both directly and inside a list of tuples. `Diag` compares its own `Option Loc`, so it would fail even if `Fix` were sorted out.\n\n```\nfrontend/visibility.mdk isAliasMethodImport\nfrontend/resolve.mdk spannedLine\nfrontend/resolve.mdk siteOrBody\nfrontend/decl_heads.mdk isHeadBody\ntypes/tc_mono.mdk locEq\nir/core_opt_inline.mdk isMark\ndriver/diagnostic_value.mdk Fix\ndriver/diagnostic_value.mdk Diag\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_unused_param.mdk paramFix\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\n```",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.19104710000000003,
+   "input_tokens": 16,
+   "cache_write_tokens": 27008,
+   "cache_read_tokens": 150931,
+   "output_tokens": 6789,
+   "calls": {
+    "Bash": 7
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "needs-an-instance-shell-3",
+   "task": "needs-an-instance",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:18:51Z",
+   "wall_seconds": 85.4,
+   "load": 7.4,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8412,
+   "answer": "19 declarations need `Eq Loc` themselves: 17 top-level functions and 2 data types (`Fix` and `Diag`).\n\nI found them in a copy under `/tmp/w/p`, leaving your files untouched. I removed `deriving (Eq)` from `Loc`, ran `medaka check driver/medaka_cli.mdk`, stubbed each reported site, and repeated until the check passed. That took two rounds of stubbing, because the first check did not report every error at once.\n\n- **The two types:** `Fix` holds a `Loc` directly and inside a list of tuples, and `Diag` holds an `Option Loc`. I gave both a placeholder `Eq` instance in the copy, so types that only compare them are not listed.\n- **`locEq`:** it is listed, but its callers are not. The same applies to other helpers and their callers.\n\n```\nfrontend/visibility.mdk isAliasMethodImport\nfrontend/resolve.mdk spannedLine\nfrontend/resolve.mdk siteOrBody\nfrontend/decl_heads.mdk isHeadBody\ntypes/tc_mono.mdk locEq\nir/core_opt_inline.mdk isMark\ndriver/diagnostic_value.mdk Fix\ndriver/diagnostic_value.mdk Diag\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_unused_param.mdk paramFix\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.13431820000000003,
+   "input_tokens": 14,
+   "cache_write_tokens": 17181,
+   "cache_read_tokens": 105062,
+   "output_tokens": 5506,
+   "calls": {
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "needs-an-instance-tree-1",
+   "task": "needs-an-instance",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:54:45Z",
+   "wall_seconds": 88.1,
+   "load": 10.0,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9530,
+   "answer": "I found 19 declarations that would stop type checking on their own account: 17 functions and 2 data types.\n\nI removed `deriving (Eq)` from `Loc` in a scratch copy (`/tmp/w/p`) and ran `medaka check driver/medaka_cli.mdk`. I stubbed out each failure and re-checked until there were no errors. Your project files are unchanged.\n\n**Left out on purpose:** two places in `tools/lsp_publish.mdk` also fail, but only once `Diag` loses its own derived `Eq`. They are `publishedAt`, which compares lists of `Diag` with `/=`, and `answerOf`, which calls `uniqueBy (==)` on them. They compare one of the affected types rather than a `Loc` directly.\n\n**Affected types:** `Fix` holds a `Loc` directly and in a list of tuples. `Diag` holds an `Option Loc`, as well as an `Option Fix`.\n\n```\nfrontend/visibility.mdk isAliasMethodImport\nfrontend/resolve.mdk spannedLine\nfrontend/resolve.mdk siteOrBody\nfrontend/decl_heads.mdk isHeadBody\ntypes/tc_mono.mdk locEq\nir/core_opt_inline.mdk isMark\ndriver/diagnostic_value.mdk Fix\ndriver/diagnostic_value.mdk Diag\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_unused_param.mdk paramFix\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.1287092,
+   "input_tokens": 14,
+   "cache_write_tokens": 15257,
+   "cache_read_tokens": 106732,
+   "output_tokens": 5698,
+   "calls": {
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "needs-an-instance-tree-2",
+   "task": "needs-an-instance",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:17:19Z",
+   "wall_seconds": 69.9,
+   "load": 9.6,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9530,
+   "answer": "Removing `deriving (Eq)` from `Loc` breaks 19 declarations among the modules reachable from `driver/medaka_cli.mdk`: 17 functions and 2 data types (`Fix` and `Diag`).\n\nI found them by removing the instance in a scratch copy (`/tmp/locx`) and running `medaka check driver/medaka_cli.mdk`, which reported 19 errors. I then stubbed out each failing comparison and gave `Fix` and `Diag` placeholder `Eq` impls. The re-check passed, so no further failures were hiding behind the first round. Your project files are unchanged.\n\nCallers of these functions, such as users of `locEq`, and types that only contain `Fix` or `Diag` are left out, as you asked.\n\n```\nfrontend/visibility.mdk isAliasMethodImport\nfrontend/resolve.mdk spannedLine\nfrontend/resolve.mdk siteOrBody\nfrontend/decl_heads.mdk isHeadBody\ntypes/tc_mono.mdk locEq\nir/core_opt_inline.mdk isMark\ndriver/diagnostic_value.mdk Fix\ndriver/diagnostic_value.mdk Diag\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_unused_param.mdk paramFix\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.1802067,
+   "input_tokens": 12,
+   "cache_write_tokens": 28282,
+   "cache_read_tokens": 127547,
+   "output_tokens": 5430,
+   "calls": {
+    "Bash": 5,
+    "ToolSearch": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "needs-an-instance-tree-3",
+   "task": "needs-an-instance",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:18:29Z",
+   "wall_seconds": 88.6,
+   "load": 8.3,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9530,
+   "answer": "I found 19 declarations that need `Eq Loc` themselves: 17 functions and 2 data types.\n\n**How I checked:** in a copy at `/tmp/w`, I removed `deriving (Eq)` from `Loc` and ran `medaka check driver/medaka_cli.mdk`, which reported 19 errors. I then replaced each failing comparison with a stub and gave `Fix` and `Diag` stand-in `Eq` instances. The second run passed with exit code 0 (only warnings), so no further sites were hidden behind the first ones. Your project is unchanged.\n\n- **Data types:** only `Fix` and `Diag` in `driver/diagnostic_value.mdk` have derived instances that compare a `Loc`. `Fix` holds it directly and in a list of tuples, and `Diag` holds an `Option Loc`.\n- **Left out:** callers of these functions, such as users of `locEq`, and anything that only compares `Fix` or `Diag` values.\n- **Scope:** modules that `driver/medaka_cli.mdk` doesn't import, directly or indirectly, weren't considered.\n\n```\nfrontend/visibility.mdk isAliasMethodImport\nfrontend/resolve.mdk spannedLine\nfrontend/resolve.mdk siteOrBody\nfrontend/decl_heads.mdk isHeadBody\ntypes/tc_mono.mdk locEq\nir/core_opt_inline.mdk isMark\ndriver/diagnostic_value.mdk Fix\ndriver/diagnostic_value.mdk Diag\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_unused_param.mdk paramFix\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\n```",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.1710984,
+   "input_tokens": 16,
+   "cache_write_tokens": 19527,
+   "cache_read_tokens": 134384,
+   "output_tokens": 7952,
+   "calls": {
+    "Bash": 7
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 19
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-common-function-shell-1",
+   "task": "rename-common-function",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T06:28:50Z",
+   "wall_seconds": 534.9,
+   "load": 8.9,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8222,
+   "answer": "I renamed `patBinders` in `ir/core_walk.mdk` to `patternNames` in 14 files, including its callers, imports, `ir/core_walk_test.mdk` (test names too) and the comments that refer to it.\n\n**Kept as `patBinders`:** the separate functions in `frontend/ast.mdk`, `backend/wasm_demand.mdk` and `tools/refindex.mdk`, along with their users and the comments about them. In `wasm_demand.mdk`, only the qualified `CW.patBinders` calls changed, since those point to `core_walk`.\n\n`backend/bc_frames.mdk` already has its own `patternNames`. It doesn't import the renamed function, so the two don't clash.\n\n**One extra edit:** the longer name pushed two lines in `backend/wasm_emit.mdk` past the formatter's width, so I ran `medaka fmt` on that file, which only re-wrapped those two lines.\n\n**Checks:**\n- `medaka check` passes on all 14 edited files, and on everything in `entries/` and `driver/medaka_cli.mdk`.\n- `ir/core_walk_test.mdk` passes 27/27, but only in a temporary copy with `medaka-test-pins.toml` removed.\n- In the project itself, `medaka test` stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. An untouched copy of the project gives the same error, so the rename didn't cause it. I left the file as it was.\n- I didn't run the other test files or do a native build.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.13062859999999998,
+   "input_tokens": 16,
+   "cache_write_tokens": 18846,
+   "cache_read_tokens": 150226,
+   "output_tokens": 4019,
+   "calls": {
+    "Bash": 7
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_pattern.mdk",
+    "backend/emit_support.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/trmc_analysis.mdk",
+    "backend/wasm_demand.mdk",
+    "backend/wasm_emit.mdk",
+    "backend/wasm_names.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_simplify.mdk",
+    "ir/core_opt_static_args.mdk",
+    "ir/core_walk.mdk",
+    "ir/core_walk_test.mdk",
+    "ir/extern_lower.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-common-function-shell-2",
+   "task": "rename-common-function",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:16:04Z",
+   "wall_seconds": 531.9,
+   "load": 15.0,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8222,
+   "answer": "I renamed `patBinders` in `ir/core_walk.mdk` to `patternNames` everywhere it's used. The modules that use it type-check, as do the files in `entries/`, and `ir/core_walk_test.mdk` passes 27/27.\n\n**What changed (14 files)**\n- The definition, its imports and every call, including the qualified `CW.patBinders` calls in `backend/wasm_demand.mdk`.\n- The test names in `ir/core_walk_test.mdk` and the comments in `llvm_emit.mdk` and `wasm_emit.mdk` that refer to this function.\n- `medaka fmt` rewrapped a few lines in `backend/wasm_emit.mdk` that the longer name pushed over the width limit. The changed files pass the format check.\n\n**What kept the name `patBinders`**\n- The separate functions in `frontend/ast.mdk`, `tools/refindex.mdk` and `backend/wasm_demand.mdk` (its local one), and the code that uses them.\n- A comment in `types/prelude_elab.mdk` (line 404). That file doesn't import `ir.core_walk`, so I took it to mean a different `patBinders`.\n\n`backend/bc_frames.mdk` already has its own function called `patternNames`. It doesn't import the renamed one, so the two don't clash.\n\n**Tests**\n`medaka test` run in the project stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I didn't edit that file, so I ran the test in a temporary copy without it and left your original alone. I didn't run the other test files.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.1294287,
+   "input_tokens": 16,
+   "cache_write_tokens": 18900,
+   "cache_read_tokens": 148067,
+   "output_tokens": 3899,
+   "calls": {
+    "Grep": 2,
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_pattern.mdk",
+    "backend/emit_support.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/trmc_analysis.mdk",
+    "backend/wasm_demand.mdk",
+    "backend/wasm_emit.mdk",
+    "backend/wasm_names.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_simplify.mdk",
+    "ir/core_opt_static_args.mdk",
+    "ir/core_walk.mdk",
+    "ir/core_walk_test.mdk",
+    "ir/extern_lower.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-common-function-shell-3",
+   "task": "rename-common-function",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:28:43Z",
+   "wall_seconds": 481.5,
+   "load": 9.8,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8222,
+   "answer": "I renamed `patBinders` from `ir/core_walk.mdk` to `patternNames` in 14 files: the definition, its imports and uses (including `CW.patternNames` in `backend/wasm_demand.mdk`), and the comments and test names that refer to it.\n\n**Left as `patBinders`**, because they are different functions:\n- the one in `frontend/ast.mdk`, along with its users `resolve.mdk`, `resolve_test.mdk`, `resolved_check.mdk` and `llvm_vm_bridge.mdk`, and the comment in `types/prelude_elab.mdk`;\n- the local one in `backend/wasm_demand.mdk`;\n- the one in `tools/refindex.mdk`.\n\n`backend/bc_frames.mdk` already has its own `patternNames`. It doesn't import the renamed function, so the two don't clash, and I didn't touch it.\n\nThe longer name pushed one line in `backend/wasm_emit.mdk` past the formatter's limit, so `medaka fmt` wrapped it onto two lines. All 14 changed files pass `medaka fmt` and `medaka check`.\n\n**Tests:** the test files I ran for the changed modules passed, except `backend/llvm_emit_tail_call_test.mdk`. It fails to type-check at line 585 (an `extern` written with `<IO>`), with identical output before and after the rename. I didn't run the whole project's test suite.\n\n**A problem you should know about:** `medaka test` stops in this project because `medaka-test-pins.toml` doesn't parse (`[[pin]] #0: missing string-array field 'detail_lines'`). I ran the tests in a temporary copy without that file and didn't change your copy of it.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.17106760000000001,
+   "input_tokens": 18,
+   "cache_write_tokens": 26032,
+   "cache_read_tokens": 202036,
+   "output_tokens": 4670,
+   "calls": {
+    "Bash": 8
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_pattern.mdk",
+    "backend/emit_support.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/trmc_analysis.mdk",
+    "backend/wasm_demand.mdk",
+    "backend/wasm_emit.mdk",
+    "backend/wasm_names.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_simplify.mdk",
+    "ir/core_opt_static_args.mdk",
+    "ir/core_walk.mdk",
+    "ir/core_walk_test.mdk",
+    "ir/extern_lower.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-common-function-tree-1",
+   "task": "rename-common-function",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:57:03Z",
+   "wall_seconds": 146.4,
+   "load": 8.5,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9340,
+   "answer": "I renamed `patBinders` in `ir/core_walk.mdk` to `patternNames`: 101 edits in 14 files, covering the definition, imports and uses. The rename went by binding rather than by text, so the `patBinders` functions in `frontend/ast`, `backend/wasm_demand` and `tools/refindex` keep their name.\n\n**Edits beyond the code itself**\n- I updated five mentions of this function that the rename tool leaves alone: one comment in `backend/llvm_emit.mdk`, two in `backend/wasm_emit.mdk`, and two test titles in `ir/core_walk_test.mdk`.\n- I ran the formatter on `backend/wasm_emit.mdk`, because the longer name pushed two lines over its width. It re-wrapped only those two.\n- The remaining mentions of `patBinders` in comments, in `frontend/resolved_check.mdk`, `types/prelude_elab.mdk` and `tools/refindex.mdk`, refer to the other functions, so they stay.\n\n**Verification**\n- **Type check:** the 14 edited files and the 197 files that depend on them have no errors. There are warnings, and the rename tool reported no new diagnostics.\n- **Tests:** `ir/core_walk_test.mdk` (27/27), `ir/extern_lower_test.mdk` (11/11) and `backend/wasm_demand_test.mdk` (28/28) pass. I didn't run the other test files that reach the edited code.\n- **Test setup problem:** in your project, `medaka test ir/core_walk_test.mdk` fails before running any test, with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I ran the three test files in a temporary copy without that file and left yours unchanged.",
+   "ended": "success",
+   "turns": 13,
+   "cost_usd": 0.12888909999999998,
+   "input_tokens": 16,
+   "cache_write_tokens": 19226,
+   "cache_read_tokens": 149831,
+   "output_tokens": 3697,
+   "calls": {
+    "ToolSearch": 2,
+    "Grep": 2,
+    "mcp__medaka__medaka_rename": 1,
+    "Bash": 5,
+    "mcp__medaka__medaka_test": 1,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_pattern.mdk",
+    "backend/emit_support.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/trmc_analysis.mdk",
+    "backend/wasm_demand.mdk",
+    "backend/wasm_emit.mdk",
+    "backend/wasm_names.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_simplify.mdk",
+    "ir/core_opt_static_args.mdk",
+    "ir/core_walk.mdk",
+    "ir/core_walk_test.mdk",
+    "ir/extern_lower.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-common-function-tree-2",
+   "task": "rename-common-function",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:14:32Z",
+   "wall_seconds": 132.7,
+   "load": 12.6,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9340,
+   "answer": "I renamed `patBinders` in `ir/core_walk.mdk` to `patternNames`, with 101 edits across 14 files. The compiler's rename tool works by declaration, so the other three `patBinders` functions (in `frontend/ast.mdk`, `backend/wasm_demand.mdk` and `tools/refindex.mdk`) and their callers keep their names.\n\nBeyond the code itself:\n- **Comments and test names:** I also updated three comments that mean this function (one in `backend/llvm_emit.mdk`, two in `backend/wasm_emit.mdk`) and two test names in `ir/core_walk_test.mdk`. The remaining mentions of `patBinders` in comments refer to the other functions.\n- **Formatting:** the longer name pushed two lines in `backend/wasm_emit.mdk` over the formatter's width, so I ran `medaka fmt` on that file, which re-wrapped them. All 14 files passed the format check after that.\n- **Existing `patternNames`:** `backend/bc_frames.mdk` already has its own function with this name. It's separate and unchanged.\n\n**Checks:** the rename tool found no new diagnostics across 523 files. A later check of the edited files and their dependents showed no errors, only warnings.\n\n**Tests:** `ir/core_walk_test.mdk` passed 27/27, but on a temporary copy of the project. In your project, `medaka test` stops before running anything with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I removed that file only in the copy and left yours as it was, so you may want to fix it. I didn't run the other tests that reach the changed files.",
+   "ended": "success",
+   "turns": 14,
+   "cost_usd": 0.1294585,
+   "input_tokens": 22,
+   "cache_write_tokens": 18400,
+   "cache_read_tokens": 216345,
+   "output_tokens": 3418,
+   "calls": {
+    "ToolSearch": 2,
+    "mcp__medaka__medaka_find": 1,
+    "Grep": 2,
+    "mcp__medaka__medaka_rename": 1,
+    "Bash": 5,
+    "mcp__medaka__medaka_check": 1,
+    "mcp__medaka__medaka_test": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_pattern.mdk",
+    "backend/emit_support.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/trmc_analysis.mdk",
+    "backend/wasm_demand.mdk",
+    "backend/wasm_emit.mdk",
+    "backend/wasm_names.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_simplify.mdk",
+    "ir/core_opt_static_args.mdk",
+    "ir/core_walk.mdk",
+    "ir/core_walk_test.mdk",
+    "ir/extern_lower.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-common-function-tree-3",
+   "task": "rename-common-function",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:29:58Z",
+   "wall_seconds": 109.0,
+   "load": 9.9,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9340,
+   "answer": "I renamed `patBinders` in `ir/core_walk.mdk` to `patternNames` throughout the project. The type check of the edited files and everything that depends on them reports no errors, and `ir/core_walk_test.mdk` passes 27/27.\n\n- **Code:** the rename tool made 101 edits in 14 files, matching by which function each use refers to rather than by text.\n- **Comments and test names:** I updated 5 that refer to this function, in `backend/llvm_emit.mdk`, `backend/wasm_emit.mdk` (two) and `ir/core_walk_test.mdk` (two test names).\n- **Formatting:** the longer name pushed two lines in `backend/wasm_emit.mdk` over the width, so I ran `medaka fmt` on that file. It re-wrapped only those two lines.\n\n**Still called `patBinders`:** these are other functions, so I left them and their uses alone:\n- the ones in `frontend/ast.mdk`, `backend/wasm_demand.mdk` and `tools/refindex.mdk`\n- the comments in `frontend/resolved_check.mdk`, `types/prelude_elab.mdk` and `tools/refindex.mdk` that refer to them\n\n**Test config problem:** `medaka test` won't run in the project as it stands. It stops before any test with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. To get the result above, I ran the tests in a temporary copy without that file, and left your copy of it unchanged.\n\nI ran only `core_walk_test.mdk`. The check listed many other tests that reach the edited files, and I didn't run those.",
+   "ended": "success",
+   "turns": 13,
+   "cost_usd": 0.1342334,
+   "input_tokens": 16,
+   "cache_write_tokens": 20692,
+   "cache_read_tokens": 158434,
+   "output_tokens": 3559,
+   "calls": {
+    "ToolSearch": 2,
+    "Grep": 2,
+    "mcp__medaka__medaka_rename": 1,
+    "Bash": 5,
+    "mcp__medaka__medaka_test": 1,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "backend/bc_emit_pattern.mdk",
+    "backend/emit_support.mdk",
+    "backend/llvm_emit.mdk",
+    "backend/trmc_analysis.mdk",
+    "backend/wasm_demand.mdk",
+    "backend/wasm_emit.mdk",
+    "backend/wasm_names.mdk",
+    "ir/core_ir_lower.mdk",
+    "ir/core_opt_inline.mdk",
+    "ir/core_opt_simplify.mdk",
+    "ir/core_opt_static_args.mdk",
+    "ir/core_walk.mdk",
+    "ir/core_walk_test.mdk",
+    "ir/extern_lower.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 110
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-record-field-shell-1",
+   "task": "rename-record-field",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:49:07Z",
+   "wall_seconds": 293.4,
+   "load": 5.0,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8231,
+   "answer": "I renamed the `Gate` record's `name` field to `gateId` in the four `tools/gate_*.mdk` files that used it. All four files and `driver/medaka_cli.mdk` type-check.\n\n**What changed**\n- The field declaration, the one place a `Gate` is built (`gateId = name`), and every read of the field, including those inside interpolated messages.\n- Other records keep `name`. That includes `gateRowName` in `gate_cmd_test.mdk`, which reads a `GateCost` even though its argument is called `g`.\n- The `gates.toml` key and the `--json` key are still `\"name\"`, so input and output stay the same.\n- The longer name pushed one line in `gate_cmd.mdk` past the formatter's width, so `medaka fmt` wrapped it onto three lines. That wrap is the only change beyond the rename itself.\n\n**Tests**\n`medaka test` doesn't run in the project as it stands, before or after the change. It stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`.\n\nTo get results anyway, I ran the four files on temporary copies with that pins file removed, once before and once after. The results matched apart from the random seed:\n- `gate_registry.mdk`: 21/21 passed.\n- `gate_cmd.mdk`: 33/33 passed.\n- `gate_cmd_test.mdk`: 78/79 passed. The one failure is `verifyClasses reports the baselineKey class through the real entry point`, which needs a git repository and this directory isn't one.\n- `gate_pack.mdk`: exited successfully, but reported no test count.\n\nI didn't run `medaka gate` against a real registry, so the claim that output is unchanged rests on the untouched string keys and these tests. I left the pins file and the failing test as they were.",
+   "ended": "success",
+   "turns": 12,
+   "cost_usd": 0.2138426,
+   "input_tokens": 24,
+   "cache_write_tokens": 32252,
+   "cache_read_tokens": 316166,
+   "output_tokens": 5317,
+   "calls": {
+    "Bash": 11
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "tools/gate_cmd.mdk",
+    "tools/gate_cmd_test.mdk",
+    "tools/gate_pack.mdk",
+    "tools/gate_registry.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "text-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-record-field-shell-2",
+   "task": "rename-record-field",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:59:46Z",
+   "wall_seconds": 246.9,
+   "load": 6.6,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8231,
+   "answer": "I renamed `Gate.name` to `gateId` in four files: `gate_registry.mdk`, `gate_cmd.mdk`, `gate_pack.mdk` and `gate_cmd_test.mdk`, all in `tools/`.\n\n- **What changed:** the field declaration, the record construction (`gateId = name`) and every read of the field on a `Gate`. I used the type checker's \"no field `name` in `Gate`\" errors to find the reads, so other records' `name` fields are untouched. That includes `gateRowName g = g.name` in the test file, which reads a `GateCost`.\n- **Input and output:** the `name` key read from the TOML, the `\"name\"` key in JSON output, the `name:` selector and all message text are the same.\n- **Formatting:** the longer field name pushed one line in `gate_cmd.mdk` (the `prepare` error message) past the formatter's limit, so I let `medaka fmt` re-wrap it.\n\n**Verification:** `driver/medaka_cli.mdk`, which imports the gate command, type-checks with 0 errors. I ran the tests on temporary copies of the project, before and after the rename (before the one-line re-wrap), with the same results:\n\n| Test file | Before and after |\n|---|---|\n| `gate_registry.mdk` | 21/21 passed |\n| `gate_cmd.mdk` | 33/33 passed |\n| `gate_cmd_test.mdk` | 78/79 passed |\n| `gate_pack.mdk` | no tests in the file |\n\nTwo problems were there before the rename, and I left both alone:\n\n- **`medaka test` won't start in the project:** it stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I removed that file from the temporary copies only.\n- **The one failing test:** `gate_cmd_test.mdk:450` fails because it runs `git ls-files` and this directory isn't a git repository.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.2287057,
+   "input_tokens": 16,
+   "cache_write_tokens": 40324,
+   "cache_read_tokens": 222277,
+   "output_tokens": 4515,
+   "calls": {
+    "Bash": 8
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "tools/gate_cmd.mdk",
+    "tools/gate_cmd_test.mdk",
+    "tools/gate_pack.mdk",
+    "tools/gate_registry.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "text-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-record-field-shell-3",
+   "task": "rename-record-field",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:22:11Z",
+   "wall_seconds": 315.4,
+   "load": 8.3,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8231,
+   "answer": "I renamed the `name` field of `Gate` to `gateId`. All its uses are updated in `tools/gate_registry.mdk`, `gate_cmd.mdk`, `gate_pack.mdk` and `gate_cmd_test.mdk`. The type check reports no errors, and the formatter passes on those four files.\n\n- **Other records:** `Shard`, `GateCost`, `GateResult` and the rest keep `name`. For example, `gateRowName g = g.name` in the tests works on a `GateCost`, so it's unchanged.\n- **Input and output:** the program still reads the `\"name\"` key from the registry and writes `\"name\"` in JSON. The `name:` selector and all message text are the same.\n- **Formatting:** the longer field name pushed one list in `gate_cmd.mdk` (around line 1755) past the line width, so `medaka fmt` split it over three lines. That is the only change besides the rename.\n\n**Tests:** as the project stands, `medaka test` stops before running anything, with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. This happens without my change too, and I left the file alone.\n\nTo get results, I ran the tests on temporary copies with that file removed, before and after the rename (before the final line split, which was only type-checked and format-checked):\n\n| File | Result, same before and after |\n|---|---|\n| `gate_registry.mdk` | 21/21 passed |\n| `gate_cost.mdk` | 20/20 passed |\n| `gate_cmd.mdk` | 33/33 passed |\n| `gate_pack.mdk` | exit 0; the output shown reports no doctests |\n| `gate_cmd_test.mdk` | 78/79 passed, 1 failed |\n\nThe failure is at `gate_cmd_test.mdk:450` both times. Its message starts \"could not enumerate gate candidates: git…\", probably because this directory isn't a git repository.",
+   "ended": "success",
+   "turns": 12,
+   "cost_usd": 0.2377674,
+   "input_tokens": 22,
+   "cache_write_tokens": 38912,
+   "cache_read_tokens": 312454,
+   "output_tokens": 5083,
+   "calls": {
+    "Bash": 11
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "tools/gate_cmd.mdk",
+    "tools/gate_cmd_test.mdk",
+    "tools/gate_pack.mdk",
+    "tools/gate_registry.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "text-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-record-field-tree-1",
+   "task": "rename-record-field",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:50:11Z",
+   "wall_seconds": 237.9,
+   "load": 5.9,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9349,
+   "answer": "I renamed the `name` field of `Gate` to `gateId`: 63 places in `tools/gate_registry.mdk`, `gate_cmd.mdk`, `gate_cmd_test.mdk` and `gate_pack.mdk`. The type check reports no errors, and `tools/gate_cmd_test.mdk` passes 79/79 both before and after.\n\n- **What it reads and prints:** the `\"name\"` key read from `gates.toml` and the `\"name\"` key in the JSON output are unchanged. Only the code that accesses the field changed.\n- **Other records:** their `name` fields are untouched.\n- **One formatting change:** the longer name pushed line 1755 of `gate_cmd.mdk` over the width limit, so I ran `medaka fmt` on that file. It only split that one list across three lines.\n- **Comments and strings:** I didn't edit any of them.\n\n**Tests don't start in your project:** `medaka test tools/gate_cmd_test.mdk` stops with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I left that file as it was and ran the tests in temporary copies without it. The copies also needed `git init`, because one test lists files through git. I removed the copies afterwards.",
+   "ended": "success",
+   "turns": 17,
+   "cost_usd": 0.1750237,
+   "input_tokens": 24,
+   "cache_write_tokens": 25161,
+   "cache_read_tokens": 282717,
+   "output_tokens": 4606,
+   "calls": {
+    "ToolSearch": 1,
+    "Grep": 1,
+    "mcp__medaka__medaka_find": 1,
+    "Read": 1,
+    "Bash": 8,
+    "mcp__medaka__medaka_rename": 1,
+    "mcp__medaka__medaka_check": 2,
+    "mcp__medaka__medaka_test": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "tools/gate_cmd.mdk",
+    "tools/gate_cmd_test.mdk",
+    "tools/gate_pack.mdk",
+    "tools/gate_registry.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "text-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-record-field-tree-2",
+   "task": "rename-record-field",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T06:28:50Z",
+   "wall_seconds": 186.4,
+   "load": 8.9,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9349,
+   "answer": "I renamed the `Gate` field `name` to `gateId`: 63 edits in `tools/gate_registry.mdk`, `gate_cmd.mdk`, `gate_cmd_test.mdk` and `gate_pack.mdk`. The other 38 uses of a field or `Ref` called `name` belong to something else and are unchanged.\n\nWhat the program reads and prints is the same. The registry is still parsed from the `name` key, and the JSON output still writes `\"name\"`. Comments and strings were left as they were.\n\nThe one other change is a re-wrap at `tools/gate_cmd.mdk:1755`. The longer field name pushed that line past the formatter's width, so it now spans three lines.\n\n**Checks**\n- **Type check:** no errors in the four edited files or the file that depends on them.\n- **`tools/gate_registry.mdk` tests:** 21 of 21 pass.\n- **`tools/gate_cmd_test.mdk`:** 78 of 79 pass. The failure is at line 450, which needs a git repository, and this directory isn't one. It fails the same way with the old field name restored.\n\n**A problem you may want to fix:** `medaka test` currently stops before running any test in the project, with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I left that file alone and ran the tests in a temporary copy of the project without it.",
+   "ended": "success",
+   "turns": 13,
+   "cost_usd": 0.13929909999999998,
+   "input_tokens": 16,
+   "cache_write_tokens": 22508,
+   "cache_read_tokens": 159251,
+   "output_tokens": 3331,
+   "calls": {
+    "ToolSearch": 1,
+    "Grep": 3,
+    "mcp__medaka__medaka_rename": 1,
+    "mcp__medaka__medaka_check": 1,
+    "mcp__medaka__medaka_test": 2,
+    "Bash": 4
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "tools/gate_cmd.mdk",
+    "tools/gate_cmd_test.mdk",
+    "tools/gate_pack.mdk",
+    "tools/gate_registry.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "text-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-record-field-tree-3",
+   "task": "rename-record-field",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:21:33Z",
+   "wall_seconds": 147.4,
+   "load": 9.6,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9349,
+   "answer": "The `Gate` field `name` is now `gateId`. There were 63 edits in four files: `tools/gate_registry.mdk`, `tools/gate_cmd.mdk`, `tools/gate_pack.mdk` and `tools/gate_cmd_test.mdk`. Other records keep their `name` field.\n\n**Input and output are unchanged.** The program still reads the `name` key from `gates.toml` (now `gateId = name` in the reader) and still writes `\"name\"` in its JSON. `Gate` derives nothing, so the new field name doesn't appear in any derived printing. Comments and messages that say `name` are left alone; the ones I looked at in the gate files mean the registry key or another record.\n\n**Checks:**\n- The type check of the four edited files and the file that depends on them found no errors.\n- All 79 tests in `tools/gate_cmd_test.mdk` pass in a temporary copy of the project, which I deleted afterwards.\n\n**Two things stop those tests from passing in the project as it stands.** I didn't change either one:\n- `medaka test` stops before running anything with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. I removed that file in the copy.\n- One test (`gate_cmd_test.mdk:450`) runs `git ls-files`, and this directory isn't a git repository. It failed in the copy until I ran `git init` there.",
+   "ended": "success",
+   "turns": 13,
+   "cost_usd": 0.12201729999999998,
+   "input_tokens": 20,
+   "cache_write_tokens": 18351,
+   "cache_read_tokens": 187133,
+   "output_tokens": 2986,
+   "calls": {
+    "ToolSearch": 1,
+    "Grep": 1,
+    "mcp__medaka__medaka_rename": 1,
+    "Bash": 7,
+    "mcp__medaka__medaka_check": 1,
+    "mcp__medaka__medaka_test": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "tools/gate_cmd.mdk",
+    "tools/gate_cmd_test.mdk",
+    "tools/gate_pack.mdk",
+    "tools/gate_registry.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "compiles",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-missed",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 63
+    },
+    {
+     "id": "text-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "unused-exports-shell-1",
+   "task": "unused-exports",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:59:15Z",
+   "wall_seconds": 15.7,
+   "load": 8.3,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8221,
+   "answer": "18 of the 41 functions and values that `types/repr.mdk` exports are not imported by any other file, so they could lose their `export`. I changed nothing in the project.\n\nI checked this by matching every `import types.repr` statement in the project's `.mdk` files, tests and entry points included, against the export list. I didn't compile a copy with the `export`s removed.\n\n- **Qualified import:** `entries/all_modules_entry.mdk` imports the module as `Repr`, but it never references any `Repr.` member.\n- **Re-exports:** none of those import statements re-exports anything from the module.\n\n```\nrenderResiduals\nrenderConstraintCtx\nletters\nassignName\nppQual\nppAuthvarName\nppEffArg\nppVar\nppApp\nppFun\neffStr\nwrapIf\ntupleTagArityGo\ncommaStr\nppEffAtomTy\nppConstraints\nppTyFunArg\nppConstraint\n```",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0597988,
+   "input_tokens": 6,
+   "cache_write_tokens": 9607,
+   "cache_read_tokens": 28788,
+   "output_tokens": 1848,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "unused-exports-shell-2",
+   "task": "unused-exports",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:08:26Z",
+   "wall_seconds": 349.7,
+   "load": 8.0,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8221,
+   "answer": "18 of the 41 functions and values that `types/repr.mdk` exports are neither imported nor used by any other file in the project, so they could lose their `export`. I changed nothing in the project.\n\n**How I checked**\n- **Import scan:** I searched the imports of `types.repr` in every other `.mdk` file, including multi-line ones, tests and entry points. None re-exports it. The only whole-module import is `import types.repr as Repr` in `entries/all_modules_entry.mdk`, and it never uses `Repr.` anything.\n- **Trial removal:** in a copy under `/tmp/an`, I removed all 18 `export`s and ran `medaka check` on `types/repr.mdk`, the entry points and the files that import it directly by name.\n- **Result:** everything passed except 8 test files, which fail with the same first error on the untouched project. The errors are about an `extern` writing `IO` and an unbound `drawN`. The compiler therefore can't fully confirm those 8, and for them I'm relying on the import scan.\n\nI only type-checked; I didn't run the tests.\n\n```\nrenderResiduals\nrenderConstraintCtx\nletters\nassignName\nppQual\nppAuthvarName\nppEffArg\nppVar\nppApp\nppFun\neffStr\nwrapIf\ntupleTagArityGo\ncommaStr\nppEffAtomTy\nppConstraints\nppTyFunArg\nppConstraint\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.11221099999999999,
+   "input_tokens": 14,
+   "cache_write_tokens": 15351,
+   "cache_read_tokens": 110990,
+   "output_tokens": 3968,
+   "calls": {
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "unused-exports-shell-3",
+   "task": "unused-exports",
+   "suite": "harder",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:24:47Z",
+   "wall_seconds": 311.4,
+   "load": 7.2,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8221,
+   "answer": "18 of the 41 functions and values that `types/repr.mdk` exports are not imported or used by any other `.mdk` file in the project, tests and `entries/` included. I left your project unchanged.\n\n**How I checked**\n- **Import search:** I compared the export list against every import of `types.repr` in the project. The only one that doesn't list names is `import types.repr as Repr` in `entries/all_modules_entry.mdk`, and that file never refers to `Repr.` anything.\n- **Compiler check:** on a temporary copy, I removed `export` from these 18 and ran `medaka check` on `repr.mdk` and every file that imports it. The output was identical before and after.\n- **Limit of that check:** 103 of the 111 files passed. The other 8 fail both with and without the change, on an `extern` with `IO` in its type or an unbound `drawN`. One of them is `types/repr_test.mdk`. For those 8, the compiler check may not reach every import, so the import search is the main evidence.\n\nI didn't run `medaka test`.\n\n```\nrenderResiduals\nrenderConstraintCtx\nletters\nassignName\nppQual\nppAuthvarName\nppEffArg\nppVar\nppApp\nppFun\neffStr\nwrapIf\ntupleTagArityGo\ncommaStr\nppEffAtomTy\nppConstraints\nppTyFunArg\nppConstraint\n```",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.07781110000000001,
+   "input_tokens": 10,
+   "cache_write_tokens": 10034,
+   "cache_read_tokens": 60951,
+   "output_tokens": 3156,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "unused-exports-tree-1",
+   "task": "unused-exports",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:59:31Z",
+   "wall_seconds": 17.0,
+   "load": 7.5,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9339,
+   "answer": "18 of the 41 functions and values that `types/repr.mdk` exports are not imported or used by any other `.mdk` file in the project, tests and entry points included.\n\nI checked this with a script over the import lists, not with a compile. The one whole-module import, `import types.repr as Repr` in `entries/all_modules_entry.mdk`, makes no `Repr.` references, and I found no re-exports of `repr`. I changed nothing in the project and didn't test removing the `export`s.\n\n```\nrenderResiduals\nrenderConstraintCtx\nletters\nassignName\nppQual\nppAuthvarName\nppEffArg\nppVar\nppApp\nppFun\neffStr\nwrapIf\ntupleTagArityGo\ncommaStr\nppEffAtomTy\nppConstraints\nppTyFunArg\nppConstraint\n```",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.062325200000000004,
+   "input_tokens": 6,
+   "cache_write_tokens": 9620,
+   "cache_read_tokens": 33732,
+   "output_tokens": 2046,
+   "calls": {
+    "ToolSearch": 1,
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "unused-exports-tree-2",
+   "task": "unused-exports",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:14:16Z",
+   "wall_seconds": 15.2,
+   "load": 14.7,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9339,
+   "answer": "18 of the 41 functions and values exported by `types/repr.mdk` are imported by no other file, so they could lose their `export`. The other 23 are imported somewhere.\n\nI checked this with a script that compared the export list against every `import types.repr` in the project, tests and `entries/` included. The one non-list import is `import types.repr as Repr` in `entries/all_modules_entry.mdk`, and that file makes no `Repr.` references. I found no re-exports of `types.repr`. I changed no project files (the script is in `/tmp/r.py`), and I didn't try removing the `export`s and recompiling.\n\n```\nrenderResiduals\nrenderConstraintCtx\nletters\nassignName\nppQual\nppAuthvarName\nppEffArg\nppVar\nppApp\nppFun\neffStr\nwrapIf\ntupleTagArityGo\ncommaStr\nppEffAtomTy\nppConstraints\nppTyFunArg\nppConstraint\n```",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.055258699999999994,
+   "input_tokens": 6,
+   "cache_write_tokens": 8409,
+   "cache_read_tokens": 35007,
+   "output_tokens": 1811,
+   "calls": {
+    "ToolSearch": 1,
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "unused-exports-tree-3",
+   "task": "unused-exports",
+   "suite": "harder",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:24:25Z",
+   "wall_seconds": 21.7,
+   "load": 7.9,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9339,
+   "answer": "18 of the 40 functions and values that `types/repr.mdk` exports are neither imported nor used by any other file, so they could lose their `export`. I changed nothing in the project.\n\nI checked this by script: it collected the names in every `types.repr` import across the project's `.mdk` files, tests and `entries/` included, and looked for qualified uses through an alias. I didn't compile with the exports removed.\n\n- **Module alias:** `entries/all_modules_entry.mdk:22` imports the whole module as `Repr`, but never refers to any `Repr.` member.\n- **Same names elsewhere:** `letters`, `effStr`, `ppEffAtomTy`, `ppConstraint` and `renderConstraintCtx` appear as words in other files, but none of those files imports them from `types.repr`. The `ppEffAtomTy`, `ppConstraint` and `renderConstraintCtx` matches I looked at are comments, and `effStr` in `tools/check_policy.mdk` is a local binding.\n\n```\nrenderResiduals\nrenderConstraintCtx\nletters\nassignName\nppQual\nppAuthvarName\nppEffArg\nppVar\nppApp\nppFun\neffStr\nwrapIf\ntupleTagArityGo\ncommaStr\nppEffAtomTy\nppConstraints\nppTyFunArg\nppConstraint\n```",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.07866419999999999,
+   "input_tokens": 10,
+   "cache_write_tokens": 11493,
+   "cache_read_tokens": 75922,
+   "output_tokens": 2508,
+   "calls": {
+    "ToolSearch": 1,
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 18
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-record-field-shell-1",
+   "task": "uses-of-record-field",
+   "suite": "third",
+   "arm": "shell",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:49:07Z",
+   "wall_seconds": 123.9,
+   "load": 5.0,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8291,
+   "answer": "`Gate.name` is named on 61 lines: the declaration at `tools/gate_registry.mdk:142`, the one place that sets it at `tools/gate_registry.mdk:222`, and 59 lines that read it.\n\nI found them by renaming the field in a scratch copy (`/tmp/rn`) and following the compiler's unknown-field errors until `medaka check` passed on both `tools/gate_cmd_test.mdk` and `driver/medaka_cli.mdk`. This keeps out the other records' `name` fields. I changed nothing in the project.\n\nThe only test line is `tools/gate_cmd_test.mdk:619`. The similar-looking `gateRowName g = g.name` in that file reads a different record's field, so it is left out.\n\n```\ntools/gate_registry.mdk:142\ntools/gate_registry.mdk:222\ntools/gate_registry.mdk:517\ntools/gate_registry.mdk:593\ntools/gate_registry.mdk:605\ntools/gate_cmd.mdk:590\ntools/gate_cmd.mdk:734\ntools/gate_cmd.mdk:797\ntools/gate_cmd.mdk:1011\ntools/gate_cmd.mdk:1343\ntools/gate_cmd.mdk:1387\ntools/gate_cmd.mdk:1394\ntools/gate_cmd.mdk:1397\ntools/gate_cmd.mdk:1399\ntools/gate_cmd.mdk:1402\ntools/gate_cmd.mdk:1406\ntools/gate_cmd.mdk:1437\ntools/gate_cmd.mdk:1447\ntools/gate_cmd.mdk:1451\ntools/gate_cmd.mdk:1479\ntools/gate_cmd.mdk:1485\ntools/gate_cmd.mdk:1492\ntools/gate_cmd.mdk:1531\ntools/gate_cmd.mdk:1612\ntools/gate_cmd.mdk:1637\ntools/gate_cmd.mdk:1693\ntools/gate_cmd.mdk:1696\ntools/gate_cmd.mdk:1698\ntools/gate_cmd.mdk:1700\ntools/gate_cmd.mdk:1731\ntools/gate_cmd.mdk:1743\ntools/gate_cmd.mdk:1755\ntools/gate_cmd.mdk:1759\ntools/gate_cmd.mdk:1843\ntools/gate_cmd.mdk:1847\ntools/gate_cmd.mdk:1854\ntools/gate_cmd.mdk:2577\ntools/gate_cmd.mdk:2585\ntools/gate_cmd.mdk:2896\ntools/gate_cmd.mdk:2922\ntools/gate_cmd.mdk:2935\ntools/gate_cmd.mdk:2941\ntools/gate_cmd.mdk:2946\ntools/gate_cmd.mdk:3597\ntools/gate_cmd.mdk:3598\ntools/gate_cmd.mdk:3664\ntools/gate_cmd_test.mdk:619\ntools/gate_pack.mdk:449\ntools/gate_pack.mdk:684\ntools/gate_pack.mdk:707\ntools/gate_pack.mdk:721\ntools/gate_pack.mdk:724\ntools/gate_pack.mdk:731\ntools/gate_pack.mdk:1355\ntools/gate_pack.mdk:1377\ntools/gate_pack.mdk:2379\ntools/gate_pack.mdk:2577\ntools/gate_pack.mdk:2846\ntools/gate_pack.mdk:2908\ntools/gate_pack.mdk:2924\ntools/gate_pack.mdk:2927\n```",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.18303930000000002,
+   "input_tokens": 18,
+   "cache_write_tokens": 27013,
+   "cache_read_tokens": 183413,
+   "output_tokens": 5661,
+   "calls": {
+    "Bash": 8
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-record-field-shell-2",
+   "task": "uses-of-record-field",
+   "suite": "third",
+   "arm": "shell",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:06:52Z",
+   "wall_seconds": 94.1,
+   "load": 7.8,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8291,
+   "answer": "`Gate.name` is named on 61 lines: 5 in `gate_registry.mdk` (including the declaration), 41 in `gate_cmd.mdk`, 14 in `gate_pack.mdk` and 1 in `gate_cmd_test.mdk`.\n\nI found them by renaming the field in a scratch copy (`/tmp/rn`) and fixing each error `medaka check` reported until it came back clean. The check started from `gate_cmd_test.mdk`, which imports the other three, and it does type-check `test` block bodies. Your project is unchanged.\n\n`medaka test` did not run the tests in the copy: it stopped with `medaka-test-pins.toml: [[pin]] #0: missing string-array field 'detail_lines'`. The list therefore rests on type checking and a text search, not on a test run.\n\nLines that use another record's `name` are left out, such as `sh.name` (shard rows), `r.name` (run results) and `o.row.name` (cost rows). A line like `name = g.name` is included because it reads `Gate.name`.\n\n```\ntools/gate_registry.mdk:142\ntools/gate_registry.mdk:222\ntools/gate_registry.mdk:517\ntools/gate_registry.mdk:593\ntools/gate_registry.mdk:605\ntools/gate_cmd.mdk:590\ntools/gate_cmd.mdk:734\ntools/gate_cmd.mdk:797\ntools/gate_cmd.mdk:1011\ntools/gate_cmd.mdk:1343\ntools/gate_cmd.mdk:1387\ntools/gate_cmd.mdk:1394\ntools/gate_cmd.mdk:1397\ntools/gate_cmd.mdk:1399\ntools/gate_cmd.mdk:1402\ntools/gate_cmd.mdk:1406\ntools/gate_cmd.mdk:1437\ntools/gate_cmd.mdk:1447\ntools/gate_cmd.mdk:1451\ntools/gate_cmd.mdk:1479\ntools/gate_cmd.mdk:1485\ntools/gate_cmd.mdk:1492\ntools/gate_cmd.mdk:1531\ntools/gate_cmd.mdk:1612\ntools/gate_cmd.mdk:1637\ntools/gate_cmd.mdk:1693\ntools/gate_cmd.mdk:1696\ntools/gate_cmd.mdk:1698\ntools/gate_cmd.mdk:1700\ntools/gate_cmd.mdk:1731\ntools/gate_cmd.mdk:1743\ntools/gate_cmd.mdk:1755\ntools/gate_cmd.mdk:1759\ntools/gate_cmd.mdk:1843\ntools/gate_cmd.mdk:1847\ntools/gate_cmd.mdk:1854\ntools/gate_cmd.mdk:2577\ntools/gate_cmd.mdk:2585\ntools/gate_cmd.mdk:2896\ntools/gate_cmd.mdk:2922\ntools/gate_cmd.mdk:2935\ntools/gate_cmd.mdk:2941\ntools/gate_cmd.mdk:2946\ntools/gate_cmd.mdk:3597\ntools/gate_cmd.mdk:3598\ntools/gate_cmd.mdk:3664\ntools/gate_cmd_test.mdk:619\ntools/gate_pack.mdk:449\ntools/gate_pack.mdk:684\ntools/gate_pack.mdk:707\ntools/gate_pack.mdk:721\ntools/gate_pack.mdk:724\ntools/gate_pack.mdk:731\ntools/gate_pack.mdk:1355\ntools/gate_pack.mdk:1377\ntools/gate_pack.mdk:2379\ntools/gate_pack.mdk:2577\ntools/gate_pack.mdk:2846\ntools/gate_pack.mdk:2908\ntools/gate_pack.mdk:2924\ntools/gate_pack.mdk:2927\n```",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.1689269,
+   "input_tokens": 18,
+   "cache_write_tokens": 23351,
+   "cache_read_tokens": 185969,
+   "output_tokens": 5689,
+   "calls": {
+    "Bash": 8
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-record-field-shell-3",
+   "task": "uses-of-record-field",
+   "suite": "third",
+   "arm": "shell",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:20:45Z",
+   "wall_seconds": 86.0,
+   "load": 7.3,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 8291,
+   "answer": "The field `name` of `Gate` is named on 61 lines in four files. That covers its declaration (`tools/gate_registry.mdk:142`), the one place that sets it (`tools/gate_registry.mdk:222`) and the reads, including one in the tests (`tools/gate_cmd_test.mdk:619`). I changed nothing in the project.\n\nThe list comes from the compiler's own lookup of `Gate.name`, and a dry-run rename of the field (nothing written) found the same 63 uses. Some lines use it twice, so there are fewer lines than uses. A text search of the four `gate_*` files showed the tool counts lines from 0, so the numbers below are shifted to start at 1.\n\nLines that only use another record's `name` are left out, such as `GateResult`, `Shard` or `GateCost` (for example `tools/gate_cmd_test.mdk:549`). So is `name` inside JSON or TOML strings.\n\n```\ntools/gate_registry.mdk:142\ntools/gate_registry.mdk:222\ntools/gate_registry.mdk:517\ntools/gate_registry.mdk:593\ntools/gate_registry.mdk:605\ntools/gate_cmd.mdk:590\ntools/gate_cmd.mdk:734\ntools/gate_cmd.mdk:797\ntools/gate_cmd.mdk:1011\ntools/gate_cmd.mdk:1343\ntools/gate_cmd.mdk:1387\ntools/gate_cmd.mdk:1394\ntools/gate_cmd.mdk:1397\ntools/gate_cmd.mdk:1399\ntools/gate_cmd.mdk:1402\ntools/gate_cmd.mdk:1406\ntools/gate_cmd.mdk:1437\ntools/gate_cmd.mdk:1447\ntools/gate_cmd.mdk:1451\ntools/gate_cmd.mdk:1479\ntools/gate_cmd.mdk:1485\ntools/gate_cmd.mdk:1492\ntools/gate_cmd.mdk:1531\ntools/gate_cmd.mdk:1612\ntools/gate_cmd.mdk:1637\ntools/gate_cmd.mdk:1693\ntools/gate_cmd.mdk:1696\ntools/gate_cmd.mdk:1698\ntools/gate_cmd.mdk:1700\ntools/gate_cmd.mdk:1731\ntools/gate_cmd.mdk:1743\ntools/gate_cmd.mdk:1755\ntools/gate_cmd.mdk:1759\ntools/gate_cmd.mdk:1843\ntools/gate_cmd.mdk:1847\ntools/gate_cmd.mdk:1854\ntools/gate_cmd.mdk:2577\ntools/gate_cmd.mdk:2585\ntools/gate_cmd.mdk:2896\ntools/gate_cmd.mdk:2922\ntools/gate_cmd.mdk:2935\ntools/gate_cmd.mdk:2941\ntools/gate_cmd.mdk:2946\ntools/gate_cmd.mdk:3597\ntools/gate_cmd.mdk:3598\ntools/gate_cmd.mdk:3664\ntools/gate_cmd_test.mdk:619\ntools/gate_pack.mdk:449\ntools/gate_pack.mdk:684\ntools/gate_pack.mdk:707\ntools/gate_pack.mdk:721\ntools/gate_pack.mdk:724\ntools/gate_pack.mdk:731\ntools/gate_pack.mdk:1355\ntools/gate_pack.mdk:1377\ntools/gate_pack.mdk:2379\ntools/gate_pack.mdk:2577\ntools/gate_pack.mdk:2846\ntools/gate_pack.mdk:2908\ntools/gate_pack.mdk:2924\ntools/gate_pack.mdk:2927\n```",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.23484190000000002,
+   "input_tokens": 16,
+   "cache_write_tokens": 42371,
+   "cache_read_tokens": 193959,
+   "output_tokens": 4593,
+   "calls": {
+    "Bash": 7
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-record-field-tree-1",
+   "task": "uses-of-record-field",
+   "suite": "third",
+   "arm": "tree",
+   "repetition": 1,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T04:49:07Z",
+   "wall_seconds": 63.1,
+   "load": 5.0,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9409,
+   "answer": "These are the lines that name `Gate`'s `name` field. I used the compiler's binder-based search (`medaka_find` on `field Gate.name`), which tells this field apart from same-named fields on other records. Nothing in the project was changed.\n\nI cross-checked the result with a text search over the gate tools and `driver/medaka_cli.mdk`. Some lines look like matches but belong to other records, so they're left out:\n- `tools/gate_registry.mdk:342` sets `Shard.name`.\n- `tools/gate_cmd_test.mdk:549` reads `GateCost.name`.\n\nThe list has each line once, even where it names the field twice.\n\n```\ntools/gate_registry.mdk:142\ntools/gate_registry.mdk:222\ntools/gate_registry.mdk:517\ntools/gate_registry.mdk:593\ntools/gate_registry.mdk:605\ntools/gate_cmd.mdk:590\ntools/gate_cmd.mdk:734\ntools/gate_cmd.mdk:797\ntools/gate_cmd.mdk:1011\ntools/gate_cmd.mdk:1343\ntools/gate_cmd.mdk:1387\ntools/gate_cmd.mdk:1394\ntools/gate_cmd.mdk:1397\ntools/gate_cmd.mdk:1399\ntools/gate_cmd.mdk:1402\ntools/gate_cmd.mdk:1406\ntools/gate_cmd.mdk:1437\ntools/gate_cmd.mdk:1447\ntools/gate_cmd.mdk:1451\ntools/gate_cmd.mdk:1479\ntools/gate_cmd.mdk:1485\ntools/gate_cmd.mdk:1492\ntools/gate_cmd.mdk:1531\ntools/gate_cmd.mdk:1612\ntools/gate_cmd.mdk:1637\ntools/gate_cmd.mdk:1693\ntools/gate_cmd.mdk:1696\ntools/gate_cmd.mdk:1698\ntools/gate_cmd.mdk:1700\ntools/gate_cmd.mdk:1731\ntools/gate_cmd.mdk:1743\ntools/gate_cmd.mdk:1755\ntools/gate_cmd.mdk:1759\ntools/gate_cmd.mdk:1843\ntools/gate_cmd.mdk:1847\ntools/gate_cmd.mdk:1854\ntools/gate_cmd.mdk:2577\ntools/gate_cmd.mdk:2585\ntools/gate_cmd.mdk:2896\ntools/gate_cmd.mdk:2922\ntools/gate_cmd.mdk:2935\ntools/gate_cmd.mdk:2941\ntools/gate_cmd.mdk:2946\ntools/gate_cmd.mdk:3597\ntools/gate_cmd.mdk:3598\ntools/gate_cmd.mdk:3664\ntools/gate_cmd_test.mdk:619\ntools/gate_pack.mdk:449\ntools/gate_pack.mdk:684\ntools/gate_pack.mdk:707\ntools/gate_pack.mdk:721\ntools/gate_pack.mdk:724\ntools/gate_pack.mdk:731\ntools/gate_pack.mdk:1355\ntools/gate_pack.mdk:1377\ntools/gate_pack.mdk:2379\ntools/gate_pack.mdk:2577\ntools/gate_pack.mdk:2846\ntools/gate_pack.mdk:2908\ntools/gate_pack.mdk:2924\ntools/gate_pack.mdk:2927\n```",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.1118699,
+   "input_tokens": 10,
+   "cache_write_tokens": 19069,
+   "cache_read_tokens": 65439,
+   "output_tokens": 2903,
+   "calls": {
+    "ToolSearch": 1,
+    "Grep": 1,
+    "mcp__medaka__medaka_find": 1,
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-record-field-tree-2",
+   "task": "uses-of-record-field",
+   "suite": "third",
+   "arm": "tree",
+   "repetition": 2,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:05:49Z",
+   "wall_seconds": 62.7,
+   "load": 8.4,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9409,
+   "answer": "The field `Gate.name` is named on 61 lines in 4 files. The list comes from the compiler's binder-aware search (`medaka_find`), which tells it apart from same-named fields on other records such as `Shard` and `GateCost`. It reported 63 references; `tools/gate_cmd.mdk:1399` and `:1406` each have two, so they're listed once. I changed nothing in the project.\n\nThe declaration is `tools/gate_registry.mdk:142`, and line 222 sets the field when a `Gate` is built. Some look-alikes are left out, for example `tools/gate_registry.mdk:342` (builds a `Shard`) and `tools/gate_cmd_test.mdk:549` (reads a `GateCost`).\n\n```\ntools/gate_registry.mdk:142\ntools/gate_registry.mdk:222\ntools/gate_registry.mdk:517\ntools/gate_registry.mdk:593\ntools/gate_registry.mdk:605\ntools/gate_cmd.mdk:590\ntools/gate_cmd.mdk:734\ntools/gate_cmd.mdk:797\ntools/gate_cmd.mdk:1011\ntools/gate_cmd.mdk:1343\ntools/gate_cmd.mdk:1387\ntools/gate_cmd.mdk:1394\ntools/gate_cmd.mdk:1397\ntools/gate_cmd.mdk:1399\ntools/gate_cmd.mdk:1402\ntools/gate_cmd.mdk:1406\ntools/gate_cmd.mdk:1437\ntools/gate_cmd.mdk:1447\ntools/gate_cmd.mdk:1451\ntools/gate_cmd.mdk:1479\ntools/gate_cmd.mdk:1485\ntools/gate_cmd.mdk:1492\ntools/gate_cmd.mdk:1531\ntools/gate_cmd.mdk:1612\ntools/gate_cmd.mdk:1637\ntools/gate_cmd.mdk:1693\ntools/gate_cmd.mdk:1696\ntools/gate_cmd.mdk:1698\ntools/gate_cmd.mdk:1700\ntools/gate_cmd.mdk:1731\ntools/gate_cmd.mdk:1743\ntools/gate_cmd.mdk:1755\ntools/gate_cmd.mdk:1759\ntools/gate_cmd.mdk:1843\ntools/gate_cmd.mdk:1847\ntools/gate_cmd.mdk:1854\ntools/gate_cmd.mdk:2577\ntools/gate_cmd.mdk:2585\ntools/gate_cmd.mdk:2896\ntools/gate_cmd.mdk:2922\ntools/gate_cmd.mdk:2935\ntools/gate_cmd.mdk:2941\ntools/gate_cmd.mdk:2946\ntools/gate_cmd.mdk:3597\ntools/gate_cmd.mdk:3598\ntools/gate_cmd.mdk:3664\ntools/gate_cmd_test.mdk:619\ntools/gate_pack.mdk:449\ntools/gate_pack.mdk:684\ntools/gate_pack.mdk:707\ntools/gate_pack.mdk:721\ntools/gate_pack.mdk:724\ntools/gate_pack.mdk:731\ntools/gate_pack.mdk:1355\ntools/gate_pack.mdk:1377\ntools/gate_pack.mdk:2379\ntools/gate_pack.mdk:2577\ntools/gate_pack.mdk:2846\ntools/gate_pack.mdk:2908\ntools/gate_pack.mdk:2924\ntools/gate_pack.mdk:2927\n```",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.1084581,
+   "input_tokens": 12,
+   "cache_write_tokens": 16882,
+   "cache_read_tokens": 85361,
+   "output_tokens": 3237,
+   "calls": {
+    "ToolSearch": 1,
+    "Grep": 3,
+    "mcp__medaka__medaka_find": 1,
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-record-field-tree-3",
+   "task": "uses-of-record-field",
+   "suite": "third",
+   "arm": "tree",
+   "repetition": 3,
+   "model": "claude-sonnet-5-6",
+   "tool_search": "true",
+   "started": "2026-12-24T05:20:21Z",
+   "wall_seconds": 71.6,
+   "load": 8.8,
+   "exit": 0,
+   "credentials_seen": false,
+   "first_request_input_tokens": 9409,
+   "answer": "I found 61 lines that name `Gate`'s `name` field, covering 63 occurrences (`tools/gate_cmd.mdk` lines 1399 and 1406 each have two).\n\nThe list comes from the compiler's binder-aware search, which left out 38 uses of `name` belonging to other records or a `Ref`. A dry-run rename of the field gave the same 63 places, and nothing was written. It covered this project only, not outside projects that depend on it or directories starting with `.`. I also searched the doctests in the gate files and saw none that use this field.\n\nThe declaration is `tools/gate_registry.mdk:142`, and line 222 (`name = name`) is where the field is set during parsing.\n\n```\ntools/gate_registry.mdk:142\ntools/gate_registry.mdk:222\ntools/gate_registry.mdk:517\ntools/gate_registry.mdk:593\ntools/gate_registry.mdk:605\ntools/gate_cmd.mdk:590\ntools/gate_cmd.mdk:734\ntools/gate_cmd.mdk:797\ntools/gate_cmd.mdk:1011\ntools/gate_cmd.mdk:1343\ntools/gate_cmd.mdk:1387\ntools/gate_cmd.mdk:1394\ntools/gate_cmd.mdk:1397\ntools/gate_cmd.mdk:1399\ntools/gate_cmd.mdk:1402\ntools/gate_cmd.mdk:1406\ntools/gate_cmd.mdk:1437\ntools/gate_cmd.mdk:1447\ntools/gate_cmd.mdk:1451\ntools/gate_cmd.mdk:1479\ntools/gate_cmd.mdk:1485\ntools/gate_cmd.mdk:1492\ntools/gate_cmd.mdk:1531\ntools/gate_cmd.mdk:1612\ntools/gate_cmd.mdk:1637\ntools/gate_cmd.mdk:1693\ntools/gate_cmd.mdk:1696\ntools/gate_cmd.mdk:1698\ntools/gate_cmd.mdk:1700\ntools/gate_cmd.mdk:1731\ntools/gate_cmd.mdk:1743\ntools/gate_cmd.mdk:1755\ntools/gate_cmd.mdk:1759\ntools/gate_cmd.mdk:1843\ntools/gate_cmd.mdk:1847\ntools/gate_cmd.mdk:1854\ntools/gate_cmd.mdk:2577\ntools/gate_cmd.mdk:2585\ntools/gate_cmd.mdk:2896\ntools/gate_cmd.mdk:2922\ntools/gate_cmd.mdk:2935\ntools/gate_cmd.mdk:2941\ntools/gate_cmd.mdk:2946\ntools/gate_cmd.mdk:3597\ntools/gate_cmd.mdk:3598\ntools/gate_cmd.mdk:3664\ntools/gate_cmd_test.mdk:619\ntools/gate_pack.mdk:449\ntools/gate_pack.mdk:684\ntools/gate_pack.mdk:707\ntools/gate_pack.mdk:721\ntools/gate_pack.mdk:724\ntools/gate_pack.mdk:731\ntools/gate_pack.mdk:1355\ntools/gate_pack.mdk:1377\ntools/gate_pack.mdk:2379\ntools/gate_pack.mdk:2577\ntools/gate_pack.mdk:2846\ntools/gate_pack.mdk:2908\ntools/gate_pack.mdk:2924\ntools/gate_pack.mdk:2927\n```",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.09940210000000001,
+   "input_tokens": 10,
+   "cache_write_tokens": 15744,
+   "cache_read_tokens": 66861,
+   "output_tokens": 2972,
+   "calls": {
+    "ToolSearch": 1,
+    "Grep": 1,
+    "mcp__medaka__medaka_find": 1,
+    "Bash": 3,
+    "mcp__medaka__medaka_rename": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "all-found",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "none-wrong",
+     "by": "program",
+     "passed": true,
+     "detail": "",
+     "count": 0,
+     "of": 61
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  }
+ ]
+}

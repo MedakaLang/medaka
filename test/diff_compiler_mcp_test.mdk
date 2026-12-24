@@ -2443,56 +2443,142 @@ byNameRun dir =
     _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
     _ <- writeOk "\{dir}/lib.mdk" byNameLib
     _ <- writeOk "\{dir}/main.mdk" byNameMain
+    _ <- writeOk
+      "\{dir}/pets.mdk"
+      "public export data Pet = { name : String }\n\ncalled : Pet -> String\ncalled p = p.name\n"
     sessionAnswers dir [
       named "greet",
       named "name",
       named "lib.Person.name",
       named "nothingHere",
+      (
+        "medaka_find",
+        jObject [("name", JString "name"), ("file", JString "pets.mdk")],
+      ),
+      (
+        "medaka_find",
+        jObject [
+          ("name", JString "Pet.name"),
+          ("file", JString "pets.mdk"),
+          ("line", JInt 1),
+        ],
+      ),
+      (
+        "medaka_find",
+        jObject [("file", JString "lib.mdk"), ("what", JString "uses")],
+      ),
     ]
   match staged
     Err e => fail e
-    Ok [greet, shared, narrowed, unknown] => expectEach [
-      (
-        "each use with its source line",
-        expectTextContainsAll
-          [
-            "4 references in 2 files, each at the line:col it starts.",
-            "  2:0  greet who = \"hi \" ++ who",
-            "  4:16  main = println (greet \"x\")",
-          ]
-          (resultText greet),
-      ),
-      (
-        "a shared name offers each of its declarations",
-        expectTextContainsAll
-          [
-            "AMBIGUOUS: 2 declarations", "`name`: lib.Person.name",
-            "`name`: lib.Town.name"
-          ]
-          (resultText shared),
-      ),
-      (
-        "an offered name is not ambiguous",
-        expectAll [
-          expectFalse (contains "AMBIGUOUS" (resultText narrowed)),
+    Ok [greet, shared, narrowed, unknown, inFile, onLine, exports] => expectEach
+      [
+        (
+          "a file's exports with their uses in other files",
           expectTextContainsAll
-            ["each at the line:col it starts."]
-            (resultText narrowed),
-        ],
-      ),
-      (
-        "an unknown name is an error",
-        expectAll [
-          expectEqual (Some (JBool True)) (answerIsError unknown),
+            [
+              "lib.mdk exports ", "Used by no other file", "Town.size (field)",
+              "Used by other files", "  greet: 2 in 1 file"
+            ]
+            (resultText exports),
+        ),
+        (
+          "a file beside a name means the declaration of that file",
           expectTextContainsAll
-            ["nothing is declared with the name `nothingHere`"]
-            (resultText unknown),
-        ],
-      ),
-    ]
+            ["2 references in 1 file", "  4:13  called p = p.name"]
+            (resultText inFile),
+        ),
+        (
+          "a name beside a line is looked for on that line",
+          expectTextContainsAll
+            ["2 references in 1 file", "  4:13  called p = p.name"]
+            (resultText onLine),
+        ),
+        (
+          "each use with its source line",
+          expectTextContainsAll
+            [
+              "4 references in 2 files, each at the line:col it starts.",
+              "  2:0  greet who = \"hi \" ++ who",
+              "  4:16  main = println (greet \"x\")",
+            ]
+            (resultText greet),
+        ),
+        (
+          "a shared name offers each of its declarations",
+          expectTextContainsAll
+            [
+              "AMBIGUOUS: 3 declarations", "`name`: lib.Person.name",
+              "`name`: lib.Town.name", "`name`: pets.name"
+            ]
+            (resultText shared),
+        ),
+        (
+          "an offered name is not ambiguous",
+          expectAll [
+            expectFalse (contains "AMBIGUOUS" (resultText narrowed)),
+            expectTextContainsAll
+              ["each at the line:col it starts."]
+              (resultText narrowed),
+          ],
+        ),
+        (
+          "an unknown name is an error",
+          expectAll [
+            expectEqual (Some (JBool True)) (answerIsError unknown),
+            expectTextContainsAll
+              ["nothing is declared with the name `nothingHere`"]
+              (resultText unknown),
+          ],
+        ),
+      ]
     Ok _ => fail "expected four answers"
 
 test "mcp medaka_find takes a declared name" = withScratchDir byNameRun
+
+-- A part of a name is answered with the names that hold it, a module may be written as
+-- code qualifies by it, and a library name no file uses is said to be that.
+nearNamesRun : String -> <Exec, IO, FileRead> Expectation
+nearNamesRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" byNameLib
+    _ <- writeOk "\{dir}/main.mdk" byNameMain
+    sessionAnswers dir [named "gree", named "Lib.greet", named "intersperse"]
+  match staged
+    Err e => fail e
+    Ok [part, qualified, unused] => expectEach [
+      (
+        "a part of a name",
+        expectAll [
+          expectEqual (Some (JBool True)) (answerIsError part),
+          expectTextContainsAll
+            [
+              "nothing is declared with the name `gree`",
+              "Declared names that hold `gree`: lib.greet, ",
+              "Call again with one of them",
+            ]
+            (resultText part),
+        ],
+      ),
+      (
+        "the qualifier of a module",
+        expectTextContainsAll
+          ["4 references in 2 files", "greet who = \"hi \" ++ who"]
+          (resultText qualified),
+      ),
+      (
+        "a library name the project does not use",
+        expectTextContainsAll
+          [
+            "No file of the project uses the value `intersperse` of the library's `list`.",
+          ]
+          (resultText unused),
+      ),
+    ]
+    Ok _ => fail "expected three answers"
+
+test "mcp medaka_find answers a part of a name, a module's qualifier and an unused library name" =
+  withScratchDir nearNamesRun
 
 -- One session over five calls. The files under test end the interpreter or read
 -- standard input, so each later answer shows the server and its request stream
@@ -2725,6 +2811,46 @@ explainDispatchRun dir =
 
 test "mcp medaka_explain gives the type, then the dispatch at that place" =
   withScratchDir explainDispatchRun
+
+-- Without a column or a name the answer is every dispatch of the file, or of the line.
+explainTableRun : String -> <Exec, IO, FileRead> Expectation
+explainTableRun dir =
+  let file = ("file", JString "\{corpus ()}/explain_dispatch.mdk")
+  let calls = [
+    ("medaka_explain", jObject [file]),
+    ("medaka_explain", jObject [file, ("line", JInt 13)]),
+  ]
+  match sessionAnswers dir calls
+    Err e => fail e
+    Ok [whole, line] => expectEach [
+      (
+        "every dispatch of the file, in source order",
+        expectTextContainsAll
+          [
+            "3 dispatches in ", "10:16-10:19 method `tag`",
+            "13:10-13:13 method `tag`", "`impl Tag (Box a) requires Tag a`",
+            "16:11-16:14 method `tag`"
+          ]
+          (resultText whole),
+      ),
+      (
+        "those of one line",
+        expectAll [
+          expectTextContainsAll
+            ["1 dispatch on line 13 of ", "13:10-13:13 method `tag`"]
+            (resultText line),
+          expectFalse (contains "16:11" (resultText line)),
+        ],
+      ),
+      (
+        "no error of the call",
+        expectEqual (Some (JBool False)) (answerIsError whole),
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_explain with a file alone lists its dispatches, and with a line those of the line" =
+  withScratchDir explainTableRun
 
 -- A repository with one commit, then an edit of a module that breaks the file
 -- importing it, and leaves it unformatted.
@@ -3230,6 +3356,67 @@ usesOfEqualNamesRun dir =
 
 test "tool against shell: the uses of one of two equal field names" =
   withScratchDir usesOfEqualNamesRun
+
+-- A rename edits the doctest that uses the name and the comment and test title that can
+-- only be about it; a string a program reads stays and is listed.  `mentions: false`
+-- leaves comment and title alone.
+renameProseRun : String -> <Exec, IO, FileRead> Expectation
+renameProseRun dir =
+  let rename more = (
+    "medaka_rename",
+    jObject
+      ([
+          ("name", JString "stepCount"),
+          ("newName", JString "paceCount"),
+          ("dryRun", JBool True),
+        ]
+        ++ more),
+  )
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/walker.mdk"
+      "-- `stepCount` is how far a walk went.\n--\n-- > stepCount 1\n-- 2\nexport stepCount : Int -> Int\nstepCount n = n + 1\n\nexport label : String\nlabel = \"stepCount\"\n"
+    _ <- writeOk
+      "\{dir}/walker_test.mdk"
+      "import walker.{stepCount}\nimport test.{expectEqual}\n\ntest \"stepCount adds one\" = expectEqual 2 (stepCount 1)\n"
+    sessionAnswers dir [rename [], rename [("mentions", JBool False)]]
+  match staged
+    Err e => fail e
+    Ok [followed, left] => expectEach [
+      (
+        "the doctest, the comment and the test title follow",
+        expectTextContainsAll
+          [
+            "7 edits in 2 files",
+            "replace 1:4-1:13 with \"paceCount\"",
+            "replace 3:5-3:14 with \"paceCount\"",
+            "replace 4:6-4:15 with \"paceCount\"",
+            "The edits include 2 comment or test-title places where `stepCount` could only be the renamed name.",
+            "`stepCount` stays as it is in 1 comment or string place",
+            "walker.mdk:9:9-9:18",
+          ]
+          (resultText followed),
+      ),
+      (
+        "asked not to, they are listed instead",
+        expectAll [
+          expectTextContainsAll
+            [
+              "5 edits in 2 files",
+              "`stepCount` is still in 2 comment or test-title places",
+              "They were left, as `mentions: false` asked.",
+              "`stepCount` stays as it is in 1 comment or string place",
+            ]
+            (resultText left),
+          expectFalse (contains "The edits include" (resultText left)),
+        ],
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_rename edits the doctests, comments and test titles that name the binder" =
+  withScratchDir renameProseRun
 
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String

@@ -860,7 +860,14 @@ other. `(p : Authority FileRead)` cannot index `<Store p>`, nor
 `(p : String @Store)` a `<FileRead p>`. A value whose qualifier is a path or a
 program authority, passed where a text label reads it, is charged at that
 label's whole domain; a text qualifier passed to a path label is read in the
-path order, and the runtime compares the real path. So is a qualifier naming a named argument that none
+path order, and the runtime compares the real path. That charge is made where
+the value meets the label directly. A path or program authority that reaches a
+text label's index under a type constructor, through a function type, or
+through a function with no signature is still compared by its spelling, so
+`Option (String @p)` for a path authority `p` of `"a/*"` is read at a text label
+as within `"a/*"`. A host label's calls are judged again when they run; a label
+a program declares has no such check, and its row can name less than the
+program performs there (threat model, known holes). So is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
 A type alias's right-hand side is held to the same rules for the qualifiers it writes,

@@ -1604,7 +1604,7 @@ beats the prelude's name as any own definition does:
 ```medaka
 extern log : Float -> <FFI "c"> Float
 
-main = println (log 1.0)   -- libm's `log`, not the prelude's
+main = println (log 1.0)  -- libm's `log`, not the prelude's
 ```
 
 It meets every rule above, so a prelude extern cannot be restated: `extern putStrLn

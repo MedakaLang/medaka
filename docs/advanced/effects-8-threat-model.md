@@ -633,6 +633,18 @@ These are open, and each is the thing to search the tracker for.
   The program learns that the directory exists, and nothing of what it holds.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 
+- **A label a program declares can be credited with a narrower index than
+  the program performs, when the string comes from a file or a program
+  bound.** One pattern admits different strings as a path and as text:
+  `.//a/x` is inside `"a/*"` as a path and not as text. A string bounded by
+  `FileRead "a/*"` that is passed straight to a function of a program's own
+  label, `effect Store Prefix`, is charged `Store` whole. Passed inside
+  another value, an `Option` or a record, or through a function with no
+  signature, it is charged `Store "a/*"`, and the row and the manifest then
+  name less than the program does. Nothing checks a program's own label when
+  it runs. The labels the host grants are not affected: each of their calls is
+  judged again at run time.
+
 One more is a place where the compiler accepts a call that the runtime then
 refuses. It lets a program do no more than its row says:
 

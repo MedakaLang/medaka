@@ -203,6 +203,11 @@ test "IO cannot be declared as an effect" = expectCheckReject (fixture
   "duplicate definition of `IO`; rename this built-in effect label",
 ]
 
+test "A label is declared once in a module" = expectCheckReject (fixture
+  "declare_twice_reject.mdk") [
+  "3:7: duplicate definition of `Store`; rename this effect",
+]
+
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
   "recursive_group_shared_relation.mdk"
   [

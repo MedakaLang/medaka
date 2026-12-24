@@ -88,6 +88,7 @@ backend.wasm_symbol_names wasmName "t.user." unspellable	1
 backend.wasm_symbol_names wasmName "u." unspellable	1
 driver.build_cmd programModuleName "source_filename = \"program.ll\"\n" unspellable	1
 driver.build_vm_runtime objectName "vm_" spellable	1
+driver.main_autoprint asyncForcedName "0asyncmain" unspellable	1
 driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
 driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
 driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
