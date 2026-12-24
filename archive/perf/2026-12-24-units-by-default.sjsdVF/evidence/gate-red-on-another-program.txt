@@ -1,0 +1,11 @@
+step 1: the CLI linked from units, every unit lowered ...
+  codegen: 453 units and the entry; 453 lowered, 453 compiled, the entry hit, in 35s; ThinLTO link 68s.
+step 2: the unit-built CLI emits the CLI ...
+step 3: this tree's emitter emits the CLI ...
+FAIL: the unit-built compiler prints another program than the emitter. First difference:
+cmp: EOF on <scratch>/gtmp/tmp.VItlrOfEIs/units.ll after byte 139002283, in line 2999593
+2999593c2999593
+< @mdk_binary_sites = global ptr @.sitetable
+\ No newline at end of file
+---
+> @mdk_binary_sites = global ptr @.sitetable; one line more

@@ -1,0 +1,28 @@
+#!/bin/sh
+# defpair.sh <label> <marker>: `make medaka` after a one-string edit in compiler/types/tc_unify.mdk, with no switch
+# set (the default: units and the store cutoff) and with MEDAKA_BUILD_UNITS=0 (the whole-program build), each from
+# the unedited tree's state; then the same for a comment in compiler/support/util.mdk, which most modules import.
+# Each line of a build's output is stamped; the first stamp is when the build left the slot queue.
+R=<tree>
+S=<scratch>
+L=$S/defpair.$1; rm -rf $L; mkdir -p $L
+M=$2
+run() {
+  label=$1; shift
+  /usr/bin/time -f "%e" -o "$L/$label.time" env "$@" python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  rc=$?
+  first=$(head -1 "$L/$label.log" | awk '{print $1}'); last=$(grep "BUILT\|FAIL" "$L/$label.log" | tail -1 | awk '{print $1}')
+  echo "$label rc=$rc: build $(echo "$last - $first" | bc) s (waited $first s for a slot); $(grep 'codegen:' "$L/$label.log" | tail -1 | cut -c8-150)"
+}
+leaf() { before=$(sha256sum < "$R/compiler/types/tc_unify.mdk"); sed -i "0,/; \\\\{note}\"/s|; \\\\{note}\"|; $1 \\\\{note}\"|" "$R/compiler/types/tc_unify.mdk"; [ "$before" != "$(sha256sum < "$R/compiler/types/tc_unify.mdk")" ] || echo "EDIT DID NOT APPLY"; }
+hub() { printf '\n-- %s\n' "$1" >> "$R/compiler/support/util.mdk"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk compiler/support/util.mdk ); }
+( cd "$R" && git diff --quiet -- ':(glob)compiler/**/*.mdk' ':(glob)stdlib/**/*.mdk' ) || { echo "tree has source edits"; exit 1; }
+uptime | sed 's/.*load/load/'
+run base A=1
+leaf "${M}a"; run leaf-default A=1; revert; run base2 A=1
+leaf "${M}b"; run leaf-whole MEDAKA_BUILD_UNITS=0; revert; run base3 A=1
+hub "${M}c"; run hub-default A=1; revert; run base4 A=1
+hub "${M}d"; run hub-whole MEDAKA_BUILD_UNITS=0; revert; run base5 A=1
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

@@ -179,6 +179,9 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   an edit to `compiler/backend`, `compiler/ir` or `runtime/`. A tree the builder rejects fails
   with its diagnostics; if this tree's compiler would accept it, build once with
   `MEDAKA_TWO_STAGE=1`.
+- **[B-UNITS]** Outside CI `./medaka` is linked from units, one LLVM module a source module,
+  so an edit rebuilds only the units it reaches. CI and a release link the whole program;
+  `MEDAKA_BUILD_UNITS=0 make medaka` gives that binary (`docs/design/SEPARATE-COMPILATION-DESIGN.md`).
 - 🚨 **[B-NO-EDIT-DURING-BUILD]** The fingerprint is baked when stage A starts. Edits made
   during `make medaka` are silently missing from the binary.
 - **[G-BUILD-RACE]** Concurrent `medaka build` is safe. Two `make medaka` runs in the same
