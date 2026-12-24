@@ -95,8 +95,8 @@ accepted. countNotes requires only <FileRead "notes.txt">
 ```
 
 `--allow` reads a comma between entries. A value in quotes or in brackets is
-read as the manifest writes it, a string with its escapes or a list of them,
-so a line of a manifest is a legal entry
+read as the manifest writes it, a string with its escapes, a list of them or
+a Product label's table of axes, so a line of a manifest is a legal entry
 (`--allow 'Stdout,FileRead = ["a", "b"]'`), and an element that holds a comma
 goes in quotes (`--allow 'FileRead="a,b"'`). A value with neither is the
 element as typed. A label granted whole is its bare name: the manifest's

@@ -12,7 +12,7 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
 import string.{replaceAll, stripPrefix, trim, trimLeft}
-import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
+import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
@@ -89,7 +89,7 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, zipL
 }
-import list.{last, replicate, unique}
+import list.{last, replicate, reverse, unique}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
@@ -196,7 +196,10 @@ parsePolicyTok isSet spelled =
         Ok [(label, EPLit rhs)]
 
 isManifestValue : String -> Bool
-isManifestValue rhs = stringStartsWith "\"" rhs || stringStartsWith "[" rhs
+isManifestValue rhs =
+  stringStartsWith "\"" rhs
+    || stringStartsWith "[" rhs
+    || stringStartsWith "{" rhs && rhsIsProduct rhs
 
 -- The entries of a value written as a manifest writes it.
 manifestEntries : (String -> Bool) ->
@@ -211,9 +214,11 @@ manifestEntries isSet tok label rhs = match parseKeepingRepeats "value = \{rhs}"
       Ok [(label, EPSet elements)]
     else
       Ok (map (element => (label, EPLit element)) elements)
-  Ok _ =>
-    Err
-      "policy entry '\{tok}': a quoted value is one string or an array of strings"
+  Ok (Toml rows) => match axisTables rows
+    Some (tables@(_ :: _)) => Ok (map (axes => (label, EPProduct axes)) tables)
+    _ =>
+      Err
+        "policy entry '\{tok}': a value is one string, an array of strings, or a table of axes"
   -- The reader names the key and the line it was handed, which are not the
   -- user's.
   Err why =>
@@ -241,6 +246,32 @@ productEntry : String -> String -> String -> Result String (String, EffParamTy)
 productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
   Ok axes => Ok (label, EPProduct axes)
   Err m => Err "policy entry '\{tok}': \{m}"
+
+-- The Product elements a manifest's value states, as the reader gives its
+-- rows: one table `{ Host = "a.com/*", Method = ["GET"] }`, or an array of
+-- them, each row keyed by its table's index.  An axis granted whole
+-- (`Host = true`) is left out, as `--allow`'s own form leaves it.  None for a
+-- row that is no axis of a table.
+axisTables : List (String, TomlValue) ->
+  Option (List (List (String, EffParamTy)))
+axisTables rows = map (tables => map snd tables) (go rows [])
+  where
+    go [] tables = Some (reverse tables)
+    go ((key, value) :: rest) tables = match (keySegments key, axisTerm value)
+      ([_, axis], Some term) => go rest (inTable "" axis term tables)
+      ([_, index, axis], Some term) => go rest (inTable index axis term tables)
+      _ => None
+    inTable index axis term tables = match tables
+      (i, axes) :: older if i == index =>
+        (i, axes ++ toList (map (t => (axis, t)) term)) :: older
+      _ => (index, toList (map (t => (axis, t)) term)) :: tables
+
+-- One axis of a table: its term, `Some None` for the whole axis.
+axisTerm : TomlValue -> Option (Option EffParamTy)
+axisTerm (TString element) = Some (Some (EPLit element))
+axisTerm (TArray elements) = Some (Some (EPSet elements))
+axisTerm (TBool True) = Some None
+axisTerm _ = None
 
 -- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
 unquote : String -> String

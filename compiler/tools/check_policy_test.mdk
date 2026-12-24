@@ -64,6 +64,16 @@ test "--allow reads a value as a manifest writes it" = expectAll [
     (Ok ["FileRead \"a[1].txt\"", "Exec"])
     (allowed "FileRead=a[1].txt,Exec"),
   expectEqual (Ok []) (allowed "FileRead=[]"),
+  expectEqual
+    (Ok ["Stdout", "Web Host=\"a.com/*\" Method={\"GET\"}"])
+    (allowed "Stdout,Web = { Host = \"a.com/*\", Method = [\"GET\"] }"),
+  expectEqual
+    (Ok [
+      "Web Host=\"a.com/*\"", "Web Host=\"b.com/*\" Method={\"GET\", \"PUT\"}"
+    ])
+    (allowed
+      "Web = [{ Host = \"a.com/*\", Method = true }, { Host = \"b.com/*\", Method = [\"GET\", \"PUT\"] }]"),
+  expectErrContains "a table of axes" (allowed "Web = { Host = 3 }"),
   expectErrContains
     "policy entry 'FileRead=\"a\\qb\"'"
     (allowed "FileRead=\"a\\qb\""),
