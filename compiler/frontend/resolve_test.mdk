@@ -71,6 +71,7 @@ import frontend.resolve.{
   ppResError,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorAroundName,
   resErrorText,
   resErrorLoc,
   resErrorSexp,
@@ -3814,6 +3815,38 @@ test "a prelude function written as validation spells it is answered with the pr
 a o = toResult 0 o
 b r = fromResult r
 """)))
+
+test "an unknown constructor is answered with the nearest one in scope, and in a pattern says its location is the construct around it" =
+  let errs =
+    resolveProgram
+      []
+      []
+      (desugar
+        (parse
+          """
+data Shape = Circle Int | Square { side : Int }
+
+area sh = match sh
+  Circel r => r
+  Sqare { side } => side
+  Zzz => 0
+
+double (Sqaure { side }) = side * 2
+
+mk n = Squar { side = n }
+"""))
+  expectAll [
+    expectEqual
+      [
+        "unknown constructor `Circel`\n  help: did you mean `Circle`?",
+        "unknown constructor `Sqare`\n  help: did you mean `Square`?",
+        "unknown constructor `Zzz`",
+        "unknown constructor `Sqaure`\n  help: did you mean `Square`?",
+        "unknown constructor `Squar`\n  help: did you mean `Square`?",
+      ]
+      (map resErrorText errs),
+    expectEqual [True, True, True, True, False] (map resErrorAroundName errs),
+  ]
 
 helperCore : List Decl
 helperCore =

@@ -4799,6 +4799,45 @@ IDENT "removeEntry"
 IDENT "path"
 EQUAL
 MATCH
+IDENT "removeFound"
+IDENT "path"
+INDENT
+UPPER "Err"
+IDENT "e"
+IF
+IDENT "e"
+DOT
+IDENT "kind"
+EQ_EQ
+UPPER "NotFound"
+FAT_ARROW
+UPPER "Ok"
+LPAREN
+RPAREN
+NEWLINE
+IDENT "answer"
+FAT_ARROW
+IDENT "answer"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "removeFound"
+COLON
+UPPER "String"
+ARROW
+LT
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+GT
+UPPER "Result"
+UPPER "IoError"
+UPPER "Unit"
+NEWLINE
+IDENT "removeFound"
+IDENT "path"
+EQUAL
+MATCH
 IDENT "isSymlink"
 IDENT "path"
 INDENT

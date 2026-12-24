@@ -20,6 +20,7 @@ ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+aroundPattern : ResError -> ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
@@ -305,6 +306,7 @@ renamedIn : Env -> String -> Option (String, List String)
 renderBinderSet : List String -> String
 reopenedGroupErrors : List (String, Option Loc) -> List ResError
 repeatedSignatureErrors : List IfaceMethod -> List ResError
+resErrorAroundName : ResError -> Bool
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
 resErrorDidYouMean : ResError -> Option (String, String)
@@ -408,13 +410,15 @@ startsUpper : String -> Bool
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand
+sugCtorPool : Env -> List SugCand
 sugPoolOf : List String -> List SugCand
 sugQueryOf : String -> SugQuery
 sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
 sugRejectsName : SugQuery -> String -> Int -> Bool -> Bool
 sugTypePool : Env -> List SugCand
 sugValuePool : Env -> List SugCand
-suggestCtor : String -> Option String
+suggestCtor : Env -> String -> Option String
+suggestCtorFuzzy : Env -> String -> Option String
 suggestExportName : ModuleExports -> String -> Option String
 suggestName : Env -> Scope -> String -> Option String
 suggestNameFuzzy : Env -> Scope -> String -> Option String
