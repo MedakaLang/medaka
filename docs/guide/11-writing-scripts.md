@@ -49,6 +49,7 @@ inline: the program came from stdin
 
 The program's own standard input is empty (`readAll ()` returns `""`), because the
 program text used it up. `medaka run /dev/stdin` means the same as `medaka run -`.
+`check`, `build`, `test` and `doc` read a program from a file only, and refuse a pipe.
 
 A program that draws random numbers gets a different seed on every run. Set
 `MEDAKA_SEED` to a decimal integer to make the draws repeat, for `run` and for a
