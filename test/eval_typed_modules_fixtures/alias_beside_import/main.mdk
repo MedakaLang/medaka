@@ -1,0 +1,7 @@
+-- The alias binds no bare name, so `pick` is the one import that names it.
+import hub as H
+import own.{pick}
+
+main =
+  println (H.other 1)
+  println (pick 1)

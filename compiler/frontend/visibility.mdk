@@ -183,7 +183,7 @@ explicitImportNames namesOf decls =
     decls
 
 -- `explicitOverWild` against a name set built once for several row kinds
--- (`explicitImportNames`).
+-- (`explicitImportNames`), over the imports the source wrote like it.
 export
 withoutShadowedWild : OrdMap Unit ->
   (r -> String) ->
@@ -192,7 +192,9 @@ withoutShadowedWild : OrdMap Unit ->
   List r
 withoutShadowedWild explicit nameOf rowsOf decls =
   let forms = importFormsOf decls
-  flatMap (d => dropShadowedWild explicit nameOf (forms d, rowsOf d)) decls
+  flatMap
+    (d => dropShadowedWild explicit nameOf (forms d, rowsOf d))
+    (writtenImportsOf decls)
 
 dropShadowedWild : OrdMap Unit ->
   (r -> String) ->
