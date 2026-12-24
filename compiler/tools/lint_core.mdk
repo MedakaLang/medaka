@@ -736,10 +736,10 @@ public export data DirScope =
   | DScopeFile
   deriving (Eq, Debug)
 
--- one parsed directive: which source lines it covers + which rule ids it names
--- (empty list = all rules).
+-- one parsed directive: the line it is written on, which source lines it covers
+-- and which rule ids it names (empty list = all rules).
 public export data Directive =
-  Directive DirScope (List String)
+  Directive Int DirScope (List String)
   deriving (Eq, Debug)
 
 -- ── the per-clause floor blind spot (#2651) ────────────────────────────────────

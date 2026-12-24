@@ -38,6 +38,7 @@ import driver.loader.{
   findProjectRoot,
   findProjectRootOrSelf,
   manifestLintInternal,
+  readKeptTarget,
   readVerbTarget,
 }
 import driver.diagnostics.{
@@ -1204,7 +1205,7 @@ lintOneFileFix : StdlibIndex ->
   String ->
   <IO> Bool
 lintOneFileFix idx unsafeMode onlyNames disableNames target =
-  match readVerbTarget "lint" target
+  match readKeptTarget "lint" target
     Err msg =>
       ePutStrLn msg
       True

@@ -1,5 +1,5 @@
 # META
-source_lines=549
+source_lines=550
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cache.mdk — the on-disk cache behind `medaka lint --cache` (#395).
@@ -142,7 +142,7 @@ mergeRanked (x :: xs) (y :: ys) =
 -- a miss, so bumping is always safe and never needs a cache purge.  Shards from
 -- before the sexp codec (version 2, JSON) fail at the first byte.
 cacheFormatVersion : Int
-cacheFormatVersion = 4
+cacheFormatVersion = 5
 
 -- ── content hashing ──────────────────────────────────────────────────────────
 -- The key on which a hit is decided: the 64-bit word-wide digest of the source
@@ -278,8 +278,8 @@ encOcc (line, name, key) =
   "(\{intToString line} \{atomText name} \{atomText key})"
 
 encDirective : Directive -> String
-encDirective (Directive scope names) =
-  "(\{encScope scope} \{listText atomText names})"
+encDirective (Directive line scope names) =
+  "(\{intToString line} \{encScope scope} \{listText atomText names})"
 
 encScope : DirScope -> String
 encScope DScopeFile = "f"
@@ -452,6 +452,7 @@ readSpan cur =
 readDirective : SexpCursor -> Directive
 readDirective cur =
   cursorOpen cur
+  let line = cursorInt cur
   let tag = cursorChar cur
   let scope =
     if tag == 102 then
@@ -464,7 +465,7 @@ readDirective cur =
       cursorFail cur DScopeFile
   let names = cursorList cursorAtom cur
   cursorClose cur
-  Directive scope names
+  Directive line scope names
 
 -- ── load ─────────────────────────────────────────────────────────────────────
 
@@ -571,7 +572,7 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
-(DFunDef false "cacheFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "cacheFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -611,7 +612,7 @@ ensureCacheDir cacheDir =
 (DTypeSig false "encOcc" (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyCon "String")))
 (DFunDef false "encOcc" ((PTuple (PVar "line") (PVar "name") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "key")))) (ELit (LString ")"))))
 (DTypeSig false "encDirective" (TyFun (TyCon "Directive") (TyCon "String")))
-(DFunDef false "encDirective" ((PCon "Directive" (PVar "scope") (PVar "names"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "encScope") (EVar "scope")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "atomText")) (EVar "names")))) (ELit (LString ")"))))
+(DFunDef false "encDirective" ((PCon "Directive" (PVar "line") (PVar "scope") (PVar "names"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encScope") (EVar "scope")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "atomText")) (EVar "names")))) (ELit (LString ")"))))
 (DTypeSig false "encScope" (TyFun (TyCon "DirScope") (TyCon "String")))
 (DFunDef false "encScope" ((PCon "DScopeFile")) (ELit (LString "f")))
 (DFunDef false "encScope" ((PCon "DScopeLine" (PVar "l"))) (EBinOp "++" (EBinOp "++" (ELit (LString "l ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "l")))) (ELit (LString ""))))
@@ -637,7 +638,7 @@ ensureCacheDir cacheDir =
 (DTypeSig false "readSpan" (TyFun (TyCon "SexpCursor") (TyCon "DirScope")))
 (DFunDef false "readSpan" ((PVar "cur")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "cursorInt") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DScopeSpan") (EVar "first")) (EApp (EVar "cursorInt") (EVar "cur"))))))
 (DTypeSig false "readDirective" (TyFun (TyCon "SexpCursor") (TyCon "Directive")))
-(DFunDef false "readDirective" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "scope") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 102))) (EVar "DScopeFile") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 108))) (EApp (EVar "DScopeLine") (EApp (EVar "cursorInt") (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 115))) (EApp (EVar "readSpan") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "DScopeFile")))))) (DoLet false false (PVar "names") (EApp (EApp (EVar "cursorList") (EVar "cursorAtom")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "Directive") (EVar "scope")) (EVar "names")))))
+(DFunDef false "readDirective" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "line") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "scope") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 102))) (EVar "DScopeFile") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 108))) (EApp (EVar "DScopeLine") (EApp (EVar "cursorInt") (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 115))) (EApp (EVar "readSpan") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "DScopeFile")))))) (DoLet false false (PVar "names") (EApp (EApp (EVar "cursorList") (EVar "cursorAtom")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EVar "scope")) (EVar "names")))))
 (DTypeSig true "loadEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ShardLoad")))))))))
 (DFunDef false "loadEntry" ((PVar "cacheDir") (PVar "stamp") (PVar "indexKey") (PVar "answersHold") (PVar "path") (PVar "hash")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "shardPathOf") (EVar "cacheDir")) (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "ShardMiss")) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "decodeEntry") (EVar "stamp")) (EVar "indexKey")) (EVar "answersHold")) (EVar "path")) (EVar "hash")) (EVar "text")))))
 (DTypeSig true "storeEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "LintEntry")) (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -670,7 +671,7 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
-(DFunDef false "cacheFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "cacheFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -710,7 +711,7 @@ ensureCacheDir cacheDir =
 (DTypeSig false "encOcc" (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyCon "String")))
 (DFunDef false "encOcc" ((PTuple (PVar "line") (PVar "name") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "key")))) (ELit (LString ")"))))
 (DTypeSig false "encDirective" (TyFun (TyCon "Directive") (TyCon "String")))
-(DFunDef false "encDirective" ((PCon "Directive" (PVar "scope") (PVar "names"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "encScope") (EVar "scope")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "atomText")) (EVar "names")))) (ELit (LString ")"))))
+(DFunDef false "encDirective" ((PCon "Directive" (PVar "line") (PVar "scope") (PVar "names"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encScope") (EVar "scope")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "atomText")) (EVar "names")))) (ELit (LString ")"))))
 (DTypeSig false "encScope" (TyFun (TyCon "DirScope") (TyCon "String")))
 (DFunDef false "encScope" ((PCon "DScopeFile")) (ELit (LString "f")))
 (DFunDef false "encScope" ((PCon "DScopeLine" (PVar "l"))) (EBinOp "++" (EBinOp "++" (ELit (LString "l ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "l")))) (ELit (LString ""))))
@@ -736,7 +737,7 @@ ensureCacheDir cacheDir =
 (DTypeSig false "readSpan" (TyFun (TyCon "SexpCursor") (TyCon "DirScope")))
 (DFunDef false "readSpan" ((PVar "cur")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "cursorInt") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DScopeSpan") (EVar "first")) (EApp (EVar "cursorInt") (EVar "cur"))))))
 (DTypeSig false "readDirective" (TyFun (TyCon "SexpCursor") (TyCon "Directive")))
-(DFunDef false "readDirective" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "scope") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 102))) (EVar "DScopeFile") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 108))) (EApp (EVar "DScopeLine") (EApp (EVar "cursorInt") (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 115))) (EApp (EVar "readSpan") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "DScopeFile")))))) (DoLet false false (PVar "names") (EApp (EApp (EVar "cursorList") (EVar "cursorAtom")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "Directive") (EVar "scope")) (EVar "names")))))
+(DFunDef false "readDirective" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "line") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "scope") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 102))) (EVar "DScopeFile") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 108))) (EApp (EVar "DScopeLine") (EApp (EVar "cursorInt") (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 115))) (EApp (EVar "readSpan") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "DScopeFile")))))) (DoLet false false (PVar "names") (EApp (EApp (EVar "cursorList") (EVar "cursorAtom")) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "Directive") (EVar "line")) (EVar "scope")) (EVar "names")))))
 (DTypeSig true "loadEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ShardLoad")))))))))
 (DFunDef false "loadEntry" ((PVar "cacheDir") (PVar "stamp") (PVar "indexKey") (PVar "answersHold") (PVar "path") (PVar "hash")) (EMatch (EApp (EVar "readFile") (EApp (EApp (EVar "shardPathOf") (EVar "cacheDir")) (EVar "path"))) (arm (PCon "Err" PWild) () (EVar "ShardMiss")) (arm (PCon "Ok" (PVar "text")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "decodeEntry") (EVar "stamp")) (EVar "indexKey")) (EVar "answersHold")) (EVar "path")) (EMethodRef "hash")) (EVar "text")))))
 (DTypeSig true "storeEntries" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "LintEntry")) (TyEffect ("IO") None (TyCon "Unit"))))))

@@ -130,10 +130,10 @@ import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
 import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
-  loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
-  typedFile, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, foreignFiles, projectTrust, heldTrust,
-  stdlibOwnership, EntryTrust
+  loadProgramFilesLocatedE, loadProgramFilesUsing, readOnceFault, readSourceE,
+  readTargetE, readKeptTarget, typedFile, targetSearchRoots,
+  sourceNotUtf8Message, dropPathTriple, modIdToPath, findProjectRoot,
+  foreignFiles, projectTrust, heldTrust, stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -746,7 +746,7 @@ runCheckCmd argv =
               csrc
               target
               stdlibDir
-          else match readVerbTarget "check" target
+          else match readKeptTarget "check" target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
             -- (line ~678): plain loadProgram uses placeholder-loc `parse`,
@@ -1164,7 +1164,7 @@ runCheckJsonCmd : CheckFiles ->
   String ->
   <IO> Unit
 runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
-  match readSourceE target
+  match readTargetE target
     Err e =>
       emitAbortTotal ()
       println (cjSourceReadJson target e)
@@ -1220,7 +1220,7 @@ runBuildJsonCmd : Args ->
   BuildTarget ->
   <IO> Unit
 runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
-  match readSourceE input
+  match readTargetE input
     Err e =>
       println (cjSourceReadJson input e)
       stageExit 1
@@ -1281,14 +1281,15 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
                   notices
                   (envelopeWithNotes entry rep.notes envelope))
               stageExit 1
-            -- A build-stage FAILURE already carried its notes: they are
-            -- part of the rendered message, exactly as the plain CLI
-            -- prints them, inside the one R-BUILD-FAILED diagnostic.
+            -- A build-stage failure is one R-BUILD-FAILED diagnostic with the
+            -- build's notes after it, each a diagnostic of its own severity.
             None =>
+              let failure =
+                cjBuildFailedJson input (ppBuildReport { rep | notes = [] })
               println
                 (withPreludeFields
                   notices
-                  (cjBuildFailedJson input (ppBuildReport rep)))
+                  (envelopeWithNotes input rep.notes failure))
               stageExit 1
 
 -- `build --json`'s stale lines, carried in its envelope as the field each
@@ -1580,7 +1581,7 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 -- its own original codes, unchanged). `changed` is only meaningful for
 -- `FmtWrite` — every other mode returns `False` for it.
 fmtOneReport : FmtMode -> String -> <IO> (Bool, Bool)
-fmtOneReport mode file = match readSourceE file
+fmtOneReport mode file = match readForFmt mode file
   Err e =>
     ePutStrLn (sourceReadLine file e)
     (True, False)
@@ -1656,8 +1657,13 @@ firstChangedLine n (x :: xs) (y :: ys) =
   if x == y then firstChangedLine (n + 1) xs ys else n
 firstChangedLine n _ _ = n
 
+-- `fmt --write` writes the file back; the other modes read it once.
+readForFmt : FmtMode -> String -> <FileRead> Result (Option String) String
+readForFmt FmtWrite file = readTargetE file
+readForFmt _ file = readSourceE file
+
 fmtOne : FmtMode -> String -> <IO> Unit
-fmtOne mode file = match readSourceE file
+fmtOne mode file = match readForFmt mode file
   Err e => dieMsg (sourceReadLine file e)
   -- PARSE-ERROR-LOCATION Stage 1: surface a located parse error before
   -- formatSource's panicking `parse` fires a bare `parse error`.
@@ -2026,6 +2032,9 @@ runBuildPlainCmd a =
       else
         if isDir input == Ok True then
           dieMsg "medaka build: \{input}: Is a directory"
+        match readOnceFault input
+          Some why => dieMsg "medaka build: \{input}: \{why}"
+          None => ()
         let target = buildTargetOrDie a input
         perfArm perfT0
         let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
@@ -2438,7 +2447,7 @@ runTestJsonCmd options path =
   let r = do
     inputs <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude inputs
-    source <- readVerbTarget "test" path
+    source <- readKeptTarget "test" path
     _ <- parseTargetOrRefuse path source
     let target = parsedTarget stdlibDir path source
     let _ =
@@ -2548,7 +2557,7 @@ runDocTargets (target :: _) =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    tsrc <- readVerbTarget "doc" target
+    tsrc <- readKeptTarget "doc" target
     let _ = orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
     Ok
       (putStr (runDoc prelude.pnRuntimeSrc prelude.pnCoreSrc tsrc target roots))
@@ -2610,7 +2619,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
   where
     go [] = Ok []
     go (target :: rest) = do
-      tsrc <- readVerbTarget "doc" target
+      tsrc <- readKeptTarget "doc" target
       match docParseError target tsrc
         Some msg => Err msg
         None =>
@@ -2769,7 +2778,7 @@ analyzeTarget verb target fn =
   let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
-  let tsrc = orExit (readVerbTarget verb target)
+  let tsrc = orExit (readKeptTarget verb target)
   match loadProgramFilesLocatedE (_ => None) target roots
     Err lerr => match parseResult tsrc
       Err e => Err (ppParseError tsrc target e)

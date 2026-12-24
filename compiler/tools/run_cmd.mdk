@@ -53,7 +53,7 @@ import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
   heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
-  LoadedDecls, loadedSourceOf, loadedSourceDigest, readSourceE
+  LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -507,7 +507,8 @@ prepareInvocation invocation sourcesMatch argv =
       rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
-      let isStdin = rawTarget == "-"
+      -- `/dev/stdin` is read the way `-` is, never as a file (`readOnceFault`).
+      let isStdin = rawTarget == "-" || rawTarget == stdinPath
       let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
@@ -575,7 +576,7 @@ prepareInvocation invocation sourcesMatch argv =
         match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
-            match readSourceE target
+            match readTargetE target
               Err (Some reason) if fileExists target =>
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()

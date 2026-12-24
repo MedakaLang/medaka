@@ -14,7 +14,7 @@ import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetDesugared, targetExamples
 }
 import driver.loader.{
-  namelessFault, packageFaultsOf, targetSearchRoots, readVerbTarget
+  namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
@@ -144,7 +144,7 @@ runTestUnderProfile options report runtimeP path roots =
     Err e =>
       ePutStrLn e
       False
-    Ok inputs => match readVerbTarget "test" path
+    Ok inputs => match readKeptTarget "test" path
       Err e =>
         ePutStrLn e
         False

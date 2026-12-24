@@ -181,6 +181,36 @@ readSourceE path =
     Err e =>
       if errCode e == "EILSEQ" then Err None else Err (Some (hostTextAt path e))
 
+-- Why [path] cannot be the file of a load, or of a verb that reads its target
+-- again or writes it back, or `None`.  A pipe or another special file gives its text once and is
+-- empty after that, and where opening a descriptor's name shares its offset
+-- (macOS) so does a regular file under `/dev/stdin` or `/dev/fd/`: the second
+-- reader would judge an empty program.
+export
+readOnceFault : String -> <FileRead> Option String
+readOnceFault path =
+  let special = match statFile path
+    Ok (_, isDirectory, isRegular, _) => not isDirectory && not isRegular
+    Err _ => False
+  if special || path == stdinPath || startsWith "/dev/fd/" path then
+    Some
+      "a pipe or another special file gives its text only once; save the program to a file"
+  else
+    None
+
+-- The file name of standard input.
+export
+stdinPath : String
+stdinPath = "/dev/stdin"
+
+-- `readSourceE` for a file that is read again or written back
+-- (`readOnceFault`).
+export
+readTargetE : String -> <FileRead> Result (Option String) String
+readTargetE path = match readOnceFault path
+  Some why => Err (Some why)
+  None => readSourceE path
+
 -- The message for a source file that is not valid UTF-8.
 export
 sourceNotUtf8Message : String -> String
@@ -202,10 +232,21 @@ readSource path = match readSourceE path
 -- already names the path.
 export
 readVerbTarget : String -> String -> <FileRead> Result String String
-readVerbTarget verb path = match readSourceE path
-  Ok src => Ok src
-  Err None => Err "Error: \{sourceNotUtf8Message path}"
-  Err (Some e) => Err "medaka \{verb}: \{path}: \{e}"
+readVerbTarget verb path = verbRead verb path (readSourceE path)
+
+-- `readVerbTarget` for a verb that reads the file again or writes it back
+-- (`readOnceFault`).
+export
+readKeptTarget : String -> String -> <FileRead> Result String String
+readKeptTarget verb path = verbRead verb path (readTargetE path)
+
+verbRead : String ->
+  String ->
+  Result (Option String) String ->
+  Result String String
+verbRead _ _ (Ok src) = Ok src
+verbRead _ path (Err None) = Err "Error: \{sourceNotUtf8Message path}"
+verbRead verb path (Err (Some e)) = Err "medaka \{verb}: \{path}: \{e}"
 
 -- Walk up from `startDir` to the nearest directory containing `medaka.toml` (the
 -- project / module root).  This
@@ -1333,7 +1374,7 @@ readModuleAt : ModuleParser ->
   <IO> Result LoadError (List Decl)
 readModuleAt parseFn read path = match read path
   Some src => parsedModule parseFn path src
-  None => match readSourceE path
+  None => match readTargetE path
     Err None => Err (LoadMsg (sourceNotUtf8Message path))
     Err (Some e) => Err (LoadMsg "\{path}: \{e}")
     Ok src => parsedModule parseFn path src

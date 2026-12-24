@@ -540,7 +540,7 @@ checkIsize ours stored =
 export
 gunzipMember : Bytes -> Result String Bytes
 gunzipMember bytes = do
-  (hdr, off) <- parseGzipHeader bytes
+  (_, off) <- parseGzipHeader bytes
   let n = B.length bytes
   let payload = B.sliceClamped off (n - 8) bytes
   decoded <- inflate payload
