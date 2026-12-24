@@ -9,7 +9,9 @@ import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
 import frontend.parser.{parse, parseWithPositionsOpt}
 import string.{contains, endsWith, join}
-import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue
+}
 import tools.fmt.{formatSource}
 import tools.printer.{
   escStringLit,
@@ -250,6 +252,29 @@ listScrutinee comment =
     ]
     ++ comment
     ++ ["    let a = work", "    a"]
+
+test "a comment inside a `match`'s scrutinee moves to the first arm in one run" =
+  let source = """
+    f x = match g x [
+      alpha,  -- why
+      beta,
+    ]
+      _ => 1
+    """
+  let laidOut =
+    """
+    f x = match g x [
+      alpha,
+      beta,
+    ]
+      -- why
+
+      _ => 1
+    """
+  expectAll [
+    expectEqual laidOut (formatSource source),
+    expectEqual laidOut (formatSource laidOut),
+  ]
 
 test "a comment of a `where` block stays in the block" = expectEach [
   unchanged "under a match body" [

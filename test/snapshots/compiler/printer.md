@@ -1,5 +1,5 @@
 # META
-source_lines=3233
+source_lines=3206
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -573,21 +573,6 @@ anyWithin lo hi xs0 = go xs0
   where
     go [] = False
     go (c :: rest) = pcLine c >= lo && pcLine c <= hi || go rest
-
--- Any pending comment strictly inside the span (startLine, startCol) ..
--- (endLine, endCol)?  A comment trailing the span on its last line is not
--- inside it.
-pendingInside : Int -> Int -> Int -> Int -> Bool
-pendingInside sl sc el ec = anyInside sl sc el ec !commentsRef
-
-anyInside : Int -> Int -> Int -> Int -> List PComment -> Bool
-anyInside sl sc el ec xs0 = go xs0
-  where
-    go [] = False
-    go ((PComment cl cc _ _) :: rest) =
-      let afterStart = cl > sl || cl == sl && cc >= sc
-      let beforeEnd = cl < el || cl == el && cc < ec
-      afterStart && beforeEnd || go rest
 
 -- ── Source spans ──────────────────────────────────
 -- (firstLine, firstCol, lastLine, lastCol) of a node, from the `ELoc`/pattern
@@ -1993,19 +1978,9 @@ ifBranch kw b
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
-  let scD = noClaimDoc (_ => boundedScrutineeDoc sc)
+  let (s, _, _, _) = exprSpan sc
+  let scD = noClaimDoc (_ => withBound s (_ => matchScrutineeDoc sc))
   Cat (text "match ") (Cat scD (printMatchArms arms))
-
--- The scrutinee printed with no comment in reach when it holds none: a comment
--- of an arm read as the scrutinee's own would keep a hugged literal from
--- breaking inside its brackets, and the arms' block would begin at its break.
-boundedScrutineeDoc : Expr -> Doc
-boundedScrutineeDoc sc = match exprSpan sc
-  (s, scol, en, ec) =>
-    if pendingInside s scol en ec then
-      matchScrutineeDoc sc
-    else
-      withBound s (_ => matchScrutineeDoc sc)
 
 -- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
 -- bare `match …` header as the arms block.  An atom (already bracketed) prints
@@ -2016,37 +1991,35 @@ boundedScrutineeDoc sc = match exprSpan sc
 -- which the next run reads as a forced break, so both runs must reach the one
 -- layout: flat on the separator's line, flat one step below it, or hugged on
 -- the separator's line (`AltBelow`).
+-- It is printed with no comment in reach (`printMatch`).  One inside it moves to
+-- the first arm, where the next run finds it, and one of an arm is not its own.
 matchScrutineeDoc : Expr -> Doc
 matchScrutineeDoc sc =
   let d = printExpr precTop sc
   let wrapped = Cat (text "(") (Cat d (text ")"))
   if exprPrec sc >= precAtom then
     d
-  else match exprSpan sc
-    (s, scol, en, ec) =>
-      if s > 0 && pendingInside s scol en ec then
-        wrapped
-      else if docHasHardline d then
-        -- a forced break (a magic-comma literal, a preserved blank line) must
-        -- not be flattened into text; a hugged last argument keeps its opener
-        -- on the `match` line and breaks inside its own brackets.  A hugged
-        -- application whose hug form overflows explodes one argument per line,
-        -- which needs the parentheses.
-        if appHugsLast sc then
-          Alt d wrapped
-        else if isDelimitedBody sc then
-          d
-        else
-          wrapped
-      else
-        let flat = renderFlat d
-        if hugsPerLineLiteral sc then
-          AltBelow
-            (stringLength "match " + stringLength flat)
-            (text flat)
-            (Alt d wrapped)
-        else
-          Alt (text flat) wrapped
+  else if docHasHardline d then
+    -- a forced break (a magic-comma literal, a preserved blank line) must
+    -- not be flattened into text; a hugged last argument keeps its opener
+    -- on the `match` line and breaks inside its own brackets.  A hugged
+    -- application whose hug form overflows explodes one argument per line,
+    -- which needs the parentheses.
+    if appHugsLast sc then
+      Alt d wrapped
+    else if isDelimitedBody sc then
+      d
+    else
+      wrapped
+  else
+    let flat = renderFlat d
+    if hugsPerLineLiteral sc then
+      AltBelow
+        (stringLength "match " + stringLength flat)
+        (text flat)
+        (Alt d wrapped)
+    else
+      Alt (text flat) wrapped
 
 -- Does the application hug a literal that breaks one element per line and is
 -- read back as forced?  Only a literal of two or more elements is: its broken
@@ -3439,10 +3412,6 @@ effAxesDoc axes =
 (DFunDef false "pendingWithin" ((PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "anyWithin") (EVar "lo")) (EVar "hi")) (EUnOp "!" (EVar "commentsRef"))))
 (DTypeSig false "anyWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PComment")) (TyCon "Bool")))))
 (DFunDef false "anyWithin" ((PVar "lo") (PVar "hi") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "c") (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EApp (EVar "pcLine") (EVar "c")) (EVar "lo")) (EBinOp "<=" (EApp (EVar "pcLine") (EVar "c")) (EVar "hi"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "pendingInside" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "pendingInside" ((PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (EApp (EApp (EApp (EApp (EApp (EVar "anyInside") (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")) (EUnOp "!" (EVar "commentsRef"))))
-(DTypeSig false "anyInside" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PComment")) (TyCon "Bool")))))))
-(DFunDef false "anyInside" ((PVar "sl") (PVar "sc") (PVar "el") (PVar "ec") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "PComment" (PVar "cl") (PVar "cc") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "afterStart") (EBinOp "||" (EBinOp ">" (EVar "cl") (EVar "sl")) (EBinOp "&&" (EBinOp "==" (EVar "cl") (EVar "sl")) (EBinOp ">=" (EVar "cc") (EVar "sc"))))) (DoLet false false (PVar "beforeEnd") (EBinOp "||" (EBinOp "<" (EVar "cl") (EVar "el")) (EBinOp "&&" (EBinOp "==" (EVar "cl") (EVar "el")) (EBinOp "<" (EVar "cc") (EVar "ec"))))) (DoExpr (EBinOp "||" (EBinOp "&&" (EVar "afterStart") (EVar "beforeEnd")) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "noSpan" (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))
 (DFunDef false "noSpan" () (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0))))
 (DTypeSig false "mergeSpan" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
@@ -3951,11 +3920,9 @@ effAxesDoc axes =
 (DTypeSig false "ifBranch" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc"))))
 (DFunDef false "ifBranch" ((PVar "kw") (PVar "b")) (EIf (EApp (EVar "isBareBlock") (EVar "b")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "kw"))) (EApp (EVar "printExprBody") (EVar "b"))) (EIf (EApp (EVar "isKeywordBlock") (EVar "b")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "kw"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printExprBody") (EVar "b")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "kw"))) (EApp (EVar "nest") (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "soloDoc") (EVar "b")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "b"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "printMatch" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Doc"))))
-(DFunDef false "printMatch" ((PVar "sc") (PVar "arms")) (EBlock (DoLet false false (PVar "scD") (EApp (EVar "noClaimDoc") (ELam (PWild) (EApp (EVar "boundedScrutineeDoc") (EVar "sc"))))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "match ")))) (EApp (EApp (EVar "Cat") (EVar "scD")) (EApp (EVar "printMatchArms") (EVar "arms")))))))
-(DTypeSig false "boundedScrutineeDoc" (TyFun (TyCon "Expr") (TyCon "Doc")))
-(DFunDef false "boundedScrutineeDoc" ((PVar "sc")) (EMatch (EApp (EVar "exprSpan") (EVar "sc")) (arm (PTuple (PVar "s") (PVar "scol") (PVar "en") (PVar "ec")) () (EIf (EApp (EApp (EApp (EApp (EVar "pendingInside") (EVar "s")) (EVar "scol")) (EVar "en")) (EVar "ec")) (EApp (EVar "matchScrutineeDoc") (EVar "sc")) (EApp (EApp (EVar "withBound") (EVar "s")) (ELam (PWild) (EApp (EVar "matchScrutineeDoc") (EVar "sc"))))))))
+(DFunDef false "printMatch" ((PVar "sc") (PVar "arms")) (EBlock (DoLet false false (PTuple (PVar "s") PWild PWild PWild) (EApp (EVar "exprSpan") (EVar "sc"))) (DoLet false false (PVar "scD") (EApp (EVar "noClaimDoc") (ELam (PWild) (EApp (EApp (EVar "withBound") (EVar "s")) (ELam (PWild) (EApp (EVar "matchScrutineeDoc") (EVar "sc"))))))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "match ")))) (EApp (EApp (EVar "Cat") (EVar "scD")) (EApp (EVar "printMatchArms") (EVar "arms")))))))
 (DTypeSig false "matchScrutineeDoc" (TyFun (TyCon "Expr") (TyCon "Doc")))
-(DFunDef false "matchScrutineeDoc" ((PVar "sc")) (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "sc"))) (DoLet false false (PVar "wrapped") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString ")")))))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "exprPrec") (EVar "sc")) (EVar "precAtom")) (EVar "d") (EMatch (EApp (EVar "exprSpan") (EVar "sc")) (arm (PTuple (PVar "s") (PVar "scol") (PVar "en") (PVar "ec")) () (EIf (EBinOp "&&" (EBinOp ">" (EVar "s") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "pendingInside") (EVar "s")) (EVar "scol")) (EVar "en")) (EVar "ec"))) (EVar "wrapped") (EIf (EApp (EVar "docHasHardline") (EVar "d")) (EIf (EApp (EVar "appHugsLast") (EVar "sc")) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped")) (EIf (EApp (EVar "isDelimitedBody") (EVar "sc")) (EVar "d") (EVar "wrapped"))) (EBlock (DoLet false false (PVar "flat") (EApp (EVar "renderFlat") (EVar "d"))) (DoExpr (EIf (EApp (EVar "hugsPerLineLiteral") (EVar "sc")) (EApp (EApp (EApp (EVar "AltBelow") (EBinOp "+" (EApp (EVar "stringLength") (ELit (LString "match "))) (EApp (EVar "stringLength") (EVar "flat")))) (EApp (EVar "text") (EVar "flat"))) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped"))) (EApp (EApp (EVar "Alt") (EApp (EVar "text") (EVar "flat"))) (EVar "wrapped")))))))))))))
+(DFunDef false "matchScrutineeDoc" ((PVar "sc")) (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "sc"))) (DoLet false false (PVar "wrapped") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString ")")))))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "exprPrec") (EVar "sc")) (EVar "precAtom")) (EVar "d") (EIf (EApp (EVar "docHasHardline") (EVar "d")) (EIf (EApp (EVar "appHugsLast") (EVar "sc")) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped")) (EIf (EApp (EVar "isDelimitedBody") (EVar "sc")) (EVar "d") (EVar "wrapped"))) (EBlock (DoLet false false (PVar "flat") (EApp (EVar "renderFlat") (EVar "d"))) (DoExpr (EIf (EApp (EVar "hugsPerLineLiteral") (EVar "sc")) (EApp (EApp (EApp (EVar "AltBelow") (EBinOp "+" (EApp (EVar "stringLength") (ELit (LString "match "))) (EApp (EVar "stringLength") (EVar "flat")))) (EApp (EVar "text") (EVar "flat"))) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped"))) (EApp (EApp (EVar "Alt") (EApp (EVar "text") (EVar "flat"))) (EVar "wrapped"))))))))))
 (DTypeSig false "hugsPerLineLiteral" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "hugsPerLineLiteral" ((PVar "e")) (EBinOp "&&" (EApp (EVar "appHugsLast") (EVar "e")) (EMatch (EApp (EApp (EVar "collectApp") (EListLit)) (EVar "e")) (arm (PTuple PWild (PVar "args")) () (EApp (EApp (EVar "any") (EVar "breaksPerLine")) (EApp (EVar "last") (EVar "args")))))))
 (DTypeSig false "breaksPerLine" (TyFun (TyCon "Expr") (TyCon "Bool")))
@@ -4480,10 +4447,6 @@ effAxesDoc axes =
 (DFunDef false "pendingWithin" ((PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "anyWithin") (EVar "lo")) (EVar "hi")) (EUnOp "!" (EVar "commentsRef"))))
 (DTypeSig false "anyWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PComment")) (TyCon "Bool")))))
 (DFunDef false "anyWithin" ((PVar "lo") (PVar "hi") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "c") (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EApp (EVar "pcLine") (EVar "c")) (EVar "lo")) (EBinOp "<=" (EApp (EVar "pcLine") (EVar "c")) (EVar "hi"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "pendingInside" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "pendingInside" ((PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (EApp (EApp (EApp (EApp (EApp (EVar "anyInside") (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")) (EUnOp "!" (EVar "commentsRef"))))
-(DTypeSig false "anyInside" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PComment")) (TyCon "Bool")))))))
-(DFunDef false "anyInside" ((PVar "sl") (PVar "sc") (PVar "el") (PVar "ec") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "PComment" (PVar "cl") (PVar "cc") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "afterStart") (EBinOp "||" (EBinOp ">" (EVar "cl") (EVar "sl")) (EBinOp "&&" (EBinOp "==" (EVar "cl") (EVar "sl")) (EBinOp ">=" (EVar "cc") (EVar "sc"))))) (DoLet false false (PVar "beforeEnd") (EBinOp "||" (EBinOp "<" (EVar "cl") (EVar "el")) (EBinOp "&&" (EBinOp "==" (EVar "cl") (EVar "el")) (EBinOp "<" (EVar "cc") (EVar "ec"))))) (DoExpr (EBinOp "||" (EBinOp "&&" (EVar "afterStart") (EVar "beforeEnd")) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "noSpan" (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))
 (DFunDef false "noSpan" () (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0))))
 (DTypeSig false "mergeSpan" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
@@ -4992,11 +4955,9 @@ effAxesDoc axes =
 (DTypeSig false "ifBranch" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Doc"))))
 (DFunDef false "ifBranch" ((PVar "kw") (PVar "b")) (EIf (EApp (EVar "isBareBlock") (EVar "b")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "kw"))) (EApp (EVar "printExprBody") (EVar "b"))) (EIf (EApp (EVar "isKeywordBlock") (EVar "b")) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "kw"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString " ")))) (EApp (EVar "printExprBody") (EVar "b")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EVar "kw"))) (EApp (EVar "nest") (EApp (EApp (EVar "Cat") (EVar "Line")) (EApp (EApp (EVar "soloDoc") (EVar "b")) (ELam (PWild) (EApp (EVar "printExprBody") (EVar "b"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "printMatch" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Doc"))))
-(DFunDef false "printMatch" ((PVar "sc") (PVar "arms")) (EBlock (DoLet false false (PVar "scD") (EApp (EVar "noClaimDoc") (ELam (PWild) (EApp (EVar "boundedScrutineeDoc") (EVar "sc"))))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "match ")))) (EApp (EApp (EVar "Cat") (EVar "scD")) (EApp (EVar "printMatchArms") (EVar "arms")))))))
-(DTypeSig false "boundedScrutineeDoc" (TyFun (TyCon "Expr") (TyCon "Doc")))
-(DFunDef false "boundedScrutineeDoc" ((PVar "sc")) (EMatch (EApp (EVar "exprSpan") (EVar "sc")) (arm (PTuple (PVar "s") (PVar "scol") (PVar "en") (PVar "ec")) () (EIf (EApp (EApp (EApp (EApp (EVar "pendingInside") (EVar "s")) (EVar "scol")) (EVar "en")) (EVar "ec")) (EApp (EVar "matchScrutineeDoc") (EVar "sc")) (EApp (EApp (EVar "withBound") (EVar "s")) (ELam (PWild) (EApp (EVar "matchScrutineeDoc") (EVar "sc"))))))))
+(DFunDef false "printMatch" ((PVar "sc") (PVar "arms")) (EBlock (DoLet false false (PTuple (PVar "s") PWild PWild PWild) (EApp (EVar "exprSpan") (EVar "sc"))) (DoLet false false (PVar "scD") (EApp (EVar "noClaimDoc") (ELam (PWild) (EApp (EApp (EVar "withBound") (EVar "s")) (ELam (PWild) (EApp (EVar "matchScrutineeDoc") (EVar "sc"))))))) (DoExpr (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "match ")))) (EApp (EApp (EVar "Cat") (EVar "scD")) (EApp (EVar "printMatchArms") (EVar "arms")))))))
 (DTypeSig false "matchScrutineeDoc" (TyFun (TyCon "Expr") (TyCon "Doc")))
-(DFunDef false "matchScrutineeDoc" ((PVar "sc")) (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "sc"))) (DoLet false false (PVar "wrapped") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString ")")))))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "exprPrec") (EVar "sc")) (EVar "precAtom")) (EVar "d") (EMatch (EApp (EVar "exprSpan") (EVar "sc")) (arm (PTuple (PVar "s") (PVar "scol") (PVar "en") (PVar "ec")) () (EIf (EBinOp "&&" (EBinOp ">" (EVar "s") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "pendingInside") (EVar "s")) (EVar "scol")) (EVar "en")) (EVar "ec"))) (EVar "wrapped") (EIf (EApp (EVar "docHasHardline") (EVar "d")) (EIf (EApp (EVar "appHugsLast") (EVar "sc")) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped")) (EIf (EApp (EVar "isDelimitedBody") (EVar "sc")) (EVar "d") (EVar "wrapped"))) (EBlock (DoLet false false (PVar "flat") (EApp (EVar "renderFlat") (EVar "d"))) (DoExpr (EIf (EApp (EVar "hugsPerLineLiteral") (EVar "sc")) (EApp (EApp (EApp (EVar "AltBelow") (EBinOp "+" (EApp (EVar "stringLength") (ELit (LString "match "))) (EApp (EVar "stringLength") (EDictApp "flat")))) (EApp (EVar "text") (EDictApp "flat"))) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped"))) (EApp (EApp (EVar "Alt") (EApp (EVar "text") (EDictApp "flat"))) (EVar "wrapped")))))))))))))
+(DFunDef false "matchScrutineeDoc" ((PVar "sc")) (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "printExpr") (EVar "precTop")) (EVar "sc"))) (DoLet false false (PVar "wrapped") (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "(")))) (EApp (EApp (EVar "Cat") (EVar "d")) (EApp (EVar "text") (ELit (LString ")")))))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "exprPrec") (EVar "sc")) (EVar "precAtom")) (EVar "d") (EIf (EApp (EVar "docHasHardline") (EVar "d")) (EIf (EApp (EVar "appHugsLast") (EVar "sc")) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped")) (EIf (EApp (EVar "isDelimitedBody") (EVar "sc")) (EVar "d") (EVar "wrapped"))) (EBlock (DoLet false false (PVar "flat") (EApp (EVar "renderFlat") (EVar "d"))) (DoExpr (EIf (EApp (EVar "hugsPerLineLiteral") (EVar "sc")) (EApp (EApp (EApp (EVar "AltBelow") (EBinOp "+" (EApp (EVar "stringLength") (ELit (LString "match "))) (EApp (EVar "stringLength") (EDictApp "flat")))) (EApp (EVar "text") (EDictApp "flat"))) (EApp (EApp (EVar "Alt") (EVar "d")) (EVar "wrapped"))) (EApp (EApp (EVar "Alt") (EApp (EVar "text") (EDictApp "flat"))) (EVar "wrapped"))))))))))
 (DTypeSig false "hugsPerLineLiteral" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "hugsPerLineLiteral" ((PVar "e")) (EBinOp "&&" (EApp (EVar "appHugsLast") (EVar "e")) (EMatch (EApp (EApp (EVar "collectApp") (EListLit)) (EVar "e")) (arm (PTuple PWild (PVar "args")) () (EApp (EApp (EDictApp "any") (EVar "breaksPerLine")) (EApp (EVar "last") (EVar "args")))))))
 (DTypeSig false "breaksPerLine" (TyFun (TyCon "Expr") (TyCon "Bool")))
