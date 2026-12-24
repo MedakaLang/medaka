@@ -293,6 +293,7 @@ import backend.trmc_analysis.{
   bindNames,
   isCtorTail,
   isSelfSatApp,
+  selfFree,
   consTailArgs,
   ctorTailName,
   ctorTailLeadFields,
@@ -302,6 +303,7 @@ import backend.trmc_analysis.{
   dispMembersOf,
   dispEntriesOf,
   dispGroupOf,
+  dispIsBaseLeaf,
   dispSpineParts,
   dispCallee,
   dispSaturates,
@@ -8934,7 +8936,7 @@ clauseArm 1 (pats, body) = CArm (headPat pats) [] body
 clauseArm _ (pats, body) = CArm (PTuple pats) [] body
 
 -- one matrix row per clause, ONE COLUMN PER PARAM (each CANONICALISED into matrix
--- form via canonPat — the same normalisation initialRows applies to match arms, so
+-- form via canonPat — the same normalisation cInitialRows applies to match arms, so
 -- compileTree recognises list/bool/ctor heads); index = the clause position so the
 -- decision-tree leaf selects the right arm.  The ARM keeps the RAW patterns
 -- (clauseArm) — bindArm re-matches those to bind variables.
@@ -11696,9 +11698,9 @@ trmcRenameEnv _ [] = omEmpty
 
 -- single-clause TRMC body in TAIL position: descend CIf/CLet/CLetGroup/CBlock wrappers,
 -- emit each leaf via the TRMC context (cons leaf or base leaf).  Mirrors
--- emitFnBody's CIf descent but redirects the value leaves.  CLet/CLetGroup descend
--- only their (self-free, verified by trmcBodyOk) simple value-binding shapes; any
--- richer let is emitted whole as a base leaf (no self-call inside ⇒ no stack risk).
+-- emitFnBody's descent but redirects the value leaves.  `trmcBodyOk` looks for the
+-- self-calls below every one of these, whatever a let binds, so each is descended:
+-- a wrapper emitted whole would keep its self-calls as calls (`emitTrmcLeaf`).
 emitTrmcBody : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitTrmcBody e env (CIf c t f) =
   let (cv, _) = emitExpr e env c
@@ -11713,15 +11715,14 @@ emitTrmcBody e env (CIf c t f) =
   emitTrmcBody e env t
   emit e (elseL ++ ":")
   emitTrmcBody e env f
-emitTrmcBody e env (CLet False (PVar x _ bid) rhs b) =
-  let vt = stampWord e bid (emitExpr e env rhs)
-  emitTrmcBody e (omInsert x vt env) b
-emitTrmcBody e env (CLetGroup binds b) =
-  if allNullaryBinds binds then
-    let env2 = trmcBindNullaryGroup e env binds
-    emitTrmcBody e env2 b
+emitTrmcBody e env (CLet recF pat rhs b) =
+  if letBinds recF pat rhs then
+    emitTrmcBody e (bindLet e env recF pat rhs b) b
   else
-    emitTrmcLeaf e env (CLetGroup binds b)
+    emitTrmcLeaf e env (CLet recF pat rhs b)
+emitTrmcBody e env (CLetGroup binds b) = match bindLetGroup e env binds b
+  Some env2 => emitTrmcBody e env2 b
+  None => emitTrmcLeaf e env (CLetGroup binds b)
 emitTrmcBody e env (CBlock [CSExpr ex]) = emitTrmcBody e env ex
 emitTrmcBody e env (CBlock (s :: rest@(_ :: _))) =
   emitTrmcBody e (emitBlockLead e env s rest) (CBlock rest)
@@ -11757,24 +11758,6 @@ emitTrmcBody e env (CDecision scrut arms tree) =
 
 emitTrmcBody e env ex = emitTrmcLeaf e env ex
 
--- every binding is a nullary value binding (the descendable let-group shape).
-allNullaryBinds : List CBind -> Bool
-allNullaryBinds [] = True
-allNullaryBinds ((CBind _ [CClause [] _] _ _) :: rest) = allNullaryBinds rest
-allNullaryBinds _ = False
-
--- emit each nullary value binding left-to-right, threading the env (mirrors
--- emitLetGroup's value-binding arm).
-trmcBindNullaryGroup : Emit ->
-  OrdMap (String, LTy) ->
-  List CBind ->
-  OrdMap (String, LTy)
-trmcBindNullaryGroup _ env [] = env
-trmcBindNullaryGroup e env ((CBind name [CClause [] rhs] _ bid) :: rest) =
-  let vt = stampWord e bid (emitExpr e env rhs)
-  trmcBindNullaryGroup e (omInsert name vt env) rest
-trmcBindNullaryGroup _ env (_ :: _rest) = env
-
 -- a TRMC tail leaf: an eligible ctor-tail conses into the destination + loops; a
 -- bare plain-tail self-call (F3 — `None => self …`, no enclosing cons/ctor)
 -- recomputes its args + loops with NO cell alloc + NO dest store (iterate on a
@@ -11797,6 +11780,8 @@ emitTrmcLeaf e env ex = match !e.trmcCtx
     else if isSelfSatApp self arity ex then
       emitTrmcTailCall e env ex loopL pslots
     else
+      if not (selfFree self ex) then
+        gapU e "a self-call is left inside the loop that replaces it"
       emitTrmcBase e env ex destSlot exitL
 
 -- F3 plain-tail self-call leaf (TRMC-DESIGN §"Phase 2 sub-part 3"): a bare
@@ -12128,8 +12113,27 @@ emitGDispLeaf e env ex = match !e.gDispCtx
           && dispSaturates (gDispFnArity e f) routes args then
           emitGDispEdge e env f routes args uslots
         else
-          emitTrmcBase e env ex destSlot exitL
-      None => emitTrmcBase e env ex destSlot exitL
+          emitGDispBase e env members ex destSlot exitL
+      None => emitGDispBase e env members ex destSlot exitL
+
+-- a leaf no member's block follows: the analysis found no edge below it either.
+emitGDispBase : Emit ->
+  OrdMap (String, LTy) ->
+  List String ->
+  CExpr ->
+  String ->
+  String ->
+  Unit
+emitGDispBase e env members ex destSlot exitL =
+  if not
+    (dispIsBaseLeaf
+      (canonFnName e)
+      (gDispIsFn e)
+      (gDispFnArity e)
+      members
+      ex) then
+    gapU e "a group call is left inside the loop that replaces it"
+  emitTrmcBase e env ex destSlot exitL
 
 -- the shared spine classifier, closed over this emitter's hooks (identical to
 -- what the detection ran, so emit and detection agree leaf-by-leaf).
