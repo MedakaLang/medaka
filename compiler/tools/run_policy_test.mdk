@@ -78,6 +78,15 @@ test "a policy file that states what this reader does not apply is refused" = ex
       "`Exec = false` grants nothing"
       (grantsIn "[agent.capabilities]\nExec = false\n"),
     expectErrContains
+      "`Exec` has two lines under `[agent.capabilities]`"
+      (grantsIn "[agent.capabilities]\nExec = \"echo\"\nExec = \"printf\"\n"),
+    expectErrContains
+      "`capabilities` under `[agent]` is a value"
+      (grantsIn "[agent]\ncapabilities = true\n"),
+    expectErrContains
+      "`[[agent.capabilities]]` is an array of tables"
+      (grantsIn "[[agent.capabilities]]\nStdout = true\n"),
+    expectErrContains
       "`Exec` is granted a number"
       (grantsIn "[agent.capabilities]\nExec = 1\n"),
     expectErrContains

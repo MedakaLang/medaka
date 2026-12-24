@@ -608,10 +608,15 @@ grantedText policy refused =
     [] => []
     held => ["grants \{joinWith ", " held}"]
   let ungranted = filter (a => entryCount policy a == 0) refused
-  let lacks = match dedup (map (a => a.label) ungranted)
+  let labelsOf atoms = dedup (map (a => a.label) atoms)
+  let (emptied, absent) = partition (a => isSome (policyKey policy a)) ungranted
+  let lacks = match labelsOf absent
     [] => []
     named => ["has no entry for \{joinWith ", " named}"]
-  "the policy \{joinWith " and " (grants ++ lacks)}"
+  let empties = match labelsOf emptied
+    [] => []
+    named => ["grants no value of \{joinWith ", " named}"]
+  "the policy \{joinWith " and " (grants ++ empties ++ lacks)}"
 
 -- What the policy grants [atoms], each key's entries in the policy's order.
 grantsUsed : RunPolicy -> List FrozenAtom -> List String

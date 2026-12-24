@@ -1124,7 +1124,8 @@ treeSorted keep ((_, full, item) :: rest) =
    A symbolic link is removed and never followed, so what it points at stays.
    A directory the owner cannot read or search is given owner access first, so
    a tree that holds one is still removed. `Ok ()` when the path does not
-   exist, as for `rm -rf`. An error is about the entry that failed, as for
+   exist, as for `rm -rf`, and an entry that another process removes during
+   the walk is removed. An error is about the entry that failed, as for
    `walkFiles`, and the entries not yet reached stay. An entry whose name is
    not UTF-8 has no path a `String` can spell, so it stays, and the error
    (`io_error.InvalidData`) is about the name as `listDir` reads it.
@@ -1162,10 +1163,16 @@ treeRefusal path =
   else
     None
 
--- A missing entry is already removed. A link is removed itself, whatever it
--- points at.
+-- A missing entry is already removed, at whichever step it is found missing:
+-- another process may remove it during the walk.
 removeEntry : String -> <FileRead, FileWrite> Result IoError Unit
-removeEntry path = match isSymlink path
+removeEntry path = match removeFound path
+  Err e if e.kind == NotFound => Ok ()
+  answer => answer
+
+-- A link is removed itself, whatever it points at.
+removeFound : String -> <FileRead, FileWrite> Result IoError Unit
+removeFound path = match isSymlink path
   Err e => if errCode e == "ENOENT" then Ok () else Err (fromHostTextAt path e)
   Ok True => removeFile path
   Ok False => match stat path
