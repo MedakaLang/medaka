@@ -1,0 +1,26 @@
+r = Ref None
+
+main =
+  r := Some (_ => putStrLn "x")
+  f 3
+  g ()
+
+fire o = match o
+  Some k => k ()
+  None => ()
+
+f : Int -> Unit
+f n =
+  let m = n + 1
+  fire !r
+  r := None
+  ignore m
+
+ignore _ = ()
+
+g : Unit -> <Stderr> Unit
+g _ =
+  ePutStr ""
+  let go = _ => fire !r
+  go ()
+  ignore 1

@@ -870,6 +870,7 @@ freshModuleCells seed mid = ModuleCells {
   rigidEffvarsRef = Ref Map.empty,
   rigidAuthvarsRef = Ref Map.empty,
   effectSitesRef = Ref omEmpty,
+  openRowSites = Ref [],
   rowFailureReportedRef = Ref omEmpty,
   typeErrorKeySetRef = Ref omEmpty,
   escapedExistentialsRef = Ref Map.empty,

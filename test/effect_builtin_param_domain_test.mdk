@@ -106,7 +106,7 @@ test "a callback stored in a module-level Ref is refused only where a pure funct
     "check"
     [fixture "module_ref_callback_reject.mdk"]
     1
-    "error: \{fixture "module_ref_callback_reject.mdk"}:7:6: performs <Stdout> where only <> is allowed\n  |\n7 | f _ = match !r\n  |       ^\n"
+    "error: \{fixture "module_ref_callback_reject.mdk"}:8:14: performs <Stdout> where only <> is allowed\n  |\n8 |   Some g => g ()\n  |               ^\n"
     []
 
 test "a manifest names the files a callback stored in a module-level Ref reads" =
@@ -1037,4 +1037,11 @@ test "process owner indices cannot be narrowed or laundered through Ref" = expec
       "declared bound admits only",
     ],
     expectCheckReject (fixture "process_env.mdk") ["performs <Env"],
+  ]
+
+test "a stored callback a pure function runs is reported at the call that runs it" = expectCheckReject
+  (fixture "module_ref_callback_sites_reject.mdk")
+  [
+    "15:8: performs <Stdout> where only <> is allowed",
+    "24:22: performs <Stdout> where only <Stderr> is allowed",
   ]

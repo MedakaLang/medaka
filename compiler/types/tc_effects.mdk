@@ -155,9 +155,11 @@ import frontend.ast.{
   Lit(..),
 }
 import map.{Map}
-import support.ordmap.{omFromNames, omHasKey, omInsert, omLookup}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+}
 import types.evidence.{ScopeId(..)}
-import types.effect_solver.{ScopeRoles(..), noScopeRoles, SummaryFailure}
+import types.effect_solver.{ScopeRoles(..), noScopeRoles, SummaryFailure(..)}
 import support.util.{
   anyList,
   contains,
@@ -202,6 +204,36 @@ effectSiteOf mctx site (Some label) bound = do
       Some loc if locWithin span loc && not (withinBound auth bound) => at
       _ => None)
     (reverseL sites)
+
+-- The site that performed what escapes [failure]'s upper row, where the row it
+-- performed was only an open tail then: the first in source order inside the
+-- expression the failure judges.
+openSiteOf : ModuleCtx ->
+  OrdMap (List (EffRow, Loc)) ->
+  SummaryFailure ObligationSite ->
+  Option Loc
+openSiteOf mctx sites failure = do
+  let site = failure.esfContext
+  span <- orElseLoc site.osBody site.osLoc
+  let upper = fst (rowFlat failure.esfUpper)
+  performed <- omLookup site.osFn sites
+  findMap
+    ((row, at) =>
+      if locWithin span at
+        && isNonEmptyL (atomsEscape mctx.mcGraph (fst (rowFlat row)) upper) then
+        Some at
+      else
+        None)
+    performed
+
+-- The sites of `ModuleCells.openRowSites` by binding, each in source order.
+openSitesByBinding : ModuleCtx -> OrdMap (List (EffRow, Loc))
+openSitesByBinding mctx =
+  fold
+    (acc (fn, row, at) =>
+      omInsert fn ((row, at) :: optionOr [] (omLookup fn acc)) acc)
+    omEmpty
+    mctx.mcCells.openRowSites.value
 
 withinBound : Authority -> Option Authority -> Bool
 withinBound _ None = False
@@ -283,6 +315,7 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
       (widenOpenedFor mctx)
   reportEffectSummaryFailures mctx group outcome.esoFailures
   finishFileValueScope mctx ()
+  dropOpenSites mctx
   foldRight
     ((members, w) acc =>
       let residual = AuthResidual {
@@ -297,6 +330,16 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
         members)
     Map.empty
     outcome.esoResiduals
+
+-- Once a binding group closes and leaves the module's end no relation to decide, no
+-- report reads the open rows performed so far.
+dropOpenSites : ModuleCtx -> Unit
+dropOpenSites mctx =
+  let solver = mctx.mcCells.effectSummaries
+  if not
+    (EffectSolver.hasSummaryScope solver
+      || EffectSolver.owesRootRows solver) then
+    mctx.mcCells.openRowSites := []
 
 -- [members] in group order, each with its role and type.  A quantifying
 -- member's argument-position authorities are quantified; a monomorphic member
@@ -389,15 +432,25 @@ closeModuleRows : ModuleCtx ->
   Unit
 closeModuleRows mctx imported own =
   let held _ = IdMap.unions (map (snd >> unquantifiedRowIds) (own ++ imported))
-  reportEffectSummaryFailures
-    mctx
-    None
-    (EffectSolver.closeRootRows
+  let failures =
+    EffectSolver.closeRootRows
       mctx.mcCells.effectSummaries
       held
       atomAtTop
       (summaryEscape mctx.mcGraph)
-      (joinCellOf mctx.mcGraph))
+      (joinCellOf mctx.mcGraph)
+  if isNonEmptyL failures then
+    let sites = openSitesByBinding mctx
+    reportEffectSummaryFailures mctx None (map (atOpenSite mctx sites) failures)
+
+-- [failure] located at the call that performed the row it is about.
+atOpenSite : ModuleCtx ->
+  OrdMap (List (EffRow, Loc)) ->
+  SummaryFailure ObligationSite ->
+  SummaryFailure ObligationSite
+atOpenSite mctx sites failure = match openSiteOf mctx sites failure
+  None => failure
+  at => { failure | esfContext = { failure.esfContext | osLoc = at } }
 
 reportSummaryFailure : ModuleCtx ->
   Option GroupCtx ->

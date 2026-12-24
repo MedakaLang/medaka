@@ -6,6 +6,7 @@ fileServed : ServeState -> ModuleInterface -> ModuleInterface
 generationLine : String -> String
 graphPart : ServeState -> ModuleCtx -> String -> String
 headedModules : (String -> Bool) -> List (String, List String) -> Map String Unit
+holdsOpenRow : ExportBinding -> Bool
 importIdentities : ServeState -> List String -> List (String, String)
 isSubject : ModuleCtx -> String -> Bool
 lookupStep : ServeState -> ModuleCtx -> String -> String -> List String -> (ModuleKey, Option ModuleInterface)

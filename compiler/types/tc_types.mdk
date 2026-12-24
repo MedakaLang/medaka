@@ -2210,6 +2210,10 @@ public export data ModuleCells = ModuleCells {
   -- body or its last arm (`effectSiteOf`).  Keyed `fn\tlabelKey`; the bodies
   -- of one method share a key, and their spans tell them apart.
   effectSitesRef : Ref (OrdMap (List (Authority, Option Loc))),
+  -- The rows performed while no more than an open tail, newest first, each with
+  -- its binding: a failure about a row solved once the module is inferred points
+  -- at the call that performed it (`openSiteOf`).
+  openRowSites : Ref (List (String, EffRow, Loc)),
   -- Binding names for which the scoped solver already reported a row
   -- failure, so the retained post-hoc escape walk does not report the same
   -- leak a second time.

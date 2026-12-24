@@ -1,5 +1,5 @@
 # META
-source_lines=2185
+source_lines=2190
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -156,6 +156,11 @@ newSolver _ = SummarySolver {
 export
 hasSummaryScope : SummarySolver c -> Bool
 hasSummaryScope solver = isNonEmptyL solver.essStack.value
+
+-- Whether some relation waits for the rows no binding owns (`closeRootRows`).
+export
+owesRootRows : SummarySolver c -> Bool
+owesRootRows solver = isNonEmptyL solver.essRootRows.value
 
 export
 openSummaryScope : SummarySolver c -> Int -> Int -> Unit
@@ -2212,6 +2217,8 @@ relationProven escape rel =
 (DFunDef false "newSolver" (PWild) (ERecordCreate "SummarySolver" ((fa "essStack" (EApp (EVar "Ref") (EListLit))) (fa "essRoot" (EApp (EVar "Ref") (EListLit))) (fa "essRootRows" (EApp (EVar "Ref") (EListLit))) (fa "essRootChoices" (EApp (EVar "Ref") (EVar "M.empty"))))))
 (DTypeSig true "hasSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
 (DFunDef false "hasSummaryScope" ((PVar "solver")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value")))
+(DTypeSig true "owesRootRows" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
+(DFunDef false "owesRootRows" ((PVar "solver")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "solver") "essRootRows") "value")))
 (DTypeSig true "openSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "openSummaryScope" ((PVar "solver") (PVar "owner") (PVar "level")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essStack")) (EBinOp "::" (ERecordCreate "SummaryScope" ((fa "essOwner" (EVar "owner")) (fa "essEffvarFloor" (EVar "owner")) (fa "essLevel" (EVar "level")) (fa "essNodes" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essExistentials" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essAllowances" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essRelations" (EApp (EVar "Ref") (EListLit))) (fa "essAuthorities" (EApp (EVar "Ref") (EListLit))))) (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value"))))
 (DTypeSig false "currentScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyApp (TyCon "SummaryScope") (TyVar "c"))))
@@ -2488,6 +2495,8 @@ relationProven escape rel =
 (DFunDef false "newSolver" (PWild) (ERecordCreate "SummarySolver" ((fa "essStack" (EApp (EVar "Ref") (EListLit))) (fa "essRoot" (EApp (EVar "Ref") (EListLit))) (fa "essRootRows" (EApp (EVar "Ref") (EListLit))) (fa "essRootChoices" (EApp (EVar "Ref") (EVar "M.empty"))))))
 (DTypeSig true "hasSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
 (DFunDef false "hasSummaryScope" ((PVar "solver")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value")))
+(DTypeSig true "owesRootRows" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
+(DFunDef false "owesRootRows" ((PVar "solver")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "solver") "essRootRows") "value")))
 (DTypeSig true "openSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "openSummaryScope" ((PVar "solver") (PVar "owner") (PVar "level")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essStack")) (EBinOp "::" (ERecordCreate "SummaryScope" ((fa "essOwner" (EVar "owner")) (fa "essEffvarFloor" (EVar "owner")) (fa "essLevel" (EVar "level")) (fa "essNodes" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essExistentials" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essAllowances" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essRelations" (EApp (EVar "Ref") (EListLit))) (fa "essAuthorities" (EApp (EVar "Ref") (EListLit))))) (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value"))))
 (DTypeSig false "currentScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyApp (TyCon "SummaryScope") (TyVar "c"))))

@@ -153,6 +153,11 @@ export
 hasSummaryScope : SummarySolver c -> Bool
 hasSummaryScope solver = isNonEmptyL solver.essStack.value
 
+-- Whether some relation waits for the rows no binding owns (`closeRootRows`).
+export
+owesRootRows : SummarySolver c -> Bool
+owesRootRows solver = isNonEmptyL solver.essRootRows.value
+
 export
 openSummaryScope : SummarySolver c -> Int -> Int -> Unit
 openSummaryScope solver owner level =

@@ -1216,6 +1216,7 @@ deferrableVarIds W -- Map keyed by variable id; ids are run-unique
 determinedRowsRef W -- Map keyed by variable id; ids are run-unique
 displayHiddenBindersRef - -- Map keyed by authority-variable id; ids are run-unique
 effectSitesRef W -- OrdMap keyed `fn\tlabelKey`: a binding name inside this module`s own record, never across modules
+openRowSites W -- list of rows performed with an open tail, each with its binding of this module; read only by the same module`s report
 effectSummaries - -- binding-scope summary solver; keyed by scope ids of this run, which are run-unique
 errorsDetected W -- one counter; not a table
 escapedExistentialsRef W -- Map keyed by cell id; ids are run-unique
@@ -1226,6 +1227,7 @@ fieldOwnerReachRef W -- OrdMap Unit keyed by module id: the modules this module 
 fieldOwnersRef W -- OrdMap keyed by field name to owning registry keys; this module`s own scope, seeded per module (deOwnersBefore)
 fieldReadsHeld W -- list of field reads and record updates awaiting their receiver`s type; not keyed
 fileBoundCandidates W -- list of values awaiting the row their slot ends with; not keyed
+moduleBoundCandidates W -- list of the same values whose row the module`s end settles; not keyed
 fileValueFlows - -- windowed list of value flows; not keyed
 funConstraintDeclaredRef W -- assoc list keyed by bare function name, same scope as funPredicateSlotsRef
 funConstraintDeclaredMemoRef W -- first-match memo over funConstraintDeclaredRef, same key and scope; emptied by every whole-table write

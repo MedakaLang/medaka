@@ -4,6 +4,7 @@
 -- The policy reaches the drive's drain and its open-variable test through
 -- `ServeOps`, which `typecheck.mdk` builds once; this module imports nothing from it.
 import list.{drop, span, take}
+import map as M
 import string.{lines}
 import frontend.visibility.{isSubjectIn, useModuleIds}
 import support.ordmap.{
@@ -37,6 +38,7 @@ import types.publish.{
   completedMain
 }
 import types.repr.{Mono}
+import types.tc_mono.{unquantifiedRowIds}
 import types.tc_types.{
   ExportBinding(..), GraphCtx(..), InvocationView, ModuleCtx(..),
   ModuleServe(..), ServeStep(..)
@@ -215,10 +217,11 @@ generationLine chain = match lines chain
 
 -- A keyed diagnostics drive's serve policy.  A module before the entry whose
 -- `ModuleKey` matches its interface's is served from it.  A miss is checked, and it
--- is left unrecorded when its own check leaves a live root open, which a later
--- module is to ground (`ownRootsOpen`), or when a module it imports is unrecorded: either could not
--- be replayed without a module outside its interface.  Every other miss records,
--- including one after an unrecorded module, which does not import it.  A recording
+-- is left unrecorded when its own check leaves a live root or an exported row open,
+-- which a later module is to ground (`ownRootsOpen`, `holdsOpenRow`), or when a module
+-- it imports is unrecorded: either could not be replayed without a module outside its
+-- interface.  Every other miss records, including one after an unrecorded module,
+-- which does not import it.  A recording
 -- module is drained at its own end before its row is frozen and its interface taken,
 -- so an interface brings no queued goal; the drain is scoped to what the module's
 -- own check queued (`recordScoped`).  The key carries each direct import's identity,
@@ -322,7 +325,8 @@ serveChecked st mid prog prev next =
                 || anyList
                   (m => omHasKey m st.ssUnrecorded)
                   (map fst key.mkImports)
-                || ownRootsOpen st.ssOps mctx.mcGraph mid mark then
+                || ownRootsOpen st.ssOps mctx.mcGraph mid mark
+                || anyList (snd >> holdsOpenRow) own then
                 unrecorded done
               else
                 recordScoped next key before mctx own private done mark))
@@ -529,6 +533,15 @@ ownRootsOpen ops gctx mid mark =
   anyList
     (m => anyList (i => not (elem i settled)) (ops.soUnboundIds m))
     (queueNewer mark.qmRoots g.liveRoots.value)
+
+-- [binding]'s type holds an effect row no quantifier binds.  The first importer
+-- whose uses constrain it solves it for the whole graph
+-- (`EffectSolver.closeRootRows`), so its cell must be the one every importer reads.
+holdsOpenRow : ExportBinding -> Bool
+holdsOpenRow binding =
+  anyList
+    (scheme => not (M.isEmpty (unquantifiedRowIds scheme)))
+    (binding.xbScheme :: toList binding.xbStandalone)
 
 -- The queue's entries from before [n] entries were held, and the [n] newest.
 queueOlder : Int -> List a -> List a
