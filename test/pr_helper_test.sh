@@ -832,7 +832,8 @@ touch "$GD/stale"
 driver "must-fail refuses a stale binary" 2 '^STALE BINARY' "$GD/test/diff_compiler_must_fail.sh"
 # `--build` builds for the patterns it is given, then runs them; a stub stands in for
 # the builder, and leaves the oracle the gate asks for.
-cat >"$GD/test/build_oracles.sh" <<'EOF'
+builder=build_oracles
+cat >"$GD/test/$builder.sh" <<'EOF'
 #!/bin/sh
 [ "$1 $2" = "--for diff_compiler_probe" ] || exit 1
 mkdir -p "$(dirname "$0")/bin" && touch "$(dirname "$0")/bin/probe_main"
