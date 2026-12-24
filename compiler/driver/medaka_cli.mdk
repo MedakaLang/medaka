@@ -131,9 +131,9 @@ import frontend.resolve.{TrustClasses}
 import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
-  typedFile, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, foreignFiles, projectTrust, heldTrust,
-  stdlibOwnership, EntryTrust
+  heldSourceOverride, typedFile, targetSearchRoots, sourceNotUtf8Message,
+  dropPathTriple, modIdToPath, findProjectRoot, foreignFiles, projectTrust,
+  heldTrust, stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -736,6 +736,7 @@ runCheckCmd argv =
             runCheckJsonCmd
               CheckFiles {
                 cfParse = parseModule,
+                cfRead = _ => None,
                 cfSeed = seedCheckedLibraries dieMsg prelude,
                 cfHeads = servedHeadsUnlessProfile,
                 cfTrace = None,
@@ -755,7 +756,8 @@ runCheckCmd argv =
             -- file's Unbound-variable diagnostic pointed at the import
             -- line instead of the actual use site.
             Ok tsrc =>
-              match loadProgramFilesUsing parseModule (_ => None) target roots
+              let held = heldSourceOverride target tsrc
+              match loadProgramFilesUsing parseModule held target roots
                 Err lerr => match parseResult tsrc
                   Err e => dieMsg (ppParseError tsrc target e)
                   Ok _ =>
@@ -1152,9 +1154,8 @@ requireArgs sp argv = match parse sp argv
 -- file-not-found diagnostic instead of falling into `checkJsonFile`'s import
 -- loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
 -- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
--- swallows the error as `""`). This guard only validates readability; the
--- content it reads is discarded and `checkJsonFile` re-reads `target` for the
--- real run with full import resolution and the CLI's stdlib file readers.
+-- swallows the error as `""`). The text read here is the text checked: the
+-- load and the rendering take it through `cfRead`, so the target is read once.
 runCheckJsonCmd : CheckFiles ->
   Bool ->
   Float ->
@@ -1170,9 +1171,10 @@ runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
       emitAbortTotal ()
       println (cjSourceReadJson target e)
       stageExit 1
-    Ok _ =>
+    Ok tsrc =>
+      let held = { files | cfRead = heldSourceOverride target tsrc }
       let (cj, hasErr, drive) =
-        checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts held allowInternal rsrc csrc target stdlibDir
       let refused =
         if hasErr then
           None
