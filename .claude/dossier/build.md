@@ -200,9 +200,13 @@ Two things had to follow for a unit's object to depend on its own text alone
 
 Why the code generator's directories force two stages: the package object and the CLI
 image must come from one code generator, since they share the layout of what the runtime
-reads from both. An edit under `runtime/` alone does not: the builder prints the same IR
-for the tree, and the link takes the tree's runtime. `./medaka` after such an edit is the
-bytes two stages give.
+reads from both. An edit under `runtime/` alone takes one stage, and the build checks what
+that assumes. An emitter is a program on the runtime (it prints a float literal with the
+runtime's `floatToString`), so a runtime edit can change the IR it prints. The binary a
+one-stage build links is the tree's emitter, and it emits the stdlib package again: when
+that package is not the one linked, which an emitter on the earlier runtime made, the build
+starts again with two stages (`runtime_unvouched` in the build script). When it is the same
+object, `./medaka` is the bytes two stages give.
 
 The builder changes only when a two-stage build outside CI finishes. That is deliberate:
 what the builder keeps between runs is keyed on its identity.

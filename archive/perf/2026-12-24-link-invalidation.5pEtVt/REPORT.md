@@ -17,7 +17,11 @@ link, and each is fixed here.
    through stage A (62 s) and lowered every unit again in stage B. The IR printed for a
    program is no function of `runtime/`. The builder is now also kept under the digest of the
    two compiler directories alone, and a build whose runtime differs takes one stage. The
-   `./medaka` it gives is the bytes `MEDAKA_TWO_STAGE=1` gives for the same tree.
+   `./medaka` it gives is the bytes `MEDAKA_TWO_STAGE=1` gives for the same tree, as long
+   as the edit does not change what an emitter prints. It can: an emitter prints a float
+   literal with the runtime's `floatToString`. The build checks that on the stdlib package,
+   which the new binary emits anyway, and starts again with two stages when the package
+   differs from the one an emitter on the earlier runtime made.
 2. **Every unit's object was keyed on the whole of `runtime/medaka_rt.c`.** lld keys a
    module's cached object on the content of each module it imports from. Every unit imports
    the seven `always_inline` runtime functions, and 277 of 453 also imported the constant
@@ -120,11 +124,29 @@ Whole builds:
 | `identityName` body, cells `weak` | 102.7 | 12 | 352, 1 | 3 |
 | private function added to `frontend/ast.mdk`, cells `weak` | 15.3 | 5 | 1, 1 | 2 |
 
-"The package kept" is a fourth, smaller change: the kept stdlib package was keyed on
-`FP_FULL`, which covers `runtime/`, though `package.o` is no function of it (`pkg_key`).
-It is now keyed on the same sources less `runtime/`, so a runtime edit does not emit the
-package again. That saves about 6 CPU-seconds and no wall time: the stdlib's interface files
-are written after the link either way (10 s), beside the package emit when there is one.
+"The package kept" was a fourth change, tried and taken out: keying the kept stdlib
+package on its sources less `runtime/`, so that a runtime edit does not emit it again. It
+saved 6 CPU-seconds and no wall time (the stdlib's interface files are written after the
+link either way, 10 s, beside the package emit when there is one), and it removed the one
+place where the build sees an emitter on the new runtime and one on the old print the same
+program. The package is emitted after a runtime edit, and compared.
+
+That comparison is the check on taking one stage after a runtime edit. Four edits, each
+one `make medaka` on a tree whose builder ran on the unedited runtime:
+
+| Runtime edit | Package the new binary emits | Build |
+|---|---|---|
+| a function added | the same object | one stage, 21 to 31 s |
+| the exponent of a float printed in three digits | the same IR | one stage, 26 s |
+| `3.14` printed as `3.140` | other IR, the same object | one stage, 67 s (the package compiled, 42 s) |
+| `3.14` printed as `3.141` | another object | started again with two stages, 342 s in all |
+
+After the last one the kept builder was a binary on the runtime that prints `3.141`. With
+the runtime put back and a private function added to `frontend/ast.mdk`, the one-stage
+build again saw the package differ and started again (166 s). The check costs nothing
+when the package is the same. It reads the stdlib package alone: a runtime edit that
+changes the IR printed for the compiler's sources and for no stdlib module passes it.
+CI, a release and `MEDAKA_TWO_STAGE=1` take two stages whatever was edited.
 
 ## Evidence and validation
 

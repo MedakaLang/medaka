@@ -176,7 +176,8 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   builder under `.medaka/builder/`, and `./medaka_emitter` is a hard link to it: it is the
   emitter by its name or under `MEDAKA_EMITTER_MODE=1`, so never copy it under another name.
   Two stages are taken in CI, under `MEDAKA_TWO_STAGE=1` or `FORCE_EMITTER_REBUILD=1`, and after
-  an edit to `compiler/backend` or `compiler/ir`. A tree the builder rejects fails
+  an edit to `compiler/backend` or `compiler/ir`, or one under `runtime/` that changes what
+  the emitter prints (the build finds that out itself). A tree the builder rejects fails
   with its diagnostics; if this tree's compiler would accept it, build once with
   `MEDAKA_TWO_STAGE=1`.
 - **[B-UNITS]** Outside CI `./medaka` is linked from units, one LLVM module a source module,
