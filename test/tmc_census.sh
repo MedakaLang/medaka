@@ -81,6 +81,11 @@ else
   mkdir -p "$OUT"
 fi
 
+# source_names — an inlined copy under the name of the function it copies.  `$inl<n>`
+# numbers the inlining sites of one lowering, and the backends lower different subsets of
+# the program (each drops what it cannot reach), so the number is no part of a name.
+source_names() { sed -e 's/^mdk_//' -e 's/\$inl[a-z]*[0-9][0-9]*//g' | sort -u; }
+
 # extract_ll FILE — one "<fn> <mode>" line per TMC'd source function, sorted.
 extract_ll() {
   if grep -q '^; tmc: ' "$1"; then
@@ -89,7 +94,7 @@ extract_ll() {
     awk '/^define /{fn=$0; sub(/.*@/,"",fn); sub(/\(.*/,"",fn); cur=fn}
          /br label %trmcloop/{print cur " trmc"}
          /gdispexit[0-9]*:/{print cur " group-root"}' "$1"
-  fi | sed 's/^mdk_//' | sort -u
+  fi | source_names
 }
 
 # extract_wat FILE — same contract for a WAT artifact.
@@ -101,7 +106,7 @@ extract_wat() {
            /\$l[.]tmcloop[.]0/{print cur " trmc"}' "$1"
       grep -o '(func \$[A-Za-z0-9_]*__disploop' "$1" \
         | sed 's/(func \$//; s/__disploop//; s/$/ group-root/'; }
-  fi | sed 's/^mdk_//' | sort -u
+  fi | source_names
 }
 
 # extract_pair NAME — both artifacts already emitted to $OUT/NAME.{ll,wat}.
@@ -254,11 +259,10 @@ is_shipping_item() {
 #     wasm-emit-only-what-runs sprint) over the CProgram AFTER TRMC marking,
 #     dropping dispatch-unreachable functions before emission — so a TMC'd
 #     helper this fixture never reaches is simply never emitted, and therefore
-#     carries no census marker.  LLVM has no such filter: dceFilter
-#     (compiler/ir/dce.mdk, shared with wasm and deliberately out of that
-#     sprint's scope) never removes an impl/method body, so llvm's shipping set
-#     is a superset of anything wasm's pruned set can hold.  wasm ⊆ llvm on this
-#     arm is expected and permanent; it is reported as SUBSET, not DIFF.
+#     carries no census marker.  The LLVM side prunes too, before lowering
+#     (`compiler/ir/dispatch_reach.mdk`), and keeps at least what wasm's pass
+#     keeps.  wasm ⊆ llvm on this arm is reported as SUBSET, not DIFF; a
+#     function wasm keeps and llvm drops is a DIFF.
 #
 # Still a hard DIFF on EITHER arm — this is what keeps the subset rule honest:
 #   • a wasm line with no identical counterpart in llvm.  Lines carry

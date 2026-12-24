@@ -1,5 +1,5 @@
 # META
-source_lines=343
+source_lines=345
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -86,7 +86,7 @@ buildProbe : ProbeBackend ->
 buildProbe NativeProbe paths tmpDir options =
   runBuildNativeRoots paths tmpDir (heldTo "llvm/native-posix" options)
 buildProbe WasmProbe paths tmpDir options =
-  runBuildWasmRoots paths tmpDir (heldTo "wasmgc/node" options)
+  runBuildWasmRoots paths tmpDir options
 buildProbe VmProbe paths _ options = match options.boRealTarget
   None => buildErr "VM test probe has no source target"
   Some target =>
@@ -103,7 +103,9 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
 
 -- The options of a probe that runs on the host of the profile [name], whatever
 -- profile the package selects: the emitter child refuses what `medaka build
--- --target <name>` refuses.
+-- --target <name>` refuses.  A wasm probe is not held: under `wasmgc/node` a
+-- library's `IO` names fewer labels than the externs it calls perform, so every
+-- probe over `stdlib/benchmark.mdk` would be refused.
 heldTo : String -> BuildOptions -> BuildOptions
 heldTo name options =
   { options | boHostProfile = toOption (lookupProfile name) }
@@ -373,7 +375,7 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeLabel" ((PVar "backend")) (EApp (EVar "engineName") (EApp (EVar "probeEngine") (EVar "backend"))))
 (DTypeSig true "buildProbe" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
 (DFunDef false "buildProbe" ((PCon "NativeProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildNativeRoots") (EVar "paths")) (EVar "tmpDir")) (EApp (EApp (EVar "heldTo") (ELit (LString "llvm/native-posix"))) (EVar "options"))))
-(DFunDef false "buildProbe" ((PCon "WasmProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildWasmRoots") (EVar "paths")) (EVar "tmpDir")) (EApp (EApp (EVar "heldTo") (ELit (LString "wasmgc/node"))) (EVar "options"))))
+(DFunDef false "buildProbe" ((PCon "WasmProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildWasmRoots") (EVar "paths")) (EVar "tmpDir")) (EVar "options")))
 (DFunDef false "buildProbe" ((PCon "VmProbe") (PVar "paths") PWild (PVar "options")) (EMatch (EFieldAccess (EVar "options") "boRealTarget") (arm (PCon "None") () (EApp (EVar "buildErr") (ELit (LString "VM test probe has no source target")))) (arm (PCon "Some" (PVar "target")) () (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "probeEnv") (EVar "paths")) (EListLit (EFieldAccess (EVar "paths") "bpMedaka") (ELit (LString "test")) (ELit (LString "--vm-probe")))) (EApp (EVar "probeBuildWords") (ELit LUnit))) (EListLit (EFieldAccess (EVar "paths") "bpInput") (EFieldAccess (EVar "paths") "bpOut") (EVar "target"))) (EFieldAccess (EVar "options") "boExtraRoots"))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EVar "argv")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "buildErr") (EVar "reason"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "buildOk") (EFieldAccess (EVar "paths") "bpOut"))) (arm (PCon "Ok" (PTuple PWild (PVar "out") (PVar "err"))) () (EApp (EVar "buildErr") (EBinOp "++" (EVar "err") (EVar "out"))))))))))
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))
@@ -451,7 +453,7 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "probeLabel" ((PVar "backend")) (EApp (EVar "engineName") (EApp (EVar "probeEngine") (EVar "backend"))))
 (DTypeSig true "buildProbe" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "BuildPaths") (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport"))))))))
 (DFunDef false "buildProbe" ((PCon "NativeProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildNativeRoots") (EVar "paths")) (EVar "tmpDir")) (EApp (EApp (EVar "heldTo") (ELit (LString "llvm/native-posix"))) (EVar "options"))))
-(DFunDef false "buildProbe" ((PCon "WasmProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildWasmRoots") (EVar "paths")) (EVar "tmpDir")) (EApp (EApp (EVar "heldTo") (ELit (LString "wasmgc/node"))) (EVar "options"))))
+(DFunDef false "buildProbe" ((PCon "WasmProbe") (PVar "paths") (PVar "tmpDir") (PVar "options")) (EApp (EApp (EApp (EVar "runBuildWasmRoots") (EVar "paths")) (EVar "tmpDir")) (EVar "options")))
 (DFunDef false "buildProbe" ((PCon "VmProbe") (PVar "paths") PWild (PVar "options")) (EMatch (EFieldAccess (EVar "options") "boRealTarget") (arm (PCon "None") () (EApp (EVar "buildErr") (ELit (LString "VM test probe has no source target")))) (arm (PCon "Some" (PVar "target")) () (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "probeEnv") (EVar "paths")) (EListLit (EFieldAccess (EVar "paths") "bpMedaka") (ELit (LString "test")) (ELit (LString "--vm-probe")))) (EApp (EVar "probeBuildWords") (ELit LUnit))) (EListLit (EFieldAccess (EVar "paths") "bpInput") (EFieldAccess (EVar "paths") "bpOut") (EVar "target"))) (EFieldAccess (EVar "options") "boExtraRoots"))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EVar "argv")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "buildErr") (EVar "reason"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "buildOk") (EFieldAccess (EVar "paths") "bpOut"))) (arm (PCon "Ok" (PTuple PWild (PVar "out") (PVar "err"))) () (EApp (EVar "buildErr") (EBinOp "++" (EVar "err") (EVar "out"))))))))))
 (DTypeSig false "heldTo" (TyFun (TyCon "String") (TyFun (TyCon "BuildOptions") (TyCon "BuildOptions"))))
 (DFunDef false "heldTo" ((PVar "name") (PVar "options")) (ERecordUpdate (EVar "options") ((fa "boHostProfile" (EApp (EVar "toOption") (EApp (EVar "lookupProfile") (EVar "name")))))))

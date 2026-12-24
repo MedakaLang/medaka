@@ -33,7 +33,8 @@ whenever what it observes of its imports is unchanged, whatever their sources
 ([design](../design/SEPARATE-COMPILATION-DESIGN.md)). `MEDAKA_BUILD_UNITS=0`
 gives the whole-program build that CI links and a release ships, and
 `MEDAKA_STORE_CUTOFF=0` the store keyed by sources. After an edit to function
-bodies, or to signatures and import lists that no other module's source names,
+bodies, to constants, or to signatures and import lists that no other module's
+source names,
 the builder lowers the edited modules from a check of what they import, against
 the record its last emission left in the unit store, and says so in a `units:`
 line; `MEDAKA_UNIT_PART=0` makes it check the whole program again. A tree with

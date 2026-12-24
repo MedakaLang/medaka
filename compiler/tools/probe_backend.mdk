@@ -82,7 +82,7 @@ buildProbe : ProbeBackend ->
 buildProbe NativeProbe paths tmpDir options =
   runBuildNativeRoots paths tmpDir (heldTo "llvm/native-posix" options)
 buildProbe WasmProbe paths tmpDir options =
-  runBuildWasmRoots paths tmpDir (heldTo "wasmgc/node" options)
+  runBuildWasmRoots paths tmpDir options
 buildProbe VmProbe paths _ options = match options.boRealTarget
   None => buildErr "VM test probe has no source target"
   Some target =>
@@ -99,7 +99,9 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
 
 -- The options of a probe that runs on the host of the profile [name], whatever
 -- profile the package selects: the emitter child refuses what `medaka build
--- --target <name>` refuses.
+-- --target <name>` refuses.  A wasm probe is not held: under `wasmgc/node` a
+-- library's `IO` names fewer labels than the externs it calls perform, so every
+-- probe over `stdlib/benchmark.mdk` would be refused.
 heldTo : String -> BuildOptions -> BuildOptions
 heldTo name options =
   { options | boHostProfile = toOption (lookupProfile name) }

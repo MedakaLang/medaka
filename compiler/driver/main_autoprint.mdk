@@ -45,6 +45,7 @@ import frontend.ast.{
 }
 import types.private_mangle.{mangledName}
 import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
+import types.entry_outcome.{asyncPayloadMsg}
 import types.effect_rows.{runtimeBoundLabels}
 import types.program_facts.{ProgramFacts(..)}
 import types.tc_types.{DriveInputs(..)}
@@ -414,8 +415,10 @@ shouldAsyncWrapMain outcome driver modules =
       _ => False
 
 -- The one `Async` main shape the drivers cannot take: a payload other than
--- `Unit` (`main : Async e Int`).  Every driver reports this before the rewrite
--- so the failure is this message, not the driver's own unification error.
+-- `Unit` (`main : Async e Int`).  The typechecker reports it where `main` is
+-- written (`asyncPayloadDiags`); a driver whose drive did not stops here before
+-- the rewrite, so the failure is this message and not the driver's own
+-- unification error.
 export
 asyncMainShapeError : EntryOutcome -> List (String, List Decl) -> Option String
 asyncMainShapeError outcome modules =
@@ -424,9 +427,7 @@ asyncMainShapeError outcome modules =
   else do
     (_, decls) <- entryPair modules
     match findMainParams decls
-      Some [] =>
-        Some
-          "main : Async e a must have a Unit payload (`main : Async e Unit`) — the driver runs the program for its effects and has nowhere to put a value; print it inside the program instead"
+      Some [] => Some asyncPayloadMsg
       _ => None
 
 definesFun : String -> List Decl -> Bool
