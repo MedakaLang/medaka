@@ -22,6 +22,15 @@ stage B took 779 CPU-s with empty caches and 298 CPU-s with full ones. One
 build leaves about 90 MB of partition objects and 73 MB of ThinLTO objects.
 A PR that edits the compiler hits less than that.
 
+The build job takes no stage A. seed-health's emitter is this commit's emitter as
+the seed compiled it, so it compiles `./medaka`, which then takes the emitter's
+name (`MEDAKA_EMITTER_FROM_SEED=1`, THE SEED'S EMITTER in
+`test/build_native_medaka.sh`). The chain is seed, emitter, `medaka`: the stage a
+bootstrapping compiler ships, with the self-compile fixpoint checked at merge by
+`test/selfcompile_build_fixpoint.sh`. Measured on the dev box on 2026-12-24 (4
+codegen jobs, empty caches): 261 s against 348 s with stage A, and the same
+`./medaka` byte for byte. The build job also takes the libgc seed-health built.
+
 `.github/workflows/ci.yml` itself now carries only short, imperative, number-free invariant
 statements. This file holds the post-mortems, measurements, and dated-run-ID paragraphs that used
 to live inline as comments — moved here verbatim in substance (not deleted) because each one was
