@@ -102,6 +102,7 @@ import types.tc_env.{
   dtopFor,
   effTailNames,
   implAccFinish,
+  implScopesOf,
   markMalformedHeads,
   importLocFor,
   kindHasArrow,
@@ -300,6 +301,7 @@ buildDeclEnvs gctx acc coreRow modRows =
   let mods = coreRow :: modRows
   let a = declEnvAccOf gctx modRows acc
   let deData = dataEnvFinish a.daData
+  let reach = declEnvReachIndex mods
   DeclEnvs {
     deModules = mods,
     deOrdIndex = a.daOrdIndex,
@@ -349,7 +351,8 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- `fieldOwnerNames`).  `deReach` is not in `DeclEnvAcc` because its per-row
     -- answer depends on the WHOLE graph's import index, not on a prefix.
     deOwnerModules = a.daOwnerModules,
-    deReach = declEnvReachIndex mods,
+    deReach = reach,
+    deScopes = implScopesOf a.daOrdIndex reach,
     deOverlayIdx = declEnvOverlayIndex mods,
   }
 
@@ -1005,7 +1008,8 @@ tabKeyModule (TkBare _ _) = None
 export
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
 rejectCyclicAliases mctx prog =
-  let table = mctx.mcCells.aliasTableRef.value
+  let whole = mctx.mcCells.aliasTableRef.value
+  let table = aliasesNamingAliases whole
   let aliasKeys = map (e => aliasNode (fst e)) table
   let aliasSet = omFromNames aliasKeys omEmpty
   -- first entry wins a duplicate key, as `lookupAssoc` did over the list
@@ -1018,9 +1022,28 @@ rejectCyclicAliases mctx prog =
   aliasDfsVisitAll graph visitedRef onStackRef onStackSetRef cyclicOut aliasKeys
   let cyclic = !cyclicOut
   emitCyclicAliasErrors mctx prog table cyclic
-  let cyclicSet = omFromNames cyclic omEmpty
-  mctx.mcCells.aliasTableRef :=
-    filterList (entry => not (omHasKey (aliasNode (fst entry)) cyclicSet)) table
+  if isNonEmptyL cyclic then
+    let cyclicSet = omFromNames cyclic omEmpty
+    mctx.mcCells.aliasTableRef :=
+      filterList
+        (entry => not (omHasKey (aliasNode (fst entry)) cyclicSet))
+        whole
+
+-- The entries of [table] that a cycle can hold: those spelled like an alias whose
+-- right-hand side names some alias's spelling.  Few do, and the test renders no key,
+-- where the graph over the rest renders every one.
+aliasesNamingAliases : List (TabKey, (List String, Ty)) ->
+  List (TabKey, (List String, Ty))
+aliasesNamingAliases table =
+  let nameOf entry = tabKeyName (fst entry)
+  let names = omFromNames (map nameOf table) omEmpty
+  let naming =
+    filterList
+      ((_, (_, rhs)) =>
+        anyList (k => omHasKey (tabKeyName k) names) (typeHeadsOf rhs))
+      table
+  let linked = omFromNames (map nameOf naming) omEmpty
+  filterList (entry => omHasKey (nameOf entry) linked) table
 
 -- like astTypeFresh but also returns the name→fresh-tyvar map (the same fresh
 -- vars used in the Mono), so a caller can check post-unify whether each

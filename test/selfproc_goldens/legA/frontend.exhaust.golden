@@ -1,4 +1,5 @@
 addAbsent : Map String a -> List (String, a) -> Map String a
+addAbsentTab : Map TabKey a -> List (TabKey, a) -> Map TabKey a
 allCovered : List String -> Map String (List (List Pat)) -> Bool
 anyNewHead : List Pat -> List (Map String Unit, Bool) -> Bool
 anyWildHead : List (List Pat) -> Bool

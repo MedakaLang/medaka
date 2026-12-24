@@ -96,8 +96,8 @@ import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
 }
 import types.tc_init.{
-  InitViolation(..), aliasImports, initGraphOf, initInputsAt, initOrder,
-  initRulesAndOrder, narrowSolvedSites, narrowablePart
+  InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
+  initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart
 }
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
@@ -3295,6 +3295,25 @@ initStepOf : InitRules ->
   DeclEnvs ->
   InitStep
 initStepOf rules key seed bindings marked mctx envs =
+  let cross = mctx.mcGraph.crossRun
+  let older = listLen cross.initOrdersRef.value
+  cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
+  if bindsValue marked then
+    valueInitStep rules key older seed bindings marked mctx envs
+  else
+    _ => ([], identity)
+
+-- `initStepOf` for a module that binds a value, whose order row has [older] rows below it.
+valueInitStep : InitRules ->
+  String ->
+  Int ->
+  ModuleSeed ->
+  ModuleBindings ->
+  List Decl ->
+  ModuleCtx ->
+  DeclEnvs ->
+  InitStep
+valueInitStep rules key older seed bindings marked mctx envs =
   let inputs =
     initInputsAt
       key
@@ -3305,7 +3324,7 @@ initStepOf rules key seed bindings marked mctx envs =
       envs
       binopDispatchMethod
       unopMethod
-  let graph = initGraphOf inputs
+  let graph = initValueGraphOf inputs
   let purity = { inputs |
     iiDecls = [],
     iiMethodIfaces = omEmpty,
@@ -3315,9 +3334,6 @@ initStepOf rules key seed bindings marked mctx envs =
     iiConstrained = omEmpty,
   }
   let at = mctx.mcLoc
-  let cross = mctx.mcGraph.crossRun
-  let older = listLen cross.initOrdersRef.value
-  cross.initOrdersRef := (key, []) :: cross.initOrdersRef.value
   let decide g =
     let (violations, order) = match rules
       CheckRules => initRulesAndOrder purity g

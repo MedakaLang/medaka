@@ -24,12 +24,14 @@ import types.tc_types.{
   AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
   CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
   DynCtx(..), GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..),
-  ImplScope(..), ImplUniverse(..), Interners(..), InvocationView(..),
-  Lineage(..), LocalAbsState(..), MethodEnv(..), ModuleCells(..), ModuleCtx(..),
-  ModuleSeed(..), NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..),
-  TcConfig(..), TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation,
-  funSlotTableOf, predicateSlotIndexOf
+  ImplScope(..), ImplUniverse(..), Interners(..), InvocationBasis(..),
+  InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
+  ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
+  NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
+  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
+  predicateSlotIndexOf
 }
+import map as M
 import map.{Map}
 import list.{take}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
@@ -207,6 +209,7 @@ emptyDeclEnvs = DeclEnvs {
   deOwnersBefore = omEmpty,
   deOwnerModules = omEmpty,
   deReach = omEmpty,
+  deScopes = omEmpty,
   deOverlayIdx = omEmpty,
 }
 
@@ -276,9 +279,11 @@ export
 emptyImplEnv : ImplEnv
 emptyImplEnv = ImplEnv {
   ieRows = [],
+  ieRequiring = [],
   ieConcrete = mregEmpty,
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
+  ieOwned = M.empty,
   ieScope = ScopeAll,
   ieMalformedHeads = False,
 }
@@ -946,7 +951,7 @@ freshModuleCells seed mid = ModuleCells {
   sigNameSetRef = Ref omEmpty,
   sigTyMapRef = Ref omEmpty,
   currentModuleRef = Ref mid,
-  invocationViewRef = Ref (InvocationView [] [] []),
+  invocationBasisRef = Ref (RecordedBasis (InvocationView [] [] [])),
   ownPopsRef = Ref (spEmpty, spEmpty),
 }
 
@@ -1017,7 +1022,7 @@ moduleCellsFrom detach run tables drain ident = { run |
   standaloneValuesRef = refFrom detach drain.standaloneValuesRef,
   methodDispatchIdxByIdRef = refFrom detach drain.methodDispatchIdxByIdRef,
   currentModuleRef = refFrom detach ident.currentModuleRef,
-  invocationViewRef = refFrom detach ident.invocationViewRef,
+  invocationBasisRef = refFrom detach ident.invocationBasisRef,
 }
 
 refFrom : Bool -> Ref a -> Ref a

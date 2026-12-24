@@ -97,6 +97,7 @@ import support.ordmap.{
   omInsert,
   omKeys,
   omLookup,
+  omMapValues,
   OrdMap,
 }
 import map as ScopeMap
@@ -712,7 +713,26 @@ export
 implAccFinish : ImplAcc -> ImplEnv
 implAccFinish ia =
   let env = ia.iaEnv
-  ImplEnv { env | ieRows = reverseL env.ieRows }
+  ieSeatRows (reverseL env.ieRows) env
+
+-- [env] with [rows], in build order, as its population.
+ieSeatRows : List ImplRow -> ImplEnv -> ImplEnv
+ieSeatRows rows env = ImplEnv { env |
+  ieRows = rows,
+  ieRequiring = filterList (r => isNonEmptyL (ieRowRequires r)) rows,
+  ieOwned = fold fileOwned ScopeMap.empty (reverseL rows),
+}
+
+-- [r] ahead of the rows its module already has: [owned] is filled from the last row.
+fileOwned : ScopeMap.Map Int (List ImplRow) ->
+  ImplRow ->
+  ScopeMap.Map Int (List ImplRow)
+fileOwned owned r =
+  let ord = ieRowOrd r
+  ScopeMap.insert ord (r :: optionOr [] (ScopeMap.get ord owned)) owned
+
+ieRowRequires : ImplRow -> List Require
+ieRowRequires (ImplRow _ _ _ _ reqs _ _) = reqs
 
 export
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
@@ -991,19 +1011,26 @@ scopeRows scope rows =
   else
     filterList (r => ieInScope scope (ieRowOrd r)) rows
 
--- The scope of module [mid]: the ordinals of `deReach`'s row for it, with the
--- prelude and [mid] itself.  A module the envelope does not know reaches only the
--- prelude, so its goals are rejected rather than answered from the whole graph.
+-- Each module's scope: the ordinals [ords] gives the modules of its [reach] row,
+-- itself among them, with the prelude.
+export
+implScopesOf : OrdMap Int -> OrdMap (OrdMap Unit) -> OrdMap ImplScope
+implScopesOf ords reach = omMapValues (scopeOfReach ords) reach
+
+scopeOfReach : OrdMap Int -> OrdMap Unit -> ImplScope
+scopeOfReach ords row =
+  ScopeReach
+    (ScopeMap.fromList
+      ((0, ())
+        :: filterMap (m => map (o => (o, ())) (omLookup m ords)) (omKeys row)))
+
+-- A module the envelope does not know reaches only the prelude, so its goals are
+-- rejected rather than answered from the whole graph.
 ieScopeFor : String -> DeclEnvs -> ImplScope
 ieScopeFor mid envs =
-  let reach = optionOr omEmpty (omLookup mid envs.deReach)
-  ScopeReach
-    (fold
-      (acc m => match omLookup m envs.deOrdIndex
-        Some o => ScopeMap.insert o () acc
-        None => acc)
-      (ScopeMap.fromList [(0, ()), (declEnvsOrdOf mid envs, ())])
-      (omKeys reach))
+  optionOr
+    (ScopeReach (ScopeMap.fromList [(0, ())]))
+    (omLookup mid envs.deScopes)
 
 -- [env] as module [mid] reads it.  One record copy: the rows and buckets are shared
 -- with the whole-graph env, never rebuilt per module.
@@ -1059,6 +1086,11 @@ export
 ieRowsAll : ImplEnv -> List ImplRow
 ieRowsAll env = scopeRows env.ieScope env.ieRows
 
+-- The rows of `ieRowsAll` with a `requires`.
+export
+ieRowsRequiring : ImplEnv -> List ImplRow
+ieRowsRequiring env = scopeRows env.ieScope env.ieRequiring
+
 -- `ieRowOrd r == cur`, NOT `declEnvVisibleAt cur (ieRowOrd r)`.  The latter is the
 -- ordinal PREFIX — every earlier module too — which is a different set and the wrong
 -- one for a per-module sweep; it would also hand `declEnvVisibleAt` another reader,
@@ -1066,7 +1098,7 @@ ieRowsAll env = scopeRows env.ieScope env.ieRows
 -- reason; keep the two spellings the same.
 export
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
-ieRowsOwnedBy cur env = filterList (r => ieRowOrd r == cur) env.ieRows
+ieRowsOwnedBy cur env = optionOr [] (ScopeMap.get cur env.ieOwned)
 
 -- ═══ IE-BLOCK-END ═════════════════════════════════════════════════
 
@@ -2196,7 +2228,11 @@ declKindsSolved : GraphCtx ->
   List (Option (Bool, (TabKey, List Kind)))
 declKindsSolved gctx known ds =
   let heads = kindHeadsOf gctx ds
-  let arrows = filterList (e => anyList kindHasArrow (snd e)) known
+  let arrows =
+    if anyList kindHeadInfers heads then
+      filterList (e => anyList kindHasArrow (snd e)) known
+    else
+      []
   let others = if kindHeadsPassHeads heads then tabNameIndex known else omEmpty
   let start = map (map kindHeadStart) heads
   let solved = kindsFixpoint arrows others heads (listLen ds) start
@@ -2272,6 +2308,10 @@ kindsFixpoint arrows others heads fuel0 cur0 = go fuel0 cur0
       }
       let next = map (map (kindHeadRound reads)) heads
       if fuel <= 0 || sameKindRows cur next then next else go (fuel - 1) next
+
+kindHeadInfers : Option KindHead -> Bool
+kindHeadInfers None = False
+kindHeadInfers (Some (KindHead _ _ _ declared _)) = anyList isNone declared
 
 -- A head whose parameters are all declared has nothing to infer.
 kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
@@ -4214,7 +4254,7 @@ buildFlatImplEnv : List Decl -> ImplEnv
 buildFlatImplEnv prog =
   let rows = implRowsOf "" 0 0 (implDeclFacts prog)
   let indexed = ieIndexRows rows emptyImplEnv
-  ImplEnv { indexed | ieRows = rows }
+  ieSeatRows rows indexed
 
 -- The index-only half of `ieInsertRow`: same keys, same writer, no `ieRows` append.
 -- ARCH B-2.1-a3: both halves now go through the ONE once-per-row seam `ieFileRow`,

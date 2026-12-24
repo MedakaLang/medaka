@@ -2007,7 +2007,7 @@ TIME_STAGES="parse desugar resolve mark typecheck elaborate dce mangle fmt lint 
 # 🚦 TIME IS NO LONGER THE ARM OF RECORD FOR THIS ISSUE. #1879's flap is a REAL
 # sub-threshold O(modules^2) term measured on three independent channels, and the arm that
 # pins it is now the DETERMINISTIC one: `test/diff_compiler_stage_ir_scaling.sh`'s
-# `modules:typecheck` KNOWN_SLOW row (see its KNOWN_SLOW block for the ceiling/fixed pair and
+# `modules:typecheck` row (see its KNOWN_SLOW block for the readings and
 # the four attributed sites). This TIME grade STAYS LIVE as a coarse second opinion — it is
 # not widened, retired, or floored away, because making a loud defect quieter is a severity
 # increase — but a red here is now read against that Ir row, not treated as a novel finding.
@@ -2192,55 +2192,14 @@ TIME_STAGES="parse desugar resolve mark typecheck elaborate dce mangle fmt lint 
 # — a flappy-cost arm like this does not belong gating a PR merge.
 # One entry per line so draining a single row is a conflict-free one-line deletion
 # (see #880 follow-up; the vars are word-split by `for k in $VAR`, newlines are IFS).
-# modules:typecheck (TIME) — the multi-module typecheck stage is SUPERLINEAR in TIME on
-# the `modules` shape, in BOTH environments. It is #1879 (OPEN, `verified`), it is NOT
-# fixed by this entry, and the DETERMINISTIC pin of record is and stays
-# `test/diff_compiler_stage_ir_scaling.sh`'s `modules:typecheck` KNOWN_SLOW row
-# (KNOWN_CEIL 2.45 / KNOWN_FIXED 2.10, Ir instruction counts). What is ledgered here is
-# the WALL-CLOCK RESTATEMENT of that same curve, which flaps across its trip point.
-#
-# 🚨 THIS ROW IS LEDGERED BECAUSE A PARAGRAPH IN THIS FILE WAS FALSIFIED, not because the
-# box got noisier. That paragraph (at the modules TIME verdict, now corrected) said the
-# arm was "a property of this box ... while CI passes on the same commit", and told the
-# reader to re-run. CI does not pass on it. PR #2245 hit it in all three of its
-# merge-queue attempts, on a commit touching nothing near typecheck, and PR #2260 was
-# bounced by the same row hours later. "Re-run or re-enqueue" was advice to play a
-# lottery with the merge queue, and two PRs paid for it.
-#
-# THE BAND — seven samples, two environments, TIME-only:
-#     this box (min-of-K, heap pinned, load ~1.6-2.1), N=100->200->400, three batches:
-#       0.2077 -> 0.4548 -> 1.2272   r1=2.19 r2=2.70   (climbing clause)
-#       0.2427 -> 0.4579 -> 1.4195   r1=1.89 r2=3.10   (threshold clause)
-#       0.2346 -> 0.4878 -> 1.5108   r1=2.08 r2=3.10   (threshold clause)
-#     CI merge queue (PR #2245 job 99250452312; the PR #2260 bounce):   r2=2.77, 3.21
-#     #1879's own two original samples:                                 r2=2.86, 2.88
-#     the verdict block's own record of the flap, and three runs under this ledger:
-#                                                   r2=2.43, 2.67, 2.50, 2.49, 2.22
-#   ⇒ combined r2 band 2.22 - 3.21, straddling the 3.0 THRESHOLD clause — which is why the
-#   same row reports under two different clause names run to run, and why its LOW end, not
-#   its median, is what sets TFIXED. Two clauses, one bug.
-#
-# THAT ANSWERS #1879'S OWN OPEN DISCRIMINATOR: "if CI's r2 is also ~2.87, the bug is in
-# how the verdict reaches run_gates.sh's exit code; if CI's r2 is ~2.0, the curve
-# genuinely differs by environment." Neither. CI reads 2.77/3.21 — the SAME band as the
-# box. There is no reporting bug and no environment split.
-#
-# ALLOCATION IS BLIND TO IT: flat 2.03x / 2.06x on all three batches, printing `ok` for
-# this very row while the same run's TIME arm read 3.10x. Nor is it a floor artifact —
-# 1.23-1.51 s at N=400 against this arm's 200 ms floor.
-#
-# ⚠️ WHY LEDGERING IS NOT A WIDENING HERE ([W-QUIETER]). The bound is not relaxed, it is
-# made two-sided and self-draining: over 4.2 this arm reds on WORSENING, under 2.00 it
-# reds DEMANDING PROMOTION, and the Ir arm's hard 2.45 ceiling on the same curve is
-# untouched. What stops is a flapping duplicate blocking unrelated PRs. Ceiling 4.2
-# clears the observed top (3.21) by ~31%, the margin the other TIME rows here carry
-# (manydefs:lint 4.3 over 3.37, ~28%; xref:emit 5.6 over 4.15, ~35%).
+# modules:typecheck (TIME) was ledgered for #1879 and left with that row in
+# `test/diff_compiler_stage_ir_scaling.sh`, whose instruction counts say when it is
+# linear. Allocation never saw that quadratic, so this arm stays graded.
 #
 # One entry per line so draining a single row is a conflict-free one-line deletion
 # (see #880 follow-up; the vars are word-split by `for k in $VAR`, newlines are IFS).
 KNOWN_SLOW_TIME="
 manydefs:lint
-modules:typecheck
 nestedparens:lint
 xref:lint
 "
@@ -2299,51 +2258,9 @@ KNOWN_TCEIL_xref_emit="5.6";          KNOWN_TFIXED_xref_emit="2.60"
 # unrelated trees read r2 2.10 and 2.19, under the 2.20 line, so the row PROMOTED while
 # nothing in `lint` had changed. 1.9 sits ~10% under the new floor (2.10).
 KNOWN_TCEIL_xref_lint="5.6";          KNOWN_TFIXED_xref_lint="1.9"
-# modules:typecheck (TIME) — see the block above KNOWN_SLOW_TIME for the sample band.
-# Ceiling 4.2 clears its top (3.21) by ~31%.
-#
-# ⚠️ TFIXED IS 2.00, NOT the 2.60 file convention, AND THAT IS THE WHOLE POINT OF THIS ROW.
-# This is the flappiest arm in the file. Ten samples of the SAME live quadratic, same
-# band, same tree, span r2 = 2.22 to 3.21 — the two lowest (2.22, 2.43) came from runs
-# whose neighbours read 2.50 and 2.67. A 2.60 TFIXED would therefore FALSE-PROMOTE about
-# half the time: red the gate with "the bug is FIXED — remove the row" while
-# `stage_ir_scaling` is still counting the quadratic on the same curve. That is a worse
-# failure than the one this entry exists to stop, because it reads as a fix.
-#
-# 2.00 is chosen against the observed FLOOR (2.22), not the median, with ~10% of margin,
-# and it still drains: a linearised stage reads AT OR UNDER 2.0 on this arm, because the
-# per-run fixed overhead dilutes the ratio downward (the same argument this file makes for
-# `emit`'s constant). ⚠️ But the drain of record is not here — it is `stage_ir_scaling`'s
-# KNOWN_FIXED_modules_typecheck = 2.10, on deterministic instruction counts. This arm's
-# job is to catch WORSENING and to stop lying; the deterministic arm decides "fixed".
-#
-# OBSERVED RED, both arms, this box, 2026-08-30 (#2160 rule 1 — an arm nobody has watched
-# fail is not a pin). Driven by editing the pair, because this file assigns its ledger
-# constants unconditionally and so cannot be driven from the environment:
-#
-#   $ KNOWN_TCEIL_modules_typecheck="1.00" KNOWN_TFIXED_modules_typecheck="0.50"  (in-file)
-#   $ PERF_ONLY=modules sh test/diff_compiler_perf_scaling.sh
-#              time typecheck: ** KNOWN-SLOW, AND GOT WORSE ** r1=1.97 r2=2.49 \
-#                  (ceiling 1.00, N=100->200->400)
-#   exit=1
-#
-#   $ KNOWN_TCEIL_modules_typecheck="9.00" KNOWN_TFIXED_modules_typecheck="3.00"  (in-file)
-#              time typecheck: ** PROMOTE: now scales LINEARLY ** r2=2.22 (< 3.00, N=100->200->400)
-#                      Remove "modules:typecheck" from KNOWN_SLOW_TIME — the bug is FIXED.
-#   exit=1
-#
-# ⚠️ That second run is also where the 2.22 floor came from — the arm that proved the
-# PROMOTE branch works is the same one that proved 2.60 would have fired it spuriously.
-#
-# ⚠️ TFIXED IS 1.6, NOT 2.00 (floor re-measured on CI, same band): four consecutive gates_6
-# runs of this tree read r2 1.78-1.99, under the 2.00 line, so the row PROMOTED every run
-# while `stage_ir_scaling` still counted the quadratic. 1.6 sits ~10% under the new floor
-# (1.78); the drain of record stays stage_ir_scaling's KNOWN_FIXED_modules_typecheck.
-KNOWN_TCEIL_modules_typecheck="4.2";  KNOWN_TFIXED_modules_typecheck="1.6"
 # nestedparens:lint (TIME) — see the block above KNOWN_SLOW_TIME for the
 # sample band and the margin/placement rationale. TFIXED uses the file's 2.60
-# convention (it does not straddle the 3.0 threshold the way
-# modules:typecheck does).
+# convention (it does not straddle the 3.0 threshold).
 KNOWN_TCEIL_nestedparens_lint="9.5";  KNOWN_TFIXED_nestedparens_lint="2.60"
 
 is_known_time() {
@@ -4147,13 +4064,10 @@ fi   # end PERF_ONLY unit: llvm-dispatch
 # (KNOWN_SUPERLINEAR + KNOWN_SLOW_TIME)"). #154 PR-C drained both rows in 2026-07-16 and
 # neither was re-added. It could not be re-added here anyway: this shape is NOT in the
 # SHAPES loop, so `is_known`/`is_known_time` are never consulted for it — its ALLOC and
-# ALLOC verdict below is open-coded with no ledger arm. ⚠️ THE TIME VERDICT NO LONGER IS:
-# it grew one (KNOWN_SLOW_TIME / KNOWN_TCEIL_modules_typecheck), because #1879 kept
-# bouncing unrelated PRs out of the merge queue and an open-coded arm has no honest way
-# to hold a known defect — only "red forever" or "widened away". The DETERMINISTIC pin
-# for that quadratic still lives on `test/diff_compiler_stage_ir_scaling.sh`'s
-# `modules:typecheck` KNOWN_SLOW row, whose measure is instruction counts rather than
-# wall-clock; this arm's ledger is the wall-clock restatement of the same curve.
+# ALLOC verdict below is open-coded with no ledger arm. The TIME verdict reads
+# KNOWN_SLOW_TIME, which held `modules:typecheck` while #1879 was open and holds no
+# `modules` row now; `test/diff_compiler_stage_ir_scaling.sh` grades the same curve in
+# instruction counts.
 # Do not "fix" a red here by widening a threshold or flooring the stage out — see the
 # TIME verdict block below.
 MOD_N="${PERF_MOD_N:-100}"
@@ -4419,23 +4333,9 @@ case "$MBASE_ALLOC$ma1$ma2$ma3" in
     # it is re-decided every run from the live number, but do not read it as a description of
     # what happens: every run at PERF_MOD_N=100 grades.
     #
-    # 🚦 THE ARM OF RECORD FOR #1879 IS NOT THIS ONE.  What this grade sees is real — a live
-    # O(modules^2) term, confirmed on three independent channels (Ir, heap-pinned ALLOC,
-    # min-of-5 TIME) — but it sits so close to the climbing clause's trip point that the
-    # verdict FLAPS run to run (r2=2.43 passing by 0.02 one run, 2.67 failing the next).
-    # The pin of record is `test/diff_compiler_stage_ir_scaling.sh`'s `modules:typecheck`
-    # KNOWN_SLOW row: same curve, deterministic instruction counts, a ceiling that fails on
-    # worsening and a fixed point that fails demanding promotion.
-    #
-    # ⚠️ THIS BLOCK USED TO SAY THE TIME GRADE WAS "deliberately LEFT LIVE and UNWIDENED",
-    # on the [W-QUIETER] argument.  That held only while the flapping was believed local to
-    # this box.  It is not: the merge queue reads the same band (r2 = 2.77, 3.21) and bounced
-    # PR #2245 three times and PR #2260 once, none of which touched typecheck.  So this arm
-    # is now LEDGERED instead — see KNOWN_SLOW_TIME's `modules:typecheck` block for the
-    # seven-sample band and for why that is two-sided rather than a widening: over the 4.2
-    # ceiling it reds on WORSENING, under TFIXED it reds DEMANDING PROMOTION, and the Ir
-    # arm's hard 2.45 ceiling on the same curve is untouched.  Still do not "fix" a red here
-    # by raising THRESH or flooring the stage out.
+    # `test/diff_compiler_stage_ir_scaling.sh` grades the same curve in instruction counts,
+    # which decide whether a red here is the stage or the machine.  Do not "fix" one by
+    # raising THRESH or flooring the stage out.
     if [ "$TIME_ARM" != "1" ]; then
       echo "           time typecheck: (TIME arm off — nightly grades it, see TIME_ARM; stage_ir_scaling grades modules:typecheck in instructions)"
     else

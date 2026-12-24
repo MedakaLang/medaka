@@ -401,6 +401,26 @@ test "rejectCyclicAliases reports a cycle of aliases and accepts a chain" =
     expectEqual [] (codesOf m2),
   ]
 
+test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cycle's" =
+  let decls =
+    parse
+      """
+    type Before = Int
+    type A = List B
+    type B = Option A
+    type Uses = Before
+    type Self = List Self
+    """
+  let m = fresh ()
+  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  rejectCyclicAliases m decls
+  expectAll [
+    expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m)),
+    expectEqual
+      ["Before", "Uses"]
+      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value),
+  ]
+
 -- ── signatures to schemes ─────────────────────────────────────────────────
 
 test "a signature converts to the scheme it writes, with its variables quantified" = expectAll

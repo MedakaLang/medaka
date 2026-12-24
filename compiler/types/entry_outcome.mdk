@@ -1,4 +1,4 @@
-import types.invocation_basis.{frozenInvocationView}
+import types.invocation_basis.{frozenInvocationView, invocationViewOf}
 import support.util.{reverseL}
 -- The checked main-shape facts published at the end of a typecheck drive.
 
@@ -102,7 +102,7 @@ driveOutputsNow mctx outcome = DriveOutputs {
   doEntryOutcome = outcome,
   doHadTypeErrors = mctx.mcGraph.typeErrorsSticky.value,
   doHadMatchWarnings = not (isEmpty mctx.mcCells.matchWarnings.value),
-  doInvocationView = frozenInvocationView mctx.mcCells.invocationViewRef.value,
+  doInvocationView = frozenInvocationView (invocationViewOf mctx),
   doGrantsEnabled = isSome mctx.mcGraph.markSetsRef.value,
   doEffectDomains = mctx.mcGraph.effectDomains.value,
   doStickyDiags = mctx.mcGraph.typeErrorsStickyDiags.value,
