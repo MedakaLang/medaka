@@ -236,3 +236,83 @@ test "no signature stands alone in a module whose test sibling the program holds
       (omFromNames ["m", "m_test"] omEmpty)
       "m"
       (desugarIn "m" (parse partsSource))).opSigned
+
+-- An import in what another module reads: the modules, and of the functions
+-- it lists those a declaration the other module reads writes.
+
+importingSource : String
+importingSource =
+  """
+import far.{Far, reach, measure as width, used}
+import wide.*
+
+export
+through n = used n
+
+export
+signed : Int -> Far
+signed n = reach (width n)
+"""
+
+reExportingSource : String
+reExportingSource =
+  """
+export import far.{reach}
+
+export
+signed : Int -> Int
+signed n = n
+"""
+
+seenImporting : String -> String -> String
+seenImporting from to = seen (replaceAll from to importingSource)
+
+test "another module reads of an import its modules and the functions a read declaration writes" = expectAll
+  [
+    labelFail
+      "a function listed for a signed function's body"
+      (expectEqual
+        (seen importingSource)
+        (seenImporting "reach, " "reach, extra, ")),
+    labelFail
+      "a function no longer listed, that a signed function's body called"
+      (expectEqual (seen importingSource) (seenImporting "reach, " "")),
+    labelFail
+      "a function listed under another name, for a signed function's body"
+      (expectEqual
+        (seen importingSource)
+        (seenImporting "measure as width" "measure as span")),
+    labelFail
+      "the function an unsigned body calls, no longer listed"
+      (expectNotEqual (seen importingSource) (seenImporting ", used" "")),
+    labelFail
+      "the function an unsigned body calls, listed as another's name"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting ", used" ", other as used")),
+    labelFail
+      "a type listed"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "Far, " "Far, Near, ")),
+    labelFail
+      "a type listed with its constructors"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "Far, " "Far(..), ")),
+    labelFail
+      "another module imported"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "import wide.*" "import wide.*\nimport more.{reach}")),
+    labelFail
+      "a module's names listed where every one was imported"
+      (expectNotEqual
+        (seen importingSource)
+        (seenImporting "import wide.*" "import wide.{reach}")),
+    labelFail
+      "a re-exported import that lists one function more"
+      (expectNotEqual
+        (seen reExportingSource)
+        (seen (replaceAll "reach" "reach, extra" reExportingSource))),
+  ]

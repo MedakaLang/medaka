@@ -1,5 +1,5 @@
 # META
-source_lines=2633
+source_lines=2644
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit emission: each module of a program lowered on its own, against what the
@@ -1981,15 +1981,22 @@ strangers run plan = match plan.identity
 --
 -- A later run of the same modules, of which a few have another source, need
 -- not see the program to know what it would emit.  When each of those few
--- still declares what it did (its surface, below), the run lowers them
--- against the record (`emitPart`), each from a front end run over that
--- module's import closure alone.  When each of them imports what it did,
--- declares the types it did and hands on what it did, every other unit's key
--- is the one recorded, because nothing a key holds has moved; and the entry's
--- IR is the one recorded, because the entry is lowered from its own source
--- and from what the units hand on.  When one of them does not, the attempt
--- ends and the run emits the program as a run with no record does, finding
--- the units the attempt lowered in the store.
+-- still declares what it did but for signatures that stand alone (its
+-- surface, below), the run lowers them against the record (`emitPart`), each
+-- from a front end run over that module's import closure alone.  When each of
+-- them imports what it did, declares the types it did, has the interface
+-- digest it had and tells nothing otherwise under a name another unit read
+-- (`movesNoKey`), every other unit's key is the one recorded, because nothing
+-- a key holds has moved; and the entry's IR is the one recorded, because the
+-- entry is lowered from its own source and from what the units hand on.  When
+-- one of them does not, the attempt ends and the run emits the program as a
+-- run with no record does, finding the units the attempt lowered in the
+-- store.
+--
+-- No module but the changed ones is checked on that path.  A module is
+-- checked against a function of another by a name it writes, and a unit
+-- reads the signature under every name its source writes (`readsOf`), so a
+-- module no read of which moved checks as it did.
 
 -- One unit of a program record.
 data UnitRecord = UnitRecord {
@@ -2019,7 +2026,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-2"
+recordMagic = "mdk-prog-3"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2041,12 +2048,16 @@ recordFiles store keyConfig srcName files mids =
   ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
 
 -- The digest of what another module reads of the declarations [decls] of
--- [mid] as the loader parsed them (`frontend.observed_decls`): every
--- declaration but the body of a function that has a signature.  A module
--- whose surface changed hands on something else, so a run that finds one
--- emits the whole program without first trying a part.
+-- [mid] as the loader parsed them, without the signatures that stand alone
+-- (`frontend.observed_decls.observedParts`): every declaration but the body
+-- of a function that has a signature, and but a signature a reader is keyed
+-- on by its name.  A module whose surface changed hands on something else in
+-- its interface digest, so a run that finds one emits the whole program
+-- without first trying a part.
 surfaceDigest : OrdMap Unit -> String -> List Decl -> String
-surfaceDigest among mid decls = sha256Hex (observedDecls among mid decls)
+surfaceDigest among mid decls =
+  let parts : ObservedParts = observedParts among mid decls
+  sha256Hex parts.opRest
 
 -- The digest of the modules [decls] imports.
 importsDigest : List Decl -> String
@@ -2877,11 +2888,11 @@ finishPart run plan state =
 (DData Private "UnitRecord" () ((variant "UnitRecord" (ConNamed (field "recMid" (TyCon "String")) (field "recSource" (TyCon "String")) (field "recKey" (TyCon "String")) (field "recIface" (TyCon "String")) (field "recImports" (TyCon "String")) (field "recIdentity" (TyCon "String")) (field "recSurface" (TyCon "String"))))) ())
 (DData Private "ProgramRecord" () ((variant "ProgramRecord" (ConNamed (field "prTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "prFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "prUnits" (TyApp (TyCon "List") (TyCon "UnitRecord"))) (field "prEntry" (TyCon "String")) (field "prEntrySource" (TyCon "String")) (field "prEntryIr" (TyCon "String")) (field "prEntryReads" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "recordMagic" (TyCon "String"))
-(DFunDef false "recordMagic" () (ELit (LString "mdk-prog-2")))
+(DFunDef false "recordMagic" () (ELit (LString "mdk-prog-3")))
 (DTypeSig false "recordFiles" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "recordFiles" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "files") (PVar "mids")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "recordMagic") (EFieldAccess (EVar "store") "storeCompiler") (EVar "keyConfig") (EVar "srcName")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ""))))) (EVar "files"))) (EVar "mids"))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".rec"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".ll")))))))
 (DTypeSig false "surfaceDigest" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "surfaceDigest" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EApp (EApp (EVar "observedDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))
+(DFunDef false "surfaceDigest" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "parts") (EAnnot (EApp (EApp (EApp (EVar "observedParts") (EVar "among")) (EVar "mid")) (EVar "decls")) (TyCon "ObservedParts"))) (DoExpr (EApp (EVar "sha256Hex") (EFieldAccess (EVar "parts") "opRest")))))
 (DTypeSig false "importsDigest" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
 (DFunDef false "importsDigest" ((PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EApp (EVar "useModuleIds") (EVar "decls")))))
 (DTypeSig false "identityDigest" (TyFun (TyCon "PackageIdentity") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))
@@ -3171,11 +3182,11 @@ finishPart run plan state =
 (DData Private "UnitRecord" () ((variant "UnitRecord" (ConNamed (field "recMid" (TyCon "String")) (field "recSource" (TyCon "String")) (field "recKey" (TyCon "String")) (field "recIface" (TyCon "String")) (field "recImports" (TyCon "String")) (field "recIdentity" (TyCon "String")) (field "recSurface" (TyCon "String"))))) ())
 (DData Private "ProgramRecord" () ((variant "ProgramRecord" (ConNamed (field "prTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "prFiles" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "prUnits" (TyApp (TyCon "List") (TyCon "UnitRecord"))) (field "prEntry" (TyCon "String")) (field "prEntrySource" (TyCon "String")) (field "prEntryIr" (TyCon "String")) (field "prEntryReads" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "recordMagic" (TyCon "String"))
-(DFunDef false "recordMagic" () (ELit (LString "mdk-prog-2")))
+(DFunDef false "recordMagic" () (ELit (LString "mdk-prog-3")))
 (DTypeSig false "recordFiles" (TyFun (TyCon "UnitStore") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "recordFiles" ((PVar "store") (PVar "keyConfig") (PVar "srcName") (PVar "files") (PVar "mids")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (EVar "recordMagic") (EFieldAccess (EVar "store") "storeCompiler") (EVar "keyConfig") (EVar "srcName")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "file"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ""))))) (EVar "files"))) (EVar "mids"))))) (DoExpr (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".rec"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "store") "storeDir"))) (ELit (LString "/prog-"))) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString ".ll")))))))
 (DTypeSig false "surfaceDigest" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
-(DFunDef false "surfaceDigest" ((PVar "among") (PVar "mid") (PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EApp (EApp (EVar "observedDecls") (EVar "among")) (EVar "mid")) (EVar "decls"))))
+(DFunDef false "surfaceDigest" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "parts") (EAnnot (EApp (EApp (EApp (EVar "observedParts") (EVar "among")) (EVar "mid")) (EVar "decls")) (TyCon "ObservedParts"))) (DoExpr (EApp (EVar "sha256Hex") (EFieldAccess (EVar "parts") "opRest")))))
 (DTypeSig false "importsDigest" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))
 (DFunDef false "importsDigest" ((PVar "decls")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EApp (EVar "useModuleIds") (EVar "decls")))))
 (DTypeSig false "identityDigest" (TyFun (TyCon "PackageIdentity") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))))

@@ -250,6 +250,16 @@ What makes these reads sound, kind by kind:
 Types, constructors, interfaces, instances, effects and externs are not told by name:
 they stay in the interface digest, whole.
 
+**An import, as another module reads it.** `observedDecls` writes a module's imports,
+since they say which modules it sees and how the names in the declarations read of it
+resolve. Of the functions and values an import lists it writes those that one of the
+other declarations it writes names (`importsRead`): a function imported for the body of
+a function that has a signature is no part of what another module reads. So adding a
+function to an import list and calling it changes the importing module's unit and no
+other's key, and the module store's identity of the module (§3) stays as it was. A type,
+a constructor, an interface or an effect label in the list, a re-exported import, an
+import of every name and an import under another name are written as they stand.
+
 ## 3. The module store's cutoff
 
 `MEDAKA_STORE_CUTOFF=1` gives the front end the same property. A checked module is
@@ -285,14 +295,16 @@ differs and the importer is checked again.
   (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
 - An emission that cannot use the program record (§7) lowers the entry unit and runs the
   front end over every module: about 11 s with nothing else to do.
-- A new exported function or a changed signature lowers only the units that name it
-  (§2.6), but the emission is of the whole program and the front end checks every
-  importer of the module again (§3): 99 G instructions of the 248 G such an edit to
-  `compiler/support/util.mdk` cost before, of which 96 G is the front end. The module
-  store's identity still covers a module's declarations whole.
-- A new type, constructor, interface, instance or import, an exported value, and a
-  function with no signature change the interface digest, so every unit that sees the
-  module is lowered again.
+- A new exported function or a changed signature that no other module names is an
+  emission from the record (§7). One that another module names lowers only the units
+  that name it (§2.6), but the emission is of the whole program and the front end
+  checks every importer of the module again (§3), which is most of what such an edit
+  costs: the module store's identity still covers a module's declarations whole. An
+  emission of the whole after edits the record took checks the importers the record
+  spared.
+- A new type, constructor, interface or instance, an import of another module or of a
+  type, an exported value, and a function with no signature change the interface
+  digest, so every unit that sees the module is lowered again.
 - The first stage of a two-stage build does not use units.
 
 ## 5. Switches
@@ -338,14 +350,15 @@ under decision-triage and can be undone by one default in `test/build_native_med
 A unit's key says when a unit need not be lowered again. It does not spare the front
 end: to compute the keys the emitter parsed, resolved and checked every module, about
 10 s of an 11 s run in which one unit changed. The record removes that for the commonest
-edit, a change to bodies in a module or two.
+edits: a change to bodies in a module or two, and a new function or a changed signature
+that no other module names yet.
 
 A finished emission leaves a record in the unit store (`tools.emit_units`, "the program
 record"): for every unit its source digest, its key, its interface digest, a digest of
 its imports, a digest of the ids the program gives its types and file, and a digest of
-its surface, which is `observedDecls` over the module as parsed; beside them the names
-the program's ids were planned over, the entry's IR and the bodies the entry's
-lowering asked for. A record is filed under the
+its surface, which is `observedDecls` over the module as parsed less the signatures that
+stand alone (§2.6); beside them the names the program's ids were planned over, the
+entry's IR and the names the entry's lowering read. A record is filed under the
 compiler, the configuration, the entry's path, and the program's modules and files in
 order.
 
@@ -360,13 +373,13 @@ the same modules (`partPlanOf`):
   which is over their import closures, and lowers each changed unit against the
   recorded identity and the recorded interface digests of what it sees (`emitPart`). If
   each changed unit imports what it did, declares the types it did, has the interface
-  digest it had, and exposes no body otherwise that another unit or the entry asked for
-  (`movesNoKey`, from the reads the store keeps beside each recorded unit), no other
+  digest it had, and tells nothing otherwise under a name that another unit or the entry
+  read (`movesNoKey`, from the reads the store keeps beside each recorded unit), no other
   unit's key has moved and the entry reads nothing that changed: the process writes the
   manifest with the new keys and the new record, and the emitter prints the recorded
   entry.
-- **Anything else** (a changed surface, a changed interface, a changed body that
-  another unit read, an error, more than six
+- **Anything else** (a changed surface, a changed interface, a body, a row or a
+  signature told otherwise that another unit read, an error, more than six
   modules, a new or missing module, a changed entry or prelude): the emitter goes on
   as it did before the record existed. The attempt wrote nothing but units, each under
   the key of what it was lowered from, and its output went nowhere, so the whole
@@ -385,8 +398,16 @@ Why the result is the whole emission's result:
 3. The order a unit sees its imports in is a function of its closure (§2.2), and the ids
    of its types and file are the recorded ones while it declares the types it did.
 4. Every other unit's key, and the entry's IR, are functions of their own source, of
-   interface digests and of the bodies they read (§2.5). With the changed units'
-   digests as recorded and no body they read exposed otherwise, none has moved.
+   interface digests and of what they read by name (§2.5, §2.6). With the changed
+   units' digests as recorded and nothing they read told otherwise, none has moved.
+5. No module but the changed ones is checked. A body edit cannot change what another
+   module's check says. A signature that stands alone can, and only for a module that
+   writes its name: a use, an import by name, a binding of its own that the name would
+   now collide with. A unit reads the signature under every name its source writes and
+   every name its program holds, whichever module it means by it (§2.6, kind 4), and a
+   module with an unsigned body that names the function reads it too (kind 5). So a
+   module none of whose reads moved checks as it did, error for error, and one whose
+   read moved sends the emission to the whole program, where every module is checked.
 
 What holds it to that: `test/build_cmd_test.mdk` ("unit emit: an emission from the
 record leaves what an emission of the whole leaves") emits a small program twice after

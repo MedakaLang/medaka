@@ -1977,15 +1977,22 @@ strangers run plan = match plan.identity
 --
 -- A later run of the same modules, of which a few have another source, need
 -- not see the program to know what it would emit.  When each of those few
--- still declares what it did (its surface, below), the run lowers them
--- against the record (`emitPart`), each from a front end run over that
--- module's import closure alone.  When each of them imports what it did,
--- declares the types it did and hands on what it did, every other unit's key
--- is the one recorded, because nothing a key holds has moved; and the entry's
--- IR is the one recorded, because the entry is lowered from its own source
--- and from what the units hand on.  When one of them does not, the attempt
--- ends and the run emits the program as a run with no record does, finding
--- the units the attempt lowered in the store.
+-- still declares what it did but for signatures that stand alone (its
+-- surface, below), the run lowers them against the record (`emitPart`), each
+-- from a front end run over that module's import closure alone.  When each of
+-- them imports what it did, declares the types it did, has the interface
+-- digest it had and tells nothing otherwise under a name another unit read
+-- (`movesNoKey`), every other unit's key is the one recorded, because nothing
+-- a key holds has moved; and the entry's IR is the one recorded, because the
+-- entry is lowered from its own source and from what the units hand on.  When
+-- one of them does not, the attempt ends and the run emits the program as a
+-- run with no record does, finding the units the attempt lowered in the
+-- store.
+--
+-- No module but the changed ones is checked on that path.  A module is
+-- checked against a function of another by a name it writes, and a unit
+-- reads the signature under every name its source writes (`readsOf`), so a
+-- module no read of which moved checks as it did.
 
 -- One unit of a program record.
 data UnitRecord = UnitRecord {
@@ -2015,7 +2022,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-2"
+recordMagic = "mdk-prog-3"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2037,12 +2044,16 @@ recordFiles store keyConfig srcName files mids =
   ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
 
 -- The digest of what another module reads of the declarations [decls] of
--- [mid] as the loader parsed them (`frontend.observed_decls`): every
--- declaration but the body of a function that has a signature.  A module
--- whose surface changed hands on something else, so a run that finds one
--- emits the whole program without first trying a part.
+-- [mid] as the loader parsed them, without the signatures that stand alone
+-- (`frontend.observed_decls.observedParts`): every declaration but the body
+-- of a function that has a signature, and but a signature a reader is keyed
+-- on by its name.  A module whose surface changed hands on something else in
+-- its interface digest, so a run that finds one emits the whole program
+-- without first trying a part.
 surfaceDigest : OrdMap Unit -> String -> List Decl -> String
-surfaceDigest among mid decls = sha256Hex (observedDecls among mid decls)
+surfaceDigest among mid decls =
+  let parts : ObservedParts = observedParts among mid decls
+  sha256Hex parts.opRest
 
 -- The digest of the modules [decls] imports.
 importsDigest : List Decl -> String

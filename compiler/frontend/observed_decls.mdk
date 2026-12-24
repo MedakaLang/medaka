@@ -2,11 +2,14 @@
 -- module that a change must reach for its importers to be checked or lowered
 -- again.
 
-import frontend.ast.{Decl(..), LetBind(..), bareDecl}
+import frontend.ast.{
+  Decl(..), LetBind(..), UseMember(..), UsePath(..), bareDecl
+}
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
 import frontend.visibility.{directIn, nsValues}
+import support.char.{isLower}
 import support.ordmap.{
   OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omKeys, omLookup
 }
@@ -25,22 +28,84 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- of an impl method with parameters, of a `test` and of a `prop`.  Of the names
 -- the module does not export it reads those a body it reads mentions
 -- (`readByImporters`), unless it is the module's test sibling, which reads
--- them all (`readWhole`).
+-- them all (`readWhole`).  Of the functions an import lists it reads those a
+-- declaration it reads writes (`importsRead`).
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
 observedDecls among mid decls =
+  renderSExp (unplaced mid (declsSExp (readDecls among mid decls)))
+
+-- The declarations `observedDecls` writes.
+readDecls : OrdMap Unit -> String -> List Decl -> List Decl
+readDecls among mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
   let observed =
     filterMap
       (observedDecl signed)
       (zipDecls decls (declHeads (_ => True) decls))
-  renderSExp
-    (unplaced
-      mid
-      (declsSExp (if readWhole among mid then
-        observed
-      else
-        readByImporters observed)))
+  importsRead (if readWhole among mid then
+    observed
+  else
+    readByImporters observed)
+
+-- [decls] with each import that is not re-exported listing, of its functions
+-- and values, those another of [decls] writes.  A module's import says to
+-- another module which modules it sees and how the names in the declarations
+-- read of it resolve; a function it imports for the bodies nobody else reads
+-- is neither.  A type, a constructor, an interface and an effect label stay
+-- listed, written or not: what a member so spelled brings is decided by what
+-- the imported module exports (`frontend.visibility.expandMemberNames`).
+importsRead : List Decl -> List Decl
+importsRead decls =
+  let listed = flatMap listedFunctions decls
+  if isEmpty listed then
+    decls
+  else
+    let written =
+      atomsAmong
+        (omFromNames listed omEmpty)
+        (declsSExp (filter (decl => isEmpty (listedFunctions decl)) decls))
+        omEmpty
+    map
+      (decl => match decl
+        DUse False (UseGroup path members) loc =>
+          DUse
+            False
+            (UseGroup
+              path
+              (filter
+                (member => match functionListed member
+                  Some name => omHasKey name written
+                  None => True)
+                members))
+            loc
+        _ => decl)
+      decls
+
+-- The functions and values a private import of names lists, each under the
+-- name the module writes it by.
+listedFunctions : Decl -> List String
+listedFunctions (DUse False (UseGroup _ members) _) =
+  filterMap functionListed members
+listedFunctions _ = []
+
+functionListed : UseMember -> Option String
+functionListed (UseMember name False _ alias) =
+  let local = optionOr name alias
+  if isLowerInitial name && isLowerInitial local then Some local else None
+functionListed _ = None
+
+isLowerInitial : String -> Bool
+isLowerInitial name =
+  let chars = stringToChars name
+  arrayLength chars > 0 && isLower (arrayGetUnsafe 0 chars)
+
+-- [found] with each atom of [tree] that [asked] holds.
+atomsAmong : OrdMap Unit -> SExp -> OrdMap Unit -> OrdMap Unit
+atomsAmong asked (SAtom text) found =
+  if omHasKey text asked then omInsert text () found else found
+atomsAmong asked (SList items) found =
+  fold (acc item => atomsAmong asked item acc) found items
 
 -- What `observedDecls` holds, with some signatures taken out of it one by one.
 public export data ObservedParts = ObservedParts {
@@ -65,14 +130,9 @@ public export data ObservedParts = ObservedParts {
 export
 observedParts : OrdMap Unit -> String -> List Decl -> ObservedParts
 observedParts among mid decls =
-  let signed = omFromNames (flatMap signedName decls) omEmpty
-  let observed =
-    filterMap
-      (observedDecl signed)
-      (zipDecls decls (declHeads (_ => True) decls))
   let text = part => renderSExp (unplaced mid (declsSExp part))
   let whole = readWhole among mid
-  let read = if whole then observed else readByImporters observed
+  let read = readDecls among mid decls
   let mentions = flatMap declRefs read
   let mentioned = omFromNames mentions omEmpty
   let exported = omFromNames (directIn nsValues read) omEmpty

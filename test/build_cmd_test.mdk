@@ -1364,12 +1364,12 @@ cameBy : String -> Came
 cameBy err =
   if contains "units: no module changed" err then
     FromRecord
-  else if contains "units: shapes changed" err then
+  else if contains "and no other unit is lowered again" err then
     FromPart
   else
     FromWhole
 
--- One edit of `shapes.mdk` and how the emission after it comes by its units.
+-- One edit of a source and how the emission after it comes by its units.
 data RecordEdit = RecordEdit String String String Came
 
 recordEdits : List RecordEdit
@@ -1424,19 +1424,99 @@ recordEdits = [
     "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
     "spare : Int -> Int\nspare n = n + 2\n\nexport\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString (spare n)"
     FromWhole,
+  -- Each row is an edit of the sources the row before it left, so a row that
+  -- says what one edit does follows one that left the first sources, or an
+  -- edit no unit read.
+  RecordEdit "the first sources again" "scale = 3" "scale = 3" FromWhole,
+  -- a signature that stands alone is told by its name, which no unit here
+  -- reads
+  RecordEdit
+    "a new function"
+    "export\nscale"
+    "export\nextra : Int -> Int\nextra n = n\n\nexport\nscale"
+    FromPart,
+  RecordEdit
+    "the signature of a function no other module names"
+    "later : Int -> Int"
+    "later : (Ord a, Num a) => a -> a"
+    FromPart,
+  RecordEdit
+    "a function no other module names is no longer exported"
+    "export\nlater : Int -> Int"
+    "later : Int -> Int"
+    FromPart,
+  -- `mid` calls `plain` and binds `parts`, so it read both names
+  RecordEdit
+    "the signature of a function the importer calls"
+    "plain : Int -> Int"
+    "plain : (Ord a, Num a) => a -> a"
+    FromWhole,
+  RecordEdit
+    "the first sources a second time"
+    "scale = 3"
+    "scale = 3"
+    FromWhole,
+  RecordEdit
+    "a new function of a name the importer binds"
+    "export\nscale"
+    "export\nparts : Int -> Int\nparts n = n + 2\n\nexport\nscale"
+    FromWhole,
+  RecordEdit "the first sources a third time" "scale = 3" "scale = 3" FromWhole,
+  -- `mid` imports `big` by name, and is refused once it is not exported; the
+  -- record stays the one of the first sources
+  RecordEdit
+    "a function the importer names is no longer exported"
+    "export\nbig : Int -> Int"
+    "big : Int -> Int"
+    FromWhole,
   -- from here the module declares something else, and no part is tried
+  RecordEdit
+    "a new function with no signature"
+    "export\nscale"
+    "export\nextra n = n + 1\n\nexport\nscale"
+    FromWhole,
   RecordEdit "a value changed" "scale = 3" "scale = 4" FromWhole,
   RecordEdit
     "constructors reordered"
     "  | Circle\n  | Square\n"
     "  | Square\n  | Circle\n"
     FromWhole,
-  RecordEdit
-    "a new function"
-    "export\nscale"
-    "export\nextra : Int -> Int\nextra n = n\n\nexport\nscale"
-    FromWhole,
   RecordEdit "a body that does not check" "+ 40" "+ \"x\"" FromWhole,
+  RecordEdit "the first sources a last time" "scale = 3" "scale = 3" FromWhole,
+]
+
+midImport : String
+midImport =
+  "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned}"
+
+-- Edits of `mid.mdk`, which `main` imports, over the first `shapes.mdk`: what
+-- the import of a module says to the modules that import it.
+importEdits : List RecordEdit
+importEdits = [
+  -- `early` is too big for `shapes` to hand on its body, so `mid` hands on
+  -- nothing of it either
+  RecordEdit
+    "a function listed in an import, for a function the module keeps to itself"
+    midImport
+    "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned, early}\n\nspare : Int -> Int\nspare n = early n"
+    FromPart,
+  RecordEdit
+    "a function listed in an import, for a new function with a signature"
+    midImport
+    "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned, early}\n\nexport\nviaEarly : Int -> Int\nviaEarly n = early n"
+    FromPart,
+  -- the type of a function with no signature is read through the import
+  RecordEdit
+    "a function listed in an import, for a new function with no signature"
+    midImport
+    "import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, plain, unsigned, later}\n\nexport\nviaLater n = later n"
+    FromWhole,
+  RecordEdit "the first import again" midImport midImport FromWhole,
+  RecordEdit
+    "another module imported"
+    midImport
+    "\{midImport}\nimport list.{reverse}"
+    FromWhole,
 ]
 
 -- The unit files [names] of the stores [a] and [b] hold the same.
@@ -1460,15 +1540,16 @@ sameUnits a b names =
       names)
 
 recordRow : String ->
+  (String, String) ->
   Int ->
   RecordEdit ->
   <Exec, IO, FileRead, FileWrite> Expectation
-recordRow work n (RecordEdit _ from to came) =
+recordRow work (file, source) n (RecordEdit _ from to came) =
   let recorded = "\{work}/recorded"
   let whole = "\{work}/whole"
   let tag = "dir\{intToString n}"
   let emitted = do
-    _ <- writeTree work [("shapes.mdk", replaceAll from to shapesSrc)]
+    _ <- writeTree work [(file, replaceAll from to source)]
     a <- emitOver work recorded tag []
     b <- emitOver work whole tag ["MEDAKA_UNIT_PART=0"]
     Ok (a, b)
@@ -1490,14 +1571,17 @@ recordRow work n (RecordEdit _ from to came) =
           labelFail "the diagnostics" (expectEqual wholeErr err),
       ]
 
+-- The rows of [edits], each an edit of the file and first source [subject],
+-- their directories numbered from [n].
 recordRows : String ->
+  (String, String) ->
   Int ->
   List RecordEdit ->
   <Exec, IO, FileRead, FileWrite> List (String, Expectation)
-recordRows _ _ [] = []
-recordRows work n ((edit@(RecordEdit label _ _ _)) :: rest) =
-  let row = recordRow work n edit
-  (label, row) :: recordRows work (n + 1) rest
+recordRows _ _ _ [] = []
+recordRows work subject n ((edit@(RecordEdit label _ _ _)) :: rest) =
+  let row = recordRow work subject n edit
+  (label, row) :: recordRows work subject (n + 1) rest
 
 test "unit emit: an emission from the record leaves what an emission of the whole leaves" = withScratchDir
   (work => match writeTree work [
@@ -1517,7 +1601,8 @@ test "unit emit: an emission from the record leaves what an emission of the whol
                 expectAtLeast 3 (length listed),
               ],
             )
-            :: recordRows work 0 recordEdits))
+            :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
+              ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
 
 -- # Lowering in several processes
 
