@@ -71,7 +71,7 @@ import test_process.{
 
    The two native reasons stay distinguishable because they drain on
    different events: a `NativeCapability` row drains when the module stops
-   statically reaching an extern the interpreter does not bind, a
+   statically reaching an extern the VM does not provide, a
    `NativeSpeed` row when the interpreter gets fast enough to carry it. A
    single undifferentiated "native" list cannot say which of those to
    re-check.
@@ -134,14 +134,11 @@ engineLabel VmAndNative = "vm+native"
    `VmAndNative` is the column every row carries unless something stops
    it, and the two arms must agree before the floor is graded at all.
 
-   For a `NativeCapability` module the eval arm refuses host operations
-   with `E-PANIC: unbound identifier` on `listDir`, `readFile` or
-   `runCommand` — host primitives `medaka test`'s interpreter capability
-   policy does not bind — so this is a capability question, not a timing
-   one. `runtime` is refused too, with a different message: its doctests
-   call `runCommandBatch` in the module that declares the extern, and the
-   eval arm reports a capability error naming it a "user-declared FFI
-   extern" that `medaka run` cannot call.
+   A `NativeCapability` module starts another program, which the VM does not
+   do for a file under test (#4414), or drives the process's own signals or
+   terminal. A module that also has tests without such a need keeps those in
+   a file of their own: `fs_system_test` holds the few rows about `fs` that
+   need `sh` or `mkfifo`, and `fs_test` runs on both arms.
 
    `async` is `Vm` for a reason that is a bug rather than a policy: its
    native doctest build fails whole-file, so the native arm runs none of its
@@ -170,7 +167,7 @@ suites = [
   ("async/task", (1, VmAndNative)),
   ("async/task_test", (5, VmAndNative)),
   ("async_stack_test", (4, NativeSpeed)),
-  ("async_test", (41, NativeCapability)),
+  ("async_test", (41, VmAndNative)),
   ("benchmark", (2, VmAndNative)),
   ("benchmark_test", (15, VmAndNative)),
   ("char", (31, VmAndNative)),
@@ -197,7 +194,7 @@ suites = [
   ("parser_stack_test", (4, NativeSpeed)),
   ("parser_test", (49, VmAndNative)),
   ("process_async_test", (12, NativeCapability)),
-  ("process", (1, NativeCapability)),
+  ("process", (1, VmAndNative)),
   ("process_test", (3, NativeCapability)),
   -- The RFC 4648 vectors and the canonical-rejection checks. Neither of the
   -- two vehicles named in the header reaches this module, so without this
@@ -235,16 +232,17 @@ suites = [
   ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, VmAndNative)),
   ("env", (3, VmAndNative)),
-  ("file", (1, NativeCapability)),
+  ("file", (1, VmAndNative)),
   ("file_mode", (3, VmAndNative)),
-  ("file_test", (19, NativeCapability)),
-  ("fs", (30, NativeCapability)),
-  ("file_content_test", (15, NativeCapability)),
-  ("fs_links_test", (14, NativeCapability)),
-  ("fs_test", (112, NativeCapability)),
-  ("fs_times_test", (28, NativeCapability)),
-  ("fs_tree_test", (16, NativeCapability)),
-  ("fs_typed_test", (15, NativeCapability)),
+  ("file_test", (19, VmAndNative)),
+  ("fs", (30, VmAndNative)),
+  ("file_content_test", (15, VmAndNative)),
+  ("fs_links_test", (14, VmAndNative)),
+  ("fs_system_test", (6, NativeCapability)),
+  ("fs_test", (131, VmAndNative)),
+  ("fs_times_test", (28, VmAndNative)),
+  ("fs_tree_test", (16, VmAndNative)),
+  ("fs_typed_test", (15, VmAndNative)),
   ("graph", (7, VmAndNative)),
   ("graph_test", (23, VmAndNative)),
   ("grapheme", (5, VmAndNative)),
@@ -291,9 +289,7 @@ suites = [
   ("random", (16, VmAndNative)),
   ("random/generator", (15, VmAndNative)),
   ("random/generator_test", (15, VmAndNative)),
-  -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
-  -- capability policy does not bind, so the eval arm refuses the whole file.
-  ("random_secure_test", (6, NativeCapability)),
+  ("random_secure_test", (6, VmAndNative)),
   ("random_state_test", (4, VmAndNative)),
   ("random_test", (26, VmAndNative)),
   ("regex", (94, VmAndNative)),
@@ -309,13 +305,13 @@ suites = [
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
   -- named in the header reaches this module either.
-  ("temp", (7, NativeCapability)),
-  ("temp_test", (7, NativeCapability)),
+  ("temp", (7, VmAndNative)),
+  ("temp_test", (7, VmAndNative)),
   ("term/style", (2, VmAndNative)),
   ("term/style_test", (18, VmAndNative)),
   ("term_system_test", (2, NativeCapability)),
   ("term_test", (6, VmAndNative)),
-  ("test", (77, NativeCapability)),
+  ("test", (77, VmAndNative)),
   ("test_test", (5, VmAndNative)),
   ("test_process", (31, NativeCapability)),
   ("time/date", (33, VmAndNative)),
@@ -450,7 +446,7 @@ moduleSpawns (_, name, _, engine) =
    and what went wrong.
 
    The engine is named in the error because the arms fail differently: a
-   capability refusal from the eval arm and a genuine assertion failure both
+   capability refusal from the VM arm and a genuine assertion failure both
    surface as a nonzero exit, and only the label says which arm was asked. -}
 gradeArms : String -> Engine -> List (Result String Int) -> Result String Int
 gradeArms path VmAndNative [vmCounted, nativeCounted] =
@@ -476,8 +472,8 @@ oneArm path engine counted =
    remainder stays over the floor; equality makes the divergence itself the
    failure, and the message carries both numbers so the next reader knows
    which arm moved. An arm that refuses to run at all is an `Err` naming
-   which one, since the two fail for unrelated reasons (the interpreter
-   over an unbound extern, the native backend over a doctest that does not
+   which one, since the two fail for unrelated reasons (the VM
+   over an extern it does not provide, the native backend over a doctest that does not
    typecheck). -}
 agreeingArms : String ->
   Engine ->
@@ -798,7 +794,10 @@ test "stdlib/file_content_test.mdk executed >= 15 assertions" =
 test "stdlib/fs_links_test.mdk executed >= 14 assertions" =
   floorExpectation "fs_links_test"
 
-test "stdlib/fs_test.mdk executed >= 112 assertions" =
+test "stdlib/fs_system_test.mdk executed >= 6 assertions" =
+  floorExpectation "fs_system_test"
+
+test "stdlib/fs_test.mdk executed >= 131 assertions" =
   floorExpectation "fs_test"
 
 test "stdlib/fs_times_test.mdk executed >= 28 assertions" =

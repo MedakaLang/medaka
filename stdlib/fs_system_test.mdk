@@ -1,0 +1,146 @@
+-- What `stdlib/fs.mdk` says of the entries a Medaka program cannot make itself: a
+-- named pipe, a hard link and a name that is not UTF-8. Native only: other programs
+-- make them.
+
+import array as A
+import bytes as B
+import file as F
+import fs.{
+  FileKind(..), copyFile, entryKind, walkFiles, walkFilesLenient, walkTree
+}
+import io.{runVerb}
+import io_error.{IoError(..), Kind(..), newAt, toHostText}
+import path.{join}
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{makeSymlink, withScratchDir}
+
+-- An `fs` result with its error as the host spells one.
+text : Result IoError a -> Result String a
+text result = mapErr toHostText result
+
+-- A lenient walk's answer with each error as the host spells one.
+lenientText : (List String, List IoError) -> (List String, List String)
+lenientText (files, errors) = (files, map toHostText errors)
+
+-- `ok.txt`, and a file named by the one byte 0xff, which is not UTF-8 and
+-- which no `String` can spell, so `sh` makes it and, since `removeTree`
+-- leaves such an entry in place, removes it again.
+withByteNamedFile : (String -> <Exec "sh", FileRead, FileWrite> Expectation) ->
+  <Exec "sh", FileRead, FileWrite> Expectation
+withByteNamedFile check = withScratchDir (dir =>
+  let script = "printf x > \"$1/$(printf '\\377')\"; printf y > \"$1/ok.txt\""
+  match runVerb "sh" ["-c", script, "sh", dir]
+    Ok (0, _, _) =>
+      let result = check dir
+      match runVerb "sh" ["-c", "rm -f \"$1\"/*", "sh", dir]
+        Ok (0, _, _) => result
+        other => fail "cleanup failed: \{debug other}"
+    other => fail "setup failed: \{debug other}")
+
+test "a walk names an entry whose name is not UTF-8 as such, and the lenient walk goes on past it" = withByteNamedFile
+  (dir =>
+    let said =
+      "EILSEQ: \{join dir "\u{fffd}"}: the name of this entry is not UTF-8, so no path names it"
+    expectAll [
+      expectEqual (Err said) (text (walkFiles dir)),
+      expectEqual
+        ([join dir "ok.txt"], [said])
+        (lenientText (walkFilesLenient dir)),
+      expectEqual (Err InvalidData) (mapErr (e => e.kind) (walkFiles dir)),
+    ])
+
+test "entryKind of a named pipe is SpecialFile" = withScratchDir (dir =>
+  let pipe = join dir "pipe"
+  match runVerb "mkfifo" [pipe]
+    Ok (0, _, _) => expectEqual (Ok SpecialFile) (text (entryKind pipe))
+    other => fail "mkfifo failed: \{debug other}")
+
+-- A pipe reports no size, so a read sized by one would come back empty.
+pipedText : String -> String -> <Exec "sh"> Result String String
+pipedText pipe text =
+  match runVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\" &", "sh", pipe, text]
+    Ok (0, _, _) => Ok text
+    other => Err "the writer did not start: \{debug other}"
+
+test "readFile and readFileBytes of a named pipe read what was written to it" = withScratchDir
+  (dir =>
+    let pipe = join dir "pipe"
+    let long = stringConcat (map (n => "line \{n}\n") [1..=3000])
+    match runVerb "mkfifo" [pipe]
+      Ok (0, _, _) => expectAll [
+        expectEqual
+          (Ok "three words here")
+          (andThen (pipedText pipe "three words here") (_ => readFile pipe)),
+        expectEqual
+          (Ok long)
+          (andThen (pipedText pipe long) (_ => readFile pipe)),
+        expectEqual
+          (Ok [|0x61, 0x62, 0x63|])
+          (andThen (pipedText pipe "abc") (_ => readFileBytes pipe)),
+        expectEqual (Ok "") (andThen (pipedText pipe "") (_ => readFile pipe)),
+      ]
+      other => fail "mkfifo failed: \{debug other}")
+
+test "sameContent of a named pipe is an InvalidInput Err and does not block" = withScratchDir
+  (dir =>
+    let pipe = join dir "pipe"
+    let path = join dir "a.bin"
+    match (writeFileBytes path [||], runVerb "mkfifo" [pipe])
+      (Ok _, Ok (0, _, _)) =>
+        expectEqual
+          (Err (newAt pipe InvalidInput "Not a regular file"))
+          (F.sameContent path pipe)
+      other => fail "setup failed: \{debug other}")
+
+test "walkTree names an entry whose name is not UTF-8 as InvalidData and goes on" = withByteNamedFile
+  (dir =>
+    let bad = join dir "\u{fffd}"
+    expectEqual
+      (
+        [(join dir "ok.txt", RegularFile)],
+        [
+          IoError {
+            kind = InvalidData,
+            code = "EILSEQ",
+            subject = Some bad,
+            message = "the name of this entry is not UTF-8, so no path names it",
+          },
+        ],
+      )
+      (walkTree (_ => True) dir))
+
+copyBinaryAndAliases : String ->
+  <Exec "ln", FileRead, FileWrite, FileLink> Expectation
+copyBinaryAndAliases dir =
+  let src = join dir "source"
+  let dst = join dir "destination"
+  let link = join dir "hardlink"
+  let symlink = join dir "symlink"
+  let payload = A.makeWith 140000 (i => i % 256)
+  let outcome = do
+    () <- writeFileBytes src payload
+    () <- mapErr display (copyFile src dst)
+    () <- mapErr display (copyFile src src)
+    (code, _, err) <- runVerb "ln" [src, link]
+    if code /= 0 then
+      Err err
+    else do
+      () <- mapErr display (copyFile src link)
+      () <- makeSymlink src symlink
+      () <- mapErr display (copyFile src symlink)
+      source <- readFileBytes src
+      destination <- readFileBytes dst
+      linked <- readFileBytes link
+      symbolic <- readFileBytes symlink
+      Ok (map B.fromArray [source, destination, linked, symbolic])
+  expectEqual
+    (Ok [
+      B.fromArray payload,
+      B.fromArray payload,
+      B.fromArray payload,
+      B.fromArray payload,
+    ])
+    outcome
+
+test "copyFile preserves binary payload through multiple blocks and aliases" =
+  withScratchDir copyBinaryAndAliases
