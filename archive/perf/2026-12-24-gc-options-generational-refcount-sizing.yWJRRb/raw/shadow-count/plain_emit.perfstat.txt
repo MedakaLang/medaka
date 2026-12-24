@@ -1,0 +1,5 @@
+# started on Wed Dec 23 19:25:31 2026
+
+164091189622,,instructions:u,68988839920,100.00,0.87,insn per cycle
+189110246693,,cycles:u,68988839920,100.00,,
+68988.84,msec,task-clock,68988839920,100.00,0.986,CPUs utilized

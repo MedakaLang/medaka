@@ -61,6 +61,17 @@ Two things had to be true for that to hold in practice, and neither was at first
 - **No binder id of the module's own.** `observedDecls` writes each location and each
   of the module's own binder ids as one atom.
 
+The link has the same property only while a unit's object reads no other unit's. lld
+keys the object it caches for a module on the whole of every module it took a definition
+from, and it takes a variable's definition whatever its limit on functions is. A unit's
+top-level cells and its site tables are therefore `weak` (`sharedLinkage` in
+`compiler/backend/llvm_emit.mdk`): a definition another may replace is read where it is
+defined. Before that 287 of the compiler's 453 units read a cell or a table of another,
+and an edit to `frontend/ast.mdk` compiled 52 units again at the link. The C runtime is
+two modules for the same reason: the functions every unit inlines, and the rest.
+`test/selfcompile_unit_build.sh` asks the linker for what each unit's object reads and
+fails on any.
+
 ### 2.2 A unit does not see the whole program
 
 A whole-program build can ask "is this the only instance?" or "does any instance of

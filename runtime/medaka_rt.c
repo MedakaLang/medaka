@@ -45,8 +45,170 @@
 #endif
 #include "medaka_runtime.h"
 
-/* Referenced by every native program to reject incompatible runtime objects. */
+/* ---- The functions generated code calls most ------------------------------------
+ *
+ * They stand first and use nothing of this file but the declarations beside them,
+ * so that a build can compile them as a module of their own.
+ *
+ * The compiler's build links this file as ThinLTO bitcode with cross-module
+ * importing turned off and MDK_LTO_IMPORT_HOT defined, which makes these the only
+ * functions inlined into generated code (test/build_native_medaka.sh,
+ * "CROSS-PARTITION IMPORTING"). The linker compiles a module again whenever a
+ * module it inlines from changes, whichever function changed there. So that build
+ * compiles this file twice: with MDK_HOT_ONLY, which keeps these functions alone,
+ * and with MDK_HOT_ELSEWHERE, which keeps everything else and only declares them.
+ * An edit below this block then leaves the first module as it was, and no
+ * generated code is compiled again for it. With neither defined the file is one
+ * module, which is how every other build links it. */
+#include <string.h>
+
+typedef long long mdk_i64;
+
+#ifdef MDK_LTO_IMPORT_HOT
+#define MDK_HOT __attribute__((always_inline))
+#else
+#define MDK_HOT
+#endif
+
+/* What these functions call below the block. `mdk_apply_loop` is this file's own
+ * until the block is a module apart, which has to name it. */
+#if defined(MDK_HOT_ONLY) || defined(MDK_HOT_ELSEWHERE)
+#define MDK_HOT_CALLEE __attribute__((visibility("hidden")))
+#else
+#define MDK_HOT_CALLEE static
+#endif
+void *mdk_alloc_atomic(long long n);
+MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                                      struct mdk_apply_transfer *transfer);
+
+/* The Ordering words `mdk_lt`, `mdk_eq` and `mdk_gt` return, written out because a
+ * call to them from a module apart would not be folded. */
+#define MDK_ORD_LT ((MDK_TAG_LT << 1) | 1)
+#define MDK_ORD_EQ ((MDK_TAG_EQ << 1) | 1)
+#define MDK_ORD_GT ((MDK_TAG_GT << 1) | 1)
+
+#ifdef MDK_HOT_ELSEWHERE
+mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv);
+long long mdk_string_eq(long long a, long long b);
+long long mdk_string_append_n(long long n, const long long *argv);
+long long mdk_cons(long long head, long long tail);
+long long mdk_list_append(long long xs, long long ys);
+long long mdk_string_compare(long long a, long long b);
+long long mdk_string_compare_raw(long long a, long long b);
+extern const long long MDK_ABI_SYMBOL;
+#else
+/* Referenced by every native program to reject incompatible runtime objects. It is
+ * here because the linker copies a constant's value into each module that reads it,
+ * which makes that module depend on the one holding the constant. */
 const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
+
+/* Argument vectors are borrowed: PAPs copy their elements, never the vector. */
+MDK_HOT mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+                    const mdk_i64 * __attribute__((noescape)) argv) {
+  return mdk_apply_loop(cw, argc, argv, NULL);
+}
+
+/* String equality on two boxed String cells.  Returns a TAGGED Medaka Bool word
+ * (3 = True, 1 = False, matching the emitter's `if b then "3" else "1"` rep), so
+ * the literal-switch emitter can `icmp eq i64 r, 3` to branch.  Two strings are
+ * equal iff equal byte_len and byte-identical payload (codepoint count is a cache
+ * of byte content, so byte_len + memcmp is sufficient and exact). */
+MDK_HOT long long mdk_string_eq(long long a, long long b) {
+  const char *ca = (const char *)a;
+  const char *cb = (const char *)b;
+  long long la = ((const long long *)ca)[1];
+  long long lb = ((const long long *)cb)[1];
+  if (la != lb) return 1;
+  if (memcmp(ca + 24, cb + 24, (size_t)la) != 0) return 1;
+  return 3;
+}
+
+/* Append n String cells in one allocation: the emitter's left-nested `++` chain
+   `a ++ b ++ c ...` with three or more String operands (llvm_emit.mdk emitBin).
+   argv[i] is the i-th operand's cell word, in left-to-right order.  Same invariant
+   as mdk_string_append above: the codepoint count is additive over the operands,
+   so the result's count is the sum of each operand's stored count.  One atomic
+   allocation and one blit per operand, instead of n-1 allocations and a re-copy
+   of the growing prefix. */
+MDK_HOT long long mdk_string_append_n(long long n, const long long *argv) {
+  long long total = 0;
+  long long cps = 0;
+  for (long long i = 0; i < n; i++) {
+    const long long *s = (const long long *)argv[i];
+    total += s[1];
+    cps += s[2];
+  }
+  char *cell = (char *)mdk_alloc_atomic(24 + total + 1);
+  ((long long *)cell)[0] = MDK_STR_TAG;
+  ((long long *)cell)[1] = total;
+  ((long long *)cell)[2] = cps;
+  char *dst = cell + 24;
+  for (long long i = 0; i < n; i++) {
+    const long long *s = (const long long *)argv[i];
+    memcpy(dst, (const char *)s + 24, (size_t)s[1]);
+    dst += s[1];
+  }
+  cell[24 + total] = '\0';
+  return (long long)cell;
+}
+
+MDK_HOT long long mdk_cons(long long head, long long tail) {
+  long long *c = (long long *)mdk_alloc(24); c[0] = MDK_TAG_CONS; c[1] = head; c[2] = tail;
+  return (long long)c;
+}
+
+/* Append two persistent lists (++ on List, E2a).
+   Walks xs collecting heads into a stack array, then conses them onto ys
+   back-to-front so the result is xs ++ ys.  ys is shared (not copied). */
+MDK_HOT long long mdk_list_append(long long xs, long long ys) {
+  long long n = 0;
+  for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) n++;
+  if (n == 0) return ys;
+  long long *heads = (long long *)mdk_alloc(8 * n);
+  long long i = 0;
+  for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2])
+    heads[i++] = ((const long long *)w)[1];
+  long long acc = ys;
+  for (long long j = n - 1; j >= 0; j--) acc = mdk_cons(heads[j], acc);
+  return acc;
+}
+
+/* The three-way compare behind `Ord String`'s `compare`.  A map keyed by strings
+ * compares keys that mostly differ in their first byte, so that byte is tested
+ * before memcmp is called.  The test is here and not in mdk_string_compare_raw:
+ * a caller that asks `<` and then `>` of the same pair inlines that function
+ * twice, and LLVM merges the two memcmp calls only while neither copy returns
+ * early. */
+MDK_HOT long long mdk_string_compare(long long a, long long b) {
+  const char *ac = (const char *)a, *bc = (const char *)b;
+  long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
+  long long m = al < bl ? al : bl;
+  if (m > 0) {
+    unsigned char x = (unsigned char)ac[24], y = (unsigned char)bc[24];
+    if (x != y) return x < y ? MDK_ORD_LT : MDK_ORD_GT;
+  }
+  int c = memcmp(ac + 24, bc + 24, (size_t)m);
+  if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
+  return c < 0 ? MDK_ORD_LT : c > 0 ? MDK_ORD_GT : MDK_ORD_EQ;
+}
+
+/* Raw three-way string compare: -1 / 0 / 1 as a PLAIN i64 (NOT a tagged Ordering
+ * cell).  Backs the emitter's string ordering operators (`<`/`>`/`<=`/`>=`): the
+ * emitted IR does `icmp <pred> i64 (mdk_string_compare_raw a b), 0`, mirroring the
+ * `cmp <pred> 0` idiom a C `strcmp` caller uses.  (mdk_string_compare returns an
+ * Ordering ADT for the `Ord String.compare` method; this is the operator path.) */
+MDK_HOT long long mdk_string_compare_raw(long long a, long long b) {
+  const char *ac = (const char *)a, *bc = (const char *)b;
+  long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
+  long long m = al < bl ? al : bl;
+  int c = memcmp(ac + 24, bc + 24, (size_t)m);
+  if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
+  return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+#endif /* MDK_HOT_ELSEWHERE */
+
+#ifndef MDK_HOT_ONLY
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -675,18 +837,6 @@ void *mdk_alloc_fields(long long n) { return mdk_alloc(n); }
  * PAP is never called via the inline fast path and needs no per-arity trampoline. */
 
 
-typedef long long mdk_i64;
-
-/* The functions generated code calls most. A build that links this file as ThinLTO
- * bitcode with cross-module importing turned off defines MDK_LTO_IMPORT_HOT, and
- * these are then the only functions inlined into generated code
- * (test/build_native_medaka.sh, "CROSS-PARTITION IMPORTING"). */
-#ifdef MDK_LTO_IMPORT_HOT
-#define MDK_HOT __attribute__((always_inline))
-#else
-#define MDK_HOT
-#endif
-
 /* Argument vectors are borrowed: PAPs copy their elements, never the vector.
  * Keep this contract explicit so tail callers can prove their stack slots do
  * not escape across the vector-entry call. */
@@ -759,8 +909,8 @@ static inline void mdk_move_words(mdk_i64 *to, const mdk_i64 *from, mdk_i64 coun
   }
 }
 
-static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
-                              struct mdk_apply_transfer *transfer) {
+MDK_HOT_CALLEE mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+                                      struct mdk_apply_transfer *transfer) {
   mdk_i64 stackbuf[2 * MDK_MAX_ARITY];
   mdk_i64 *owned = NULL;
   for (;;) {
@@ -816,11 +966,6 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
     argc -= arity;
     if (arity) argv += arity;
   }
-}
-
-MDK_HOT mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
-                    const mdk_i64 * __attribute__((noescape)) argv) {
-  return mdk_apply_loop(cw, argc, argv, NULL);
 }
 
 mdk_i64 mdk_apply_tail(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
@@ -1710,20 +1855,6 @@ static long long mdk_str_lossy(const char *bytes, long long byte_len) {
   return (long long)cell;
 }
 
-/* String equality on two boxed String cells.  Returns a TAGGED Medaka Bool word
- * (3 = True, 1 = False, matching the emitter's `if b then "3" else "1"` rep), so
- * the literal-switch emitter can `icmp eq i64 r, 3` to branch.  Two strings are
- * equal iff equal byte_len and byte-identical payload (codepoint count is a cache
- * of byte content, so byte_len + memcmp is sufficient and exact). */
-MDK_HOT long long mdk_string_eq(long long a, long long b) {
-  const char *ca = (const char *)a;
-  const char *cb = (const char *)b;
-  long long la = ((const long long *)ca)[1];
-  long long lb = ((const long long *)cb)[1];
-  if (la != lb) return 1;
-  if (memcmp(ca + 24, cb + 24, (size_t)la) != 0) return 1;
-  return 3;
-}
 
 /* Polymorphic `==`/`!=` for operands whose static LTy the emitter could not
  * recover (both default to LTInt — e.g. a `feq a b = a == b` over inferred-Float
@@ -2497,51 +2628,7 @@ long long mdk_string_append(long long a, long long b) {
   return (long long)cell;
 }
 
-/* Append n String cells in one allocation: the emitter's left-nested `++` chain
-   `a ++ b ++ c ...` with three or more String operands (llvm_emit.mdk emitBin).
-   argv[i] is the i-th operand's cell word, in left-to-right order.  Same invariant
-   as mdk_string_append above: the codepoint count is additive over the operands,
-   so the result's count is the sum of each operand's stored count.  One atomic
-   allocation and one blit per operand, instead of n-1 allocations and a re-copy
-   of the growing prefix. */
-MDK_HOT long long mdk_string_append_n(long long n, const long long *argv) {
-  long long total = 0;
-  long long cps = 0;
-  for (long long i = 0; i < n; i++) {
-    const long long *s = (const long long *)argv[i];
-    total += s[1];
-    cps += s[2];
-  }
-  char *cell = (char *)mdk_alloc_atomic(24 + total + 1);
-  ((long long *)cell)[0] = MDK_STR_TAG;
-  ((long long *)cell)[1] = total;
-  ((long long *)cell)[2] = cps;
-  char *dst = cell + 24;
-  for (long long i = 0; i < n; i++) {
-    const long long *s = (const long long *)argv[i];
-    memcpy(dst, (const char *)s + 24, (size_t)s[1]);
-    dst += s[1];
-  }
-  cell[24 + total] = '\0';
-  return (long long)cell;
-}
 
-/* Append two persistent lists (++ on List, E2a).
-   Walks xs collecting heads into a stack array, then conses them onto ys
-   back-to-front so the result is xs ++ ys.  ys is shared (not copied). */
-long long mdk_cons(long long head, long long tail);  /* defined below (slice 10) */
-MDK_HOT long long mdk_list_append(long long xs, long long ys) {
-  long long n = 0;
-  for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) n++;
-  if (n == 0) return ys;
-  long long *heads = (long long *)mdk_alloc(8 * n);
-  long long i = 0;
-  for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2])
-    heads[i++] = ((const long long *)w)[1];
-  long long acc = ys;
-  for (long long j = n - 1; j >= 0; j--) acc = mdk_cons(heads[j], acc);
-  return acc;
-}
 
 /* List index `xs.[i]` (Medaka EIndex on a List receiver).  A List is a chain of
  * Cons cells ([tag@0 | head@8 | tail@16], Nil = odd immediate), NOT an array, so
@@ -3340,10 +3427,6 @@ long long mdk_err(long long x) {
   long long *c = (long long *)mdk_alloc(16); c[0] = MDK_TAG_ERR; c[1] = x;
   return (long long)c;
 }
-MDK_HOT long long mdk_cons(long long head, long long tail) {
-  long long *c = (long long *)mdk_alloc(24); c[0] = MDK_TAG_CONS; c[1] = head; c[2] = tail;
-  return (long long)c;
-}
 
 /* charFromCode : Int -> Option Char — slice-10 canary.  Valid scalar value (0..0x10FFFF
  * excluding the UTF-16 surrogate range, matching OCaml Uchar.is_valid) -> Some (Char
@@ -3700,38 +3783,7 @@ long long mdk_string_join(long long sep, long long list) {
   return (long long)out;
 }
 
-/* The three-way compare behind `Ord String`'s `compare`.  A map keyed by strings
- * compares keys that mostly differ in their first byte, so that byte is tested
- * before memcmp is called.  The test is here and not in mdk_string_compare_raw:
- * a caller that asks `<` and then `>` of the same pair inlines that function
- * twice, and LLVM merges the two memcmp calls only while neither copy returns
- * early. */
-MDK_HOT long long mdk_string_compare(long long a, long long b) {
-  const char *ac = (const char *)a, *bc = (const char *)b;
-  long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
-  long long m = al < bl ? al : bl;
-  if (m > 0) {
-    unsigned char x = (unsigned char)ac[24], y = (unsigned char)bc[24];
-    if (x != y) return x < y ? mdk_lt() : mdk_gt();
-  }
-  int c = memcmp(ac + 24, bc + 24, (size_t)m);
-  if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
-  return c < 0 ? mdk_lt() : c > 0 ? mdk_gt() : mdk_eq();
-}
 
-/* Raw three-way string compare: -1 / 0 / 1 as a PLAIN i64 (NOT a tagged Ordering
- * cell).  Backs the emitter's string ordering operators (`<`/`>`/`<=`/`>=`): the
- * emitted IR does `icmp <pred> i64 (mdk_string_compare_raw a b), 0`, mirroring the
- * `cmp <pred> 0` idiom a C `strcmp` caller uses.  (mdk_string_compare returns an
- * Ordering ADT for the `Ord String.compare` method; this is the operator path.) */
-MDK_HOT long long mdk_string_compare_raw(long long a, long long b) {
-  const char *ac = (const char *)a, *bc = (const char *)b;
-  long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
-  long long m = al < bl ? al : bl;
-  int c = memcmp(ac + 24, bc + 24, (size_t)m);
-  if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
-  return c < 0 ? -1 : c > 0 ? 1 : 0;
-}
 
 /* Polymorphic three-way compare over operands whose static LTy the emitter could
  * not recover — both default to LTInt, e.g. a String/Float bound through a tuple
@@ -10311,3 +10363,7 @@ long long mdk_file_close_write(long long path, long long tagged_token, long long
   (void)grant;
   return mdk_file_close_stream(path, tagged_token, 1);
 }
+
+/* The end of what MDK_HOT_ONLY leaves out. A definition below this line would be in
+ * both of the modules a split build compiles, so nothing follows it. */
+#endif /* !MDK_HOT_ONLY */

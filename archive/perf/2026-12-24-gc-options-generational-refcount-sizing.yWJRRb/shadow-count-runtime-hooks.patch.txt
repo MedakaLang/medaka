@@ -1,0 +1,221 @@
+diff --git a/runtime/medaka_rt.c b/runtime/medaka_rt.c
+index 4361be066..46ef26528 100644
+--- a/runtime/medaka_rt.c
++++ b/runtime/medaka_rt.c
+@@ -390,6 +390,26 @@ __attribute__((constructor)) static void mdk_gc_init(void) {
+  * link word, so mdk_alloc_atomic keeps its lists reachable another way (below).
+  * The hit path copies libgc 8.2's free-list encoding, so other versions use
+  * GC_malloc. */
++#ifdef MDK_SHADOW_RC
++/* A shadow-count build (medaka_shadow_rc.c, beside this file): the three allocators below
++ * are compiled under other names, and the public ones, defined after them,
++ * register each cell in the count table. */
++#if defined(MDK_SRC_TIME) || defined(MDK_SRC_TIME_NULL)
++#include "medaka_shadow_rc_time.h"
++#define mdk_src_born mdk_src_time_born
++#else
++void mdk_src_born(void *p, long long n, int atomic);
++#endif
++void mdk_src_unmanage(void *p, long long n);
++void mdk_src_dup(unsigned long long v);
++void mdk_src_drop(unsigned long long v);
++#define mdk_alloc mdk_alloc_plain_
++#define mdk_alloc_atomic mdk_alloc_atomic_plain_
++#define mdk_alloc_fields mdk_alloc_fields_plain_
++void *mdk_alloc_plain_(long long n);
++void *mdk_alloc_atomic_plain_(long long n);
++void *mdk_alloc_fields_plain_(long long n);
++#endif
+ #if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+ 
+ /* The smallest request that does not fit an inline free list: n rounded up to
+@@ -655,6 +675,52 @@ __attribute__((noinline)) void *mdk_alloc_fields(long long n) {
+ void *mdk_alloc_fields(long long n) { return mdk_alloc(n); }
+ #endif
+ 
++#ifdef MDK_SHADOW_RC
++#undef mdk_alloc
++#undef mdk_alloc_atomic
++#undef mdk_alloc_fields
++void *mdk_alloc(long long n) {
++  void *r = mdk_alloc_plain_(n);
++  mdk_src_born(r, n, 0);
++  return r;
++}
++void *mdk_alloc_atomic(long long n) {
++  void *r = mdk_alloc_atomic_plain_(n);
++  mdk_src_born(r, n, 1);
++  return r;
++}
++/* Cleared, unlike the plain one: the instrumented program reads the old value
++ * of every field it stores to. */
++void *mdk_alloc_fields(long long n) {
++  void *r = mdk_alloc_fields_plain_(n);
++  memset(r, 0, n <= 0 ? 16 : ((size_t)n + 15) / 16 * 16);
++  mdk_src_born(r, n, 0);
++  return r;
++}
++static void *mdk_src_gc_malloc(size_t n) {
++  void *r = GC_malloc(n);
++  mdk_src_unmanage(r, (long long)n);
++  return r;
++}
++static void *mdk_src_gc_malloc_atomic(size_t n) {
++  void *r = GC_malloc_atomic(n);
++  mdk_src_unmanage(r, (long long)n);
++  return r;
++}
++#define GC_malloc(n) mdk_src_gc_malloc(n)
++#define GC_malloc_atomic(n) mdk_src_gc_malloc_atomic(n)
++/* A runtime helper borrows its arguments.  One that copies a reference out of
++ * an argument into its result counts the copy, and one that overwrites a
++ * reference releases it; a scratch block of words is not a cell. */
++#define MDK_SRC_DUP(v) mdk_src_dup((unsigned long long)(v))
++#define MDK_SRC_DROP(v) mdk_src_drop((unsigned long long)(v))
++#define MDK_SRC_SCRATCH(p, n) mdk_src_unmanage((p), (long long)(n))
++#else
++#define MDK_SRC_DUP(v) ((void)0)
++#define MDK_SRC_DROP(v) ((void)0)
++#define MDK_SRC_SCRATCH(p, n) ((void)0)
++#endif
++
+ /* ---- generic arity-aware closure application (partial application / PAPs) ----
+  *
+  * A CLOSURE cell is `[ i64 arity | i64 code_ptr | i64 vector_ptr | captures... ]`: field 0 is the
+@@ -773,6 +839,13 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+          Move them before overwriting its prefix with the saved arguments. */
+       mdk_move_words(buf + nsup, argv, argc);
+       mdk_move_words(buf, cell + MDK_PAP_ARGS_SLOT, nsup);
++#ifdef MDK_SHADOW_RC
++      /* The saved words stay in the PAP, which this application gives up. */
++      if (buf != stackbuf) mdk_src_unmanage(buf, 8 * total);
++      mdk_src_dup((unsigned long long)orig);
++      for (mdk_i64 i = 0; i < nsup; i++) mdk_src_dup((unsigned long long)buf[i]);
++      mdk_src_drop((unsigned long long)cw);
++#endif
+       GC_reachable_here(owned);
+       owned = buf == stackbuf ? NULL : buf;
+       cw = orig;
+@@ -793,6 +866,9 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
+         else if (argc) {
+           if ((uint64_t)argc > (uint64_t)LLONG_MAX / sizeof(*args)) abort();
+           args = mdk_alloc(argc * (mdk_i64)sizeof(*args));
++#ifdef MDK_SHADOW_RC
++          mdk_src_unmanage(args, argc * (mdk_i64)sizeof(*args));
++#endif
+           memcpy(args, argv, (size_t)argc * sizeof(*args));
+         }
+         transfer->closure = cw;
+@@ -2532,11 +2608,16 @@ MDK_HOT long long mdk_list_append(long long xs, long long ys) {
+   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) n++;
+   if (n == 0) return ys;
+   long long *heads = (long long *)mdk_alloc(8 * n);
++  MDK_SRC_SCRATCH(heads, 8 * n);
+   long long i = 0;
+   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2])
+     heads[i++] = ((const long long *)w)[1];
+   long long acc = ys;
+-  for (long long j = n - 1; j >= 0; j--) acc = mdk_cons(heads[j], acc);
++  MDK_SRC_DUP(ys);
++  for (long long j = n - 1; j >= 0; j--) {
++    MDK_SRC_DUP(heads[j]);
++    acc = mdk_cons(heads[j], acc);
++  }
+   return acc;
+ }
+ 
+@@ -2549,7 +2630,10 @@ MDK_HOT long long mdk_list_append(long long xs, long long ys) {
+ long long mdk_list_index(long long xs, long long idx) {
+   long long i = idx >> 1;
+   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) {
+-    if (i <= 0) return ((const long long *)w)[1];
++    if (i <= 0) {
++      MDK_SRC_DUP(((const long long *)w)[1]);
++      return ((const long long *)w)[1];
++    }
+     i--;
+   }
+   mdk_oob();
+@@ -2573,6 +2657,7 @@ long long mdk_list_slice(long long xs, long long lo, long long hi) {
+   }
+   if (n == 0) return mdk_nil();
+   long long *heads = (long long *)mdk_alloc(8 * n);
++  MDK_SRC_SCRATCH(heads, 8 * n);
+   long long k = 0;
+   i = 0;
+   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2], i++) {
+@@ -2580,7 +2665,10 @@ long long mdk_list_slice(long long xs, long long lo, long long hi) {
+     if (i >= l) heads[k++] = ((const long long *)w)[1];
+   }
+   long long acc = mdk_nil();
+-  for (long long j = n - 1; j >= 0; j--) acc = mdk_cons(heads[j], acc);
++  for (long long j = n - 1; j >= 0; j--) {
++    MDK_SRC_DUP(heads[j]);
++    acc = mdk_cons(heads[j], acc);
++  }
+   return acc;
+ }
+ 
+@@ -2633,7 +2721,10 @@ void *mdk_array_alloc(long long n) {
+ long long mdk_array_make(long long n_tagged, long long x) {
+   long long n = n_tagged >> 1;
+   long long *cell = mdk_array_alloc(n);
+-  for (long long i = 0; i < n; i++) cell[i + 1] = x;
++  for (long long i = 0; i < n; i++) {
++    MDK_SRC_DUP(x);
++    cell[i + 1] = x;
++  }
+   return (long long)cell;
+ }
+ long long mdk_array_copy(long long src) {
+@@ -2641,19 +2732,26 @@ long long mdk_array_copy(long long src) {
+   long long n = s[0];
+   long long *cell = (long long *)mdk_alloc(8 * (n + 1));
+   memcpy(cell, s, (size_t)(8 * (n + 1)));
++  for (long long i = 1; i <= n; i++) MDK_SRC_DUP(cell[i]);
+   return (long long)cell;
+ }
+ void mdk_array_blit(long long src, long long so_t, long long dst,
+                     long long dof_t, long long len_t) {
+   const long long *s = (const long long *)src;
+   long long *d = (long long *)dst;
++  for (long long i = 0; i < (len_t >> 1); i++) MDK_SRC_DUP(s[1 + (so_t >> 1) + i]);
++  for (long long i = 0; i < (len_t >> 1); i++) MDK_SRC_DROP(d[1 + (dof_t >> 1) + i]);
+   memmove(d + 1 + (dof_t >> 1), s + 1 + (so_t >> 1),
+           (size_t)(8 * (len_t >> 1)));
+ }
+ void mdk_array_fill(long long x, long long arr) {
+   long long *a = (long long *)arr;
+   long long n = a[0];
+-  for (long long i = 0; i < n; i++) a[i + 1] = x;
++  for (long long i = 0; i < n; i++) {
++    MDK_SRC_DUP(x);
++    MDK_SRC_DROP(a[i + 1]);
++    a[i + 1] = x;
++  }
+ }
+ long long mdk_array_from_list(long long list) {
+   long long n = 0;
+@@ -2661,8 +2759,10 @@ long long mdk_array_from_list(long long list) {
+   long long *cell = (long long *)mdk_alloc(8 * (n + 1));
+   cell[0] = n;
+   long long i = 0;
+-  for (long long w = list; (w & 1) == 0; w = ((const long long *)w)[2])
++  for (long long w = list; (w & 1) == 0; w = ((const long long *)w)[2]) {
+     cell[++i] = ((const long long *)w)[1];
++    MDK_SRC_DUP(cell[i]);
++  }
+   return (long long)cell;
+ }
+ 
+@@ -4546,6 +4646,10 @@ void mdk_recover_leave(struct mdk_recover_scope *scope) {
+ 
+ long long mdk_with_file_bound(long long kind, long long grant, long long thunk) {
+   struct mdk_file_bound frame;
++#ifdef MDK_SHADOW_RC
++  /* Borrowed from the caller, and an application takes its closure. */
++  mdk_src_dup((unsigned long long)thunk);
++#endif
+   if (!mdk_file_bound_push(&frame, (int)kind, grant))
+     return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
+   long long result = __mdk_apply(thunk, 1, &mdk_file_bound_unit);

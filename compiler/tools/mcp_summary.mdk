@@ -383,8 +383,11 @@ referencesLines doc =
     Some n => [
       "A check of the project decided which places name this field. Not listed, as they name another record's field of the same name or read a `Ref`: \{n}.",
     ]
-  "\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts."
-    :: flatMap referenceLines runs ++ elsewhere
+  match textField "unused" doc
+    Some subject => "No file of the project uses \{subject}." :: elsewhere
+    None =>
+      "\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts."
+        :: flatMap referenceLines runs ++ elsewhere
 
 implementationsLines : Json -> List String
 implementationsLines doc = match textField "note" doc

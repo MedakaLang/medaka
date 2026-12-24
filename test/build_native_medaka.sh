@@ -105,8 +105,9 @@ SKIP_CLI_LINK_IF_FRESH="${SKIP_CLI_LINK_IF_FRESH:-0}"
 # taken whenever that could matter or one cannot be:
 #   MEDAKA_TWO_STAGE=1, or CI set (the fixpoint, the seed and a release are two-stage);
 #   FORCE_EMITTER_REBUILD=1, an explicit output path, MEDAKA_LINK_ENTRY;
-#   a source that decides generated code differs from the builder's: compiler/backend,
-#     compiler/ir and runtime/ (FP_CODEGEN);
+#   compiler/backend or compiler/ir differs from the builder's (FP_BACKEND). An
+#     edit under runtime/ alone takes one stage unless it changes the stdlib package
+#     the new binary emits (see THE RUNTIME IN ONE STAGE);
 #   no builder is kept yet, or it crashed, or its IR does not fit the runtime's ABI.
 # A two-stage build leaves its ./medaka as the builder of the builds after it, so the
 # builder changes only then. That is deliberate: what the builder keeps between runs
@@ -121,9 +122,13 @@ MEDAKA_TWO_STAGE="${MEDAKA_TWO_STAGE:-}"
 BUILDER_DIR="$ROOT/.medaka/builder"
 BUILDER="$BUILDER_DIR/medaka_emitter"
 BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
+BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # The stdlib package object of the last build and the key it was emitted under: a
 # one-stage link needs a package before the binary that emits this tree's exists.
 PKG_KEEP_DIR="$ROOT/.medaka/package"
+# The digest of the runtime/ the kept package's emitter was linked with (see THE
+# RUNTIME IN ONE STAGE).
+PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
 
 # ---- PARALLEL CODEGEN: ThinLTO on BOTH links (issues #2681, #2725) --------------
 # ON BY DEFAULT where the LLVM tools it needs are actually present, and used for
@@ -361,6 +366,9 @@ PCG_MODE_USED=""
 # to zero and compiles the C runtime with MDK_LTO_IMPORT_HOT, which marks the few
 # runtime functions generated code calls most `always_inline`; those are imported
 # whatever the limit. A partition then depends on its own text and the runtime's.
+# The runtime's own, that is: the part of it that holds those functions. rt_objects
+# compiles runtime/medaka_rt.c as two modules, the functions marked and everything
+# else, so an edit to the rest of the runtime leaves every partition's entry valid.
 # `MEDAKA_LTO_IMPORT=full` restores lld's default limit. The policy is part of
 # $PCG_MODE, so each has its own cached binaries. Apple's `ld` is left on its
 # default: the flag's spelling there is untested.
@@ -572,13 +580,18 @@ FP_FULL="$(src_fingerprint_full)"
 FP_COMPILER="$(src_fingerprint_compiler)"
 FP_RUNTIME="$(src_fingerprint_runtime)"
 # The sources that decide what code is generated for a given program and what
-# runtime it is linked with. A builder kept from a tree where these differ does not
-# stand in for this tree's own emitter (see ONE STAGE).
-FP_CODEGEN="$( ( cd "$ROOT" && find -H compiler/backend compiler/ir -name '*.mdk' -not -name '*_test.mdk' -print \
+# runtime it is linked with: FP_BACKEND is the compiler's half, which decides the IR
+# printed for a program, and FP_CODEGEN is that and runtime/. A builder stands in
+# for this tree's own emitter when either is its own (see ONE STAGE).
+backend_sources() {
+  ( cd "$ROOT" && find -H compiler/backend compiler/ir -name '*.mdk' -not -name '*_test.mdk' -print \
     | LC_ALL=C sort | while IFS= read -r f; do
       printf '%s\n' "$f"
       cat "$f"
-    done; printf 'runtime %s\n' "$FP_RUNTIME" ) | hash_stream | cut -d' ' -f1 )"
+    done )
+}
+FP_BACKEND="$(backend_sources | hash_stream | cut -d' ' -f1)"
+FP_CODEGEN="$( ( backend_sources; printf 'runtime %s\n' "$FP_RUNTIME" ) | hash_stream | cut -d' ' -f1 )"
 
 # What the emitter and the CLI of this build may claim to be built from. Each is
 # replaced when the claim would be false, and is what the binary carries and its
@@ -826,16 +839,19 @@ builder_take() {
   _bt_ok=0
   rm -rf "$_bt"
   mkdir -p "$_bt" "$PKG_KEEP_DIR" || return 1
-  rm -f "$BUILDER_STAMP"
+  rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP"
   if cache_get "$BUILDER_KEY" "$_bt/entry.tar" "$BUILDER_STAMP" \
      && tar -xf "$_bt/entry.tar" -C "$_bt" medaka_emitter package.o key 2>/dev/null \
      && [ -s "$_bt/medaka_emitter" ] && [ -s "$_bt/package.o" ]; then
     if [ ! -s "$PKG_KEEP_DIR/package.o" ]; then
-      rm -f "$PKG_KEEP_DIR/key"
+      rm -f "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME"
       mv "$_bt/package.o" "$PKG_KEEP_DIR/package.o" || { rm -rf "$_bt"; return 1; }
       [ ! -s "$_bt/key" ] || mv "$_bt/key" "$PKG_KEEP_DIR/key"
+      # The entry is keyed on this tree's runtime/ (BUILDER_KEY).
+      printf '%s\n' "$FP_RUNTIME" > "$PKG_KEEP_RUNTIME"
     fi
     chmod +x "$_bt/medaka_emitter" && mv "$_bt/medaka_emitter" "$BUILDER" \
+      && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
       && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
   fi
   rm -rf "$_bt"
@@ -1019,11 +1035,47 @@ FROM_SEED=0
 [ "${MEDAKA_EMITTER_FROM_SEED:-}" = "1" ] && [ -x "$EMITTER" ] && FROM_SEED=1
 SEED_STAGE=0
 
+# ---- THE RUNTIME IN ONE STAGE ---------------------------------------------------
+#
+# A builder whose runtime/ is not this tree's is still taken for one stage
+# (builder_fits). What that assumes is that it prints the IR this tree's own emitter
+# would, and an emitter is a program on the runtime: it prints a float literal with
+# the runtime's `floatToString`, for one. So the assumption is checked where the
+# build has both answers at no further cost. The binary a one-stage build links is
+# this tree's emitter, runtime included, and it emits the stdlib package again; the
+# package linked was emitted on the runtime $PKG_KEEP_RUNTIME names. When the two
+# packages differ and the two runtimes do, the difference may be the runtime's, and
+# the build starts again with two stages. When they are the same object, 20 MB of
+# IR came out the same on both runtimes, and the stamp then names this tree's: a
+# later difference is a source's doing.
+#
+# runtime_unvouched: the builder's runtime/ is not this tree's, and no package was
+# yet emitted the same on both.
+runtime_unvouched() {
+  [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" != "$FP_CODEGEN" ] \
+    && [ "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" != "$FP_RUNTIME" ]
+}
+
+# builder_fits: the kept builder prints this tree's IR. Its compiler/backend and
+# compiler/ir are this tree's; its runtime/ need not be: the link takes this tree's
+# runtime, and the package the new binary emits says whether the runtime changed
+# what an emitter prints. A builder whose stamp names the whole code generator gets
+# the stamp of the half.
+builder_fits() {
+  [ -x "$BUILDER" ] || return 1
+  if [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
+    [ "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" = "$FP_BACKEND" ] \
+      || printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP"
+    return 0
+  fi
+  [ "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" = "$FP_BACKEND" ]
+}
+
 # A tree with no builder for its code generator takes the box's (see BUILDER_KEY).
 # Not when two stages were asked for, and not in CI, which keeps no builder.
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
-   && ! { [ -x "$BUILDER" ] && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; } \
+   && ! builder_fits \
    && [ -n "$CACHE_DIR" ] && [ -f "$CACHE_DIR/$BUILDER_KEY.bin" ]; then
   if builder_take; then
     echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
@@ -1035,8 +1087,7 @@ fi
 ONE_STAGE=0
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
-   && [ -x "$BUILDER" ] && [ -s "$PKG_KEEP_DIR/package.o" ] \
-   && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
+   && [ -s "$PKG_KEEP_DIR/package.o" ] && builder_fits; then
   ONE_STAGE=1
 fi
 [ "$ONE_STAGE" = "1" ] || cold_start
@@ -1297,6 +1348,11 @@ pcg_fetch_hits() {
 # runtime source, and the include path of the collector with this tree's root
 # taken out of it, so trees with the same runtime share objects. An object is kept
 # only when no runtime source moved since that digest was taken.
+#
+# Under the `hot` import policy medaka_rt.c gives two objects (see CROSS-PARTITION
+# IMPORTING): the functions generated code inlines (-DMDK_HOT_ONLY), whose bitcode
+# is the same after an edit anywhere else in the runtime, and the rest
+# (-DMDK_HOT_ELSEWHERE).
 rt_objects() {
   _ro_opt="$1"; _ro_rtd="$2"; _ro_err="$3"
   _ro_hot=
@@ -1305,13 +1361,24 @@ rt_objects() {
   : > rtobjs; : > rttodo
   _ro_inc="$(printf '%s' "$GC_CFLAGS" | sed "s|$ROOT|<root>|g")"
   _ro_n=0
-  for _ro_src in "$_ro_rtd/medaka_rt.c" "$_ro_rtd"/vm/*.c "$_ro_rtd/medaka_process.c" "$_ro_rtd/medaka_stdio.c"; do
+  # One source a line, then what its compile defines beside $_ro_hot ("-": nothing).
+  : > rtsrcs
+  if [ -n "$_ro_hot" ]; then
+    printf '%s\n%s\n' "$_ro_rtd/medaka_rt.c" -DMDK_HOT_ONLY "$_ro_rtd/medaka_rt.c" -DMDK_HOT_ELSEWHERE >> rtsrcs
+  else
+    printf '%s\n%s\n' "$_ro_rtd/medaka_rt.c" - >> rtsrcs
+  fi
+  for _ro_src in "$_ro_rtd"/vm/*.c "$_ro_rtd/medaka_process.c" "$_ro_rtd/medaka_stdio.c"; do
+    printf '%s\n%s\n' "$_ro_src" - >> rtsrcs
+  done
+  while IFS= read -r _ro_src && IFS= read -r _ro_def; do
+    [ "$_ro_def" != - ] || _ro_def=
     _ro_obj="rt/$_ro_n.o"
     _ro_n=$(( _ro_n + 1 ))
     printf '%s\n' "$_ro_obj" >> rtobjs
     _ro_key=
     if [ -n "$PCG_OBJECT_CACHE_DIR" ]; then
-      _ro_key="$(pcg_key_text runtime-bitcode-v1 "$FP_RUNTIME" "$_ro_inc" -pthread "$_ro_opt" -flto=thin $_ro_hot $GC_SECTION_CFLAGS -c "$_ro_src" | pcg_digest)" || _ro_key=
+      _ro_key="$(pcg_key_text runtime-bitcode-v1 "$FP_RUNTIME" "$_ro_inc" -pthread "$_ro_opt" -flto=thin $_ro_hot $_ro_def $GC_SECTION_CFLAGS -c "$_ro_src" | pcg_digest)" || _ro_key=
     fi
     if [ -n "$_ro_key" ] \
        && [ -f "$PCG_OBJECT_CACHE_DIR/$_ro_key.o" ] && [ -f "$PCG_OBJECT_CACHE_DIR/$_ro_key.sha" ] \
@@ -1321,18 +1388,19 @@ rt_objects() {
       continue
     fi
     rm -f "$_ro_obj"
-    printf '%s\n%s\n%s\n' "$_ro_src" "$_ro_obj" "${_ro_key:--}" >> rttodo
-  done
+    printf '%s\n%s\n%s\n%s\n' "$_ro_src" "$_ro_obj" "${_ro_key:--}" "${_ro_def:--}" >> rttodo
+  done < rtsrcs
   [ -s rttodo ] || return 0
   # A pool of $MEDAKA_CODEGEN_JOBS workers, as the partitions are compiled.
   _ro_j=0
   while [ "$_ro_j" -lt "$MEDAKA_CODEGEN_JOBS" ]; do
     (
       _ro_k=0
-      while IFS= read -r _ro_src && IFS= read -r _ro_obj && IFS= read -r _ro_key; do
+      while IFS= read -r _ro_src && IFS= read -r _ro_obj && IFS= read -r _ro_key && IFS= read -r _ro_def; do
         if [ $(( _ro_k % MEDAKA_CODEGEN_JOBS )) = "$_ro_j" ]; then
-          # $_ro_hot and the GC flag vars are deliberately unquoted word lists.
-          "$CC" -pthread "$_ro_opt" -flto=thin $_ro_hot $GC_SECTION_CFLAGS $GC_CFLAGS -c "$_ro_src" -o "$_ro_obj" 2>"rt/err.$_ro_k" \
+          [ "$_ro_def" != - ] || _ro_def=
+          # $_ro_hot, $_ro_def and the GC flag vars are deliberately unquoted word lists.
+          "$CC" -pthread "$_ro_opt" -flto=thin $_ro_hot $_ro_def $GC_SECTION_CFLAGS $GC_CFLAGS -c "$_ro_src" -o "$_ro_obj" 2>"rt/err.$_ro_k" \
             && [ -s "$_ro_obj" ] || : > "rt/failed.$_ro_k"
         fi
         _ro_k=$(( _ro_k + 1 ))
@@ -1349,7 +1417,7 @@ rt_objects() {
   done
   # What was compiled was read after $FP_RUNTIME was taken.
   [ -n "$PCG_OBJECT_CACHE_DIR" ] && ! runtime_moved || return 0
-  while IFS= read -r _ro_src && IFS= read -r _ro_obj && IFS= read -r _ro_key; do
+  while IFS= read -r _ro_src && IFS= read -r _ro_obj && IFS= read -r _ro_key && IFS= read -r _ro_def; do
     [ "$_ro_key" != - ] || continue
     _ro_tmp="$(mktemp "$PCG_OBJECT_CACHE_DIR/.pcg.XXXXXXXXXX" 2>/dev/null)" || continue
     if cp "$_ro_obj" "$_ro_tmp.o" 2>/dev/null && pcg_digest < "$_ro_tmp.o" > "$_ro_tmp.sha" && [ -s "$_ro_tmp.sha" ]; then
@@ -1645,6 +1713,25 @@ unit_link() {
     "$CC" -pthread "$_uopt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           @objs entry.ll.o @rtobjs $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_uout" 2>>"$_uerr"
     _urc=$?
+    # MEDAKA_UNIT_IMPORTS=<file>: what lld compiles each unit against beside its own
+    # text, one `<unit's object> <module>` a line: the unit is compiled again whenever
+    # that module changes (see CROSS-PARTITION IMPORTING). The runtime's first object,
+    # the functions marked, is left out; every unit may read it. Asked of the linker
+    # itself, in a second link that stops at its index, and under the `hot` policy
+    # only: the other imports by design.
+    if [ "$_urc" = 0 ] && [ -n "${MEDAKA_UNIT_IMPORTS:-}" ] && [ -n "$UNIT_STORE" ] && [ "$PCG_IMPORT" = hot ]; then
+      mkdir -p imports
+      "$CC" -pthread "$_uopt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
+            @objs entry.ll.o @rtobjs $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o imports/out \
+            -Wl,--thinlto-index-only -Wl,--thinlto-emit-imports-files \
+            "-Wl,--thinlto-prefix-replace=$_uobjdir/;$PWD/imports/" 2>>"$_uerr" \
+        || { echo "units: the link that lists imports failed" >>"$_uerr"; exit 1; }
+      for _uf in imports/*.imports; do
+        [ -e "$_uf" ] || continue
+        _un="${_uf#imports/}"
+        sed -e '/^rt\/0\.o$/d' -e "s|^|${_un%.imports} |" "$_uf"
+      done > "$MEDAKA_UNIT_IMPORTS"
+    fi
     echo "  codegen: $PCG_PARTS_USED units and the entry; $(wc -l < tohash | tr -d ' ') lowered, $(( $(wc -l < todo | tr -d ' ') / 2 )) compiled, the entry $PCG_LAST, in $(( _ut1 - _ut0 ))s; ThinLTO link $(( $(date +%s) - _ut1 ))s."
     exit "$_urc"
   ) || return 1
@@ -1934,7 +2021,7 @@ module_store_evict() {
 #
 # The builder runs without the Core lint unless MEDAKA_CORE_LINT says otherwise. The
 # lint checks the passes of the compiler that runs it, and a one-stage build's
-# builder has this tree's passes (FP_CODEGEN) from an earlier build: a two-stage
+# builder has this tree's passes (FP_BACKEND) from an earlier build: a two-stage
 # build, which CI takes, lints the same passes over the same program in the
 # tree's own compiler (emit_graph). Off, the emit of
 # the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
@@ -2404,6 +2491,13 @@ else
     echo "stage B: package: $(cat "$PKG_DIR/summary")."
     if cmp -s "$PKG_DIR/package.o" "$PKG_O"; then
       echo "stage B: package: the same object as the one linked."
+    elif runtime_unvouched; then
+      # See THE RUNTIME IN ONE STAGE. The emitter is the binary this build linked.
+      echo "stage B: package: it differs from the one linked, whose emitter ran on another runtime/. The builder may then print other IR than this tree's emitter does, so this build starts again with two stages."
+      iface_drop
+      rm -f "$OUT_NEW"
+      rm -rf "$WORK"
+      exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
     else
       PKG_O="$PKG_DIR/package.o"
       LINK_B_T0="$(date +%s)"
@@ -2434,10 +2528,11 @@ else
   # Keep the package for the next one-stage link, under its key only when this
   # tree's emitter made it from sources that did not move.
   if [ "$CLI_STAMP_APPLIES" = "1" ] && [ -s "$PKG_O" ]; then
-    mkdir -p "$PKG_KEEP_DIR" && rm -f "$PKG_KEEP_DIR/key" \
+    mkdir -p "$PKG_KEEP_DIR" && rm -f "$PKG_KEEP_DIR/key" "$PKG_KEEP_RUNTIME" \
       && cp "$PKG_O" "$PKG_KEEP_DIR/package.o.new.$$" && mv "$PKG_KEEP_DIR/package.o.new.$$" "$PKG_KEEP_DIR/package.o" \
       && if [ "$CLI_FP" = "$FP_COMPILER" ] && { [ "$ONE_STAGE" = "1" ] || [ "$EMITTER_FP" = "$FP_FULL" ]; }; then
            printf '%s\n' "$PKG_KEY" > "$PKG_KEEP_DIR/key"
+           printf '%s\n' "$FP_RUNTIME" > "$PKG_KEEP_RUNTIME"
          fi
   fi
 fi
@@ -2531,8 +2626,9 @@ fi
 if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
    && [ "$CLI_FP" = "$FP_COMPILER" ] \
    && grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
-  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" \
+  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" "$BUILDER_BACKEND_STAMP" \
     && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
+    && printf '%s\n' "$FP_BACKEND" > "$BUILDER_BACKEND_STAMP" \
     && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" \
     && echo "builder: $OUT is kept as the builder of the one-stage builds after this one."
   # ...and of other trees with this code generator, when its sources are main's

@@ -13,8 +13,9 @@
 #      and sums reachable bytes per site;
 #   4. run `check` with the plain and the instrumented binary; their stdout must
 #      be byte identical, else the run is labelled INVALID;
-#   5. report the live series and, at three points, live bytes by allocating
-#      function and by module (retain_report.py).
+#   5. report the live series and, at the first, the middle, the last and the
+#      largest census, live bytes by allocating function and by module
+#      (retain_report.py).
 #
 # The header adds 8 bytes to every object, so live bytes read high by about
 # 8 x the object count; compare sites with each other, not with GC_PRINT_STATS.

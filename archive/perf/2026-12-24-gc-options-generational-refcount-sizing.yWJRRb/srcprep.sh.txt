@@ -1,0 +1,11 @@
+#!/bin/sh
+# srcprep.sh IN.ll OUTDIR [JOBS]: hoist allocas, promote them, insert the shadow-count operations.
+set -e
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+IN="$1"; OUT="$2"; J="${3:-4}"
+mkdir -p "$OUT"
+python3 "$W/scripts/shadow_rc/instrument.py" hoist "$IN" "$OUT/h.ll"
+opt-21 -passes=mem2reg,early-cse -S "$OUT/h.ll" -o "$OUT/m.ll"
+python3 "$W/scripts/shadow_rc/instrument.py" rc "$OUT/m.ll" "$OUT/rc.ll" -j "$J"
+opt-21 -passes=verify -disable-output "$OUT/rc.ll"
+echo "ok: $OUT/rc.ll"
