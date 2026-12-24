@@ -308,7 +308,9 @@ def read_transcript(path):
             final = event
         elif event.get("type") == "assistant":
             used[event["message"]["id"]] = event["message"].get("usage", {})
-        for block in (event.get("message") or {}).get("content") or []:
+        # A `system` event such as `permission_denied` carries its message as a string.
+        message = event.get("message")
+        for block in (message.get("content") if isinstance(message, dict) else None) or []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use":
