@@ -201,8 +201,8 @@ under decision-triage and can be undone by one default in `test/build_native_med
   on a store CI can keep.
 - Two binaries of one source are a way for a defect to show on the box and not in CI. The
   unit-built CLI printed the compiler's own IR byte for byte as the whole-program emitter
-  does when this was adopted; the check that repeats the comparison nightly is filed apart
-  from the change of default.
+  does when this was adopted, and `test/selfcompile_unit_build.sh` repeats the comparison
+  nightly, every unit lowered into an empty store.
 
 ## 7. The program record
 
