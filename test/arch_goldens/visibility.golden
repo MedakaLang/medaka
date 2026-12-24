@@ -4,7 +4,7 @@ visibility.frontend.ast_codec	10
 visibility.frontend.parser	3
 visibility.frontend.visibility	26
 visibility.ir.sexp	5
-visibility.tools.doc	12
+visibility.tools.doc	13
 visibility.tools.fmt	2
 visibility.tools.lint_index	4
 visibility.tools.lint_rule_dead_code	2

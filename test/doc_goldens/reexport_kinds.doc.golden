@@ -1,0 +1,36 @@
+# reexport_kinds
+
+Re-exports of each kind of name.
+
+## `Box`
+
+```
+data Box a  -- abstract: the constructors are not exported
+```
+
+## `Shut`
+
+```
+interface Shut f
+  shut : f a -> f a
+```
+
+## `Step`
+
+```
+type Step a = a -> Option a
+```
+
+## `Two`
+
+```
+data Two
+  = Two Int Int
+```
+
+## `unbox`
+
+```
+unbox : Box a -> a
+```
+
