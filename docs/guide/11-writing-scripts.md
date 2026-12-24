@@ -288,9 +288,9 @@ On Linux the policy also holds the programs the script starts. `medaka run
 --policy` gives it to the kernel, so `printf` and `sh`, and whatever they start
 in turn, read and write only the files the policy grants and the system's own
 directories, and open no network socket unless it grants `Net`. A command that
-needs a temporary file, such as a compiler or `mktemp`, fails until the policy
-grants a directory to write and `TMPDIR` names it. `--no-confine` runs the
-script without the kernel's part.
+needs a temporary file, such as a compiler or `mktemp`, has a directory made
+for the run: `TMPDIR` names it, and it is removed when the run ends.
+`--no-confine` runs the script without the kernel's part.
 [What the Check Guarantees](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 says exactly what the kernel admits.
 

@@ -213,6 +213,15 @@ to the elements, by the runtime.
   to) and use `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
   `/dev/urandom` and `/dev/tty`. A run granted `Exec` may execute what is in
   the first four.
+- Every run has a temporary directory of its own, made new for it under
+  `TMPDIR` (or `/tmp`) and open to its user alone. `TMPDIR` names it from the
+  program's first step, so a compiler, `mktemp` or a large `sort` the run
+  starts has a place to work. A started program may read and write there,
+  make a link there only with `FileLink`, and execute nothing there. The
+  directory and whatever is left in it are removed when the run ends. The
+  run's own calls are judged against the policy as before, so the program
+  itself writes there only what `FileWrite` admits. A run that cannot be given
+  the directory does not start.
 
 It is narrower than the policy in these:
 
@@ -241,9 +250,6 @@ What the kernel does not hold:
   this; the profile does not yet ask them to.
 - **Device calls before Linux 6.10.** On an older kernel a started program can
   make a device-control call on a device file it can open.
-- **A place for temporary files.** `/tmp` is in no profile unless the policy
-  grants it, so a compiler, `mktemp` or a large `sort` fails until the policy
-  grants a directory to write and `TMPDIR` names it.
 - **A program for another machine.** A 32-bit program on a 64-bit kernel does
   not run under a policy: the system-call filter reads one calling convention
   and refuses the others. `io_uring` is refused as well.
@@ -255,6 +261,13 @@ They run none of the program's code. The system-call filter covers every
 thread, and it is what keeps a started program from writing this process's
 memory to steer one of them; `/proc`, the other way to that memory, is never
 writable under a profile.
+
+The process that removes the temporary directory is outside the profile as
+well: once held, the run cannot remove a directory it was given. It is started
+before the program is loaded, shares no memory with the run, and takes nothing
+from it but the directory's contents, which it removes by descriptor without
+following a link. A program the run left running loses its temporary files
+when the run ends.
 
 ## What the guarantee rests on
 
