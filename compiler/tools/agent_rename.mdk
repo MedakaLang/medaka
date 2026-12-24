@@ -53,6 +53,7 @@ import tools.agent_symbols.{
   projectSources,
   reachedWith,
   refField,
+  readersOnce,
   references,
   siteOrder,
   snapshotRoot,
@@ -97,22 +98,52 @@ refuse code why places =
 
 {- | The uses of a field's name that read the field of [target], among those the index
    cannot tell from another record's: what [check] says of the project with the field
-   renamed, as a rename of it decides them.  Nothing is written. -}
+   renamed, as a rename of it decides them.  Nothing is written.  `None` where the
+   checks decide nothing. -}
 export
 readersOf : (List FileEdit -> <IO> FieldCheck) ->
   Snapshot ->
   Target ->
-  <IO> Result Refusal (List Site)
+  <IO> Option (List Site)
 readersOf check snap target =
   let targets = withTwin snap target
   let old = nameOf target
   -- A name no record is likely to have: one a reached record has is refused.
   let new = "\{old}Zq7"
-  do
-    undecided <- checkFields snap targets new
-    match undecided
-      [] => Ok []
-      _ => decided check (editsOf snap targets old new) (old, new) undecided
+  match checkFields snap targets new
+    Err _ => None
+    Ok [] => Some []
+    Ok undecided => toOption (readOnce check snap target (old, new) undecided)
+
+-- The uses among [undecided] that read the field [target], decided once for the
+-- sources of [snap]: which they are does not depend on the new name.  A refusal is
+-- not kept, since its text is about one rename.
+readOnce : (List FileEdit -> <IO> FieldCheck) ->
+  Snapshot ->
+  Target ->
+  (String, String) ->
+  List Site ->
+  <IO> Result Refusal (List Site)
+readOnce check snap target (old, new) undecided =
+  let fresh _ =
+    decided
+      check
+      (editsOf snap (withTwin snap target) old new)
+      (old, new)
+      undecided
+  match target
+    OfLocal _ _ => fresh ()
+    OfSymbol s =>
+      let refusal = Ref None
+      let known = readersOnce snap s (_ => match fresh ()
+        Ok read => Some read
+        Err r =>
+          refusal := Some r
+          None)
+      match (known, !refusal)
+        (Some read, _) => Ok read
+        (None, Some r) => Err r
+        (None, None) => fresh ()
 
 -- The rename of [target] to [new] over the project of [snap], whose standard library is
 -- at [stdlibDir].  [check] is the compiler's word on the project with edits made, which
@@ -138,7 +169,7 @@ planRename check stdlibDir snap target new =
     undecided <- checkFields snap targets new
     read <- match undecided
       [] => Ok []
-      _ => decided check (editsOf snap targets old new) (old, new) undecided
+      _ => readOnce check snap target (old, new) undecided
     edits <- editsOf snap targets old new read
     let byUse = not (isEmpty undecided) || sharesKey snap targets
     verified stdlibDir snap targets (old, new) byUse edits

@@ -1,5 +1,5 @@
 # META
-source_lines=600
+source_lines=598
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_edits.mdk — the MCP tool that changes sources, medaka_rename: its
@@ -20,8 +20,8 @@ import support.path.{hostTextAt}
 import support.source_index.{SourceIndex, indexSource}
 import tools.agent_rename.{Refusal(..), Rename(..), planRename, readersOf}
 import tools.agent_symbols.{
-  Coverage(..), Session, Site, Snapshot, Target(..), coverageOf, isCurrent,
-  readersOnce, snapshotRoot, sourceText
+  Coverage(..), Session, Site, Snapshot, Target, coverageOf, isCurrent,
+  snapshotRoot, sourceText
 }
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkChange}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
@@ -448,11 +448,9 @@ renameReply session toolchain args =
    check reads. -}
 export
 fieldReaders : Toolchain -> Snapshot -> Target -> <IO> Option (List Site)
-fieldReaders _ _ (OfLocal _ _) = None
-fieldReaders toolchain snap (target@(OfSymbol s)) =
+fieldReaders toolchain snap target =
   let check = renameCheck toolchain snap defaultLimit (Ref None)
-  readersOnce snap s (_ =>
-    toOption (readersOf (fieldCheck << check) snap target))
+  readersOf (fieldCheck << check) snap target
 
 -- The check of a rename's edits.  A rename of a field asks for the check of several
 -- sets of edits, and the answer needs that of the last, which [last] keeps.
@@ -612,7 +610,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
 (DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" true) (mem "Rename" true) (mem "planRename" false) (mem "readersOf" false))))
-(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Site" false) (mem "Snapshot" false) (mem "Target" true) (mem "coverageOf" false) (mem "isCurrent" false) (mem "readersOnce" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Site" false) (mem "Snapshot" false) (mem "Target" false) (mem "coverageOf" false) (mem "isCurrent" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ChangeCheck" true) (mem "Toolchain" true) (mem "checkChange" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "Unclear" true))))
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true))))
@@ -680,8 +678,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DTypeSig true "renameReply" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
 (DFunDef false "renameReply" ((PVar "session") (PVar "toolchain") (PVar "args")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "textField") (ELit (LString "newName"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "targetOfCall") (ELit (LString "medaka_rename"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "argumentError") (ELit (LString "medaka_rename: missing argument — give 'newName'")))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "argumentError") (EVar "why"))) (arm (PTuple (PCon "Some" (PVar "new")) (PCon "Ok" (PTuple (PVar "snap") (PVar "target")))) () (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EApp (EVar "limitOf") (EVar "args"))) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "planRename") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EVar "stdlibDir")) (EVar "snap")) (EVar "target")) (EVar "new")) (arm (PCon "Err" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "refused") (EFieldAccess (EVar "r") "rfCode")) (EFieldAccess (EVar "r") "rfWhy")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "location") (EVar "snap")) (EVar "documentUri"))) (EFieldAccess (EVar "r") "rfPlaces"))) (EListLit))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EApp (EApp (EVar "renamed") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "dryRun"))) (EVar "False")) (EVar "args"))) (EVar "plan")) (EApp (EVar "check") (EFieldAccess (EVar "plan") "rnEdits"))))))))))))
 (DTypeSig true "fieldReaders" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Site"))))))))
-(DFunDef false "fieldReaders" (PWild PWild (PCon "OfLocal" PWild PWild)) (EVar "None"))
-(DFunDef false "fieldReaders" ((PVar "toolchain") (PVar "snap") (PAs "target" (PCon "OfSymbol" (PVar "s")))) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "defaultLimit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EApp (EVar "readersOnce") (EVar "snap")) (EVar "s")) (ELam (PWild) (EApp (EVar "toOption") (EApp (EApp (EApp (EVar "readersOf") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EVar "snap")) (EVar "target"))))))))
+(DFunDef false "fieldReaders" ((PVar "toolchain") (PVar "snap") (PVar "target")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "defaultLimit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EApp (EVar "readersOf") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EVar "snap")) (EVar "target")))))
 (DTypeSig false "renameCheck" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "ChangeCheck")))) (TyFun (TyApp (TyCon "List") (TyCon "FileEdit")) (TyEffect ("IO") None (TyCon "ChangeCheck"))))))))
 (DFunDef false "renameCheck" ((PVar "toolchain") (PVar "snap") (PVar "limit") (PVar "last") (PVar "edits")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "fePath") (EFieldAccess (EVar "e") "feAfter")))) (EVar "edits"))) (DoExpr (EMatch (EUnOp "!" (EVar "last")) (arm (PCon "Some" (PTuple (PVar "held") (PVar "check"))) ((GBool (EBinOp "==" (EVar "held") (EVar "texts")))) (EVar "check")) (arm PWild () (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EApp (EVar "checkChange") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EApp (EVar "movesOf") (EVar "edits"))) (EVar "edits"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "last")) (EApp (EVar "Some") (ETuple (EVar "texts") (EVar "check"))))) (DoExpr (EVar "check"))))))))
 (DTypeSig false "errorsAmong" (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))
@@ -708,7 +705,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
 (DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" true) (mem "Rename" true) (mem "planRename" false) (mem "readersOf" false))))
-(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Site" false) (mem "Snapshot" false) (mem "Target" true) (mem "coverageOf" false) (mem "isCurrent" false) (mem "readersOnce" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Site" false) (mem "Snapshot" false) (mem "Target" false) (mem "coverageOf" false) (mem "isCurrent" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
 (DUse false (UseGroup ("tools" "change_check") ((mem "ChangeCheck" true) (mem "Toolchain" true) (mem "checkChange" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Delta" true) (mem "Finding" true) (mem "Unclear" true))))
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true))))
@@ -776,8 +773,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DTypeSig true "renameReply" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
 (DFunDef false "renameReply" ((PVar "session") (PVar "toolchain") (PVar "args")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "textField") (ELit (LString "newName"))) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "targetOfCall") (ELit (LString "medaka_rename"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "argumentError") (ELit (LString "medaka_rename: missing argument — give 'newName'")))) (arm (PTuple PWild (PCon "Err" (PVar "why"))) () (EApp (EVar "argumentError") (EVar "why"))) (arm (PTuple (PCon "Some" (PVar "new")) (PCon "Ok" (PTuple (PVar "snap") (PVar "target")))) () (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EApp (EVar "limitOf") (EVar "args"))) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "planRename") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EVar "stdlibDir")) (EVar "snap")) (EVar "target")) (EVar "new")) (arm (PCon "Err" (PVar "r")) () (EApp (EApp (EApp (EApp (EVar "refused") (EFieldAccess (EVar "r") "rfCode")) (EFieldAccess (EVar "r") "rfWhy")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "location") (EVar "snap")) (EVar "documentUri"))) (EFieldAccess (EVar "r") "rfPlaces"))) (EListLit))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EApp (EApp (EVar "renamed") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "dryRun"))) (EVar "False")) (EVar "args"))) (EVar "plan")) (EApp (EVar "check") (EFieldAccess (EVar "plan") "rnEdits"))))))))))))
 (DTypeSig true "fieldReaders" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Site"))))))))
-(DFunDef false "fieldReaders" (PWild PWild (PCon "OfLocal" PWild PWild)) (EVar "None"))
-(DFunDef false "fieldReaders" ((PVar "toolchain") (PVar "snap") (PAs "target" (PCon "OfSymbol" (PVar "s")))) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "defaultLimit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EApp (EVar "readersOnce") (EVar "snap")) (EVar "s")) (ELam (PWild) (EApp (EVar "toOption") (EApp (EApp (EApp (EVar "readersOf") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EVar "snap")) (EVar "target"))))))))
+(DFunDef false "fieldReaders" ((PVar "toolchain") (PVar "snap") (PVar "target")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "renameCheck") (EVar "toolchain")) (EVar "snap")) (EVar "defaultLimit")) (EApp (EVar "Ref") (EVar "None")))) (DoExpr (EApp (EApp (EApp (EVar "readersOf") (EBinOp "<<" (EVar "fieldCheck") (EVar "check"))) (EVar "snap")) (EVar "target")))))
 (DTypeSig false "renameCheck" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "ChangeCheck")))) (TyFun (TyApp (TyCon "List") (TyCon "FileEdit")) (TyEffect ("IO") None (TyCon "ChangeCheck"))))))))
 (DFunDef false "renameCheck" ((PVar "toolchain") (PVar "snap") (PVar "limit") (PVar "last") (PVar "edits")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EFieldAccess (EVar "e") "fePath") (EFieldAccess (EVar "e") "feAfter")))) (EVar "edits"))) (DoExpr (EMatch (EUnOp "!" (EVar "last")) (arm (PCon "Some" (PTuple (PVar "held") (PVar "check"))) ((GBool (EBinOp "==" (EVar "held") (EVar "texts")))) (EVar "check")) (arm PWild () (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EApp (EVar "checkChange") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EApp (EVar "movesOf") (EVar "edits"))) (EVar "edits"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "last")) (EApp (EVar "Some") (ETuple (EVar "texts") (EVar "check"))))) (DoExpr (EVar "check"))))))))
 (DTypeSig false "errorsAmong" (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))
