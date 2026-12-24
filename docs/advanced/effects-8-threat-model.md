@@ -531,9 +531,11 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   to supply an authority, so at run time each grants its whole domain. The
   declaration that reaches one is still held to its declared row by the
   compiler. [Chapter V](effects-5-data.md) introduces existentials.
-- **The wasm host's file check.** It makes the comparison native makes, in a
-  file system that has no symbolic links, with Linux's path-length limit on
-  every platform.
+- **The wasm host's file check.** It makes the comparison native makes, with
+  Linux's path-length limit on every platform. In a browser the file system
+  is the host's own and has no symbolic links. Under node it is the real one:
+  the host checks a path and then makes the call by that path, so a bound
+  has the gap there that it has on macOS ("Known holes").
 - **A panic.** A program that panics writes one message to standard error and
   exits, with or without the `Stderr` label.
 - **What has no label at all.** Writing to a `Ref`, ending the process with
@@ -678,6 +680,11 @@ These are open, and each is the thing to search the tracker for.
   file compare it with the name read again. Where a file system ignores
   case, an open file is judged under the spelling the file system stores, so
   a grant has to use that spelling.
+
+  The tree evaluator, `medaka run --engine eval`, checks a name and then
+  makes the call by that name on every system, so a bound inside the program
+  has the macOS gap there. Under `run --policy` on Linux the kernel holds it
+  to the manifest as it holds the other engine.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for

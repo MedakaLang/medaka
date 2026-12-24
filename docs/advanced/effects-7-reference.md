@@ -123,7 +123,10 @@ search for.
   host before it looks it up, in lower case and without a final dot. Which
   address the name leads to is not checked. A URL given to `fetchText` is checked
   as it is written, and a redirect is followed only when the `Net` authority
-  leaves no URL out.
+  leaves no URL out. An IPv4 address is written as four decimal numbers: the
+  socket calls and `fetchText` refuse `127.1`, `010.0.0.1` and the other
+  spellings a resolver or a URL parser would read as an IPv4 address. An IPv6
+  address is judged as it is written, one that holds an IPv4 address included.
 - **An `Exec` bound says which program file starts, and nothing about what it
   does.** The runtime checks the real file, after the `PATH` search and with
   links resolved. The started program is not confined. A file that something
