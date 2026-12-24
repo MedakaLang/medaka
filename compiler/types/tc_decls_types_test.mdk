@@ -342,6 +342,30 @@ test "a constrained type converts as its body" =
 
 -- ── effect parameters and authority qualifiers ────────────────────────────
 
+test "an alias's joined qualifier is judged where the alias is declared" =
+  let labels =
+    "effect Web1 Product (Host : Prefix, Method : Set)\neffect Dir Prefix\n"
+  expectAll
+    [
+      expectEqual
+        ["T-AUTHORITY-DOMAIN"]
+        (srcCodes
+          "\{labels}type A (p : Authority Web1) (q : Authority Dir) = String @(p | q)\n"),
+      expectEqual
+        ["T-EFFECT-PARAM"]
+        (srcCodes
+          "\{labels}type K (p : Authority Dir) = String @(p | Host=\"a.com/*\")\n"),
+      -- one domain, and a literal of that domain
+      expectEqual
+        []
+        (srcCodes
+          "\{labels}type J (p : Authority Dir) (q : Authority Dir) = String @(p | q | \"cfg/*\")\n"),
+      expectEqual
+        []
+        (srcCodes
+          "\{labels}type W (p : Authority Web1) = String @(p | Host=\"a.com/*\")\n"),
+    ]
+
 test "a parameter on an atomic label is T-EFFECT-PARAM" =
   expectEqual ["T-EFFECT-PARAM"] (srcCodes "h : Int -> <Stdout \"x\"> Unit\n")
 

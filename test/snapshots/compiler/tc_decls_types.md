@@ -1,5 +1,5 @@
 # META
-source_lines=3151
+source_lines=3174
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -470,11 +470,22 @@ checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, d
         checkDeclAuthorityDomains mctx heads bs (payloadAstTypes payload))
     ()
     (zipCtorBinders ctors bss)
-checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) = checkDeclAuthorityDomains
-  mctx
-  (flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks))
-  []
-  [rhs]
+-- An alias's right-hand side elaborates only where the alias is used, so its
+-- qualifiers are judged here too, as a signature's are.
+checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
+  let heads = flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks)
+  checkDeclAuthorityDomains mctx heads [] [rhs]
+  let domains = heads ++ binderDomainsIn mctx.mcGraph rhs
+  let domainOf n = lookupAssoc n domains
+  each
+    ((loc, why) => pushTypeErrorAt mctx TAuthorityDomain loc why)
+    (joinDomainProblems domainOf rhs)
+  each
+    ((terms, loc) =>
+      each
+        (pushTypeErrorOncePerSite mctx TEffectParam loc)
+        (qualifierLiteralProblems domainOf terms))
+    (writtenQualifierTerms rhs)
 checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
   mctx
   (flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks))
@@ -1324,27 +1335,22 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
         (fst q))
     ()
     (writtenQualifiers ty)
-  fold
-    (_ q =>
-      let tops =
-        flatMap
-          (n => match lookupAssoc n sv.svAuths
-            Some cell => [authvarDomain cell]
-            None => [])
-          (fst q)
-      match tops
-        top :: rest =>
-          if allList (sameDomainTop top) rest then
-            ()
-          else
-            pushTypeErrorAt
-              mctx
-              TAuthorityDomain
-              (orElseLoc (snd q) (firstTyLoc ty))
-              (joinDomainMsg (fst q))
-        [] => ())
-    ()
-    (writtenQualifiers ty)
+  each
+    ((loc, why) => pushTypeErrorAt mctx TAuthorityDomain loc why)
+    (joinDomainProblems
+      (n => map (cell => authvarDomain cell) (lookupAssoc n sv.svAuths))
+      ty)
+
+-- The names a joined qualifier of [t] writes share one domain; [domainOf] gives a
+-- name's.  Each qualifier that does not, at its span.
+joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
+joinDomainProblems domainOf t =
+  filterMap
+    (q => match filterMap domainOf (fst q)
+      top :: rest if not (allList (sameDomainTop top) rest) =>
+        Some (orElseLoc (snd q) (firstTyLoc t), joinDomainMsg (fst q))
+      _ => None)
+    (writtenQualifiers t)
 
 -- First occurrence of each name, keeping its span.
 dedupLocated : List (String, Option Loc) ->
@@ -1361,14 +1367,21 @@ dedupLocated ((n, l) :: rest) acc =
 
 -- Every qualifier the type writes, its names with its span.
 writtenQualifiers : Ty -> List (List String, Option Loc)
-writtenQualifiers (TyQual t ps l) = (authTermNames ps, l) :: writtenQualifiers t
-writtenQualifiers (TyEffect _ _ t) = writtenQualifiers t
-writtenQualifiers (TyApp a b) = writtenQualifiers a ++ writtenQualifiers b
-writtenQualifiers (TyFun a b) = writtenQualifiers a ++ writtenQualifiers b
-writtenQualifiers (TyTuple ts) = flatMap writtenQualifiers ts
-writtenQualifiers (TyConstrained _ t) = writtenQualifiers t
-writtenQualifiers (TyNamed _ t _) = writtenQualifiers t
-writtenQualifiers (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+writtenQualifiers t =
+  map (q => (authTermNames (fst q), snd q)) (writtenQualifierTerms t)
+
+-- Every qualifier the type writes, its terms with its span.
+writtenQualifierTerms : Ty -> List (List EffParamTy, Option Loc)
+writtenQualifierTerms (TyQual t ps l) = (ps, l) :: writtenQualifierTerms t
+writtenQualifierTerms (TyEffect _ _ t) = writtenQualifierTerms t
+writtenQualifierTerms (TyApp a b) =
+  writtenQualifierTerms a ++ writtenQualifierTerms b
+writtenQualifierTerms (TyFun a b) =
+  writtenQualifierTerms a ++ writtenQualifierTerms b
+writtenQualifierTerms (TyTuple ts) = flatMap writtenQualifierTerms ts
+writtenQualifierTerms (TyConstrained _ t) = writtenQualifierTerms t
+writtenQualifierTerms (TyNamed _ t _) = writtenQualifierTerms t
+writtenQualifierTerms (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The names written in authority position, atom parameters and qualifiers,
 -- each with the span of the atom or qualifier that writes it.
@@ -1679,39 +1692,49 @@ qualifyByTerms mctx etbl ps loc t =
   match lits
     [] => qualifyByAll etbl names t
     _ =>
-      let cells =
-        flatMap
-          (n => match lookupAssoc n etbl.svAuths
-            Some cell => [cell]
-            None => [])
-          names
+      let cells = filterMap (n => lookupAssoc n etbl.svAuths) names
       if listLen cells /= listLen names then
         t
       else
-        let top = match cells
-          cell :: _ => authvarDomain cell
-          [] => literalDomainTop lits
-        let src = qualifierSource escStr ps
-        let problems =
-          if isEmptyL cells && anyList isEPProduct lits then
-            [
-              "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`",
-            ]
-          else
-            writtenTermProblems "qualifier" top lits
-        fold
-          (_ why =>
-            pushTypeErrorOncePerSite
-              mctx
-              TEffectParam
-              loc
-              "invalid authority in the qualifier `\{src}`: \{why}")
-          ()
-          problems
+        each
+          (pushTypeErrorOncePerSite mctx TEffectParam loc)
+          (qualifierLiteralProblems
+            (n => map (cell => authvarDomain cell) (lookupAssoc n etbl.svAuths))
+            ps)
+        let top =
+          qualifierDomainTop (map (cell => authvarDomain cell) cells) lits
         TQual
           t
           (authJoinAll
             (map AVar cells ++ map (p => AConst (writtenParam top p)) lits))
+
+-- The domain a qualifier's literals are read in: its names' (the first of [tops]), or
+-- without a name the one the literals' shape gives.
+qualifierDomainTop : List Param -> List EffParamTy -> Param
+qualifierDomainTop (top :: _) _ = top
+qualifierDomainTop [] lits = literalDomainTop lits
+
+-- Each literal term of a written qualifier is an element of the qualifier's domain.
+-- A name [domainOf] knows no domain for is reported where names are.
+qualifierLiteralProblems : (String -> Option Param) ->
+  List EffParamTy ->
+  List String
+qualifierLiteralProblems domainOf ps =
+  let names = authTermNames ps
+  let tops = filterMap domainOf names
+  let lits = filterList (p => not (isEPName p)) ps
+  if isEmptyL lits || listLen tops /= listLen names then
+    []
+  else
+    let problems =
+      if isEmptyL tops && anyList isEPProduct lits then
+        [
+          "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`",
+        ]
+      else
+        writtenTermProblems "qualifier" (qualifierDomainTop tops lits) lits
+    let src = qualifierSource escStr ps
+    map (why => "invalid authority in the qualifier `\{src}`: \{why}") problems
 
 -- The domain a qualifier that names no binder is written in, read from its
 -- literals' shape: a set is a Set domain's element, and anything else a
@@ -3237,7 +3260,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "checkDeclAuthorityUsesDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Decl") (TyCon "Unit"))))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "checkDeclAuthorityUsesDecl") (EVar "mctx")) (EVar "d")))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DData" ((rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "ctors")) (rf "dataCtorBinders" (PVar "bss"))) false)) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "cb")) (EMatch (EVar "cb") (arm (PTuple (PCon "Variant" PWild (PVar "payload")) (PVar "bs")) () (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EVar "heads")) (EVar "bs")) (EApp (EVar "payloadAstTypes") (EVar "payload"))))))) (ELit LUnit)) (EApp (EApp (EVar "zipCtorBinders") (EVar "ctors")) (EVar "bss"))))))
-(DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DTypeAlias" ((rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs"))) false)) (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EApp (EApp (EVar "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (EListLit)) (EListLit (EVar "rhs"))))
+(DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DTypeAlias" ((rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs"))) false)) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EVar "heads")) (EListLit)) (EListLit (EVar "rhs")))) (DoLet false false (PVar "domains") (EBinOp "++" (EVar "heads") (EApp (EApp (EVar "binderDomainsIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "rhs")))) (DoLet false true (PVar "domainOf") (ELam ((PVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "domains")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "loc") (PVar "why"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EVar "why")))) (EApp (EApp (EVar "joinDomainProblems") (EVar "domainOf")) (EVar "rhs")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "terms") (PVar "loc"))) (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc"))) (EApp (EApp (EVar "qualifierLiteralProblems") (EVar "domainOf")) (EVar "terms"))))) (EApp (EVar "writtenQualifierTerms") (EVar "rhs"))))))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DNewtype" ((rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeCtorBinders" (PVar "bs")) (rf "newtypeFieldTy" (PVar "t"))) false)) (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EApp (EApp (EVar "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (EVar "bs")) (EListLit (EVar "t"))))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "_mctx") PWild) (ELit LUnit))
 (DTypeSig false "checkDeclAuthorityDomains" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit"))))))
@@ -3387,19 +3410,23 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "reportUnboundAuthorityNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyCon "Unit")))))
 (DFunDef false "reportUnboundAuthorityNames" ((PVar "mctx") (PVar "ty") (PVar "sv")) (EApp (EApp (EApp (EApp (EVar "reportUnboundAuthorityNamesAs") (EVar "binderNoDomainMsg")) (EVar "mctx")) (EVar "ty")) (EVar "sv")))
 (DTypeSig false "reportUnboundAuthorityNamesAs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyCon "Unit"))))))
-(DFunDef false "reportUnboundAuthorityNamesAs" ((PVar "unboundArgument") (PVar "mctx") (PVar "ty") (PVar "sv")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "namedArgTypes") (EVar "ty"))) (DoLet false false (PVar "domains") (EApp (EVar "namedArgDomains") (EVar "ty"))) (DoLet false false (PVar "nested") (EApp (EVar "argumentNamesWithin") (EVar "ty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "use")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "fst") (EVar "use"))) (DoLet false false (PVar "loc") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "use"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths"))) (ELit LUnit) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EBinOp "&&" (EApp (EVar "isStringTy") (EVar "a")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "namesAtomicDomain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "domains")) (EVar "n")))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EApp (EVar "unboundArgument") (EVar "n"))) (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "nested")) (EApp (EVar "nestedBinderMsg") (EVar "n")) (EApp (EVar "nameNotAuthorityMsg") (EVar "n"))))))))))) (ELit LUnit)) (EApp (EApp (EVar "dedupLocated") (EApp (EApp (EVar "authorityNamesWritten") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "q")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EApp (EVar "isStringTy") (EVar "a")) (ELit LUnit) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityBinder")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EApp (EVar "qualifierBinderTypeMsg") (EVar "n")) (EApp (EVar "ppTy") (EVar "a")))))) (arm (PCon "None") () (ELit LUnit))))) (ELit LUnit)) (EApp (EVar "fst") (EVar "q"))))) (ELit LUnit)) (EApp (EVar "writtenQualifiers") (EVar "ty")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "q")) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths")) (arm (PCon "Some" (PVar "cell")) () (EListLit (EApp (EVar "authvarDomain") (EVar "cell")))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "fst") (EVar "q")))) (DoExpr (EMatch (EVar "tops") (arm (PCons (PVar "top") (PVar "rest")) () (EIf (EApp (EApp (EVar "allList") (EApp (EVar "sameDomainTop") (EVar "top"))) (EVar "rest")) (ELit LUnit) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EVar "joinDomainMsg") (EApp (EVar "fst") (EVar "q")))))) (arm (PList) () (ELit LUnit))))))) (ELit LUnit)) (EApp (EVar "writtenQualifiers") (EVar "ty"))))))
+(DFunDef false "reportUnboundAuthorityNamesAs" ((PVar "unboundArgument") (PVar "mctx") (PVar "ty") (PVar "sv")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "namedArgTypes") (EVar "ty"))) (DoLet false false (PVar "domains") (EApp (EVar "namedArgDomains") (EVar "ty"))) (DoLet false false (PVar "nested") (EApp (EVar "argumentNamesWithin") (EVar "ty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "use")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "fst") (EVar "use"))) (DoLet false false (PVar "loc") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "use"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths"))) (ELit LUnit) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EBinOp "&&" (EApp (EVar "isStringTy") (EVar "a")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "namesAtomicDomain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "domains")) (EVar "n")))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EApp (EVar "unboundArgument") (EVar "n"))) (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "nested")) (EApp (EVar "nestedBinderMsg") (EVar "n")) (EApp (EVar "nameNotAuthorityMsg") (EVar "n"))))))))))) (ELit LUnit)) (EApp (EApp (EVar "dedupLocated") (EApp (EApp (EVar "authorityNamesWritten") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "q")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EApp (EVar "isStringTy") (EVar "a")) (ELit LUnit) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityBinder")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EApp (EVar "qualifierBinderTypeMsg") (EVar "n")) (EApp (EVar "ppTy") (EVar "a")))))) (arm (PCon "None") () (ELit LUnit))))) (ELit LUnit)) (EApp (EVar "fst") (EVar "q"))))) (ELit LUnit)) (EApp (EVar "writtenQualifiers") (EVar "ty")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "loc") (PVar "why"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EVar "why")))) (EApp (EApp (EVar "joinDomainProblems") (ELam ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "cell")) (EApp (EVar "authvarDomain") (EVar "cell")))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths"))))) (EVar "ty"))))))
+(DTypeSig false "joinDomainProblems" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))))
+(DFunDef false "joinDomainProblems" ((PVar "domainOf") (PVar "t")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "q")) (EMatch (EApp (EApp (EVar "filterMap") (EVar "domainOf")) (EApp (EVar "fst") (EVar "q"))) (arm (PCons (PVar "top") (PVar "rest")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "sameDomainTop") (EVar "top"))) (EVar "rest"))))) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "joinDomainMsg") (EApp (EVar "fst") (EVar "q")))))) (arm PWild () (EVar "None"))))) (EApp (EVar "writtenQualifiers") (EVar "t"))))
 (DTypeSig false "dedupLocated" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "dedupLocated" ((PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
 (DFunDef false "dedupLocated" ((PCons (PTuple (PVar "n") (PVar "l")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "acc"))) (EApp (EApp (EVar "dedupLocated") (EVar "rest")) (EVar "acc")) (EApp (EApp (EVar "dedupLocated") (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EVar "l")) (EVar "acc")))))
 (DTypeSig false "writtenQualifiers" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "writtenQualifiers" ((PCon "TyQual" (PVar "t") (PVar "ps") (PVar "l"))) (EBinOp "::" (ETuple (EApp (EVar "authTermNames") (EVar "ps")) (EVar "l")) (EApp (EVar "writtenQualifiers") (EVar "t"))))
-(DFunDef false "writtenQualifiers" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "writtenQualifiers") (EVar "t")))
-(DFunDef false "writtenQualifiers" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifiers") (EVar "a")) (EApp (EVar "writtenQualifiers") (EVar "b"))))
-(DFunDef false "writtenQualifiers" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifiers") (EVar "a")) (EApp (EVar "writtenQualifiers") (EVar "b"))))
-(DFunDef false "writtenQualifiers" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EVar "writtenQualifiers")) (EVar "ts")))
-(DFunDef false "writtenQualifiers" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "writtenQualifiers") (EVar "t")))
-(DFunDef false "writtenQualifiers" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "writtenQualifiers") (EVar "t")))
-(DFunDef false "writtenQualifiers" ((POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
+(DFunDef false "writtenQualifiers" ((PVar "t")) (EApp (EApp (EVar "map") (ELam ((PVar "q")) (ETuple (EApp (EVar "authTermNames") (EApp (EVar "fst") (EVar "q"))) (EApp (EVar "snd") (EVar "q"))))) (EApp (EVar "writtenQualifierTerms") (EVar "t"))))
+(DTypeSig false "writtenQualifierTerms" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyQual" (PVar "t") (PVar "ps") (PVar "l"))) (EBinOp "::" (ETuple (EVar "ps") (EVar "l")) (EApp (EVar "writtenQualifierTerms") (EVar "t"))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "writtenQualifierTerms") (EVar "t")))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifierTerms") (EVar "a")) (EApp (EVar "writtenQualifierTerms") (EVar "b"))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifierTerms") (EVar "a")) (EApp (EVar "writtenQualifierTerms") (EVar "b"))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EVar "writtenQualifierTerms")) (EVar "ts")))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "writtenQualifierTerms") (EVar "t")))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "writtenQualifierTerms") (EVar "t")))
+(DFunDef false "writtenQualifierTerms" ((POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig false "authorityNamesWritten" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "authorityNamesWritten" ((PVar "gctx") (PCon "TyQual" (PVar "t") (PVar "ps") (PVar "l"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "l")))) (EApp (EVar "authTermNames") (EVar "ps"))) (EApp (EApp (EVar "authorityNamesWritten") (EVar "gctx")) (EVar "t"))))
 (DFunDef false "authorityNamesWritten" ((PVar "gctx") (PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "atomAuthorityName") (EVar "gctx"))) (EVar "atoms")) (EApp (EApp (EVar "authorityNamesWritten") (EVar "gctx")) (EVar "t"))))
@@ -3497,7 +3524,12 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "qualifyBy" (TyFun (TyCon "SigVars") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "qualifyBy" ((PVar "etbl") (PVar "n") (PVar "t")) (EApp (EApp (EApp (EVar "qualifyByAll") (EVar "etbl")) (EListLit (EVar "n"))) (EVar "t")))
 (DTypeSig false "qualifyByTerms" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Mono") (TyCon "Mono")))))))
-(DFunDef false "qualifyByTerms" ((PVar "mctx") (PVar "etbl") (PVar "ps") (PVar "loc") (PVar "t")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "authTermNames") (EVar "ps"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isEPName") (EVar "p"))))) (EVar "ps"))) (DoExpr (EMatch (EVar "lits") (arm (PList) () (EApp (EApp (EApp (EVar "qualifyByAll") (EVar "etbl")) (EVar "names")) (EVar "t"))) (arm PWild () (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths")) (arm (PCon "Some" (PVar "cell")) () (EListLit (EVar "cell"))) (arm (PCon "None") () (EListLit))))) (EVar "names"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "listLen") (EVar "cells")) (EApp (EVar "listLen") (EVar "names"))) (EVar "t") (EBlock (DoLet false false (PVar "top") (EMatch (EVar "cells") (arm (PCons (PVar "cell") PWild) () (EApp (EVar "authvarDomain") (EVar "cell"))) (arm (PList) () (EApp (EVar "literalDomainTop") (EVar "lits"))))) (DoLet false false (PVar "src") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EVar "ps"))) (DoLet false false (PVar "problems") (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "cells")) (EApp (EApp (EVar "anyList") (EVar "isEPProduct")) (EVar "lits"))) (EListLit (ELit (LString "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`"))) (EApp (EApp (EApp (EVar "writtenTermProblems") (ELit (LString "qualifier"))) (EVar "top")) (EVar "lits")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "why")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid authority in the qualifier `")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))) (ELit LUnit)) (EVar "problems"))) (DoExpr (EApp (EApp (EVar "TQual") (EVar "t")) (EApp (EVar "authJoinAll") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "AVar")) (EVar "cells")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p"))))) (EVar "lits")))))))))))))))
+(DFunDef false "qualifyByTerms" ((PVar "mctx") (PVar "etbl") (PVar "ps") (PVar "loc") (PVar "t")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "authTermNames") (EVar "ps"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isEPName") (EVar "p"))))) (EVar "ps"))) (DoExpr (EMatch (EVar "lits") (arm (PList) () (EApp (EApp (EApp (EVar "qualifyByAll") (EVar "etbl")) (EVar "names")) (EVar "t"))) (arm PWild () (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EVar "filterMap") (ELam ((PVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths")))) (EVar "names"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "listLen") (EVar "cells")) (EApp (EVar "listLen") (EVar "names"))) (EVar "t") (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc"))) (EApp (EApp (EVar "qualifierLiteralProblems") (ELam ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "cell")) (EApp (EVar "authvarDomain") (EVar "cell")))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths"))))) (EVar "ps")))) (DoLet false false (PVar "top") (EApp (EApp (EVar "qualifierDomainTop") (EApp (EApp (EVar "map") (ELam ((PVar "cell")) (EApp (EVar "authvarDomain") (EVar "cell")))) (EVar "cells"))) (EVar "lits"))) (DoExpr (EApp (EApp (EVar "TQual") (EVar "t")) (EApp (EVar "authJoinAll") (EBinOp "++" (EApp (EApp (EVar "map") (EVar "AVar")) (EVar "cells")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p"))))) (EVar "lits")))))))))))))))
+(DTypeSig false "qualifierDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param"))))
+(DFunDef false "qualifierDomainTop" ((PCons (PVar "top") PWild) PWild) (EVar "top"))
+(DFunDef false "qualifierDomainTop" ((PList) (PVar "lits")) (EApp (EVar "literalDomainTop") (EVar "lits")))
+(DTypeSig false "qualifierLiteralProblems" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "qualifierLiteralProblems" ((PVar "domainOf") (PVar "ps")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "authTermNames") (EVar "ps"))) (DoLet false false (PVar "tops") (EApp (EApp (EVar "filterMap") (EVar "domainOf")) (EVar "names"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isEPName") (EVar "p"))))) (EVar "ps"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "lits")) (EBinOp "/=" (EApp (EVar "listLen") (EVar "tops")) (EApp (EVar "listLen") (EVar "names")))) (EListLit) (EBlock (DoLet false false (PVar "problems") (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "tops")) (EApp (EApp (EVar "anyList") (EVar "isEPProduct")) (EVar "lits"))) (EListLit (ELit (LString "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`"))) (EApp (EApp (EApp (EVar "writtenTermProblems") (ELit (LString "qualifier"))) (EApp (EApp (EVar "qualifierDomainTop") (EVar "tops")) (EVar "lits"))) (EVar "lits")))) (DoLet false false (PVar "src") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EVar "ps"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid authority in the qualifier `")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "problems"))))))))
 (DTypeSig false "literalDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param")))
 (DFunDef false "literalDomainTop" ((PVar "lits")) (EIf (EApp (EApp (EVar "allList") (EVar "isEPSet")) (EVar "lits")) (EApp (EVar "PSet") (EVar "None")) (EApp (EVar "PPrefix") (EVar "None"))))
 (DTypeSig false "isEPSet" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
@@ -3847,7 +3879,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "checkDeclAuthorityUsesDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Decl") (TyCon "Unit"))))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "checkDeclAuthorityUsesDecl") (EVar "mctx")) (EVar "d")))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DData" ((rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "ctors")) (rf "dataCtorBinders" (PVar "bss"))) false)) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "cb")) (EMatch (EVar "cb") (arm (PTuple (PCon "Variant" PWild (PVar "payload")) (PVar "bs")) () (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EVar "heads")) (EVar "bs")) (EApp (EVar "payloadAstTypes") (EVar "payload"))))))) (ELit LUnit)) (EApp (EApp (EVar "zipCtorBinders") (EVar "ctors")) (EVar "bss"))))))
-(DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DTypeAlias" ((rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs"))) false)) (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (EListLit)) (EListLit (EVar "rhs"))))
+(DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DTypeAlias" ((rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs"))) false)) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EVar "heads")) (EListLit)) (EListLit (EVar "rhs")))) (DoLet false false (PVar "domains") (EBinOp "++" (EVar "heads") (EApp (EApp (EVar "binderDomainsIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "rhs")))) (DoLet false true (PVar "domainOf") (ELam ((PVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "domains")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "loc") (PVar "why"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EVar "why")))) (EApp (EApp (EVar "joinDomainProblems") (EVar "domainOf")) (EVar "rhs")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "terms") (PVar "loc"))) (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc"))) (EApp (EApp (EVar "qualifierLiteralProblems") (EVar "domainOf")) (EVar "terms"))))) (EApp (EVar "writtenQualifierTerms") (EVar "rhs"))))))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "mctx") (PRec "DNewtype" ((rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeCtorBinders" (PVar "bs")) (rf "newtypeFieldTy" (PVar "t"))) false)) (EApp (EApp (EApp (EApp (EVar "checkDeclAuthorityDomains") (EVar "mctx")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declaredAuthority") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks")))) (EVar "bs")) (EListLit (EVar "t"))))
 (DFunDef false "checkDeclAuthorityUsesDecl" ((PVar "_mctx") PWild) (ELit LUnit))
 (DTypeSig false "checkDeclAuthorityDomains" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit"))))))
@@ -3997,19 +4029,23 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "reportUnboundAuthorityNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyCon "Unit")))))
 (DFunDef false "reportUnboundAuthorityNames" ((PVar "mctx") (PVar "ty") (PVar "sv")) (EApp (EApp (EApp (EApp (EVar "reportUnboundAuthorityNamesAs") (EVar "binderNoDomainMsg")) (EVar "mctx")) (EVar "ty")) (EVar "sv")))
 (DTypeSig false "reportUnboundAuthorityNamesAs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyCon "Unit"))))))
-(DFunDef false "reportUnboundAuthorityNamesAs" ((PVar "unboundArgument") (PVar "mctx") (PVar "ty") (PVar "sv")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "namedArgTypes") (EVar "ty"))) (DoLet false false (PVar "domains") (EApp (EVar "namedArgDomains") (EVar "ty"))) (DoLet false false (PVar "nested") (EApp (EVar "argumentNamesWithin") (EVar "ty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "use")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "fst") (EVar "use"))) (DoLet false false (PVar "loc") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "use"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths"))) (ELit LUnit) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EBinOp "&&" (EApp (EVar "isStringTy") (EVar "a")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "namesAtomicDomain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "domains")) (EVar "n")))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EApp (EVar "unboundArgument") (EVar "n"))) (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "nested")) (EApp (EVar "nestedBinderMsg") (EVar "n")) (EApp (EVar "nameNotAuthorityMsg") (EVar "n"))))))))))) (ELit LUnit)) (EApp (EApp (EVar "dedupLocated") (EApp (EApp (EVar "authorityNamesWritten") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EListLit)))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "q")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EApp (EVar "isStringTy") (EVar "a")) (ELit LUnit) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityBinder")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EApp (EVar "qualifierBinderTypeMsg") (EVar "n")) (EApp (EVar "ppTy") (EVar "a")))))) (arm (PCon "None") () (ELit LUnit))))) (ELit LUnit)) (EApp (EVar "fst") (EVar "q"))))) (ELit LUnit)) (EApp (EVar "writtenQualifiers") (EVar "ty")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "q")) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths")) (arm (PCon "Some" (PVar "cell")) () (EListLit (EApp (EVar "authvarDomain") (EVar "cell")))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "fst") (EVar "q")))) (DoExpr (EMatch (EVar "tops") (arm (PCons (PVar "top") (PVar "rest")) () (EIf (EApp (EApp (EVar "allList") (EApp (EVar "sameDomainTop") (EVar "top"))) (EVar "rest")) (ELit LUnit) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EVar "joinDomainMsg") (EApp (EVar "fst") (EVar "q")))))) (arm (PList) () (ELit LUnit))))))) (ELit LUnit)) (EApp (EVar "writtenQualifiers") (EVar "ty"))))))
+(DFunDef false "reportUnboundAuthorityNamesAs" ((PVar "unboundArgument") (PVar "mctx") (PVar "ty") (PVar "sv")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "namedArgTypes") (EVar "ty"))) (DoLet false false (PVar "domains") (EApp (EVar "namedArgDomains") (EVar "ty"))) (DoLet false false (PVar "nested") (EApp (EVar "argumentNamesWithin") (EVar "ty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "use")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "fst") (EVar "use"))) (DoLet false false (PVar "loc") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "use"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths"))) (ELit LUnit) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EBinOp "&&" (EApp (EVar "isStringTy") (EVar "a")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "namesAtomicDomain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "domains")) (EVar "n")))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EApp (EVar "unboundArgument") (EVar "n"))) (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "nested")) (EApp (EVar "nestedBinderMsg") (EVar "n")) (EApp (EVar "nameNotAuthorityMsg") (EVar "n"))))))))))) (ELit LUnit)) (EApp (EApp (EVar "dedupLocated") (EApp (EApp (EVar "authorityNamesWritten") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EListLit)))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "q")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "named")) (arm (PCon "Some" (PVar "a")) () (EIf (EApp (EVar "isStringTy") (EVar "a")) (ELit LUnit) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityBinder")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EApp (EVar "qualifierBinderTypeMsg") (EVar "n")) (EApp (EVar "ppTy") (EVar "a")))))) (arm (PCon "None") () (ELit LUnit))))) (ELit LUnit)) (EApp (EVar "fst") (EVar "q"))))) (ELit LUnit)) (EApp (EVar "writtenQualifiers") (EVar "ty")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "loc") (PVar "why"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthorityDomain")) (EVar "loc")) (EVar "why")))) (EApp (EApp (EVar "joinDomainProblems") (ELam ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "cell")) (EApp (EVar "authvarDomain") (EVar "cell")))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "sv") "svAuths"))))) (EVar "ty"))))))
+(DTypeSig false "joinDomainProblems" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))))
+(DFunDef false "joinDomainProblems" ((PVar "domainOf") (PVar "t")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "q")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "domainOf")) (EApp (EVar "fst") (EVar "q"))) (arm (PCons (PVar "top") (PVar "rest")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "sameDomainTop") (EVar "top"))) (EVar "rest"))))) (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "orElseLoc") (EApp (EVar "snd") (EVar "q"))) (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "joinDomainMsg") (EApp (EVar "fst") (EVar "q")))))) (arm PWild () (EVar "None"))))) (EApp (EVar "writtenQualifiers") (EVar "t"))))
 (DTypeSig false "dedupLocated" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "dedupLocated" ((PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
 (DFunDef false "dedupLocated" ((PCons (PTuple (PVar "n") (PVar "l")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "acc"))) (EApp (EApp (EVar "dedupLocated") (EVar "rest")) (EVar "acc")) (EApp (EApp (EVar "dedupLocated") (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EVar "l")) (EVar "acc")))))
 (DTypeSig false "writtenQualifiers" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "writtenQualifiers" ((PCon "TyQual" (PVar "t") (PVar "ps") (PVar "l"))) (EBinOp "::" (ETuple (EApp (EVar "authTermNames") (EVar "ps")) (EVar "l")) (EApp (EVar "writtenQualifiers") (EVar "t"))))
-(DFunDef false "writtenQualifiers" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "writtenQualifiers") (EVar "t")))
-(DFunDef false "writtenQualifiers" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifiers") (EVar "a")) (EApp (EVar "writtenQualifiers") (EVar "b"))))
-(DFunDef false "writtenQualifiers" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifiers") (EVar "a")) (EApp (EVar "writtenQualifiers") (EVar "b"))))
-(DFunDef false "writtenQualifiers" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EVar "writtenQualifiers")) (EVar "ts")))
-(DFunDef false "writtenQualifiers" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "writtenQualifiers") (EVar "t")))
-(DFunDef false "writtenQualifiers" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "writtenQualifiers") (EVar "t")))
-(DFunDef false "writtenQualifiers" ((POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
+(DFunDef false "writtenQualifiers" ((PVar "t")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (ETuple (EApp (EVar "authTermNames") (EApp (EVar "fst") (EVar "q"))) (EApp (EVar "snd") (EVar "q"))))) (EApp (EVar "writtenQualifierTerms") (EVar "t"))))
+(DTypeSig false "writtenQualifierTerms" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyQual" (PVar "t") (PVar "ps") (PVar "l"))) (EBinOp "::" (ETuple (EVar "ps") (EVar "l")) (EApp (EVar "writtenQualifierTerms") (EVar "t"))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "writtenQualifierTerms") (EVar "t")))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifierTerms") (EVar "a")) (EApp (EVar "writtenQualifierTerms") (EVar "b"))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenQualifierTerms") (EVar "a")) (EApp (EVar "writtenQualifierTerms") (EVar "b"))))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EVar "writtenQualifierTerms")) (EVar "ts")))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "writtenQualifierTerms") (EVar "t")))
+(DFunDef false "writtenQualifierTerms" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "writtenQualifierTerms") (EVar "t")))
+(DFunDef false "writtenQualifierTerms" ((POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig false "authorityNamesWritten" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "authorityNamesWritten" ((PVar "gctx") (PCon "TyQual" (PVar "t") (PVar "ps") (PVar "l"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EVar "l")))) (EApp (EVar "authTermNames") (EVar "ps"))) (EApp (EApp (EVar "authorityNamesWritten") (EVar "gctx")) (EVar "t"))))
 (DFunDef false "authorityNamesWritten" ((PVar "gctx") (PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "atomAuthorityName") (EVar "gctx"))) (EVar "atoms")) (EApp (EApp (EVar "authorityNamesWritten") (EVar "gctx")) (EVar "t"))))
@@ -4107,7 +4143,12 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "qualifyBy" (TyFun (TyCon "SigVars") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Mono")))))
 (DFunDef false "qualifyBy" ((PVar "etbl") (PVar "n") (PVar "t")) (EApp (EApp (EApp (EVar "qualifyByAll") (EVar "etbl")) (EListLit (EVar "n"))) (EVar "t")))
 (DTypeSig false "qualifyByTerms" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Mono") (TyCon "Mono")))))))
-(DFunDef false "qualifyByTerms" ((PVar "mctx") (PVar "etbl") (PVar "ps") (PVar "loc") (PVar "t")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "authTermNames") (EVar "ps"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isEPName") (EVar "p"))))) (EVar "ps"))) (DoExpr (EMatch (EVar "lits") (arm (PList) () (EApp (EApp (EApp (EVar "qualifyByAll") (EVar "etbl")) (EVar "names")) (EVar "t"))) (arm PWild () (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths")) (arm (PCon "Some" (PVar "cell")) () (EListLit (EVar "cell"))) (arm (PCon "None") () (EListLit))))) (EVar "names"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "listLen") (EVar "cells")) (EApp (EVar "listLen") (EVar "names"))) (EVar "t") (EBlock (DoLet false false (PVar "top") (EMatch (EVar "cells") (arm (PCons (PVar "cell") PWild) () (EApp (EVar "authvarDomain") (EVar "cell"))) (arm (PList) () (EApp (EVar "literalDomainTop") (EVar "lits"))))) (DoLet false false (PVar "src") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EVar "ps"))) (DoLet false false (PVar "problems") (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "cells")) (EApp (EApp (EVar "anyList") (EVar "isEPProduct")) (EVar "lits"))) (EListLit (ELit (LString "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`"))) (EApp (EApp (EApp (EVar "writtenTermProblems") (ELit (LString "qualifier"))) (EVar "top")) (EVar "lits")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "why")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid authority in the qualifier `")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))) (ELit LUnit)) (EVar "problems"))) (DoExpr (EApp (EApp (EVar "TQual") (EVar "t")) (EApp (EVar "authJoinAll") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "AVar")) (EVar "cells")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p"))))) (EVar "lits")))))))))))))))
+(DFunDef false "qualifyByTerms" ((PVar "mctx") (PVar "etbl") (PVar "ps") (PVar "loc") (PVar "t")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "authTermNames") (EVar "ps"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isEPName") (EVar "p"))))) (EVar "ps"))) (DoExpr (EMatch (EVar "lits") (arm (PList) () (EApp (EApp (EApp (EVar "qualifyByAll") (EVar "etbl")) (EVar "names")) (EVar "t"))) (arm PWild () (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths")))) (EVar "names"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "listLen") (EVar "cells")) (EApp (EVar "listLen") (EVar "names"))) (EVar "t") (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TEffectParam")) (EVar "loc"))) (EApp (EApp (EVar "qualifierLiteralProblems") (ELam ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "cell")) (EApp (EVar "authvarDomain") (EVar "cell")))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svAuths"))))) (EVar "ps")))) (DoLet false false (PVar "top") (EApp (EApp (EVar "qualifierDomainTop") (EApp (EApp (EMethodRef "map") (ELam ((PVar "cell")) (EApp (EVar "authvarDomain") (EVar "cell")))) (EVar "cells"))) (EVar "lits"))) (DoExpr (EApp (EApp (EVar "TQual") (EVar "t")) (EApp (EVar "authJoinAll") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "AVar")) (EVar "cells")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p"))))) (EVar "lits")))))))))))))))
+(DTypeSig false "qualifierDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param"))))
+(DFunDef false "qualifierDomainTop" ((PCons (PVar "top") PWild) PWild) (EVar "top"))
+(DFunDef false "qualifierDomainTop" ((PList) (PVar "lits")) (EApp (EVar "literalDomainTop") (EVar "lits")))
+(DTypeSig false "qualifierLiteralProblems" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "qualifierLiteralProblems" ((PVar "domainOf") (PVar "ps")) (EBlock (DoLet false false (PVar "names") (EApp (EVar "authTermNames") (EVar "ps"))) (DoLet false false (PVar "tops") (EApp (EApp (EMethodRef "filterMap") (EVar "domainOf")) (EVar "names"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "filterList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isEPName") (EVar "p"))))) (EVar "ps"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "lits")) (EBinOp "/=" (EApp (EVar "listLen") (EVar "tops")) (EApp (EVar "listLen") (EVar "names")))) (EListLit) (EBlock (DoLet false false (PVar "problems") (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "tops")) (EApp (EApp (EVar "anyList") (EVar "isEPProduct")) (EVar "lits"))) (EListLit (ELit (LString "a qualifier written as axes needs a binder that names its label; write `(p : String) -> <Web p> ... String @(p | Host=\"...\")`"))) (EApp (EApp (EApp (EVar "writtenTermProblems") (ELit (LString "qualifier"))) (EApp (EApp (EVar "qualifierDomainTop") (EVar "tops")) (EVar "lits"))) (EVar "lits")))) (DoLet false false (PVar "src") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EVar "ps"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid authority in the qualifier `")) (EApp (EVar "$core.display") (EVar "src"))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (EVar "problems"))))))))
 (DTypeSig false "literalDomainTop" (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Param")))
 (DFunDef false "literalDomainTop" ((PVar "lits")) (EIf (EApp (EApp (EVar "allList") (EVar "isEPSet")) (EVar "lits")) (EApp (EVar "PSet") (EVar "None")) (EApp (EVar "PPrefix") (EVar "None"))))
 (DTypeSig false "isEPSet" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))

@@ -92,6 +92,7 @@ isRowSlotArg : SigVars -> List (String, Mono) -> Ty -> Bool
 isStringTy : Ty -> Bool
 isTypeNotRow : Ty -> Bool
 isWrittenKindError : TcDiag -> Bool
+joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
 judgedAt : Option Kind -> Bool
 kauthArgVarNames : GraphCtx -> List Kind -> List Ty -> List (String, Param)
 kindAgainst : KindJudge -> Bool -> Option Loc -> (Unit -> String) -> Int -> Kind -> Option Kind -> Option KindError
@@ -121,6 +122,8 @@ populateUnitsGo : GraphCtx -> List (String, List Decl) -> Unit
 qualifiedArgumentKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List (List Kind) -> List Ty -> List (String, List Kind)
 qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List Constraint -> List (String, List Kind)
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)
+qualifierDomainTop : List Param -> List EffParamTy -> Param
+qualifierLiteralProblems : (String -> Option Param) -> List EffParamTy -> List String
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyByAll : SigVars -> List String -> Mono -> Mono
 qualifyByTerms : ModuleCtx -> SigVars -> List EffParamTy -> Option Loc -> Mono -> Mono
@@ -179,6 +182,7 @@ writtenAtomsOf : Ty -> List EffAtomTy
 writtenAxisTerm : SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
 writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option EffRow
 writtenElement : Param -> EffAtomTy -> List Param
+writtenQualifierTerms : Ty -> List (List EffParamTy, Option Loc)
 writtenQualifiers : Ty -> List (List String, Option Loc)
 writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenTermProblems : String -> Param -> List EffParamTy -> List String
