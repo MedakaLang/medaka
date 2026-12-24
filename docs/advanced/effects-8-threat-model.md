@@ -189,7 +189,8 @@ and a run, with these differences:
   reads it. A row may name more than the body performs.
 - On a kernel without Landlock, or with one older than Linux 6.2, or on a
   processor other than x86-64 and 64-bit Arm, the binary runs with the
-  runtime's checks alone and says nothing. Start it with
+  runtime's checks alone and says nothing. So does a binary that valgrind
+  runs: valgrind has no call that installs the system call filter. Start it with
   `MEDAKA_CONFINE=require` in its environment and it refuses to run there.
 - The kernel stacks sixteen profiles. A held program that starts a held
   program that starts another, seventeen deep, runs the seventeenth inside

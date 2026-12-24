@@ -492,7 +492,9 @@ the unit store's key.
 - *A kernel that cannot hold the program runs it anyway.* Not Linux, no
   Landlock, or Landlock older than Linux 6.2 (Debian 12, Ubuntu 22.04's
   first kernel): the binary runs with the runtime's checks alone and prints
-  nothing. `MEDAKA_CONFINE=require` makes it refuse to run there. A run under
+  nothing. The same where no call installs the system call filter, as under
+  valgrind, which is asked before anything is installed.
+  `MEDAKA_CONFINE=require` makes it refuse to run there. A run under
   a policy refuses, because its user asked for a policy to hold; a built
   binary's user asked for nothing, and the decision already lets it run
   unheld on macOS. Any other failure to install the profile refuses the run.

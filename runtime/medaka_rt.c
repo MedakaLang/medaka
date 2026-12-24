@@ -5184,7 +5184,41 @@ extern int mdk_process_launch_thread_make(void) __attribute__((weak));
 
 /* `temp` is whether the process gets a temporary directory of its own: 0 for
  * none, 1 for one it does not run without, 2 for one when it can be made. */
+/* Whether valgrind is running this program.  This is valgrind's own request
+ * for the question (RUNNING_ON_VALGRIND of its valgrind.h, request 0x1001):
+ * instructions that leave every register as it was on a real processor, and
+ * that valgrind's machine answers in the result register.  Asked this way
+ * because the answer is needed before any call valgrind would report. */
+static int mdk_on_valgrind(void) {
+  volatile unsigned long request[6] = {0x1001, 0, 0, 0, 0, 0};
+  volatile unsigned long answer = 0;
+#if defined(__x86_64__)
+  __asm__ volatile("rolq $3, %%rdi ; rolq $13, %%rdi\n\t"
+                   "rolq $61, %%rdi ; rolq $51, %%rdi\n\t"
+                   "xchgq %%rbx, %%rbx"
+                   : "=d"(answer)
+                   : "a"(&request[0]), "0"(0UL)
+                   : "cc", "memory");
+#elif defined(__aarch64__)
+  __asm__ volatile("mov x3, %1\n\t"
+                   "mov x4, %2\n\t"
+                   "ror x12, x12, #3 ; ror x12, x12, #13\n\t"
+                   "ror x12, x12, #51 ; ror x12, x12, #61\n\t"
+                   "orr x10, x10, x10\n\t"
+                   "mov %0, x3"
+                   : "=r"(answer)
+                   : "r"(0UL), "r"(&request[0])
+                   : "cc", "memory", "x3", "x4");
+#endif
+  return answer != 0;
+}
+
 static const char *mdk_confine_install(const char *profile, int temp) {
+  /* The system call filter is half of the hold, and it is installed after the
+   * file rules are in place.  valgrind runs the program on a machine of its
+   * own that passes on no call that installs one, so under it nothing is
+   * installed, as on a kernel with no Landlock. */
+  if (mdk_on_valgrind()) return "filter";
   int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION);
   if (abi < 1) return "none";
 #if !defined(__x86_64__) && !defined(__aarch64__)
@@ -5194,6 +5228,10 @@ static const char *mdk_confine_install(const char *profile, int temp) {
 #endif
   /* Before version 3 a file outside every grant can be emptied. */
   if (abi < 3) return "old";
+  /* The same on a kernel built without the call that installs the filter. */
+  uint32_t refuse = SECCOMP_RET_ERRNO;
+  if (syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &refuse) != 0 && errno == ENOSYS)
+    return "filter";
   long errata = syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_ERRATA);
   mdk_confine_profile = profile;
   struct mdk_ll_ruleset attr = {0};
@@ -9785,6 +9823,9 @@ void mdk_program_confine(void) {
   const char *why = !strcmp(answer, "elsewhere") ? "this system has no way to hold a program"
                     : !strcmp(answer, "none")    ? "this kernel has no Landlock"
                     : !strcmp(answer, "old")     ? "this kernel's Landlock is older than Linux 6.2"
+                    : !strcmp(answer, "filter")
+                        ? "nothing here installs a system call filter (valgrind is running the "
+                          "program, or the kernel has no seccomp)"
                     : !strcmp(answer, "processor")
                         ? "Medaka has no system call filter for this processor"
                     : !strcmp(answer, "deep")
