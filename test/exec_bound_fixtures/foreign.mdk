@@ -1,0 +1,10 @@
+-- Asks the C library to remove a file.  No check of the program's own sees
+-- the call; built, the kernel holds it to the files `main`'s row names.
+extern unlink : String -> <FFI "c"> Int
+
+main : <FFI "c", FileWrite "work/*", Stdout> Unit
+main =
+  println
+    "remove inside: \{if unlink "work/kept" == 0 then "done" else "refused"}"
+  println
+    "remove outside: \{if unlink "out/secret" == 0 then "done" else "refused"}"

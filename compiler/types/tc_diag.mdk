@@ -16,6 +16,7 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
+import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
 import types.tc_state.{wPush}
 import types.tc_env.{
   ceRowIface,
@@ -38,6 +39,7 @@ import frontend.ast.{
   identOriginFold,
   identOriginOf,
   Loc(..),
+  Ns(..),
   orElseLoc,
   TabKey(..),
   Ty,
@@ -627,7 +629,7 @@ noImplHelp mctx iface args =
   let note =
     map
       ((other, method) =>
-        otherIfaceNote (ifaceLabelHere mctx other) args method)
+        otherIfaceNote (ifaceLabelHere mctx other) (typesHere mctx args) method)
       (sameMethodElsewhere mctx iface args)
   match (noImplHint mctx iface args, note)
     (Some hint, Some n) => Some "\{hint}; \{n}"
@@ -680,6 +682,33 @@ pushUndeterminedNoImpl mctx iface loc args shown =
   else
     pushNoImplErrorAs mctx iface loc args shown
 
+-- What a bare type name means in the module being checked.
+export
+typeScopeHere : ModuleCtx -> TypeScope
+typeScopeHere mctx =
+  typeScopeIn mctx.mcGraph mctx.mcCells.currentModuleRef.value
+
+-- What a bare type name means in the module [mid].
+export
+typeScopeIn : GraphCtx -> String -> TypeScope
+typeScopeIn gctx mid = match gctx.markSetsRef.value
+  None => anyScope
+  Some marks =>
+    let meaning = marks.msNamespace mid NsType
+    typeScopeOf meaning
+
+-- [ts], the types of one message, as the module being checked reads them.
+export
+typesHere : ModuleCtx -> List Mono -> List Mono
+typesHere mctx ts = qualifyTypes (typeScopeHere mctx) ts
+
+-- [t] alone in a message.
+export
+ppTypeHere : ModuleCtx -> Mono -> String
+ppTypeHere mctx t = match typesHere mctx [normalize t]
+  [shown] => ppMono shown
+  _ => ppMono t
+
 -- [iface] in prose: its spelling, with its module where the program has another.
 export
 ifaceLabelHere : ModuleCtx -> IfaceRef -> String
@@ -726,4 +755,4 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
         mctx
         (TcDiag TNoImpl 1 (orElseLoc loc mctx.mcLoc) msg None None)
   where
-    msg = noImplFoundMsg (ifaceLabelHere mctx iface) shown
+    msg = noImplFoundMsg (ifaceLabelHere mctx iface) (typesHere mctx shown)

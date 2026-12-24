@@ -172,7 +172,7 @@ rejected. transform requires <Audit, Stdout>. Not permitted by policy {Stdout}
 ```
 
 The verdict names the label that is not allowed and the call chain that reaches
-it. Exit code 1. Widen the policy and the module is accepted, and the tool then
+it, through whichever of the program's modules the calls pass. Exit code 1. Widen the policy and the module is accepted, and the tool then
 runs the plugin once on a sample request to show it working:
 
 ```

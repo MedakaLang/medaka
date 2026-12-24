@@ -1,0 +1,14 @@
+-- The one head type both `Rank` interfaces are implemented at.
+public export data Box = Box
+
+export interface Lo a where
+  lo : a -> Int
+
+export interface Hi a where
+  hi : a -> Int
+
+impl Lo Box where
+  lo _ = 1
+
+impl Hi Box where
+  hi _ = 2

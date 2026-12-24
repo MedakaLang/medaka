@@ -11,6 +11,7 @@ import backend.bc_object.{
   Reference(..), encodeObject
 }
 import backend.bc_isa.{Instruction(..), decodeInstructions}
+import backend.bc_isa_test_support_test.{isOp, op, opcode}
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.package_identity.{emptyPackage, packSite, homeSlot}
@@ -106,19 +107,19 @@ test "bytecode reads parameters from incoming slots and emits exact tail calls" 
     expectEqual (Ok ()) (validateObject object),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "RETURN" [],
       ]
       (instructions object 0),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 33 [0, 1],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "TAIL_EXACT" [0, 1],
+        op "RETURN" [],
       ]
       (instructions object 1),
     expectEqual
-      [Instruction 0 [0], Instruction 29 [1, 1], Instruction 35 []]
+      [op "CONST" [0], op "CALL_EXACT" [1, 1], op "RETURN" []]
       (instructions object 2),
     expectEqual [NumberConstant IntBits 42] (object : BytecodeObject).constants,
     expectEqual None object.initializer,
@@ -133,11 +134,11 @@ test "list recursion uses a private builder and completes base calls" = withObje
   (object =>
     let code = instructions object 1
     expectAll [
-      expectTrue (elem (Instruction 105 []) code),
-      expectTrue (elem (Instruction 106 []) code),
-      expectTrue (elem (Instruction 107 []) code),
-      expectTrue (elem (Instruction 29 [0, 1]) code),
-      expectFalse (elem (Instruction 33 [0, 1]) code),
+      expectTrue (elem (op "LIST_BUILDER_NEW" []) code),
+      expectTrue (elem (op "LIST_BUILDER_APPEND" []) code),
+      expectTrue (elem (op "LIST_BUILDER_FINISH" []) code),
+      expectTrue (elem (op "CALL_EXACT" [0, 1]) code),
+      expectFalse (elem (op "TAIL_EXACT" [0, 1]) code),
     ])
 
 test "list recursion leaves a shadowed self binding callable" = withObject
@@ -145,7 +146,8 @@ test "list recursion leaves a shadowed self binding callable" = withObject
     build n = let build = x => [99] in n :: build n
     main = build 3
     """
-  (object => expectFalse (elem (Instruction 105 []) (instructions object 0)))
+  (object =>
+    expectFalse (elem (op "LIST_BUILDER_NEW" []) (instructions object 0)))
 
 test "nested closures capture lexical slots and tail overapplication stays dynamic" = withObject
   """
@@ -156,26 +158,26 @@ test "nested closures capture lexical slots and tail overapplication stays dynam
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 7 [1, 1],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "CLOSURE" [1, 1],
+        op "RETURN" [],
       ]
       (instructions object 0),
     expectEqual
       [
-        Instruction 96 [0],
-        Instruction 1 [0],
-        Instruction 12 [2],
-        Instruction 35 [],
+        op "LOAD_CAPTURE" [0],
+        op "LOAD_SLOT" [0],
+        op "TUPLE" [2],
+        op "RETURN" [],
       ]
       (instructions object 1),
     expectEqual
       [
-        Instruction 7 [0, 0],
-        Instruction 1 [0],
-        Instruction 0 [0],
-        Instruction 34 [2],
-        Instruction 35 [],
+        op "CLOSURE" [0, 0],
+        op "LOAD_SLOT" [0],
+        op "CONST" [0],
+        op "TAIL_DYNAMIC" [2],
+        op "RETURN" [],
       ]
       (instructions object 2),
     expectEqual 1 (getAt 1 (object : BytecodeObject).functions).captureCount,
@@ -191,16 +193,16 @@ test "frame identities from separate top-level functions stay distinct" = withOb
     expectEqual 5 (length (object : BytecodeObject).functions),
     expectEqual
       [
-        Instruction 7 [3, 0],
-        Instruction 35 [],
+        op "CLOSURE" [3, 0],
+        op "RETURN" [],
       ]
       (instructions object 2),
     expectEqual
       [
-        Instruction 7 [0, 0],
-        Instruction 7 [2, 0],
-        Instruction 12 [2],
-        Instruction 35 [],
+        op "CLOSURE" [0, 0],
+        op "CLOSURE" [2, 0],
+        op "TUPLE" [2],
+        op "RETURN" [],
       ]
       (instructions object 4),
   ])
@@ -213,12 +215,12 @@ test "local shadowing chooses the framed slot instead of a global function" = wi
   (object =>
     expectEqual
       [
-        Instruction 7 [2, 0],
-        Instruction 2 [0],
-        Instruction 1 [0],
-        Instruction 0 [0],
-        Instruction 32 [1],
-        Instruction 35 [],
+        op "CLOSURE" [2, 0],
+        op "STORE_SLOT" [0],
+        op "LOAD_SLOT" [0],
+        op "CONST" [0],
+        op "CALL_DYNAMIC" [1],
+        op "RETURN" [],
       ]
       (instructions object 1))
 
@@ -231,14 +233,14 @@ test "conditional arms relocate correctly across calls" = withObject
     expectEqual (Ok ()) (validateObject object),
     expectEqual
       [
-        Instruction 0 [0],
-        Instruction 20 [25],
-        Instruction 0 [1],
-        Instruction 29 [0, 1],
-        Instruction 35 [],
-        Instruction 0 [2],
-        Instruction 29 [0, 1],
-        Instruction 35 [],
+        op "CONST" [0],
+        op "BRANCH_FALSE" [25],
+        op "CONST" [1],
+        op "CALL_EXACT" [0, 1],
+        op "RETURN" [],
+        op "CONST" [2],
+        op "CALL_EXACT" [0, 1],
+        op "RETURN" [],
       ]
       (instructions object 1),
   ])
@@ -251,9 +253,9 @@ test "a nested branch inside an argument keeps its continuation" = withObject
   (object =>
     let code = instructions object 1
     expectAll [
-      expectEqual 1 (count ((Instruction op _) => op == 35) code),
-      expectTrue (any ((Instruction op _) => op == 19) code),
-      expectTrue (elem (Instruction 29 [0, 1]) code),
+      expectEqual 1 (count (isOp "RETURN") code),
+      expectTrue (any (isOp "JUMP") code),
+      expectTrue (elem (op "CALL_EXACT" [0, 1]) code),
       expectEqual (Ok ()) (validateObject object),
     ])
 
@@ -307,14 +309,14 @@ test "call heads are emitted before every argument and collections retain writte
       (object =>
         expectEqual
           [
-            Instruction 0 [0],
-            Instruction 29 [1, 1],
-            Instruction 3 [],
-            Instruction 7 [0, 0],
-            Instruction 0 [1],
-            Instruction 29 [1, 1],
-            Instruction 32 [1],
-            Instruction 35 [],
+            op "CONST" [0],
+            op "CALL_EXACT" [1, 1],
+            op "DROP" [],
+            op "CLOSURE" [0, 0],
+            op "CONST" [1],
+            op "CALL_EXACT" [1, 1],
+            op "CALL_DYNAMIC" [1],
+            op "RETURN" [],
           ]
           (instructions object 2)),
     withObject """
@@ -323,17 +325,17 @@ test "call heads are emitted before every argument and collections retain writte
       """ (object =>
       expectEqual
         [
-          Instruction 0 [0],
-          Instruction 29 [0, 1],
-          Instruction 0 [1],
-          Instruction 29 [0, 1],
-          Instruction 0 [2],
-          Instruction 29 [0, 1],
-          Instruction 14 [],
-          Instruction 13 [],
-          Instruction 13 [],
-          Instruction 13 [],
-          Instruction 35 [],
+          op "CONST" [0],
+          op "CALL_EXACT" [0, 1],
+          op "CONST" [1],
+          op "CALL_EXACT" [0, 1],
+          op "CONST" [2],
+          op "CALL_EXACT" [0, 1],
+          op "NIL" [],
+          op "CONS" [],
+          op "CONS" [],
+          op "CONS" [],
+          op "RETURN" [],
         ]
         (instructions object 1)),
   ]
@@ -345,7 +347,7 @@ test "partial applications produce closures without consuming missing arguments"
     """
   (object =>
     expectEqual
-      [Instruction 0 [0], Instruction 30 [0, 1], Instruction 35 []]
+      [op "CONST" [0], op "CALL_PARTIAL" [0, 1], op "RETURN" []]
       (instructions object 1))
 
 test "nested capture forwarding uses the immediate parent's capture vector" = withObject
@@ -356,15 +358,15 @@ test "nested capture forwarding uses the immediate parent's capture vector" = wi
   (object => expectAll [
     expectEqual
       [
-        Instruction 96 [0],
-        Instruction 7 [2, 1],
-        Instruction 35 [],
+        op "LOAD_CAPTURE" [0],
+        op "CLOSURE" [2, 1],
+        op "RETURN" [],
       ]
       (instructions object 1),
     expectEqual
       [
-        Instruction 96 [0],
-        Instruction 35 [],
+        op "LOAD_CAPTURE" [0],
+        op "RETURN" [],
       ]
       (instructions object 2),
   ])
@@ -412,10 +414,10 @@ test "sequential block drops intermediate values and returns the final expressio
   (object =>
     expectEqual
       [
-        Instruction 0 [0],
-        Instruction 3 [],
-        Instruction 0 [1],
-        Instruction 35 [],
+        op "CONST" [0],
+        op "DROP" [],
+        op "CONST" [1],
+        op "RETURN" [],
       ]
       (instructions object 0))
 
@@ -424,19 +426,19 @@ test "literal arithmetic emits checked Int and IEEE Float operations" = expectAl
     withObject "main = 2 + 3\n" (object =>
       expectEqual
         [
-          Instruction 0 [0],
-          Instruction 0 [1],
-          Instruction 38 [0, 0],
-          Instruction 35 [],
+          op "CONST" [0],
+          op "CONST" [1],
+          op "ADD_CHECKED" [0, 0],
+          op "RETURN" [],
         ]
         (instructions object 0)),
     withObject "main = 2.0 / 0.0\n" (object =>
       expectEqual
         [
-          Instruction 0 [0],
-          Instruction 0 [1],
-          Instruction 43 [1],
-          Instruction 35 [],
+          op "CONST" [0],
+          op "CONST" [1],
+          op "DIV" [1],
+          op "RETURN" [],
         ]
         (instructions object 0)),
   ]
@@ -445,19 +447,19 @@ test "cons and String append preserve operand order" = expectAll [
   withObject "main = 1 :: []\n" (object =>
     expectEqual
       [
-        Instruction 0 [0],
-        Instruction 14 [],
-        Instruction 13 [],
-        Instruction 35 [],
+        op "CONST" [0],
+        op "NIL" [],
+        op "CONS" [],
+        op "RETURN" [],
       ]
       (instructions object 0)),
   withObject "main = \"a\" ++ \"b\"\n" (object =>
     expectEqual
       [
-        Instruction 0 [0],
-        Instruction 0 [1],
-        Instruction 56 [10],
-        Instruction 35 [],
+        op "CONST" [0],
+        op "CONST" [1],
+        op "APPEND" [10],
+        op "RETURN" [],
       ]
       (instructions object 0)),
 ]
@@ -467,24 +469,21 @@ appendCount : BytecodeObject -> Int
 appendCount object =
   sum
     (map
-      (index =>
-        count
-          ((Instruction opcode _) => opcode == 100)
-          (instructions object index))
+      (index => count (isOp "APPEND_SEQUENCE") (instructions object index))
       [0..=length (object : BytecodeObject).functions - 1])
 
 test "a list literal appended to a list is consed onto it" = expectAll [
   withObject "main = [1, 2] ++ (3 :: [])\n" (object =>
     expectEqual
       [
-        Instruction 0 [0],
-        Instruction 0 [1],
-        Instruction 0 [2],
-        Instruction 14 [],
-        Instruction 13 [],
-        Instruction 13 [],
-        Instruction 13 [],
-        Instruction 35 [],
+        op "CONST" [0],
+        op "CONST" [1],
+        op "CONST" [2],
+        op "NIL" [],
+        op "CONS" [],
+        op "CONS" [],
+        op "CONS" [],
+        op "RETURN" [],
       ]
       (instructions object 0)),
   withObject """
@@ -532,14 +531,14 @@ test "block final bindings return Unit and lexical shadowing uses fresh slots" =
       """ (object =>
       expectEqual
         [
-          Instruction 0 [0],
-          Instruction 2 [0],
-          Instruction 1 [0],
-          Instruction 3 [],
-          Instruction 0 [1],
-          Instruction 2 [1],
-          Instruction 1 [1],
-          Instruction 35 [],
+          op "CONST" [0],
+          op "STORE_SLOT" [0],
+          op "LOAD_SLOT" [0],
+          op "DROP" [],
+          op "CONST" [1],
+          op "STORE_SLOT" [1],
+          op "LOAD_SLOT" [1],
+          op "RETURN" [],
         ]
         (instructions object 0)),
   ]
@@ -564,10 +563,10 @@ test "constructors retain local type identities and share callable wrappers" = w
     expectEqual 3 (length object.functions),
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 1 [1],
-        Instruction 11 [1, 2],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "LOAD_SLOT" [1],
+        op "CONSTRUCTOR" [1, 2],
+        op "RETURN" [],
       ]
       (instructions object 2),
     expectEqual (Ok ()) (validateObject object),
@@ -581,11 +580,11 @@ test "record creation and field reads use declared ordinals" = withObject
   (object =>
     expectEqual
       [
-        Instruction 0 [1],
-        Instruction 0 [2],
-        Instruction 11 [0, 2],
-        Instruction 16 [1],
-        Instruction 35 [],
+        op "CONST" [1],
+        op "CONST" [2],
+        op "CONSTRUCTOR" [0, 2],
+        op "FIELD_GET" [1],
+        op "RETURN" [],
       ]
       (instructions object 0))
 
@@ -598,19 +597,19 @@ test "record updates preserve the base with temporary frame slots" = withObject
     expectEqual 3 (getAt 0 (object : BytecodeObject).functions).slotCount,
     expectEqual
       [
-        Instruction 0 [1],
-        Instruction 0 [2],
-        Instruction 11 [0, 2],
-        Instruction 2 [0],
-        Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 0 [3],
-        Instruction 2 [2],
-        Instruction 1 [1],
-        Instruction 16 [0],
-        Instruction 1 [2],
-        Instruction 11 [0, 2],
-        Instruction 35 [],
+        op "CONST" [1],
+        op "CONST" [2],
+        op "CONSTRUCTOR" [0, 2],
+        op "STORE_SLOT" [0],
+        op "LOAD_SLOT" [0],
+        op "STORE_SLOT" [1],
+        op "CONST" [3],
+        op "STORE_SLOT" [2],
+        op "LOAD_SLOT" [1],
+        op "FIELD_GET" [0],
+        op "LOAD_SLOT" [2],
+        op "CONSTRUCTOR" [0, 2],
+        op "RETURN" [],
       ]
       (instructions object 0),
   ])
@@ -624,28 +623,28 @@ test "variant updates test the receiver before evaluating replacements" = withOb
   (object =>
     expectEqual
       [
-        Instruction 0 [2],
-        Instruction 11 [1, 1],
-        Instruction 2 [0],
-        Instruction 1 [0],
-        Instruction 21 [0],
-        Instruction 20 [39],
-        Instruction 19 [49],
-        Instruction 0 [3],
-        Instruction 108 [0],
-        Instruction 1 [0],
-        Instruction 2 [1],
-        Instruction 0 [4],
-        Instruction 29 [0, 1],
-        Instruction 2 [2],
-        Instruction 1 [1],
-        Instruction 18 [0, 0],
-        Instruction 3 [],
-        Instruction 1 [2],
-        Instruction 11 [0, 1],
-        Instruction 35 [],
-        Instruction 27 [0],
-        Instruction 35 [],
+        op "CONST" [2],
+        op "CONSTRUCTOR" [1, 1],
+        op "STORE_SLOT" [0],
+        op "LOAD_SLOT" [0],
+        op "TEST_TAG" [0],
+        op "BRANCH_FALSE" [39],
+        op "JUMP" [49],
+        op "CONST" [3],
+        op "VARIANT_MISS" [0],
+        op "LOAD_SLOT" [0],
+        op "STORE_SLOT" [1],
+        op "CONST" [4],
+        op "CALL_EXACT" [0, 1],
+        op "STORE_SLOT" [2],
+        op "LOAD_SLOT" [1],
+        op "VARIANT_CHECK" [0, 0],
+        op "DROP" [],
+        op "LOAD_SLOT" [2],
+        op "CONSTRUCTOR" [0, 1],
+        op "RETURN" [],
+        op "MATCH_FAIL" [0],
+        op "RETURN" [],
       ]
       (instructions object 1))
 
@@ -725,10 +724,11 @@ test "lazy constructor references remain distinct from function indices beside l
       (filter (== BytecodeFunction 3) (object : BytecodeObject).references),
     expectEqual 4 (length object.functions),
     expectEqual
-      [30]
+      ["partial"]
       (filterMap
         (instruction => match instruction
-          Instruction 30 [reference, 1] if reference /= 3 => Some 30
+          i@(Instruction _ [reference, 1]) if isOp "CALL_PARTIAL" i
+            && reference /= 3 => Some "partial"
           _ => None)
         (instructions object 2)),
     expectEqual (Ok ()) (validateObject object),
@@ -743,7 +743,7 @@ test "a user Nil constructor does not replace the empty-list opcode" = withObjec
     expectEqual
       (ConstructorReference 1 "Nil" 0 1)
       (getAt 2 (object : BytecodeObject).references),
-    expectTrue (elem (Instruction 14 []) (instructions object 0)),
+    expectTrue (elem (op "NIL" []) (instructions object 0)),
     expectEqual 1 (constructions (instructions object 0)),
     expectEqual 1 (length object.functions),
     expectEqual (Ok ()) (validateObject object),
@@ -760,16 +760,8 @@ data R = R { \{declarations} }
 main = { (R { \{initial} }) | \{updates} }
 """
     (object => expectAll [
-      expectEqual
-        2
-        (count
-          ((Instruction opcode _) => opcode == 11)
-          (instructions object 0)),
-      expectEqual
-        0
-        (count
-          ((Instruction opcode _) => opcode == 17)
-          (instructions object 0)),
+      expectEqual 2 (count (isOp "CONSTRUCTOR") (instructions object 0)),
+      expectEqual 0 (count (isOp "FIELD_UPDATE") (instructions object 0)),
       expectEqual 129 (getAt 0 (object : BytecodeObject).functions).slotCount,
       expectEqual (Ok ()) (validateObject object),
     ])
@@ -781,11 +773,14 @@ test "tuple parameter patterns check shape before reading fields" = withObject
     """
   (object => expectAll [
     expectEqual
-      [1, 23, 20, 1, 16, 2, 1, 35, 27]
-      (map ((Instruction opcode _) => opcode) (instructions object 0)),
+      (map opcode [
+        "LOAD_SLOT", "TEST_TUPLE", "BRANCH_FALSE", "LOAD_SLOT", "FIELD_GET",
+        "STORE_SLOT", "LOAD_SLOT", "RETURN", "MATCH_FAIL"
+      ])
+      (map ((Instruction ordinal _) => ordinal) (instructions object 0)),
     expectEqual
-      [Instruction 16 [0]]
-      (filter ((Instruction opcode _) => opcode == 16) (instructions object 0)),
+      [op "FIELD_GET" [0]]
+      (filter (isOp "FIELD_GET") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -796,14 +791,9 @@ test "literal clause mismatch continues to the following clause" = withObject
     main = choose 7
     """
   (object => expectAll [
-    expectTrue
-      (any ((Instruction opcode _) => opcode == 22) (instructions object 0)),
-    expectEqual
-      2
-      (count ((Instruction opcode _) => opcode == 35) (instructions object 0)),
-    expectEqual
-      0
-      (count ((Instruction opcode _) => opcode == 27) (instructions object 0)),
+    expectTrue (any (isOp "TEST_LITERAL") (instructions object 0)),
+    expectEqual 2 (count (isOp "RETURN") (instructions object 0)),
+    expectEqual 0 (count (isOp "MATCH_FAIL") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -813,13 +803,9 @@ test "list parameter patterns test cons and nil before decomposing" = withObject
     main = single [42]
     """
   (object => expectAll [
-    expectEqual
-      1
-      (count ((Instruction opcode _) => opcode == 24) (instructions object 0)),
-    expectEqual
-      1
-      (count ((Instruction opcode _) => opcode == 25) (instructions object 0)),
-    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectEqual 1 (count (isOp "TEST_CONS") (instructions object 0)),
+    expectEqual 1 (count (isOp "TEST_NIL") (instructions object 0)),
+    expectTrue (elem (op "MATCH_FAIL" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -830,8 +816,8 @@ test "constructor parameter patterns preserve declared identity" = withObject
     main = unbox (Box 42)
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 21 [0]) (instructions object 0)),
-    expectTrue (elem (Instruction 16 [0]) (instructions object 0)),
+    expectTrue (elem (op "TEST_TAG" [0]) (instructions object 0)),
+    expectTrue (elem (op "FIELD_GET" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -841,7 +827,7 @@ test "alias parameters bind the original value alongside destructured fields" = 
     main = pair (1, 2)
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 12 [2]) (instructions object 0)),
+    expectTrue (elem (op "TUPLE" [2]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -853,12 +839,10 @@ test "decision trees emit nested shape tests and direct returns from their arms"
     main = pick (0, [42])
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 23) (instructions object 0)),
-    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
-    expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
-    expectEqual
-      3
-      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectTrue (any (isOp "TEST_TUPLE") (instructions object 0)),
+    expectTrue (any (isOp "TEST_CONS") (instructions object 0)),
+    expectTrue (any (isOp "TEST_NIL") (instructions object 0)),
+    expectEqual 3 (count (isOp "RETURN") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -871,7 +855,7 @@ test "decision guards preserve nested columns for fallback" = withObject
     main = pick (42, 0)
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 20) (instructions object 0)),
+    expectTrue (any (isOp "BRANCH_FALSE") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -883,9 +867,7 @@ test "or-pattern leaves reuse one arm body" = withObject
     main = pick (0, 42)
     """
   (object => expectAll [
-    expectEqual
-      3
-      (count ((Instruction op _) => op == 13) (instructions object 0)),
+    expectEqual 3 (count (isOp "CONS") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -895,8 +877,8 @@ test "refolded pattern lets retain the distinct synthetic failure opcode" = with
     main = pick [42]
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 28) (instructions object 0)),
-    expectTrue (elem (Instruction 28 [0]) (instructions object 0)),
+    expectTrue (any (isOp "LET_REFUTED") (instructions object 0)),
+    expectTrue (elem (op "LET_REFUTED" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -909,8 +891,8 @@ test "constructor decision tests retain the declared identity" = withObject
     main = pick (B 42)
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 21 [0]) (instructions object 0)),
-    expectTrue (elem (Instruction 21 [1]) (instructions object 0)),
+    expectTrue (elem (op "TEST_TAG" [0]) (instructions object 0)),
+    expectTrue (elem (op "TEST_TAG" [1]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -922,17 +904,17 @@ test "pattern guards bind values before later qualifiers and the shared body" = 
     main = pick [42]
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
-    expectTrue (any ((Instruction op _) => op == 25) (instructions object 0)),
+    expectTrue (any (isOp "TEST_CONS") (instructions object 0)),
+    expectTrue (any (isOp "TEST_NIL") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
 test "recursive lambda lets capture shared cells and dereference on calls" = withObject
   "main = let rec f = x => if x then f False else 42 in f True\n"
   (object => expectAll [
-    expectTrue (elem (Instruction 8 []) (instructions object 0)),
-    expectTrue (elem (Instruction 10 []) (instructions object 0)),
-    expectTrue (elem (Instruction 9 []) (instructions object 1)),
+    expectTrue (elem (op "CELL_NEW" []) (instructions object 0)),
+    expectTrue (elem (op "CELL_SET" []) (instructions object 0)),
+    expectTrue (elem (op "CELL_GET" []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -944,12 +926,8 @@ test "mutually recursive local functions share initialized cell captures" = with
         odd x = if x then even False else False
     """
   (object => expectAll [
-    expectEqual
-      2
-      (count ((Instruction op _) => op == 8) (instructions object 0)),
-    expectEqual
-      2
-      (count ((Instruction op _) => op == 10) (instructions object 0)),
+    expectEqual 2 (count (isOp "CELL_NEW") (instructions object 0)),
+    expectEqual 2 (count (isOp "CELL_SET") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -960,8 +938,8 @@ test "recursive block lets retain their cells for later statements" = withObject
       f True
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 8 []) (instructions object 0)),
-    expectTrue (elem (Instruction 10 []) (instructions object 0)),
+    expectTrue (elem (op "CELL_NEW" []) (instructions object 0)),
+    expectTrue (elem (op "CELL_SET" []) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -973,13 +951,13 @@ test "module values have global cells and a separate initializer" = withObject
   (object => expectAll [
     expectEqual (Some 2) (object : BytecodeObject).initializer,
     expectEqual (GlobalDefinition "value") (getAt 2 object.references),
-    expectEqual [Instruction 5 [2], Instruction 35 []] (instructions object 1),
+    expectEqual [op "GLOBAL_GET" [2], op "RETURN" []] (instructions object 1),
     expectEqual
       [
-        Instruction 29 [0, 0],
-        Instruction 6 [2],
-        Instruction 0 [1],
-        Instruction 35 [],
+        op "CALL_EXACT" [0, 0],
+        op "GLOBAL_INIT" [2],
+        op "CONST" [1],
+        op "RETURN" [],
       ]
       (instructions object 2),
     expectEqual (Ok ()) (validateObject object),
@@ -997,12 +975,12 @@ test "module initializers follow the plan rather than global reference ordering"
     expectEqual (GlobalDefinition "z") (getAt 4 object.references),
     expectEqual
       [
-        Instruction 29 [0, 0],
-        Instruction 6 [4],
-        Instruction 29 [1, 0],
-        Instruction 6 [3],
-        Instruction 0 [1],
-        Instruction 35 [],
+        op "CALL_EXACT" [0, 0],
+        op "GLOBAL_INIT" [4],
+        op "CALL_EXACT" [1, 0],
+        op "GLOBAL_INIT" [3],
+        op "CONST" [1],
+        op "RETURN" [],
       ]
       (instructions object 3),
     expectEqual (Ok ()) (validateObject object),
@@ -1015,7 +993,7 @@ test "a function reading a module value uses the global cell" = withObject
     main = read ()
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
+    expectTrue (any (isOp "GLOBAL_GET") (instructions object 1)),
     expectEqual (Some 3) (object : BytecodeObject).initializer,
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1035,15 +1013,15 @@ test "calls through initialized global closures load the value before applying" 
     main = cached 0
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 5) (instructions object 3)),
+    expectTrue (any (isOp "GLOBAL_GET") (instructions object 3)),
     expectTrue
       (any
-        ((Instruction op _) => op == 32 || op == 34)
+        (i => isOp "CALL_DYNAMIC" i || isOp "TAIL_DYNAMIC" i)
         (instructions object 3)),
     expectEqual
       0
       (count
-        ((Instruction op _) => op == 29 || op == 33)
+        (i => isOp "CALL_EXACT" i || isOp "TAIL_EXACT" i)
         (instructions object 3)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1058,7 +1036,7 @@ test "constructor wrappers precede the initializer without reference-index confu
     expectEqual
       (Some (length (object : BytecodeObject).functions - 1))
       object.initializer,
-    expectTrue (any ((Instruction op _) => op == 5) (instructions object 1)),
+    expectTrue (any (isOp "GLOBAL_GET") (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1070,13 +1048,13 @@ test "saturated fixed-width integer externs emit their opcode at the call site" 
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 1 [1],
-        Instruction 87 [],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "LOAD_SLOT" [1],
+        op "U64_AND" [],
+        op "RETURN" [],
       ]
       (instructions object 0),
-    expectTrue (elem (Instruction 86 []) (instructions object 1)),
+    expectTrue (elem (op "U64_TO_INT" []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1086,8 +1064,8 @@ test "a locally bound integer primitive name calls the supplied closure" = withO
     main = choose (x y => x) 42 17
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 34 [2]) (instructions object 0)),
-    expectFalse (elem (Instruction 87 []) (instructions object 0)),
+    expectTrue (elem (op "TAIL_DYNAMIC" [2]) (instructions object 0)),
+    expectFalse (elem (op "U64_AND" []) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1095,7 +1073,7 @@ test "runtime scalar externs have closed bytecode wrappers" = withObject
   "main = intToFloat 42\n"
   (object => expectAll [
     expectEqual
-      [Instruction 1 [0], Instruction 68 [], Instruction 35 []]
+      [op "LOAD_SLOT" [0], op "INT_TO_FLOAT" [], op "RETURN" []]
       (instructions object 1),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1103,7 +1081,7 @@ test "runtime scalar externs have closed bytecode wrappers" = withObject
 test "runtime constants remain values instead of zero-argument closures" = withObject
   "main = pi\n"
   (object => expectAll [
-    expectEqual [Instruction 62 [], Instruction 35 []] (instructions object 0),
+    expectEqual [op "PI" [], op "RETURN" []] (instructions object 0),
     expectEqual 1 (length (object : BytecodeObject).functions),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1111,11 +1089,11 @@ test "runtime constants remain values instead of zero-argument closures" = withO
 test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = withObject
   "main = floatToInt 1.5\n"
   (object => expectAll [
-    expectTrue (elem (Instruction 29 [1, 1]) (instructions object 0)),
+    expectTrue (elem (op "CALL_EXACT" [1, 1]) (instructions object 0)),
     expectEqual
       0
       (count
-        ((Instruction opcode _) => opcode == 7 || opcode == 32)
+        (i => isOp "CLOSURE" i || isOp "CALL_DYNAMIC" i)
         (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1123,11 +1101,11 @@ test "saturated runtime wrappers refine dynamic Core calls to exact bytecode" = 
 test "a saturated call of an operandless runtime opcode runs it in place" = withObject
   "main = arrayGetUnsafe 0 [|42|]\n"
   (object => expectAll [
-    expectTrue (elem (Instruction 74 []) (instructions object 0)),
+    expectTrue (elem (op "ARRAY_GET_UNSAFE" []) (instructions object 0)),
     expectEqual
       0
       (count
-        ((Instruction opcode _) => opcode == 29 || opcode == 33)
+        (i => isOp "CALL_EXACT" i || isOp "TAIL_EXACT" i)
         (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1135,16 +1113,14 @@ test "a saturated call of an operandless runtime opcode runs it in place" = with
 test "partial runtime applications become closures that run the runtime opcode" = withObject
   "main = arrayGetUnsafe 0\n"
   (object => expectAll [
-    expectEqual
-      [Instruction 7 [1, 0], Instruction 35 []]
-      (instructions object 0),
+    expectEqual [op "CLOSURE" [1, 0], op "RETURN" []] (instructions object 0),
     expectEqual 1 (getAt 1 object.functions).argumentCount,
     expectEqual
       [
-        Instruction 0 [0],
-        Instruction 1 [0],
-        Instruction 74 [],
-        Instruction 35 [],
+        op "CONST" [0],
+        op "LOAD_SLOT" [0],
+        op "ARRAY_GET_UNSAFE" [],
+        op "RETURN" [],
       ]
       (instructions object 1),
     expectEqual "<runtime:arrayGetUnsafe>" (getAt 2 object.functions).name,
@@ -1157,11 +1133,11 @@ test "local runtime-name shadows keep dynamic calls" = withObject
     main = apply (i xs => 9)
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 34 [2]) (instructions object 0)),
+    expectTrue (elem (op "TAIL_DYNAMIC" [2]) (instructions object 0)),
     expectEqual
       0
       (count
-        ((Instruction opcode _) => opcode == 29 || opcode == 33)
+        (i => isOp "CALL_EXACT" i || isOp "TAIL_EXACT" i)
         (instructions object 0)),
     expectFalse
       (any
@@ -1177,7 +1153,7 @@ test "unit-argument runtime functions retain their callable ABI" = withObject
       (elem (RuntimeExtern "args") (object : BytecodeObject).references),
     expectEqual 1 (getAt 1 object.functions).argumentCount,
     expectEqual
-      [Instruction 1 [0], Instruction 36 [1, 1, 0], Instruction 35 []]
+      [op "LOAD_SLOT" [0], op "EXTERN_CALL" [1, 1, 0], op "RETURN" []]
       (instructions object 1),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1186,7 +1162,7 @@ test "checked inline externs carry an honest synthetic source site" = withObject
   "main = floatToInt 1.5\n"
   (object => expectAll [
     expectEqual
-      [Instruction 1 [0], Instruction 69 [0], Instruction 35 []]
+      [op "LOAD_SLOT" [0], op "FLOAT_TO_INT" [0], op "RETURN" []]
       (instructions object 1),
     expectEqual (Ok ()) (validateObject object),
   ])
@@ -1211,14 +1187,14 @@ test "boolean clause guards branch to the next clause on failure" = withObject
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 20 [16],
-        Instruction 0 [0],
-        Instruction 35 [],
-        Instruction 19 [22],
-        Instruction 35 [],
-        Instruction 0 [1],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "BRANCH_FALSE" [16],
+        op "CONST" [0],
+        op "RETURN" [],
+        op "JUMP" [22],
+        op "RETURN" [],
+        op "CONST" [1],
+        op "RETURN" [],
       ]
       (instructions object 0),
     expectEqual (Ok ()) (validateObject object),
@@ -1231,7 +1207,7 @@ test "a failed last clause guard traps as nonexhaustive" = withObject
     main = choose False
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectTrue (elem (op "MATCH_FAIL" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1243,13 +1219,9 @@ test "refutable clause guards preserve their next-clause continuation" = withObj
     main = choose []
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 24) (instructions object 0)),
-    expectEqual
-      0
-      (count ((Instruction op _) => op == 59) (instructions object 0)),
-    expectEqual
-      4
-      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectTrue (any (isOp "TEST_CONS") (instructions object 0)),
+    expectEqual 0 (count (isOp "FALLTHROUGH") (instructions object 0)),
+    expectEqual 4 (count (isOp "RETURN") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1262,10 +1234,8 @@ test "ordinary match failures remain traps inside guarded clauses" = withObject
     main = choose True
     """
   (object => expectAll [
-    expectTrue (any ((Instruction op _) => op == 27) (instructions object 0)),
-    expectEqual
-      4
-      (count ((Instruction op _) => op == 35) (instructions object 0)),
+    expectTrue (any (isOp "MATCH_FAIL") (instructions object 0)),
+    expectEqual 4 (count (isOp "RETURN") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1277,7 +1247,7 @@ test "local lambdas own their nonexhaustive continuation" = withSentinelObject
     main = choose True False
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 27 [0]) (instructions object 1)),
+    expectTrue (elem (op "MATCH_FAIL" [0]) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1290,7 +1260,7 @@ test "clause fallthrough discards pending direct-call arguments" = withSentinelO
     main = choose True
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 3 []) (instructions object 1)),
+    expectTrue (elem (op "DROP" []) (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1302,9 +1272,7 @@ test "clause fallthrough discards the dynamic head and preceding arguments" = wi
     main = choose (a b => a) True
     """
   (object => expectAll [
-    expectEqual
-      2
-      (count ((Instruction op _) => op == 3) (instructions object 0)),
+    expectEqual 2 (count (isOp "DROP") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1318,10 +1286,8 @@ test "clause fallthrough discards the pending recursive cell" = withSentinelObje
     main = choose True
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 8 []) (instructions object 0)),
-    expectEqual
-      1
-      (count ((Instruction op _) => op == 3) (instructions object 0)),
+    expectTrue (elem (op "CELL_NEW" []) (instructions object 0)),
+    expectEqual 1 (count (isOp "DROP") (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1331,10 +1297,8 @@ test "a user function named like the guard marker remains an ordinary call" = wi
     main = __fallthrough__ ()
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 29 [0, 1]) (instructions object 1)),
-    expectEqual
-      0
-      (count ((Instruction op _) => op == 27) (instructions object 1)),
+    expectTrue (elem (op "CALL_EXACT" [0, 1]) (instructions object 1)),
+    expectEqual 0 (count (isOp "MATCH_FAIL") (instructions object 1)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1348,7 +1312,7 @@ test "a group value initializer cannot fall through its enclosing clause" = with
     main = choose True
     """
   (object => expectAll [
-    expectTrue (elem (Instruction 27 [0]) (instructions object 0)),
+    expectTrue (elem (op "MATCH_FAIL" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1360,7 +1324,7 @@ test "range patterns emit ordered lower and upper comparisons" = withObject
     main = classify 5
     """
   (object => expectAll [
-    expectEqual 2 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectEqual 2 (count (== op "LE" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1372,8 +1336,8 @@ test "exclusive negative ranges use a strict upper comparison" = withObject
     main = classify -1
     """
   (object => expectAll [
-    expectEqual 1 (count (== Instruction 50 [0]) (instructions object 0)),
-    expectEqual 1 (count (== Instruction 49 [0]) (instructions object 0)),
+    expectEqual 1 (count (== op "LE" [0]) (instructions object 0)),
+    expectEqual 1 (count (== op "LT" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1385,7 +1349,7 @@ test "character ranges retain scalar comparison kind" = withObject
     main = classify 'β'
     """
   (object => expectAll [
-    expectEqual 2 (count (== Instruction 50 [8]) (instructions object 0)),
+    expectEqual 2 (count (== op "LE" [8]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1397,7 +1361,7 @@ test "byte ranges preserve their erased integer bounds" = withObject
     main = classify b'b'
     """
   (object => expectAll [
-    expectEqual 2 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectEqual 2 (count (== op "LE" [0]) (instructions object 0)),
     expectTrue
       (elem (NumberConstant IntBits 97) (object : BytecodeObject).constants),
     expectTrue (elem (NumberConstant IntBits 122) object.constants),
@@ -1412,7 +1376,7 @@ test "range patterns compose with aliases alternatives and pattern guards" = wit
     main = classify (2, 0)
     """
   (object => expectAll [
-    expectEqual 4 (count (== Instruction 50 [0]) (instructions object 0)),
+    expectEqual 4 (count (== op "LE" [0]) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1432,15 +1396,15 @@ test "ordered matches share bodies and evaluate the subject once" =
       """)
     Err fault => fail (display fault)
     Ok object => expectAll [
-      expectEqual 1 (count (== Instruction 29 [0, 1]) (instructions object 1)),
-      expectEqual 4 (count (== Instruction 50 [0]) (instructions object 1)),
+      expectEqual 1 (count (== op "CALL_EXACT" [0, 1]) (instructions object 1)),
+      expectEqual 4 (count (== op "LE" [0]) (instructions object 1)),
       expectEqual (Ok ()) (validateObject object),
     ]
 
 test "reference reads use the same cell operation for bang and value" = withObject
   "main = let r = Ref 1 in (!r, r.value)\n"
   (object => expectAll [
-    expectEqual 2 (count (== Instruction 9 []) (instructions object 0)),
+    expectEqual 2 (count (== op "CELL_GET" []) (instructions object 0)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1455,8 +1419,8 @@ test "range bounds are evaluated once in source order" = withObject
     main = ([lower ()..upper ()], [|lower ()..=upper ()|])
     """
   (object => expectAll [
-    expectEqual 2 (count (== Instruction 29 [0, 1]) (instructions object 2)),
-    expectEqual 2 (count (== Instruction 29 [1, 1]) (instructions object 2)),
+    expectEqual 2 (count (== op "CALL_EXACT" [0, 1]) (instructions object 2)),
+    expectEqual 2 (count (== op "CALL_EXACT" [1, 1]) (instructions object 2)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
@@ -1464,8 +1428,8 @@ test "range loops accept reversed empty and endpoint ranges" = withObject
   "main = ([3..1], [1..1], [intMinBound..intMinBound], [intMaxBound..=intMaxBound], [|3..1|], [|intMaxBound..=intMaxBound|])\n"
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
-    expectTrue (elem (Instruction 64 []) (instructions object 0)),
-    expectTrue (elem (Instruction 65 []) (instructions object 0)),
+    expectTrue (elem (op "INT_MIN" []) (instructions object 0)),
+    expectTrue (elem (op "INT_MAX" []) (instructions object 0)),
   ])
 
 test "array ranges select catalog helpers independently of user bindings" = withObject
@@ -1477,14 +1441,14 @@ test "array ranges select catalog helpers independently of user bindings" = with
   (object => expectAll [
     expectTrue
       (elem (RuntimeExtern "arrayMake") (object : BytecodeObject).references),
-    expectTrue (elem (Instruction 75 []) (instructions object 2)),
+    expectTrue (elem (op "ARRAY_SET_UNSAFE" []) (instructions object 2)),
     expectEqual (Ok ()) (validateObject object),
   ])
 
 test "array range storage arithmetic is checked before allocation" = withObject
   "main = [|0..=1152921504606846975|]\n"
   (object => expectAll [
-    expectEqual 1 (count (== Instruction 42 [0, 0]) (instructions object 0)),
+    expectEqual 1 (count (== op "MUL_CHECKED" [0, 0]) (instructions object 0)),
     expectTrue
       (elem (NumberConstant IntBits 8) (object : BytecodeObject).constants),
     expectEqual (Ok ()) (validateObject object),
@@ -1522,13 +1486,13 @@ test "first-class Cons preserves the list representation and supports partial ap
   (object => expectAll [
     expectEqual
       [
-        Instruction 1 [0],
-        Instruction 1 [1],
-        Instruction 13 [],
-        Instruction 35 [],
+        op "LOAD_SLOT" [0],
+        op "LOAD_SLOT" [1],
+        op "CONS" [],
+        op "RETURN" [],
       ]
       (instructions object 1),
-    expectTrue (elem (Instruction 32 [1]) (instructions object 0)),
+    expectTrue (elem (op "CALL_DYNAMIC" [1]) (instructions object 0)),
     expectEqual
       [BytecodeFunction 0, BytecodeFunction 1]
       (object : BytecodeObject).references,
@@ -1556,7 +1520,7 @@ test "declared Cons and Nil remain constructors rather than builtin list values"
           (object : BytecodeObject).references),
       -- the nullary `Nil` and the `Cons` that holds it
       expectEqual 2 (constructions (allInstructions object)),
-      expectEqual 0 (count (== Instruction 13 []) (allInstructions object)),
+      expectEqual 0 (count (== op "CONS" []) (allInstructions object)),
       expectEqual (Ok ()) (validateObject object),
     ])
 
@@ -1602,9 +1566,7 @@ test "bytecode supplied methods call their selected implementation directly" =
           (object : BytecodeObject).references),
       expectFalse
         (any
-          (instruction => match instruction
-            Instruction 97 _ | Instruction 99 _ => True
-            _ => False)
+          (i => isOp "DICT_SLOT" i || isOp "MAKE_DICT" i)
           (namedInstructions object "main")),
     ]
 
@@ -1730,12 +1692,7 @@ test "bytecode dictionaries separate instance prerequisites from method contexts
         (object : BytecodeObject).references),
     expectTrue
       (any
-        (index =>
-          any
-            (instruction => match instruction
-              Instruction 16 [1] => True
-              _ => False)
-            (instructions object index))
+        (index => any (== op "FIELD_GET" [1]) (instructions object index))
         [0..length object.functions]),
   ])
 
@@ -1780,12 +1737,7 @@ test "bytecode dictionaries apply constrained functions and capture forwarded gi
       (any (entry => (entry : FunctionCode).captureCount > 0) object.functions),
     expectTrue
       (any
-        (index =>
-          any
-            (instruction => match instruction
-              Instruction 96 [_] => True
-              _ => False)
-            (instructions object index))
+        (index => any (isOp "LOAD_CAPTURE") (instructions object index))
         [0..length object.functions]),
   ])
 
@@ -1799,18 +1751,8 @@ test "reading main as a value closes over its function and never runs it" = with
   keepMainSource
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
-    expectTrue
-      (any
-        (instruction => match instruction
-          Instruction 7 _ => True
-          _ => False)
-        (namedInstructions object "main")),
-    expectFalse
-      (any
-        (instruction => match instruction
-          Instruction 5 _ => True
-          _ => False)
-        (namedInstructions object "main")),
+    expectTrue (any (isOp "CLOSURE") (namedInstructions object "main")),
+    expectFalse (any (isOp "GLOBAL_GET") (namedInstructions object "main")),
   ])
 
 namedInstructions : BytecodeObject -> String -> List Instruction
@@ -1823,16 +1765,21 @@ namedInstructions object name = go 0 object.functions
       else
         go (index + 1) rest
 
-applicationOrder : List Instruction -> List Int
-applicationOrder code =
+-- The shape each instruction of [code] has in [table], where it has one.
+shapesBy : List (String, String) -> List Instruction -> List String
+shapesBy table code =
   filterMap
-    (instruction => match instruction
-      Instruction 29 _ => Some 29
-      Instruction 32 _ => Some 32
-      Instruction 34 _ => Some 32
-      Instruction 99 _ => Some 99
-      _ => None)
+    ((Instruction ordinal _) =>
+      map snd (find ((name, _) => opcode name == ordinal) table))
     code
+
+applicationOrder : List Instruction -> List String
+applicationOrder = shapesBy [
+  ("CALL_EXACT", "exact"),
+  ("CALL_DYNAMIC", "dynamic"),
+  ("TAIL_DYNAMIC", "dynamic"),
+  ("DICT_SLOT", "dictionary"),
+]
 
 test "bytecode dictionaries evaluate arguments before applying an eta-short method" = withTypedObject
   """
@@ -1846,11 +1793,13 @@ test "bytecode dictionaries evaluate arguments before applying an eta-short meth
     main = flip (argument True)
     """
   (object => expectAll [
-    expectEqual [29, 32] (applicationOrder (namedInstructions object "main")),
+    expectEqual
+      ["exact", "dynamic"]
+      (applicationOrder (namedInstructions object "main")),
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "bytecode dictionaries evaluate arguments before saturating a constrained prefix" = withTypedObject
+test "a constrained function written as a lambda value is called exactly, after its arguments" = withTypedObject
   """
     interface Flip a where
       flip : a -> a
@@ -1865,23 +1814,26 @@ test "bytecode dictionaries evaluate arguments before saturating a constrained p
     main = apply (argument True)
     """
   (object => expectAll [
-    expectEqual [29, 32] (applicationOrder (namedInstructions object "main")),
+    expectEqual
+      ["exact", "exact"]
+      (applicationOrder (namedInstructions object "main")),
     expectEqual (Ok ()) (validateObject object),
   ])
 
--- How each function value is made and applied: 7 a closure built, 29 an exact
--- call (tail or not, sited or not), 32 a dynamic one.
-callShapes : List Instruction -> List Int
-callShapes code =
-  filterMap
-    (instruction => match instruction
-      Instruction 7 _ => Some 7
-      Instruction 29 _ | Instruction 33 _ => Some 29
-      Instruction 111 _ | Instruction 112 _ => Some 29
-      Instruction 32 _ | Instruction 34 _ => Some 32
-      Instruction 109 _ | Instruction 110 _ => Some 32
-      _ => None)
-    code
+-- How each function value is made and applied: a closure built, an exact call
+-- (tail or not, sited or not) or a dynamic one.
+callShapes : List Instruction -> List String
+callShapes = shapesBy [
+  ("CLOSURE", "closure"),
+  ("CALL_EXACT", "exact"),
+  ("TAIL_EXACT", "exact"),
+  ("CALL_EXACT_AT", "exact"),
+  ("TAIL_EXACT_AT", "exact"),
+  ("CALL_DYNAMIC", "dynamic"),
+  ("TAIL_DYNAMIC", "dynamic"),
+  ("CALL_DYNAMIC_AT", "dynamic"),
+  ("TAIL_DYNAMIC_AT", "dynamic"),
+]
 
 countedSource : String
 countedSource =
@@ -1902,9 +1854,11 @@ test "a saturated call of a constrained function is exact and builds no closure"
   (object => expectAll
     [
       expectEqual (Ok ()) (validateObject object),
-      expectEqual [29] (callShapes (namedInstructions object "main")),
+      expectEqual ["exact"] (callShapes (namedInstructions object "main")),
       -- the program has one `Flip` instance, so the method inside is selected too
-      expectEqual [29, 29] (callShapes (namedInstructions object "flips")),
+      expectEqual
+        ["exact", "exact"]
+        (callShapes (namedInstructions object "flips")),
     ])
 
 selectedSource : String
@@ -1923,8 +1877,8 @@ test "a saturated call of a selected method is exact and builds no closure" = wi
   selectedSource
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
-    expectEqual [29] (callShapes (namedInstructions object "main")),
-    expectEqual [] (filter (/= 29) (callShapes (allInstructions object))),
+    expectEqual ["exact"] (callShapes (namedInstructions object "main")),
+    expectEqual [] (filter (/= "exact") (callShapes (allInstructions object))),
   ])
 
 test "a constrained function short of its arguments is still applied as a value" = withTypedObject
@@ -1943,11 +1897,13 @@ main = twice (both True) False
 """
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
-    expectEqual [7, 32, 29] (callShapes (namedInstructions object "main")),
+    expectEqual
+      ["closure", "dynamic", "exact"]
+      (callShapes (namedInstructions object "main")),
   ])
 
 constructions : List Instruction -> Int
-constructions code = count ((Instruction opcode _) => opcode == 11) code
+constructions code = count (isOp "CONSTRUCTOR") code
 
 test "a constructor applied to all its fields is built in place" = withTypedObject
   """
@@ -1974,7 +1930,7 @@ main = finish (Pair True)
   (object => expectAll [
     expectEqual (Ok ()) (validateObject object),
     expectEqual 0 (constructions (namedInstructions object "main")),
-    expectEqual [32] (callShapes (namedInstructions object "finish")),
+    expectEqual ["dynamic"] (callShapes (namedInstructions object "finish")),
   ])
 
 test "bytecode dictionaries project inherited requirements past all method slots" = withTypedObject
@@ -1998,7 +1954,7 @@ test "bytecode dictionaries project inherited requirements past all method slots
           let name = (entry : FunctionCode).name
           contains "<impl:" name
             && contains "twice" name
-            && any (== Instruction 16 [2]) (namedInstructions object name))
+            && any (== op "FIELD_GET" [2]) (namedInstructions object name))
         object.functions),
   ])
 
@@ -2029,7 +1985,7 @@ test "bytecode dictionaries project superclass witnesses before method slots" = 
           DictionaryTemplate _ _ _ 1 0 => True
           _ => False)
         (object : BytecodeObject).references),
-    expectTrue (any (== Instruction 16 [0]) (namedInstructions object "use")),
+    expectTrue (any (== op "FIELD_GET" [0]) (namedInstructions object "use")),
   ])
 
 test "site literals become object-local IDs without runtime calls" =
@@ -2051,7 +2007,7 @@ test "site literals become object-local IDs without runtime calls" =
     Ok object => expectAll [
       expectEqual [NoSourceSite, SourceSite "fish.mdk" 12 3 14 5] object.sites,
       expectEqual [NumberConstant IntBits 1] object.constants,
-      expectEqual [Instruction 0 [0], Instruction 35 []] (instructions object 0),
+      expectEqual [op "CONST" [0], op "RETURN" []] (instructions object 0),
     ]
 
 siteArgument : CExpr
@@ -2157,8 +2113,8 @@ test "a real global named like the site sentinel remains a call" = withObject
     expectEqual [NoSourceSite] (object : BytecodeObject).sites,
     expectTrue (elem (TextConstant "fish") (object : BytecodeObject).constants),
     expectTrue
-      (elem (Instruction 29 [0, 5]) (instructions object 1)
-        || elem (Instruction 33 [0, 5]) (instructions object 1)),
+      (elem (op "CALL_EXACT" [0, 5]) (instructions object 1)
+        || elem (op "TAIL_EXACT" [0, 5]) (instructions object 1)),
   ])
 
 -- The unlocated `parse` path gives every binding the synthetic site, so a test
@@ -2250,7 +2206,7 @@ test "a function that cannot fall through adds no source site" = withLocatedObje
   ])
 
 isTrap : Instruction -> Bool
-isTrap (Instruction opcode _) = opcode == 27
+isTrap = isOp "MATCH_FAIL"
 
 isTrapAt : Int -> Instruction -> Bool
 isTrapAt site (instruction@(Instruction _ operands)) =

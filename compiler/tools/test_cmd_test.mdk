@@ -2329,7 +2329,7 @@ test "a panic in a property's body names the property's line" =
             "--engines", engine, target
           ]) ((_, out, _) => expectAll [
             expectTrue
-              (contains "\{target}:6 (in the property there, reprinted at" out),
+              (contains "\{target}:5 (in the property there, reprinted at" out),
             expectTrue (contains "Testing \"holds\" [\{engine}] ... OK" out),
           ]))
           ["native", "vm"]))

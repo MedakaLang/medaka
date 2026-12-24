@@ -236,7 +236,19 @@ singleFileGate prelude target =
             prelude
             { target | decls = frontUserDecls d target.decls }
             d.fdResolved
-        ((trees, checkDriveOf [] d.fdResolved report outputs), report, outputs))
+        (
+          (
+            trees,
+            checkDriveOf
+              (omKeys d.fdInputs.diStdlibOwned)
+              []
+              d.fdResolved
+              report
+              outputs,
+          ),
+          report,
+          outputs,
+        ))
       FrontInput {
         fiInputs =
           testDriveInputs (singleOwnership prelude target) [] prelude.coreDecls,
@@ -501,7 +513,7 @@ gatedDrive request scope sources mods written drive =
       inputs.pnCoreSrc
       path
       (map
-        (_ => checkDriveOf mods written front.foReport front.foOutputs)
+        (_ => checkDriveOf owned mods written front.foReport front.foOutputs)
         front.foDriven)
       front.foDiags
   unlessRefused front.foDriven (diagnosticGate sources judged)

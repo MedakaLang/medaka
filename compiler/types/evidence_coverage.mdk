@@ -132,8 +132,8 @@ foldDeclSites visit x0 acc = go x0
     go (DFunDef _ _ _ e _ _) = foldExprSites visit e acc
     go (DInterface { methods = ms }) = foldIfaceMethodsSites visit ms acc
     go (DImpl { methods = ms }) = foldImplMethodsSites visit ms acc
-    go (DProp _ _ _ e) = foldExprSites visit e acc
-    go (DTest _ _ e) = foldExprSites visit e acc
+    go (DProp _ _ _ _ e) = foldExprSites visit e acc
+    go (DTest _ _ _ e) = foldExprSites visit e acc
     go (DLetGroup _ bs) = foldLetBindsSites visit bs acc
     go (DAttrib _ d) = go d
     go _ = acc
@@ -263,7 +263,6 @@ foldStmtSites visit (DoExpr e) acc = foldExprSites visit e acc
 foldStmtSites visit (DoBind _ e) acc = foldExprSites visit e acc
 foldStmtSites visit (DoLet _ _ _ e _) acc = foldExprSites visit e acc
 foldStmtSites visit (DoAssign _ e) acc = foldExprSites visit e acc
-foldStmtSites visit (DoFieldAssign _ _ e) acc = foldExprSites visit e acc
 
 foldInterpSites : VisitSite a -> List InterpPart -> a -> a
 foldInterpSites _ [] acc = acc

@@ -765,13 +765,13 @@ test "the bodies of every kind of declaration are granted and a signature is lef
   expectEqual
     (programToSexp [
       DFunDef False "f" [] done at noBinderId,
-      DTest False "t" done,
+      DTest False "t" noDeclLoc done,
       DTypeSig False "f" constrainedTy at,
     ])
     (programToSexp
       (grantWholeDomain [
         DFunDef False "f" [] call at noBinderId,
-        DTest False "t" call,
+        DTest False "t" noDeclLoc call,
         DTypeSig False "f" constrainedTy at,
       ]))
 

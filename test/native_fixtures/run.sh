@@ -329,6 +329,13 @@ make existing: EEXIST
 refused: ENOTCAPABLE
 wrote: Ok
 not utf-8: EILSEQ"
+# Native's own words for an operating-system error, which `Err (host)` hides elsewhere.
+confine_case os_error_text . "read missing: ENOENT: cfg/absent.txt: No such file or directory
+read directory: EISDIR: cfg/sub: Is a directory
+write missing directory: ENOENT: cfg/absent/a.txt: No such file or directory
+list missing: ENOENT: cfg/absent: No such file or directory
+make existing: EEXIST: cfg/sub: File exists
+remove missing: ENOENT: cfg/absent.txt: No such file or directory" interp
 # `IO` beside a narrow file atom is the whole domain, so only the row without it bounds.
 confine_case io_beside_bound . "main: Ok
 declared: Ok

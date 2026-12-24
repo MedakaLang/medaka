@@ -1013,7 +1013,9 @@ test "modes: every text file at 0600 under any umask; block and blob bytes follo
 
 {- | One strace line as a normalized event, or `None` for a line that is not
    a successful `fsync`, `rename` or `mkdir`: `F <path>` per fsync, `R <src>
-   <dst>` per rename, `M <path>` per created directory.
+   <dst>` per rename, `M <path>` per created directory. The runtime renames
+   and creates by a name in a directory it holds open, and `strace -y` prints
+   that directory's path, so the event is the two joined.
 
    Everything else, the collector's SIGPWR/SIGXCPU pair above all, is dropped
    here rather than by an strace filter, so a syscall the filter forgot shows
@@ -1029,11 +1031,27 @@ traceEvent raw =
       Some m => match (groupText m 0, groupText m 1)
         (Some src, Some dst) => Some "R \{src} \{dst}"
         _ => None
-      None => match R.find mkdirCall stripped
-        Some m => map (p => "M \{p}") (groupText m 0)
-        None => do
-          m <- R.find mkdiratCall stripped
-          map (p => "M \{p}") (groupText m 0)
+      None => match R.find renameatCall stripped
+        Some m => match (
+          groupText m 0,
+          groupText m 1,
+          groupText m 2,
+          groupText m 3,
+        )
+          (Some srcDir, Some src, Some dstDir, Some dst) =>
+            Some "R \{inDir srcDir src} \{inDir dstDir dst}"
+          _ => None
+        None => match R.find mkdirCall stripped
+          Some m => map (p => "M \{p}") (groupText m 0)
+          None => do
+            m <- R.find mkdiratCall stripped
+            dir <- groupText m 0
+            map (p => "M \{inDir dir p}") (groupText m 1)
+
+-- The path a call names by `name` in the directory `dir`. An absolute name is
+-- the path whatever the directory.
+inDir : String -> String -> String
+inDir dir name = if startsWith "/" name then name else "\{dir}/\{name}"
 
 -- `strace -f -o` heads every line with the pid that made the call.
 pidPrefix : R.Regex
@@ -1048,8 +1066,15 @@ renameCall = R.compileOrPanic "^rename\\(\"([^\"]*)\", \"([^\"]*)\"\\) *= 0$"
 mkdirCall : R.Regex
 mkdirCall = R.compileOrPanic "^mkdir\\(\"([^\"]*)\", [^)]*\\) *= 0$"
 
+-- `renameat2` has a flags argument after the two names.
+renameatCall : R.Regex
+renameatCall =
+  R.compileOrPanic
+    "^renameat2?\\([^<,]*<([^>]*)>, \"([^\"]*)\", [^<,]*<([^>]*)>, \"([^\"]*)\"[^)]*\\) *= 0$"
+
 mkdiratCall : R.Regex
-mkdiratCall = R.compileOrPanic "^mkdirat\\([^,]*, \"([^\"]*)\", [^)]*\\) *= 0$"
+mkdiratCall =
+  R.compileOrPanic "^mkdirat\\([^<,]*<([^>]*)>, \"([^\"]*)\", [^)]*\\) *= 0$"
 
 groupText : R.Match -> Int -> Option String
 groupText m i = match get i m.groups

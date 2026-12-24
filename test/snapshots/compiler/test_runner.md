@@ -1,5 +1,5 @@
 # META
-source_lines=226
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -21,7 +21,6 @@ import frontend.ast.{
   Decl(..), ExternDecl(..), Expr(..), Loc(..), noDeclLoc, noBinderId
 }
 import frontend.marker.{declRefs, localBoundNames}
-import frontend.ast_walk.{firstExprLoc}
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), eval, extendEnv, envFrameCells, force,
   ppValue
@@ -36,29 +35,15 @@ import hash_map.{HashMap, new, insertInPlace, has, getOr}
 export
 hasTests : List Decl -> Bool
 hasTests [] = False
-hasTests ((DTest _ _ _) :: _) = True
+hasTests ((DTest _ _ _ _) :: _) = True
 hasTests (_ :: rest) = hasTests rest
-
--- Line number of a body expr: the first `ELoc` in a pre-order walk, or 0 when
--- the subtree carries none.  A shallow peel is not enough — a `test`/`prop`
--- body headed by `let`, `match`, `if` or a lambda is NOT itself `ELoc`-wrapped
--- (nor is an `EBinOp`; parser.mdk, `stripLoc1`'s comment: "binop levels stay
--- unwrapped"), so the line has to come from the first located sub-expression.
--- The deep walk is `resolve`'s `firstExprLoc` rather than a sixth private
--- fork of it (ast.mdk, "Loc plumbing": the Expr walkers stay per-judgment, but
--- this IS that judgment).
-export
-exprLine : Expr -> Int
-exprLine e = match firstExprLoc e
-  Some (Loc _ l _ _ _) => l
-  None => 0
 
 -- Each `test "…" = body` as (name, line, body), in source order.
 export
 collectTests : List Decl -> List (String, Int, Expr)
 collectTests [] = []
-collectTests ((DTest _ name body) :: rest) =
-  (name, exprLine body, body) :: collectTests rest
+collectTests ((DTest _ name (Loc _ line _ _ _) body) :: rest) =
+  (name, line, body) :: collectTests rest
 collectTests ((DAttrib _ d) :: rest) = collectTests (d :: rest)
 collectTests (_ :: rest) = collectTests rest
 
@@ -231,7 +216,6 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false) (mem "localBoundNames" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "insertNames" false))))
@@ -240,13 +224,11 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DTypeSig true "hasTests" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "hasTests" ((PList)) (EVar "False"))
-(DFunDef false "hasTests" ((PCons (PCon "DTest" PWild PWild PWild) PWild)) (EVar "True"))
+(DFunDef false "hasTests" ((PCons (PCon "DTest" PWild PWild PWild PWild) PWild)) (EVar "True"))
 (DFunDef false "hasTests" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasTests") (EVar "rest")))
-(DTypeSig true "exprLine" (TyFun (TyCon "Expr") (TyCon "Int")))
-(DFunDef false "exprLine" ((PVar "e")) (EMatch (EApp (EVar "firstExprLoc") (EVar "e")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) () (EVar "l")) (arm (PCon "None") () (ELit (LInt 0)))))
 (DTypeSig true "collectTests" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
 (DFunDef false "collectTests" ((PList)) (EListLit))
-(DFunDef false "collectTests" ((PCons (PCon "DTest" PWild (PVar "name") (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "exprLine") (EVar "body")) (EVar "body")) (EApp (EVar "collectTests") (EVar "rest"))))
+(DFunDef false "collectTests" ((PCons (PCon "DTest" PWild (PVar "name") (PCon "Loc" PWild (PVar "line") PWild PWild PWild) (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "body")) (EApp (EVar "collectTests") (EVar "rest"))))
 (DFunDef false "collectTests" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "collectTests") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "collectTests" ((PCons PWild (PVar "rest"))) (EApp (EVar "collectTests") (EVar "rest")))
 (DTypeSig false "operandText" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "String"))))
@@ -286,7 +268,6 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false) (mem "localBoundNames" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "insertNames" false))))
@@ -295,13 +276,11 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "has" false) (mem "getOr" false))))
 (DTypeSig true "hasTests" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "hasTests" ((PList)) (EVar "False"))
-(DFunDef false "hasTests" ((PCons (PCon "DTest" PWild PWild PWild) PWild)) (EVar "True"))
+(DFunDef false "hasTests" ((PCons (PCon "DTest" PWild PWild PWild PWild) PWild)) (EVar "True"))
 (DFunDef false "hasTests" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasTests") (EVar "rest")))
-(DTypeSig true "exprLine" (TyFun (TyCon "Expr") (TyCon "Int")))
-(DFunDef false "exprLine" ((PVar "e")) (EMatch (EApp (EVar "firstExprLoc") (EVar "e")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) () (EVar "l")) (arm (PCon "None") () (ELit (LInt 0)))))
 (DTypeSig true "collectTests" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
 (DFunDef false "collectTests" ((PList)) (EListLit))
-(DFunDef false "collectTests" ((PCons (PCon "DTest" PWild (PVar "name") (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "exprLine") (EVar "body")) (EVar "body")) (EApp (EVar "collectTests") (EVar "rest"))))
+(DFunDef false "collectTests" ((PCons (PCon "DTest" PWild (PVar "name") (PCon "Loc" PWild (PVar "line") PWild PWild PWild) (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "body")) (EApp (EVar "collectTests") (EVar "rest"))))
 (DFunDef false "collectTests" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "collectTests") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "collectTests" ((PCons PWild (PVar "rest"))) (EApp (EVar "collectTests") (EVar "rest")))
 (DTypeSig false "operandText" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "String"))))

@@ -1032,8 +1032,7 @@ checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front
       (None, projWarns, hiddenCount) =>
         -- The schemes go to stdout and every warning to stderr, located in its
         -- own module's file, as the single-file arm does.
-        let report =
-          stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
+        let report = stripWarningLines (checkModulesReport front.foReport)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
         putStrLn report
         putStrLn (checkOkLine target report)
@@ -1255,6 +1254,7 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
             boKeepIr = keepIrCli,
             boQuietEmit = True,
             boStamp = stampBuild,
+            boConfine = not (flag "--no-confine" a),
           }
           (Some ask))
           -- #2243: the build's own notes (a failed `--keep-ir` copy) join
@@ -1940,6 +1940,9 @@ buildArgSpec =
         switch
           ["--stamp-build"]
           "stamp the commit, compiler fingerprint and build date into the binary",
+        switch
+          ["--no-confine"]
+          "build a binary that does not hold itself to its manifest with the kernel",
         value ["-o"] "PATH" "output path for the binary",
         -- `value`, not `oneOf`: the rejection sentence for a bad target is
         -- `lookupProfile`'s own `unknown target '…' (known: …)`,
@@ -2055,6 +2058,7 @@ runBuildPlainCmd a =
               { defaultBuildOptions |
                 boKeepIr = keepIrCli,
                 boStamp = stampBuild,
+                boConfine = not (flag "--no-confine" a),
               }
               (Some GateAsk {
                 askAllowInternal = allowInternal,
@@ -2102,7 +2106,7 @@ buildUsage : Unit -> <IO> Unit
 buildUsage _ =
   putStrLn
     (stringConcat [
-      "usage: medaka build [--target <profile>] <file.mdk> [-o <out>] [--keep-ir] [--allow-internal] [--json] [--stamp-build]\n",
+      "usage: medaka build [--target <profile>] <file.mdk> [-o <out>] [--keep-ir] [--allow-internal] [--json] [--stamp-build] [--no-confine]\n",
       "\n",
       "  -o <out>          output path for the binary (default: <file> with its extension dropped)\n",
       "  --target <profile> target profile, one of: \{joinWith ", " buildableNames}\n",
@@ -2114,8 +2118,11 @@ buildUsage _ =
       "                    build-stage (emitter/clang) failure carries code R-BUILD-FAILED\n",
       "  --keep-ir         keep the emitted IR (.ll for native, .wat for wasm) at <out>.ll/.wat\n",
       "                    instead of discarding it with the build's scratch directory; the\n",
-      "                    kept path is printed. Env var MEDAKA_KEEP_IR=1 does the same for a\n",
-      "                    build invoked by something else (e.g. a test harness)\n",
+      "                    kept path is printed. A native build split over several objects\n",
+      "                    (MEDAKA_PRELUDE_OBJ, MEDAKA_BUILD_UNITS=1) keeps only the entry's\n",
+      "                    part; the printed line and the file say which. Env var\n",
+      "                    MEDAKA_KEEP_IR=1 does the same for a build invoked by something\n",
+      "                    else (e.g. a test harness)\n",
       "  --allow-internal  permit internal-only externs outside stdlib/\n",
       "  --stamp-build     bake build provenance into the binary: the project's git commit\n",
       "                    (with a -dirty suffix on a modified tree), the fingerprint of\n",
@@ -2123,6 +2130,14 @@ buildUsage _ =
       "                    run time through buildCommit/buildFingerprint/buildDate. Without\n",
       "                    it those three read \"\", which is what every other build path\n",
       "                    links; a field that cannot be derived is stamped empty\n",
+      "  --no-confine      build a binary that does not hold itself with the kernel. By\n",
+      "                    default a native binary gives the kernel, before `main` runs,\n",
+      "                    what `medaka manifest` prints for it, and the kernel holds the\n",
+      "                    program, the programs it starts and its foreign code to that\n",
+      "                    (Linux 6.2 or later; elsewhere the binary runs without it).\n",
+      "                    MEDAKA_CONFINE=off does the same for one run of a binary, and\n",
+      "                    MEDAKA_CONFINE=require makes it refuse to run where the kernel\n",
+      "                    cannot hold it\n",
       "  --emit-rt-obj <p> compile only runtime/medaka_rt.c to a reusable object at <p> (with\n",
       "                    the same flags a normal link uses, including ThinLTO bitcode by\n",
       "                    default) and exit; point MEDAKA_RT_OBJ at it to skip recompiling\n",

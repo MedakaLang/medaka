@@ -16,6 +16,7 @@ import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
   Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), ppSchemeCon
 }
+import types.type_spelling.{TypeScope, anyScope, qualifyScheme}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), atomsUnion}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.disposition.{DispositionTable}
@@ -82,10 +83,26 @@ public export data PubScheme = PubScheme {
   psContext : List VecObl,
 }
 
--- A scheme rendered with the context it was published with.
+-- A scheme rendered with the context it was published with, two types of one
+-- spelling in it told apart by their modules.
 export
 ppPubScheme : PubScheme -> String
-ppPubScheme p = ppSchemeCon p.psContext p.psScheme
+ppPubScheme p =
+  let (context, scheme) = qualifyScheme anyScope p.psContext p.psScheme
+  ppSchemeCon context scheme
+
+-- [p] as the reader of a module whose names [scope] knows sees it.
+export
+pubSchemeIn : TypeScope -> PubScheme -> PubScheme
+pubSchemeIn scope p =
+  let (context, scheme) = qualifyScheme scope p.psContext p.psScheme
+  { p | psContext = context, psScheme = scheme }
+
+-- The `name : type` lines of a module whose names [scope] knows.
+export
+schemeLines : TypeScope -> List (String, PubScheme) -> List String
+schemeLines scope =
+  map ((n, p) => "\{n} : \{ppPubScheme (pubSchemeIn scope p)}")
 
 -- The schemes alone, for a reader that renders no context.
 export
@@ -272,6 +289,7 @@ public export data LiveCell =
 -- module the drive checked, which is not the entry when resolve blocked it.  A
 -- local's `Loc` is `None` where its binding site has none to give.  The seed has one
 -- row a name, and `paImported` holds the names an import, not the prelude, binds.
+-- `paTypeScope` is what a bare type name means in that module.
 public export data PartialAnalysis = PartialAnalysis {
   paModule : String,
   paSchemes : List (String, List (String, PubScheme)),
@@ -279,6 +297,7 @@ public export data PartialAnalysis = PartialAnalysis {
   paLocals : List (String, PubScheme, Option Loc),
   paSeed : List (String, PubScheme),
   paImported : OrdMap Unit,
+  paTypeScope : TypeScope,
 }
 
 -- The last-checked module's id, locals and import seed, each frozen with its own
@@ -288,6 +307,7 @@ public export data EntryTables = EntryTables {
   etLocals : List (String, PubScheme, Option Loc),
   etSeed : List (String, PubScheme),
   etImported : OrdMap Unit,
+  etTypeScope : TypeScope,
 }
 
 -- A drive that checked no module.
@@ -298,6 +318,7 @@ noEntryTables = EntryTables {
   etLocals = [],
   etSeed = [],
   etImported = omEmpty,
+  etTypeScope = anyScope,
 }
 
 export
@@ -312,6 +333,7 @@ partialAnalysis schemes core tables = PartialAnalysis {
   paLocals = tables.etLocals,
   paSeed = tables.etSeed,
   paImported = tables.etImported,
+  paTypeScope = tables.etTypeScope,
 }
 
 public export data CheckedProgram = CheckedProgram {
@@ -798,3 +820,9 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
         (walkEffCell name effIds authIds True)
         members
         (Walk (IdMap.insert id () seen) found)
+
+-- What each module of the graph binds, the entry last.
+export
+moduleSchemes : TcReport -> List (String, List (String, Scheme))
+moduleSchemes r =
+  map ((mid, (schemes, _, _)) => (mid, pubSchemes schemes)) r.trDiagnostics

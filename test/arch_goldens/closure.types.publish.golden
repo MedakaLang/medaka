@@ -16,3 +16,4 @@ types.manifest_publish
 types.repr
 types.route_key
 types.runtime_types
+types.type_spelling

@@ -1,2 +1,2 @@
 rejected. transform requires <Cache, FFI "c", Fetch>. Not permitted by policy {Cache, Log}
-   reached via: transform → cacheAndReturn → cacheSet
+   reached via: transform → tagVisit → recordMetric → sendBeacon → fetch

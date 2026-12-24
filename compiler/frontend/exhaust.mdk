@@ -1460,7 +1460,6 @@ doStmtBinds (DoExpr e) = collectLetBinds e
 doStmtBinds (DoBind _ e) = collectLetBinds e
 doStmtBinds (DoLet _ _ _ e _) = collectLetBinds e
 doStmtBinds (DoAssign _ e) = collectLetBinds e
-doStmtBinds (DoFieldAssign _ _ e) = collectLetBinds e
 
 interpBinds : InterpPart -> List LetBind
 interpBinds (InterpStr _) = []
@@ -1650,8 +1649,8 @@ declBodyWarnings oracle (DImpl { methods, ... }) =
 declBodyWarnings oracle (DInterface { methods, ... }) =
   flatMap (checkNamedGroup oracle) (groupByName (ifaceDefaultClauses methods))
     ++ flatMap (ifaceMethodWarnings oracle) methods
-declBodyWarnings oracle (DProp _ _ _ body) = letGroupWarnings oracle body
-declBodyWarnings oracle (DTest _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DProp _ _ _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DTest _ _ _ body) = letGroupWarnings oracle body
 declBodyWarnings oracle (DAttrib _ d) = declBodyWarnings oracle d
 declBodyWarnings _ _ = []
 

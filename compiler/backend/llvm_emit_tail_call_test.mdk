@@ -30,6 +30,27 @@ sumClauses : Int -> Int -> Int
 sumClauses acc 0 = acc
 sumClauses acc n = sumClauses (acc + n) (n - 1)
 
+-- The same functions written as lambda values: a binding whose clause takes nothing
+-- and whose body is a lambda.
+sumLambda : Int -> Int -> Int
+sumLambda = acc n => if n == 0 then acc else sumLambda (acc + n) (n - 1)
+
+sumLambdaPair : (Int, Int) -> Int
+sumLambdaPair =
+  (acc, n) => if n == 0 then acc else sumLambdaPair (acc + n, n - 1)
+
+sumLambdaNum : Num a => a -> Int -> a
+sumLambdaNum = acc n => if n == 0 then acc else sumLambdaNum (acc + 1) (n - 1)
+
+-- A function value an initialiser computes keeps its closure; its tail call goes
+-- through the global that holds it.
+sumPicked : Int -> Int -> Int
+sumPicked =
+  if triangle > 0 then
+    acc n => if n == 0 then acc else sumPicked (acc + n) (n - 1)
+  else
+    acc _ => acc
+
 -- Clause spelling with guards.
 sumGuards : Int -> Int -> Int
 sumGuards acc n
@@ -195,6 +216,15 @@ shallow = 1000
 
 test "self tail call, clause spelling" =
   expectEqual triangle (sumClauses 0 depth)
+
+test "a self tail call of a function written as a lambda value" = expectAll [
+  expectEqual triangle (sumLambda 0 depth),
+  expectEqual triangle (sumLambdaPair (0, depth)),
+  expectEqual depth (sumLambdaNum 0 depth),
+]
+
+test "a tail call through a function value an initialiser computed" =
+  expectEqual triangle (sumPicked 0 depth)
 
 test "self tail call, guarded clauses" =
   expectEqual triangle (sumGuards 0 depth)

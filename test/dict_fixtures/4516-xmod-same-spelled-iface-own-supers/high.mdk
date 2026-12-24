@@ -1,0 +1,14 @@
+-- A second, same-spelled `Rank` (another class by §8 I4), whose super is `Hi`.
+import shape.{Box(..), Hi(..), hi}
+
+export interface Rank a requires Hi a where
+  rank : a -> Int
+
+impl Rank Box where
+  rank _ = 20
+
+through : Rank a => a -> Int
+through x = rank x + hi x
+
+export highValue : Int
+highValue = through Box

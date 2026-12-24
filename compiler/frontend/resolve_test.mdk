@@ -1822,7 +1822,7 @@ stampedWith mid src = stampedUnder (_ => None) mid (desugar (parseLocated src))
 declBinders : Decl -> List (String, BinderId)
 declBinders (DFunDef _ _ pats body _ _) =
   flatMap patBinders pats ++ flatMap exprBinders (exprsOf body)
-declBinders (DProp _ _ params body) =
+declBinders (DProp _ _ params _ body) =
   map ((PropParam x _ b _) => (x, b)) params
     ++ flatMap exprBinders (exprsOf body)
 declBinders (DAttrib _ d) = declBinders d

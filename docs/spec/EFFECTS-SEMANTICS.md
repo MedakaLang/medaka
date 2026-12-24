@@ -856,6 +856,8 @@ labels shares a variable; sources of incompatible domains are ill-formed
 (`T-AUTHORITY-DOMAIN`), and so is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
+A type alias's right-hand side is held to the same rules for the qualifiers it writes,
+where it is declared.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,
@@ -929,11 +931,16 @@ EXPORTED binding whose type holds such an authority is refused
 (`T-EXPORT-UNSOLVED-AUTHORITY`): the value restriction keeps it from being
 generalized, an importer cannot supply the authority later, and any solution
 the module chose alone would be a guess. A signature, or a use in the module,
-determines it. An upper bound that is a join with flexible members (`q₁ ⊔ κ`, the
-bound a joined qualifier writes) has no single least solution, and no member
-is chosen for it: such an obligation is decided once the join's members are
-known, so a value in `String @(p | q)` is built against written or otherwise
-determined indices. A solution for a variable older than a match arm or a
+determines it. An upper bound that is a join (`q₁ ⊔ κ`, the bound a joined qualifier
+writes) with one flexible member, every other one written or universal, bounds that
+member below by the operands of the lower side the others do not cover: a value in
+`"b.com/x"` at `String @(p | q)`, `p` written `"a.com/*"`, gives `"b.com/x" ⊑ q`. With
+two flexible members it has no single least solution, and no member is chosen for it:
+the obligation is decided once the members are known, so such a value is built
+against written or otherwise determined indices. Where that member also lies above an
+authority the binding quantifies, its joined bounds are not solved: they are
+obligations on the quantified authority, and the scheme keeps them. A solution
+for a variable older than a match arm or a
 clause that opened an existential names the opened authority as its domain's
 top, as an inferred row publishes it: the opened authority cannot leave the
 arm through the solve. An obligation over a variable no binding owns — a value binding kept
@@ -977,7 +984,8 @@ outside authority links nothing: two members may each owe a relation to one
 monomorphic cell, and each keeps its own residual over it: a local helper that uses a captured handle,
 `let inner (Dir p) = sub h p`, keeps `p <= d_h` and each use of `inner`
 owes it. A component that reaches a local variable the binding does not quantify
-is decided in the group. Sharing a residual among recursive members is permitted
+is decided in the group. Variables bounded by each other are one variable before this
+is asked. Sharing a residual among recursive members is permitted
 when there is a mention-closed set of members: every member in the set mentions
 and quantifies every local variable of the component, and no member outside it
 mentions any. Attach the complete residual to each member, instantiated by that
@@ -1836,14 +1844,38 @@ program's first step, as a profile that holds the process and every process it
 starts (`medakaConfineRun`, `runtime/medaka_rt.c`). The profile is made of
 files and whole directories, so it admits at least what the bounds admit, with
 three exceptions: an exact `FileRead` or `Exec` element is the file present
-when the run starts, no `FileWrite` grant reaches `/proc` or `/sys`, and an
+when the run starts (or the directory that holds it, when a `FileWrite`
+element admits the same file), no `FileWrite` grant reaches `/proc` or `/sys`, and an
 exact `FileWrite` element that names a directory already there gives no rule.
+A write rule also lets its directories be listed, which `fsync` of a directory
+needs.
 The profile also admits a temporary directory made new for the run, which
 `TMPDIR` names from the program's first step and which is removed after the
 run ends; the run's own calls are still judged against the policy's bounds.
 `--no-confine` leaves the kernel out, and a kernel without Landlock, or with
 one older than Linux 6.2, refuses the run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 lists what the profile admits.
+
+A binary `medaka build` makes for a native target carries the manifest of its
+`main` (§7) as such a profile, and on Linux gives it to the kernel before
+`main` runs and before it makes a thread of its own (`mdk_program_confine`,
+`runtime/medaka_rt.c`; `compiler/driver/confine_profile.mdk` writes the
+profile). An authority with no element spelling counts as the whole label,
+and so does one with an element that holds a line break or a NUL or is longer
+than a path.
+A manifest that performs `FileRead`, `FileWrite`, `Exec` and `FileLink` whole
+and names `Net` installs nothing. The temporary directory is made only for a
+manifest with `Exec` or `FFI` and without `FileWrite` whole, and a binary
+that cannot be given one runs without it. On a system that
+cannot hold the program (not Linux, no Landlock, Landlock older than Linux
+6.2, a processor other than x86-64 and 64-bit Arm, sixteen profiles around
+the program already) the binary runs with its bounds alone; `MEDAKA_CONFINE=require` in its
+environment makes it refuse to run there, `MEDAKA_CONFINE=off` leaves the
+profile out of one run, any other value refuses the run, and
+`build --no-confine` makes a binary that carries no profile. A binary made by
+another verb (`medaka test`) carries none. IR kept from a build
+(`--keep-ir`) carries the profile, so IR meant to be linked into another
+program is built `--no-confine`.
 
 The policy is the text its file held when the run started. `medaka test --policy`
 starts a process for each file and each build, and gives them that text; none

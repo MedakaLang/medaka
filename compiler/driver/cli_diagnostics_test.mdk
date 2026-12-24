@@ -6,8 +6,8 @@
 import test.{Expectation(..), expectEach, expectEqual, fail}
 import test_process.{boundedVerb, medakaBin, withScratchDir}
 import fs.{makeDirAll}
-import list.{head, mapWithIndex, scan, sort, take, zip}
-import string.{split, join, replaceAll, startsWith}
+import list.{drop, head, mapWithIndex, scan, sort, take, zip}
+import string.{join, replaceAll, split, startsWith, toChars}
 import support.path.{dirOf}
 
 -- A project's files, by path under its directory.
@@ -1606,3 +1606,219 @@ test "a prelude-shaped entry with no main is refused for that by every verb that
     |> filter ((name, _) => name /= "check")
     |> map ((name, verb) => (name, refused verb))
     |> expectEach
+
+-- ── two declarations under one name ───────────────────────────────────────
+
+-- Two modules that each declare `Unit2`, under `main.mdk` with [body].
+twoUnits : String -> Files
+twoUnits body = [
+  (
+    "ma.mdk",
+    "public export data Unit2 = Unit2 Int Int\n\nexport mk : Int -> Unit2\nmk n = Unit2 n n\n",
+  ),
+  (
+    "mb.mdk",
+    "public export data Unit2 = Unit2 Int Int\n\nexport second : Unit2 -> Int\nsecond (Unit2 _ b) = b\n",
+  ),
+  ("main.mdk", "import ma as A\nimport mb as B\n\n\{body}\n"),
+]
+
+test "a type name two modules declare is printed with its module, and any other bare" = expectEach
+  [
+    (
+      "a mismatch",
+      checks (twoUnits "main = println (B.second (A.mk 7))") [
+        "error: main.mdk:4:25: type mismatch: mb.Unit2 vs ma.Unit2",
+      ],
+    ),
+    (
+      "a missing impl",
+      checks (twoUnits
+        "data Box a = Box a\n\ninterface Get c e where\n  get : c -> e\n\nimpl Get (Box a) a where\n  get (Box x) = x\n\nmain = println (B.second (get (Box (A.mk 7))))") [
+        "error: main.mdk:12:26: no impl of Get for (Box ma.Unit2) mb.Unit2",
+      ],
+    ),
+    (
+      "one of the two alone",
+      checks (twoUnits "main = println (B.second 1.5)") [
+        "error: main.mdk:4:25: type mismatch: Unit2 vs Float",
+      ],
+    ),
+    (
+      "a prelude type the module declares again",
+      checks (only
+        "data Option = Nope | Yep Int\n\nbad : Int\nbad = find (x => True) [1]\n\nmain = println bad\n") [
+        "error: main.mdk:4:6: type mismatch: Int vs core.Option a",
+      ],
+    ),
+  ]
+
+test "`check --types` prints a type the module shadows with its module" = withScratchDir
+  (dir =>
+    let source =
+      "data Option = Nope | Yep Int\n\nown = Yep 3\n\nfound = find (x => True) [1]\n\nmain = println 1\n"
+    let ran = do
+      _ <- writeFiles dir (only source)
+      boundedVerb (medakaBin ()) ["check", "--types", "\{dir}/main.mdk"]
+    match ran
+      Err e => fail e
+      Ok (code, out, _) =>
+        expectEqual
+          (0, ["found : core.Option Int", "own : Option"])
+          (
+            code,
+            out
+              |> split "\n"
+              |> filter (l => startsWith "own" l || startsWith "found" l)
+              |> sort,
+          ))
+
+test "a redeclared built-in names each alias of one spelling by its module" =
+  checks
+    [
+      ("a.mdk", "export type Id = Int\n"),
+      ("b.mdk", "export type Id = String\n"),
+      (
+        "main.mdk",
+        "import a as A\nimport b as B\n\nextern intToString : B.Id -> A.Id\n\nmain = println 1\n",
+      ),
+    ]
+    [
+      "error: main.mdk:4:21: foreign declaration `intToString` redeclares a built-in at a type it does not have: the built-in is `Int -> String`, this declaration claims `b.Id -> a.Id`; rename the extern, or declare it at the built-in's signature",
+    ]
+
+test "a second interface of one name is one error, whichever of the two an impl fits" =
+  let twice first second =
+    only
+      "data U = U\n\ninterface Dup a where\n  \{first} : a -> Int\n\ninterface Dup a where\n  \{second} : a -> Int\n\nimpl Dup U where\n  aa _ = 1\n\nmain = println (aa U)\n"
+  let duplicate = [
+    "error: main.mdk:6:10: duplicate definition of `Dup`; rename this interface",
+  ]
+  expectEach [
+    ("the first", checks (twice "aa" "bb") duplicate),
+    ("the second", checks (twice "bb" "aa") duplicate),
+  ]
+
+-- ── one error for one mistake ─────────────────────────────────────────────
+
+test "a number joined to a string is answered with interpolation" =
+  let hint =
+    "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`"
+  expectEach [
+    (
+      "a literal",
+      advises
+        (only "main = println (\"total: \" ++ 42)\n")
+        ["error: main.mdk:1:29: type mismatch: Int literal vs String"]
+        [hint]
+        (only "main = println \"total: \\{42}\"\n"),
+    ),
+    (
+      "a variable",
+      advises
+        (only
+          "f : Int -> String\nf n = \"total: \" ++ n\n\nmain = println (f 1)\n")
+        ["error: main.mdk:2:6: type mismatch: String vs Int"]
+        [hint]
+        (only
+          "f : Int -> String\nf n = \"total: \\{n}\"\n\nmain = println (f 1)\n"),
+    ),
+    (
+      "an argument of another function",
+      advises
+        (only
+          "greet : String -> String -> String\ngreet a b = a ++ b\n\nmain = println (greet \"a\" 3)\n")
+        ["error: main.mdk:4:26: type mismatch: Int literal vs String"]
+        []
+        (only
+          "greet : String -> String -> String\ngreet a b = a ++ b\n\nmain = println (greet \"a\" \"b\")\n"),
+    ),
+  ]
+
+test "a mistake in an authority annotation is one error, which leaves the body alone" = expectEach
+  [
+    (
+      "a binder used in two domains",
+      checks (only
+        "effect Http Product (Host : Prefix, Method : Set)\nextern rq : (host : String) -> (method : String) -> <FFI \"c\", Http Host=host Method=method> Unit\n\nf : (x : String) -> <FFI \"c\", Http Host=x Method=x> Unit\nf x = rq x x\n\nmain = println 1\n") [
+        "error: main.mdk:4:9: authority `x` is used at labels from different domains, and one authority has one domain; name a second binder for the other label",
+      ],
+    ),
+    (
+      "a set beside a name that ranges over patterns",
+      headlines (only
+        "extern req : (u : String) -> <FFI \"c\", Net u> Unit\n\nf : (p : String) -> String @(p | {\"evil.net/x\"}) -> <FFI \"c\", Net p> Unit\nf _ s = req s\n\nmain = println 1\n") [
+        "error: main.mdk:3:27: invalid authority in the qualifier `@(p | {\"evil.net/x\"})`: `p` ranges over patterns; write one such as `\"example.com/*\"`",
+      ],
+    ),
+    (
+      "a constructor that names its authority only in a join",
+      checks (only
+        "public export data H (p : Authority Net) = H (String @(p | \"b.com/*\"))\n\nmain = println 1\n") [
+        "error: main.mdk:1:43: constructor `H` of public type `H` names its authority parameter `p` only inside a join, which carries none of its terms, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p` alone",
+      ],
+    ),
+    (
+      "a constructor that carries its authority nowhere",
+      checks (only
+        "public export data H (p : Authority Net) = H String\n\nmain = println 1\n") [
+        "error: main.mdk:1:43: constructor `H` of public type `H` carries its authority parameter `p` in no field, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p`",
+      ],
+    ),
+    (
+      "a constructor that carries it alone beside the join",
+      checks
+        (only
+          "public export data H (p : Authority Net) = H (String @p) (String @(p | \"b.com/*\"))\n\nmain = println 1\n")
+        [],
+    ),
+  ]
+
+test "a chain of impl contexts that fails names the interface the program asks for" =
+  let nested depth = fold (acc _ => "Some (\{acc})") "NoShow" [1..=depth]
+  let source = "data NoShow = NoShow\n\nmain = println (debug (\{nested 40}))\n"
+  expectEach
+    (map
+      (verb => (
+        verb,
+        reports
+          (only source)
+          "main.mdk"
+          [verb]
+          1
+          ["error: main.mdk:3:16: no impl of Debug for NoShow"],
+      ))
+      ["check", "run"])
+
+test "a long source line is shown around its error, with the caret under it" = withScratchDir
+  (dir =>
+    let filler = joinWithSpaces 300
+    let ran = do
+      _ <- writeFiles
+        dir
+        (only "main = println (length [\{filler}\"x\", 1, \{filler}\"y\"])\n")
+      boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+    match ran
+      Err e => fail e
+      Ok (_, _, err) => match filter isExcerpt (split "\n" err)
+        [_, text, caret] =>
+          let column = length (toChars caret) - 1
+          expectEqual
+            (True, Some '^', Some '1')
+            (
+              length (toChars text) < 200,
+              at column (toList (toChars caret)),
+              at column (toList (toChars text)),
+            )
+        other => fail "printed \{debug other}")
+
+-- `"a", ` [n] times.
+joinWithSpaces : Int -> String
+joinWithSpaces n = join "" (map (_ => "\"a\", ") [1..=n])
+
+-- A line of the source excerpt under a report.
+isExcerpt : String -> Bool
+isExcerpt line = length (split "|" line) > 1
+
+at : Int -> List a -> Option a
+at i xs = head (drop i xs)

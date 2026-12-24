@@ -141,14 +141,13 @@ public export data InitMention = InitMention {
 }
 
 -- A function node's body runs when it is called and a constrained nullary binding is a
--- function of its dictionaries (I6), so only a `ValueNode` is initialised.  A
--- `DefaultNode` is one default method body of a local interface, which runs as part of
--- every impl that takes it; no other node mentions it.
+-- function of its dictionaries (I6), so only a `ValueNode` is initialised.  A local
+-- interface's default method body is no node: it runs as part of every impl that takes
+-- it (`localDefaults`).
 public export data InitNodeKind =
   | ValueNode
   | FunctionNode
   | ImplNode
-  | DefaultNode
   deriving (Eq, Debug)
 
 -- [inodeOrder] is the node's source position among the module's nodes; [inodeLabel] is
@@ -564,11 +563,6 @@ tyConstraintKeys (TyQual t _ _) acc = tyConstraintKeys t acc
 tyConstraintKeys (TyRow _ _ _) acc = acc
 tyConstraintKeys (TyAuth _ _) acc = acc
 
--- How a default node is named: the default body of method [method] of the interface keyed
--- [ifaceKey] (`ifaceIdentity`).
-defaultReachKey : String -> String -> String
-defaultReachKey ifaceKey method = "default \{ifaceKey} \{method}"
-
 -- ── nodes ────────────────────────────────────────────────────────────────────
 
 -- One node before its walk: [rnodeArity] is the declared parameter count, [rnodeKey] an
@@ -644,19 +638,9 @@ rawNodesGo k ((DExtern _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DData { dataName = _ }) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DUse _ _ _) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DEffect _ _ _ _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DProp _ _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DTest _ _ _) :: rest) acc = rawNodesGo k rest acc
-rawNodesGo k ((DInterface { name, methods, ifaceOrigin }) :: rest) acc =
-  rawNodesGo
-    k
-    rest
-    (fold
-      (acc2 m => match m
-        IfaceMethod n _ (Some (MethodDefault clauses)) _ =>
-          defaultNode (ifaceIdentity ifaceOrigin name) name n clauses :: acc2
-        IfaceMethod _ _ None _ => acc2)
-      acc
-      methods)
+rawNodesGo k ((DProp _ _ _ _ _) :: rest) acc = rawNodesGo k rest acc
+rawNodesGo k ((DTest _ _ _ _) :: rest) acc = rawNodesGo k rest acc
+rawNodesGo k ((DInterface { name = _ }) :: rest) acc = rawNodesGo k rest acc
 rawNodesGo k ((DTypeAlias { tyAliasName = _ }) :: rest) acc =
   rawNodesGo k rest acc
 rawNodesGo k ((DNewtype { newtypeName = _ }) :: rest) acc =
@@ -682,26 +666,6 @@ bindingNode n bodies loc = RawNode {
   rnodeLoc = loc,
   rnodeBodies = bodies,
   rnodeKey = "",
-  rnodeWord = "",
-}
-
--- The default body of method [method] of the local interface [iface], keyed [ifaceKey]; a
--- site in it is recorded under the method's name.
-defaultNode : String -> String -> String -> List FunClause -> RawNode
-defaultNode ifaceKey iface method clauses = RawNode {
-  rnodeName = defaultReachKey ifaceKey method,
-  rnodeLabel = "default \{iface}.\{method}",
-  rnodeKind = DefaultNode,
-  rnodeArity = match clauses
-    (FunClause ps _) :: _ => length ps
-    [] => 0,
-  rnodeLoc = None,
-  rnodeBodies =
-    map
-      (c => match c
-        FunClause ps body => (ps, body))
-      clauses,
-  rnodeKey = ifaceKey,
   rnodeWord = "",
 }
 
@@ -755,7 +719,7 @@ initGraphOf inputs =
     iwTop =
       fold
         (acc n =>
-          if n.rnodeKind == ImplNode || n.rnodeKind == DefaultNode then
+          if n.rnodeKind == ImplNode then
             acc
           else
             omInsert n.rnodeName n.rnodeArity acc)
@@ -1215,8 +1179,6 @@ walkStmts w ctx bound0 xs0 acc0 = go bound0 xs0 acc0
       go after rest (walk w (evalCtx ctx) (if r then after else bound) e acc)
     go bound ((DoAssign x e) :: rest) acc =
       go (omInsert x () bound) rest (walk w (evalCtx ctx) bound e acc)
-    go bound ((DoFieldAssign _ _ e) :: rest) acc =
-      go bound rest (walk w (evalCtx ctx) bound e acc)
 
 walkSection : InitWalk ->
   WalkCtx ->

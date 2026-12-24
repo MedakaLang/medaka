@@ -724,16 +724,16 @@ test "a refused temp_store_directory creates no file in the named directory" = w
 -- The rows of the contract's shapes: the operations that can write charge the
 -- read and the write of the handle's own index, `query` and `fold` charge only
 -- the read, `fold` and `transaction` carry their callback's row, and the two
--- counters touch no file. The printer sorts atoms and renames type variables in
--- order.
+-- counters touch no file. The printer sorts atoms and names type variables `a`,
+-- `b` and effect variables `e` in order.
 expectedSignatures : List String
 expectedSignatures = [
   "exec : Db p -> String -> List Value -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Int",
   "executeMany : Db p -> String -> List (List Value) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError Int",
   "execRows : Db p -> String -> List Value -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p> Result DbError (List Row)",
   "query : Db p -> String -> List Value -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p> Result DbError (List Row)",
-  "fold : Db p -> String -> List Value -> a -> (a -> Row -> <b> a) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p | b> Result DbError a",
-  "transaction : Db p -> (Db p -> <a> Result DbError b) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p | a> Result DbError b",
+  "fold : Db p -> String -> List Value -> a -> (a -> Row -> <e> a) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p | e> Result DbError a",
+  "transaction : Db p -> (Db p -> <e> Result DbError a) -> <FFI \"c/libc\", FFI \"c/sqlite3\", FileRead p, FileWrite p | e> Result DbError a",
   "lastInsertRowid : Db p -> <FFI \"c/sqlite3\"> Result DbError I64",
   "changes : Db p -> <FFI \"c/sqlite3\"> Result DbError Int",
 ]

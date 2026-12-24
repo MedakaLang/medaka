@@ -724,7 +724,7 @@ declNodes decls =
   map
     (d => match d
       DFunDef _ _ _ body _ _ => kindsOf (nodesOf body)
-      DTest _ _ body => kindsOf (nodesOf body)
+      DTest _ _ _ body => kindsOf (nodesOf body)
       _ => [])
     decls
 

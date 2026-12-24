@@ -49,8 +49,8 @@ import types.typecheck.{
   checkOneToLinesWithRuntimeK,
   checkOneErrorsWithRuntime,
   entryReportFromDiags,
-  ModDiags,
 }
+import types.publish.{TcReport}
 
 -- exported so the batch typecheck harness's synthetic entry can pull this
 -- module into a single union closure (does not change its inferred schemes),
@@ -137,11 +137,11 @@ checkHasErrors rsrc csrc tsrc =
 -- per-module diagnostics.  Imports are RESOLVED (vs the single-file path's
 -- `UnknownModule`), mirroring how `build`/`run` route through loadProgram → the
 -- multi-module typecheck.  Output mirrors runCheck's shape over the entry module.
--- The entry report is a projection of `perMod`, never a second graph pass; its
+-- The entry report is a projection of the drive's, never a second graph pass; its
 -- warnings are rendered located by the caller from the same diagnostics.
 export
-checkModulesReport : List ModDiags -> String
-checkModulesReport perMod = entryReportFromDiags perMod
+checkModulesReport : TcReport -> String
+checkModulesReport report = entryReportFromDiags report
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
@@ -151,7 +151,8 @@ checkModulesReport perMod = entryReportFromDiags perMod
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "resErrorText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false) (mem "ModDiags" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DTypeSig true "runCheck" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "runCheck" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EApp (EApp (EApp (EVar "runCheckFromDecls") (EVar "rsrc")) (EVar "csrc")) (EApp (EVar "parse") (EVar "tsrc"))))
 (DTypeSig true "runCheckFromDecls" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
@@ -163,8 +164,8 @@ checkModulesReport perMod = entryReportFromDiags perMod
 (DFunDef false "cleanReport" ((PVar "resolved") (PVar "runtimeP") (PVar "coreP") (PVar "raw")) (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "schemes") (EApp (EApp (EVar "checkOneToLinesWithRuntimeK") (EVar "defaultDriveInputs")) (EVar "resolved"))) (DoExpr (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EVar "schemes")))))
 (DTypeSig true "checkHasErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugar") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
-(DTypeSig true "checkModulesReport" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String")))
-(DFunDef false "checkModulesReport" ((PVar "perMod")) (EApp (EVar "entryReportFromDiags") (EVar "perMod")))
+(DTypeSig true "checkModulesReport" (TyFun (TyCon "TcReport") (TyCon "String")))
+(DFunDef false "checkModulesReport" ((PVar "report")) (EApp (EVar "entryReportFromDiags") (EVar "report")))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
@@ -174,7 +175,8 @@ checkModulesReport perMod = entryReportFromDiags perMod
 (DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "resErrorText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false) (mem "ModDiags" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "TcReport" false))))
 (DTypeSig true "runCheck" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "runCheck" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EApp (EApp (EApp (EVar "runCheckFromDecls") (EVar "rsrc")) (EVar "csrc")) (EApp (EVar "parse") (EVar "tsrc"))))
 (DTypeSig true "runCheckFromDecls" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
@@ -186,5 +188,5 @@ checkModulesReport perMod = entryReportFromDiags perMod
 (DFunDef false "cleanReport" ((PVar "resolved") (PVar "runtimeP") (PVar "coreP") (PVar "raw")) (EBlock (DoLet false false (PVar "exWarns") (EApp (EApp (EVar "checkedGuardLines") (EBinOp "++" (EBinOp "++" (EVar "raw") (EVar "runtimeP")) (EVar "coreP"))) (EVar "raw"))) (DoLet false false (PVar "schemes") (EApp (EApp (EVar "checkOneToLinesWithRuntimeK") (EVar "defaultDriveInputs")) (EVar "resolved"))) (DoExpr (EApp (EApp (EVar "joinNonEmpty") (EVar "exWarns")) (EVar "schemes")))))
 (DTypeSig true "checkHasErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "checkHasErrors" ((PVar "rsrc") (PVar "csrc") (PVar "tsrc")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "parse") (EVar "tsrc"))) (DoLet false false (PVar "desugared") (EApp (EVar "desugar") (EVar "raw"))) (DoLet false false (PVar "runtimeP") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreP") (EApp (EVar "parsePrelude") (EVar "csrc"))) (DoLet false false (PVar "importErrs") (EApp (EVar "singleFileImportErrors") (EVar "desugared"))) (DoExpr (EMatch (EVar "importErrs") (arm (PCons PWild PWild) () (EVar "True")) (arm (PList) () (EBlock (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeP")) (EApp (EVar "desugar") (EVar "coreP")))) (EVar "userModuleId")) (EVar "desugared"))) (DoExpr (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "resolvedErrors") (EVar "resolved"))) (EApp (EApp (EVar "checkOneErrorsWithRuntime") (EVar "defaultDriveInputs")) (EVar "resolved"))))))))))
-(DTypeSig true "checkModulesReport" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "String")))
-(DFunDef false "checkModulesReport" ((PVar "perMod")) (EApp (EVar "entryReportFromDiags") (EVar "perMod")))
+(DTypeSig true "checkModulesReport" (TyFun (TyCon "TcReport") (TyCon "String")))
+(DFunDef false "checkModulesReport" ((PVar "report")) (EApp (EVar "entryReportFromDiags") (EVar "report")))

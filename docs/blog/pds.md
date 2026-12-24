@@ -338,7 +338,7 @@ accepted. readHandled requires only pure
 
 $ medaka check-policy pds/lib/handlers.mdk --fn recordHandled --allow Sign=service-auth
 rejected. recordHandled requires <Sign {"commit"}>. Not permitted by policy {Sign "service-auth"}
-   reached via: recordHandled → applyBatchWrites
+   reached via: recordHandled → applyBatchWrites → repoApplyWrites → finishMutation → buildCommit → signCommitDigest
 ```
 
 ### Filesystem and Network Effects

@@ -83,6 +83,7 @@ import backend.llvm_emit.{
   noUnitFacts,
   unitImplHeads,
   withNoInlineFns,
+  withProgramProfile,
   withSelfChecks,
   withUnit,
 }
@@ -102,6 +103,7 @@ import types.interface_frame.{sha256Hex}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
 import types.target_profile.{targetProfileEnv}
+import driver.confine_profile.{confineEmitEnv}
 
 -- ── the declarations a unit is lowered from ──────────────────────────────────
 
@@ -483,6 +485,7 @@ configText config = joinNl [
   optionOr "" (getEnv "MEDAKA_EMISSION_DESTINATION"),
   optionOr "" (getEnv "MEDAKA_MANIFEST_MATRIX_DIR"),
   optionOr "" (getEnv "MEDAKA_MANIFEST_VICTIM"),
+  optionOr "" (getEnv confineEmitEnv),
 ]
 
 -- The files of the unit keyed [key]: its IR, its rows, its emitter facts and
@@ -530,6 +533,8 @@ readStored store key =
 data UnitRun = UnitRun {
   runDir : String,
   runRequirement : ManifestRequirement,
+  -- the profile the entry's unit is baked with (`driver.confine_profile`)
+  runProfile : Option String,
   runConfig : PassConfig,
   runDomain : RuntimeExternDomain,
   runSource : String,
@@ -571,13 +576,15 @@ data UnitState = UnitState {
 -- Emit the program [units] a unit at a time: the entry's unit, the last, on
 -- stdout, and every other as a file that `<dir>/manifest` lists, a path a
 -- line, in the order given.  Without a [store] the files are `<dir>/u<n>.ll`.
--- [requirement] is the entry's manifest requirement, [srcName] its source path,
+-- [requirement] is the entry's manifest requirement, [profile] the profile the
+-- program holds itself to, when it holds itself, [srcName] its source path,
 -- [files] the path the trap sites of each module carry and [parsed] each
 -- module as the loader parsed it.
 export
 emitUnits : String ->
   Option UnitStore ->
   ManifestRequirement ->
+  Option String ->
   PassConfig ->
   RuntimeExternDomain ->
   ProgramFacts ->
@@ -586,7 +593,7 @@ emitUnits : String ->
   List (String, List Decl) ->
   List (String, List Decl) ->
   <IO, FFI "c"> Unit
-emitUnits dir store requirement config domain facts srcName files parsed units =
+emitUnits dir store requirement profile config domain facts srcName files parsed units =
   let entry = match reverse units
     (mid, _) :: _ => mid
     [] => ""
@@ -600,6 +607,7 @@ emitUnits dir store requirement config domain facts srcName files parsed units =
       let run = UnitRun {
         runDir = dir,
         runRequirement = requirement,
+        runProfile = profile,
         -- The pass lint does not read linked rows, so it would refuse every
         -- reference to another unit.
         runConfig = { config | wholeProgram = False, lint = LintNever },
@@ -1055,14 +1063,16 @@ lowerOne run n (mid, decls) visible key next state =
         False
         (withNoInlineFns
           (noInlineFnNames declarations)
-          (makeEmitInput
-            (if isEntry then run.runRequirement else RawUnchecked)
-            run.runDomain
-            (ctorFieldTypeNames declarations)
-            0
-            []
-            []
-            run.runSource)))
+          (withProgramProfile
+            (if isEntry then run.runProfile else None)
+            (makeEmitInput
+              (if isEntry then run.runRequirement else RawUnchecked)
+              run.runDomain
+              (ctorFieldTypeNames declarations)
+              0
+              []
+              []
+              run.runSource))))
   let plan =
     buildEmitPlanWithIdentity LlvmBackend run.runDomain run.runIdentity program
   let clash = numTestClash (map entryKey (impls ++ unitImplHeads foreign))
@@ -1651,6 +1661,7 @@ emitPart dir plan config domain facts sources files units =
       let run = UnitRun {
         runDir = dir,
         runRequirement = RawUnchecked,
+        runProfile = None,
         runConfig = { config | wholeProgram = False, lint = LintNever },
         runDomain = domain,
         runSource = srcName,

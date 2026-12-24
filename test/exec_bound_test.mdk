@@ -15,6 +15,12 @@
    policy's elements could part. `temp.mdk` and `left.mdk` are about the
    temporary directory a held run is given.
 
+   A binary `medaka build` makes gives the kernel what its own `main` is
+   checked to perform, with no policy. The tests after those build `held.mdk`,
+   `whole.mdk`, `foreign.mdk`, `made.mdk`, `flushed.mdk` and `plain.mdk` and
+   start them as they are. `reach.mdk` is built with `--no-confine` wherever another program
+   starts it, so that it shows what that program's hold lets through.
+
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
 import string.{unlines}
@@ -57,8 +63,13 @@ inTree dir command args =
     Ok (code, out, err) => Ok (code, out ++ err)
 
 build : String -> String -> <Exec, Env> Result String Unit
-build name bin =
-  match boundedVerbSeconds 600 (medakaBin ()) ["build", fixture name, "-o", bin]
+build = buildWith []
+
+-- `medaka build` of the fixture [name] with [flags], to [bin].
+buildWith : List String -> String -> String -> <Exec, Env> Result String Unit
+buildWith flags name bin =
+  let asked = ["build"] ++ flags ++ [fixture name, "-o", bin]
+  match boundedVerbSeconds 600 (medakaBin ()) asked
     Err e => Err e
     Ok (0, _, _) => Ok ()
     Ok (_, out, err) => Err (out ++ err)
@@ -182,7 +193,7 @@ reachTree dir = do
   each (d => makeDir "\{dir}/\{d}") ["in", "out", "work", "bin"]
   writeFile "\{dir}/in/note" "note\n"
   writeFile "\{dir}/out/secret" "secret\n"
-  build "reach" "\{dir}/bin/reach"
+  buildWith ["--no-confine"] "reach" "\{dir}/bin/reach"
 
 -- The tree of `probed.mdk`: the built `probe.c`.
 probeTree : String -> <Exec, Env, FileWrite> Result String Unit
@@ -466,3 +477,254 @@ test "a run that can be given no temporary directory does not start" =
           fixture "temp",
         ]
         "the run got no temporary directory of its own: \{dir}/absent: No such file or directory")
+
+-- What the fixture [name] prints on Linux when it is built with [flags] in a
+-- tree [laidOut] makes and started there as `env` with [set] starts it.
+expectBuilt : (String -> <Exec, Env, FileWrite> Result String Unit) ->
+  String ->
+  List String ->
+  List String ->
+  String ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+expectBuilt laidOut name flags set printed = match boundedVerb "uname" ["-s"]
+  Ok (0, "Linux\n", _) => withScratchDir (dir =>
+    let ready = do
+      laidOut dir
+      buildWith flags name "\{dir}/program"
+    match ready
+      Err e => fail e
+      Ok _ =>
+        expectEqual
+          (Ok (0, printed))
+          (inTree dir "env" (set ++ ["\{dir}/program"])))
+  _ => pass
+
+test "a built program is held by the kernel to the row of its main, and so is what it starts" =
+  let held = reached "EACCES" "EACCES" "did not run"
+  let free = reached "done" "done" "done"
+  expectEach [
+    ("built", expectBuilt reachTree "held" [] [] held),
+    (
+      "MEDAKA_CONFINE=require",
+      expectBuilt reachTree "held" [] ["MEDAKA_CONFINE=require"] held,
+    ),
+    (
+      "MEDAKA_CONFINE=off",
+      expectBuilt reachTree "held" [] ["MEDAKA_CONFINE=off"] free,
+    ),
+    (
+      "built with --no-confine",
+      expectBuilt reachTree "held" ["--no-confine"] [] free,
+    ),
+    (
+      "a main that performs IO whole",
+      expectBuilt reachTree "whole" [] [] free,
+    ),
+    (
+      "what it starts holds itself as well, under it",
+      expectBuilt heldReachTree "held" [] [] held,
+    ),
+    (
+      "a run under a policy starts a program that holds itself",
+      expectHeld heldReachTree "started" (reachPolicy "\"./bin/reach\"") [] held,
+    ),
+  ]
+
+-- `reachTree` with a `reach.mdk` that holds itself to its own manifest, which
+-- admits everything it tries.
+heldReachTree : String -> <Exec, Env, FileWrite> Result String Unit
+heldReachTree dir = do
+  reachTree dir
+  build "reach" "\{dir}/bin/reach"
+
+-- `reach.mdk` holds itself to its own manifest here, which names every file
+-- it tries, a link, a socket and the program it writes.
+test "a built program's own manifest admits what the program does" =
+  expectBuilt reachTree "reach" [] [] (reached "done" "done" "done")
+
+test "the system call filter holds what a built program starts" =
+  expectBuilt probeTree "probed" [] [] (probed "EACCES" "EPERM")
+
+-- The tree of `foreign.mdk`: a file its row lets it write, and one outside.
+foreignTree : String -> <FileWrite> Result String Unit
+foreignTree dir = do
+  each (d => makeDir "\{dir}/\{d}") ["work", "out"]
+  writeFile "\{dir}/work/kept" "kept\n"
+  writeFile "\{dir}/out/secret" "secret\n"
+
+removed : String -> String
+removed outside = "remove inside: done\nremove outside: \{outside}\n"
+
+test "the kernel holds a built program's foreign code to the row of its main" = expectEach
+  [
+    ("built", expectBuilt foreignTree "foreign" [] [] (removed "refused")),
+    (
+      "MEDAKA_CONFINE=off",
+      expectBuilt
+        foreignTree
+        "foreign"
+        []
+        ["MEDAKA_CONFINE=off"]
+        (removed "done"),
+    ),
+  ]
+
+-- The tree of `made.mdk`: the directory it writes its program in.
+madeTree : String -> <FileWrite> Result String Unit
+madeTree dir = makeDir "\{dir}/d"
+
+made : String
+made = unlines [
+  "write under a pattern: done",
+  "read it by an exact element: done",
+  "start it by an exact element: ran",
+]
+
+test "a file made after the run starts is read and started by an exact element" = expectEach
+  [
+    ("built", expectBuilt madeTree "made" [] [] made),
+    (
+      "under a policy",
+      expectHeld
+        madeTree
+        "made"
+        (policyOf [
+          "FileRead = \"d/tool\"",
+          "FileWrite = \"d/*\"",
+          "Exec = \"./d/tool\"",
+        ])
+        []
+        made,
+    ),
+  ]
+
+-- The tree of `remade.mdk`: the file it reads before it puts another in its
+-- place.  The directory it makes is not there.
+remadeTree : String -> <FileWrite> Result String Unit
+remadeTree dir = do
+  makeDir "\{dir}/st"
+  writeFile "\{dir}/st/state" "a\n"
+
+remade : String
+remade = unlines [
+  "make a directory: done",
+  "write in it: done",
+  "read that back: done",
+  "read what was there: done",
+  "remove it: done",
+  "write it again: done",
+  "read the new file: done",
+  "write beside it: done",
+  "rename that onto it: done",
+  "read what was renamed: done",
+  "remove the file: done",
+  "remove its directory: done",
+  "make the directory again: done",
+  "write in the new one: done",
+  "read there: done",
+]
+
+test "a run reads by an exact element a file it makes in a new directory, writes again, renames another onto, or makes in a directory it made again" = expectEach
+  [
+    ("built", expectBuilt remadeTree "remade" [] [] remade),
+    (
+      "under a policy",
+      expectHeld
+        remadeTree
+        "remade"
+        (policyOf [
+          "FileRead = [\"gen/*\", \"st/state\"]",
+          "FileWrite = [\"gen\", \"gen/*\", \"st\", \"st/*\"]",
+        ])
+        []
+        remade,
+    ),
+  ]
+
+-- The tree of the `beside_*.mdk` fixtures: the file their row reads and one
+-- beside it that the row does not name.
+besideTree : String -> <FileWrite> Result String Unit
+besideTree dir = do
+  makeDir "\{dir}/sub"
+  writeFile "\{dir}/sub/kept" "kept\n"
+  writeFile "\{dir}/sub/other" "other\n"
+
+test "an exact element stands for its directory where a FileWrite element lets the run replace the file, and for the file alone under FileWrite whole" = expectEach
+  [
+    (
+      "the row may write the file",
+      expectBuilt besideTree "beside_element" [] [] "read beside it: other\n",
+    ),
+    (
+      "the row writes anywhere",
+      expectBuilt besideTree "beside_whole" [] [] "read beside it: refused\n",
+    ),
+  ]
+
+test "a program started inside as many profiles as the kernel stacks runs inside them" =
+  expectBuilt (_ => Ok ()) "deep" [] [] "bottom\n"
+
+-- The tree of `flushed.mdk`: the directory it writes in.
+flushedTree : String -> <FileWrite> Result String Unit
+flushedTree dir = makeDir "\{dir}/w"
+
+flushed : String
+flushed =
+  unlines ["write: done", "flush the file: done", "flush its directory: done"]
+
+test "a program held to FileWrite alone flushes a file and its directory" = expectEach
+  [
+    ("built", expectBuilt flushedTree "flushed" [] [] flushed),
+    (
+      "under a policy",
+      expectHeld
+        flushedTree
+        "flushed"
+        (policyOf ["FileWrite = [\"w/state\", \"w\"]"])
+        []
+        flushed,
+    ),
+  ]
+
+test "a built program that starts another has a temporary directory of its own, and one that starts none has not" = expectEach
+  [
+    (
+      "starts a shell",
+      expectBuilt
+        tempTree
+        "temp"
+        []
+        ["TMPDIR=tmp"]
+        (temporary "its own" "refused"),
+    ),
+    (
+      "starts nothing",
+      expectBuilt tempTree "plain" [] ["TMPDIR=tmp"] "tmp\n",
+    ),
+    (
+      "starts a shell where no directory can be made",
+      expectBuilt
+        tempTree
+        "temp"
+        []
+        ["TMPDIR=absent"]
+        (unlines [
+          "TMPDIR: absent",
+          "write there: refused",
+          "write beside it: refused",
+          "start what it put there: refused",
+        ]),
+    ),
+  ]
+
+test "a built program refuses a MEDAKA_CONFINE it does not know" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => withScratchDir
+      (dir => match build "plain" "\{dir}/program"
+        Err e => fail e
+        Ok _ =>
+          expectSpawnFails
+            "env"
+            ["MEDAKA_CONFINE=on", "\{dir}/program"]
+            "MEDAKA_CONFINE is `on`; `off` runs this program without the kernel holding it to its manifest")
+    _ => pass

@@ -202,8 +202,10 @@ commits older than the tree: what it refuses in an edited tree is reported as th
 tree's error, with `MEDAKA_TWO_STAGE=1` named as the way past it, and what it refuses in
 a tree whose sources are main's sends the build to two stages. A cold start outside CI
 takes the newest stored builder, of any code generator, as its first emitter in place of
-the seed's; stage A rebuilds the emitter from the tree's source either way, and falls
-back to the seed when that emitter is too old for it.
+the seed's; stage A rebuilds the emitter from the tree's source, and falls back to the
+seed when that emitter is too old for it. An emitter the seed bootstrap made is the
+tree's own emitter already, so it compiles `./medaka` and stage A is not taken
+(`FORCE_EMITTER_REBUILD=1` takes it).
 
 The ThinLTO link names the C runtime through a symbolic link in the partition directory.
 Bitcode carries the name its source was given, and a partition that imports from the
@@ -250,7 +252,9 @@ What to know when something looks off:
 
 - The box's `./medaka` and CI's are two links of one source. A defect that shows only on
   the box may be the unit path: rebuild with `MEDAKA_BUILD_UNITS=0` and compare before
-  suspecting the change.
+  suspecting the change. `sh test/selfcompile_unit_build.sh` (nightly, about five minutes
+  here) builds the CLI from units into a scratch path and compares the IR it prints for
+  the compiler with the emitter's.
 - The first build after a two-stage build lowers every unit, since a unit's key holds the
   compiler that lowered it. The build lowers in two processes, which peak near 6 GB
   together; `MEDAKA_UNIT_JOBS=4` is 16 s faster there and peaks near 10 GB.

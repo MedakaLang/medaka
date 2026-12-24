@@ -841,9 +841,17 @@ jobs:
           install -m 755 "$bundle/medaka_emitter" ./medaka_emitter
           sha256sum -c "$bundle/inputs.sha256"
           # No source or toolchain stamps travel with this bootstrap emitter.
-          # make must rebuild the current emitter and CLI from this starting point.
           test ! -e .medaka_emitter.srcstamp
           test ! -e .medaka/emitter-toolchain.srcstamp
+          # It is the seed's build of this commit's emitter (the revision check
+          # above), so `make medaka` compiles ./medaka with it and takes no stage A:
+          # THE SEED'S EMITTER in test/build_native_medaka.sh.
+          echo "MEDAKA_EMITTER_FROM_SEED=1" >> "$GITHUB_ENV"
+          # seed-health's libgc. runtime/bdwgc/build.sh takes a prefix whose key is
+          # the one it derives and rebuilds any other.
+          if [ -f "$bundle/libgc-prefix.tar" ]; then
+            tar -C runtime/bdwgc -xf "$bundle/libgc-prefix.tar"
+          fi
 
       - name: Setup medaka (toolchain + build)
         if: needs.detect.outputs.docs_only != 'true'
@@ -1959,8 +1967,8 @@ jobs:
       - name: Seed must still build a working emitter (drift only warns)
         if: needs.detect.outputs.docs_only != 'true'
         env:
-          # The emitter built here is rebuilt by the `build` job's stage A before
-          # anything ships, so it is compiled for the one emit it runs.
+          # The emitter built here compiles ./medaka in the `build` job, which then
+          # puts ./medaka under its name, so it is compiled for the one emit it runs.
           EMITTER_OPT: -O0
         run: |
           sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
@@ -1984,6 +1992,10 @@ jobs:
           cp medaka_emitter "$bundle/medaka_emitter"
           printf '%s\n' "$GITHUB_SHA" > "$bundle/revision"
           sha256sum medaka_emitter compiler/seed/emitter.ll.gz > "$bundle/inputs.sha256"
+          # The vendored libgc this job built, for the build job to take.
+          if [ -f runtime/bdwgc/prefix/.medaka-libgc-key ]; then
+            tar -C runtime/bdwgc -cf "$bundle/libgc-prefix.tar" prefix
+          fi
 
       - name: Share the seed emitter with the compiler-build job
         if: needs.detect.outputs.docs_only != 'true'
@@ -1997,7 +2009,7 @@ jobs:
   # ── The in-language suite: doctests, properties, `test "..."` decls ───────────
   # `make test` runs in five shards (`INLANG_SHARD`, Makefile): shard 1 is the
   # `compiler/types` directory step alone with every core, shards 2 to 5 deal the
-  # other steps round-robin.  As two shards the
+  # other steps by their measured cost (test/inlang_step_costs.txt).  As two shards the
   # suite took ~26 min of the 30 min timeout in each and a slow runner crossed it.
   # The Makefile derives each shard's steps, so a new `inlang-*` step needs no edit
   # here.  The required

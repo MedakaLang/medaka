@@ -19,6 +19,7 @@ dTypeAliasUnresolved : Bool -> String -> List String -> List (Option KindAnn) ->
 declAttrs : Decl -> List Attr
 declBinderNames : Decl -> List String
 declNameLoc : Decl -> Option Loc
+declaredRecordFieldOrders : List Decl -> List (String, List String)
 defaultReceiverDict : String -> String
 deriveRefName : DeriveRef -> String
 effAtomAt : String -> EffParamTy -> Loc -> EffAtomTy
@@ -149,6 +150,7 @@ recFieldHasOr : RecPatField -> Bool
 recFieldProduct : List RecPatField -> List (List RecPatField)
 recPatFieldNames : RecPatField -> List String
 recPatNamesOnto : List RecPatField -> List String -> List String
+recordFieldOrders : Decl -> List (String, List String)
 requireUnresolved : String -> List Ty -> Option Loc -> Require
 sameSource : Expr -> Expr -> Bool
 sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
@@ -175,5 +177,6 @@ useMemberLoc : UseMember -> Loc
 useMemberLocal : UseMember -> String
 useMemberOrigin : UseMember -> String
 variantArity : Variant -> (String, Int)
+variantFieldOrder : Variant -> List (String, List String)
 variantFieldTys : Variant -> List Ty
 variantName : Variant -> String

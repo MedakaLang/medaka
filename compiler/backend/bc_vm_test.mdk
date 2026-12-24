@@ -1996,6 +1996,7 @@ prepareLibraryNative dir = do
   (code, out, err) <- boundedVerb (medakaRoot () ++ "/medaka") [
     "build",
     "--keep-ir",
+    "--no-confine",
     dir ++ "/callback_native.mdk",
     "-o",
     dir ++ "/native",

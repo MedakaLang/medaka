@@ -1,5 +1,5 @@
 # META
-source_lines=729
+source_lines=758
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag: the emission API over `TcDiag` (`recordTypeError`, the `pushTypeError*` family,
@@ -20,6 +20,7 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
+import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
 import types.tc_state.{wPush}
 import types.tc_env.{
   ceRowIface,
@@ -42,6 +43,7 @@ import frontend.ast.{
   identOriginFold,
   identOriginOf,
   Loc(..),
+  Ns(..),
   orElseLoc,
   TabKey(..),
   Ty,
@@ -631,7 +633,7 @@ noImplHelp mctx iface args =
   let note =
     map
       ((other, method) =>
-        otherIfaceNote (ifaceLabelHere mctx other) args method)
+        otherIfaceNote (ifaceLabelHere mctx other) (typesHere mctx args) method)
       (sameMethodElsewhere mctx iface args)
   match (noImplHint mctx iface args, note)
     (Some hint, Some n) => Some "\{hint}; \{n}"
@@ -684,6 +686,33 @@ pushUndeterminedNoImpl mctx iface loc args shown =
   else
     pushNoImplErrorAs mctx iface loc args shown
 
+-- What a bare type name means in the module being checked.
+export
+typeScopeHere : ModuleCtx -> TypeScope
+typeScopeHere mctx =
+  typeScopeIn mctx.mcGraph mctx.mcCells.currentModuleRef.value
+
+-- What a bare type name means in the module [mid].
+export
+typeScopeIn : GraphCtx -> String -> TypeScope
+typeScopeIn gctx mid = match gctx.markSetsRef.value
+  None => anyScope
+  Some marks =>
+    let meaning = marks.msNamespace mid NsType
+    typeScopeOf meaning
+
+-- [ts], the types of one message, as the module being checked reads them.
+export
+typesHere : ModuleCtx -> List Mono -> List Mono
+typesHere mctx ts = qualifyTypes (typeScopeHere mctx) ts
+
+-- [t] alone in a message.
+export
+ppTypeHere : ModuleCtx -> Mono -> String
+ppTypeHere mctx t = match typesHere mctx [normalize t]
+  [shown] => ppMono shown
+  _ => ppMono t
+
 -- [iface] in prose: its spelling, with its module where the program has another.
 export
 ifaceLabelHere : ModuleCtx -> IfaceRef -> String
@@ -730,16 +759,17 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
         mctx
         (TcDiag TNoImpl 1 (orElseLoc loc mctx.mcLoc) msg None None)
   where
-    msg = noImplFoundMsg (ifaceLabelHere mctx iface) shown
+    msg = noImplFoundMsg (ifaceLabelHere mctx iface) (typesHere mctx shown)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyTypes" false) (mem "typeScopeOf" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "wPush" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ifaceLabelAmong" false) (mem "normalize" false) (mem "ppMono" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" false) (mem "GraphCtx" true) (mem "ModuleCtx" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
@@ -829,13 +859,21 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "sameMethodElsewhere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyCon "IfaceRef") (TyCon "String")))))))
 (DFunDef false "sameMethodElsewhere" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deIfaces") "ceRows")) (DoLet false false (PVar "home") (EApp (EVar "ifaceHome") (EVar "iface"))) (DoLet false false (PVar "isIt") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EApp (EVar "ceRowIface") (EVar "r")) "irName") (EFieldAccess (EVar "iface") "irName")) (EBinOp "==" (EApp (EVar "ifaceHome") (EApp (EVar "ceRowIface") (EVar "r"))) (EVar "home"))))) (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") PWild PWild)) (EVar "m"))) (EApp (EApp (EVar "flatMap") (EVar "ceRowMethods")) (EApp (EApp (EVar "filterList") (EVar "isIt")) (EVar "rows"))))) (DoLet false false (PVar "impls") (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value"))) (DoLet false false (PVar "implemented") (ELam ((PVar "r")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EApp (EVar "ceRowIface") (EVar "r"))) (EVar "row")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args")))))) (EVar "impls")))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "r")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "m") PWild PWild)) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "names")))) (EApp (EVar "ceRowMethods") (EVar "r")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "m") PWild PWild) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isIt") (EVar "r"))) (EApp (EVar "implemented") (EVar "r"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ceRowIface") (EVar "r")) (EVar "m"))) (EVar "None")))))))) (EVar "rows")))))
 (DTypeSig false "noImplHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "noImplHelp" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "other") (PVar "method"))) (EApp (EApp (EApp (EVar "otherIfaceNote") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "other"))) (EVar "args")) (EVar "method")))) (EApp (EApp (EApp (EVar "sameMethodElsewhere") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "noImplHint") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "note")) (arm (PTuple (PCon "Some" (PVar "hint")) (PCon "Some" (PVar "n"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))) (arm (PTuple (PVar "hint") (PCon "None")) () (EVar "hint")) (arm (PTuple (PCon "None") PWild) () (EVar "note"))))))
+(DFunDef false "noImplHelp" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "other") (PVar "method"))) (EApp (EApp (EApp (EVar "otherIfaceNote") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "other"))) (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EVar "args"))) (EVar "method")))) (EApp (EApp (EApp (EVar "sameMethodElsewhere") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "noImplHint") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "note")) (arm (PTuple (PCon "Some" (PVar "hint")) (PCon "Some" (PVar "n"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))) (arm (PTuple (PVar "hint") (PCon "None")) () (EVar "hint")) (arm (PTuple (PCon "None") PWild) () (EVar "note"))))))
 (DTypeSig true "pushNamingIface" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "WrittenIface") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "pushNamingIface" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "written") (PVar "msg")) (EMatch (EFieldAccess (EVar "written") "wiImport") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg"))) (arm (PCon "Some" (PVar "line")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`, so that `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "written") "wiName"))) (ELit (LString "` names the interface here")))) (EVar "None")))))
 (DTypeSig true "pushNoImplError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit"))))))
 (DFunDef false "pushNoImplError" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args")) (EIf (EApp (EApp (EApp (EVar "malformedImplAnswers") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EApp (EApp (EVar "noteMalformedImplAnswer") (EVar "mctx")) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EVar "pushNoImplErrorAs") (EVar "mctx")) (EVar "iface")) (EVar "loc")) (EVar "args")) (EVar "args"))))
 (DTypeSig true "pushUndeterminedNoImpl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
 (DFunDef false "pushUndeterminedNoImpl" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (EIf (EApp (EApp (EApp (EVar "malformedImplAnswers") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EApp (EApp (EVar "noteMalformedImplAnswer") (EVar "mctx")) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EVar "pushNoImplErrorAs") (EVar "mctx")) (EVar "iface")) (EVar "loc")) (EVar "args")) (EVar "shown"))))
+(DTypeSig true "typeScopeHere" (TyFun (TyCon "ModuleCtx") (TyCon "TypeScope")))
+(DFunDef false "typeScopeHere" ((PVar "mctx")) (EApp (EApp (EVar "typeScopeIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")))
+(DTypeSig true "typeScopeIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "TypeScope"))))
+(DFunDef false "typeScopeIn" ((PVar "gctx") (PVar "mid")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "anyScope")) (arm (PCon "Some" (PVar "marks")) () (EBlock (DoLet false false (PVar "meaning") (EApp (EApp (EFieldAccess (EVar "marks") "msNamespace") (EVar "mid")) (EVar "NsType"))) (DoExpr (EApp (EVar "typeScopeOf") (EVar "meaning")))))))
+(DTypeSig true "typesHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
+(DFunDef false "typesHere" ((PVar "mctx") (PVar "ts")) (EApp (EApp (EVar "qualifyTypes") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "ts")))
+(DTypeSig true "ppTypeHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "String"))))
+(DFunDef false "ppTypeHere" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EListLit (EApp (EVar "normalize") (EVar "t")))) (arm (PList (PVar "shown")) () (EApp (EVar "ppMono") (EVar "shown"))) (arm PWild () (EApp (EVar "ppMono") (EVar "t")))))
 (DTypeSig true "ifaceLabelHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelHere" ((PVar "mctx") (PVar "iface")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deIfaces") "ceRows")) (DoExpr (EApp (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EVar "map") (EVar "ceRowIface")) (EVar "rows"))) (EVar "iface")))))
 (DTypeSig true "malformedImplAnswers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
@@ -843,16 +881,17 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig true "noteMalformedImplAnswer" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))
 (DFunDef false "noteMalformedImplAnswer" ((PVar "mctx") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "loc")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans")) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value"))) (ELit LUnit)))))
 (DTypeSig false "pushNoImplErrorAs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
-(DFunDef false "pushNoImplErrorAs" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (ELetGroup ((lgb "msg" (clause () (EApp (EApp (EVar "noImplFoundMsg") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "iface"))) (EVar "shown"))))) (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EVar "mctx")) (EVar "args")) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "noImplHelp") (EVar "mctx")) (EVar "iface")) (EVar "args")) (arm (PCon "Some" (PVar "hint")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "hint")) (EVar "None"))) (arm (PCon "None") () (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TNoImpl")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None")))))))))
+(DFunDef false "pushNoImplErrorAs" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (ELetGroup ((lgb "msg" (clause () (EApp (EApp (EVar "noImplFoundMsg") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "iface"))) (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EVar "shown")))))) (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EVar "mctx")) (EVar "args")) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "noImplHelp") (EVar "mctx")) (EVar "iface")) (EVar "args")) (arm (PCon "Some" (PVar "hint")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "hint")) (EVar "None"))) (arm (PCon "None") () (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TNoImpl")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "matchTyMonos" false) (mem "monoUnboundIds" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "anyScope" false) (mem "qualifyTypes" false) (mem "typeScopeOf" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "wPush" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "ceRowIface" false) (mem "ceRowMethods" false) (mem "ceRowOrd" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "importerMethodRows" false) (mem "malformedHeadReaches" false) (mem "wrongCountReaches" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "ifaceHome" false) (mem "IfaceView" true) (mem "WrittenIface" true) (mem "writtenIface" false))))
 (DUse false (UseGroup ("types" "impl_orphan") ((mem "builtinImplHome" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "Loc" true) (mem "Ns" true) (mem "orElseLoc" false) (mem "TabKey" true) (mem "Ty" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ifaceLabelAmong" false) (mem "normalize" false) (mem "ppMono" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" false) (mem "GraphCtx" true) (mem "ModuleCtx" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
@@ -942,13 +981,21 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "sameMethodElsewhere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyCon "IfaceRef") (TyCon "String")))))))
 (DFunDef false "sameMethodElsewhere" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deIfaces") "ceRows")) (DoLet false false (PVar "home") (EApp (EVar "ifaceHome") (EVar "iface"))) (DoLet false false (PVar "isIt") (ELam ((PVar "r")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EApp (EVar "ceRowIface") (EVar "r")) "irName") (EFieldAccess (EVar "iface") "irName")) (EBinOp "==" (EApp (EVar "ifaceHome") (EApp (EVar "ceRowIface") (EVar "r"))) (EVar "home"))))) (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") PWild PWild)) (EVar "m"))) (EApp (EApp (EDictApp "flatMap") (EVar "ceRowMethods")) (EApp (EApp (EVar "filterList") (EVar "isIt")) (EVar "rows"))))) (DoLet false false (PVar "impls") (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value"))) (DoLet false false (PVar "implemented") (ELam ((PVar "r")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EApp (EVar "ceRowIface") (EVar "r"))) (EVar "row")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args")))))) (EVar "impls")))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "r")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "m") PWild PWild)) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "names")))) (EApp (EVar "ceRowMethods") (EVar "r")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "m") PWild PWild) () (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isIt") (EVar "r"))) (EApp (EVar "implemented") (EVar "r"))) (EApp (EVar "Some") (ETuple (EApp (EVar "ceRowIface") (EVar "r")) (EVar "m"))) (EVar "None")))))))) (EVar "rows")))))
 (DTypeSig false "noImplHelp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "noImplHelp" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "other") (PVar "method"))) (EApp (EApp (EApp (EVar "otherIfaceNote") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "other"))) (EVar "args")) (EVar "method")))) (EApp (EApp (EApp (EVar "sameMethodElsewhere") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "noImplHint") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "note")) (arm (PTuple (PCon "Some" (PVar "hint")) (PCon "Some" (PVar "n"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))) (arm (PTuple (PVar "hint") (PCon "None")) () (EVar "hint")) (arm (PTuple (PCon "None") PWild) () (EVar "note"))))))
+(DFunDef false "noImplHelp" ((PVar "mctx") (PVar "iface") (PVar "args")) (EBlock (DoLet false false (PVar "note") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "other") (PVar "method"))) (EApp (EApp (EApp (EVar "otherIfaceNote") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "other"))) (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EVar "args"))) (EVar "method")))) (EApp (EApp (EApp (EVar "sameMethodElsewhere") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "noImplHint") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "note")) (arm (PTuple (PCon "Some" (PVar "hint")) (PCon "Some" (PVar "n"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))) (arm (PTuple (PVar "hint") (PCon "None")) () (EVar "hint")) (arm (PTuple (PCon "None") PWild) () (EVar "note"))))))
 (DTypeSig true "pushNamingIface" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "DiagCode") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "WrittenIface") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "pushNamingIface" ((PVar "mctx") (PVar "code") (PVar "loc") (PVar "written") (PVar "msg")) (EMatch (EFieldAccess (EVar "written") "wiImport") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg"))) (arm (PCon "Some" (PVar "line")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "code")) (EVar "loc")) (EVar "msg")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "add `")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "`, so that `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "written") "wiName"))) (ELit (LString "` names the interface here")))) (EVar "None")))))
 (DTypeSig true "pushNoImplError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit"))))))
 (DFunDef false "pushNoImplError" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args")) (EIf (EApp (EApp (EApp (EVar "malformedImplAnswers") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EApp (EApp (EVar "noteMalformedImplAnswer") (EVar "mctx")) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EVar "pushNoImplErrorAs") (EVar "mctx")) (EVar "iface")) (EVar "loc")) (EVar "args")) (EVar "args"))))
 (DTypeSig true "pushUndeterminedNoImpl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
 (DFunDef false "pushUndeterminedNoImpl" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (EIf (EApp (EApp (EApp (EVar "malformedImplAnswers") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EApp (EApp (EVar "noteMalformedImplAnswer") (EVar "mctx")) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EVar "pushNoImplErrorAs") (EVar "mctx")) (EVar "iface")) (EVar "loc")) (EVar "args")) (EVar "shown"))))
+(DTypeSig true "typeScopeHere" (TyFun (TyCon "ModuleCtx") (TyCon "TypeScope")))
+(DFunDef false "typeScopeHere" ((PVar "mctx")) (EApp (EApp (EVar "typeScopeIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")))
+(DTypeSig true "typeScopeIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "TypeScope"))))
+(DFunDef false "typeScopeIn" ((PVar "gctx") (PVar "mid")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "anyScope")) (arm (PCon "Some" (PVar "marks")) () (EBlock (DoLet false false (PVar "meaning") (EApp (EApp (EFieldAccess (EVar "marks") "msNamespace") (EVar "mid")) (EVar "NsType"))) (DoExpr (EApp (EVar "typeScopeOf") (EVar "meaning")))))))
+(DTypeSig true "typesHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
+(DFunDef false "typesHere" ((PVar "mctx") (PVar "ts")) (EApp (EApp (EVar "qualifyTypes") (EApp (EVar "typeScopeHere") (EVar "mctx"))) (EVar "ts")))
+(DTypeSig true "ppTypeHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "String"))))
+(DFunDef false "ppTypeHere" ((PVar "mctx") (PVar "t")) (EMatch (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EListLit (EApp (EVar "normalize") (EVar "t")))) (arm (PList (PVar "shown")) () (EApp (EVar "ppMono") (EVar "shown"))) (arm PWild () (EApp (EVar "ppMono") (EVar "t")))))
 (DTypeSig true "ifaceLabelHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyCon "String"))))
 (DFunDef false "ifaceLabelHere" ((PVar "mctx") (PVar "iface")) (EBlock (DoLet false false (PVar "rows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deIfaces") "ceRows")) (DoExpr (EApp (EApp (EVar "ifaceLabelAmong") (EApp (EApp (EMethodRef "map") (EVar "ceRowIface")) (EVar "rows"))) (EVar "iface")))))
 (DTypeSig true "malformedImplAnswers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
@@ -956,4 +1003,4 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig true "noteMalformedImplAnswer" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))
 (DFunDef false "noteMalformedImplAnswer" ((PVar "mctx") (PVar "loc")) (EBlock (DoExpr (EApp (EApp (EVar "noteTypeErrorDetected") (EVar "mctx")) (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isSome") (EVar "loc")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans")) (EBinOp "::" (EApp (EVar "locKey") (EVar "loc")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "explainedSpans") "value"))) (ELit LUnit)))))
 (DTypeSig false "pushNoImplErrorAs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
-(DFunDef false "pushNoImplErrorAs" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (ELetGroup ((lgb "msg" (clause () (EApp (EApp (EVar "noImplFoundMsg") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "iface"))) (EVar "shown"))))) (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EVar "mctx")) (EVar "args")) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "noImplHelp") (EVar "mctx")) (EVar "iface")) (EVar "args")) (arm (PCon "Some" (PVar "hint")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "hint")) (EVar "None"))) (arm (PCon "None") () (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TNoImpl")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None")))))))))
+(DFunDef false "pushNoImplErrorAs" ((PVar "mctx") (PVar "iface") (PVar "loc") (PVar "args") (PVar "shown")) (ELetGroup ((lgb "msg" (clause () (EApp (EApp (EVar "noImplFoundMsg") (EApp (EApp (EVar "ifaceLabelHere") (EVar "mctx")) (EVar "iface"))) (EApp (EApp (EVar "typesHere") (EVar "mctx")) (EVar "shown")))))) (EMatch (EApp (EApp (EVar "firstTupleCallHint") (EVar "mctx")) (EVar "args")) (arm (PCon "Some" (PTuple (PVar "help") (PVar "fix"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "help")) (EVar "fix"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "noImplHelp") (EVar "mctx")) (EVar "iface")) (EVar "args")) (arm (PCon "Some" (PVar "hint")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TNoImpl")) (EVar "loc")) (EVar "msg")) (EVar "hint")) (EVar "None"))) (arm (PCon "None") () (EApp (EApp (EVar "pushTypeErrorOncePerExpr") (EVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TNoImpl")) (ELit (LInt 1))) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (EVar "msg")) (EVar "None")) (EVar "None")))))))))

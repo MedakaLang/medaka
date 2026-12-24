@@ -9,7 +9,6 @@ authorityOpen : ModuleCtx -> Authority -> Bool
 binopBuiltinHead : String -> String -> Bool
 binopPrimitiveHead : String -> Bool
 bucketArgsMatch : List ImplRow -> List Mono -> Bool
-bucketArgsMatchReqs : List ImplRow -> List Mono -> Bool
 builtinOperandHead : Bool -> SiteKind -> String -> Mono -> Option String
 candsOneIface : List KeyEntry -> Option String
 committedSuperRoute : SiteCtx -> String -> ScopeId -> IfaceRef -> ReqWalk -> List Mono -> Route
@@ -50,7 +49,6 @@ ieSelectRowByMethod : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRo
 ifaceParamMonos : ModuleCtx -> String -> Mono -> Option (List Mono)
 implDictRoutesForRow : SiteCtx -> String -> ScopeId -> List Mono -> ImplRow -> List Route
 implMatchesU : ImplUniverse -> IfaceRef -> List Mono -> Bool
-implMatchesWithReqsU : ImplUniverse -> IfaceRef -> List Mono -> Bool
 innerDefaultMethod : String -> String
 isBuiltinHead : Bool -> String -> String -> Bool
 isCompareMethod : String -> Bool

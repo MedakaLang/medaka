@@ -64,7 +64,8 @@ targetInputs rsrc csrc drive =
     tiModules = drive.cdMods,
     tiRuntime = desugaredPrelude rsrc,
     tiOutputs = drive.cdOutputs,
-    tiStdlibOwned = [],
+    tiStdlibOwned = drive.cdStdlibOwned,
+    tiModuleSchemes = drive.cdModuleSchemes,
   }
 
 -- [buckets], the diagnostics by file of a check of [target], with

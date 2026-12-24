@@ -1,0 +1,13 @@
+import fs.{errCode}
+
+-- Writes a file and flushes it and its directory with `FileWrite` alone.  The
+-- kernel counts the open a flush needs as a read, of the file or of the
+-- directory, and the row has no `FileRead`.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+main =
+  println "write: \{shown (writeFile "w/state" "1")}"
+  println "flush the file: \{shown (fsync "w/state")}"
+  println "flush its directory: \{shown (fsync "w")}"

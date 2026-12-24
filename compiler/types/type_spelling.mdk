@@ -1,0 +1,126 @@
+-- type_spelling: how a diagnostic or a signature writes the name of a type.  Two modules
+-- may each declare a `Config`, and a program its own `Option`; the name is printed bare
+-- where the reader takes it for the type it is, and with its module (`core.Option`)
+-- where not.
+
+import frontend.ast.{
+  Ident(..), NameRef(..), Ty(..), TyConOrigin, identOriginOf, mapTyFull,
+  sameTyConHead
+}
+import types.repr.{Mono(..), Scheme(..), VecObl(..), normalize, qualifiedLabel}
+import list.{drop, take}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup
+}
+import support.util.{anyList, filterList, listLen}
+
+-- Does the bare name mean, where a type is printed, another declaration than the one
+-- at this origin?
+export type TypeScope = String -> TyConOrigin -> Bool
+
+-- A place whose names are not known: every bare name means what it is printed for.
+export
+anyScope : TypeScope
+anyScope _ _ = False
+
+-- The names of a module, given what each bare type name means in it.
+export
+typeScopeOf : (String -> Option NameRef) -> TypeScope
+typeScopeOf meaning n o = match (meaning n, identOriginOf o)
+  (Some (Global (Ident _ meant _)), Some origin) => meant /= origin
+  _ => False
+
+-- [ts], the types of one message or one signature, with the names a reader would take
+-- for another type qualified by their module: a name [scope] gives another meaning, and
+-- one that two different types of [ts] share.  Every other name stays bare.
+export
+qualifyTypes : TypeScope -> List Mono -> List Mono
+qualifyTypes scope ts = match mistakenNames scope (fold typeOrigins omEmpty ts)
+  [] => ts
+  names => map (withQualified (omFromNames names omEmpty)) ts
+
+-- `qualifyTypes` for written types.
+export
+qualifyWritten : TypeScope -> List Ty -> List Ty
+qualifyWritten scope ts =
+  let heads = flatMap writtenHeads ts
+  let origins = fold (acc (n, o) => noteOrigin n o acc) omEmpty heads
+  match mistakenNames scope origins
+    [] => ts
+    names =>
+      let mistaken = omFromNames names omEmpty
+      let requalify t = match t
+        TyCon { tyConName = n, tyConOrigin = o } if omHasKey n mistaken => (
+          TyCon { t | tyConName = qualifiedLabel o n },
+          True,
+        )
+        _ => (t, False)
+      map (t => fst (mapTyFull requalify t)) ts
+
+-- Every type constructor a written type names, with its declaration.
+export
+writtenHeads : Ty -> List (String, TyConOrigin)
+writtenHeads (TyCon { tyConName = n, tyConOrigin = o }) = [(n, o)]
+writtenHeads (TyFun a b) = writtenHeads a ++ writtenHeads b
+writtenHeads (TyApp a b) = writtenHeads a ++ writtenHeads b
+writtenHeads (TyTuple ts) = flatMap writtenHeads ts
+writtenHeads (TyEffect _ _ t) = writtenHeads t
+writtenHeads (TyConstrained _ t) = writtenHeads t
+writtenHeads (TyNamed _ t _) = writtenHeads t
+writtenHeads (TyQual t _ _) = writtenHeads t
+writtenHeads (TyRow _ _ _ | TyAuth _ _ | TyVar _) = []
+
+-- The names of [origins], each with the declarations it stands for, that a reader
+-- would take for another type.
+mistakenNames : TypeScope -> OrdMap (List TyConOrigin) -> List String
+mistakenNames scope origins =
+  let mistaken n = match omLookup n origins
+    Some [o] => scope n o
+    Some (_ :: _ :: _) => True
+    _ => False
+  filterList mistaken (omKeys origins)
+
+noteOrigin : String ->
+  TyConOrigin ->
+  OrdMap (List TyConOrigin) ->
+  OrdMap (List TyConOrigin)
+noteOrigin n o acc =
+  let seen = optionOr [] (omLookup n acc)
+  if anyList (known => sameTyConHead n known n o) seen then
+    acc
+  else
+    omInsert n (o :: seen) acc
+
+-- The distinct declarations each type name of a type stands for, added to [acc].
+typeOrigins : OrdMap (List TyConOrigin) -> Mono -> OrdMap (List TyConOrigin)
+typeOrigins acc t = match normalize t
+  TApp f x => typeOrigins (typeOrigins acc f) x
+  TFun d _ r => typeOrigins (typeOrigins acc d) r
+  TQual inner _ => typeOrigins acc inner
+  TCon n o => noteOrigin n o acc
+  TVar _ | TRigid _ | TEff _ | TAuth _ => acc
+
+-- The result is only printed: a `TRigid` prints as the name it holds.
+withQualified : OrdMap Unit -> Mono -> Mono
+withQualified names t = match normalize t
+  TApp f x => TApp (withQualified names f) (withQualified names x)
+  TFun d row r => TFun (withQualified names d) row (withQualified names r)
+  TQual inner q => TQual (withQualified names inner) q
+  TCon n o => if omHasKey n names then TRigid (qualifiedLabel o n) else t
+  TVar _ | TRigid _ | TEff _ | TAuth _ => t
+
+-- A scheme and its context as a reader whose names [scope] knows sees them
+-- (`qualifyTypes`).
+export
+qualifyScheme : TypeScope -> List VecObl -> Scheme -> (List VecObl, Scheme)
+qualifyScheme scope cons (s@(Forall tvs evs avs residual force t)) =
+  match qualifyTypes scope (t :: flatMap (o => o.voArgs) cons)
+    body :: args => (withArgs cons args, Forall tvs evs avs residual force body)
+    [] => (cons, s)
+
+-- [cons] with their arguments replaced, in order, by [args].
+withArgs : List VecObl -> List Mono -> List VecObl
+withArgs [] _ = []
+withArgs (o :: rest) args =
+  let n = listLen o.voArgs
+  { o | voArgs = take n args } :: withArgs rest (drop n args)

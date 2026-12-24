@@ -202,7 +202,7 @@ the `Int` tag selects the existing overflow-checked Int lowering; it does not
 introduce a separate arithmetic implementation. These carriers replace
 entry-created result tables and emitter-side reconstruction hints.
 
-`wasmReachFilter`'s post-lower pruning is landed as the plan's wasm-only field
+`wasmReachPass`'s post-lower pruning is landed as the plan's wasm-only field
 `wasmOnlyReach` (`buildEmitPlanReached`, used by the two wasm modules entries).
 Native does not share it: whole mode emits `define internal`, so clang's
 GlobalDCE already drops the same functions and the pass would buy no measurable

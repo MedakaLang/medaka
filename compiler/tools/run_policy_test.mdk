@@ -461,6 +461,12 @@ test "a policy's kernel profile has a line for each grant the kernel can hold" =
     expectErrContains
       "line break"
       (profileOf [("FileRead", Elements ["notes/a\nW"])]),
+    expectErrContains
+      "a NUL"
+      (profileOf [
+        ("FileRead", Elements ["in\u{0}x"]),
+        ("FileWrite", Elements ["out/*"]),
+      ]),
   ]
 
 test "a leading `./` or `..` is taken against the working directory" = expectAll

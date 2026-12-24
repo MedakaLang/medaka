@@ -599,6 +599,14 @@ test "every stdlib/runtime.mdk extern has a catalog row and no row is orphaned" 
         (Ok (coverageFindings src catalogRows)),
     ]
 
+-- `IO` is read as whatever a target grants, so an extern declared `<IO>` would be
+-- admitted by every target: a target check needs the labels the extern performs.
+test "no runtime.mdk extern declares `IO` in place of its labels" =
+  match runtimeText ()
+    Err e => expectEqual "read runtime.mdk" "failed: \{e}"
+    Ok src =>
+      expectEqual [] (filter ((_, row) => contains "IO" row) (declaredRows src))
+
 test "red: an extern declared with no catalog row is named" =
   match runtimeText ()
     Err e => expectEqual "read runtime.mdk" "failed: \{e}"

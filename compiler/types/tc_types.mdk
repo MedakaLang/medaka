@@ -1811,6 +1811,7 @@ public export data JoinContext =
   | JoinMatch
   | JoinArgument
   | JoinClause
+  | JoinAppend
 
 -- ── graph-lifetime state (#2547 unit 1, ARCH M1) ─────────────────────────────
 -- What a module's `ModuleCtx` mint does NOT clear: the cells that must outlive a module so a

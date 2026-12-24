@@ -132,9 +132,9 @@ fi
 # (every run of spaces/newlines is one space), so `medaka fmt` re-wrapping a
 # long line does not read as the carrier having gone missing.
 for required in \
-  'data FnCtx = FnCtx { trmc : WTrmcCtx, disp : WDispCtx, site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, }' \
-  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, orBlocks = omEmpty, }' \
-  'progInFn prog = progWithFnCtx prog { freshFnCtx () | binding = (progFnCtx prog).binding, origin = (progFnCtx prog).origin, }' \
+  'data FnCtx = FnCtx { trmc : WTrmcCtx, disp : WDispCtx, site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, }' \
+  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, }' \
+  'progInFn prog = progWithFnCtx prog { freshFnCtx () | binding = (progFnCtx prog).binding, origin = (progFnCtx prog).origin, censusBinding = (progFnCtx prog).censusBinding, }' \
   'progWithTrmc ctx prog =' \
   'progWithDisp ctx prog ='; do
   has_wasm_pin "$required" || {
@@ -337,12 +337,12 @@ for required in \
   }
 done
 for required in \
-  'site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, }' \
-  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, orBlocks = omEmpty, }' \
+  'site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, }' \
+  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, }' \
   'progBinding : Prog -> String' \
   'progBinding prog = (progFnCtx prog).binding' \
   'progForBinding : String -> Loc -> Int -> Prog -> Prog' \
-  'progForBinding name loc site prog = progWithFnCtx prog { freshFnCtx () | site = site, binding = name, origin = bindingOrigin name loc, }'; do
+  'progForBinding name loc site prog = progWithFnCtx prog { freshFnCtx () | site = site, binding = name, origin = bindingOrigin name loc, censusBinding = (progFnCtx prog).censusBinding, }'; do
   [ "$(printf '%s' "$WASM_FLAT" | grep -o -F -- "$required" | wc -l | tr -d '[:space:]')" -eq 1 ] || {
     echo "FAIL H2B5-CARRIER: missing $required"
     exit 1
@@ -365,9 +365,9 @@ fi
   echo "FAIL H2B5-ROUTES: expected exactly two current-binding reader sites"
   exit 1
 }
-has_wasm_pin 'patName emit binding _ =' &&
+has_wasm_pin 'patName prog binding _ =' &&
   has_wasm_pin '++ binding ++ "]")' &&
-  has_wasm_pin 'map (p => WSource (patName (progEmit prog) name p)) pats' || {
+  has_wasm_pin 'map (p => WSource (patName prog name p)) pats' || {
   echo "FAIL H2B5-PATNAME-STRUCTURAL: patName fallback is not routed through the explicit binding name"
   exit 1
 }

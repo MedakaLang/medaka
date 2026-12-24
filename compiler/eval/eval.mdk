@@ -13,9 +13,9 @@
 
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
+  declaredRecordFieldOrders,
   variantName,
   ifaceMethodName,
-  fieldName,
   implMethodName,
   noBinderId,
   Loc(..),
@@ -531,20 +531,6 @@ lookupMethodReqCountOpt : String -> String -> Option Int
 lookupMethodReqCountOpt mname tag = do
   routes <- omLookup mname !methodReqCountRef
   omLookup tag routes
-
-export
-buildCtorFieldOrders : List Decl -> List (String, List String)
-buildCtorFieldOrders prog = flatMap ctorFieldOrderEntries prog
-
-ctorFieldOrderEntries : Decl -> List (String, List String)
-ctorFieldOrderEntries (DData { dataCtors = variants }) =
-  flatMap variantFieldOrder variants
-ctorFieldOrderEntries (DAttrib _ d) = ctorFieldOrderEntries d
-ctorFieldOrderEntries _ = []
-
-variantFieldOrder : Variant -> List (String, List String)
-variantFieldOrder (Variant n (ConNamed fs _)) = [(n, map fieldName fs)]
-variantFieldOrder _ = []
 
 -- runtime "head type" tag for a value, for filtering VMulti candidates
 runtimeTypeTag : Value e -> Option String
@@ -5074,7 +5060,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   let allDecls = preludeDecls ++ moduleDecls
   let dispositions = facts.pfDispositions
   ctorToTypeRef := buildCtorToType allDecls
-  ctorFieldOrdersRef := buildCtorFieldOrders allDecls
+  ctorFieldOrdersRef := declaredRecordFieldOrders allDecls
   ffiExternNamesRef := externDeclNamesOfDecls allDecls
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls

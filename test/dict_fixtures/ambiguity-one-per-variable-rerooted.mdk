@@ -1,0 +1,15 @@
+-- ERROR-QUALITY rubric X: `r`'s and `s`'s types hold two variables until `[r, s]`
+-- unifies them, so `Z` twice and `Eq` once are goals on one variable and one
+-- T-AMBIGUOUS-INSTANCE (#3926).
+interface Z a where
+  z : a
+impl Z Int where
+  z = 0
+impl Z Bool where
+  z = True
+f () =
+  let r = Ref z
+  let s = Ref z
+  let q = [r, s]
+  r.value == s.value
+main = println 1

@@ -1,5 +1,5 @@
 # META
-source_lines=663
+source_lines=660
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted method_marker stage.
@@ -286,8 +286,8 @@ declBodies : Decl -> List Expr
 declBodies (DFunDef _ _ _ body _ _) = [body]
 declBodies (DImpl { methods, ... }) = map implMethodBody methods
 declBodies (DInterface { methods, ... }) = flatMap ifaceMethodBodies methods
-declBodies (DProp _ _ _ body) = [body]
-declBodies (DTest _ _ body) = [body]
+declBodies (DProp _ _ _ _ body) = [body]
+declBodies (DTest _ _ _ body) = [body]
 -- OBS5: a `@attr…`-wrapped decl carries its body in the INNER decl; without this
 -- arm declRefs of e.g. `@inline f = … helper …` is [] → a helper referenced ONLY
 -- through an attributed function would be DCE'd (unbound-variable miscompile).
@@ -400,7 +400,6 @@ doStmtVars (DoExpr e) = collectVars e
 doStmtVars (DoBind _ e) = collectVars e
 doStmtVars (DoLet _ _ _ e _) = collectVars e
 doStmtVars (DoAssign _ e) = collectVars e
-doStmtVars (DoFieldAssign _ _ e) = collectVars e
 
 interpVars : InterpPart -> List String
 interpVars (InterpStr _) = []
@@ -488,7 +487,6 @@ doStmtBound (DoExpr e) = localBoundExpr e
 doStmtBound (DoBind p e) = patBindings p ++ localBoundExpr e
 doStmtBound (DoLet _ _ p e _) = patBindings p ++ localBoundExpr e
 doStmtBound (DoAssign _ e) = localBoundExpr e
-doStmtBound (DoFieldAssign _ _ e) = localBoundExpr e
 
 interpBound : InterpPart -> List String
 interpBound (InterpStr _) = []
@@ -616,7 +614,6 @@ stmtBinds name (DoBind p e) =
 stmtBinds name (DoLet _ _ p e _) =
   contains name (patBindings p) || exprBindsLocal name e
 stmtBinds name (DoAssign _ e) = exprBindsLocal name e
-stmtBinds name (DoFieldAssign _ _ e) = exprBindsLocal name e
 
 interpBinds : String -> InterpPart -> Bool
 interpBinds _ (InterpStr _) = False
@@ -758,8 +755,8 @@ markerFor preludeProg =
 (DFunDef false "declBodies" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (EVar "implMethodBody")) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (EVar "ifaceMethodBodies")) (EVar "methods")))
-(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
-(DFunDef false "declBodies" ((PCon "DTest" PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DTest" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declBodies") (EVar "d")))
 (DFunDef false "declBodies" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "flatMap") (EVar "letBindBodies")) (EVar "binds")))
 (DFunDef false "declBodies" (PWild) (EListLit))
@@ -833,7 +830,6 @@ markerFor preludeProg =
 (DFunDef false "doStmtVars" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
 (DFunDef false "doStmtVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectVars") (EVar "e")))
 (DFunDef false "doStmtVars" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
 (DTypeSig false "interpVars" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "interpVars" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpVars" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
@@ -893,7 +889,6 @@ markerFor preludeProg =
 (DFunDef false "doStmtBound" ((PCon "DoBind" (PVar "p") (PVar "e"))) (EBinOp "++" (EApp (EVar "patBindings") (EVar "p")) (EApp (EVar "localBoundExpr") (EVar "e"))))
 (DFunDef false "doStmtBound" ((PCon "DoLet" PWild PWild (PVar "p") (PVar "e") PWild)) (EBinOp "++" (EApp (EVar "patBindings") (EVar "p")) (EApp (EVar "localBoundExpr") (EVar "e"))))
 (DFunDef false "doStmtBound" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
-(DFunDef false "doStmtBound" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
 (DTypeSig false "interpBound" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "interpBound" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpBound" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
@@ -969,7 +964,6 @@ markerFor preludeProg =
 (DFunDef false "stmtBinds" ((PVar "name") (PCon "DoBind" (PVar "p") (PVar "e"))) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "patBindings") (EVar "p"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e"))))
 (DFunDef false "stmtBinds" ((PVar "name") (PCon "DoLet" PWild PWild (PVar "p") (PVar "e") PWild)) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "patBindings") (EVar "p"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e"))))
 (DFunDef false "stmtBinds" ((PVar "name") (PCon "DoAssign" PWild (PVar "e"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e")))
-(DFunDef false "stmtBinds" ((PVar "name") (PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e")))
 (DTypeSig false "interpBinds" (TyFun (TyCon "String") (TyFun (TyCon "InterpPart") (TyCon "Bool"))))
 (DFunDef false "interpBinds" (PWild (PCon "InterpStr" PWild)) (EVar "False"))
 (DFunDef false "interpBinds" ((PVar "name") (PCon "InterpExpr" (PVar "e"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e")))
@@ -1074,8 +1068,8 @@ markerFor preludeProg =
 (DFunDef false "declBodies" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "implMethodBody")) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceMethodBodies")) (EVar "methods")))
-(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
-(DFunDef false "declBodies" ((PCon "DTest" PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DTest" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declBodies") (EVar "d")))
 (DFunDef false "declBodies" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "flatMap") (EVar "letBindBodies")) (EVar "binds")))
 (DFunDef false "declBodies" (PWild) (EListLit))
@@ -1149,7 +1143,6 @@ markerFor preludeProg =
 (DFunDef false "doStmtVars" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
 (DFunDef false "doStmtVars" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectVars") (EVar "e")))
 (DFunDef false "doStmtVars" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "doStmtVars" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
 (DTypeSig false "interpVars" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "interpVars" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpVars" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
@@ -1209,7 +1202,6 @@ markerFor preludeProg =
 (DFunDef false "doStmtBound" ((PCon "DoBind" (PVar "p") (PVar "e"))) (EBinOp "++" (EApp (EVar "patBindings") (EVar "p")) (EApp (EVar "localBoundExpr") (EVar "e"))))
 (DFunDef false "doStmtBound" ((PCon "DoLet" PWild PWild (PVar "p") (PVar "e") PWild)) (EBinOp "++" (EApp (EVar "patBindings") (EVar "p")) (EApp (EVar "localBoundExpr") (EVar "e"))))
 (DFunDef false "doStmtBound" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
-(DFunDef false "doStmtBound" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
 (DTypeSig false "interpBound" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "interpBound" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpBound" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
@@ -1285,7 +1277,6 @@ markerFor preludeProg =
 (DFunDef false "stmtBinds" ((PVar "name") (PCon "DoBind" (PVar "p") (PVar "e"))) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "patBindings") (EVar "p"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e"))))
 (DFunDef false "stmtBinds" ((PVar "name") (PCon "DoLet" PWild PWild (PVar "p") (PVar "e") PWild)) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "patBindings") (EVar "p"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e"))))
 (DFunDef false "stmtBinds" ((PVar "name") (PCon "DoAssign" PWild (PVar "e"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e")))
-(DFunDef false "stmtBinds" ((PVar "name") (PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e")))
 (DTypeSig false "interpBinds" (TyFun (TyCon "String") (TyFun (TyCon "InterpPart") (TyCon "Bool"))))
 (DFunDef false "interpBinds" (PWild (PCon "InterpStr" PWild)) (EVar "False"))
 (DFunDef false "interpBinds" ((PVar "name") (PCon "InterpExpr" (PVar "e"))) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "e")))

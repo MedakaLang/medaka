@@ -494,7 +494,7 @@ mregAdd ident v mr = mregAddK (regKeyOf ident) v mr
 --     `bodyImplEnvRef` — a DIFFERENT table (and a DIFFERENT population: the
 --     module's scoped `IE`; the order argument here is unaffected, since
 --     neither table is this bucket). The concrete bucket's own
---     readers are `univConcreteBucket`'s, `implMatchesU`, `implMatchesWithReqsU`
+--     readers are `univConcreteBucket`'s, `implMatchesU`
 --     and `oblCallVerdict`, and all are boolean EXISTENCE tests
 --     (`bucketArgsMatch`/`bucketRecvMatch`, `||`-folded), for which bucket
 --     order is immaterial.

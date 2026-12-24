@@ -214,7 +214,6 @@ public export data DiagCode =
   | TRepeatedField
   | TRequiresCycle
   | TRequiresDepth
-  | TRequiresUnrouted
   | TResidual
   | TRunPolicy
   | TSigOverExpansive
@@ -435,7 +434,6 @@ codeText TRecursiveAlias = "T-RECURSIVE-ALIAS"
 codeText TRepeatedField = "T-REPEATED-FIELD"
 codeText TRequiresCycle = "T-REQUIRES-CYCLE"
 codeText TRequiresDepth = "T-REQUIRES-DEPTH"
-codeText TRequiresUnrouted = "T-REQUIRES-UNROUTED"
 codeText TResidual = "T-RESIDUAL"
 codeText TRunPolicy = "T-RUN-POLICY"
 codeText TSigOverExpansive = "T-SIG-OVER-EXPANSIVE"
@@ -538,14 +536,14 @@ allDiagCodes = [
   TMissingConstraint, TMissingField, TMissingSuperImpl, TNoImpl,
   TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes, TOrPatternTooMany,
   TOrphanImpl, TPatternArity, TPhantomMethod, TRecursiveAlias, TRepeatedField,
-  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual, TRunPolicy,
-  TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
-  TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
-  TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
-  TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
-  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
-  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WUnreachableAlt, WUnreachableArm, WUnreachableClause
+  TRequiresCycle, TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive,
+  TTargetCapability, TTargetNoBinding, TTargetNotProvided, TToplevelEffect,
+  TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField,
+  TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
+  WFfiLibDirUnused, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
+  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
+  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm,
+  WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

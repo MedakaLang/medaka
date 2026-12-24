@@ -72,6 +72,8 @@ import support.util.{
 }
 import types.repr.{lookupAssocI, ppTy}
 import types.effect_domain.{Param(..)}
+import types.effect_rows.{atomTerms}
+import types.type_spelling.{anyScope, qualifyWritten}
 
 export
 externSigsToMap : List Decl ->
@@ -332,11 +334,14 @@ ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: 
       Some (cat, _) => match ffiSigInstance mctx cat ty
         Some _ => ()
         None =>
+          let (builtin, claim) = match qualifyWritten anyScope [cat, ty]
+            [b, c] => (ppTy b, ppTy c)
+            _ => (ppTy cat, ppTy ty)
           pushTypeErrorAt
             mctx
             TFfiBuiltinShadow
             (firstTyLoc ty)
-            (ffiShadowMsg n (ppTy cat) (ppTy ty))
+            (ffiShadowMsg n builtin claim)
       None => ()
   ffiCheckShadowGo mctx rest
 ffiCheckShadowGo mctx (_ :: rest) = ffiCheckShadowGo mctx rest
@@ -794,6 +799,9 @@ ffiCheckCatalogRowOne mctx n ty arrow catRow catNames declRow =
       mctx.mcGraph
       (withFreeAuths free (positionalSigVars declNames cells))
       declRow
+  -- a joined atom is covered term by term, so only its uncovered terms are named
+  let uncovered missing =
+    atomsEscape mctx.mcGraph (flatMap atomTerms missing) declAtoms
   match atomsEscape mctx.mcGraph catAtoms declAtoms
     [] => ()
     missing =>
@@ -801,7 +809,7 @@ ffiCheckCatalogRowOne mctx n ty arrow catRow catNames declRow =
         mctx
         TFfiCatalogNarrow
         (firstTyLoc ty)
-        (ffiCatalogNarrowMsg n arrow catAtoms declAtoms missing)
+        (ffiCatalogNarrowMsg n arrow catAtoms (uncovered missing))
 
 -- One variable per argument position named by either row, carrying the
 -- first binder spelling seen for that position so a message reads as written.
