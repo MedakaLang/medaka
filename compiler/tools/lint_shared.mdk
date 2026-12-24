@@ -373,14 +373,17 @@ widenDirective : M.Map Int Int ->
   Comment ->
   Directive ->
   Directive
-widenDirective ends headEnds extents c (Directive (DScopeLine target) names)
+widenDirective ends headEnds extents c (Directive own (DScopeLine target) names)
   | target == commentLine c + 1 =
     let anchor = anchorLine extents target
     match M.get anchor ends
       Some lastLine =>
         let headLine = optionOr anchor (M.get anchor headEnds)
-        Directive (DScopeSpan target (max headLine (max target lastLine))) names
-      None => Directive (DScopeLine target) names
+        Directive
+          own
+          (DScopeSpan target (max headLine (max target lastLine)))
+          names
+      None => Directive own (DScopeLine target) names
 widenDirective _ _ _ _ d = d
 
 dirToList : Option Directive -> List Directive
@@ -424,12 +427,13 @@ parseDirectiveBody line s =
 -- the regexes for text that can match one.
 parseDirectiveKeyword : Int -> String -> Option Directive
 parseDirectiveKeyword line s = match matchKeyword lintDisableNextLineRe s
-  Some names => Some (Directive (DScopeLine (line + 1)) (parseRuleNames names))
+  Some names =>
+    Some (Directive line (DScopeLine (line + 1)) (parseRuleNames names))
   None => match matchKeyword lintDisableLineRe s
-    Some names => Some (Directive (DScopeLine line) (parseRuleNames names))
+    Some names => Some (Directive line (DScopeLine line) (parseRuleNames names))
     None =>
       map
-        (names => Directive DScopeFile (parseRuleNames names))
+        (names => Directive line DScopeFile (parseRuleNames names))
         (matchKeyword lintDisableFileRe s)
 
 -- If `s` matches `re` (`keywordRe`'s keyword-plus-boundary shape), return the
