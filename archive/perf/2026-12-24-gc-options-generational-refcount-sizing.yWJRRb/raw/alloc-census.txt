@@ -1,0 +1,188 @@
+alloc-census: tree=<tree> work=<scratch>/alloc_census.YSAhsT
+alloc-census: base=42ead8e79300316511a4e8a885fe554105741446
+alloc-census: [1/5] building non-LTO CLI with --keep-ir
+alloc-census: [2/5] clang -O2 over the kept IR
+alloc-census: [3/5] classifying sites and linking the instrumented CLI
+alloc-census: NSITES=52869
+alloc-census: [4/5] check of compiler/driver/medaka_cli.mdk: plain vs instrumented
+plain rc=0
+instrumented rc=0
+instrumented-vs-plain stdout comparison = VALID
+plain check instructions (perf stat): 79181757623
+
+TOTAL ALLOCATIONS 319.0 M (emitted sites + runtime callers)
+GC total bytes 10.66 GB
+  emitted sites:    278.1 M allocs   7.57 GB  (11334 of 52869 sites fired)
+  runtime (C)  :     40.9 M allocs   1.55 GB
+  other GC_malloc (direct in C): 1.53 GB
+
+== by escape class  (share of ALL allocations incl. runtime: count / bytes)
+  STORE                                         138.7M  43.5%    3.55GB  38.9%
+  RET                                            82.8M  26.0%    2.55GB  27.9%
+  NOESC                                          18.2M   5.7%    0.47GB   5.1%
+  RET_LOCAL                                      16.3M   5.1%    0.33GB   3.6%
+  CALLEE_ESC                                     13.7M   4.3%    0.42GB   4.6%
+  UNKNOWN_CALL                                    5.7M   1.8%    0.19GB   2.1%
+  MUSTTAIL                                        2.7M   0.8%    0.07GB   0.8%
+  OTHER                                           0.0M   0.0%    0.00GB   0.0%
+
+== by kind  (share of ALL allocations incl. runtime: count / bytes)
+  adt/record                                     99.8M  31.3%    3.32GB  36.4%
+  Cons                                           83.2M  26.1%    2.00GB  21.9%
+  tuple                                          32.3M  10.1%    0.81GB   8.8%
+  Some                                           31.6M   9.9%    0.50GB   5.5%
+  closure                                        19.5M   6.1%    0.70GB   7.7%
+  dynamic-hdr                                     5.8M   1.8%    0.13GB   1.4%
+  ref                                             4.4M   1.4%    0.07GB   0.8%
+  small-hdr                                       1.5M   0.5%    0.05GB   0.5%
+  Ok                                              0.0M   0.0%    0.00GB   0.0%
+  atomic                                          0.0M   0.0%    0.00GB   0.0%
+  Err                                             0.0M   0.0%    0.00GB   0.0%
+
+== class x kind  (share of ALL allocations incl. runtime: count / bytes)
+  ('STORE', 'Cons')                              65.5M  20.5%    1.57GB  17.2%
+  ('RET', 'adt/record')                          52.0M  16.3%    1.93GB  21.2%
+  ('STORE', 'adt/record')                        35.4M  11.1%    1.05GB  11.5%
+  ('STORE', 'tuple')                             20.9M   6.5%    0.52GB   5.7%
+  ('RET', 'Some')                                16.2M   5.1%    0.26GB   2.8%
+  ('RET', 'Cons')                                 8.1M   2.5%    0.19GB   2.1%
+  ('RET_LOCAL', 'tuple')                          8.0M   2.5%    0.20GB   2.1%
+  ('RET_LOCAL', 'Some')                           7.6M   2.4%    0.12GB   1.3%
+  ('NOESC', 'adt/record')                         7.5M   2.3%    0.20GB   2.2%
+  ('CALLEE_ESC', 'closure')                       7.5M   2.3%    0.26GB   2.9%
+  ('STORE', 'closure')                            6.6M   2.1%    0.23GB   2.5%
+  ('NOESC', 'Cons')                               6.2M   2.0%    0.15GB   1.6%
+  ('STORE', 'Some')                               4.5M   1.4%    0.07GB   0.8%
+  ('RET', 'dynamic-hdr')                          4.4M   1.4%    0.11GB   1.2%
+  ('STORE', 'ref')                                4.2M   1.3%    0.07GB   0.7%
+  ('UNKNOWN_CALL', 'closure')                     3.7M   1.2%    0.14GB   1.5%
+  ('CALLEE_ESC', 'Cons')                          2.7M   0.8%    0.06GB   0.7%
+  ('MUSTTAIL', 'adt/record')                      2.3M   0.7%    0.05GB   0.6%
+  ('CALLEE_ESC', 'adt/record')                    2.2M   0.7%    0.07GB   0.8%
+  ('RET', 'tuple')                                1.9M   0.6%    0.05GB   0.5%
+  ('NOESC', 'closure')                            1.5M   0.5%    0.06GB   0.6%
+  ('NOESC', 'Some')                               1.4M   0.5%    0.02GB   0.3%
+  ('NOESC', 'tuple')                              1.4M   0.4%    0.03GB   0.4%
+  ('STORE', 'dynamic-hdr')                        1.3M   0.4%    0.02GB   0.2%
+  ('CALLEE_ESC', 'Some')                          1.3M   0.4%    0.02GB   0.2%
+
+== class x loop-carried phi  (share of ALL allocations incl. runtime: count / bytes)
+  ('STORE', 'nophi')                             70.0M  21.9%    1.87GB  20.5%
+  ('STORE', 'phi')                               68.7M  21.5%    1.67GB  18.3%
+  ('RET', 'phi')                                 45.4M  14.2%    1.07GB  11.7%
+  ('RET', 'nophi')                               37.5M  11.7%    1.48GB  16.2%
+  ('NOESC', 'nophi')                             11.9M   3.7%    0.33GB   3.6%
+  ('CALLEE_ESC', 'nophi')                        11.7M   3.7%    0.37GB   4.1%
+  ('RET_LOCAL', 'phi')                            8.7M   2.7%    0.14GB   1.6%
+  ('RET_LOCAL', 'nophi')                          7.6M   2.4%    0.19GB   2.0%
+  ('NOESC', 'phi')                                6.3M   2.0%    0.14GB   1.5%
+  ('UNKNOWN_CALL', 'nophi')                       3.8M   1.2%    0.14GB   1.5%
+  ('MUSTTAIL', 'nophi')                           2.6M   0.8%    0.06GB   0.7%
+  ('CALLEE_ESC', 'phi')                           2.0M   0.6%    0.05GB   0.5%
+  ('UNKNOWN_CALL', 'phi')                         1.9M   0.6%    0.05GB   0.6%
+  ('MUSTTAIL', 'phi')                             0.1M   0.0%    0.00GB   0.0%
+  ('OTHER', 'nophi')                              0.0M   0.0%    0.00GB   0.0%
+
+== top NOESC / RET_LOCAL sites
+     3.27M RET_LOCAL tuple      size=24   mdk.user.mtypes.effect_r66
+     1.94M RET_LOCAL Some       size=16   mdk.user.mfrontend.ast__ide6
+     1.31M RET_LOCAL tuple      size=24   mdk.user.mfrontend.ast__map5
+     0.98M RET_LOCAL Some       size=16   mdk.user.mtypes.tc_solve_5
+     0.82M NOESC     closure    size=32   mdk.user.mtypes.tc_modul63
+     0.76M NOESC     tuple      size=24   mdk.user.mtypes.typechec66
+     0.76M NOESC     Cons       size=24   mdk.user.mtypes.tc_mono__s7
+     0.71M RET_LOCAL Some       size=16   mdk.user.$specialize$12:m6d6170__get32:6
+     0.70M RET_LOCAL Some       size=16   mdk.user.$specialize$17:m6c697374__look7
+     0.64M RET_LOCAL Some       size=16   mdk.user.mtypes.tc_mono__c6
+     0.61M NOESC     adt/record size=32   mdk.user.mtypes.effect_a73
+     0.58M RET_LOCAL tuple      size=32   mdk.user.mtypes.effect_a73
+     0.52M RET_LOCAL tuple      size=24   mdk.user.mtypes.tc_unify_5
+     0.43M RET_LOCAL Some       size=16   mdk.user.mstring__nextChar
+     0.43M NOESC     Cons       size=24   mdk.gen.namedpap.module.frontend.73
+
+== top CALLEE_ESC / UNKNOWN_CALL escape targets (by allocs)
+     2.10M  __mdk_apply
+     2.06M  mdk.impl.List.andThen
+     1.97M  <indirect>
+     1.51M  mdk.tailapply.3
+     1.07M  mdk.impl.List.6d6170
+     0.94M  mdk.user.$specialize$15:m6d6170__insert17:co7
+     0.84M  mdk.user.m6d6170__entriesOnto
+     0.51M  mdk.user.m6d6170__keysOnto
+     0.50M  mdk.user.$static$8a4e6d8cf77c7969$m7479706573
+     0.49M  mdk.user.mtypes.tc_state__envA7
+     0.49M  mdk.tailapply.4
+     0.49M  mdk.user.goAll$frontend.resolved_check$globa6
+     0.48M  mdk.user.mfrontend.name_sco3
+     0.42M  mdk.tailapply.2
+     0.37M  mdk.user.mtypes.tc_env__candidat6
+
+== top emitted sites overall
+     8.10M RET          Some       size=16   mdk.user.$specialize$12:m6d6170__get3
+     8.03M RET          adt/record size=48   mdk.user.m6d6170__balanceR
+     6.86M RET          adt/record size=48   mdk.user.m6d6170__balanceL
+     3.84M STORE        Cons       size=24   mdk.impl.List.andThen
+     3.84M STORE        Cons       size=24   mdk.impl.List.andThen
+     3.54M RET          adt/record size=48   mdk.user.$specialize$15:m6d6170__ins6
+     3.32M STORE        Cons       size=24   mdk.impl.List.6d6170
+     3.27M RET_LOCAL    tuple      size=24   mdk.user.mtypes.effect_3
+     3.24M RET          adt/record size=48   mdk.user.m6d6170__bin
+     2.65M STORE        Cons       size=24   mdk.user.$static$ee9941c24c8b866c$ma7
+     2.53M RET          adt/record size=48   mdk.user.m6d6170__buildRange
+     2.21M RET          adt/record size=24   mdk.user.mfrontend.ast_3
+     1.94M STORE        adt/record size=32   mdk.user.mfrontend.ast__7
+     1.94M RET          adt/record size=16   mdk.user.mfrontend.ast__7
+     1.94M STORE        adt/record size=16   mdk.user.mfrontend.ast__6
+
+== runtime (C) allocators
+    10.96M   3.4%    0.22GB  mdk_list_append
+     9.97M   3.1%    0.39GB  mdk_string_append_n
+     6.81M   2.1%    0.18GB  mdk_int_to_string
+     3.01M   0.9%    0.08GB  mdk_append
+     2.03M   0.6%    0.11GB  mdk_string_join
+     1.65M   0.5%    0.07GB  mdk_apply_loop
+     1.26M   0.4%    0.04GB  mdk_string_append
+     0.97M   0.3%    0.03GB  mdk_string_from_chars
+     0.97M   0.3%    0.17GB  mdk_array_make
+     0.78M   0.2%    0.01GB  mdk_char_from_code
+     0.59M   0.2%    0.02GB  mdk_string_slice
+     0.49M   0.2%    0.01GB  mdk_char_to_str
+     0.48M   0.1%    0.02GB  mdk_string_slice_bytes_at
+     0.16M   0.0%    0.13GB  mdk_string_to_chars
+     0.15M   0.0%    0.01GB  mdk_str_lossy
+
+alloc-census: [5/5] append call counts by caller
+append sites 6010
+== append calls by runtime entry point (from emitted code; runtime-internal calls not counted)
+     13.72M mdk_list_append
+      1.26M mdk_string_append
+      1.25M mdk_append
+
+== append calls by caller (top 25)
+     1.83M mdk_list_append    mdk.user.$static$6bdbabe62c6f483b$mfronten3
+     1.19M mdk_string_append  mdk.user.mtypes.tc_scope__resolveMe6
+     1.13M mdk_list_append    mdk.user.mtypes.tc_solve__walkDispa7
+     0.82M mdk_list_append    mdk.user.mtypes.tc_solve__uOblArgs
+     0.69M mdk_list_append    mdk.user.mtypes.tc_groups__freeEVa7
+     0.59M mdk_list_append    mdk.user.$static$cd162b6d339d6ce2$mfronten3
+     0.58M mdk_list_append    mdk.user.mtypes.tc_decls_type73
+     0.53M mdk_list_append    mdk.user.mtypes.tc_unify__authSlotN6
+     0.35M mdk_list_append    mdk.user.mtypes.tc_env__effTailNames
+     0.35M mdk_list_append    mdk.user.mfrontend.resolve__check4
+     0.31M mdk_list_append    mdk.user.mtypes.tc_unify__quantifyF7
+     0.30M mdk_list_append    mdk.user.m6c697374__replicateDbl
+     0.29M mdk_list_append    mdk.user.mtypes.tc_decls_type73
+     0.29M mdk_list_append    mdk.user.mtypes.tc_decls_type73
+     0.29M mdk_list_append    mdk.user.mtypes.tc_unify__atomBinde7
+     0.29M mdk_list_append    mdk.user.mtypes.tc_decls_type73
+     0.29M mdk_list_append    mdk.user.mfrontend.exhaust__colle6
+     0.28M mdk_list_append    mdk.user.go$types.tc_decls_types$rowArgNamesIn$0$6
+     0.26M mdk_list_append    mdk.user.mtypes.tc_unify__freeEffva7
+     0.21M mdk_list_append    mdk.user.mtypes.tc_mono__monoArgUnbo7
+     0.20M mdk_list_append    mdk.user.mtypes.tc_unify__freeGenVa7
+     0.20M mdk_list_append    mdk.user.mtypes.type_spelling_5
+     0.18M mdk_list_append    mdk.user.mfrontend.name_scope_5
+     0.18M mdk_append         mdk.user.mtypes.tc_pat__inferPatsNode
+     0.17M mdk_list_append    mdk.user.$static$8a4e6d8cf77c7969$mtypes.t3
+
+alloc-census: done (report-only, exit 0); work dir <scratch>/alloc_census.YSAhsT

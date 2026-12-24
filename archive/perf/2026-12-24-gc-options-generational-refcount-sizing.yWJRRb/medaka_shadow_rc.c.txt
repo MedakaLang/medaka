@@ -1,0 +1,924 @@
+/* Shadow reference counts: a measurement build, never a shipped one.
+ *
+ * Compiled only with -DMDK_SHADOW_RC, and linked only into a program whose IR
+ * scripts/shadow_rc/instrument.py has rewritten.  That program calls the
+ * operations below where a reference-counted Medaka would count, and this file
+ * keeps the counts in a table beside the heap.  Nothing is ever freed here:
+ * Boehm still owns every cell, so a wrong count costs a wrong statistic and
+ * never a wrong program.  A cell whose count reaches zero is marked dead, and
+ * any later operation on it is an error the report counts.
+ *
+ * One 32-bit entry per 16-byte granule, in 4 GiB regions mapped on first use.
+ * An entry of zero is a granule that is not the first of a counted cell. */
+
+#include "medaka_abi.h"
+#include <gc.h>
+#include <gc/gc_mark.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+#define SRC_COUNT 0x00ffffffu
+/* How many of a live cell's references sit in garbage an earlier collection
+ * found (15: that many or more).  Counting alone never gives those back, so
+ * when the cell dies they explain what is left on it. */
+#define SRC_PINS 0x0f000000u
+#define SRC_PIN 0x01000000u
+#define SRC_MANAGED 0x10000000u
+#define SRC_ATOMIC 0x20000000u
+#define SRC_DEAD 0x40000000u
+#define SRC_STUCK 0x80000000u
+#define SRC_MAX_COUNT 0x00fffffeu
+/* Counted live when a collection found it unreachable: see src_on_collection.
+ * With SRC_MANAGED the collection that found it is still looking at it;
+ * without, it is settled and its memory may be gone. */
+#define SRC_LEAKED (SRC_DEAD | SRC_STUCK)
+
+#define SRC_REGIONS (1u << 16)
+static uint32_t *src_regions[SRC_REGIONS];
+
+enum { C_IMM, C_UNMANAGED, C_STUCK, C_DEAD, C_LIVE, C_CLASSES };
+static const char *const src_class_names[C_CLASSES] = {"immediate", "unmanaged", "stuck",
+                                                       "dead", "counted"};
+
+enum { L_ATOMIC, L_REF, L_TUPLE, L_PAP, L_CLOSURE, L_ARRAY, L_CTOR, LEAK_KINDS };
+static const char *const src_leak_names[LEAK_KINDS] = {"atomic", "ref", "tuple", "pap",
+                                                       "closure", "array", "constructor"};
+
+/* What a cycle of garbage goes through: a cell that can be assigned (a `Ref`,
+ * an array), else a closure (a recursive local function holds itself), else
+ * neither, which no Medaka program can build and so points at the model. */
+enum { Y_MUTABLE, Y_CLOSURE, Y_OTHER, CYCLE_KINDS };
+static const char *const src_cycle_names[CYCLE_KINDS] = {"through_ref_or_array",
+                                                         "through_closures_only", "other"};
+
+static struct {
+  unsigned long long born_cells[2], born_bytes[2];
+  unsigned long long dup[C_CLASSES], drop[C_CLASSES], old[C_CLASSES], take[C_CLASSES];
+  unsigned long long take_unique, take_shared;
+  unsigned long long cancel[C_CLASSES];
+  unsigned long long cascade_decs, cascade_dead;
+  unsigned long long freed_cells, freed_bytes, freed_by_drop, freed_by_take, freed_by_cascade;
+  unsigned long long live_bytes, peak_live_bytes, heap_at_peak;
+  unsigned long long reborn_dead, reborn_live, reborn_stuck;
+  unsigned long long tokens, tokens_lost, reuse_hits, reuse_hit_bytes, reuse_misses;
+  unsigned long long alloc_sites_with_token;
+  unsigned long long overflow, stick_calls, stick_cells;
+  unsigned long long alias_dups, dup_field, kept_fields;
+  unsigned long long cload_borrowed, cload_mutable, cload_inherit;
+  unsigned long long cmove_dup, cmove_moved, cdrop_dropped, cdrop_skipped, cdup1_dup, cdup1_skipped;
+  unsigned long long enter[2];
+  unsigned long long scans, reborn_leaked, leak_gone, pinned_roots;
+  unsigned long long leak_cells[2][LEAK_KINDS], leak_bytes[2][LEAK_KINDS];
+  unsigned long long leak_roots[LEAK_KINDS], leaked_bytes, peak_less_leaked;
+  unsigned long long both_live_last, both_live_max, counted_dead_marked_last,
+    counted_dead_marked_max;
+  unsigned long long scc_count[CYCLE_KINDS], scc_cells[CYCLE_KINDS], scc_bytes[CYCLE_KINDS],
+    scc_behind_bytes[CYCLE_KINDS], scc_unreached_bytes, scc_largest[CYCLE_KINDS];
+} S;
+
+/* Sticks by cause: the instrumenter passes a C string naming the callee. */
+#define SRC_CAUSES 4096
+static struct { const char *name; unsigned long long calls, cells; } src_causes[SRC_CAUSES];
+
+static int src_abort_on_dead;
+
+/* Counts by calling instruction, when MEDAKA_SRC_SITES names a file. */
+enum { K_DUP, K_TAKE_SHARED, K_TAKE_UNIQUE, K_DROP, K_KINDS };
+#define SRC_SITES (1u << 18)
+static struct src_site { void *pc; unsigned long long n[K_KINDS]; } *src_sites;
+
+static inline void src_site(void *pc, int k) {
+  if (!src_sites) return;
+  size_t h = ((uintptr_t)pc * 0x9e3779b97f4a7c15ull) >> 46;
+  while (src_sites[h].pc && src_sites[h].pc != pc) h = (h + 1) & (SRC_SITES - 1);
+  src_sites[h].pc = pc;
+  src_sites[h].n[k]++;
+}
+
+static inline int src_candidate(uint64_t v) { return (v & 15) == 0 && v != 0; }
+
+static inline uint32_t *src_entry(uint64_t v) {
+  uint64_t r = v >> 32;
+  if (r >= SRC_REGIONS) return NULL;
+  uint32_t *region = src_regions[r];
+  return region ? region + ((v & 0xffffffffu) >> 4) : NULL;
+}
+
+static uint32_t *src_entry_make(uint64_t v) {
+  uint64_t r = v >> 32;
+  if (r >= SRC_REGIONS) abort();
+  if (!src_regions[r]) {
+    void *m = mmap(NULL, (size_t)1 << 30, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (m == MAP_FAILED) abort();
+    src_regions[r] = m;
+  }
+  return src_regions[r] + ((v & 0xffffffffu) >> 4);
+}
+
+static void src_dead(const char *op, uint64_t v) {
+  if (src_abort_on_dead) {
+    fprintf(stderr, "shadow-rc: %s on a dead cell %p\n", op, (void *)v);
+    abort();
+  }
+}
+
+static void src_note_live(long long delta) {
+  S.live_bytes += (unsigned long long)delta;
+  if (S.live_bytes > S.peak_live_bytes) {
+    S.peak_live_bytes = S.live_bytes;
+    S.heap_at_peak = GC_get_heap_size();
+  }
+  if (S.live_bytes - S.leaked_bytes > S.peak_less_leaked)
+    S.peak_less_leaked = S.live_bytes - S.leaked_bytes;
+}
+
+static uint64_t src_lo = ~(uint64_t)0, src_hi;
+
+/* Debugging the model, when MEDAKA_SRC_LEAKSITES names a file: who allocated
+ * each cell, and a tally of that for the cells left with a reference nobody
+ * will give back. */
+#define SRC_BORN_SLOTS ((size_t)1 << 26)
+#define SRC_HISTORY 12
+static struct src_born_site {
+  uint64_t addr;
+  void *pc[2];
+  void *ops[SRC_HISTORY]; /* the last operations on the cell, oldest overwritten */
+  char kinds[SRC_HISTORY];
+  uint32_t nops;
+} *src_born_sites;
+static FILE *src_history_file;
+#define SRC_LEAK_SITES (1u << 14)
+static struct { void *pc[2]; unsigned long long cells; int kind; } src_leak_sites[SRC_LEAK_SITES];
+
+/* One slot per hash, the last cell born there wins: enough for a tally. */
+static struct src_born_site *src_born_slot(uint64_t a) {
+  return &src_born_sites[(a * 0x9e3779b97f4a7c15ull) >> 38];
+}
+
+static inline void src_history(uint64_t a, char kind, void *pc) {
+  if (!src_born_sites) return;
+  struct src_born_site *b = src_born_slot(a);
+  if (b->addr != a) return;
+  b->ops[b->nops % SRC_HISTORY] = pc;
+  b->kinds[b->nops % SRC_HISTORY] = kind;
+  b->nops++;
+}
+
+static void src_leak_site(uint64_t a, int kind) {
+  if (!src_born_sites) return;
+  struct src_born_site *b = src_born_slot(a);
+  static struct src_born_site unknown;
+  if (b->addr != a) b = &unknown;
+  if (src_history_file && b != &unknown && kind != L_CLOSURE) {
+    fprintf(src_history_file, "%s born %p left %u ops %u :", src_leak_names[kind], b->pc[0],
+            *src_entry(a) & SRC_COUNT, b->nops);
+    uint32_t n = b->nops < SRC_HISTORY ? b->nops : SRC_HISTORY;
+    for (uint32_t i = 0; i < n; i++) {
+      uint32_t k = (b->nops - n + i) % SRC_HISTORY;
+      fprintf(src_history_file, " %c%p", b->kinds[k], b->ops[k]);
+    }
+    fputc('\n', src_history_file);
+  }
+  size_t h = (((uintptr_t)b->pc[0] * 31 + (uintptr_t)b->pc[1]) * 0x9e3779b97f4a7c15ull) >> 50;
+  while (src_leak_sites[h].cells &&
+         (src_leak_sites[h].pc[0] != b->pc[0] || src_leak_sites[h].pc[1] != b->pc[1]))
+    h = (h + 1) & (SRC_LEAK_SITES - 1);
+  src_leak_sites[h].pc[0] = b->pc[0];
+  src_leak_sites[h].pc[1] = b->pc[1];
+  src_leak_sites[h].kind = kind;
+  src_leak_sites[h].cells++;
+}
+
+__attribute__((noinline)) void mdk_src_born(void *p, long long n, int atomic) {
+  uint64_t a = (uint64_t)p;
+  if (!p) return;
+  if (src_born_sites) {
+    struct src_born_site *b = src_born_slot(a);
+    b->addr = a;
+    b->nops = 0;
+    b->pc[0] = __builtin_return_address(1);
+    b->pc[1] = NULL; /* the caller above may keep no frame pointer */
+  }
+  size_t granules = n <= 0 ? 1 : ((size_t)n + 15) / 16;
+  uint32_t *e = src_entry_make(a);
+  uint32_t prev = *e;
+  if (a < src_lo) src_lo = a;
+  if (a > src_hi) src_hi = a;
+  if ((prev & SRC_LEAKED) == SRC_LEAKED) {
+    S.reborn_leaked++;
+  } else if (prev & SRC_MANAGED) {
+    if (prev & SRC_DEAD) S.reborn_dead++;
+    else if (prev & SRC_STUCK) S.reborn_stuck++;
+    else S.reborn_live++;
+  }
+  *e = (uint32_t)(SRC_MANAGED | (atomic ? SRC_ATOMIC : 0) | 1);
+  for (size_t g = 1; g < granules; g++) {
+    uint32_t *x = src_entry_make(a + 16 * g);
+    *x = 0;
+  }
+  S.born_cells[atomic != 0]++;
+  S.born_bytes[atomic != 0] += granules * 16;
+  src_note_live((long long)(granules * 16));
+}
+
+/* A block the runtime keeps for itself: no count, and no stale one either. */
+void mdk_src_unmanage(void *p, long long n) {
+  uint64_t a = (uint64_t)p;
+  if (!p) return;
+  size_t granules = n <= 0 ? 1 : ((size_t)n + 15) / 16;
+  for (size_t g = 0; g < granules; g++) {
+    uint32_t *x = src_entry(a + 16 * g);
+    if (x) {
+      if (g == 0 && (*x & SRC_MANAGED) && !(*x & SRC_DEAD)) {
+        size_t size = GC_size(p);
+        S.born_cells[(*x & SRC_ATOMIC) != 0]--;
+        S.born_bytes[(*x & SRC_ATOMIC) != 0] -= size;
+        src_note_live(-(long long)size);
+      }
+      *x = 0;
+    }
+  }
+}
+
+static uint64_t *src_stack;
+static size_t src_sp, src_cap;
+
+static void src_push(uint64_t v) {
+  if (src_sp == src_cap) {
+    src_cap = src_cap ? 2 * src_cap : 1024;
+    src_stack = realloc(src_stack, src_cap * sizeof *src_stack);
+    if (!src_stack) abort();
+  }
+  src_stack[src_sp++] = v;
+}
+
+/* One reference to `w` goes away without the program having asked: a field of
+ * a cell being freed.  Returns 1 when `w` must be freed in turn. */
+static inline int src_release_child(uint64_t w) {
+  if (!src_candidate(w)) return 0;
+  uint32_t *c = src_entry(w);
+  if (!c || !(*c & SRC_MANAGED) || (*c & SRC_STUCK)) return 0;
+  if (*c & SRC_DEAD) {
+    S.cascade_dead++;
+    src_dead("cascade", w);
+    return 0;
+  }
+  S.cascade_decs++;
+  src_history(w, 'c', NULL);
+  if ((*c & SRC_COUNT) == 1) return 1;
+  (*c)--;
+  return 0;
+}
+
+/* Mark `a` dead and release what it holds, except the fields in `skip` (word
+ * indexes, bit i for word i), which the caller has taken for itself. */
+static size_t src_free(uint64_t a, uint64_t skip, unsigned long long *by) {
+  size_t first_size = 0;
+  int first = 1;
+  src_push(a);
+  while (src_sp) {
+    uint64_t v = src_stack[--src_sp];
+    uint32_t *e = src_entry(v);
+    size_t size = GC_size((void *)v);
+    int atomic = (*e & SRC_ATOMIC) != 0;
+    *e = (uint32_t)(SRC_MANAGED | SRC_DEAD | (atomic ? SRC_ATOMIC : 0));
+    S.freed_cells++;
+    S.freed_bytes += size;
+    src_note_live(-(long long)size);
+    if (first) {
+      (*by)++;
+      first_size = size;
+    } else {
+      S.freed_by_cascade++;
+    }
+    if (!atomic) {
+      const uint64_t *words = (const uint64_t *)v;
+      size_t n = size / 8;
+      for (size_t i = 0; i < n; i++) {
+        if (first && i < 64 && ((skip >> i) & 1)) continue;
+        if (src_release_child(words[i])) src_push(words[i]);
+      }
+    }
+    first = 0;
+  }
+  return first_size;
+}
+
+static int src_leak_kind(uint64_t a, int atomic) {
+  if (atomic) return L_ATOMIC;
+  const uint64_t *w = (const uint64_t *)a;
+  uint64_t h = w[0];
+  if (h == (uint64_t)MDK_REF_TAG) return L_REF;
+  if (h == (uint64_t)MDK_TUPLE_TAG) return L_TUPLE;
+  if (h == (uint64_t)MDK_PAP_HEADER) return L_PAP;
+  if (h >= (uint64_t)MDK_TAG_SHIFT) return L_CTOR;
+  /* A closure's second word is its code; an array's is an element or nothing. */
+  if (GC_size((void *)a) >= 24 && w[1] && !(w[1] & 1) && !GC_base((void *)w[1])) return L_CLOSURE;
+  return L_ARRAY;
+}
+
+static uint64_t *src_leaks;
+static void src_cycles(void);
+static size_t src_nleaks, src_leak_cap;
+
+/* After the collector has marked and before it reclaims.  A cell whose count is
+ * above zero and that the collector did not mark is one counting alone would
+ * never free.  Either the references that keep its count up sit in other such
+ * cells (a cycle, or something hanging off one), or the instrumented program
+ * holds a reference it will never give back, which is a fault in the model and
+ * not a property of the program.  Withdrawing every reference one unmarked
+ * cell holds on another tells them apart: what is left on a cell is the second
+ * kind, and what it reaches is charged to it. */
+static void src_on_collection(GC_EventType event) {
+  if (event != GC_EVENT_RECLAIM_START || src_hi < src_lo) return;
+  S.scans++;
+  src_nleaks = 0;
+  unsigned long long both = 0, dead_marked = 0;
+  for (uint64_t a = src_lo; a <= src_hi; a += 16) {
+    uint32_t *region = src_regions[a >> 32];
+    if (!region) {
+      a = ((a >> 32) + 1) << 32;
+      a -= 16;
+      continue;
+    }
+    uint32_t e = region[(a & 0xffffffffu) >> 4];
+    if (!(e & SRC_MANAGED) || (e & SRC_STUCK)) continue;
+    int marked = GC_base((void *)a) == (void *)a && GC_is_marked((void *)a);
+    if (e & SRC_DEAD) {
+      if (marked) dead_marked += GC_size((void *)a);
+      continue;
+    }
+    if (marked) {
+      both += GC_size((void *)a);
+      continue;
+    }
+    if (GC_base((void *)a) != (void *)a) {
+      /* its block is gone already: nothing to read */
+      region[(a & 0xffffffffu) >> 4] = (uint32_t)SRC_LEAKED;
+      S.leak_gone++;
+      continue;
+    }
+    if (src_nleaks == src_leak_cap) {
+      src_leak_cap = src_leak_cap ? 2 * src_leak_cap : 1 << 16;
+      src_leaks = realloc(src_leaks, src_leak_cap * sizeof *src_leaks);
+      if (!src_leaks) abort();
+    }
+    src_leaks[src_nleaks++] = a;
+    region[(a & 0xffffffffu) >> 4] = (uint32_t)(e | SRC_LEAKED);
+  }
+  S.both_live_last = both;
+  if (both > S.both_live_max) S.both_live_max = both;
+  S.counted_dead_marked_last = dead_marked;
+  if (dead_marked > S.counted_dead_marked_max) S.counted_dead_marked_max = dead_marked;
+  for (size_t i = 0; i < src_nleaks; i++) {
+    uint64_t a = src_leaks[i];
+    if (*src_entry(a) & SRC_ATOMIC) continue;
+    const uint64_t *w = (const uint64_t *)a;
+    size_t n = GC_size((void *)a) / 8;
+    for (size_t k = 1; k < n; k++) {
+      if (!src_candidate(w[k])) continue;
+      uint32_t *c = src_entry(w[k]);
+      if (c && (*c & SRC_MANAGED) && (*c & SRC_LEAKED) == SRC_LEAKED && (*c & SRC_COUNT))
+        (*c)--;
+    }
+  }
+  /* A count of all ones: reached from a cell with a reference left over. */
+  for (size_t i = 0; i < src_nleaks; i++) {
+    uint32_t *e = src_entry(src_leaks[i]);
+    unsigned left = *e & SRC_COUNT;
+    if (left == 0 || left == SRC_COUNT) continue;
+    unsigned pins = (*e & SRC_PINS) / SRC_PIN;
+    if (pins == 15 || pins >= left) {
+      S.pinned_roots++;
+      continue;
+    }
+    S.leak_roots[src_leak_kind(src_leaks[i], (*e & SRC_ATOMIC) != 0)]++;
+    src_leak_site(src_leaks[i], src_leak_kind(src_leaks[i], (*e & SRC_ATOMIC) != 0));
+    *e |= SRC_COUNT;
+    src_push(src_leaks[i]);
+    while (src_sp) {
+      uint64_t a = src_stack[--src_sp];
+      if (*src_entry(a) & SRC_ATOMIC) continue;
+      const uint64_t *w = (const uint64_t *)a;
+      size_t n = GC_size((void *)a) / 8;
+      for (size_t k = 1; k < n; k++) {
+        if (!src_candidate(w[k])) continue;
+        uint32_t *c = src_entry(w[k]);
+        if (!c || !(*c & SRC_MANAGED) || (*c & SRC_LEAKED) != SRC_LEAKED) continue;
+        if ((*c & SRC_COUNT) == SRC_COUNT) continue;
+        if (*c & SRC_COUNT) {
+          S.leak_roots[src_leak_kind(w[k], (*c & SRC_ATOMIC) != 0)]++;
+          src_leak_site(w[k], src_leak_kind(w[k], (*c & SRC_ATOMIC) != 0));
+        }
+        *c |= SRC_COUNT;
+        src_push(w[k]);
+      }
+    }
+  }
+  src_cycles();
+  for (size_t i = 0; i < src_nleaks; i++) {
+    uint64_t a = src_leaks[i];
+    uint32_t *e = src_entry(a);
+    int forgotten = (*e & SRC_COUNT) == SRC_COUNT;
+    int kind = src_leak_kind(a, (*e & SRC_ATOMIC) != 0);
+    size_t size = GC_size((void *)a);
+    S.leak_cells[forgotten][kind]++;
+    S.leak_bytes[forgotten][kind] += size;
+    S.leaked_bytes += size;
+    if (!forgotten && !(*e & SRC_ATOMIC)) {
+      const uint64_t *w = (const uint64_t *)a;
+      for (size_t k = 1; k < size / 8; k++) {
+        if (!src_candidate(w[k])) continue;
+        uint32_t *c = src_entry(w[k]);
+        if (c && (*c & SRC_MANAGED) && !(*c & SRC_LEAKED) && (*c & SRC_PINS) != SRC_PINS)
+          *c += SRC_PIN;
+      }
+    }
+    *e = (uint32_t)SRC_LEAKED;
+  }
+}
+
+/* Index in src_leaks (ascending addresses) of a cell this scan is still
+ * looking at and has not charged to a forgotten reference, or -1. */
+static long src_leak_index(uint64_t w) {
+  if (!src_candidate(w)) return -1;
+  uint32_t *c = src_entry(w);
+  if (!c || !(*c & SRC_MANAGED) || (*c & SRC_LEAKED) != SRC_LEAKED) return -1;
+  if ((*c & SRC_COUNT) == SRC_COUNT) return -1;
+  size_t lo = 0, hi = src_nleaks;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (src_leaks[mid] < w) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < src_nleaks && src_leaks[lo] == w ? (long)lo : -1;
+}
+
+/* Tarjan over the garbage that no forgotten reference explains: the cycles,
+ * what they go through, and how much hangs behind each kind. */
+static void src_cycles(void) {
+  size_t n = src_nleaks;
+  if (!n) return;
+  uint32_t *idx = calloc(n, sizeof *idx), *low = calloc(n, sizeof *low);
+  uint32_t *stack = malloc(n * sizeof *stack), *frame_v = malloc(n * sizeof *frame_v);
+  uint32_t *frame_k = malloc(n * sizeof *frame_k);
+  uint8_t *on = calloc(n, 1), *label = malloc(n);
+  if (!idx || !low || !stack || !frame_v || !frame_k || !on || !label) abort();
+  memset(label, 0xff, n);
+  uint32_t counter = 0;
+  size_t sp = 0, fp = 0;
+  for (size_t r = 0; r < n; r++) {
+    if (idx[r] || (*src_entry(src_leaks[r]) & SRC_COUNT) == SRC_COUNT) continue;
+    frame_v[fp] = (uint32_t)r;
+    frame_k[fp++] = 0;
+    while (fp) {
+      uint32_t v = frame_v[fp - 1];
+      uint32_t k = frame_k[fp - 1];
+      uint64_t a = src_leaks[v];
+      if (k == 0) {
+        idx[v] = low[v] = ++counter;
+        stack[sp++] = v;
+        on[v] = 1;
+        k = 1;
+      }
+      size_t words = (*src_entry(a) & SRC_ATOMIC) ? 0 : GC_size((void *)a) / 8;
+      const uint64_t *w = (const uint64_t *)a;
+      int descended = 0;
+      for (; k < words; k++) {
+        long c = src_leak_index(w[k]);
+        if (c < 0) continue;
+        if (!idx[c]) {
+          frame_k[fp - 1] = k + 1;
+          frame_v[fp] = (uint32_t)c;
+          frame_k[fp++] = 0;
+          descended = 1;
+          break;
+        }
+        if (on[c] && idx[c] < low[v]) low[v] = idx[c];
+      }
+      if (descended) continue;
+      fp--;
+      if (fp && low[v] < low[frame_v[fp - 1]]) low[frame_v[fp - 1]] = low[v];
+      if (low[v] != idx[v]) continue;
+      /* v heads a component: stack[first..sp) */
+      size_t first = sp;
+      while (stack[first - 1] != v) first--;
+      first--;
+      int cyclic = sp - first > 1;
+      if (!cyclic)
+        for (size_t i = 1; i < words; i++)
+          if (w[i] == a) cyclic = 1;
+      if (cyclic) {
+        int kind = Y_OTHER;
+        unsigned long long bytes = 0;
+        for (size_t i = first; i < sp; i++) {
+          uint64_t m = src_leaks[stack[i]];
+          int lk = src_leak_kind(m, (*src_entry(m) & SRC_ATOMIC) != 0);
+          if (lk == L_REF || lk == L_ARRAY) kind = Y_MUTABLE;
+          else if ((lk == L_CLOSURE || lk == L_PAP) && kind == Y_OTHER) kind = Y_CLOSURE;
+          bytes += GC_size((void *)m);
+        }
+        for (size_t i = first; i < sp; i++) label[stack[i]] = (uint8_t)kind;
+        for (size_t i = first; i < sp; i++) {
+          uint64_t m = src_leaks[stack[i]];
+          src_leak_site(m, src_leak_kind(m, (*src_entry(m) & SRC_ATOMIC) != 0));
+        }
+        S.scc_count[kind]++;
+        S.scc_cells[kind] += sp - first;
+        S.scc_bytes[kind] += bytes;
+        if (sp - first > S.scc_largest[kind]) S.scc_largest[kind] = sp - first;
+      }
+      for (size_t i = first; i < sp; i++) on[stack[i]] = 0;
+      sp = first;
+    }
+  }
+  /* what hangs behind each kind, the kinds taken in order */
+  for (int kind = 0; kind < CYCLE_KINDS; kind++) {
+    for (size_t r = 0; r < n; r++) {
+      if (label[r] != kind) continue;
+      stack[sp++] = (uint32_t)r;
+      while (sp) {
+        uint64_t a = src_leaks[stack[--sp]];
+        if (*src_entry(a) & SRC_ATOMIC) continue;
+        const uint64_t *w = (const uint64_t *)a;
+        size_t words = GC_size((void *)a) / 8;
+        for (size_t k = 1; k < words; k++) {
+          long c = src_leak_index(w[k]);
+          if (c < 0 || label[c] != 0xff) continue;
+          label[c] = (uint8_t)(CYCLE_KINDS + kind);
+          S.scc_behind_bytes[kind] += GC_size((void *)src_leaks[c]);
+          stack[sp++] = (uint32_t)c;
+        }
+      }
+    }
+  }
+  for (size_t r = 0; r < n; r++)
+    if (label[r] == 0xff && (*src_entry(src_leaks[r]) & SRC_COUNT) != SRC_COUNT)
+      S.scc_unreached_bytes += GC_size((void *)src_leaks[r]);
+  free(idx);
+  free(low);
+  free(stack);
+  free(frame_v);
+  free(frame_k);
+  free(on);
+  free(label);
+}
+
+static inline int src_classify(uint64_t v, uint32_t **out) {
+  if (v & 1) return C_IMM;
+  if (!src_candidate(v)) return C_UNMANAGED;
+  uint32_t *e = src_entry(v);
+  if (!e || !(*e & SRC_MANAGED)) return C_UNMANAGED;
+  *out = e;
+  if (*e & SRC_STUCK) return C_STUCK;
+  if (*e & SRC_DEAD) return C_DEAD;
+  return C_LIVE;
+}
+
+static inline void src_inc(uint32_t *e) {
+  if ((*e & SRC_COUNT) >= SRC_MAX_COUNT) {
+    *e |= SRC_STUCK;
+    S.overflow++;
+  } else {
+    (*e)++;
+  }
+}
+
+static inline void src_dup_at(uint64_t v, void *pc) {
+  uint32_t *e = NULL;
+  int c = src_classify(v, &e);
+  S.dup[c]++;
+  if (c == C_LIVE) {
+    src_inc(e);
+    src_site(pc, K_DUP);
+    if (src_born_sites) {
+      struct src_born_site *b = src_born_slot(v);
+      if (b->addr == v) b->pc[1] = pc; /* the last code to copy this reference */
+      src_history(v, '+', pc);
+    }
+  } else if (c == C_DEAD) {
+    src_dead("dup", v);
+  }
+}
+
+__attribute__((noinline)) void mdk_src_dup(uint64_t v) {
+  src_dup_at(v, __builtin_return_address(0));
+}
+
+/* The dup of a field read out of a cell this code owns: the one a take of
+ * that cell cancels when the cell turns out to be unique. */
+__attribute__((noinline)) void mdk_src_dupf(uint64_t v) {
+  unsigned long long before = S.dup[C_LIVE];
+  src_dup_at(v, __builtin_return_address(0));
+  S.dup_field += S.dup[C_LIVE] - before;
+}
+
+static inline void src_drop_as(uint64_t v, unsigned long long *counts, void *pc) {
+  uint32_t *e = NULL;
+  int c = src_classify(v, &e);
+  counts[c]++;
+  if (c == C_LIVE) {
+    src_site(pc, K_DROP);
+    src_history(v, '-', pc);
+    if ((*e & SRC_COUNT) == 1) src_free(v, 0, &S.freed_by_drop);
+    else (*e)--;
+  } else if (c == C_DEAD) {
+    src_dead("drop", v);
+  }
+}
+
+__attribute__((noinline)) void mdk_src_drop(uint64_t v) {
+  src_drop_as(v, S.drop, __builtin_return_address(0));
+}
+
+/* The value a store overwrites. */
+__attribute__((noinline)) void mdk_src_drop_old(uint64_t v) {
+  src_drop_as(v, S.old, __builtin_return_address(0));
+}
+
+/* The last use of `v`, whose fields in `mask` this function has loaded and
+ * counted.  A unique cell gives those fields up instead: their counts go back
+ * down, the other fields are released, and the cell is dead.  A shared cell
+ * loses one reference.  `slot` receives the size of a cell that died here, for
+ * a later allocation of this activation to reuse. */
+/* `kept`: fields the loader has not copied yet and, the cell being unique,
+ * now need not (mdk_src_take2).  Returns whether the cell was shared. */
+static inline int src_take(uint64_t v, uint64_t mask, uint64_t kept, uint64_t *slot) {
+  uint32_t *e = NULL;
+  int c = src_classify(v, &e);
+  S.take[c]++;
+  if (c == C_DEAD) src_dead("take", v);
+  if (c != C_LIVE) return 1;
+  src_history(v, 't', __builtin_return_address(0));
+  if ((*e & SRC_COUNT) != 1) {
+    S.take_shared++;
+    src_site(__builtin_return_address(0), K_TAKE_SHARED);
+    (*e)--;
+    return 1;
+  }
+  S.take_unique++;
+  src_site(__builtin_return_address(0), K_TAKE_UNIQUE);
+  if (!(*e & SRC_ATOMIC)) {
+    const uint64_t *words = (const uint64_t *)v;
+    size_t n = GC_size((void *)v) / 8;
+    for (size_t i = 1; i < n && i < 64; i++) {
+      if (!((mask >> i) & 1)) continue;
+      uint32_t *f = NULL;
+      int fc = src_classify(words[i], &f);
+      S.cancel[fc]++;
+      if (fc == C_LIVE) {
+        src_history(words[i], 'x', __builtin_return_address(0));
+        /* The cell's own reference becomes the loader's; the loader's count
+         * is the one withdrawn. */
+        if ((*f & SRC_COUNT) == 1) src_free(words[i], 0, &S.freed_by_cascade);
+        else (*f)--;
+      } else if (fc == C_DEAD) {
+        src_dead("take field", words[i]);
+      }
+    }
+  }
+  for (uint64_t k = kept; k; k &= k - 1) S.kept_fields++;
+  size_t size = src_free(v, mask | kept | 1, &S.freed_by_take);
+  if (slot) {
+    if (*slot) S.tokens_lost++;
+    *slot = size;
+    S.tokens++;
+  }
+  return 0;
+}
+
+__attribute__((noinline)) void mdk_src_take(uint64_t v, uint64_t mask, uint64_t *slot) {
+  src_take(v, mask, 0, slot);
+}
+
+__attribute__((noinline)) uint64_t mdk_src_take2(uint64_t v, uint64_t mask, uint64_t kept,
+                                                 uint64_t *slot) {
+  return (uint64_t)src_take(v, mask, kept, slot);
+}
+
+/* The copy of a field of a cell just taken, wanted only if it was shared. */
+__attribute__((noinline)) void mdk_src_dup_if(uint64_t v, uint64_t shared) {
+  if (!shared) return;
+  unsigned long long before = S.dup[C_LIVE];
+  src_dup_at(v, __builtin_return_address(0));
+  S.dup_field += S.dup[C_LIVE] - before;
+}
+
+/* An allocation of `bytes` in an activation that may hold a dead cell. */
+void mdk_src_reuse(uint64_t *slot, uint64_t bytes) {
+  S.alloc_sites_with_token++;
+  if (!*slot) return;
+  uint64_t want = bytes == 0 ? 16 : (bytes + 15) / 16 * 16;
+  if (*slot == want) {
+    S.reuse_hits++;
+    S.reuse_hit_bytes += want;
+    *slot = 0;
+  } else {
+    S.reuse_misses++;
+  }
+}
+
+/* A value handed to code whose counting is not modelled: never freed. */
+void mdk_src_stick(uint64_t v, const char *cause) {
+  uint32_t *e = NULL;
+  int c = src_classify(v, &e);
+  size_t h = ((uintptr_t)cause >> 3) % SRC_CAUSES;
+  while (src_causes[h].name && src_causes[h].name != cause) h = (h + 1) % SRC_CAUSES;
+  src_causes[h].name = cause;
+  src_causes[h].calls++;
+  S.stick_calls++;
+  if (c == C_DEAD) src_dead("stick", v);
+  if (c != C_LIVE) return;
+  *e |= SRC_STUCK;
+  S.stick_cells++;
+  src_causes[h].cells++;
+}
+
+/* A runtime function that borrows its arguments may hand one back. */
+void mdk_src_alias(uint64_t result, uint64_t arg) {
+  if (result != arg) return;
+  uint32_t *e = NULL;
+  if (src_classify(result, &e) == C_LIVE) {
+    S.alias_dups++;
+    src_history(result, 'a', __builtin_return_address(0));
+    src_inc(e);
+  }
+}
+
+/* A value read from a cell that is borrowed (`parent_owned` 0) or was itself
+ * read this way.  A field of an immutable cell stays alive as long as the cell
+ * does, so it is borrowed in turn and costs nothing.  A `Ref` or an array can
+ * be overwritten while the value is in use, and a cell this function owns can
+ * be dropped first, so in both cases the read takes a reference.  Returns 1
+ * when it did: the later operations on the value take that as their flag. */
+uint64_t mdk_src_cload(uint64_t v, uint64_t parent, uint64_t parent_owned) {
+  int mutable = 0;
+  if (!parent_owned) {
+    uint64_t header = *(const uint64_t *)parent;
+    mutable = header == (uint64_t)MDK_REF_TAG || header < (uint64_t)MDK_TAG_SHIFT;
+  }
+  if (!parent_owned && !mutable) {
+    S.cload_borrowed++;
+    return 0;
+  }
+  if (parent_owned) S.cload_inherit++;
+  else S.cload_mutable++;
+  src_dup_at(v, __builtin_return_address(0));
+  return 1;
+}
+
+/* The last use of such a value, where an owned one would be dropped. */
+void mdk_src_cdrop(uint64_t v, uint64_t owned) {
+  if (!owned) {
+    S.cdrop_skipped++;
+    return;
+  }
+  S.cdrop_dropped++;
+  src_drop_as(v, S.drop, __builtin_return_address(0));
+}
+
+/* Such a value given away at its last use: an owned one moves, a borrowed one
+ * needs a reference to give. */
+void mdk_src_cmove(uint64_t v, uint64_t owned) {
+  if (owned) {
+    S.cmove_moved++;
+    return;
+  }
+  S.cmove_dup++;
+  src_dup_at(v, __builtin_return_address(0));
+}
+
+/* Such a value flowing into a join while still in use: an owned one is copied. */
+void mdk_src_cdup1(uint64_t v, uint64_t owned) {
+  if (!owned) {
+    S.cdup1_skipped++;
+    return;
+  }
+  S.cdup1_dup++;
+  src_dup_at(v, __builtin_return_address(0));
+}
+
+void mdk_src_enter(uint64_t owned_copy) { S.enter[owned_copy != 0]++; }
+
+static void src_row(FILE *f, const char *name, const unsigned long long *counts) {
+  for (int c = 0; c < C_CLASSES; c++)
+    fprintf(f, "%s.%s %llu\n", name, src_class_names[c], counts[c]);
+}
+
+static int src_cause_cmp(const void *a, const void *b) {
+  const unsigned long long x = ((const typeof(src_causes[0]) *)a)->cells;
+  const unsigned long long y = ((const typeof(src_causes[0]) *)b)->cells;
+  return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static void src_report(void) {
+  const char *path = getenv("MEDAKA_SRC_REPORT");
+  FILE *f = path && *path ? fopen(path, "w") : stderr;
+  if (!f) return;
+  fprintf(f, "born.cells.fields %llu\nborn.cells.atomic %llu\n", S.born_cells[0],
+          S.born_cells[1]);
+  fprintf(f, "born.bytes.fields %llu\nborn.bytes.atomic %llu\n", S.born_bytes[0],
+          S.born_bytes[1]);
+  src_row(f, "dup", S.dup);
+  src_row(f, "drop", S.drop);
+  src_row(f, "store_old", S.old);
+  src_row(f, "take", S.take);
+  fprintf(f, "take.unique %llu\ntake.shared %llu\n", S.take_unique, S.take_shared);
+  src_row(f, "cancelled_dup", S.cancel);
+  fprintf(f, "cascade.decrements %llu\n", S.cascade_decs);
+  fprintf(f, "freed.cells %llu\nfreed.bytes %llu\n", S.freed_cells, S.freed_bytes);
+  fprintf(f, "freed.by_drop %llu\nfreed.by_take %llu\nfreed.by_cascade %llu\n",
+          S.freed_by_drop, S.freed_by_take, S.freed_by_cascade);
+  fprintf(f, "live.bytes_at_exit %llu\nlive.peak_bytes %llu\nlive.gc_heap_at_peak %llu\n",
+          S.live_bytes, S.peak_live_bytes, S.heap_at_peak);
+  fprintf(f, "gc.heap_bytes %llu\ngc.collections %llu\n",
+          (unsigned long long)GC_get_heap_size(), (unsigned long long)GC_get_gc_no());
+  fprintf(f, "reborn.after_rc_free %llu\nreborn.rc_live %llu\nreborn.stuck %llu\n",
+          S.reborn_dead, S.reborn_live, S.reborn_stuck);
+  fprintf(f, "reuse.tokens %llu\nreuse.tokens_lost %llu\nreuse.hits %llu\n"
+             "reuse.hit_bytes %llu\nreuse.misses %llu\nreuse.allocs_asked %llu\n",
+          S.tokens, S.tokens_lost, S.reuse_hits, S.reuse_hit_bytes, S.reuse_misses,
+          S.alloc_sites_with_token);
+  fprintf(f, "stuck.overflow %llu\nstuck.calls %llu\nstuck.cells %llu\n", S.overflow,
+          S.stick_calls, S.stick_cells);
+  fprintf(f, "alias.dups %llu\n", S.alias_dups);
+  fprintf(f, "dup.counted_field_of_owned %llu\n", S.dup_field);
+  fprintf(f, "take.fields_never_copied %llu\n", S.kept_fields);
+  fprintf(f, "borrowed_read.free %llu\nborrowed_read.mutable_dup %llu\n"
+             "borrowed_read.inherit_dup %llu\n",
+          S.cload_borrowed, S.cload_mutable, S.cload_inherit);
+  fprintf(f, "borrowed_escape.dup %llu\nborrowed_escape.moved %llu\n", S.cmove_dup,
+          S.cmove_moved);
+  fprintf(f, "borrowed_last.dropped %llu\nborrowed_last.free %llu\n", S.cdrop_dropped,
+          S.cdrop_skipped);
+  fprintf(f, "borrowed_join.dup %llu\nborrowed_join.free %llu\n", S.cdup1_dup,
+          S.cdup1_skipped);
+  fprintf(f, "calls.inferred %llu\ncalls.owned_copy %llu\n", S.enter[0], S.enter[1]);
+  fprintf(f, "scan.collections %llu\nscan.reborn_leaked %llu\nscan.block_gone %llu\n", S.scans,
+          S.reborn_leaked, S.leak_gone);
+  fprintf(f, "scan.leaked_bytes %llu\nscan.peak_counted_live_less_leaked %llu\n",
+          S.leaked_bytes, S.peak_less_leaked);
+  fprintf(f, "scan.counted_and_marked_last %llu\nscan.counted_and_marked_max %llu\n",
+          S.both_live_last, S.both_live_max);
+  fprintf(f, "scan.freed_by_count_but_marked_last %llu\nscan.freed_by_count_but_marked_max %llu\n",
+          S.counted_dead_marked_last, S.counted_dead_marked_max);
+  for (int k = 0; k < LEAK_KINDS; k++) {
+    fprintf(f, "leak.cycle.%s.cells %llu\nleak.cycle.%s.bytes %llu\n", src_leak_names[k],
+            S.leak_cells[0][k], src_leak_names[k], S.leak_bytes[0][k]);
+    fprintf(f, "leak.forgotten.%s.cells %llu\nleak.forgotten.%s.bytes %llu\n",
+            src_leak_names[k], S.leak_cells[1][k], src_leak_names[k], S.leak_bytes[1][k]);
+    fprintf(f, "leak.forgotten_roots.%s %llu\n", src_leak_names[k], S.leak_roots[k]);
+  }
+  for (int k = 0; k < CYCLE_KINDS; k++)
+    fprintf(f, "cycle.%s.cycles %llu\ncycle.%s.cells %llu\ncycle.%s.bytes %llu\n"
+               "cycle.%s.behind_bytes %llu\ncycle.%s.largest_cells %llu\n",
+            src_cycle_names[k], S.scc_count[k], src_cycle_names[k], S.scc_cells[k],
+            src_cycle_names[k], S.scc_bytes[k], src_cycle_names[k], S.scc_behind_bytes[k],
+            src_cycle_names[k], S.scc_largest[k]);
+  fprintf(f, "cycle.behind_earlier_garbage_bytes %llu\ncycle.pinned_roots %llu\n",
+          S.scc_unreached_bytes, S.pinned_roots);
+  fprintf(f, "errors.dead_ops %llu\n",
+          S.dup[C_DEAD] + S.drop[C_DEAD] + S.old[C_DEAD] + S.take[C_DEAD] + S.cancel[C_DEAD] +
+            S.cascade_dead);
+  fprintf(f, "errors.cascade_dead %llu\n", S.cascade_dead);
+  qsort(src_causes, SRC_CAUSES, sizeof src_causes[0], src_cause_cmp);
+  for (int i = 0; i < 40 && src_causes[i].name; i++)
+    fprintf(f, "stuck_by %s %llu %llu\n", src_causes[i].name, src_causes[i].cells,
+            src_causes[i].calls);
+  if (f != stderr) fclose(f);
+  if (src_history_file) fclose(src_history_file);
+  const char *leaks = getenv("MEDAKA_SRC_LEAKSITES");
+  if (src_born_sites && leaks && (f = fopen(leaks, "w"))) {
+    for (size_t i = 0; i < SRC_LEAK_SITES; i++)
+      if (src_leak_sites[i].cells)
+        fprintf(f, "%p %p %s %llu\n", src_leak_sites[i].pc[0], src_leak_sites[i].pc[1],
+                src_leak_names[src_leak_sites[i].kind], src_leak_sites[i].cells);
+    fclose(f);
+  }
+  const char *sites = getenv("MEDAKA_SRC_SITES");
+  if (src_sites && sites && (f = fopen(sites, "w"))) {
+    for (size_t i = 0; i < SRC_SITES; i++)
+      if (src_sites[i].pc)
+        fprintf(f, "%p %llu %llu %llu %llu\n", src_sites[i].pc, src_sites[i].n[0],
+                src_sites[i].n[1], src_sites[i].n[2], src_sites[i].n[3]);
+    fclose(f);
+  }
+}
+
+__attribute__((constructor)) static void src_init(void) {
+  const char *a = getenv("MEDAKA_SRC_ABORT");
+  src_abort_on_dead = a && *a == '1';
+  a = getenv("MEDAKA_SRC_SITES");
+  if (a && *a) src_sites = calloc(SRC_SITES, sizeof *src_sites);
+  a = getenv("MEDAKA_SRC_LEAKSITES");
+  if (a && *a) src_born_sites = calloc(SRC_BORN_SLOTS, sizeof *src_born_sites);
+  a = getenv("MEDAKA_SRC_HISTORY");
+  if (a && *a && src_born_sites) src_history_file = fopen(a, "w");
+  a = getenv("MEDAKA_SRC_NOSCAN");
+  if (!(a && *a == '1')) GC_set_on_collection_event(src_on_collection);
+  atexit(src_report);
+}

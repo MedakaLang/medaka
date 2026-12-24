@@ -1,0 +1,8 @@
+#!/bin/sh
+# srclink.sh RC.ll OUT [extra C files or flags...]: link an instrumented program with the shadow-count runtime.
+set -e
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+IN="$1"; OUT="$2"; shift 2
+clang ${SRC_OPT:--O1} -no-pie -pthread -DMDK_SHADOW_RC -Wno-override-module -I"$W/runtime/bdwgc/prefix/include" -I"$W/runtime" \
+  "$IN" "$W/runtime/medaka_rt.c" "$W"/runtime/vm/*.c "$W/runtime/medaka_process.c" "$W/runtime/medaka_stdio.c" \
+  "$W/runtime/medaka_shadow_rc.c" "$@" "$W/runtime/bdwgc/prefix/lib/libgc.a" -lm -o "$OUT"

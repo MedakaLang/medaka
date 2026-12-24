@@ -1,5 +1,5 @@
 # META
-source_lines=1137
+source_lines=1151
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
@@ -112,7 +112,7 @@ enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
   -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
-  moduleCtxFrom False s s saved s
+  moduleCtxFrom False s s saved s s
 
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
@@ -990,7 +990,13 @@ blankModuleCtx gctx mid =
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
 --   [ident] — the module id and the invocation view.  As [tables].
--- With [detach] every field of the last three classes is a fresh `Ref` over the
+--   [entry] — what a drive's caller reads from the record of the last module checked,
+--     and nothing reads from any other (`captureEntryTables`): the locals a hover
+--     shows (`localBindRefs`, `localSchemesOut`) and the import seed (`seedOut`).  A
+--     carry takes a fresh record's; a stamp context drops them, since every module's
+--     would otherwise stay live until the drain; the drain's enter takes the stamp
+--     context's.
+-- With [detach] every field of the last four classes is a fresh `Ref` over the
 -- source's value, so later writes on either side do not reach the other.
 export
 moduleCtxFrom : Bool ->
@@ -998,15 +1004,17 @@ moduleCtxFrom : Bool ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
+  ModuleCtx ->
   ModuleCtx
-moduleCtxFrom detach run tables drain ident = ModuleCtx {
+moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
   mcCells =
     moduleCellsFrom
       detach
       run.mcCells
       tables.mcCells
       drain.mcCells
-      ident.mcCells,
+      ident.mcCells
+      entry.mcCells,
   mcGraph = run.mcGraph,
   mcLoc = run.mcLoc,
   mcJudged = run.mcJudged,
@@ -1017,8 +1025,9 @@ moduleCellsFrom : Bool ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
+  ModuleCells ->
   ModuleCells
-moduleCellsFrom detach run tables drain ident = { run |
+moduleCellsFrom detach run tables drain ident entry = { run |
   sigNameSetRef = refFrom detach tables.sigNameSetRef,
   sigTyMapRef = refFrom detach tables.sigTyMapRef,
   matchOracle = refFrom detach tables.matchOracle,
@@ -1027,6 +1036,9 @@ moduleCellsFrom detach run tables drain ident = { run |
   methodDispatchIdxByIdRef = refFrom detach drain.methodDispatchIdxByIdRef,
   currentModuleRef = refFrom detach ident.currentModuleRef,
   invocationBasisRef = refFrom detach ident.invocationBasisRef,
+  localBindRefs = refFrom detach entry.localBindRefs,
+  localSchemesOut = refFrom detach entry.localSchemesOut,
+  seedOut = refFrom detach entry.seedOut,
 }
 
 refFrom : Bool -> Ref a -> Ref a
@@ -1038,7 +1050,9 @@ refFrom detach r = if detach then Ref r.value else r
 -- `mcCells`.
 export
 carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
-carryModuleCtx gctx m = moduleCtxFrom True (initialModuleCtx gctx) m m m
+carryModuleCtx gctx m =
+  let fresh = initialModuleCtx gctx
+  moduleCtxFrom True fresh m m m fresh
 
 export
 emptySigVars : SigVars
@@ -1170,7 +1184,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "seedCheckRunOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed"))))
 (DFunDef false "seedCheckRunOver" ((PVar "acc") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EVar "acc")) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")))))
+(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
 (DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deOverlayIdx" (EVar "omEmpty")))))
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
@@ -1270,14 +1284,14 @@ mintGraphCtx inputs admitted =
 (DFunDef false "initialModuleCtx" ((PVar "gctx")) (EApp (EApp (EVar "blankModuleCtx") (EVar "gctx")) (ELit (LString ""))))
 (DTypeSig true "blankModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ModuleCtx"))))
 (DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "builtinOracle") (ELit LUnit))) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
-(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))))))
-(DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
-(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells")))))))
-(DFunDef false "moduleCellsFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigNameSetRef"))) (fa "sigTyMapRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigTyMapRef"))) (fa "matchOracle" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchOracle"))) (fa "matchWarnings" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchWarnings"))) (fa "standaloneValuesRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "standaloneValuesRef"))) (fa "methodDispatchIdxByIdRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef"))) (fa "currentModuleRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "currentModuleRef"))) (fa "invocationBasisRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "invocationBasisRef"))))))
+(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))))))
+(DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells")) (EFieldAccess (EVar "entry") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
+(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells"))))))))
+(DFunDef false "moduleCellsFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigNameSetRef"))) (fa "sigTyMapRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigTyMapRef"))) (fa "matchOracle" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchOracle"))) (fa "matchWarnings" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchWarnings"))) (fa "standaloneValuesRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "standaloneValuesRef"))) (fa "methodDispatchIdxByIdRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef"))) (fa "currentModuleRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "currentModuleRef"))) (fa "invocationBasisRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "invocationBasisRef"))) (fa "localBindRefs" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localBindRefs"))) (fa "localSchemesOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localSchemesOut"))) (fa "seedOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "seedOut"))))))
 (DTypeSig false "refFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyApp (TyCon "Ref") (TyVar "a")))))
 (DFunDef false "refFrom" ((PVar "detach") (PVar "r")) (EIf (EVar "detach") (EApp (EVar "Ref") (EFieldAccess (EVar "r") "value")) (EVar "r")))
 (DTypeSig true "carryModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (EVar "m")) (EVar "m")) (EVar "m")))
+(DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EVar "fresh")) (EVar "m")) (EVar "m")) (EVar "m")) (EVar "fresh")))))
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
 (DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
@@ -1327,7 +1341,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "seedCheckRunOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed"))))
 (DFunDef false "seedCheckRunOver" ((PVar "acc") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EVar "acc")) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")))))
+(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
 (DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deOverlayIdx" (EVar "omEmpty")))))
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
@@ -1427,14 +1441,14 @@ mintGraphCtx inputs admitted =
 (DFunDef false "initialModuleCtx" ((PVar "gctx")) (EApp (EApp (EVar "blankModuleCtx") (EVar "gctx")) (ELit (LString ""))))
 (DTypeSig true "blankModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ModuleCtx"))))
 (DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "builtinOracle") (ELit LUnit))) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
-(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))))))
-(DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
-(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells")))))))
-(DFunDef false "moduleCellsFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigNameSetRef"))) (fa "sigTyMapRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigTyMapRef"))) (fa "matchOracle" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchOracle"))) (fa "matchWarnings" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchWarnings"))) (fa "standaloneValuesRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "standaloneValuesRef"))) (fa "methodDispatchIdxByIdRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef"))) (fa "currentModuleRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "currentModuleRef"))) (fa "invocationBasisRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "invocationBasisRef"))))))
+(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))))))
+(DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells")) (EFieldAccess (EVar "entry") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
+(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells"))))))))
+(DFunDef false "moduleCellsFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigNameSetRef"))) (fa "sigTyMapRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigTyMapRef"))) (fa "matchOracle" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchOracle"))) (fa "matchWarnings" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchWarnings"))) (fa "standaloneValuesRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "standaloneValuesRef"))) (fa "methodDispatchIdxByIdRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef"))) (fa "currentModuleRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "currentModuleRef"))) (fa "invocationBasisRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "invocationBasisRef"))) (fa "localBindRefs" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localBindRefs"))) (fa "localSchemesOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localSchemesOut"))) (fa "seedOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "seedOut"))))))
 (DTypeSig false "refFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyApp (TyCon "Ref") (TyVar "a")))))
 (DFunDef false "refFrom" ((PVar "detach") (PVar "r")) (EIf (EVar "detach") (EApp (EVar "Ref") (EFieldAccess (EVar "r") "value")) (EVar "r")))
 (DTypeSig true "carryModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (EVar "m")) (EVar "m")) (EVar "m")))
+(DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EVar "fresh")) (EVar "m")) (EVar "m")) (EVar "m")) (EVar "fresh")))))
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
 (DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))

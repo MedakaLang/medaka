@@ -108,7 +108,7 @@ enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
   -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
-  moduleCtxFrom False s s saved s
+  moduleCtxFrom False s s saved s s
 
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
@@ -986,7 +986,13 @@ blankModuleCtx gctx mid =
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
 --   [ident] — the module id and the invocation view.  As [tables].
--- With [detach] every field of the last three classes is a fresh `Ref` over the
+--   [entry] — what a drive's caller reads from the record of the last module checked,
+--     and nothing reads from any other (`captureEntryTables`): the locals a hover
+--     shows (`localBindRefs`, `localSchemesOut`) and the import seed (`seedOut`).  A
+--     carry takes a fresh record's; a stamp context drops them, since every module's
+--     would otherwise stay live until the drain; the drain's enter takes the stamp
+--     context's.
+-- With [detach] every field of the last four classes is a fresh `Ref` over the
 -- source's value, so later writes on either side do not reach the other.
 export
 moduleCtxFrom : Bool ->
@@ -994,15 +1000,17 @@ moduleCtxFrom : Bool ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
+  ModuleCtx ->
   ModuleCtx
-moduleCtxFrom detach run tables drain ident = ModuleCtx {
+moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
   mcCells =
     moduleCellsFrom
       detach
       run.mcCells
       tables.mcCells
       drain.mcCells
-      ident.mcCells,
+      ident.mcCells
+      entry.mcCells,
   mcGraph = run.mcGraph,
   mcLoc = run.mcLoc,
   mcJudged = run.mcJudged,
@@ -1013,8 +1021,9 @@ moduleCellsFrom : Bool ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
+  ModuleCells ->
   ModuleCells
-moduleCellsFrom detach run tables drain ident = { run |
+moduleCellsFrom detach run tables drain ident entry = { run |
   sigNameSetRef = refFrom detach tables.sigNameSetRef,
   sigTyMapRef = refFrom detach tables.sigTyMapRef,
   matchOracle = refFrom detach tables.matchOracle,
@@ -1023,6 +1032,9 @@ moduleCellsFrom detach run tables drain ident = { run |
   methodDispatchIdxByIdRef = refFrom detach drain.methodDispatchIdxByIdRef,
   currentModuleRef = refFrom detach ident.currentModuleRef,
   invocationBasisRef = refFrom detach ident.invocationBasisRef,
+  localBindRefs = refFrom detach entry.localBindRefs,
+  localSchemesOut = refFrom detach entry.localSchemesOut,
+  seedOut = refFrom detach entry.seedOut,
 }
 
 refFrom : Bool -> Ref a -> Ref a
@@ -1034,7 +1046,9 @@ refFrom detach r = if detach then Ref r.value else r
 -- `mcCells`.
 export
 carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
-carryModuleCtx gctx m = moduleCtxFrom True (initialModuleCtx gctx) m m m
+carryModuleCtx gctx m =
+  let fresh = initialModuleCtx gctx
+  moduleCtxFrom True fresh m m m fresh
 
 export
 emptySigVars : SigVars

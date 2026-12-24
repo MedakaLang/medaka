@@ -3697,6 +3697,11 @@ public export data StampStep =
 -- the run fields', rests on the drain's call graph and must be re-made when it grows.
 -- That call graph includes the closure `scInit` holds, whose body is `tc_module`'s
 -- (`initStepOf`): it reads what it captured when the module closed, never this record.
+--
+-- Three run fields are empty as well: `localBindRefs`, `localSchemesOut` and `seedOut`
+-- (`moduleCtxFrom`'s [entry] class).  The module's check writes them and only
+-- `captureEntryTables` reads them, from the live record of the last module checked;
+-- held here, every module's hover locals and import seed stayed live to the drain.
 public export data StampCtx = StampCtx {
   scModule : String,
   scModuleCtx : ModuleCtx,

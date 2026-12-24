@@ -1,0 +1,33 @@
+/* The count table of the shadow-count timing build (medaka_shadow_rc_time.c),
+ * and the one operation the allocators of medaka_rt.c perform themselves: a
+ * new cell's first count.  A measurement build, never shipped. */
+#ifndef MEDAKA_SHADOW_RC_TIME_H
+#define MEDAKA_SHADOW_RC_TIME_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define SRC_BASE ((uintptr_t)0x200000000000ull)
+#define SRC_SPAN ((size_t)1 << 45)
+/* count above, then the cell's size in words (0: ask the collector), then
+ * whether it holds no references */
+#define SRC_ONE 0x400u
+#define SRC_WORDS 0x3feu
+#define SRC_ATOMIC 0x1u
+
+static inline uint32_t *src_entry(uint64_t v) {
+  return (uint32_t *)(SRC_BASE + ((v >> 2) & 0x1ffffffffffcull));
+}
+
+static inline void mdk_src_time_born(void *p, long long n, int atomic) {
+#ifdef MDK_SRC_TIME_NULL
+  (void)p, (void)n, (void)atomic;
+#else
+  if (!p) return;
+  size_t words = n <= 0 ? 2 : ((size_t)n + 7) / 8;
+  if (words > 511) words = 0;
+  *src_entry((uint64_t)p) = SRC_ONE | (uint32_t)(words << 1) | (atomic ? SRC_ATOMIC : 0);
+#endif
+}
+
+#endif
