@@ -27,17 +27,21 @@ one store for the machine (`$MEDAKA_SCRATCH/medaka-module-store`) and reads it
 back while the module's source and its imports' sources are unchanged, in any
 worktree; `MEDAKA_MODULE_STORE=` (empty) turns that off, and deleting the
 directory only costs the next builds their time. Outside CI the build also
-lowers one LLVM module a source module, and lowers again only the modules whose
-imports handed on something new, and its store serves a module whenever what it
-observes of its imports is unchanged, whatever their sources
+lowers one LLVM module a source module, and lowers again only the modules that
+read by name something an import tells otherwise, and its store serves a module
+whenever what it observes of its imports is unchanged, whatever their sources
 ([design](../design/SEPARATE-COMPILATION-DESIGN.md)). `MEDAKA_BUILD_UNITS=0`
 gives the whole-program build that CI links and a release ships, and
 `MEDAKA_STORE_CUTOFF=0` the store keyed by sources. After an edit to function
-bodies alone the builder lowers the edited modules from a check of what they
-import, against the record its last emission left in the unit store, and says
-so in a `units:` line; `MEDAKA_UNIT_PART=0` makes it check the whole program
-again. A tree with no builder takes
-one from the build cache when a build of `main`'s sources stored it. A cold tree
+bodies, or to signatures and import lists that no other module's source names,
+the builder lowers the edited modules from a check of what they import, against
+the record its last emission left in the unit store, and says so in a `units:`
+line; `MEDAKA_UNIT_PART=0` makes it check the whole program again. A tree with
+no builder takes one from the build cache when a build of `main`'s sources
+stored it. How fast a one-stage build is depends on its builder, so a change
+that makes the compiler build faster raises `BUILDER_GENERATION` in
+`test/build_native_medaka.sh`: a tree's next build then replaces its builder,
+from the cache or with one two-stage build. A cold tree
 otherwise bootstraps the emitter from `compiler/seed/emitter.ll.gz` first, or
 from a stored builder when the cache holds any. The checked-in seed carries no
 LLVM target triple, so a cold build works on x86_64 or arm64 from the same

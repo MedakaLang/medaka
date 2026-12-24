@@ -957,6 +957,9 @@ data Emit = Emit {
   internalDefines : Ref (OrdMap Prototype),
   -- a unit's defines and globals with external linkage, by symbol
   exported : Ref (OrdMap Prototype),
+  -- the symbols of other units the unit's text declares (`declareForeign`),
+  -- last first
+  declaredForeign : Ref (List String),
   -- the impl entries of other units, by `foreignImplKey`
   foreignImpls : OrdMap Unit,
   -- the or-pattern join blocks of the decision tree being emitted (`emitTreeShared`)
@@ -6926,6 +6929,78 @@ mergedUnitFacts units = UnitFacts {
   ufInits = flatMap ((u : UnitFacts) => u.ufInits) units,
 }
 
+-- What [facts] tell of one name each, as text: each function and value whose
+-- Core name [owned] holds, by that name, and every symbol by its own.  A unit
+-- reads a function's or a value's row where its program names it, and a
+-- symbol's where its text declares it (`emitUnit`), so a unit's key holds
+-- these one by one (`tools.emit_units`); `restOfUnitFacts` is what is left.
+export
+namedUnitFacts : (String -> Bool) ->
+  UnitFacts ->
+  (List (String, String), List (String, String))
+namedUnitFacts owned facts =
+  let named =
+    filter
+      owned
+      (omKeys
+        (BM.union
+          (omMapValues (_ => ()) facts.ufFunctions)
+          (omMapValues (_ => ()) facts.ufValues)))
+  (
+    map
+      (name => (
+        name,
+        encodeUnitFacts { noUnitFacts |
+          ufFunctions = onlyRow name facts.ufFunctions,
+          ufValues = onlyRow name facts.ufValues,
+        },
+      ))
+      named,
+    map
+      ((symbol, proto) => (
+        symbol,
+        encodeUnitFacts { noUnitFacts |
+          ufSymbols = BM.fromList [(symbol, proto)],
+        },
+      ))
+      (BM.entries facts.ufSymbols),
+  )
+
+onlyRow : String -> OrdMap a -> OrdMap a
+onlyRow name rows = match omLookup name rows
+  Some row => BM.fromList [(name, row)]
+  None => omEmpty
+
+-- [facts] without what `namedUnitFacts` tells under [owned].
+export
+restOfUnitFacts : (String -> Bool) -> UnitFacts -> UnitFacts
+restOfUnitFacts owned facts = { facts |
+  ufFunctions = keptRows (name => not (owned name)) facts.ufFunctions,
+  ufValues = keptRows (name => not (owned name)) facts.ufValues,
+  ufSymbols = omEmpty,
+}
+
+-- [facts] with, of the functions and values [owned] holds, those [named]
+-- holds, and the symbols [symbols] holds: what a unit that read those names
+-- and declared those symbols read of [facts].
+export
+unitFactsAmong : (String -> Bool) ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  UnitFacts ->
+  UnitFacts
+unitFactsAmong owned named symbols facts =
+  let read = name => not (owned name) || omHasKey name named
+  { facts |
+    ufFunctions = keptRows read facts.ufFunctions,
+    ufValues = keptRows read facts.ufValues,
+    ufSymbols = keptRows (name => omHasKey name symbols) facts.ufSymbols,
+  }
+
+keptRows : (String -> Bool) -> OrdMap a -> OrdMap a
+keptRows keep rows =
+  BM.fromList (filter ((name, _) => keep name) (BM.entries rows))
+
 -- One map of the rows of [maps], the row of a later map for a name two hold.
 -- A unit sees the facts of every unit it imports from, however far, so this is
 -- one sort of their rows where an insert a row would copy a path for each.
@@ -7280,6 +7355,7 @@ declareForeign e = match e.input.unitInput
       (name => match omLookup name unit.unitForeign.ufSymbols
         None => ()
         Some proto =>
+          e.declaredForeign := name :: !e.declaredForeign
           registerL e (declareSymbol (Generated name) proto moduleOrigin)
           emit e (match proto
             DataProto ty => "@\{name} = external global \{ty}"
@@ -7370,19 +7446,25 @@ implHead (CImplEntry method a b (CImplDefault iface head key sym positions pats 
 unlocatedHead : CImplEntry -> CImplEntry
 unlocatedHead entry = mapEntryLocs (_ => noDeclLoc) (binderlessEntry entry)
 
--- One unit's text and what it tells the units after it.
+-- One unit's text, what it tells the units after it, and the symbols of the
+-- units before it that its text declares, in name order: the one way a unit
+-- reads a symbol another unit told it of (`UnitFacts.ufSymbols`).
 export
 emitUnit : EmitInput ->
   EmitPlan ->
   CProgram ->
-  Result (List SymbolDefect) (String, UnitFacts)
+  Result (List SymbolDefect) (String, UnitFacts, List String)
 emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
   let found = unprovidedExterns Strict input plan cp
   let cfg = programEmitConfig Strict input plan groups
   let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
   noteUnprovidedExterns e found
   map
-    (text => (text, unitFactsOf e plan groups implEntries))
+    (text => (
+      text,
+      unitFactsOf e plan groups implEntries,
+      reverseL !e.declaredForeign,
+    ))
     (runStrictEmission e input plan groups implEntries)
 
 -- [kind] (`global`, `constant`) with the linkage a package's definitions take.
@@ -15117,6 +15199,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     hiddenDefines = Ref None,
     internalDefines = Ref omEmpty,
     exported = Ref omEmpty,
+    declaredForeign = Ref [],
     foreignImpls =
       omFromNames
         (map

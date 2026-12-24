@@ -1526,26 +1526,26 @@ emitPassCtx config linked facts sited prog = PassCtx {
 -- against the rows [linked] of the units before it.  The second program is the
 -- unit as the optimising passes left it, before the passes that prepare it for
 -- a backend: the bodies it exposes to the units after it
--- (`core_ir.exposeBodies`).  A fault panics naming its pass.
+-- (`core_ir.exposeBodies`).  The third is the unit before any pass.  A fault
+-- panics naming its pass.
 export
 lowerUnit : LinkedRows ->
   PassConfig ->
   ProgramFacts ->
   List Decl ->
-  (CProgram, CProgram)
+  (CProgram, CProgram, CProgram)
 lowerUnit linked config facts prog =
   let unitConfig = { config | wholeProgram = False }
   let sited = siteTrapCalls facts linked prog
   let ctx = emitPassCtx unitConfig linked facts sited prog
   let (optimising, preparing) = passesUpTo "direct-sole-impl" emitPasses []
-  let optimised =
-    programOrPanic
-      (runPasses
-        unitConfig
-        ctx
-        optimising
-        (lowerProgramWith facts facts.pfDispositions [] linked sited))
-  (programOrPanic (runPasses unitConfig ctx preparing optimised), optimised)
+  let initial = lowerProgramWith facts facts.pfDispositions [] linked sited
+  let optimised = programOrPanic (runPasses unitConfig ctx optimising initial)
+  (
+    programOrPanic (runPasses unitConfig ctx preparing optimised),
+    optimised,
+    initial,
+  )
 
 -- [passes] split before the pass named [name].
 passesUpTo : String ->

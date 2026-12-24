@@ -1,0 +1,39 @@
+#!/bin/sh
+# bu_round3.sh: edits that change what a module tells by name, each against an emission
+# from nothing.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk
+base() { cp $S/util.mdk.orig $U; }
+base
+sh $S/bu_run.sh warm warm
+echo "stored: $(ls $S/bu.snap/u | grep -c '\.ll$') IR files; reads: $(cat $S/bu.snap/u/*.reads | wc -l) lines, $(cat $S/bu.snap/u/*.reads | wc -c) bytes; iface: $(cat $S/bu.snap/u/*.iface | wc -l) lines"
+sh $S/bu_run.sh nochange stat
+echo "== n1 a new exported function in a hub"; printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $U; sh $S/bu_case.sh n1; base
+echo "== n2 an exported function's signature gains a constraint (maxI)"; python3 -I - "$U" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a='maxI : Int -> Int -> Int\n'
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,'maxI : Ord a => a -> a -> a\n'))
+PY
+sh $S/bu_case.sh n2; base
+echo "== n3 an exported function takes one parameter where it took two (maxI)"; python3 -I - "$U" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+a='maxI a b = if a >= b then a else b\n'
+assert s.count(a)==1
+open(p,'w').write(s.replace(a,'maxI a = b => if a >= b then a else b\n'))
+PY
+sh $S/bu_case.sh n3; base
+echo "== n4 a new exported value in a hub"; printf '\nexport\nprobeLimit : Int\nprobeLimit = 42\n' >> $U; sh $S/bu_case.sh n4; base
+echo "== n5 a new exported wrapper of an extern (head arrayLength)"; printf '\nexport\nprobeLen : Array Int -> Int\nprobeLen xs = arrayLength xs\n' >> $U; sh $S/bu_case.sh n5; base
+echo "== n6 a new exported wrapper of a method (head show)"; printf '\nexport\nprobeShow : Int -> String\nprobeShow n = show n\n' >> $U; sh $S/bu_case.sh n6; base
+echo "== n7 a new export that calls a new private function"; printf '\nexport\nprobeOuter : Int -> Int\nprobeOuter n = probeInner n + 1\n\nprobeInner : Int -> Int\nprobeInner n = editDistance "a" "b" + n\n' >> $U; sh $S/bu_case.sh n7; base
+echo "== s2 back and forth: n1, then the base again, over the same stores"
+printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $U; sh $S/bu_run.sh s2a stat; base
+ls $S/bu.inc.u | grep '\.ll$' | sort > $S/bu.mid.lst
+sh $S/bu_run.sh s2b cont
+ls $S/bu.inc.u | grep '\.ll$' | sort > $S/bu.end.lst
+echo "  lowered going back: $(comm -13 $S/bu.mid.lst $S/bu.end.lst | grep -vc '^prog-')"
+sed 's#.*/##' $S/prof.bu.s2b/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.warm/units/manifest > $S/bu.mb; cmp -s $S/bu.ma $S/bu.mb && echo "  back at the base keys" || echo "  KEYS DIFFER FROM BASE"
+uptime

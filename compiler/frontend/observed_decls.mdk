@@ -2,13 +2,16 @@
 -- module that a change must reach for its importers to be checked or lowered
 -- again.
 
-import frontend.ast.{Decl(..), LetBind(..), bareDecl}
+import frontend.ast.{
+  Decl(..), LetBind(..), UseMember(..), UsePath(..), bareDecl
+}
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
 import frontend.visibility.{directIn, nsValues}
+import support.char.{isLower}
 import support.ordmap.{
-  OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omLookup
+  OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omKeys, omLookup
 }
 import support.sexp_value.{SExp(..), renderSExp}
 
@@ -25,22 +28,135 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- of an impl method with parameters, of a `test` and of a `prop`.  Of the names
 -- the module does not export it reads those a body it reads mentions
 -- (`readByImporters`), unless it is the module's test sibling, which reads
--- them all (`readWhole`).
+-- them all (`readWhole`).  Of the functions an import lists it reads those a
+-- declaration it reads writes (`importsRead`).
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
 observedDecls among mid decls =
+  renderSExp (unplaced mid (declsSExp (readDecls among mid decls)))
+
+-- The declarations `observedDecls` writes.
+readDecls : OrdMap Unit -> String -> List Decl -> List Decl
+readDecls among mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
   let observed =
     filterMap
       (observedDecl signed)
       (zipDecls decls (declHeads (_ => True) decls))
-  renderSExp
-    (unplaced
-      mid
-      (declsSExp (if readWhole among mid then
-        observed
-      else
-        readByImporters observed)))
+  importsRead (if readWhole among mid then
+    observed
+  else
+    readByImporters observed)
+
+-- [decls] with each import that is not re-exported listing, of its functions
+-- and values, those another of [decls] writes.  A module's import says to
+-- another module which modules it sees and how the names in the declarations
+-- read of it resolve; a function it imports for the bodies nobody else reads
+-- is neither.  A type, a constructor, an interface and an effect label stay
+-- listed, written or not: what a member so spelled brings is decided by what
+-- the imported module exports (`frontend.visibility.expandMemberNames`).
+importsRead : List Decl -> List Decl
+importsRead decls =
+  let listed = flatMap listedFunctions decls
+  if isEmpty listed then
+    decls
+  else
+    let written =
+      atomsAmong
+        (omFromNames listed omEmpty)
+        (declsSExp (filter (decl => isEmpty (listedFunctions decl)) decls))
+        omEmpty
+    map
+      (decl => match decl
+        DUse False (UseGroup path members) loc =>
+          DUse
+            False
+            (UseGroup
+              path
+              (filter
+                (member => match functionListed member
+                  Some name => omHasKey name written
+                  None => True)
+                members))
+            loc
+        _ => decl)
+      decls
+
+-- The functions and values a private import of names lists, each under the
+-- name the module writes it by.
+listedFunctions : Decl -> List String
+listedFunctions (DUse False (UseGroup _ members) _) =
+  filterMap functionListed members
+listedFunctions _ = []
+
+functionListed : UseMember -> Option String
+functionListed (UseMember name False _ alias) =
+  let local = optionOr name alias
+  if isLowerInitial name && isLowerInitial local then Some local else None
+functionListed _ = None
+
+isLowerInitial : String -> Bool
+isLowerInitial name =
+  let chars = stringToChars name
+  arrayLength chars > 0 && isLower (arrayGetUnsafe 0 chars)
+
+-- [found] with each atom of [tree] that [asked] holds.
+atomsAmong : OrdMap Unit -> SExp -> OrdMap Unit -> OrdMap Unit
+atomsAmong asked (SAtom text) found =
+  if omHasKey text asked then omInsert text () found else found
+atomsAmong asked (SList items) found =
+  fold (acc item => atomsAmong asked item acc) found items
+
+-- What `observedDecls` holds, with some signatures taken out of it one by one.
+public export data ObservedParts = ObservedParts {
+  -- each signature that stands alone, by its function's name
+  opSigned : List (String, String),
+  -- the text of everything else
+  opRest : String,
+  -- the names the bodies in `opRest` mention
+  opMentions : List String,
+}
+
+-- `observedDecls` in parts.  A signature stands alone when the module exports
+-- its function, `observedDecl` left no definition of it (it has parameters),
+-- and no body the text keeps mentions it.  An importer is checked against such
+-- a signature only where it writes the name, so a module that gains one, or
+-- changes one, changes what the importers that write the name are checked
+-- against and no other's.  A body the text keeps is one an importer's check
+-- reads, and what it reads of that body depends on the signatures of the names
+-- in it, the module's own or another's: those names are `opMentions`, and the
+-- module's own signatures among them stay in the rest.  A module whose test
+-- sibling the program holds has no signature that stands alone.
+export
+observedParts : OrdMap Unit -> String -> List Decl -> ObservedParts
+observedParts among mid decls =
+  let text = part => renderSExp (unplaced mid (declsSExp part))
+  let whole = readWhole among mid
+  let read = readDecls among mid decls
+  let mentions = flatMap declRefs read
+  let mentioned = omFromNames mentions omEmpty
+  let exported = omFromNames (directIn nsValues read) omEmpty
+  let defined =
+    omFromNames
+      (flatMap
+        (decl => match bareDecl decl
+          DTypeSig _ _ _ _ => []
+          _ => valueNames decl)
+        read)
+      omEmpty
+  let alone =
+    decl => match bareDecl decl
+      DTypeSig _ name _ _ if not whole
+        && omHasKey name exported
+        && not (omHasKey name defined)
+        && not (omHasKey name mentioned) => Some name
+      _ => None
+  ObservedParts {
+    opSigned =
+      filterMap (decl => map (name => (name, text [decl])) (alone decl)) read,
+    opRest = text (filter (decl => isNone (alone decl)) read),
+    opMentions = omKeys mentioned,
+  }
 
 -- Whether a module of a program of the modules [among] reads every name of
 -- module [mid], exported or not.  A test sibling does (`foo_test.mdk` beside

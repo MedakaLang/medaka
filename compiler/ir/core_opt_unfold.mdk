@@ -17,6 +17,7 @@ import ir.core_ir.{
   LinkedTables(..),
   LinkedUnfolding(..),
   MethodEvidence(..),
+  noteBinderAsked,
   UnfoldHead(..),
   UnfoldTarget(..),
   Unfolding(..),
@@ -82,11 +83,13 @@ renameCapturingLocals prog =
   let table = unfoldingTable [] prog
   let heads =
     flatMap (key => tableHeadNames (omLookup key table)) (omKeys table)
-  let (CProgram binds _ _ impls _ _) = prog
+  let (CProgram binds _ _ impls _ facts) = prog
   let capturable =
     omFromNames (bindNames binds ++ map implName impls ++ heads) omEmpty
   renameProgramBinders
-    (x => if omHasKey x capturable then Some "\{x}$rn" else None)
+    (x =>
+      noteBinderAsked facts.factLinked x
+      if omHasKey x capturable then Some "\{x}$rn" else None)
     prog
 
 export
