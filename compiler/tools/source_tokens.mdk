@@ -6,7 +6,10 @@ import frontend.ast.{Loc(..)}
 import frontend.lexer.{
   Token(..), collectComments, commentLine, commentText, tokenizeWithOffsetPairs
 }
-import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import hash_map.{
+  HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
+  new as hmNew
+}
 import list.{reverse, unique, zip}
 import string.{contains, lines as textLines}
 
@@ -139,9 +142,15 @@ operatorText _ = None
 -- [tokens] and [offsets] are `tokenizeWithOffsetPairs src`.
 export
 lastLineOf : String -> List Token -> List (Int, Int) -> Int -> Int
-lastLineOf src tokens offsets =
+lastLineOf src tokens offsets = lastLineFrom (linesBelow src tokens offsets)
+
+-- `lastLineOf` in two steps, so that the first can be kept: each line something
+-- starts on and goes on below, with the line it ends on.
+export
+linesBelow : String -> List Token -> List (Int, Int) -> List (Int, Int)
+linesBelow src tokens offsets =
   if not (contains "\"\"\"" src || contains "{-" src) then
-    identity
+    []
   else
     let below = hmNew ()
     let starts = lineStarts (stringToChars src)
@@ -156,7 +165,15 @@ lastLineOf src tokens offsets =
         let first = commentLine c
         noteBelow below first (first + length (textLines (commentText c)) - 1))
       (collectComments src)
-    followed below
+    hmEntries below
+
+export
+lastLineFrom : List (Int, Int) -> Int -> Int
+lastLineFrom [] = identity
+lastLineFrom pairs =
+  let below = hmNew ()
+  each ((first, last) => hmSet first last below) pairs
+  followed below
 
 noteBelow : HashMap Int Int -> Int -> Int -> Unit
 noteBelow below first last =

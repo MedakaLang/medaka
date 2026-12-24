@@ -6,9 +6,10 @@
 -- A place is written as `file: a line of it`, with `^` before the first character of
 -- the name.  A file here holds no two equal lines, so a place names one token.
 
+import bytes as Bytes
 import fs.{makeDirAll, writeFile as writeText, withTempDir}
 import json.{Json(..), asString, get as member, jArray, jObject, render}
-import list.{findIndex, get, sort, sortOn}
+import list.{findIndex, get, indexed, sort, sortOn}
 import string.{
   contains, indexOf, join, lines as textLines, replaceOnce, splitOnce, trim
 }
@@ -22,7 +23,9 @@ import tools.packed_index.{
   TokenRow(..), defsOf, importSitesOf, looseUsesOf, packedTexts, tokenRowsIn,
   usesOf
 }
-import tools.refindex.{ImplSite(..)}
+import tools.index_entry.{decodeEntry, encodeEntry}
+import tools.index_store.{storeIn}
+import tools.refindex.{Held(..), ImplSite(..)}
 import hash_map as HashMap
 import array.{get as textAt}
 import tools.agent_symbols.{
@@ -59,8 +62,11 @@ import tools.agent_symbols.{
   lineAt,
   named,
   Session,
+  flushStores,
   newSession,
   openSnapshot,
+  rootOf,
+  snapshotWith,
   pathInSnapshot,
   references,
   resolveHandle,
@@ -2184,3 +2190,256 @@ test "a change to a module's names is indexed again in the files that asked for 
       ),
       laterAgrees,
     ])
+
+-- ── the store ────────────────────────────────────────────────────────────────
+
+-- A file with what the index keeps beside its rows: a comment and a text over
+-- lines, a doctest, and a name nothing declares.
+storedSource : String
+storedSource =
+  "{- A comment\n   over two lines. -}\nimport alpha.{value}\n\n{- | Twice a number.\n\n   > twice 2\n   4 -}\nexport twice : Int -> Int\ntwice n = n + n + value\n\nexport text : String\ntext = \"\"\"\n  two\n  lines\n  \"\"\"\n\nlost : Int\nlost = nowhere\n"
+
+storedFiles : List (String, String)
+storedFiles = ("stored.mdk", storedSource) :: projectFiles
+
+-- What a snapshot holds beside `everythingIn`: the names nothing accounts for, the
+-- imports as written, and the files that do not parse.
+restOf : Snapshot -> List String
+restOf snap =
+  let left label table =
+    flatMap
+      ((name, sites) =>
+        map
+          (site =>
+            let (Site path loc) = site
+            "\{label} \{name} \{baseName path}@\{locText loc}")
+          sites)
+      (HashMap.entries table)
+  let written =
+    map
+      ((path, spellings) =>
+        "written \{baseName path} \{join " " (map (join ".") spellings)}")
+      (HashMap.entries snap.snWritten)
+  sort
+    (left "left" snap.snLeft
+      ++ left "example" snap.snExampleLeft
+      ++ written
+      ++ map (path => "unparsed \{baseName path}") snap.snUnparsed)
+
+-- The snapshot of the project in [dir], by a build that keeps nothing on disk.
+fromNothing : String -> <IO> Snapshot
+fromNothing dir =
+  let root = rootOf (library ()) "\{dir}/main.mdk"
+  snapshotWith (_ _ => None) (newSession ()) (library ()) root
+
+test "an entry is read back as it was written, and no other bytes are one" = inProject
+  storedFiles
+  (dir =>
+    let kept = (fromNothing dir).snKept
+    let entries =
+      filterMap
+        ((path, held) =>
+          map (extra => (path, held, extra)) (HashMap.get path kept.kpExtras))
+        (HashMap.entries kept.kpIndexed)
+    let again (path, held, extra) =
+      let first = encodeEntry "scope" path held extra
+      let back = andThen first (decodeEntry "scope" path held.hdText)
+      let second =
+        andThen back ((held', extra') => encodeEntry "scope" path held' extra')
+      isSome first && first == second
+    let subject = find ((path, _, _) => baseName path == "stored.mdk") entries
+    match subject
+      None => [("the file with every part is indexed", fail "no entry")]
+      Some (path, held, extra) =>
+        let bytes =
+          optionOrElse
+            (_ => Bytes.encodeUtf8 "")
+            (encodeEntry "scope" path held extra)
+        let size = Bytes.length bytes
+        let reads other = isSome (decodeEntry "scope" path held.hdText other)
+        let changed at =
+          Bytes.fromArrayAssumeByteDomain (bumped at (Bytes.toArray bytes))
+        let places = [0..size]
+        [
+          (
+            "the project's files have entries",
+            expectTrue (length entries > 10),
+          ),
+          (
+            "each entry written, read and written again is the same bytes",
+            expectEqual
+              []
+              (map
+                ((path', _, _) => baseName path')
+                (filter (e => not (again e)) entries)),
+          ),
+          ("the entry is read", expectTrue (reads bytes)),
+          (
+            "it is no entry of another scope, path or text",
+            expectEqual
+              [False, False, False]
+              [
+                isSome (decodeEntry "other" path held.hdText bytes),
+                isSome (decodeEntry "scope" "\{path}x" held.hdText bytes),
+                isSome (decodeEntry "scope" path "\{held.hdText}x" bytes),
+              ],
+          ),
+          (
+            "no shorter run of its bytes is an entry",
+            expectEqual [] (filter (n => reads (Bytes.take n bytes)) places),
+          ),
+          (
+            "with any one byte changed it is no entry",
+            expectEqual [] (filter (at => reads (changed at)) places),
+          ),
+        ])
+
+-- [raw] with the byte at [at] another one.
+bumped : Int -> Array Int -> Array Int
+bumped at raw =
+  arraySetUnsafe at ((arrayGetUnsafe at raw + 1) % 256) raw
+  raw
+
+-- The files of a store, each with the directory of its scope before it.
+storedNames : String -> <IO> List String
+storedNames dir =
+  sort
+    (flatMap
+      (scope =>
+        map
+          (name => "\{scope}/\{name}")
+          (resultOr [] (listDir "\{dir}/\{scope}")))
+      (resultOr [] (listDir dir)))
+
+test "a build that reads a store answers as one from nothing, and indexes what the store does not hold" = inProject
+  storedFiles
+  (dir =>
+    let result = withTempDir
+      "medaka-index-store-"
+      (storeDir =>
+        let root = rootOf (library ()) "\{dir}/main.mdk"
+        let whole snap = everythingIn snap ++ restOf snap
+        -- one process of the compiler [maker]: it builds, answers, and writes
+        let process maker =
+          let session = newSession ()
+          let snap =
+            snapshotWith
+              (files _ => Some (storeIn storeDir "\{maker} \{files}"))
+              session
+              (library ())
+              root
+          let walked = indexedFor snap
+          let agrees = expectEqual (whole (fromNothing dir)) (whole snap)
+          flushStores session
+          (walked, agrees)
+        let prelude = ["core.mdk", "runtime.mdk"]
+        let (first, firstAgrees) = process "one"
+        let (second, secondAgrees) = process "one"
+        let body =
+          okOr alphaSource (replaceOnce "value = 11" "value = 12" alphaSource)
+        let wroteBody = writeIn dir ("alpha.mdk", body)
+        let (afterBody, bodyAgrees) = process "one"
+        let (settled, settledAgrees) = process "one"
+        let wroteWild = writeIn dir (
+          "beta.mdk",
+          "\{betaSource}\nexport more : Int\nmore = 3\n",
+        )
+        let (afterWild, wildAgrees) = process "one"
+        let before = storedNames storeDir
+        let wroteFresh =
+          writeIn dir ("fresh.mdk", "export fresh : Int\nfresh = 1\n")
+        let (afterFresh, freshAgrees) = process "one"
+        let withFresh = storedNames storeDir
+        let removedFresh = isOk (removeFile "\{dir}/fresh.mdk")
+        let (afterGone, goneAgrees) = process "one"
+        let after = storedNames storeDir
+        let (other, otherAgrees) = process "two"
+        let ofOther = storedNames storeDir
+        let damaged =
+          map
+            ((i, name) =>
+              let path = "\{storeDir}/\{name}"
+              let raw = resultOr [||] (readFileBytes path)
+              let half = arrayLength raw / 2
+              let bytes =
+                if i % 3 == 0 then
+                  Bytes.toArray
+                    (Bytes.take half (Bytes.fromArrayAssumeByteDomain raw))
+                else if i % 3 == 1 then
+                  [|1, 2, 3|]
+                else
+                  bumped half raw
+              arrayLength raw > 1 && isOk (writeFileBytes path bytes))
+            (indexed (storedNames storeDir))
+        let (afterDamage, damageAgrees) = process "two"
+        let (mended, mendedAgrees) = process "two"
+        [
+          (
+            "every edit is written",
+            expectTrue (wroteBody && wroteWild && wroteFresh && removedFresh),
+          ),
+          (
+            "an empty store: every file is indexed",
+            expectTrue (length first > 10),
+          ),
+          ("an empty store", firstAgrees),
+          (
+            "a full store: the prelude alone is indexed",
+            expectEqual prelude second,
+          ),
+          ("a full store", secondAgrees),
+          (
+            "a changed body is indexed alone, beside the prelude",
+            expectEqual ["alpha.mdk", "core.mdk", "runtime.mdk"] afterBody,
+          ),
+          ("a changed body", bodyAgrees),
+          ("and is in the store after it", expectEqual prelude settled),
+          ("the store after a changed body", settledAgrees),
+          (
+            "a file that imports everything of a module is indexed with its new export",
+            expectEqual
+              ["beta.mdk", "core.mdk", "ring.mdk", "runtime.mdk"]
+              afterWild,
+          ),
+          ("a new export under an import of everything", wildAgrees),
+          (
+            "another set of files: every file is indexed",
+            expectEqual (length first + 1) (length afterFresh),
+          ),
+          ("a file more", freshAgrees),
+          (
+            "the store has an entry more",
+            expectEqual (length before + 1) (length withFresh),
+          ),
+          (
+            "a file fewer: every file is indexed",
+            expectEqual (length first) (length afterGone),
+          ),
+          ("a file fewer", goneAgrees),
+          ("and its entry is gone from the store", expectEqual before after),
+          (
+            "another compiler: every file is indexed",
+            expectEqual (length first) (length other),
+          ),
+          ("another compiler", otherAgrees),
+          (
+            "its entries are the store's, and the first compiler's are gone",
+            expectEqual
+              (length before, [])
+              (length ofOther, filter (name => any (== name) before) ofOther),
+          ),
+          (
+            "every entry is damaged",
+            expectTrue (length damaged > 10 && all identity damaged),
+          ),
+          (
+            "damaged entries: every file is indexed",
+            expectEqual (length first) (length afterDamage),
+          ),
+          ("damaged entries", damageAgrees),
+          ("the store is whole again after them", expectEqual prelude mended),
+          ("the mended store", mendedAgrees),
+        ])
+    match result
+      Ok cases => cases
+      Err _ => [("setup", fail "cannot make the store's directory")])
