@@ -507,7 +507,9 @@ prepareInvocation invocation sourcesMatch argv =
       rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
-      let isStdin = rawTarget == "-"
+      -- A pipe can be read only once and a load reads its entry more than once, so
+      -- `/dev/stdin` is read the way `-` is, never as a file.
+      let isStdin = rawTarget == "-" || rawTarget == "/dev/stdin"
       let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0

@@ -122,9 +122,6 @@ overflowMessage : String
 overflowMessage =
   "runtime error [E-STACK-OVERFLOW]: recursion too deep: evaluator call depth exceeded 25000; try `medaka run --engine=vm` or build a native binary with `medaka build`"
 
-noMainMessage : String
-noMainMessage = "no `main` in this file; add `main = ...`"
-
 rejections : List (String, List String)
 rejections = [
   (
@@ -490,11 +487,17 @@ test "readAll puts U+FFFD in place of a byte that is not UTF-8" = withBinAndFile
       (Ok "\"a\u{fffd}b\"\n")
       (clean (spawnBody bin file ("printf 'a\\377b' | " ++ runIn ""))))
 
-test "medaka run /dev/stdin does not run a program that arrives through a pipe" =
-  rejected
-    "inline_stdin"
-    "cat \"$1\" | MEDAKA_STRICT=1 \"$0\" run /dev/stdin"
-    noMainMessage
+test "medaka run /dev/stdin reads a program from a pipe or a file, as - does" = expectAll
+  [
+    labelFail
+      "pipe"
+      (graded
+        "inline_stdin"
+        "cat \"$1\" | MEDAKA_STRICT=1 \"$0\" run /dev/stdin"),
+    labelFail
+      "file"
+      (graded "inline_stdin" "MEDAKA_STRICT=1 \"$0\" run /dev/stdin < \"$1\""),
+  ]
 
 -- # MEDAKA_SEED
 
@@ -684,8 +687,7 @@ test "the page quotes every compiler message the programs produce" =
     Err e => fail e
     Ok page =>
       expectTextContainsAll
-        ([runCommandMessage, overflowMessage, noMainMessage]
-          ++ flatMap snd rejections)
+        ([runCommandMessage, overflowMessage] ++ flatMap snd rejections)
         page
 
 -- The cheat sheet: the setup before the `-- cells` marker is shown whole, and

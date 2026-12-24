@@ -48,9 +48,7 @@ inline: the program came from stdin
 ```
 
 The program's own standard input is empty (`readAll ()` returns `""`), because the
-program text used it up. `medaka run /dev/stdin` does not work when the program
-arrives through a pipe or here-document: it reports
-`` no `main` in this file; add `main = ...` ``. Use `-`.
+program text used it up. `medaka run /dev/stdin` means the same as `medaka run -`.
 
 A program that draws random numbers gets a different seed on every run. Set
 `MEDAKA_SEED` to a decimal integer to make the draws repeat, for `run` and for a
