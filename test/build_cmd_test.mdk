@@ -1103,22 +1103,32 @@ test "unit build: a unit lowers the same against what it read by name alone" = w
 
 -- `through` has no signature, so its type is the type of what it calls: `user`
 -- is checked against `far`'s signature, a function of a module it does not
--- import and whose name it does not write.  A String and a List are both
--- pointers, so nothing `near` tells of `through` by name changes with the
--- signature: its row, its body and its emitter facts stay as they were.
+-- import and whose name it does not write.  `through` is too large for `near`
+-- to hand on its body, and a list of integers and a list of strings are one
+-- type to the emitter, so nothing `near` tells of `through` by name changes
+-- with the signature: its row, its symbol and its emitter facts stay as they
+-- were.  A `user` kept from before prints an address.
 farSrc : String
 farSrc = """
 export
-far : Int -> String
-far n = intToString (n + 1)
+far : Int -> List Int
+far n = [n + 1]
 """
 
 nearSrc : String
-nearSrc = """
+nearSrc =
+  """
 import far.{far}
 
 export
-through n = far n
+through n =
+  let a = n + 1
+  let b = if a > 3 then a * 2 else a + 5
+  let c = if b > 7 then b - a else b + a
+  let d = if c > 11 then c * 3 - b else c + b + a
+  let e = if d > 13 then d - c + b else d + c - a
+  let f = if e > 17 then e * 2 - d else e + d + c
+  far (n + (f - f))
 """
 
 userSrc : String
@@ -1154,7 +1164,7 @@ test "unit build: a unit follows a signature it reads through an unsigned functi
         Ok () => expectEach [
           (
             "the empty store",
-            expectEqual (Ok "\"2\"\n") (printed "\{work}/base.bin"),
+            expectEqual (Ok "[2]\n") (printed "\{work}/base.bin"),
           ),
           (
             "the signature changes its result",
@@ -1162,13 +1172,13 @@ test "unit build: a unit follows a signature it reads through an unsigned functi
               (
                 "far.mdk",
                 replaceAll
-                  "far : Int -> String\nfar n = intToString (n + 1)"
                   "far : Int -> List Int\nfar n = [n + 1]"
+                  "far : Int -> List String\nfar n = [intToString (n + 1)]"
                   farSrc,
               ),
             ]
               Err e => fail e
-              Ok () => warmBuild work "[2]" (Some 3),
+              Ok () => warmBuild work "[\"2\"]" (Some 3),
           ),
         ])
 

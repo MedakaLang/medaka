@@ -12,9 +12,11 @@
 -- `MEDAKA_UNIT_STORE` a unit whose key the store holds is not lowered again.
 -- Its IR is the stored file, and what it hands on is read back only when a unit
 -- that sees it has to be lowered.  The key holds a digest of what each unit of
--- the closure hands on, not of its source, and of the bodies they expose only
--- those the unit's lowering asked for.  So an edit that changes no row of a
--- module, and no exposed body a unit read, leaves that unit stored.
+-- the closure hands on, not of its source.  What a unit tells of one name (a
+-- body it exposes, a function's row, a signature) is in the key of the units
+-- whose lowering read that name and of no other, so an edit that changes
+-- nothing a unit read leaves that unit stored
+-- (docs/design/SEPARATE-COMPILATION-DESIGN.md, 2.5 and 2.6).
 --
 -- Modules arrive dependency-first, so everything a unit reads exists when the
 -- unit is lowered.
@@ -429,10 +431,11 @@ unitStoreOfEnv prelude mods =
 
 -- A unit's key is made in two steps.  Its weak key holds everything its IR and
 -- what it hands on are a function of, except what other units tell by name
--- (`namedItems`, `headItems`, `toldDecls`, `bodyDigests`).  Its key adds the digest of each thing its lowering read by
--- name (`readsOf`), found or not.  A lowering reads the same names while each
--- answer is the one it got before, so a unit stored under a key made of the
--- answers a lowering got is the unit a lowering that gets those answers makes.
+-- (`namedItems`, `headItems`, `toldDecls`, `bodyDigests`).  Its key adds the
+-- digest of each thing its lowering read by name (`readsOf`), found or not.
+-- A lowering reads the same names while each answer is the one it got before,
+-- so a unit stored under a key made of the answers a lowering got is the unit
+-- a lowering that gets those answers makes.
 -- Which names a unit reads is known once it has been lowered: the store keeps
 -- the reads of each stored unit beside it, and under a unit's weak key the
 -- keys it was last stored under.
@@ -441,9 +444,10 @@ unitStoreOfEnv prelude mods =
 -- compiler, the run's configuration, the module's source, whether the program
 -- holds its test sibling (which decides what it hands on, `hiddenOf`), the ids
 -- the program gives its types and its file, and the interface digest
--- (`restDigest`) of every other unit it sees, in the order it sees them.  The entry has none: it sees
--- every unit and holds the program's requirement.  A module with no source
--- digest, or one that sees a unit with no interface digest, has none.
+-- (`restDigest`) of every other unit it sees, in the order it sees them.  The
+-- entry has none: it sees every unit and holds the program's requirement.  A
+-- module with no source digest, or one that sees a unit with no interface
+-- digest, has none.
 weakKey : UnitRun -> UnitState -> String -> List Decl -> Option String
 weakKey run state mid decls = match run.runStore
   Some store if mid /= run.runEntry =>
@@ -537,8 +541,8 @@ plainName : String -> String
 plainName text = if plainField text then text else "#" ++ sha256Hex text
 
 -- The keys the unit with the weak key [weak] was last stored under, latest
--- first: a unit has one weak key for each set of bodies it has been lowered
--- against, and a store several trees write to goes back and forth among them.
+-- first: under one weak key a unit has a key for each set of answers its reads
+-- got, and a store several trees write to goes back and forth among them.
 candidatesPath : UnitStore -> String -> String
 candidatesPath store weak = "\{store.storeDir}/\{weak}.keys"
 
@@ -1019,8 +1023,8 @@ withHanded mid handed state = { state |
   stBodyUnits = omInsert mid () state.stBodyUnits,
 }
 
--- [state] with the body digests of each of the stored units [mids] it has not
--- read them of.  A unit whose file does not read stays unknown, and no key is
+-- [state] with what each of the stored units [mids] tells by name, where it
+-- has not read that yet.  A unit whose file does not read stays unknown, and no key is
 -- made over it (`knowsBodies`).
 withBodiesOf : UnitRun -> List String -> UnitState -> <IO> UnitState
 withBodiesOf _ [] state = state
@@ -1883,7 +1887,7 @@ lowerOne run n (mid, decls) visible weak next state =
 
 -- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
 -- are its IR, its rows, its emitter facts, what it tells the units that see it
--- and the bodies its lowering asked for, to the store, and its key first among
+-- and the names its lowering read, to the store, and its key first among
 -- those under its weak key; any other's IR beside the manifest.  Answers the IR
 -- file the manifest lists.  The list of keys is moved into place last, so a
 -- process that reads a key from it finds the unit.
@@ -1998,8 +2002,8 @@ data UnitRecord = UnitRecord {
 
 -- A program record: the type names and the files the identity was planned
 -- over, every unit but the entry in the program's order, and the entry's
--- module, source digest, the digest of its IR and the bodies its lowering
--- asked for.
+-- module, source digest, the digest of its IR and the names its lowering
+-- read.
 data ProgramRecord = ProgramRecord {
   prTypes : List String,
   prFiles : List (String, String),
@@ -2560,8 +2564,8 @@ partFrom run plan pending start = go pending start
             _ => stageExit 1
         _ => stageExit 1
 
--- Whether no unit the part does not lower, and not the entry, asked for a
--- body the changed unit exposed otherwise under the key [was] than under
+-- Whether no unit the part does not lower, and not the entry, read a name
+-- the changed unit tells otherwise under the key [was] than under
 -- [now]: the key of every such unit, and the entry's IR, then stand as
 -- recorded.  A unit whose reads the store does not hold is taken to have
 -- asked.
