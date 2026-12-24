@@ -273,6 +273,11 @@ main = match page
   Ok b => println b
   Err e => println e
 `,
+  workersleep: String.raw`main =
+  let _ = println "before"
+  let _ = sleepMs 400
+  println "after"
+`,
   bigexit: BIG_LOOP + 'main =\n  let _ = loop 1\n  exit 3\n',
   bigtrap: BIG_LOOP + 'main =\n  let _ = loop 1\n  let z = length [1] - 1\n  println (10 / z)\n',
 };
@@ -1171,6 +1176,50 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
     r.status !== 0 && text.includes('top-level value `page` performs')
       && text.includes('must have an empty effect row') && text.includes('call `page ()`'),
     JSON.stringify({ status: r.status, text }));
+}
+
+// (x) the worker's sleep takes its time and none of the CPU's, with JSPI (a timer) and
+// without (Atomics.wait).  A sleep that returned at once, or that spun until the deadline,
+// prints the same text, so the child reads the clock and its own CPU time at each line.
+// The sleep is 400 ms; half of that is far above what a waiting process uses and below
+// what a spinning one does.
+{
+  const child = String.raw`
+const { readFileSync } = await import('node:fs');
+const { jspiAvailable } = await import(process.env.MHT_HOST);
+const at = {};
+let text = '';
+let ended;
+const end = new Promise((resolve) => { ended = resolve; });
+globalThis.self = { postMessage(m) {
+  if (m.type === 'stdout') {
+    text += m.text;
+    for (const word of ['before', 'after'])
+      if (!at[word] && text.includes(word)) at[word] = { wall: performance.now(), cpu: process.cpuUsage() };
+  }
+  if (m.type === 'done' || m.type === 'error') ended(m);
+} };
+await import(process.env.MHT_WORKER);
+const bytes = readFileSync(process.env.MHT_WASM);
+self.onmessage({ data: { wasm: new Uint8Array(bytes).buffer, isolated: true } });
+const last = await end;
+const cpu = (u) => (u.user + u.system) / 1000;
+console.log(JSON.stringify({ jspi: jspiAvailable(), last: last.type, message: last.message, text,
+  wall: at.after && at.after.wall - at.before.wall, cpu: at.after && cpu(at.after.cpu) - cpu(at.before.cpu) }));
+`;
+  const wasm = build('workersleep', 'wasmgc/browser-worker');
+  for (const [mode, flags, jspi] of [['JSPI', ['--experimental-wasm-jspi'], true], ['no JSPI', NO_JSPI, false]]) {
+    const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', child], {
+      env: { ...process.env, MHT_HOST: pathToFileURL(join(here, 'medaka_host.mjs')).href,
+        MHT_WORKER: pathToFileURL(workerJs).href, MHT_WASM: wasm }, encoding: 'utf8',
+    });
+    let got;
+    try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
+    check(`(x) ${mode}: a 400 ms sleep in worker.js lasts 400 ms and does not spin`,
+      got.jspi === jspi && got.last === 'done' && got.text === 'before\nafter\n'
+        && got.wall >= 395 && got.cpu < 200,
+      JSON.stringify(got));
+  }
 }
 
 // Report only: slices no module built above imports a key of.
