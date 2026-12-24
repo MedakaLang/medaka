@@ -888,6 +888,20 @@ test "an exact element that names an entry of the root directory is that file al
           (inTree dir "bwrap" (ownRoot dir ++ ["/bin/sh", "-c", rooted]))
     _ => pass)
 
+rootedWide : String
+rootedWide =
+  "echo before > /exact.txt && /prog/program && cat /exact.txt && ls /data /dev/shm | grep -c other; true"
+
+test "an element whose directory is every file or every device is what is there, for a started program" = withScratchDir
+  (dir => match boundedVerb "bwrap" (ownRoot dir ++ ["/bin/true"])
+    Ok (0, _, _) => match build "rooted_wide" "\{dir}/program"
+      Err e => fail e
+      Ok _ =>
+        expectEqual
+          (Ok (0, "the device\nthe entry\nb\n0\n"))
+          (inTree dir "bwrap" (ownRoot dir ++ ["/bin/sh", "-c", rootedWide]))
+    _ => pass)
+
 -- valgrind runs a program on a machine of its own, which has no call that
 -- installs the system call filter.  `make test` in CI has no valgrind and
 -- passes this test unrun; the memcheck rows of the sqlite3 gates run built
