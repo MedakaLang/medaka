@@ -1,5 +1,5 @@
 # META
-source_lines=2159
+source_lines=2167
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit emission: each module of a program lowered on its own, against what the
@@ -39,7 +39,8 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{
-  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noDeclLoc
+  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noBinderId, noDeclLoc,
+  unminted
 }
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{observedDecls, readWhole}
@@ -115,6 +116,7 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import types.dispatch_keys.{buildCtorToType}
 import types.extern_source.{ExternSource}
 import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
 import types.target_profile.{targetProfileEnv}
@@ -561,7 +563,9 @@ fileLines text = filter (/= "") (lines text)
 -- except the bodies it exposes: its rows without them ([rowsText],
 -- `bodiless`) and its emitter facts, the ids the program gives its types and
 -- its file, and its declarations as another module reads them
--- (`frontend.observed_decls.observedDecls`).
+-- (`frontend.observed_decls.observedDecls`), which hold no id: an ordinal
+-- counts what the process gave out before, and a prelude id names no module
+-- for `observedDecls` to know it by.
 interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
 interfaceDigest run mid decls rowsText factsText =
   sha256Hex
@@ -570,7 +574,11 @@ interfaceDigest run mid decls rowsText factsText =
         ++ [
           sha256Hex rowsText,
           sha256Hex factsText,
-          sha256Hex (observedDecls run.runAmong mid decls),
+          sha256Hex
+            (observedDecls
+              run.runAmong
+              mid
+              (mapTreeIds (_ => noBinderId) (_ => unminted) decls)),
         ]))
 
 -- What a stored unit tells the units that see it, for their keys: its
@@ -2174,7 +2182,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "writeAllAtomically" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "observedDecls" false) (mem "readWhole" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "freshBinderId" false))))
@@ -2200,6 +2208,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "sha256Hex" false))))
+(DUse false (UseGroup ("types" "prelude_elab") ((mem "mapTreeIds" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "addBinderRows" false) (mem "binderRowIn" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "targetProfileEnv" false))))
@@ -2273,7 +2282,7 @@ finishPart run plan state =
 (DTypeSig false "fileLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fileLines" ((PVar "text")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "lines") (EVar "text"))))
 (DTypeSig false "interfaceDigest" (TyFun (TyCon "UnitRun") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
-(DFunDef false "interfaceDigest" ((PVar "run") (PVar "mid") (PVar "decls") (PVar "rowsText") (PVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "identityRows") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls")) (EListLit (EApp (EVar "sha256Hex") (EVar "rowsText")) (EApp (EVar "sha256Hex") (EVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls"))))))))
+(DFunDef false "interfaceDigest" ((PVar "run") (PVar "mid") (PVar "decls") (PVar "rowsText") (PVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "identityRows") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls")) (EListLit (EApp (EVar "sha256Hex") (EVar "rowsText")) (EApp (EVar "sha256Hex") (EVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EApp (EApp (EApp (EVar "mapTreeIds") (ELam (PWild) (EVar "noBinderId"))) (ELam (PWild) (EVar "unminted"))) (EVar "decls")))))))))
 (DData Private "Handed" () ((variant "Handed" (ConNamed (field "handedDigest" (TyCon "String")) (field "handedBodies" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DTypeSig false "handedText" (TyFun (TyCon "Handed") (TyCon "String")))
 (DFunDef false "handedText" ((PVar "handed")) (EBinOp "++" (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "handed") "handedDigest") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "digest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ""))))) (EFieldAccess (EVar "handed") "handedBodies")))) (ELit (LString "\n"))))
@@ -2425,7 +2434,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "writeAllAtomically" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "observedDecls" false) (mem "readWhole" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "freshBinderId" false))))
@@ -2451,6 +2460,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "sha256Hex" false))))
+(DUse false (UseGroup ("types" "prelude_elab") ((mem "mapTreeIds" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "addBinderRows" false) (mem "binderRowIn" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "targetProfileEnv" false))))
@@ -2524,7 +2534,7 @@ finishPart run plan state =
 (DTypeSig false "fileLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fileLines" ((PVar "text")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "lines") (EVar "text"))))
 (DTypeSig false "interfaceDigest" (TyFun (TyCon "UnitRun") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
-(DFunDef false "interfaceDigest" ((PVar "run") (PVar "mid") (PVar "decls") (PVar "rowsText") (PVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "identityRows") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls")) (EListLit (EApp (EVar "sha256Hex") (EVar "rowsText")) (EApp (EVar "sha256Hex") (EVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls"))))))))
+(DFunDef false "interfaceDigest" ((PVar "run") (PVar "mid") (PVar "decls") (PVar "rowsText") (PVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EVar "joinNl") (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "identityRows") (EFieldAccess (EVar "run") "runIdentity")) (EFieldAccess (EVar "run") "runFiles")) (EVar "mid")) (EVar "decls")) (EListLit (EApp (EVar "sha256Hex") (EVar "rowsText")) (EApp (EVar "sha256Hex") (EVar "factsText")) (EApp (EVar "sha256Hex") (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EApp (EApp (EApp (EVar "mapTreeIds") (ELam (PWild) (EVar "noBinderId"))) (ELam (PWild) (EVar "unminted"))) (EVar "decls")))))))))
 (DData Private "Handed" () ((variant "Handed" (ConNamed (field "handedDigest" (TyCon "String")) (field "handedBodies" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DTypeSig false "handedText" (TyFun (TyCon "Handed") (TyCon "String")))
 (DFunDef false "handedText" ((PVar "handed")) (EBinOp "++" (EApp (EVar "joinNl") (EBinOp "::" (EFieldAccess (EVar "handed") "handedDigest") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "digest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "digest"))) (ELit (LString ""))))) (EFieldAccess (EVar "handed") "handedBodies")))) (ELit (LString "\n"))))

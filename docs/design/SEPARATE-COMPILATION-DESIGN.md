@@ -70,7 +70,9 @@ Two things had to be true for that to hold in practice, and neither was at first
   defines (`@mdk.sites.<hex>`). An importer that inlines the body loads the site from
   the owner's table, so a moved line changes the owner's table and nothing else.
 - **No binder id of the module's own.** `observedDecls` writes each location and each
-  of the module's own binder ids as one atom.
+  of the module's own binder ids as one atom. The prelude's ids name no module, so the
+  interface digest is taken over declarations whose every id is one constant
+  (`interfaceDigest` in `compiler/tools/emit_units.mdk`).
 
 The link has the same property only while a unit's object reads no other unit's. lld
 keys the object it caches for a module on the whole of every module it took a definition

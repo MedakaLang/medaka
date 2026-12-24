@@ -35,7 +35,8 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{
-  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noDeclLoc
+  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noBinderId, noDeclLoc,
+  unminted
 }
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{observedDecls, readWhole}
@@ -111,6 +112,7 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import types.dispatch_keys.{buildCtorToType}
 import types.extern_source.{ExternSource}
 import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
 import types.target_profile.{targetProfileEnv}
@@ -557,7 +559,9 @@ fileLines text = filter (/= "") (lines text)
 -- except the bodies it exposes: its rows without them ([rowsText],
 -- `bodiless`) and its emitter facts, the ids the program gives its types and
 -- its file, and its declarations as another module reads them
--- (`frontend.observed_decls.observedDecls`).
+-- (`frontend.observed_decls.observedDecls`), which hold no id: an ordinal
+-- counts what the process gave out before, and a prelude id names no module
+-- for `observedDecls` to know it by.
 interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
 interfaceDigest run mid decls rowsText factsText =
   sha256Hex
@@ -566,7 +570,11 @@ interfaceDigest run mid decls rowsText factsText =
         ++ [
           sha256Hex rowsText,
           sha256Hex factsText,
-          sha256Hex (observedDecls run.runAmong mid decls),
+          sha256Hex
+            (observedDecls
+              run.runAmong
+              mid
+              (mapTreeIds (_ => noBinderId) (_ => unminted) decls)),
         ]))
 
 -- What a stored unit tells the units that see it, for their keys: its
