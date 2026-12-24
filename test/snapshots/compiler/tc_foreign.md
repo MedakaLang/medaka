@@ -1,5 +1,5 @@
 # META
-source_lines=1009
+source_lines=1025
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -52,6 +52,7 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.ffi_bindings.{
+  ffiBuiltinExportMsg,
   FfiDiag(..),
   ffiCatalogNarrowMsg,
   ffiCatalogTailMsg,
@@ -61,7 +62,10 @@ import types.ffi_bindings.{
   ffiShadowMsg,
 }
 import list.{range}
-import support.ordmap.{omHasKey, omInsert, omLookup, omSize, OrdMap}
+import support.ordmap.{
+  omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize, OrdMap
+}
+import frontend.visibility.{exportedValueNames}
 import support.util.{
   allList,
   anyList,
@@ -320,11 +324,14 @@ ffiIsBuiltinExternName gctx n = omHasKey n gctx.builtinExternNamesRef.value
 export
 ffiCheckExternsShadow : ModuleCtx -> Bool -> List Decl -> Unit
 ffiCheckExternsShadow _mctx False _ = ()
-ffiCheckExternsShadow mctx True ds = ffiCheckShadowGo mctx (externDecls ds)
+ffiCheckExternsShadow mctx True ds =
+  each
+    (ffiCheckShadow mctx (omFromNames (exportedValueNames ds) omEmpty))
+    (externDecls ds)
 
-ffiCheckShadowGo : ModuleCtx -> List Decl -> Unit
-ffiCheckShadowGo _mctx [] = ()
-ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: rest) =
+-- [exported] holds the values the module exports.
+ffiCheckShadow : ModuleCtx -> OrdMap Unit -> Decl -> Unit
+ffiCheckShadow mctx exported (DExtern (ExternDecl { edName = n, edTy = ty, ... })) =
   match generatedExternSpelling n
     Some written => match omLookup n mctx.mcGraph.builtinExternNamesRef.value
       Some (cat, _) if ffiSigAlphaEqual mctx cat ty => ()
@@ -336,7 +343,17 @@ ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: 
           (ffiGeneratedNameMsg written)
     None => match omLookup n mctx.mcGraph.builtinExternNamesRef.value
       Some (cat, _) => match ffiSigInstance mctx cat ty
-        Some _ => ()
+        -- A built-in is found by its spelling, by the checker, the emitters
+        -- and both interpreters.  An exported redeclaration could be imported
+        -- under another spelling, which names another built-in or none; the
+        -- catalog exports none of its own for the same reason.
+        Some _ =>
+          if omHasKey n exported then
+            pushTypeErrorAt
+              mctx
+              TFfiBuiltinShadow
+              (firstTyLoc ty)
+              (ffiBuiltinExportMsg n)
         None =>
           let (builtin, claim) = match qualifyWritten anyScope [cat, ty]
             [b, c] => (ppTy b, ppTy c)
@@ -347,8 +364,7 @@ ffiCheckShadowGo mctx ((DExtern (ExternDecl { edName = n, edTy = ty, ... })) :: 
             (firstTyLoc ty)
             (ffiShadowMsg n builtin claim)
       None => ()
-  ffiCheckShadowGo mctx rest
-ffiCheckShadowGo mctx (_ :: rest) = ffiCheckShadowGo mctx rest
+ffiCheckShadow _mctx _ _ = ()
 
 -- The substitution under which `decl` is the catalog signature `cat` with
 -- some of its variables fixed, or `None` when it is not. A catalog type, row
@@ -1022,9 +1038,10 @@ declExternNames decls = map fst (directExternSigs decls)
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWrittenIn" false) (mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false) (mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "effParamNames" false) (mem "externRowCons" false) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
-(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiCatalogNarrowMsg" false) (mem "ffiCatalogTailMsg" false) (mem "ffiDeclarationDiags" false) (mem "ffiGeneratedNameMsg" false) (mem "ffiNonCrossableMsg" false) (mem "ffiShadowMsg" false))))
+(DUse false (UseGroup ("types" "ffi_bindings") ((mem "ffiBuiltinExportMsg" false) (mem "FfiDiag" true) (mem "ffiCatalogNarrowMsg" false) (mem "ffiCatalogTailMsg" false) (mem "ffiDeclarationDiags" false) (mem "ffiGeneratedNameMsg" false) (mem "ffiNonCrossableMsg" false) (mem "ffiShadowMsg" false))))
 (DUse false (UseGroup ("list") ((mem "range" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "exportedValueNames" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "generatedExternSpelling" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "lookupAssocI" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -1065,11 +1082,10 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiIsBuiltinExternName" ((PVar "gctx") (PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value")))
 (DTypeSig true "ffiCheckExternsShadow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "ffiCheckExternsShadow" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
-(DFunDef false "ffiCheckExternsShadow" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "ffiCheckShadowGo") (EVar "mctx")) (EApp (EVar "externDecls") (EVar "ds"))))
-(DTypeSig false "ffiCheckShadowGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "ffiCheckShadowGo" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "ffiCheckShadowGo" ((PVar "mctx") (PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true)) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "generatedExternSpelling") (EVar "n")) (arm (PCon "Some" (PVar "written")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) ((GBool (EApp (EApp (EApp (EVar "ffiSigAlphaEqual") (EVar "mctx")) (EVar "cat")) (EVar "ty")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "ffiGeneratedNameMsg") (EVar "written")))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) () (EMatch (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "cat")) (EVar "ty")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "builtin") (PVar "claim")) (EMatch (EApp (EApp (EVar "qualifyWritten") (EVar "anyScope")) (EListLit (EVar "cat") (EVar "ty"))) (arm (PList (PVar "b") (PVar "c")) () (ETuple (EApp (EVar "ppTy") (EVar "b")) (EApp (EVar "ppTy") (EVar "c")))) (arm PWild () (ETuple (EApp (EVar "ppTy") (EVar "cat")) (EApp (EVar "ppTy") (EVar "ty")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "ffiShadowMsg") (EVar "n")) (EVar "builtin")) (EVar "claim")))))))) (arm (PCon "None") () (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "ffiCheckShadowGo") (EVar "mctx")) (EVar "rest")))))
-(DFunDef false "ffiCheckShadowGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckShadowGo") (EVar "mctx")) (EVar "rest")))
+(DFunDef false "ffiCheckExternsShadow" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "each") (EApp (EApp (EVar "ffiCheckShadow") (EVar "mctx")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "exportedValueNames") (EVar "ds"))) (EVar "omEmpty")))) (EApp (EVar "externDecls") (EVar "ds"))))
+(DTypeSig false "ffiCheckShadow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Decl") (TyCon "Unit")))))
+(DFunDef false "ffiCheckShadow" ((PVar "mctx") (PVar "exported") (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true))) (EMatch (EApp (EVar "generatedExternSpelling") (EVar "n")) (arm (PCon "Some" (PVar "written")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) ((GBool (EApp (EApp (EApp (EVar "ffiSigAlphaEqual") (EVar "mctx")) (EVar "cat")) (EVar "ty")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "ffiGeneratedNameMsg") (EVar "written")))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) () (EMatch (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "cat")) (EVar "ty")) (arm (PCon "Some" PWild) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "ffiBuiltinExportMsg") (EVar "n"))) (ELit LUnit))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "builtin") (PVar "claim")) (EMatch (EApp (EApp (EVar "qualifyWritten") (EVar "anyScope")) (EListLit (EVar "cat") (EVar "ty"))) (arm (PList (PVar "b") (PVar "c")) () (ETuple (EApp (EVar "ppTy") (EVar "b")) (EApp (EVar "ppTy") (EVar "c")))) (arm PWild () (ETuple (EApp (EVar "ppTy") (EVar "cat")) (EApp (EVar "ppTy") (EVar "ty")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "ffiShadowMsg") (EVar "n")) (EVar "builtin")) (EVar "claim")))))))) (arm (PCon "None") () (ELit LUnit))))))
+(DFunDef false "ffiCheckShadow" ((PVar "_mctx") PWild PWild) (ELit LUnit))
 (DTypeSig false "ffiSigInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))))))))
 (DFunDef false "ffiSigInstance" ((PVar "mctx") (PVar "cat") (PVar "decl")) (EApp (EApp (EApp (EApp (EVar "ffiMatchSpine") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "cat")) (EVar "decl")) (EApp (EVar "Some") (EApp (EApp (EVar "ffiBinderSeed") (EApp (EVar "namedArgOrder") (EVar "cat"))) (EApp (EVar "namedArgOrder") (EApp (EApp (EVar "signatureSpine") (EVar "mctx")) (EVar "decl")))))))
 (DTypeSig true "ffiSigAlphaEqual" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool")))))
@@ -1204,9 +1220,10 @@ declExternNames decls = map fst (directExternSigs decls)
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWrittenIn" false) (mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false) (mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "effParamNames" false) (mem "externRowCons" false) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
-(DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiCatalogNarrowMsg" false) (mem "ffiCatalogTailMsg" false) (mem "ffiDeclarationDiags" false) (mem "ffiGeneratedNameMsg" false) (mem "ffiNonCrossableMsg" false) (mem "ffiShadowMsg" false))))
+(DUse false (UseGroup ("types" "ffi_bindings") ((mem "ffiBuiltinExportMsg" false) (mem "FfiDiag" true) (mem "ffiCatalogNarrowMsg" false) (mem "ffiCatalogTailMsg" false) (mem "ffiDeclarationDiags" false) (mem "ffiGeneratedNameMsg" false) (mem "ffiNonCrossableMsg" false) (mem "ffiShadowMsg" false))))
 (DUse false (UseGroup ("list") ((mem "range" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "exportedValueNames" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "generatedExternSpelling" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "lookupAssocI" false) (mem "ppTy" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -1247,11 +1264,10 @@ declExternNames decls = map fst (directExternSigs decls)
 (DFunDef false "ffiIsBuiltinExternName" ((PVar "gctx") (PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value")))
 (DTypeSig true "ffiCheckExternsShadow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
 (DFunDef false "ffiCheckExternsShadow" ((PVar "_mctx") (PCon "False") PWild) (ELit LUnit))
-(DFunDef false "ffiCheckExternsShadow" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EVar "ffiCheckShadowGo") (EVar "mctx")) (EApp (EVar "externDecls") (EVar "ds"))))
-(DTypeSig false "ffiCheckShadowGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "ffiCheckShadowGo" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "ffiCheckShadowGo" ((PVar "mctx") (PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true)) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "generatedExternSpelling") (EVar "n")) (arm (PCon "Some" (PVar "written")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) ((GBool (EApp (EApp (EApp (EVar "ffiSigAlphaEqual") (EVar "mctx")) (EVar "cat")) (EVar "ty")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "ffiGeneratedNameMsg") (EVar "written")))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) () (EMatch (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "cat")) (EVar "ty")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "builtin") (PVar "claim")) (EMatch (EApp (EApp (EVar "qualifyWritten") (EVar "anyScope")) (EListLit (EVar "cat") (EVar "ty"))) (arm (PList (PVar "b") (PVar "c")) () (ETuple (EApp (EVar "ppTy") (EVar "b")) (EApp (EVar "ppTy") (EVar "c")))) (arm PWild () (ETuple (EApp (EVar "ppTy") (EVar "cat")) (EApp (EVar "ppTy") (EVar "ty")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "ffiShadowMsg") (EVar "n")) (EVar "builtin")) (EVar "claim")))))))) (arm (PCon "None") () (ELit LUnit)))))) (DoExpr (EApp (EApp (EVar "ffiCheckShadowGo") (EVar "mctx")) (EVar "rest")))))
-(DFunDef false "ffiCheckShadowGo" ((PVar "mctx") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "ffiCheckShadowGo") (EVar "mctx")) (EVar "rest")))
+(DFunDef false "ffiCheckExternsShadow" ((PVar "mctx") (PCon "True") (PVar "ds")) (EApp (EApp (EDictApp "each") (EApp (EApp (EVar "ffiCheckShadow") (EVar "mctx")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "exportedValueNames") (EVar "ds"))) (EVar "omEmpty")))) (EApp (EVar "externDecls") (EVar "ds"))))
+(DTypeSig false "ffiCheckShadow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Decl") (TyCon "Unit")))))
+(DFunDef false "ffiCheckShadow" ((PVar "mctx") (PVar "exported") (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edTy" (PVar "ty"))) true))) (EMatch (EApp (EVar "generatedExternSpelling") (EVar "n")) (arm (PCon "Some" (PVar "written")) () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) ((GBool (EApp (EApp (EApp (EVar "ffiSigAlphaEqual") (EVar "mctx")) (EVar "cat")) (EVar "ty")))) (ELit LUnit)) (arm PWild () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "ffiGeneratedNameMsg") (EVar "written")))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "builtinExternNamesRef") "value")) (arm (PCon "Some" (PTuple (PVar "cat") PWild)) () (EMatch (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "cat")) (EVar "ty")) (arm (PCon "Some" PWild) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "ffiBuiltinExportMsg") (EVar "n"))) (ELit LUnit))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "builtin") (PVar "claim")) (EMatch (EApp (EApp (EVar "qualifyWritten") (EVar "anyScope")) (EListLit (EVar "cat") (EVar "ty"))) (arm (PList (PVar "b") (PVar "c")) () (ETuple (EApp (EVar "ppTy") (EVar "b")) (EApp (EVar "ppTy") (EVar "c")))) (arm PWild () (ETuple (EApp (EVar "ppTy") (EVar "cat")) (EApp (EVar "ppTy") (EVar "ty")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TFfiBuiltinShadow")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EApp (EApp (EVar "ffiShadowMsg") (EVar "n")) (EVar "builtin")) (EVar "claim")))))))) (arm (PCon "None") () (ELit LUnit))))))
+(DFunDef false "ffiCheckShadow" ((PVar "_mctx") PWild PWild) (ELit LUnit))
 (DTypeSig false "ffiSigInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))))))))
 (DFunDef false "ffiSigInstance" ((PVar "mctx") (PVar "cat") (PVar "decl")) (EApp (EApp (EApp (EApp (EVar "ffiMatchSpine") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "cat")) (EVar "decl")) (EApp (EVar "Some") (EApp (EApp (EVar "ffiBinderSeed") (EApp (EVar "namedArgOrder") (EVar "cat"))) (EApp (EVar "namedArgOrder") (EApp (EApp (EVar "signatureSpine") (EVar "mctx")) (EVar "decl")))))))
 (DTypeSig true "ffiSigAlphaEqual" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool")))))

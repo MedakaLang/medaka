@@ -394,6 +394,24 @@ test "writeFile cannot be redeclared with an empty effect row" = expectCheckReje
     "foreign declaration `writeFile` redeclares a built-in with a narrower effect row",
   ]
 
+test "a builtin redeclaration is not exported" = expectCheckReject (fixture
+  "ffi_catalog_export_reject.mdk") [
+  "foreign declaration `readFile` redeclares a built-in and exports it",
+]
+
+test "a builtin redeclaration keeps the bound its argument names" = expectAll [
+  expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
+    "ffi_catalog_bound_reject.mdk:3:",
+    "foreign declaration `readFile` redeclares a built-in that is held to the bound of its argument",
+    "`(path : String) -> <FileRead path> Result String String`",
+  ],
+  expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
+    "ffi_catalog_bound_reject.mdk:5:",
+    "foreign declaration `rename` redeclares a built-in that is held to the bound of its argument",
+  ],
+  expectCheckAccept (fixture "ffi_catalog_bound_wider_accept.mdk"),
+]
+
 test "a builtin redeclaration may preserve the catalog effect row" =
   expectCheckAccept (fixture "ffi_catalog_honest_accept.mdk")
 

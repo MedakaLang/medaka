@@ -402,6 +402,11 @@ binderTypeMsg n ty =
   "named argument `\{n}` has type `\{ty}`, but an effect atom names it as an authority, and only a `String` argument can be one; give `\{n}` the type `String` or write the label bare"
 
 export
+externGrantMsg : String -> String -> String
+externGrantMsg n want =
+  "foreign declaration `\{n}` redeclares a built-in that is held to the bound of its argument, and this signature does not carry that bound; declare it at the built-in's signature, `\{want}`"
+
+export
 binderDomainMsg : String -> String
 binderDomainMsg n =
   "authority `\{n}` is used at labels from different domains, and one authority has one domain; name a second binder for the other label"
