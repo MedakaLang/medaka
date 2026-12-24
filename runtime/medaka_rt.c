@@ -4852,6 +4852,20 @@ static int mdk_confine_standing(char *dir) {
   }
 }
 
+/* The write rule for the entry `path`, a canonical path of what is no
+ * directory: the directory that holds it, since making, removing or replacing
+ * a name is a write to its directory.  An entry of `/` is the file that is
+ * there and no more, since its directory is every file. */
+static int mdk_confine_entry(const char *path, uint64_t rights) {
+  char dir[PATH_MAX];
+  struct stat st;
+  memcpy(dir, path, strlen(path) + 1);
+  mdk_confine_holder(dir);
+  if (strcmp(dir, "/")) return mdk_confine_directory(dir, rights, 1);
+  if (lstat(path, &st) != 0 || S_ISLNK(st.st_mode)) return 1;
+  return mdk_confine_directory(path, rights, 1);
+}
+
 /* The rule for one file element of the label `label` ('r', 'w' or 'x'),
  * whose rights are `rights`.
  *
@@ -4866,8 +4880,17 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
   struct mdk_element_form form;
   struct stat st;
   int write = label == 'w';
-  mdk_element_resolve(elem, (long long)strlen(elem), 0, &form);
+  mdk_element_resolve(elem, (long long)strlen(elem), write, &form);
   if (form.kind == 0) return mdk_confine_directory("/", rights, write);
+  /* An exact write element that names a symbolic link admits removing the
+   * link and putting another in its place, which is a write to the directory
+   * that holds the link, wherever the link leads and whether or not it leads
+   * anywhere. */
+  if (write && form.kind == 2 && form.has_named &&
+      !(form.has_followed && !strcmp(form.named, form.followed)) &&
+      lstat(form.named, &st) == 0 && S_ISLNK(st.st_mode) &&
+      !mdk_confine_entry(form.named, rights))
+    return 0;
   if (!form.has_followed) return 1;
   if (form.kind == 1) {
     mdk_confine_holder(form.followed);
@@ -4887,8 +4910,7 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
     /* A directory named exactly is the one name: its holder would take the
      * right to write for everything beside it. */
     if (directory) return 1;
-    mdk_confine_holder(form.followed);
-    return mdk_confine_directory(form.followed, rights, 1);
+    return mdk_confine_entry(form.followed, rights);
   }
   if (!directory && mdk_confine_writes(form.followed, 0)) {
     char dir[PATH_MAX];
@@ -5419,6 +5441,38 @@ static int mdk_scratch_file(const char *name) {
   return -1;
 }
 #endif
+
+/* A file the runtime stages in: a temporary file at `path`, a template that
+ * ends `XXXXXX`, else a file no path names, with `path` empty.
+ *
+ * A profile may let a process make a file in the temporary directory and not
+ * read it back.  The kernel judges the open after it has made the name, so
+ * the open is refused and the empty file stays.  The name is this call's:
+ * one that was there already answers that it exists.  So a refused name is
+ * removed, which `mkstemp` cannot do, since not every C library says which
+ * name it tried. */
+static int mdk_temp_file(char *path, const char *name) {
+  static const char letters[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+  static unsigned long drawn;
+  char *suffix = path + strlen(path) - 6;
+  for (int tries = 0; tries < 64; tries++) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    unsigned long seed = (unsigned long)now.tv_nsec ^ ((unsigned long)now.tv_sec << 20) ^
+                         ((unsigned long)getpid() << 8) ^ (drawn += 0x9e3779b97f4a7c15UL);
+    for (int i = 0; i < 6; i++) {
+      seed = seed * 6364136223846793005UL + 1442695040888963407UL;
+      suffix[i] = letters[(seed >> 33) % (sizeof letters - 1)];
+    }
+    int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (fd >= 0) return fd;
+    if (errno == EEXIST) continue;
+    if (errno == EACCES) unlink(path);
+    break;
+  }
+  path[0] = '\0';
+  return mdk_scratch_file(name);
+}
 
 int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long grant) {
   if (mdk_file_bound_active(kind, grant)) return 0;
@@ -6485,11 +6539,11 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
   }
   FILE *source = mdk_held_stream(source_fd, "rb");
   if (!source) return mdk_err_errno_path(errno, src);
-  FILE *staged = tmpfile();
-  if (!staged) {
-    int scratch = mdk_scratch_file("mdk_copy");
-    if (scratch >= 0 && !(staged = fdopen(scratch, "w+b"))) close(scratch);
-  }
+  char staging[] = "/tmp/mdk_copy_XXXXXX";
+  int scratch = mdk_temp_file(staging, "mdk_copy");
+  if (scratch >= 0 && staging[0]) unlink(staging);
+  FILE *staged = scratch >= 0 ? fdopen(scratch, "w+b") : NULL;
+  if (!staged && scratch >= 0) close(scratch);
   if (!staged) {
     int failure = errno ? errno : EIO;
     fclose(source);
@@ -7217,12 +7271,7 @@ typedef struct {
 
 /* A file for one stream of a child: a temporary file at `path`, else one no
  * path names, with `path` empty. */
-static int mdk_cmd_capture(char *path, const char *name) {
-  int fd = mkstemp(path);
-  if (fd >= 0) return fd;
-  path[0] = '\0';
-  return mdk_scratch_file(name);
-}
+static int mdk_cmd_capture(char *path, const char *name) { return mdk_temp_file(path, name); }
 
 /* Lets go of one capture file, opened as `fd` when it is still open. */
 static void mdk_cmd_capture_drop(const char *path, int fd) {
