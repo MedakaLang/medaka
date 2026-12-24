@@ -107,7 +107,8 @@ test_eval_ported.mdk — 18 diagnostics under --allow-internal, + 6 policy rows 
         is representationally its payload, and untyped eval's arg-tag dispatch then finds
         `Num Int` / the data `Generic`.  That is exactly the eval-vs-check divergence this
         corpus exists to pin.  REMOVED 2026-12-22 with the exemption (#1445): `medaka test`
-        no longer runs a file `medaka check` rejects.  The #1461 must-fail fixture pins both.
+        no longer runs a file `medaka check` rejects.  `Generic` is back: a newtype derives
+        what a `data` does (#1461).
 
 129:33  'factLR'   is bound by 'let rec' but its right-hand side is not a function         (D)
 129:33  'isEvenLR' — same                                                                 (D)

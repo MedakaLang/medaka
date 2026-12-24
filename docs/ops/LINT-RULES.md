@@ -35,6 +35,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-prefer-assign-op`](#rule-prefer-assign-op) | universal | style | gated | fixable | file |
 | [`rule-let-underscore-unit`](#rule-let-underscore-unit) | universal | style | gated | fixable | file |
 | [`rule-discarded-result`](#rule-discarded-result) | universal | style | gated | not-fixable | file |
+| [`rule-foldable-on-result`](#rule-foldable-on-result) | universal | suspicious | gated | not-fixable | file |
 | [`rule-promissory-reader`](#rule-promissory-reader) | internal | style | gated | not-fixable | file |
 | [`rule-orelse-staircase`](#rule-orelse-staircase) | universal | complexity | gated | not-fixable | file |
 | [`rule-clone-type`](#rule-clone-type) | universal | style | baselined | not-fixable | file |
@@ -398,9 +399,9 @@ After:
 
 ## rule-unused-local
 
-a `let` binder that nothing reads
+a `let` or `<-` binder that nothing reads
 
-A `let` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` in `do` code and a bare statement elsewhere. Only plain and `do` `let` binders are checked; parameter, lambda, match-arm and `<-` bind binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.
+A `let` or `<-` binder that no use resolves to is either dead work or a missed use. Delete the binding if the bound expression has no effect, or use the name if it was meant to be read. A name starting with `_` is not reported; the intended discard is `let _ =` or `_ <-` in `do` code and a bare statement elsewhere. Only `let` binders and the `<-` binders of a `do` block are checked; parameter, lambda, match-arm and guard binders are not. The finding is only suggested, never fixed, because the bound expression may run an effect.
 
 ```
 Before:
@@ -477,6 +478,21 @@ Before:
 After:
   bestEffort "the scratch file is advisory" (writeFile path text)
   next ()
+```
+
+## rule-foldable-on-result
+
+a function of a `Foldable` container (`length`, `any`, `fold`, `sum`, ...) called on a Result, which holds one element or none. Match on the Result or propagate its error first
+
+`Result e` is `Foldable`: an `Ok` holds one element and an `Err` holds none. So `length (parseRows text)`, where `parseRows` returns `Result String (List Row)`, typechecks and answers 1 or 0, never the number of rows, and a failure reads as an empty container. The call is reported when the function takes its container by a `Foldable` constraint (a method of `Foldable`, or a function signed `Foldable t => ...`) and the argument in that position is an `Ok` or `Err`, or a saturated call whose declared result is a `Result`; a call written with `|>` is read the same way. A name, a field and any other expression whose type is only inferred are not reported, and neither is an `Option`, whose reading as zero or one element is a documented use.
+
+```
+Before:
+  println (length (parseRows text))
+After:
+  match parseRows text
+    Ok rows => println (length rows)
+    Err e => ePutStrLn e
 ```
 
 ## rule-promissory-reader

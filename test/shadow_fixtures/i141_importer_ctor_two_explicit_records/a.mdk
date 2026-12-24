@@ -1,0 +1,4 @@
+public export data MethodRow = MethodRow {
+  slot : Int,
+  name : String,
+}

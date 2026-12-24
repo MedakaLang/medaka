@@ -34,6 +34,9 @@
 # With that fixed the WHOLE front-end now VALIDATES.
 # So this gate's hard assertion is PARSE + zero-missing-defs + VALIDATE (validate now
 # fatal by default; set REQUIRE_VALIDATE=0 to demote it back to a report).
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

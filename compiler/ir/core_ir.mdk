@@ -63,7 +63,8 @@ import frontend.ast.{
   noBinderId,
 }
 import support.ordmap.{
-  OrdMap, omEmpty, omFromPairs, omInsert, omLookup, omMapValues
+  OrdMap, omEmpty, omFromPairs, omInsert, omLookup, omMapValues, omKeys, omSize,
+  omHasKey
 }
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
@@ -648,12 +649,36 @@ public export data LinkedRows = LinkedRows {
   -- carries its name (`unitTag`).
   linkedUnit : Option String,
   -- The functions and impl entries the units before this one expose, as their
-  -- owners optimised them (`exposeBodies`): a function by its Core name, an
-  -- instance's entries of one method by `entryArityKey`, in clause order.  A
-  -- pass that copies a callee's body reads a callee its program does not hold
-  -- from here, as GHC reads an unfolding from an interface.
-  linkedBodies : OrdMap CBind,
-  linkedEntryBodies : OrdMap (List CImplEntry),
+  -- owners optimised them (`exposeBodies`).  A pass that copies a callee's
+  -- body reads a callee its program does not hold from here, as GHC reads an
+  -- unfolding from an interface (`linkedBody`, `linkedEntryBody`).
+  linkedExposed : ExposedBodies,
+}
+
+-- The bodies other units expose to a unit: a function by its Core name, an
+-- instance's entries of one method by `entryArityKey`, in clause order.  The
+-- type is abstract, so `linkedBody` and `linkedEntryBody` are the only readers
+-- of a body and each read is noted where the rows carry a note (`notingReads`).
+-- A unit's key holds the bodies its lowering asked for, found or not, and no
+-- other (`tools.emit_units`): a body read any other way would be one the key
+-- does not hold.
+export data ExposedBodies = ExposedBodies {
+  exFunctions : OrdMap CBind,
+  exEntries : OrdMap (List CImplEntry),
+  exReads : Option BodyReads,
+}
+
+-- The names asked of `linkedBody` and the keys asked of `linkedEntryBody`.
+data BodyReads = BodyReads {
+  readFunctions : Ref (OrdMap Unit),
+  readEntries : Ref (OrdMap Unit),
+}
+
+noBodies : ExposedBodies
+noBodies = ExposedBodies {
+  exFunctions = omEmpty,
+  exEntries = omEmpty,
+  exReads = None,
 }
 
 -- The rows' tables: each binding's physical arity and leading dictionary count
@@ -675,7 +700,7 @@ linkedRowsOf : List LinkedBinding ->
   LinkedRows
 linkedRowsOf bindings instances unfoldings =
   let byName =
-    fold (acc (b : LinkedBinding) => omInsert b.lbName b acc) omEmpty bindings
+    omFromPairs (map ((b : LinkedBinding) => (b.lbName, b)) bindings) omEmpty
   LinkedRows {
     linkedBindings = bindings,
     linkedInstances = instances,
@@ -687,27 +712,84 @@ linkedRowsOf bindings instances unfoldings =
       ltLeast = fold leastLinkedArity omEmpty instances,
     },
     linkedUnit = None,
-    linkedBodies = omEmpty,
-    linkedEntryBodies = omEmpty,
+    linkedExposed = noBodies,
   }
 
 -- [rows] with the functions [binds] and the impl entries [entries] exposed.
 export
 exposeBodies : LinkedRows -> List CBind -> List CImplEntry -> LinkedRows
-exposeBodies rows binds entries = { rows |
-  linkedBodies =
-    fold
-      (acc (b@(CBind name _ _ _)) => omInsert name b acc)
-      rows.linkedBodies
-      binds,
-  linkedEntryBodies =
-    fold
-      (acc ent =>
-        let key = entryArityKey (entryMethod ent) (entryKey ent)
-        omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
-      rows.linkedEntryBodies
-      entries,
-}
+exposeBodies rows binds entries =
+  let exposed = rows.linkedExposed
+  { rows |
+    linkedExposed = { exposed |
+      exFunctions =
+        omFromPairs
+          (map ((b@(CBind name _ _ _)) => (name, b)) binds)
+          exposed.exFunctions,
+      exEntries =
+        fold
+          (acc ent =>
+            let key = entryArityKey (entryMethod ent) (entryKey ent)
+            omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
+          exposed.exEntries
+          entries,
+    },
+  }
+
+-- [rows] noting every body asked of them from here on.
+export
+notingReads : LinkedRows -> LinkedRows
+notingReads rows =
+  let exposed = rows.linkedExposed
+  { rows |
+    linkedExposed = { exposed |
+      exReads = Some BodyReads {
+        readFunctions = Ref omEmpty,
+        readEntries = Ref omEmpty,
+      },
+    },
+  }
+
+-- The function names and the entry keys asked of [rows] since `notingReads`,
+-- each in order; none of either where the rows carry no note.
+export
+bodyReads : LinkedRows -> (List String, List String)
+bodyReads rows = match rows.linkedExposed.exReads
+  Some reads => (omKeys !reads.readFunctions, omKeys !reads.readEntries)
+  None => ([], [])
+
+-- The body another unit exposes for the function [f], when one does.
+export
+linkedBody : LinkedRows -> String -> Option CBind
+linkedBody rows f =
+  let exposed = rows.linkedExposed
+  noteRead (map (reads => (reads : BodyReads).readFunctions) exposed.exReads) f
+  omLookup f exposed.exFunctions
+
+-- The entries another unit exposes under the key [key] (`entryArityKey`), in
+-- clause order, when one does.
+export
+linkedEntryBody : LinkedRows -> String -> Option (List CImplEntry)
+linkedEntryBody rows key =
+  let exposed = rows.linkedExposed
+  noteRead (map (reads => (reads : BodyReads).readEntries) exposed.exReads) key
+  omLookup key exposed.exEntries
+
+-- Whether a reader may skip its reads: no unit exposes a body, and the reads
+-- are not noted.  A reader that skips them under `notingReads` would leave
+-- out of the note the names it would have asked for, and a body that came to
+-- be exposed under one of them would then go unseen by the note's user.
+export
+exposesNothing : LinkedRows -> Bool
+exposesNothing rows =
+  isNone rows.linkedExposed.exReads
+    && omSize rows.linkedExposed.exFunctions == 0
+    && omSize rows.linkedExposed.exEntries == 0
+
+noteRead : Option (Ref (OrdMap Unit)) -> String -> Unit
+noteRead None _ = ()
+noteRead (Some asked) name =
+  if omHasKey name !asked then () else asked := omInsert name () !asked
 
 -- [rows] for the unit that module [mid] is (`LinkedRows.linkedUnit`).
 export

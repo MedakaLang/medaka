@@ -1,5 +1,6 @@
 // headers_rules_test.mjs — which paths receive COOP/COEP under playground/_headers.
 // Usage: node playground/headers_rules_test.mjs
+// test/wasm_host_probes_test.mdk runs it.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, posix } from 'node:path';
@@ -33,7 +34,10 @@ for (const rel of seen)
 for (const p of ['/blog/pds', '/blog/index.html', '/guide/00-introduction.html', '/advanced/index.html', '/stdlib/index.html', '/dist/x.mdk'])
   check(`${p} gets neither`, get(p, 'Cross-Origin-Opener-Policy').length === 0
     && get(p, 'Cross-Origin-Embedder-Policy').length === 0);
-check('/dist/x.mdk keeps Content-Type', get('/dist/x.mdk', 'Content-Type').join() === 'text/plain; charset=utf-8');
+// Cloudflare compresses only the types on its list, and the default for these
+// extensions, application/octet-stream, is not on it.
+for (const p of ['/dist/core.mdk', '/dist/crypto/sha256.mdk', '/dist/core.mdki', '/dist/compiler_fingerprint.txt'])
+  check(`${p} is served as text, so compressed`, get(p, 'Content-Type').join() === 'text/plain; charset=utf-8');
 for (const p of ['/', '/index.html', '/worker.js', '/blog/pds', '/guide/00-introduction.html', '/dist/x.mdk'])
   console.log(p, '->', JSON.stringify(headersFor(rules, p)));
 process.exit(bad ? 1 : 0);

@@ -11,7 +11,7 @@
 -- `valueSpanLoc`).
 -- The operator rows pair operands of different types, so an operator that stops unifying them
 -- reports no mismatch, and read the obligations the operators record where the prelude's
--- classes are present (`withObligations`). Each test builds the module record and the
+-- classes are present (`withObligationsUnder`). Each test builds the module record and the
 -- environment it reads and drives the recursion below the entry module. Three properties run
 -- over generated programs: a name in a chain of lambdas means its innermost binder, an argument
 -- flows into the parameter at its position, and a field read after an update has the type its
@@ -44,6 +44,7 @@ import list.{drop, unique, range, reverse, sort, zip}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
 import types.tc_env.{
+  builtinClassName,
   envFor,
   extendVar,
 }
@@ -102,6 +103,7 @@ import types.tc_test_support.{
 
 import types.evidence.{ScopeId(..)}
 import types.tc_types.{
+  BuiltinClass(..),
   MarkCtx(..),
   ModuleCtx(..),
   ModuleMarking(..),
@@ -453,6 +455,35 @@ checksOf arms codes =
   let _ = envWithData m shapes
   checkMatchChecks m tyT arms
   expectEqual codes (warningCodes m)
+
+test "a wildcard arm is unreachable once every constructor heads an arm, and not before" = expectAll
+  [
+    checksOf [armOf "Ta", wildArm] [],
+    checksOf [wildArm, wildArm] ["W-UNREACHABLE-ARM"],
+    checksOf [armOf "Ta", wildArm, wildArm] ["W-UNREACHABLE-ARM"],
+    checksOf [armOf "Ta", armOf "Ta", wildArm] ["W-UNREACHABLE-ARM"],
+    warnsOver "Bool" "main = match True\n  True => 'a'\n  _ => 'b'\n" [],
+    warnsOver "Int" "main = match 1\n  1 => 'a'\n  2 => 'b'\n  _ => 'c'\n" [],
+    warnsOver "a pair" "main = match (Ta, Tb)\n  (x, y) => 'a'\n  _ => 'c'\n" [
+      "W-UNREACHABLE-ARM",
+    ],
+    warnsOver
+      "a pair"
+      "main = match (Ta, Tb)\n  (Ta, y) => 'a'\n  _ => 'c'\n"
+      [],
+  ]
+
+wildArm : Arm
+wildArm = Arm PWild [] (ELit LUnit)
+
+-- The codes of the warnings inferring `main` of [src] pushes; [what] names the scrutinee.
+warnsOver : String -> String -> List String -> Expectation
+warnsOver what src codes =
+  let m = scopedWith shapes
+  let env = envWithData m shapes
+  withMain m src (e =>
+    let _ = infer env e
+    expectEqual (what, codes) (what, warningCodes m))
 
 test "an arm with a guard does not cover its constructor" = expectAll [
   checksOf
@@ -924,30 +955,52 @@ test "a bang on a Bool is rejected by code, naming `not`" = expectAll [
 ]
 
 -- The operator obligations [src] records, as a count, in a module where the prelude's
--- `Num`, `Eq`, `Ord` and `Semigroup` are present; without them an operator records none.
-withObligations : String -> (Int -> Expectation) -> Expectation
-withObligations src k =
+-- classes [present] are there and the others are not; an operator records none without
+-- its own.
+withObligationsUnder : List BuiltinClass ->
+  String ->
+  (Int -> Expectation) ->
+  Expectation
+withObligationsUnder present src k =
   let m = scopedWith shapes
   let seeded = m.mcGraph.crossRun.builtinClassesRef.value
+  let has = c => any (p => builtinClassName p == builtinClassName c) present
   m.mcGraph.crossRun.builtinClassesRef := { seeded |
-    bcNumPresent = True,
-    bcEqPresent = True,
-    bcOrdPresent = True,
-    bcSemigroupPresent = True,
+    bcNumPresent = has BNum,
+    bcEqPresent = has BEq,
+    bcOrdPresent = has BOrd,
+    bcSemigroupPresent = has BSemigroup,
   }
   let env = envWithData m shapes
   withMain m src (e =>
     let _ = infer env e
     k (listLen (wAll m.mcCells.implObls)))
 
-test "each arithmetic, comparison and unary operator records one obligation on its operand" = expectAll
-  [
-    withObligations "main = x => -x" (n => expectEqual 1 n),
-    withObligations "main = x => x + x" (n => expectEqual 1 n),
-    withObligations "main = x => x == x" (n => expectEqual 1 n),
-    withObligations "main = x => x < x" (n => expectEqual 1 n),
-    withObligations "main = x => x ++ x" (n => expectEqual 1 n),
-  ]
+operatorClasses : List BuiltinClass
+operatorClasses = [BNum, BEq, BOrd, BSemigroup]
+
+test "an operator records one obligation on its operand when its own class is there, and none beside the others" =
+  expectEach
+    (map
+      ((src, own) =>
+        let name = builtinClassName own
+        let others = filter (c => builtinClassName c /= name) operatorClasses
+        (
+          "\{src} asks \{name}",
+          expectAll [
+            withObligationsUnder operatorClasses src (n => expectEqual 1 n),
+            withObligationsUnder [own] src (n => expectEqual 1 n),
+            withObligationsUnder others src (n => expectEqual 0 n),
+          ],
+        ))
+      [
+        ("main = x => -x", BNum),
+        ("main = x => x + x", BNum),
+        ("main = x => x == x", BEq),
+        ("main = x => x /= x", BEq),
+        ("main = x => x < x", BOrd),
+        ("main = x => x ++ x", BSemigroup),
+      ])
 
 -- ── wide literals ─────────────────────────────────────────────────────────
 

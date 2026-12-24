@@ -31,6 +31,8 @@ import ir.core_ir.{
   givenNames,
   instanceWord,
   leadingDictParams,
+  linkedBody,
+  linkedEntryBody,
 }
 import ir.core_walk.{
   armChildren,
@@ -615,13 +617,13 @@ lookupFunction inliner scope f =
     None => foreignFunction inliner f
 
 -- The callee a function of another unit is, from the body its unit exposes
--- (`LinkedRows.linkedBodies`).  Each name is judged once.
+-- (`core_ir.linkedBody`).  Each name is judged once.
 foreignFunction : Inliner -> String -> Option Callee
 foreignFunction inliner f = match omLookup f !inliner.inForeign
   Some found => found
   None =>
     let found = do
-      bind <- omLookup f inliner.inLinked.linkedBodies
+      bind <- linkedBody inliner.inLinked f
       omLookup
         f
         (calleeRow omEmpty inliner.inTable inliner.inFacts bind omEmpty)
@@ -633,7 +635,7 @@ foreignDictCallee inliner f = match omLookup f !inliner.inForeignDict
   Some found => found
   None =>
     let found = do
-      bind <- omLookup f inliner.inLinked.linkedBodies
+      bind <- linkedBody inliner.inLinked f
       (count, stripped) <- unreadDictionaries bind
       let row =
         calleeRow omEmpty inliner.inTable inliner.inFacts stripped omEmpty
@@ -647,8 +649,8 @@ foreignEntry inliner method word =
   match omLookup key !inliner.inForeignEntries
     Some found => found
     None =>
-      let rows = inliner.inLinked.linkedEntryBodies
-      let found = match omLookup (entryArityKey method word) rows
+      let exposed = linkedEntryBody inliner.inLinked (entryArityKey method word)
+      let found = match exposed
         Some [ent] =>
           omLookup key (entryRow inliner.inFacts omEmpty ent omEmpty)
         Some ents =>

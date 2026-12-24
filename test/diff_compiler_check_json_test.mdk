@@ -10,6 +10,7 @@
    Runs under `medaka test --native`: it spawns `medaka` and reads the corpus,
    neither of which the interpreter binds. -}
 
+import json.{Json(..), get, parse}
 import string as S
 import fs.{fixtureDirs, isFile}
 import compiler_cli_test_support.{fixtureStems}
@@ -311,6 +312,54 @@ physicalJsonBuildChild dir child = match boundedVerbSeconds 300 (medakaBin ()) [
 
 test "physical refusals replace the clean build JSON envelope" =
   withScratchDir physicalJsonBuild
+
+-- The code and severity of every diagnostic of the envelope.
+codesOf : Json -> List (Option Json, Option Json)
+codesOf envelope =
+  rowsAt "files" envelope
+    |> flatMap (rowsAt "diagnostics")
+    |> map (d => (get "code" d, get "severity" d))
+
+rowsAt : String -> Json -> List Json
+rowsAt key object = match get key object
+  Some (JArray rows) => toList rows
+  _ => []
+
+-- A directory at `<out>.ll` makes the `--keep-ir` copy fail and a C compiler that
+-- answers for itself but compiles nothing fails the link, so the build has both a
+-- failure and a note.
+test "build --json reports a build-stage failure's note as its own diagnostic" = withScratchDir
+  (dir => match (
+    writeFile "\{dir}/input.mdk" "main = println \"hi\"\n",
+    makeDir "\{dir}/out.ll",
+    writeFile
+      "\{dir}/cc"
+      "#!/bin/sh\ncase \"$*\" in *.ll*|*.o*) exit 1 ;; esac\nexec clang \"$@\"\n",
+    boundedVerb "chmod" ["+x", "\{dir}/cc"],
+  )
+    (Ok (), Ok (), Ok (), Ok (0, _, _)) => match boundedVerb "env" [
+      "CC=\{dir}/cc",
+      medakaBin (),
+      "build",
+      "--json",
+      "--keep-ir",
+      "\{dir}/input.mdk",
+      "-o",
+      "\{dir}/out",
+    ]
+      Err e => fail "spawn: \{e}"
+      Ok (1, out, _) => match parse out
+        Err e => fail "not JSON: \{e}: \{out}"
+        Ok envelope =>
+          expectEqual
+            [
+              (Some (JString "R-BUILD-FAILED"), Some (JInt 1)),
+              (Some (JString "W-KEEP-IR-FAILED"), Some (JInt 2)),
+            ]
+            (codesOf envelope)
+      Ok (code, out, err) =>
+        fail "exited \{intToString code} (expected 1): \{out ++ err}"
+    _ => fail "could not write the fixture")
 
 textPhysicalRow : String -> String -> <Exec, IO> Expectation
 textPhysicalRow dir backend = match boundedVerb "env" [

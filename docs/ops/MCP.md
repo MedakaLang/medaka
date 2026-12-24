@@ -229,6 +229,20 @@ snapshot of the project: the text of its files and of the library it reads, as t
 are on disk at the call. What a name means is the reference index's answer
 (`compiler/tools/refindex.mdk`), never a match by spelling.
 
+- A **`query` of several words, or a type,** is a search by words: the declarations
+  whose name, signature and doc comment together hold the words, in the project and
+  the library unless `scope` says otherwise (`join strings separator`,
+  `List a -> Int -> Option a`). A word is an identifier of two letters or more, in any
+  case, so a type variable and an arrow are none, and a small word such as `the` is
+  left out. It is held as a whole word: a plural for its singular, and a part of a
+  camel-case name for the name, so `lines` is in `readLines` and `time` is not in
+  `timed`. A type, a query with an arrow, is looked for in signatures alone, the
+  shortest first. The answer is the declarations that hold every word, those with more
+  of them in the name first, then in the signature; when none holds all, those that
+  hold the most, if that is half or more. The library's private declarations are left
+  out. A query of one word is a part of a name first, and a search by words when no
+  name holds it. The document then carries `matchedWords`, `wordsHeld` and
+  `inSignature` (`compiler/tools/word_search.mdk`).
 - A **`handle`** (`<snapshot>:<number>:<name>`) from a search names one symbol.
   Treat it as opaque. Once a file of the project or its library has changed, or
   in another server, it is refused with the search to repeat.
@@ -279,6 +293,23 @@ are on disk at the call. What a name means is the reference index's answer
   directory below with its own `medaka.toml`, unless the project depends on it, reads
   its imports from its own place. In the compiler's repository, whose root is no
   project, search with `file: "compiler"`.
+- **An answer about a name of the library says where it is declared**
+  (`libraryDeclaration`, and a first line with the place and the source line), since
+  the library's own files are not among the references.
+- **The library below a project's directory is the library.** At the root of the
+  compiler's repository `stdlib/` is below the session's directory: its files are
+  read as the library, so `scope: "library"` finds them and its private declarations
+  and test files are left out, as they are for a project elsewhere on the disk.
+- **A name the project of a call does not declare is looked for below it.** A
+  session's directory is often above the project it works on. When a `name`, or a
+  `query` that is a part of a name, comes with no `file` and finds nothing, the
+  files of the projects below are read for it, as text: with the name in one
+  project, that project answers, and a rename by `name` is of it; with the name in
+  several, the error names them and none is opened. A word of a comment or a string
+  is no name. From the root of the compiler's repository,
+  `medaka_find {"name": "checkScope"}` answers from `compiler`. A search that stays
+  in its own project says which of the projects below have what was asked in a file
+  (`heldBelow`, and a line that starts `Not searched:`), so the next call can name one.
 
 **Memory (#850).** The server keeps the last snapshot of up to two projects: the text
 of every file and the index packed into flat arrays, not the parsed trees. After a
@@ -337,6 +368,12 @@ answer.
   document (`files`), not in the text. Should a file fail to be written, the answer
   is an error that names it: the other files are renamed already, so the project
   does not check until that one is done, and the edits of every file follow.
+- **A rename writes a formatted file formatted.** A longer name moves a line past the
+  width, so a file that was formatted before the rename, and that the edits alone
+  would leave otherwise, is written as the formatter writes it; `formatted` lists
+  those files and the text names them. A file that was not formatted before keeps
+  the edits alone, and so does a byte-pinned one. Under `dryRun` the same list says
+  which files to format after applying the edits.
 - **`medaka_check` with `fix`** formats each file where it is, and says which changed.
   A byte-pinned file, and formatted text that would not parse, are left as they are
   and make the result an error; the other files are formatted all the same.
@@ -649,9 +686,6 @@ left to other calls, so with a limit of 1 jobs are refused. At most 8 jobs wait 
 A job keeps its first 50 failures, 2000 characters of any text, and reads at most 8 MiB
 of report per file. A finished job is kept for an hour, the last 20 of them. No job
 outlives its connection.
-
-A job is no truer than `medaka test`: doctests that need a module's own identity through
-an import can be wrong (#1223).
 
 #### Which compiler it was
 

@@ -532,6 +532,7 @@ exemptEntries = [
   "compiler/entries/fuzz_gen_main.mdk",
   "compiler/entries/module_closure_probe.mdk",
   "compiler/entries/refindex_main.mdk",
+  "compiler/entries/wasm_emit_main.mdk",
   "compiler/entries/wasm_emit_typed_main.mdk",
 ]
 

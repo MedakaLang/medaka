@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 #define _POSIX_C_SOURCE 200809L
+#include "fail.h"
 #include "medaka_runtime.h"
 #include "vm/closure.h"
 #include "vm/externs.h"
@@ -223,11 +224,11 @@ int vm_file_bound_tests(void) {
   program->references[0].external = &observer;
   mdk_vm_word allow = grant("*"), deny = grant("/dev/null"), deny_write = grant("/"), nil = MDK_TAG_NIL * 2 + 1;
   mdk_vm_word thunk = mdk_vm_closure_new(program, 4, NULL);
-  if (!allow || !deny || !deny_write || !thunk || prior) goto fail;
+  if (!allow || !deny || !deny_write || !thunk || prior) FAIL();
   for (unsigned i = 0; i < 4; ++i)
     if (!run(program, i, allow, thunk, 1, (i & 1) ? 1 : 0, 0, 0, 8) ||
-        mdk_file_bound_checkpoint() != prior) goto fail;
-  if (!run(program, 0, nil, thunk, 0, 0, 0, 0, 8)) goto fail;
+        mdk_file_bound_checkpoint() != prior) FAIL();
+  if (!run(program, 0, nil, thunk, 0, 0, 0, 0, 8)) FAIL();
   mdk_vm_word captures[] = {deny, thunk};
   mdk_vm_word inner_read = mdk_vm_closure_new(program, 6, captures);
   mdk_vm_word inner_tail_read = mdk_vm_closure_new(program, 8, captures);
@@ -237,35 +238,35 @@ int vm_file_bound_tests(void) {
   if (!run(program, 0, allow, inner_read, 2, 0, 1, 0, 10) ||
       !run(program, 2, allow, inner_tail_read, 2, 0, 1, 0, 10) ||
       !run(program, 0, allow, inner_write, 2, 1, 0, 1, 10) ||
-      !run(program, 2, allow, inner_tail_write, 2, 1, 0, 1, 10)) goto fail;
+      !run(program, 2, allow, inner_tail_write, 2, 1, 0, 1, 10)) FAIL();
   mdk_vm_word equivalent = grant("*");
   captures[0] = equivalent;
   mdk_vm_word inner_same = mdk_vm_closure_new(program, 6, captures);
-  if (!equivalent || !run(program, 0, allow, inner_same, 1, 0, 0, 0, 8)) goto fail;
+  if (!equivalent || !run(program, 0, allow, inner_same, 1, 0, 0, 0, 8)) FAIL();
   long long count = 20001; /* tagged 10000 */
   mdk_vm_word cell = mdk_vm_make_cell(MDK_REF_TAG, 1, &count);
   mdk_vm_word recursion[] = {equivalent, cell};
   mdk_vm_word loop = mdk_vm_closure_new(program, 10, recursion);
-  if (!run(program, 2, allow, loop, 1, 0, 0, 0, 8)) goto fail;
+  if (!run(program, 2, allow, loop, 1, 0, 0, 0, 8)) FAIL();
   mdk_vm_word broken_fields[] = {mdk_runtime_string("*"), 3};
   mdk_vm_word broken = mdk_vm_make_cell(MDK_TAG_CONS, 2, broken_fields);
   mdk_vm_word bad_fields[] = {3, nil};
   mdk_vm_word bad_element = mdk_vm_make_cell(MDK_TAG_CONS, 2, bad_fields);
   mdk_vm_word cycle = grant("*"); mdk_vm_word *cycle_cell = mdk_vm_cell(cycle, 3);
-  if (!cycle_cell) goto fail;
+  if (!cycle_cell) FAIL();
   cycle_cell[2] = cycle;
   if (!refused(program, broken, thunk, "invalid file bound grant") ||
       !refused(program, bad_element, thunk, "invalid file bound grant") ||
       !refused(program, cycle, thunk, "invalid file bound grant") ||
-      !refused(program, 3, thunk, "invalid file bound grant")) goto fail;
+      !refused(program, 3, thunk, "invalid file bound grant")) FAIL();
   mdk_vm_word fail_thunk = mdk_vm_closure_new(program, 5, NULL);
   if (!refused(program, allow, fail_thunk, "invalid field projection") ||
-      mdk_file_bound_checkpoint() != prior) goto fail;
-  if (!mdk_file_bound_push(&existing, 0, deny)) goto fail;
+      mdk_file_bound_checkpoint() != prior) FAIL();
+  if (!mdk_file_bound_push(&existing, 0, deny)) FAIL();
   if (!run(program, 1, allow, thunk, 2, 1, 1, 0, 8) ||
       mdk_file_bound_checkpoint() != &existing ||
       !refused(program, allow, fail_thunk, "invalid field projection") ||
-      mdk_file_bound_checkpoint() != &existing) goto fail;
+      mdk_file_bound_checkpoint() != &existing) FAIL();
   mdk_file_bound_restore(prior);
   mdk_vm_program_destroy(program);
   return 0;

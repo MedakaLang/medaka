@@ -13,7 +13,6 @@ import frontend.ast.{
   UsePath(..),
   ImplMethod(..),
   Decl(..),
-  ExternDecl(..),
   Loc(..),
 }
 import types.route_key.{implRouteKeyWord}
@@ -42,7 +41,7 @@ import eval.eval.{
   seedRunRng,
 }
 import list.{lookup}
-import ir.core_ir_eval.{cevalModulesOutput, cevalModulesOutputFacts}
+import ir.core_ir_eval.{cevalModulesOutputFacts}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.program_facts.{ProgramFacts, emptyFacts, withSibling}
@@ -123,39 +122,6 @@ test "ppValue parenthesizes nested negative and compound payloads" = expectAll [
   expectEqual "Some (1, 2)" (ppValue (VCon "Some" [VTuple [VInt 1, VInt 2]])),
   expectEqual "Some [1, 2]" (ppValue (VCon "Some" [VList [VInt 1, VInt 2]])),
 ]
-
-mkExtern : Bool -> String -> Ty -> Decl
-mkExtern pub n ty = DExtern ExternDecl {
-  edPub = pub,
-  edName = n,
-  edTy = ty,
-  edLoc = Loc "<test>" 1 1 1 1,
-  edBinds = [],
-}
-
-runtimeAliasModules : List (String, List Decl)
-runtimeAliasModules = [
-  ("runtime", [mkExtern True "Ref" (TyVar "a")]),
-  (
-    "root",
-    [
-      DUse False (UseAlias ["runtime"] "R") testLoc,
-      DFunDef
-        False
-        "main"
-        []
-        (EApp (EVar "R.Ref") (ELit LUnit))
-        testLoc
-        noBinderId,
-    ],
-  ),
-]
-
-test "public runtime extern aliases share their primitive cell in both evaluators" = expectAll
-  [
-    expectEqual "" (evalModulesOutput [] runtimeAliasModules),
-    expectEqual "" (cevalModulesOutput [] runtimeAliasModules),
-  ]
 
 applyPrim : Value <IO> -> Value <IO> -> <IO> Value <IO>
 applyPrim (VPrim f) v = f v
@@ -341,15 +307,6 @@ test "an annotated parameter's checked name captures no user name in both evalua
       "42\n"
       (cevalModulesOutputFacts emptyFacts [] annotCaptureModules),
   ]
-
--- Run a multi-module program for its OUTPUT (the loader-driven analog of
--- evalOutput): evaluate every module in dependency order, force the root
--- module's `main` for its IO side-effects, return the captured stdout.  Untyped
--- programs only: no evidence, no dispositions, no binders.  A typed program uses
--- `evalModulesOutputFacts`.
-evalModulesOutput : List Decl -> List (String, List Decl) -> String
-evalModulesOutput preludeDecls modules =
-  evalModulesOutputFacts emptyFacts preludeDecls modules
 
 -- Render bindings so these assertions also pin their left-to-right order.
 matchedBindings : Pat -> Value e -> Option (List (String, String))

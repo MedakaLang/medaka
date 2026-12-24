@@ -1,5 +1,5 @@
 # META
-source_lines=330
+source_lines=335
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_calls.mdk — the shared reader of a discarded call: given a
@@ -194,9 +194,14 @@ discardOf _ _ _ _ = None
 callVerdict : ProjectIndex -> FileScopes -> String -> Expr -> Verdict
 callVerdict ix scopes file e = match spine e 0
   (hd, 0) => Abstain NotACall
-  (hd, n) => match unwrapLoc hd
-    EVar name => nameVerdict ix scopes file name (siteOf hd) n
-    _ => Abstain HeadNotAName
+  (hd, n) => headVerdict ix scopes file hd n
+
+-- The verdict for a call of `hd` with `n` arguments, however the call is written.
+export
+headVerdict : ProjectIndex -> FileScopes -> String -> Expr -> Int -> Verdict
+headVerdict ix scopes file hd n = match headRows ix scopes file hd
+  Err why => Abstain why
+  Ok rows => rowsVerdict ix n rows
 
 -- The head of an application chain and its argument count.
 spine : Expr -> Int -> (Expr, Int)
@@ -213,41 +218,41 @@ siteOf (ELoc l inner) = match siteOf inner
     _ => None
 siteOf _ = None
 
-nameVerdict : ProjectIndex ->
+-- The index rows a call's head may name, of any kind (a function, a method, a
+-- constructor), or why the index cannot say.
+export
+headRows : ProjectIndex ->
   FileScopes ->
   String ->
-  String ->
-  Option Loc ->
-  Int ->
-  Verdict
-nameVerdict _ _ _ _ None _ = Abstain NoSite
-nameVerdict ix scopes file name (Some l) n = match binderOf scopes l
-  None => unboundVerdict ix scopes n name
-  Some b => match b.binderKind
-    BTopLevel =>
-      rowsVerdict ix n (rowsInFile file (projectRowsNamed ix NsValue name))
-    BImport =>
-      rowsVerdict
-        ix
-        n
-        (rowsIn ix (joinWith "." b.binderFrom) NsValue b.binderOrigin)
-    _ => Abstain LocalBinder
+  Expr ->
+  Result AbstainReason (List IndexRow)
+headRows ix scopes file hd = match unwrapLoc hd
+  EVar name => match siteOf hd
+    None => Err NoSite
+    Some l => match binderOf scopes l
+      None => unboundRows ix scopes name
+      Some b => match b.binderKind
+        BTopLevel => Ok (rowsInFile file (projectRowsNamed ix NsValue name))
+        BImport =>
+          Ok (rowsIn ix (joinWith "." b.binderFrom) NsValue b.binderOrigin)
+        _ => Err LocalBinder
+  _ => Err HeadNotAName
 
 -- A head no binder in the file accounts for comes from the prelude, from
 -- `runtime` or from a module the file imports with `*`.  Those are the only
 -- modules whose rows can be the callee, so a same-spelled row anywhere else in
 -- the project decides nothing; and a wildcard module the index holds no rows
 -- for (a dependency, say) may declare the name, so the question stays open.
-unboundVerdict : ProjectIndex -> FileScopes -> Int -> String -> Verdict
-unboundVerdict ix scopes n name =
+unboundRows : ProjectIndex ->
+  FileScopes ->
+  String ->
+  Result AbstainReason (List IndexRow)
+unboundRows ix scopes name =
   let wild = map (joinWith ".") (wildImports scopes)
   if any (m => not (indexKnowsModule ix m)) wild then
-    Abstain NoRows
+    Err NoRows
   else
-    rowsVerdict
-      ix
-      n
-      (flatMap (m => rowsIn ix m NsValue name) ("core" :: "runtime" :: wild))
+    Ok (flatMap (m => rowsIn ix m NsValue name) ("core" :: "runtime" :: wild))
 
 -- The rows declared in the file at `file`.  The index holds the canonical path
 -- of each project file and `file` is the path the run was given, so a relative
@@ -379,17 +384,18 @@ resultAfter n t
 (DFunDef false "discardOf" ((PVar "ix") (PVar "scopes") (PVar "file") (PAs "s" (PCon "DoLet" PWild PWild (PCon "PWild") (PVar "rhs") (PAs "loc" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "sl") (EVar "el")) (EBinOp "==" (EVar "sc") (EVar "ec"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EVar "discardVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "s")) (arm (PCon "Discard" (PVar "ty")) () (EApp (EVar "Some") (ETuple (EVar "loc") (EVar "rhs") (EApp (EVar "discardClass") (EVar "ty"))))) (arm (PCon "Abstain" PWild) () (EVar "None")))))
 (DFunDef false "discardOf" (PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "callVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Verdict"))))))
-(DFunDef false "callVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "e")) (EMatch (EApp (EApp (EVar "spine") (EVar "e")) (ELit (LInt 0))) (arm (PTuple (PVar "hd") (PLit (LInt 0))) () (EApp (EVar "Abstain") (EVar "NotACall"))) (arm (PTuple (PVar "hd") (PVar "n")) () (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nameVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "name")) (EApp (EVar "siteOf") (EVar "hd"))) (EVar "n"))) (arm PWild () (EApp (EVar "Abstain") (EVar "HeadNotAName")))))))
+(DFunDef false "callVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "e")) (EMatch (EApp (EApp (EVar "spine") (EVar "e")) (ELit (LInt 0))) (arm (PTuple (PVar "hd") (PLit (LInt 0))) () (EApp (EVar "Abstain") (EVar "NotACall"))) (arm (PTuple (PVar "hd") (PVar "n")) () (EApp (EApp (EApp (EApp (EApp (EVar "headVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "hd")) (EVar "n")))))
+(DTypeSig true "headVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyCon "Verdict")))))))
+(DFunDef false "headVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd") (PVar "n")) (EMatch (EApp (EApp (EApp (EApp (EVar "headRows") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "hd")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Abstain") (EVar "why"))) (arm (PCon "Ok" (PVar "rows")) () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EVar "rows")))))
 (DTypeSig false "spine" (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyTuple (TyCon "Expr") (TyCon "Int")))))
 (DFunDef false "spine" ((PVar "e") (PVar "n")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EApp (EVar "spine") (EVar "f")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (arm PWild () (ETuple (EVar "e") (EVar "n")))))
 (DTypeSig false "siteOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "siteOf" ((PCon "ELoc" (PVar "l") (PVar "inner"))) (EMatch (EApp (EVar "siteOf") (EVar "inner")) (arm (PCon "Some" (PVar "inner2")) () (EApp (EVar "Some") (EVar "inner2"))) (arm (PCon "None") () (EMatch (EVar "inner") (arm (PCon "EVar" PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))))
 (DFunDef false "siteOf" (PWild) (EVar "None"))
-(DTypeSig false "nameVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Verdict"))))))))
-(DFunDef false "nameVerdict" (PWild PWild PWild PWild (PCon "None") PWild) (EApp (EVar "Abstain") (EVar "NoSite")))
-(DFunDef false "nameVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "name") (PCon "Some" (PVar "l")) (PVar "n")) (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "unboundVerdict") (EVar "ix")) (EVar "scopes")) (EVar "n")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Abstain") (EVar "LocalBinder")))))))
-(DTypeSig false "unboundVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Verdict"))))))
-(DFunDef false "unboundVerdict" ((PVar "ix") (PVar "scopes") (PVar "n") (PVar "name")) (EBlock (DoLet false false (PVar "wild") (EApp (EApp (EVar "map") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EVar "wildImports") (EVar "scopes")))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsModule") (EVar "ix")) (EVar "m"))))) (EVar "wild")) (EApp (EVar "Abstain") (EVar "NoRows")) (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EVar "m")) (EVar "NsValue")) (EVar "name")))) (EBinOp "::" (ELit (LString "core")) (EBinOp "::" (ELit (LString "runtime")) (EVar "wild")))))))))
+(DTypeSig true "headRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow"))))))))
+(DFunDef false "headRows" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd")) (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EMatch (EApp (EVar "siteOf") (EVar "hd")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "NoSite"))) (arm (PCon "Some" (PVar "l")) () (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unboundRows") (EVar "ix")) (EVar "scopes")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EVar "Ok") (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Err") (EVar "LocalBinder"))))))))) (arm PWild () (EApp (EVar "Err") (EVar "HeadNotAName")))))
+(DTypeSig false "unboundRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow")))))))
+(DFunDef false "unboundRows" ((PVar "ix") (PVar "scopes") (PVar "name")) (EBlock (DoLet false false (PVar "wild") (EApp (EApp (EVar "map") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EVar "wildImports") (EVar "scopes")))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsModule") (EVar "ix")) (EVar "m"))))) (EVar "wild")) (EApp (EVar "Err") (EVar "NoRows")) (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EVar "m")) (EVar "NsValue")) (EVar "name")))) (EBinOp "::" (ELit (LString "core")) (EBinOp "::" (ELit (LString "runtime")) (EVar "wild")))))))))
 (DTypeSig false "rowsInFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
 (DFunDef false "rowsInFile" ((PVar "file") (PVar "rows")) (EBlock (DoLet false false (PVar "mine") (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EApp (EVar "declaredIn") (EApp (EVar "dropDotSlash") (EVar "file"))) (EFieldAccess (EVar "r") "ixrLoc")))) (EVar "rows"))) (DoExpr (EIf (EApp (EVar "oneFile") (EVar "mine")) (EVar "mine") (EListLit)))))
 (DTypeSig false "declaredIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -471,17 +477,18 @@ resultAfter n t
 (DFunDef false "discardOf" ((PVar "ix") (PVar "scopes") (PVar "file") (PAs "s" (PCon "DoLet" PWild PWild (PCon "PWild") (PVar "rhs") (PAs "loc" (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "sl") (EVar "el")) (EBinOp "==" (EVar "sc") (EVar "ec"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EVar "discardVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "s")) (arm (PCon "Discard" (PVar "ty")) () (EApp (EVar "Some") (ETuple (EVar "loc") (EVar "rhs") (EApp (EVar "discardClass") (EVar "ty"))))) (arm (PCon "Abstain" PWild) () (EVar "None")))))
 (DFunDef false "discardOf" (PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "callVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Verdict"))))))
-(DFunDef false "callVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "e")) (EMatch (EApp (EApp (EVar "spine") (EVar "e")) (ELit (LInt 0))) (arm (PTuple (PVar "hd") (PLit (LInt 0))) () (EApp (EVar "Abstain") (EVar "NotACall"))) (arm (PTuple (PVar "hd") (PVar "n")) () (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nameVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "name")) (EApp (EVar "siteOf") (EVar "hd"))) (EVar "n"))) (arm PWild () (EApp (EVar "Abstain") (EVar "HeadNotAName")))))))
+(DFunDef false "callVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "e")) (EMatch (EApp (EApp (EVar "spine") (EVar "e")) (ELit (LInt 0))) (arm (PTuple (PVar "hd") (PLit (LInt 0))) () (EApp (EVar "Abstain") (EVar "NotACall"))) (arm (PTuple (PVar "hd") (PVar "n")) () (EApp (EApp (EApp (EApp (EApp (EVar "headVerdict") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "hd")) (EVar "n")))))
+(DTypeSig true "headVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyCon "Verdict")))))))
+(DFunDef false "headVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd") (PVar "n")) (EMatch (EApp (EApp (EApp (EApp (EVar "headRows") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "hd")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Abstain") (EVar "why"))) (arm (PCon "Ok" (PVar "rows")) () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EVar "rows")))))
 (DTypeSig false "spine" (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyTuple (TyCon "Expr") (TyCon "Int")))))
 (DFunDef false "spine" ((PVar "e") (PVar "n")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EApp (EVar "spine") (EVar "f")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (arm PWild () (ETuple (EVar "e") (EVar "n")))))
 (DTypeSig false "siteOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "siteOf" ((PCon "ELoc" (PVar "l") (PVar "inner"))) (EMatch (EApp (EVar "siteOf") (EVar "inner")) (arm (PCon "Some" (PVar "inner2")) () (EApp (EVar "Some") (EVar "inner2"))) (arm (PCon "None") () (EMatch (EVar "inner") (arm (PCon "EVar" PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))))
 (DFunDef false "siteOf" (PWild) (EVar "None"))
-(DTypeSig false "nameVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Verdict"))))))))
-(DFunDef false "nameVerdict" (PWild PWild PWild PWild (PCon "None") PWild) (EApp (EVar "Abstain") (EVar "NoSite")))
-(DFunDef false "nameVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "name") (PCon "Some" (PVar "l")) (PVar "n")) (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "unboundVerdict") (EVar "ix")) (EVar "scopes")) (EVar "n")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Abstain") (EVar "LocalBinder")))))))
-(DTypeSig false "unboundVerdict" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Verdict"))))))
-(DFunDef false "unboundVerdict" ((PVar "ix") (PVar "scopes") (PVar "n") (PVar "name")) (EBlock (DoLet false false (PVar "wild") (EApp (EApp (EMethodRef "map") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EVar "wildImports") (EVar "scopes")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsModule") (EVar "ix")) (EVar "m"))))) (EVar "wild")) (EApp (EVar "Abstain") (EVar "NoRows")) (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EVar "m")) (EVar "NsValue")) (EVar "name")))) (EBinOp "::" (ELit (LString "core")) (EBinOp "::" (ELit (LString "runtime")) (EVar "wild")))))))))
+(DTypeSig true "headRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow"))))))))
+(DFunDef false "headRows" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd")) (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EMatch (EApp (EVar "siteOf") (EVar "hd")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "NoSite"))) (arm (PCon "Some" (PVar "l")) () (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unboundRows") (EVar "ix")) (EVar "scopes")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EVar "Ok") (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Err") (EVar "LocalBinder"))))))))) (arm PWild () (EApp (EVar "Err") (EVar "HeadNotAName")))))
+(DTypeSig false "unboundRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow")))))))
+(DFunDef false "unboundRows" ((PVar "ix") (PVar "scopes") (PVar "name")) (EBlock (DoLet false false (PVar "wild") (EApp (EApp (EMethodRef "map") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EVar "wildImports") (EVar "scopes")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsModule") (EVar "ix")) (EVar "m"))))) (EVar "wild")) (EApp (EVar "Err") (EVar "NoRows")) (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EVar "m")) (EVar "NsValue")) (EVar "name")))) (EBinOp "::" (ELit (LString "core")) (EBinOp "::" (ELit (LString "runtime")) (EVar "wild")))))))))
 (DTypeSig false "rowsInFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
 (DFunDef false "rowsInFile" ((PVar "file") (PVar "rows")) (EBlock (DoLet false false (PVar "mine") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EApp (EVar "declaredIn") (EApp (EVar "dropDotSlash") (EVar "file"))) (EFieldAccess (EVar "r") "ixrLoc")))) (EVar "rows"))) (DoExpr (EIf (EApp (EVar "oneFile") (EVar "mine")) (EVar "mine") (EListLit)))))
 (DTypeSig false "declaredIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))

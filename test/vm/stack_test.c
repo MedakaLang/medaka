@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "fail.h"
 #include "vm/stack.h"
 
 /* Keep the referent off the invoking thread's conservative C stack. */
@@ -125,7 +126,7 @@ static int move_test(void) {
 int vm_stack_tests(void) {
   mdk_vm_stack stack;
   mdk_vm_frame frame = {7, 11, 13, 17};
-  if (!mdk_vm_stack_init(&stack, 130, 2)) goto fail;
+  if (!mdk_vm_stack_init(&stack, 130, 2)) FAIL();
   for (int i = 0; i < 130; ++i)
     if (!mdk_vm_stack_push(&stack, i + 1)) goto fail_stack;
   if (mdk_vm_stack_push(&stack, 999) || mdk_vm_stack_resize(&stack, 131) ||
@@ -140,7 +141,7 @@ int vm_stack_tests(void) {
       stack.frames[0].function != 7 || stack.frames[1].operands != 17)
     goto fail_stack;
   mdk_vm_stack_destroy(&stack);
-  if (!root_test() || !reuse_test() || !move_test()) goto fail;
+  if (!root_test() || !reuse_test() || !move_test()) FAIL();
   return 0;
 fail_stack:
   mdk_vm_stack_destroy(&stack);

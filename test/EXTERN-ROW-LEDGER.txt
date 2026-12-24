@@ -74,8 +74,8 @@ fileWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime
 fileWriteBlockRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Writes the block's bytes.
 fileSeekReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Seeks to an absolute offset; a negative one is EINVAL.
 fileSeekWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Seeks to an absolute offset; a negative one is EINVAL.
-fileCloseReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Closes the stream.
-fileCloseWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: each call re-checks the path against its grant and requires the path and direction the stream was opened with. Closes the stream.
+fileCloseReadRaw	EXACT	<FileRead path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: the call requires the path and direction the stream was opened with, and judges no grant, since closing reads and writes nothing. Closes the stream.
+fileCloseWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the runtime's stream table, not a descriptor: the call requires the path and direction the stream was opened with, and judges no grant, since closing reads and writes nothing. Closes the stream.
 readFile	EXACT	<FileRead path>	Confines the path as a read, then reads the file and validates it as UTF-8.
 copyFileRaw	LISTED	<FileRead src, FileWrite dst>	Confines the source as a read and the destination as a write. Between the two it stages the source's bytes in an unnamed temporary file (tmpfile(3)), which no path names and the program cannot reach.
 readFileBytes	EXACT	<FileRead path>	Confines the path as a read, then reads the file's bytes.
@@ -150,8 +150,8 @@ sliceError	UNTRACKED	-	panic with the slice-out-of-bounds code and both ends.
 __fallthrough__	UNTRACKED	-	The end of a desugared guard chain: raises the no-clause-matched signal, which the next clause catches or which ends the process as a panic does.
 
 # Run driver, VM and measurement hooks
-stashRunStdout	LISTED	-	(internal) Records a string for the run driver, which writes the recorded strings to stdout if the process aborts. It names no Stdout label; only the tree evaluator's driver calls it.
-enableRunStdoutFlush	LISTED	-	(internal) Arms the write stashRunStdout prepares. It names no Stdout label; only the tree evaluator's driver calls it.
+stashRunStdout	LISTED	-	(internal) Records a string for the run driver, which writes the recorded strings to stdout if the process aborts. It names no Stdout label; only the tree evaluator's driver calls it, and the VM and the tree evaluator bind it to do nothing for a guest.
+enableRunStdoutFlush	LISTED	-	(internal) Arms the write stashRunStdout prepares. It names no Stdout label; only the tree evaluator's driver calls it, and the VM and the tree evaluator bind it to do nothing for a guest.
 vmLoadObject	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
 vmPackageInterface	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Reads the VM's own tables and touches nothing outside the process.
 vmRunInt	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.

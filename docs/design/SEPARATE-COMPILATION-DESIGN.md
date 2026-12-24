@@ -41,16 +41,27 @@ A unit hands on what another unit can name, and no more (§2.4).
 ### 2.1 The key and early cutoff
 
 With `MEDAKA_UNIT_STORE` set, a unit is stored under a key and not lowered again while
-the key is the same (`unitKey`). The key is a digest of the compiler, the run's
-configuration, the module's id and source, whether the program holds the module's test
-sibling (§2.4), the ids the program gives its types and file, and the **interface
-digest** of every other unit it sees. An interface digest
-covers what the unit hands on and the declarations of its module as an importer reads
-them (`frontend.observed_decls.observedDecls`). It does not cover the module's source.
+the key is the same. The key is made in two steps.
+
+The **weak key** (`weakKey`) is a digest of the compiler, the run's configuration, the
+module's id and source, whether the program holds the module's test sibling (§2.4), the
+ids the program gives its types and file, and the **interface digest** of every other
+unit it sees. An interface digest covers what the unit hands on except the bodies it
+exposes, and the declarations of its module as an importer reads them
+(`frontend.observed_decls.observedDecls`). It does not cover the module's source.
+
+The **key** (`strongKey`) adds the bodies: for each body of another unit that the
+lowering asked for, the body's digest, or a mark that no unit exposes one. Which bodies a
+lowering asks for is not known before it runs, so the store keeps them: beside each
+stored unit the names its lowering asked for (`<key>.reads`), and under each weak key
+the keys the unit was last stored under (`<weak key>.keys`, at most eight). A unit is a
+hit when one of those keys is the digest of its weak key and of the answers its reads
+get now (`heldKey`). §2.5 says why that is enough.
 
 So an edit that changes nothing a unit hands on (a comment, a moved line, the body of
 a function too large to expose, a function the module keeps to itself) changes the
-edited unit's key and no other.
+edited unit's key and no other, and an edit to an exposed body changes the key of the
+units whose lowering asked for that body and no other.
 
 Two things had to be true for that to hold in practice, and neither was at first:
 
@@ -93,9 +104,11 @@ far.
 
 After the front end, the emitter makes `MEDAKA_UNIT_JOBS - 1` copies of itself
 (`medakaUnitFork` in `runtime/medaka_rt.c`). Each process repeatedly claims a unit whose
-closure is stored, by making a directory named for the unit's key, lowers it and writes
-it to the store; a process that loses the claim waits for the file. When no unit is
-left, the first process reads the store as an ordinary serial run would and lowers the
+closure is stored, by making a directory named for the unit's weak key (§2.1), lowers it,
+writes it to the store and leaves its key in a file beside the claim; a process that
+loses the claim waits for the unit, which it finds by the keys under the weak key or,
+when a build of another tree has just rewritten those, by the key beside the claim
+(`claimedKey`). When no unit is left, the first process reads the store as an ordinary serial run would and lowers the
 entry. The stores, manifests and entry IR are byte-identical to a serial run's. A
 process that dies makes the run refuse.
 
@@ -137,6 +150,45 @@ unit. Rows and facts in the store fall from 16.2 MB and 6.9 MB to 7.5 MB and 3.2
 the compiler's 453 units, and a unit defines a site table only for a body it hands on
 (11,531 tables against 23,750).
 
+### 2.5 A key holds the bodies a unit read
+
+Until 2026-12-24 an interface digest covered the exposed bodies too. A one-token edit to
+a function small enough to expose then lowered every unit that saw its module again:
+after such an edit to a private function of `compiler/support/util.mdk`, 363 of the
+compiler's 454 units, of which 362 came out byte for byte as they were (172.6 G
+instructions; 5.2 G now).
+
+GHC has the same problem and this is its answer: an interface carries a fingerprint for
+each declaration, a module records the names it used with their fingerprints, and it is
+compiled again when one of those moved. Leaving bodies out of dev builds, as `ocamlopt
+-opaque` does, was measured first and costs too much here: the compiler built with no
+body handed between units ran 18.5% more instructions on a `check` of itself and 13.2%
+more on an emission.
+
+What makes a key of reads sound:
+
+1. **Every read is noted.** The bodies other units expose are an abstract type
+   (`ir.core_ir.ExposedBodies`). `linkedBody` and `linkedEntryBody` are its only readers
+   and each notes the name it was asked, found or not. A pass cannot reach a body any
+   other way, so the reads noted are all the reads there were.
+2. **A lowering is a function of its weak key's inputs and of the answers to its
+   reads.** Given the same weak key it asks for the same first body; given the same
+   answer, for the same second; and so on. A unit stored under the digest of its weak
+   key and of the answers it got is therefore the unit any lowering that gets those
+   answers makes. A read that found nothing is part of the key, so a body that comes to
+   be exposed moves the keys of the units that asked for it.
+3. **An answer is the body alone.** A body's digest is taken over the body and the rows
+   of the binders it carries, numbered as the body meets them (`bodyDigests`), so an
+   edit to one body moves no other's digest. A function's body goes by its Core name;
+   an instance's entries of one method go together, by `entryArityKey`.
+4. **A unit is answered by the units it sees.** A lowering asks for bodies of its own
+   module, which no other unit's row answers, and a process knows bodies of units the
+   asking unit does not see; neither is an answer (`answerTo`).
+
+The keys under a weak key are several because a store is shared: two trees that differ
+in one body of a hub each store every unit that read it, under one weak key and two
+keys, and each finds its own again.
+
 ## 3. The module store's cutoff
 
 `MEDAKA_STORE_CUTOFF=1` gives the front end the same property. A checked module is
@@ -165,8 +217,8 @@ differs and the importer is checked again.
 
 ## 4. What stays expensive
 
-- An edit to a function small enough to be exposed re-lowers every unit that sees the
-  module: its body is in the interface. That is the price of cross-module inlining.
+- An edit to a function small enough to be exposed re-lowers the units whose lowering
+  asked for its body (§2.5), which for a function many modules call is most of them.
 - Adding or removing a local function renames the later ones of its own top-level
   declaration only: a lifted local is numbered within its declaration
   (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
@@ -175,7 +227,8 @@ differs and the importer is checked again.
 - A new exported name, a changed signature of one, a new type or a new import changes
   what its module hands on, so its importers are lowered again and the emission is of
   the whole program. So does a private function that a small exported body comes to
-  call, since the body is handed on.
+  call, since its row is handed on. Rows, facts and declarations are still keyed as a
+  whole: a unit that reads one row of a module is keyed on all of them.
 - The first stage of a two-stage build does not use units.
 
 ## 5. Switches
@@ -226,7 +279,8 @@ A finished emission leaves a record in the unit store (`tools.emit_units`, "the 
 record"): for every unit its source digest, its key, its interface digest, a digest of
 its imports, a digest of the ids the program gives its types and file, and a digest of
 its surface, which is `observedDecls` over the module as parsed; beside them the names
-the program's ids were planned over, and the entry's IR. A record is filed under the
+the program's ids were planned over, the entry's IR and the bodies the entry's
+lowering asked for. A record is filed under the
 compiler, the configuration, the entry's path, and the program's modules and files in
 order.
 
@@ -240,11 +294,14 @@ the same modules (`partPlanOf`):
   imports the changed modules and nothing else, runs the ordinary front end over it,
   which is over their import closures, and lowers each changed unit against the
   recorded identity and the recorded interface digests of what it sees (`emitPart`). If
-  each changed unit imports what it did, declares the types it did and has the
-  interface digest it had, no other unit's key has moved and the entry reads nothing
-  that changed: the process writes the manifest with the new keys and the new record,
-  and the emitter prints the recorded entry.
-- **Anything else** (a changed surface, a changed interface, an error, more than six
+  each changed unit imports what it did, declares the types it did, has the interface
+  digest it had, and exposes no body otherwise that another unit or the entry asked for
+  (`movesNoKey`, from the reads the store keeps beside each recorded unit), no other
+  unit's key has moved and the entry reads nothing that changed: the process writes the
+  manifest with the new keys and the new record, and the emitter prints the recorded
+  entry.
+- **Anything else** (a changed surface, a changed interface, a changed body that
+  another unit read, an error, more than six
   modules, a new or missing module, a changed entry or prelude): the emitter goes on
   as it did before the record existed. The attempt wrote nothing but units, each under
   the key of what it was lowered from, and its output went nowhere, so the whole
@@ -262,14 +319,15 @@ Why the result is the whole emission's result:
    match the key's.
 3. The order a unit sees its imports in is a function of its closure (§2.2), and the ids
    of its types and file are the recorded ones while it declares the types it did.
-4. Every other unit's key, and the entry's IR, are functions of their own source and of
-   interface digests. With the changed units' digests as recorded, none has moved.
+4. Every other unit's key, and the entry's IR, are functions of their own source, of
+   interface digests and of the bodies they read (§2.5). With the changed units'
+   digests as recorded and no body they read exposed otherwise, none has moved.
 
 What holds it to that: `test/build_cmd_test.mdk` ("unit emit: an emission from the
-record leaves what an emission of the whole leaves") emits a small program after each of
-eleven edits twice, over a store with the record and over one whose emitter emits the
-whole, and compares the manifests, every unit file, the entry's IR, the exit status and
-the diagnostics; it also pins which edits take which path. The same comparison over the
+record leaves what an emission of the whole leaves") emits a small program twice after
+each of its edits, over a store with the record and over one whose emitter emits the
+whole, and compares the manifests, every unit file with the reads beside it, the entry's
+IR, the exit status and the diagnostics; it also pins which edits take which path. The same comparison over the
 compiler's own source, twelve edits, is in
 `archive/perf/2026-12-24-emit-from-record.yAQYjq/REPORT.md`, with the times: the emitter
 took 2.6 s against 10.3 s after an edit to a body, and `make medaka` 13 to 18 s against
@@ -278,3 +336,25 @@ took 2.6 s against 10.3 s after an edit to a body, and `make medaka` 13 to 18 s 
 Only an emitter with no front-end gate before it asks for a record (the compiler's
 build); `medaka build` with units does not.
 
+
+## 8. What a unit may not decide for its program
+
+A stored unit serves every program with the same closure, so its emission may not depend
+on a fact of the program that its key does not hold. Where a whole-program emission reads
+such a fact, a unit does one of three things: it takes the answer that is right for every
+program, it is told by the units it sees, or it leaves the decision to the entry's unit,
+which sees them all.
+
+| Fact of the program | What a unit does |
+|---|---|
+| Whether the program hosts the VM (`llvm_emit.buildEmitState`) | Every unit registers its static cells. The VM takes a literal only when its cell is registered, and a unit cannot tell whether another one names a `vm*` extern. A program without the VM pays for the registration: about 45,000 instructions at start and 46 KB for `println "hi"` (2026-12-23). |
+| Whether the program loads bytecode objects (`siteFileTable`) | The entry's unit makes `mdk_binary_sites` writable. |
+| Which instances exist | An impl is named by its canonical key (`stampImplSymbolsWith`), the sole-instance passes stay off (`wholeProgram`), and arithmetic through a dictionary tests the header, whose one possible clash is refused (`numTestClash`). |
+| The calls that make a function an entry of a tail-modulo-cons group | Every member gets a define (`emitGDispFor`). |
+| The files of trap sites, and the ids of types | Planned once over the program and held in the key (`runIdentity`); the entry's unit defines the table. |
+| The initialisers and their order, `main`'s type, the manifest | The entry's unit alone reads them. |
+
+The runtime merges the segments the units register into one at the first lookup
+(`mdk_merged_static_segments`): searching 450 of them one after another cost a
+`medaka run` of `println "hi"` 159 million instructions beyond the 240 million of a
+binary linked whole.

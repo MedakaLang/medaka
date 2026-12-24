@@ -1,5 +1,5 @@
 # META
-source_lines=665
+source_lines=656
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_worker.mdk — the interpreter child of `medaka test`: the
@@ -55,8 +55,7 @@ import tools.test_gate.{TestReportError, gateRefusal}
 import tools.test_options.{PhaseScope(..), TestOptions, hasInterpEngine}
 import tools.test_props.{
   HelperValidation, helperProtocolResult, planProps, preparedPlanError,
-  preparedPlans, preparedResults, propLineTests, rejectUnbridged,
-  validateHelperPlans
+  preparedPlans, preparedResults, rejectUnbridged, validateHelperPlans
 }
 import tools.test_selection.{filterExamplesByName, propRequestsFor}
 import tools.test_trees.{
@@ -509,7 +508,7 @@ runEvalPropRows nonce (Ok trees) held target requests =
     Ok (planEnv, rows) =>
       let plans = preparedPlans rows
       match customPlansReachable planEnv plans
-        [] => runEvalPreparedRows nonce planEnv [] rows target trees
+        [] => runEvalPreparedRows nonce planEnv [] rows trees
         _ =>
           let baseline = match held
             Some diags => diags
@@ -529,13 +528,7 @@ runValidatedEvalRequests nonce target requests validation =
     Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, planned) =>
       let rows = rejectUnbridged planEnv "eval" validation planned
-      runEvalPreparedRows
-        nonce
-        planEnv
-        validation.helpers
-        rows
-        target
-        validation.trees
+      runEvalPreparedRows nonce planEnv validation.helpers rows validation.trees
 
 -- The marker goes out once the root environment exists and before the first
 -- law runs; each row follows as its law finishes.
@@ -543,10 +536,9 @@ runEvalPreparedRows : String ->
   PlanEnv ->
   List PropHelper ->
   List PreparedPropRequest ->
-  TestTarget ->
   ProgramTrees ->
   <IO> Unit
-runEvalPreparedRows nonce env helpers rows target trees = withRootEvalEnv
+runEvalPreparedRows nonce env helpers rows trees = withRootEvalEnv
   trees
   (evalEnv =>
     emitEvalPropPrepared nonce
@@ -554,7 +546,6 @@ runEvalPreparedRows nonce env helpers rows target trees = withRootEvalEnv
       env
       helpers
       rows
-      (propLineTests target.source)
       evalEnv
       (programDecls trees)
       (emitEvalPropRow nonce))
@@ -693,7 +684,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false) (mem "gateRefusal" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false) (mem "hasInterpEngine" false))))
-(DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "propLineTests" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
+(DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterExamplesByName" false) (mem "propRequestsFor" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "TreeUse" true) (mem "helperElabDiags" false) (mem "holdTestPrelude" false) (mem "prepareMulti" false) (mem "prepareSingle" false) (mem "singleExamplesResolved" false) (mem "testPrelude" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -767,11 +758,11 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DFunDef false "runEvalRequestRows" ((PVar "nonce") (PVar "pair") (PVar "held") (PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "workerPropRequests") (EVar "requests"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "props")) (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPropRows") (EVar "nonce")) (EVar "pair")) (EVar "held")) (EVar "target")) (EVar "props")) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "isTestRequest")) (EVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runEvalTestRows") (EVar "nonce")) (EVar "pair")) (EVar "target")) (EVar "filterOpt")) (EVar "requests")) (ELit LUnit)))))
 (DTypeSig false "runEvalPropRows" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "runEvalPropRows" ((PVar "nonce") (PCon "Err" (PVar "message")) PWild PWild (PVar "requests")) (EApp (EApp (EApp (EVar "emitWorkerRuntimeRows") (EVar "nonce")) (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker could not prepare properties: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
-(DFunDef false "runEvalPropRows" ((PVar "nonce") (PCon "Ok" (PVar "trees")) (PVar "held") (PVar "target") (PVar "requests")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "rows"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "target")) (EVar "trees"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EVar "helperElabDiags") (EFieldAccess (EVar "trees") "written"))))) (DoExpr (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EFieldAccess (EVar "trees") "written")) (EVar "plans")) (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EVar "nonce")) (EVar "target")) (EVar "requests"))))))))))))
+(DFunDef false "runEvalPropRows" ((PVar "nonce") (PCon "Ok" (PVar "trees")) (PVar "held") (PVar "target") (PVar "requests")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "rows"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "trees"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EVar "helperElabDiags") (EFieldAccess (EVar "trees") "written"))))) (DoExpr (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EFieldAccess (EVar "trees") "written")) (EVar "plans")) (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EVar "nonce")) (EVar "target")) (EVar "requests"))))))))))))
 (DTypeSig false "runValidatedEvalRequests" (TyFun (TyCon "String") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "HelperValidation") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "runValidatedEvalRequests" ((PVar "nonce") (PVar "target") (PVar "requests") (PVar "validation")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EFieldAccess (EVar "validation") "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectUnbridged") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "validation")) (EVar "planned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EFieldAccess (EVar "validation") "helpers")) (EVar "rows")) (EVar "target")) (EFieldAccess (EVar "validation") "trees")))))))
-(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runEvalPreparedRows" ((PVar "nonce") (PVar "env") (PVar "helpers") (PVar "rows") (PVar "target") (PVar "trees")) (EApp (EApp (EVar "withRootEvalEnv") (EVar "trees")) (ELam ((PVar "evalEnv")) (EBlock (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "streamPreparedPropRequests") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EFieldAccess (EVar "target") "source"))) (EVar "evalEnv")) (EApp (EVar "programDecls") (EVar "trees"))) (EApp (EVar "emitEvalPropRow") (EVar "nonce"))))))))
+(DFunDef false "runValidatedEvalRequests" ((PVar "nonce") (PVar "target") (PVar "requests") (PVar "validation")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EFieldAccess (EVar "validation") "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectUnbridged") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "validation")) (EVar "planned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EFieldAccess (EVar "validation") "helpers")) (EVar "rows")) (EFieldAccess (EVar "validation") "trees")))))))
+(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "ProgramTrees") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "runEvalPreparedRows" ((PVar "nonce") (PVar "env") (PVar "helpers") (PVar "rows") (PVar "trees")) (EApp (EApp (EVar "withRootEvalEnv") (EVar "trees")) (ELam ((PVar "evalEnv")) (EBlock (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "streamPreparedPropRequests") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EVar "evalEnv")) (EApp (EVar "programDecls") (EVar "trees"))) (EApp (EVar "emitEvalPropRow") (EVar "nonce"))))))))
 (DTypeSig false "withRootEvalEnv" (TyFun (TyCon "ProgramTrees") (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a")))))
 (DFunDef false "withRootEvalEnv" ((PVar "trees") (PVar "consume")) (EApp (EVar "consume") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEvalEnvFacts") (EFieldAccess (EVar "trees") "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EFieldAccess (EVar "trees") "core")) (EFieldAccess (EVar "trees") "modules"))))
 (DTypeSig false "programDecls" (TyFun (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyCon "Decl"))))
@@ -813,7 +804,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false) (mem "gateRefusal" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false) (mem "hasInterpEngine" false))))
-(DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "propLineTests" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
+(DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterExamplesByName" false) (mem "propRequestsFor" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "TreeUse" true) (mem "helperElabDiags" false) (mem "holdTestPrelude" false) (mem "prepareMulti" false) (mem "prepareSingle" false) (mem "singleExamplesResolved" false) (mem "testPrelude" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -887,11 +878,11 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DFunDef false "runEvalRequestRows" ((PVar "nonce") (PVar "pair") (PVar "held") (PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "props") (EApp (EVar "workerPropRequests") (EVar "requests"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "props")) (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPropRows") (EVar "nonce")) (EVar "pair")) (EVar "held")) (EVar "target")) (EVar "props")) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "isTestRequest")) (EVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "runEvalTestRows") (EVar "nonce")) (EVar "pair")) (EVar "target")) (EVar "filterOpt")) (EVar "requests")) (ELit LUnit)))))
 (DTypeSig false "runEvalPropRows" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))
 (DFunDef false "runEvalPropRows" ((PVar "nonce") (PCon "Err" (PVar "message")) PWild PWild (PVar "requests")) (EApp (EApp (EApp (EVar "emitWorkerRuntimeRows") (EVar "nonce")) (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter property worker could not prepare properties: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))))
-(DFunDef false "runEvalPropRows" ((PVar "nonce") (PCon "Ok" (PVar "trees")) (PVar "held") (PVar "target") (PVar "requests")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "rows"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "target")) (EVar "trees"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EVar "helperElabDiags") (EFieldAccess (EVar "trees") "written"))))) (DoExpr (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EFieldAccess (EVar "trees") "written")) (EVar "plans")) (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EVar "nonce")) (EVar "target")) (EVar "requests"))))))))))))
+(DFunDef false "runEvalPropRows" ((PVar "nonce") (PCon "Ok" (PVar "trees")) (PVar "held") (PVar "target") (PVar "requests")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EVar "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "rows"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "rows"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EListLit)) (EVar "rows")) (EVar "trees"))) (arm PWild () (EBlock (DoLet false false (PVar "baseline") (EMatch (EVar "held") (arm (PCon "Some" (PVar "diags")) () (EVar "diags")) (arm (PCon "None") () (EApp (EVar "helperElabDiags") (EFieldAccess (EVar "trees") "written"))))) (DoExpr (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EVar "baseline")) (EFieldAccess (EVar "trees") "written")) (EVar "plans")) (EApp (EApp (EApp (EVar "runValidatedEvalRequests") (EVar "nonce")) (EVar "target")) (EVar "requests"))))))))))))
 (DTypeSig false "runValidatedEvalRequests" (TyFun (TyCon "String") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "HelperValidation") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "runValidatedEvalRequests" ((PVar "nonce") (PVar "target") (PVar "requests") (PVar "validation")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EFieldAccess (EVar "validation") "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectUnbridged") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "validation")) (EVar "planned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EFieldAccess (EVar "validation") "helpers")) (EVar "rows")) (EVar "target")) (EFieldAccess (EVar "validation") "trees")))))))
-(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "TestTarget") (TyFun (TyCon "ProgramTrees") (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runEvalPreparedRows" ((PVar "nonce") (PVar "env") (PVar "helpers") (PVar "rows") (PVar "target") (PVar "trees")) (EApp (EApp (EVar "withRootEvalEnv") (EVar "trees")) (ELam ((PVar "evalEnv")) (EBlock (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "streamPreparedPropRequests") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EFieldAccess (EVar "target") "source"))) (EVar "evalEnv")) (EApp (EVar "programDecls") (EVar "trees"))) (EApp (EVar "emitEvalPropRow") (EVar "nonce"))))))))
+(DFunDef false "runValidatedEvalRequests" ((PVar "nonce") (PVar "target") (PVar "requests") (PVar "validation")) (EMatch (EApp (EApp (EApp (EVar "planProps") (EVar "target")) (EFieldAccess (EVar "validation") "trees")) (EVar "requests")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EApp (EVar "emitPlanErrorRows") (EVar "nonce")) (EVar "err")) (EVar "requests"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planned"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectUnbridged") (EVar "planEnv")) (ELit (LString "eval"))) (EVar "validation")) (EVar "planned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalPreparedRows") (EVar "nonce")) (EVar "planEnv")) (EFieldAccess (EVar "validation") "helpers")) (EVar "rows")) (EFieldAccess (EVar "validation") "trees")))))))
+(DTypeSig false "runEvalPreparedRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "ProgramTrees") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "runEvalPreparedRows" ((PVar "nonce") (PVar "env") (PVar "helpers") (PVar "rows") (PVar "trees")) (EApp (EApp (EVar "withRootEvalEnv") (EVar "trees")) (ELam ((PVar "evalEnv")) (EBlock (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "streamPreparedPropRequests") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EVar "evalEnv")) (EApp (EVar "programDecls") (EVar "trees"))) (EApp (EVar "emitEvalPropRow") (EVar "nonce"))))))))
 (DTypeSig false "withRootEvalEnv" (TyFun (TyCon "ProgramTrees") (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a")))))
 (DFunDef false "withRootEvalEnv" ((PVar "trees") (PVar "consume")) (EApp (EVar "consume") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEvalEnvFacts") (EFieldAccess (EVar "trees") "facts")) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EFieldAccess (EVar "trees") "core")) (EFieldAccess (EVar "trees") "modules"))))
 (DTypeSig false "programDecls" (TyFun (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyCon "Decl"))))

@@ -1,0 +1,11 @@
+# private_lead
+
+## `foo`
+
+```
+foo : Int -> Int
+foo x
+```
+
+Public.
+

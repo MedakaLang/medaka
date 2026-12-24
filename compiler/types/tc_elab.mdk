@@ -1809,7 +1809,7 @@ routeRDictName (RDict d) = [d]
 routeRDictName (RDictFwd d) = [d]
 -- Native #54/#21 residual: an element-dict RKey route can NEST an RDict forwarding
 -- the enclosing impl's `requires` dict (e.g. `RKey "$tuple" [RDict $dict_debug_0,
--- RDict $dict_debug_1]` for `debug (toList m)` in a `Debug (Map k v)` body).  The
+-- RDict $dict_debug_1]` for `debug (entries m)` in a `Debug (Map k v)` body).  The
 -- gate that decides whether to PREPEND those impl-dict params (usesImplDict) must
 -- see the nested name, else the route references a param the clause never declares
 -- → emitter panics "unbound dict witness".  Recurse into the nested reqs.

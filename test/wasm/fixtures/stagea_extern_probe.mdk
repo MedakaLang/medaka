@@ -1,12 +1,6 @@
 -- stage-A extern probe: bitAnd, shiftLeft, shiftRight, arrayBlit, arrayFill
 import array
 
-extern bitAnd : Int -> Int -> Int
-extern shiftLeft : Int -> Int -> Int
-extern shiftRight : Int -> Int -> Int
-extern arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
-extern arrayFill : a -> Array a -> Unit
-
 main =
   -- varint-style: 3 continuation bytes -> value 16385
   let a0 = bitAnd 0x81 0x7F    -- 1

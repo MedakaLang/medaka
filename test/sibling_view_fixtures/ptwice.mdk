@@ -1,0 +1,7 @@
+-- A subject that carries `chime` twice, as a method and as a value.
+import ptwice_method.*
+import ptwice_value.*
+
+export
+count : Int -> Int
+count n = n + 1

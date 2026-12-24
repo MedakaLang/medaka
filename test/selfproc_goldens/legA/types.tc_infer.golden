@@ -9,7 +9,7 @@ applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
 argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
 argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 armIsUnguarded : List Guard -> Bool
-armUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Map String Unit -> Bool -> Pat -> Bool
+armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> Map String Unit -> Bool -> Pat -> Bool
 armsOracle : ModuleCtx -> List Arm -> Oracle
 beginsWithSpan : Option Loc -> Loc -> Bool
 binderMarker : String
@@ -29,7 +29,7 @@ checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
 checkMatchChecks : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchExhaustive : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
-checkRedundantGo : ModuleCtx -> Oracle -> Option TabKey -> List (List Pat) -> Map String Unit -> Bool -> List Arm -> Unit
+checkRedundantGo : ModuleCtx -> Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> Map String Unit -> Bool -> List Arm -> Unit
 checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
 checkWideLiterals : ModuleCtx -> List (Mono, String, Int, Int, Bool, Option Loc) -> Unit
 checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
@@ -55,6 +55,7 @@ forgetLocalAbs : GraphCtx -> String -> Unit
 funDomain : ModuleCtx -> Mono -> Mono
 functionScheme : Scheme -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
+headsLeaveRoom : Option (Option Int) -> Map String Unit -> Bool
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inBodyOf : List Pat -> TcEnv -> TcEnv
@@ -98,7 +99,7 @@ inferLamWhereValue : TcEnv -> List Pat -> Expr -> Mono -> Mono
 inferLastStmt : TcEnv -> Option Mono -> DoStmt -> Mono
 inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
 inferLetBinds : TcEnv -> List (LetBind, (String, BindingSummary)) -> List (Option ScopeId)
-inferLetBody : TcEnv -> Option Mono -> Option Loc -> Pat -> Mono -> List (Int, AuthResidual) -> Expr -> Expr -> Int -> Int -> Int -> Option ScopeId -> Mono
+inferLetBody : TcEnv -> Option Mono -> Option Loc -> Pat -> Mono -> Map Int (List AuthResidual) -> Expr -> Expr -> Int -> Int -> Int -> Option ScopeId -> Mono
 inferLetGroup : TcEnv -> Option Mono -> List LetBind -> Expr -> Mono
 inferLetSimple : TcEnv -> Option Mono -> Pat -> Expr -> Expr -> Mono
 inferListLit : TcEnv -> List Expr -> Mono
@@ -113,7 +114,7 @@ inferRecordUpdate : TcEnv -> Expr -> List FieldAssign -> EvId -> Mono
 inferRecordUpdateField : TcEnv -> Expr -> List FieldAssign -> String -> EvId -> Mono
 inferRecordUpdatePicked : String -> Mono -> TcEnv -> List FieldAssign -> RecordInfo -> Mono
 inferRecordUpdateWith : TcEnv -> String -> Expr -> List FieldAssign -> RecordInfo -> Mono
-inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, List (Int, AuthResidual))
+inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, Map Int (List AuthResidual))
 inferRef : TcEnv -> String -> NameRef -> Mono
 inferResultFirst : TcEnv -> Expr -> Mono -> Mono
 inferStmt : TcEnv -> DoStmt -> TcEnv
@@ -169,6 +170,7 @@ readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
+registerLocalContext : ModuleCtx -> String -> Scheme -> (List Int -> List VecObl) -> List VecObl
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List VecObl
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit

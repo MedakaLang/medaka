@@ -7,7 +7,7 @@ import types.effect_rows.{
 }
 import types.effect_domain.{Param(..)}
 import types.effect_authority.{Authority(..), authIsTop}
-import types.repr.{Mono(..), ppAuthority}
+import types.repr.{noTypeNames, Mono(..), ppAuthority}
 import frontend.ast.{
   noBinderId, Arm(..), EvId(..), Expr(..), Lit(..), Pat(..), DoStmt(..),
   Loc(..), TyConOrigin(..), unwrittenOp, preludeQualified
@@ -35,7 +35,7 @@ alphaPrefixWith displayIsPrelude varType e =
       []
       e
       (TCon "String" OriginBuiltin)
-  if authIsTop q then "top" else ppAuthority (Ref []) (Ref 0) q
+  if authIsTop q then "top" else ppAuthority (Ref noTypeNames) (Ref 0) q
 
 -- `dir` is a `String` qualified by `data/*`; `n` is an `Int` qualified the same.
 qualifiedNames : String -> Option Mono

@@ -57,7 +57,8 @@ import types.target_profile.{
   selectedProfile,
 }
 import ir.dce.{
-  ReachRoots(..), reachedExternChains, reachedExternRoutes, runtimeUnit
+  ReachRoots(..), declaresBuiltins, reachedExternChains, reachedExternRoutes,
+  runtimeUnit
 }
 import types.effect_rows.{Atom}
 import types.effect_policy.{PolicyVerdict(..), ofLabel, refusedLike}
@@ -651,8 +652,8 @@ grantedEntries policy key atom =
 -- ── the binding rule ────────────────────────────────────────────────────────
 -- Every user extern of every module that the program reaches (`dce`'s reach,
 -- over the whole program the drive read, each reference resolved to the
--- declaration it denotes) and that has no binding for the profile's host.  A
--- catalog extern declared again runs the built-in, so it is not judged here.
+-- declaration it denotes) and that has no binding for the profile's host.  The
+-- module `runtime` declares the built-ins, which `builtinRefusals` judges.
 -- The reach starts from what the profile's column runs (`externRootsOf`).
 -- A program declaring no user extern skips the reach.
 bindingRefusals : TargetProfile ->
@@ -660,15 +661,13 @@ bindingRefusals : TargetProfile ->
   TargetInputs ->
   List Diag
 bindingRefusals profile paths analysis =
-  let builtins = map (ed => ed.edName) (externDecls analysis.tiRuntime)
   let userExterns =
     flatMap
       ((mid, decls) =>
-        map
-          (ed => (mid, ed))
-          (filter
-            (ed => not (contains ed.edName builtins))
-            (externDecls decls)))
+        if mid == "runtime" then
+          []
+        else
+          map (ed => (mid, ed)) (externDecls decls))
       analysis.tiModules
   match userExterns
     [] => []
@@ -761,7 +760,7 @@ noBindingDiag profile path (ed, chain) =
 -- Every built-in the program reaches whose catalog row gives the profile's
 -- column (`profileColumn`) no lowering, one diagnostic per built-in.  A
 -- built-in is an extern of `stdlib/runtime.mdk`, which every module sees
--- without an import, or a module's declaration of one again, which runs it.
+-- without an import.
 -- The reach is the binding rule's, with the runtime as a module of its own,
 -- so a local binder spelled like a built-in reaches nothing.  An emitter's
 -- column is judged over what the emitter lowers, every impl among it; the
@@ -796,7 +795,9 @@ builtinRefusals terms profile file paths analysis =
       paths
       analysis
       (filter
-        (r => not (startedOnVm terms column (routeBuiltin r)))
+        (r =>
+          declaresBuiltins (fst (fst r))
+            && not (startedOnVm terms column (routeBuiltin r)))
         (dedupBy routeBuiltin routes))
   else
     []

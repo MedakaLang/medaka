@@ -485,9 +485,8 @@ fooNtWrapped = match FooNt 5
 
 unwrapFoo (FooNt n) = n
 
--- `deriving (Num)` and `deriving (Generic)` on a newtype are rejected (#1461), so
--- their cases are pinned in
--- `test/must_fail_fixtures/1461-newtype-deriving-num-generic/`.
+-- `deriving (Num)` is rejected on a newtype, as it is on a `data`, so the two `Num`
+-- cases have no test here.
 
 newtype UserId = UserId Int deriving (Debug, Display, Eq, Ord)
 
@@ -941,6 +940,12 @@ genBoxGName = match toRep (BoxG 5)
   RCon name _ => name
   _ => ""
 test "derive Generic param ctor name" = expectEqual "BoxG" genBoxGName
+
+-- A newtype derives what the same `data` does: a tagged constructor of one field.
+newtype WrapGen a = WrapGen a deriving (Eq, Generic)
+
+test "derive Generic newtype" =
+  expectEqual (RCon "WrapGen" [RCon "BoxG" [RInt 5]]) (toRep (WrapGen (BoxG 5)))
 
 -- ── Removed cases (2026-07-11, `test` runner restored) ───────────────────────
 -- Runtime-error detection (5 cases: div-by-zero, match-fail, guard-non-exhaustive,

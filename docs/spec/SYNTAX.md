@@ -282,6 +282,15 @@ p2 = let y : Int = 5 in y + 1  -- annotated let
 Constraints may also be chained: `Eq a => Ord b => a -> b -> Bool` means
 `(Eq a, Ord b) => a -> b -> Bool`, and `medaka fmt` writes it that way.
 
+A context is written at the start of a signature, before the whole type. One
+written anywhere else is an error (`R-MISPLACED-CONTEXT`): after an arrow
+(`Int -> Eq a => a -> Bool`), inside a type argument or a tuple
+(`List (Eq a => a)`), in a `type` alias (`type Cmp a = Ord a => a -> a -> Bool`),
+or on a constructor's field (`data Box a = Box (Eq a => a)`). There it would
+constrain nothing, so the context goes on each signature that needs it.
+An `impl` head's own qualifier (`impl Zero (Eq x => Int)`) is not an error: the head
+is the type under the qualifier (`docs/spec/DICT-SEMANTICS.md` §3).
+
 A signature wraps after an arrow, with the continuation lines indented, and its
 type may begin on the line after the `:`. `medaka fmt` starts the type on the
 `:` line and wraps only a signature too long for one line.
@@ -1201,7 +1210,8 @@ Function definitions). A clause may have equation guards, as a function's may. A
 of a member after another member's default is an error (`clauses of ... must be
 contiguous`); signatures between the clauses do not separate them.
 The clauses of an `impl`'s method are held to the same rule, and an interface member has
-one signature.
+one signature. A default needs it: a member with a default body and no signature is
+refused (`R-DEFAULT-WITHOUT-SIGNATURE`).
 
 The arguments of a superinterface are type parameters of the interface that requires it:
 `interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`), and so is an `impl`'s
@@ -1560,16 +1570,14 @@ JavaScript function for a JavaScript host. With no clause at all the declaration
 is bound to `c` under its own name; a `js` binding is never implied, and a
 declaration with only a `js` clause has no C binding, so the native target emits
 no `declare` or call for it. Two Medaka names may bind one C symbol when their
-signatures agree; when they disagree, the build is refused naming the symbol and
+signatures agree; when they disagree, the program is refused naming the symbol and
 both Medaka names.
 
 Each `FFI` atom in the extern's own row must have a binding for its host
 (`T-FFI-UNBOUND-HOST`); a host bound twice is `T-FFI-DUPLICATE-HOST`; a host
 other than `c` or `js` is `T-FFI-UNKNOWN-HOST`. A C symbol is
 `[A-Za-z_][A-Za-z0-9_]*` (`T-FFI-C-SYMBOL`), a JavaScript name
-`[A-Za-z_$][A-Za-z0-9_$]*` (`T-FFI-JS-NAME`). A `bind` clause on a redeclared
-`stdlib/runtime.mdk` catalog name is `T-FFI-BUILTIN-BIND`, since the built-in
-always runs. A bound written `<FFI "c*", FFI "js*">` on a non-extern signature is
+`[A-Za-z_$][A-Za-z0-9_$]*` (`T-FFI-JS-NAME`). A bound written `<FFI "c*", FFI "js*">` on a non-extern signature is
 unchanged.
 
 Rules, each a located error when broken:
@@ -1585,49 +1593,38 @@ Rules, each a located error when broken:
 - A **nullary** `extern k : Int` is refused (`T-FFI-NULLARY`) — an effect row lives
   on an arrow's result, so a signature with no arrow has nowhere to write `FFI`.
   Write `extern k : Unit -> <FFI "c"> Int` and call it as `k ()`.
-- C symbols beginning `mdk_` are reserved for the runtime's own symbols
+- C symbols beginning `mdk_` or `__mdk_`, and `main`, are the runtime's own
   (`T-FFI-RESERVED-NAME`); the rule judges the bound symbol, so an extern named
   `mdk_shim` may bind `shim_word`, and one named `nilWord` may not bind `mdk_nil`.
-- Redeclaring a `stdlib/runtime.mdk` catalog name may not **narrow** its effect
-  row (`T-FFI-CATALOG-NARROW`). The declared row must cover the catalog's own;
-  wider is fine, equal is fine, missing an atom the catalog names is not.
+- `__setRef__` and `__fallthrough__` are the runtime's own names, and no program
+  may declare them (`T-FFI-RESERVED-NAME`).
 - One C symbol has one signature program-wide; two declarations binding the same
-  symbol (by name or by a `bind c` clause) with different shapes is refused.
+  symbol (by name or by a `bind c` clause) with different shapes is refused
+  (`T-FFI-SYMBOL-SIGNATURE`).
+- A module declares an extern name once (`R-DUPLICATE-DEF`).
 
 `<FFI "c*">` is **not** an `<IO>` alias member, deliberately: an `<IO>` bound does not
 admit `<FFI "c*">`, so a boundary has to say `FFI` literally to let a foreign call
 through.
 
-The externs in `stdlib/runtime.mdk` are the compiler's own catalog and are exempt —
-they are the effect vocabulary rather than foreign declarations. That is why the two
-below are legal without an `FFI` label: both names are catalog rows.
+The externs in `stdlib/runtime.mdk` are the compiler's own catalog and are exempt:
+they are the effect vocabulary rather than foreign declarations.
+
+An `extern` spelled like one of them is the program's own foreign function, and
+beats the prelude's name as any own definition does:
 
 ```medaka
-extern putStrLn : String -> <Stdout, Stderr> Unit
-extern pi : Float
+extern log : Float -> <FFI "c"> Float
+
+main = println (log 1.0)  -- libm's `log`, not the prelude's
 ```
 
-⚠️ Redeclaring a catalog name is **not** a way to bind your own C function — such a
-name is always lowered as the builtin, whatever your local row says. Because of
-that, the redeclaration must not **narrow** what the builtin performs
-(`T-FFI-CATALOG-NARROW`, #2163): `extern writeFile : String -> String -> <> Result
-Unit String` used to typecheck its callers as pure while the emitter still wrote
-to disk. A row that COVERS the catalog's own is accepted, and it may be wider —
-`extern putStrLn : String -> <Stdout, Stderr> Unit` above is legal against the
-catalog's narrower `<Stdout>`, because over-declaring what a caller must permit is
-the safe direction. An `extern` spells its labels out: `IO` is shorthand for what
-a target grants, and an extern's row is the same on every target
-(`T-FFI-IO-ROW`).
+It meets every rule above, so a prelude extern cannot be restated: `extern putStrLn
+: String -> <Stdout> Unit` is `T-FFI-UNLABELLED`. A program that wants the
+prelude's function calls it without declaring it.
 
-Two more rules hold a redeclaration to the builtin it names
-(`T-FFI-BUILTIN-SHADOW`). It is not exported: a builtin is found by its
-spelling, every module already sees it under that spelling, and an importer of
-an exported one could give it another. And a builtin that is held to the bound
-of its call, a file, program or network operation such as `readFile`, keeps
-the argument that names the bound: `extern readFile : (path : String) ->
-<FileRead path, Stdout> Result String String` is accepted, and `extern readFile
-: String -> <FileRead> Result String String` is refused, since a call of it
-would pass no bound.
+An `extern` spells its labels out: `IO` is shorthand for what a target grants, and
+an extern's row is the same on every target (`T-FFI-IO-ROW`).
 
 ### Extern types
 
@@ -1645,8 +1642,7 @@ the externs that return one are its only proof sources, and an
 (`netTcpConnect : (host : String) -> Int -> <Net host> Result String (Socket
 host)`). At runtime a value is whatever the C side returned, one tagged word;
 nothing is boxed. A foreign extern cannot return one, since its types must cross
-the C boundary and an extern type does not, and a redeclared catalog extern must
-be an instance of the catalog's signature. So an `extern data` a program
+the C boundary and an extern type does not. So an `extern data` a program
 declares for itself names a type with no values.
 
 ### Linking a C library

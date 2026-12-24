@@ -142,7 +142,7 @@ near-identical CORRECT program — must exit 0, and if `check-json`, be diagnost
 `claim.txt`. Supported verbs: **`check` / `check-json` / `check-types` / `run` /
 `fmt-write`** — there is **NO `build` verb** (issue #590), so a pure silent `run`≠`build`
 at exit 0 is *not* pinnable here; note that dependency in the issue and use the
-`diff_compiler_engines` corpus (eval == native) instead.
+`diff_compiler_engines_part*` corpus (eval == native) instead.
 
 Which shape pins where:
 - **"check wrongly accepts"** (should reject) → `cmd: check main.mdk`, `exit: 0`. Drains

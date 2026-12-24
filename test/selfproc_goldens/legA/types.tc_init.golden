@@ -7,6 +7,8 @@ bareSpelling : String -> String
 bindPat : Pat -> Map String Unit -> Map String Unit
 bindPats : List Pat -> Map String Unit -> Map String Unit
 bindingNode : String -> List (List Pat, Expr) -> Option Loc -> RawNode
+bindsValue : List Decl -> Bool
+bindsValueHere : Decl -> Bool
 calleeIfacesOf : ModuleCtx -> Map String (List String)
 checkInitRules : InitInputs -> InitGraph -> List InitViolation
 classify : InitInputs -> RawNode -> RawNode
@@ -26,14 +28,17 @@ dispatchTo : InitWalk -> InitMention -> List String -> List InitMention -> List 
 evalCtx : WalkCtx -> WalkCtx
 expandFrontier : (String -> Bool) -> Map String (List String) -> List String -> Map String (Option String) -> (List String, Map String (Option String))
 firstOrder : List InitNode -> Int
+graphBy : (InitWalk -> Map String (List LocalDefault) -> Map String Unit -> List RawNode -> List InitNode) -> InitInputs -> InitGraph
 initGraphOf : InitInputs -> InitGraph
 initInputsAt : String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (String -> Option String) -> (String -> Option String) -> InitInputs
 initOrder : InitGraph -> List String
 initRulesAndOrder : InitInputs -> InitGraph -> (List InitViolation, List String)
+initValueGraphOf : InitInputs -> InitGraph
 initialisedValues : InitGraph -> List InitNode
 isCtorName : String -> Bool
 isDeferSpelling : String -> Bool
 isGuarded : WalkCtx -> Bool
+isNullaryClause : FunClause -> Bool
 isPreludeDefer : InitWalk -> Map String Unit -> String -> Bool
 kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int -> Map Int Int -> List String -> List String
 knownIface : String -> Option String
@@ -90,6 +95,8 @@ walkDeferArg : InitWalk -> Map String Unit -> Expr -> List InitMention -> List I
 walkFields : InitWalk -> WalkCtx -> Map String Unit -> List FieldAssign -> List InitMention -> List InitMention
 walkGuarded : InitWalk -> WalkCtx -> Map String Unit -> List Guard -> Expr -> List InitMention -> List InitMention
 walkLetBinds : InitWalk -> WalkCtx -> Map String Unit -> List LetBind -> List InitMention -> List InitMention
+walkNode : InitWalk -> Map String (List LocalDefault) -> (Int, RawNode) -> InitNode
 walkNodes : InitWalk -> Map String (List LocalDefault) -> Int -> List RawNode -> List InitNode -> List InitNode
+walkReached : InitWalk -> Map String (List LocalDefault) -> Map String Unit -> List RawNode -> List InitNode
 walkSection : InitWalk -> WalkCtx -> Map String Unit -> Section -> List InitMention -> List InitMention
 walkStmts : InitWalk -> WalkCtx -> Map String Unit -> List DoStmt -> List InitMention -> List InitMention

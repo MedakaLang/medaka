@@ -1,5 +1,5 @@
 # META
-source_lines=983
+source_lines=979
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -29,12 +29,11 @@ import types.effect_policy.{
   topNames, viaChain, allOk
 }
 import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..)}
-import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
+import ir.dce.{
+  ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
+}
 -- compiler/tools/check_policy.mdk — the native `medaka check-policy` capability
--- policy checker (WS-1a of EFFECTS-CONFORMANCE-ROADMAP.md).
---
--- A faithful port of bin/main.ml's `check-policy` arm (the §7c "minimal wow demo"
--- from CAPABILITY-PLATFORM.md), byte-identical accept/reject output.  Given a
+-- policy checker.  Given a
 -- plugin file, a policy (`--allow L1,L2,…`) and an entry function (`--fn name`):
 --   1. the CLI loads the file and its imports as `medaka check` does and refuses
 --      what `check` refuses; `analyzeProgram` elaborates the loaded program once,
@@ -44,22 +43,20 @@ import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
 --   3. the inferred schemes include prelude names -- `--fn <name>` is arbitrary
 --      user input looked up DIRECTLY in the effect table (see `analyzeProgram`);
 --   4. read each fn's inferred effect row → its concrete labels
---      (effrowLabels/atomLabel — the native analog of OCaml's effrow_labels);
+--      (effrowLabels/atomLabel);
 --   5. policy compare: a label is forbidden iff it is NOT in the policy set
---      (WS-1a = BARE-LABEL compare — see the `-- WS-1b:` seam below; parameter-
---      level compare `--allow 'Net=host/*'` is the later WS-1b task);
+--      or its parameter is outside every entry the policy gives that label
+--      (`--allow 'Net=host/*'`);
 --   6. if any forbidden label → REJECT with the call chain that introduces the
 --      forbidden effects (`effectRoute`); else ACCEPT and run the plugin on a sample
 --      request with stub platform capabilities (cacheGet/cacheSet/logEvent).
 --
--- Divergence note vs the OCaml oracle: OCaml runs the accepted plugin via
--- Eval.extra_prims (host-injected VPrim stubs for cacheGet/cacheSet/logEvent).
--- compiler's externBindings is fixed and user-declared `extern`s get no eval
--- cell, so we instead SYNTHESIZE Medaka stub funDefs (parsed from a tiny source
--- string) that shadow those names, prepend them to the prelude, and drive
+-- The evaluator's externBindings is fixed and user-declared `extern`s get no eval
+-- cell, so the platform stubs are SYNTHESIZED Medaka funDefs (parsed from a tiny source
+-- string) that shadow those names, prepended to the prelude and driven by
 -- evalModulesRootEnvFacts + apply.  The stubbed `logEvent` writes the `   [LOG] …`
--- line directly to the captured output buffer (eval's outputChunks), reproducing
--- OCaml's log-then-result ordering byte-for-byte.
+-- line directly to the captured output buffer (eval's outputChunks), so the log
+-- comes before the result.
 
 import frontend.ast.{
   EffParamTy(..), effParamSurface, Decl(..), Expr(..), noBinderId, noDeclLoc
@@ -86,6 +83,7 @@ import types.typecheck.{
   bindingGrantArity,
 }
 import types.program_facts.{factsOfElab}
+import types.runtime_abi.{runtimeAbi}
 import eval.eval.{
   Value(..), evalModulesRootEnvFacts, buildStampExterns, externBindings, apply,
   readOutput, resetOutput, ppValue
@@ -141,7 +139,7 @@ filterNonEmpty [] = []
 filterNonEmpty (x :: xs) =
   if x == "" then filterNonEmpty xs else x :: filterNonEmpty xs
 
--- ── WS-1b: policy as (label, written parameter) ────────────────────────────
+-- ── policy as (label, written parameter) ───────────────────────────────────
 -- Each comma-separated token is a bare label `L` (the label's whole domain) or
 -- `L=rhs`, whose rhs is a parameter written as an atom writes one: a pattern
 -- (`Net=a.com/*`), a set (`Env={HOME,PATH}`) or a product's axes
@@ -263,9 +261,9 @@ policyLabels ((l, p) :: rest) =
 -- ── 7. accept: run the plugin on a sample request with stub capabilities ─────
 -- Synthetic stub funDefs that shadow the user-declared platform externs.  Parsed
 -- from source so we don't hand-build the `stringConcat`/literal AST.  `logEvent`
--- writes the OCaml-format `   [LOG] <s>\n` line straight to the captured output
+-- writes a `   [LOG] <s>\n` line straight to the captured output
 -- buffer (eval forces putStr → outputChunks), so the log lines land BEFORE the
--- transform-result line we print afterward — matching the oracle's ordering.
+-- transform-result line printed afterward.
 --
 -- The stdlib platform externs (getEnv/runCommand/readFile/writeFile/… — the
 -- file/net/env catalog declared in stdlib/runtime.mdk) are native-only: they
@@ -375,8 +373,10 @@ unprovidedExterns fnName target =
       (Some (runtimeUnit, target.tiRuntime))
       target.tiCore
       (startingAt fnName target.tiModules)
-  unique
-    (filter (n => not (omHasKey n provided)) (map (r => snd (fst r)) routes))
+  -- A foreign function spelled like a built-in is not the built-in.
+  let stubbed (mid, n) =
+    omHasKey n provided && (declaresBuiltins mid || isNone (runtimeAbi n))
+  unique (map snd (filter (key => not (stubbed key)) (map fst routes)))
 
 definedName : Decl -> Option String
 definedName (DFunDef _ n _ _ _ _) = Some n
@@ -418,8 +418,7 @@ lookupValue k ((n, v) :: rest) = if k == n then Some v else lookupValue k rest
 -- manifests in `tiOutputs`. The binding rule reads the
 -- program the drive read: `tiCore` and `tiModules` are its desugared prelude and
 -- module graph (the entry last), and `tiRuntime` is `stdlib/runtime.mdk`, whose
--- externs are the built-ins: a module that declares one again runs the
--- built-in, not a foreign call.  `tiOutputs` is the drive's own outputs, which
+-- externs are the built-ins.  `tiOutputs` is the drive's own outputs, which
 -- the effect domains and the grants flag are read from.
 public export data TargetInputs = TargetInputs {
   tiSchemes : List (String, Scheme),
@@ -663,13 +662,12 @@ listIsEmpty : List a -> Bool
 listIsEmpty [] = True
 listIsEmpty _ = False
 
--- ── WS-1c: capability manifest emission ─────────────────────────────────────
+-- ── capability manifest emission ────────────────────────────────────────────
 -- Emit a module's verified capability manifest as a TOML artifact.
 -- M(module) = verified-row of the entry point — §7 of EFFECTS-SEMANTICS.md.
 --
--- Every effect label is a host capability now (the old internal-only `Mut`/`Panic`
--- purity labels were removed 2026-07-14), so the whole verified row goes in the
--- manifest — there is no longer a class of labels to filter out.
+-- Every effect label is a host capability, so the whole verified row goes in the
+-- manifest.
 --
 -- TOML value rendering:
 --   PPrefix (Some s) → key = "s"   (concrete prefix/param as a string value)
@@ -678,10 +676,8 @@ listIsEmpty _ = False
 -- Output order: labels sorted ascending (stable/gateable).
 -- Labels already arrive sorted from the canonical atom join.
 --
--- WS-1c (deferred): Wasm custom section — would embed M(module) into the
--- compiled .wasm binary as a custom section.  Touches wasm_emit.mdk; left
--- as a seam.  Add a `-- WS-1c wasm: encode M as custom section bytes` marker
--- in backend/wasm_emit.mdk when that work is picked up.
+-- M(module) is not embedded in a compiled .wasm binary: backend/wasm_emit.mdk
+-- writes no custom section for it.
 
 paramToml : Param -> String
 paramToml p = match canonParam p
@@ -1003,7 +999,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseAlias ("types" "effect_policy") "EP"))
 (DUse false (UseGroup ("types" "effect_policy") ((mem "PolicyVerdict" true) (mem "Permit" true) (mem "buildCallGraph" false) (mem "fnEffectsTable" false) (mem "refusedLike" false) (mem "topNames" false) (mem "viaChain" false) (mem "allOk" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomKey" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "Atom" true))))
-(DUse false (UseGroup ("ir" "dce") ((mem "ReachRoots" true) (mem "reachedExternRoutes" false) (mem "runtimeUnit" false))))
+(DUse false (UseGroup ("ir" "dce") ((mem "ReachRoots" true) (mem "declaresBuiltins" false) (mem "reachedExternRoutes" false) (mem "runtimeUnit" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "effParamSurface" false) (mem "Decl" true) (mem "Expr" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "shouldAutoPrintMain" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
@@ -1015,6 +1011,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "elaborateModulesKeyed" false) (mem "entrySplit" false) (mem "pubSchemes" false) (mem "bindingGrantArity" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
+(DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "buildStampExterns" false) (mem "externBindings" false) (mem "apply" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "anyList" false) (mem "contains" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "replicate" false) (mem "unique" false))))
@@ -1061,7 +1058,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "runPlugin" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ElabResult") (TyCon "String")))))
 (DFunDef false "runPlugin" ((PVar "fnName") (PVar "grants") (PVar "elab")) (EBlock (DoLet false false (PVar "stubD") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "stubSource")))) (DoLet false false (PTuple (PVar "coreE") (PVar "modulesE")) (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EFieldAccess (EVar "elab") "erCore") (EFieldAccess (EVar "elab") "erModules")))) (DoLet false false (PVar "facts") (EApp (EVar "factsOfElab") (EVar "elab"))) (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false (PVar "rootEnv") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EVar "facts")) (EApp (EVar "buildStampExterns") (ELit LUnit))) (EBinOp "++" (EVar "coreE") (EVar "stubD"))) (EVar "modulesE"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupValue") (EVar "fnName")) (EVar "rootEnv")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "   (no '")) (EVar "fnName")) (ELit (LString "' binding in output)\n")))) (arm (PCon "Some" (PVar "fnVal")) () (EBlock (DoLet false false (PVar "sample") (ELit (LString "X-Forwarded-For: 192.168.1.1"))) (DoLet false false (PVar "granted") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "f") PWild) (EApp (EApp (EVar "apply") (EVar "f")) (EApp (EVar "VList") (EListLit))))) (EVar "fnVal")) (EApp (EApp (EVar "replicate") (EVar "grants")) (ELit LUnit)))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "granted")) (EApp (EVar "VString") (EVar "sample")))) (DoLet false false (PVar "logged") (EApp (EVar "readOutput") (ELit LUnit))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "logged"))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EVar "fnName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "sample")))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "ppValue") (EVar "result")))) (ELit (LString "\n"))))))))))
 (DTypeSig false "unprovidedExterns" (TyFun (TyCon "String") (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "unprovidedExterns" ((PVar "fnName") (PVar "target")) (EBlock (DoLet false false (PVar "stubs") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "stubSource")))) (DoLet false false (PVar "provided") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "externBindings") (ELit LUnit))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "buildStampExterns") (ELit LUnit)))) (EApp (EApp (EVar "filterMap") (EVar "definedName")) (EVar "stubs")))) (EVar "omEmpty"))) (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "StartupRoots")) (EApp (EVar "Some") (ETuple (EVar "runtimeUnit") (EFieldAccess (EVar "target") "tiRuntime")))) (EFieldAccess (EVar "target") "tiCore")) (EApp (EApp (EVar "startingAt") (EVar "fnName")) (EFieldAccess (EVar "target") "tiModules")))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "provided"))))) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EApp (EVar "snd") (EApp (EVar "fst") (EVar "r"))))) (EVar "routes")))))))
+(DFunDef false "unprovidedExterns" ((PVar "fnName") (PVar "target")) (EBlock (DoLet false false (PVar "stubs") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "stubSource")))) (DoLet false false (PVar "provided") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "externBindings") (ELit LUnit))) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "buildStampExterns") (ELit LUnit)))) (EApp (EApp (EVar "filterMap") (EVar "definedName")) (EVar "stubs")))) (EVar "omEmpty"))) (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "StartupRoots")) (EApp (EVar "Some") (ETuple (EVar "runtimeUnit") (EFieldAccess (EVar "target") "tiRuntime")))) (EFieldAccess (EVar "target") "tiCore")) (EApp (EApp (EVar "startingAt") (EVar "fnName")) (EFieldAccess (EVar "target") "tiModules")))) (DoLet false true (PVar "stubbed") (ELam ((PTuple (PVar "mid") (PVar "n"))) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "provided")) (EBinOp "||" (EApp (EVar "declaresBuiltins") (EVar "mid")) (EApp (EVar "isNone") (EApp (EVar "runtimeAbi") (EVar "n"))))))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "key")) (EApp (EVar "not") (EApp (EVar "stubbed") (EVar "key"))))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "routes"))))))))
 (DTypeSig false "definedName" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "definedName" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "definedName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "definedName") (EVar "d")))
@@ -1222,7 +1219,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseAlias ("types" "effect_policy") "EP"))
 (DUse false (UseGroup ("types" "effect_policy") ((mem "PolicyVerdict" true) (mem "Permit" true) (mem "buildCallGraph" false) (mem "fnEffectsTable" false) (mem "refusedLike" false) (mem "topNames" false) (mem "viaChain" false) (mem "allOk" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "atomKey" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "Atom" true))))
-(DUse false (UseGroup ("ir" "dce") ((mem "ReachRoots" true) (mem "reachedExternRoutes" false) (mem "runtimeUnit" false))))
+(DUse false (UseGroup ("ir" "dce") ((mem "ReachRoots" true) (mem "declaresBuiltins" false) (mem "reachedExternRoutes" false) (mem "runtimeUnit" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "effParamSurface" false) (mem "Decl" true) (mem "Expr" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "shouldAutoPrintMain" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
@@ -1234,6 +1231,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "elaborateModulesKeyed" false) (mem "entrySplit" false) (mem "pubSchemes" false) (mem "bindingGrantArity" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
+(DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "buildStampExterns" false) (mem "externBindings" false) (mem "apply" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "anyList" false) (mem "contains" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "replicate" false) (mem "unique" false))))
@@ -1280,7 +1278,7 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "runPlugin" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ElabResult") (TyCon "String")))))
 (DFunDef false "runPlugin" ((PVar "fnName") (PVar "grants") (PVar "elab")) (EBlock (DoLet false false (PVar "stubD") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "stubSource")))) (DoLet false false (PTuple (PVar "coreE") (PVar "modulesE")) (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EFieldAccess (EVar "elab") "erCore") (EFieldAccess (EVar "elab") "erModules")))) (DoLet false false (PVar "facts") (EApp (EVar "factsOfElab") (EVar "elab"))) (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false (PVar "rootEnv") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EVar "facts")) (EApp (EVar "buildStampExterns") (ELit LUnit))) (EBinOp "++" (EVar "coreE") (EVar "stubD"))) (EVar "modulesE"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupValue") (EVar "fnName")) (EVar "rootEnv")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (ELit (LString "   (no '")) (EVar "fnName")) (ELit (LString "' binding in output)\n")))) (arm (PCon "Some" (PVar "fnVal")) () (EBlock (DoLet false false (PVar "sample") (ELit (LString "X-Forwarded-For: 192.168.1.1"))) (DoLet false false (PVar "granted") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "f") PWild) (EApp (EApp (EVar "apply") (EVar "f")) (EApp (EVar "VList") (EListLit))))) (EVar "fnVal")) (EApp (EApp (EVar "replicate") (EVar "grants")) (ELit LUnit)))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "granted")) (EApp (EVar "VString") (EVar "sample")))) (DoLet false false (PVar "logged") (EApp (EVar "readOutput") (ELit LUnit))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "logged"))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EVar "fnName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "sample")))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "ppValue") (EVar "result")))) (ELit (LString "\n"))))))))))
 (DTypeSig false "unprovidedExterns" (TyFun (TyCon "String") (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "unprovidedExterns" ((PVar "fnName") (PVar "target")) (EBlock (DoLet false false (PVar "stubs") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "stubSource")))) (DoLet false false (PVar "provided") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "externBindings") (ELit LUnit))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "buildStampExterns") (ELit LUnit)))) (EApp (EApp (EMethodRef "filterMap") (EVar "definedName")) (EVar "stubs")))) (EVar "omEmpty"))) (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "StartupRoots")) (EApp (EVar "Some") (ETuple (EVar "runtimeUnit") (EFieldAccess (EVar "target") "tiRuntime")))) (EFieldAccess (EVar "target") "tiCore")) (EApp (EApp (EVar "startingAt") (EVar "fnName")) (EFieldAccess (EVar "target") "tiModules")))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "provided"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EApp (EVar "snd") (EApp (EVar "fst") (EVar "r"))))) (EVar "routes")))))))
+(DFunDef false "unprovidedExterns" ((PVar "fnName") (PVar "target")) (EBlock (DoLet false false (PVar "stubs") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "stubSource")))) (DoLet false false (PVar "provided") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "externBindings") (ELit LUnit))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "buildStampExterns") (ELit LUnit)))) (EApp (EApp (EMethodRef "filterMap") (EVar "definedName")) (EVar "stubs")))) (EVar "omEmpty"))) (DoLet false false (PVar "routes") (EApp (EApp (EApp (EApp (EVar "reachedExternRoutes") (EVar "StartupRoots")) (EApp (EVar "Some") (ETuple (EVar "runtimeUnit") (EFieldAccess (EVar "target") "tiRuntime")))) (EFieldAccess (EVar "target") "tiCore")) (EApp (EApp (EVar "startingAt") (EVar "fnName")) (EFieldAccess (EVar "target") "tiModules")))) (DoLet false true (PVar "stubbed") (ELam ((PTuple (PVar "mid") (PVar "n"))) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "provided")) (EBinOp "||" (EApp (EVar "declaresBuiltins") (EVar "mid")) (EApp (EVar "isNone") (EApp (EVar "runtimeAbi") (EVar "n"))))))) (DoExpr (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "key")) (EApp (EVar "not") (EApp (EVar "stubbed") (EVar "key"))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "routes"))))))))
 (DTypeSig false "definedName" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "definedName" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "definedName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "definedName") (EVar "d")))

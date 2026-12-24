@@ -295,41 +295,64 @@ test "a program launched from the runtime's own thread is held too" =
     []
     "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}stop what was submitted:\nsignalled\n"
 
-probed : String -> String -> String
-probed datagram others = unlines [
+-- What `probe.c` prints: [shared] for the two calls that reach what every
+-- process of the user shares, [watch] for a watch on a directory.
+probed : String -> String -> String -> String -> String
+probed datagram others shared watch = unlines [
   "datagram socket: \{datagram}",
   "unix socket: done",
   "trace: \{others}",
   "its own limits: done",
   "another process's limits: \{others}",
+  "its own priority: done",
+  "a group's priority: \{others}",
+  "shared memory: \{shared}",
+  "a message queue: \{shared}",
+  "a watch on a directory: \{watch}",
 ]
 
 test "the system call filter holds what Landlock does not judge" =
   let held net = policyOf (["Exec = \"./bin/probe\""] ++ net)
-  expectEach [
-    (
-      "without Net",
-      expectHeld probeTree "probed" (held []) [] (probed "EACCES" "EPERM"),
-    ),
-    (
-      "with Net",
-      expectHeld
-        probeTree
-        "probed"
-        (held ["Net = true"])
-        []
-        (probed "done" "EPERM"),
-    ),
-    (
-      "--no-confine",
-      expectHeld
-        probeTree
-        "probed"
-        (held [])
-        ["--no-confine"]
-        (probed "done" "done"),
-    ),
-  ]
+  expectEach
+    [
+      (
+        "without Net",
+        expectHeld
+          probeTree
+          "probed"
+          (held [])
+          []
+          (probed "EACCES" "EPERM" "ENOSYS" "ENOSYS"),
+      ),
+      -- A run that may read every file learns nothing from a watch.
+      (
+        "with FileRead whole",
+        expectHeld
+          probeTree
+          "probed"
+          (held ["FileRead = true"])
+          []
+          (probed "EACCES" "EPERM" "ENOSYS" "done"),
+      ),
+      (
+        "with Net",
+        expectHeld
+          probeTree
+          "probed"
+          (held ["Net = true"])
+          []
+          (probed "done" "EPERM" "ENOSYS" "ENOSYS"),
+      ),
+      (
+        "--no-confine",
+        expectHeld
+          probeTree
+          "probed"
+          (held [])
+          ["--no-confine"]
+          (probed "done" "done" "done" "done"),
+      ),
+    ]
 
 edges : String -> String -> String
 edges beside process = unlines [
@@ -597,23 +620,42 @@ test "a run under a policy hands what it starts no descriptor it was started wit
             ]))
     _ => pass
 
--- The compiler is held by no profile, and the program that emits its code is
--- one it starts with `runCommand`: a source named by a descriptor has to
--- reach it.
-test "medaka build reads a source file named by a descriptor it was started with" = withScratchDir
-  (dir => match writeFile "\{dir}/hello.mdk" "main = println \"hello\"\n"
-    Err e => fail e
-    Ok _ =>
-      expectEqual
-        (Ok (0, "hello\n"))
-        (inTree dir "sh" [
-          "-c",
-          "\"$0\" build /dev/fd/7 -o built 7<hello.mdk >/dev/null 2>&1 && ./built",
-          medakaBin (),
-        ]))
+-- A here-document a shell keeps in a file is such a file on standard input.
+test "a file with no name any more is read by the name of the descriptor that holds it" =
+  expectBuilt
+    (_ => Ok ())
+    "unnamed"
+    []
+    [
+      "sh",
+      "-c",
+      "printf 'one\\ntwo\\n' > gone; exec 0<gone; rm gone; exec \"$0\"",
+    ]
+    "a stream: one\nthe whole file: one\ntwo\n"
+
+-- The name of a descriptor is the file it holds only for a removed file on
+-- one of the program's own descriptors.  `/proc/<pid>/cwd` and its like have
+-- the same kind of text and lead into what another process sees, and a
+-- program is a file that has a name.
+test "a removed directory behind another link of /proc, and a removed program, have no name" =
+  expectBuilt
+    (_ => Ok ())
+    "unnamed_other"
+    []
+    [
+      "sh",
+      "-c",
+      "cp /bin/echo prog; exec 7<prog; rm prog; mkdir gone; cd gone; rmdir ../gone; exec \"$0\"",
+    ]
+    "a removed directory behind another process link: no real path\na removed program on a descriptor: no real path\n"
 
 test "the system call filter holds what a built program starts" =
-  expectBuilt probeTree "probed" [] [] (probed "EACCES" "EPERM")
+  expectBuilt
+    probeTree
+    "probed"
+    []
+    []
+    (probed "EACCES" "EPERM" "ENOSYS" "ENOSYS")
 
 -- The tree of `foreign.mdk`: a file its row lets it write, and one outside.
 foreignTree : String -> <FileWrite> Result String Unit

@@ -27,7 +27,9 @@ import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.core_opt_wrapper.{rewrapForwards, splitWrappedFunctions}
 import ir.let_group.{nestLetGroup}
 import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
-import ir.constructor_facts.{planConstructors, withConstructorPlan}
+import ir.constructor_facts.{
+  ConstructorFacts(..), planConstructors, withConstructorPlan
+}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
   propagateLiteralGlobals,
@@ -1232,7 +1234,7 @@ noLetCheck _ = False
 -- [p] can miss a value of its type: a constructor with a sibling (or one the table
 -- does not know), a list, or a literal other than `()`, anywhere in it.  A record
 -- pattern still unresolved after `rewriteProgramRecPats` keeps the plain `let`.
-patCanMiss : OrdMap Bool -> Pat -> Bool
+patCanMiss : ConstructorFacts -> Pat -> Bool
 patCanMiss _ PWild = False
 patCanMiss _ (PVar _ _ _) = False
 patCanMiss _ (PLit LUnit) = False
@@ -1244,34 +1246,18 @@ patCanMiss sib (PCon c _ ps) =
 patCanMiss _ (PRec _ _ _ _) = False
 patCanMiss _ (PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) = True
 
-ctorHasSibling : OrdMap Bool -> String -> Bool
-ctorHasSibling sib c = optionOr True (omLookup c sib)
-
--- constructor → whether its type declares another constructor, from a CProgram's
--- (ctor, type) table; the first row for a constructor name wins, as the emitter's
--- `ctorTypeOf` reads it.
-siblingTable : List (String, String) -> OrdMap Bool
-siblingTable t =
-  let counts = typeCtorCounts t omEmpty
-  siblingRows counts t omEmpty
-
-typeCtorCounts : List (String, String) -> OrdMap Int -> OrdMap Int
-typeCtorCounts [] acc = acc
-typeCtorCounts ((_, ty) :: rest) acc =
-  let n = match omLookup ty acc
-    Some k => k + 1
-    None => 1
-  typeCtorCounts rest (omInsert ty n acc)
-
-siblingRows : OrdMap Int -> List (String, String) -> OrdMap Bool -> OrdMap Bool
-siblingRows _ [] acc = acc
-siblingRows counts ((c, ty) :: rest) acc
-  | omHasKey c acc = siblingRows counts rest acc
-  | otherwise =
-    let many = match omLookup ty counts
-      Some k => k > 1
-      None => True
-    siblingRows counts rest (omInsert c many acc)
+-- Whether the type of constructor [c] declares another constructor, by the
+-- rows of the program's (ctor, type) table: the first row for a constructor
+-- name gives its type, as the emitter's `ctorTypeOf` reads it, and every row
+-- of that type counts.  A constructor the table does not hold is taken to have
+-- a sibling.
+ctorHasSibling : ConstructorFacts -> String -> Bool
+ctorHasSibling facts c = match omLookup c facts.owners
+  Some ty => match omLookup ty facts.rosters
+    Some (_ :: _ :: _) => True
+    Some _ => False
+    None => True
+  None => True
 
 -- the let-refute site of a one-arm decision `letDecision` built, else None.
 letDecisionSite : CTree -> Option Loc
@@ -1798,9 +1784,6 @@ untypedRow bid x site = BinderRow {
   brSigned = False,
 }
 
-cprogramCtorTypes : CProgram -> List (String, String)
-cprogramCtorTypes (CProgram _ _ ctorTypes _ _ _) = ctorTypes
-
 -- ── call modes: every application is read against its head's defined arity ────
 -- A head's defined arity is the parameter count of the clause the lowering
 -- emits for it: a binding's clause, the impl entry an `RKey` route selects, the
@@ -1869,8 +1852,7 @@ emitPassesWith specialize =
         rewriteProgramRecPats c.pcFieldOrders p),
       namedPass
         "refold-lets"
-        (_ p =>
-          refoldProgram (patCanMiss (siblingTable (cprogramCtorTypes p))) p),
+        (_ p => refoldProgram (patCanMiss (planConstructors p)) p),
       -- before every pass that reads how many arguments a binding takes
       namedPass "take-lambda-params" (_ p => takeLambdaParams p),
       namedPass
@@ -2174,7 +2156,7 @@ etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
 -- the entry, never a function.
 takeLambdaParams : CProgram -> CProgram
 takeLambdaParams (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
-  let canMiss = patCanMiss (siblingTable (cprogramCtorTypes prog))
+  let canMiss = patCanMiss (planConstructors prog)
   CProgram
     (map (takeBindLambda canMiss) groups)
     ctors
@@ -3073,7 +3055,7 @@ sortByOrdinal fs =
 -- every declared label appears exactly once among the written ones, and vice versa.
 -- Lengths equal + every declared label written => a permutation, because the
 -- typechecker already rejects a literal that names the same field twice
--- (T-DUPLICATE-FIELD) or one the record does not declare (T-UNKNOWN-FIELD).
+-- (T-REPEATED-FIELD) or one the record does not declare (T-UNKNOWN-FIELD).
 isPermutationOf : List String -> List String -> Bool
 isPermutationOf written labels =
   listLen written == listLen labels && allList (l => contains l written) labels

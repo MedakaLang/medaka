@@ -158,7 +158,7 @@ schemeOf src =
   let ds = parse src
   let m = fresh ()
   m.mcCells.aliasTableRef := flatMap graphAliasRow ds
-  withDeclParamKinds m ds (_ => do
+  withDeclParamKinds m ds [] (_ => do
     t <- firstSig src
     let rendered = ppScheme (sigToScheme m t)
     Some (rendered, codesOf m))
@@ -399,6 +399,26 @@ test "rejectCyclicAliases reports a cycle of aliases and accepts a chain" =
   expectAll [
     expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m1)),
     expectEqual [] (codesOf m2),
+  ]
+
+test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cycle's" =
+  let decls =
+    parse
+      """
+    type Before = Int
+    type A = List B
+    type B = Option A
+    type Uses = Before
+    type Self = List Self
+    """
+  let m = fresh ()
+  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  rejectCyclicAliases m decls
+  expectAll [
+    expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m)),
+    expectEqual
+      ["Before", "Uses"]
+      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value),
   ]
 
 -- ── signatures to schemes ─────────────────────────────────────────────────
@@ -1351,6 +1371,37 @@ prop "every hop of a hub chain carries the same declarations per name as the fir
       definerTableOf envs "h\{i}" == expected
         && ambiguousIn envs "h\{i}" == ["foo"])
     [1..=listLen forms + 1]
+
+test "an extern reached by two paths is one declaration" =
+  let envs = envsOf [
+    ("a", "export extern foo : Int -> <FFI \"c\"> Int\n"),
+    ("h1", "export import a.*\n"),
+    ("h2", "export import a.{foo}\nexport import h1.*\n"),
+  ]
+  expectEqual
+    ([("foo", ("a", "foo"))], [("foo", ("a", "foo"))], [])
+    (definerTableOf envs "h1", definerTableOf envs "h2", ambiguousIn envs "h2")
+
+test "a hub's own method settles a name it also carries as a value" =
+  let envs = envsOf [
+    ("a", "export foo : Int -> Int\nfoo n = n\n"),
+    (
+      "h",
+      """
+export import a.*
+export interface Foo a where
+  foo : a -> Int
+""",
+    ),
+    ("p", """
+export import a.*
+interface Foo a where
+  foo : a -> Int
+"""),
+  ]
+  expectEqual
+    ([], [("foo", ("a", "foo"))])
+    (definerTableOf envs "h", definerTableOf envs "p")
 
 test "a hub's own declaration settles a name it also carries twice" =
   let envs = envsOf [

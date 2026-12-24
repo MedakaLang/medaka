@@ -23,6 +23,9 @@
 # Reports N/M passing; non-zero exit if any fixture diverges.  Opt-in skip (exit 2)
 # when the toolchain (wasm-tools / Node>=22 / clang) is unavailable, mirroring the
 # other native diff scripts.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 # Only ThinLTO is dropped: the oracle below stays -O2 for the deep TCO fixtures.
 export MEDAKA_NO_LTO="${MEDAKA_NO_LTO:-1}"
@@ -378,4 +381,10 @@ if [ "$fail" -eq 0 ]; then
   fi
 fi
 
-[ "$fail" -eq 0 ] && [ "$tco_fail" -eq 0 ] && [ "$disp_fail" -eq 0 ] && [ "$strip_fail" -eq 0 ] && [ "$entry_fail" -eq 0 ]
+# ── One emission reads nothing an earlier one left ─────────────────────────────
+# The emitter's state belongs to one call. The driver emits the whole corpus and then
+# the whole corpus again in one process, and each module must come out the same twice.
+reemit_fail=0
+"$EMITBIN" --reemit "${fixtures[@]}" || { echo "FAIL REEMIT"; reemit_fail=1; }
+
+[ "$fail" -eq 0 ] && [ "$reemit_fail" -eq 0 ] && [ "$tco_fail" -eq 0 ] && [ "$disp_fail" -eq 0 ] && [ "$strip_fail" -eq 0 ] && [ "$entry_fail" -eq 0 ]

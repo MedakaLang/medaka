@@ -1,5 +1,5 @@
 # META
-source_lines=539
+source_lines=540
 stages=DESUGAR,MARK
 # SOURCE
 import backend.extern_catalog.{
@@ -369,10 +369,11 @@ hostLeaves = [
 ]
 
 -- Calls the VM binds but never forwards to the runtime, as the evaluator binds
--- them: a guest program must not rewrite the host's abort report.
+-- them: a guest program must not rewrite the host's output channel or its abort
+-- report.
 export
 inertCalls : List String
-inertCalls = ["setAbortReport"]
+inertCalls = ["setAbortReport", "stashRunStdout", "enableRunStdoutFlush"]
 
 export
 nativeArgumentType : NativeArgument -> AbiType
@@ -580,7 +581,7 @@ emitterCall key = map (M.get key) emitterIndex
 (DTypeSig false "hostLeaves" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "hostLeaves" () (EListLit (ELit (LString "processSubmitRaw")) (ELit (LString "processStartRaw")) (ELit (LString "processRetryStartRaw")) (ELit (LString "processCheckStartRaw")) (ELit (LString "processAbortStartRaw")) (ELit (LString "processPollExitRaw")) (ELit (LString "processCloseStdinRaw")) (ELit (LString "processDisposeRaw")) (ELit (LString "processSignalRaw")) (ELit (LString "processTryReadRaw")) (ELit (LString "processTryWriteRaw")) (ELit (LString "processStreamFdRaw")) (ELit (LString "processPidRaw")) (ELit (LString "ioPoll")) (ELit (LString "signalWatchRaw")) (ELit (LString "signalPendingRaw")) (ELit (LString "signalUnwatchRaw"))))
 (DTypeSig true "inertCalls" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "inertCalls" () (EListLit (ELit (LString "setAbortReport"))))
+(DFunDef false "inertCalls" () (EListLit (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush"))))
 (DTypeSig true "nativeArgumentType" (TyFun (TyCon "NativeArgument") (TyCon "AbiType")))
 (DFunDef false "nativeArgumentType" ((PCon "UnboxFloat")) (EVar "AbiDouble"))
 (DFunDef false "nativeArgumentType" (PWild) (EVar "AbiWord"))
@@ -664,7 +665,7 @@ emitterCall key = map (M.get key) emitterIndex
 (DTypeSig false "hostLeaves" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "hostLeaves" () (EListLit (ELit (LString "processSubmitRaw")) (ELit (LString "processStartRaw")) (ELit (LString "processRetryStartRaw")) (ELit (LString "processCheckStartRaw")) (ELit (LString "processAbortStartRaw")) (ELit (LString "processPollExitRaw")) (ELit (LString "processCloseStdinRaw")) (ELit (LString "processDisposeRaw")) (ELit (LString "processSignalRaw")) (ELit (LString "processTryReadRaw")) (ELit (LString "processTryWriteRaw")) (ELit (LString "processStreamFdRaw")) (ELit (LString "processPidRaw")) (ELit (LString "ioPoll")) (ELit (LString "signalWatchRaw")) (ELit (LString "signalPendingRaw")) (ELit (LString "signalUnwatchRaw"))))
 (DTypeSig true "inertCalls" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "inertCalls" () (EListLit (ELit (LString "setAbortReport"))))
+(DFunDef false "inertCalls" () (EListLit (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush"))))
 (DTypeSig true "nativeArgumentType" (TyFun (TyCon "NativeArgument") (TyCon "AbiType")))
 (DFunDef false "nativeArgumentType" ((PCon "UnboxFloat")) (EVar "AbiDouble"))
 (DFunDef false "nativeArgumentType" (PWild) (EVar "AbiWord"))

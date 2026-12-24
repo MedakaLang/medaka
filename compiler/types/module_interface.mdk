@@ -61,7 +61,7 @@ import support.ordmap.{
   omFromPairs
 }
 import support.util.{joinNl, lenKey, listLen, isNonEmptyL, dedup, lookupAssoc}
-import types.invocation_basis.{publishInvocationView}
+import types.invocation_basis.{invocationViewOf, publishInvocationView}
 import types.prelude_interface.{
   freezeScheme, thawScheme, zonkSlot, zonkMethodSlot, zonkRecord, mapSlots
 }
@@ -457,7 +457,7 @@ freezeModuleInterface key serial row exports private before mctx trees served =
     miSticky = newPrefix after.mrSticky before.mrSticky,
     miInvocationView =
       if served then
-        publishInvocationView mctx.mcCells.invocationViewRef.value
+        publishInvocationView (invocationViewOf mctx)
       else
         PublishedInvocationView [] [] [],
     miTrees = trees,

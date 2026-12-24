@@ -362,6 +362,21 @@ test "the [foreign-libraries] lines are read, or the first that cannot be is a f
     ),
     ("absent", expectEqual (Ok []) (librariesIn "[package]\nname = \"x\"")),
     (
+      "a name that holds a `.` is the name, without the quotes it is written in",
+      expectEqual
+        (Ok [Declared { dcName = "tally-2.0", dcValue = "v", dcLine = 2 }])
+        (librariesIn "[foreign-libraries]\n\"tally-2.0\" = \"v\""),
+    ),
+    (
+      "a name that holds a `/` is a fault",
+      expectEqual
+        (Err
+          (faultAt
+            2
+            "the library name `../v/tally` holds a `/`: a name is what the linker searches for, and the directory that holds the library is the value"))
+        (librariesIn "[foreign-libraries]\n\"../v/tally\" = \"\""),
+    ),
+    (
       "an integer is a fault",
       expectEqual
         (Err

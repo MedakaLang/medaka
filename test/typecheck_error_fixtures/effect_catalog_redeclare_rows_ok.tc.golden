@@ -1,8 +1,0 @@
-Ref : (Unit -> <Stdout> Unit) -> Ref (Unit -> <Stdout> Unit)
-arrayMakeWith : Int -> (Int -> <Stdout> a) -> <Stdout> Array a
-later : Unit -> <IO> Unit
-main : <Stdout> Unit
-numbered : Int -> <IO> Array Int
-save : (path : String) -> <FileWrite path> Result String Unit
-setRef : Ref (Box <Stdout>) -> Box <Stdout> -> Unit
-writeFile : (path : String) -> String -> <FileWrite path> Result String Unit

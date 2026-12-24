@@ -18,6 +18,9 @@
 # Exit:   0 if every fixture's CLI-built wasm stdout == native oracle stdout;
 #         1 on any build/diff failure;
 #         2 if medaka/emitter missing, no clang/wasm-tools, or Node < 22 (skip).
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

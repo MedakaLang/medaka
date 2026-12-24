@@ -259,7 +259,7 @@ inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
 
 inlang-tools-mcp-lsp-tests:
-	./medaka test compiler/tools/mcp_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk
+	./medaka test compiler/tools/mcp_test.mdk compiler/tools/request_id_test.mdk compiler/tools/lsp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_actions_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/change_check_test.mdk compiler/tools/agent_rename_test.mdk compiler/tools/field_uses_test.mdk compiler/tools/lsp_harness_test.mdk
 
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
@@ -434,7 +434,7 @@ inlang-backend-llvm-emit-tail-call-test-o2: | inlang-backend-llvm-emit-tail-call
 ## fixtures that never execute. It also picks up the isProsePath/underDir
 ## doctests already in the file, which were equally unrun.
 inlang-tools-gate-cmd:
-	./medaka test compiler/tools/gate_cmd.mdk
+	./medaka test compiler/tools/gate_cmd.mdk compiler/tools/gate_source.mdk
 
 ## S-the-one-file-wall (#3234): same reason, for gate_cmd.mdk's `*_test.mdk`
 ## sibling. It drives the native-grading clause's import-following rules
@@ -784,7 +784,8 @@ gen-ci: medaka
 ##           analysis (no build, no toolchain, safe to run anywhere): checks
 ##           every backticked, symbol-shaped token in AGENTS.md,
 ##           .claude/skills/*/SKILL.md, .claude/workstreams/*.md,
-##           .claude/ORCHESTRATING.md (BROAD tier — every inline claim) and
+##           .claude/ORCHESTRATING.md (BROAD tier — every inline claim; so are the
+##           docs/design files its DESIGN_DOCS names) and
 ##           docs/spec/*.md, docs/stdlib/*.md and test/*.sh (SCOPED tier —
 ##           only a claim whose line also cites a compiler/stdlib/runtime
 ##           path; see the script header for why)

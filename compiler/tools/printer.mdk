@@ -86,7 +86,7 @@ import frontend.ast.{
 import frontend.ast_walk.{childExprs}
 import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
-  isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
+  isNonEmptyL, escOneHex2, dedup, initList, lookupAssoc, reverseL
 }
 import array.{partitionPoint}
 import list.{last, sortBy}
@@ -448,13 +448,14 @@ setComments : List PComment -> Int -> Unit
 setComments cs bound =
   commentsRef := cs
   commentBoundRef := bound
-  declBoundRef := bound
+  declBoundRef := (bound, False)
   commentsUsedRef := 0
 
--- the declaration-level bound: a sequence whose own bound is this one has
--- nothing after it in the declaration
-declBoundRef : Ref Int
-declBoundRef = Ref 0
+-- the declaration-level bound, or the closing line of the bracketed literal being
+-- printed (`withinBrackets`): a sequence whose own bound is this one has nothing after
+-- it there.  The flag is set while the next sequence printed is that literal's elements.
+declBoundRef : Ref (Int, Bool)
+declBoundRef = Ref (0, False)
 
 -- The comments the last print did not place (and clear them).
 export
@@ -544,8 +545,18 @@ withBound b mk =
   commentBoundRef := saved
   d
 
+-- Build the sub-document of a literal whose closing bracket is on line `close`: its
+-- comments are the ones above that line, those after its last element included.
+withinBrackets : Int -> (Unit -> Doc) -> Doc
+withinBrackets close mk =
+  let saved = !declBoundRef
+  if close > 0 then declBoundRef := (close, True)
+  let d = withBound close mk
+  declBoundRef := saved
+  d
+
 -- Build a sub-document inside which NO unit claims a comment: an `if`
--- condition, a guard, a scrutinee, a let-in right-hand side, a map key.  A
+-- condition, a guard, an unbracketed scrutinee, a let-in right-hand side, a map key.  A
 -- comment inside one of those cannot be given its own line without splitting
 -- the construct's keyword from its operand, so it stays pending and the
 -- declaration falls back to its source text.
@@ -569,21 +580,6 @@ anyWithin lo hi xs0 = go xs0
   where
     go [] = False
     go (c :: rest) = pcLine c >= lo && pcLine c <= hi || go rest
-
--- Any pending comment strictly inside the span (startLine, startCol) ..
--- (endLine, endCol)?  A comment trailing the span on its last line is not
--- inside it.
-pendingInside : Int -> Int -> Int -> Int -> Bool
-pendingInside sl sc el ec = anyInside sl sc el ec !commentsRef
-
-anyInside : Int -> Int -> Int -> Int -> List PComment -> Bool
-anyInside sl sc el ec xs0 = go xs0
-  where
-    go [] = False
-    go ((PComment cl cc _ _) :: rest) =
-      let afterStart = cl > sl || cl == sl && cc >= sc
-      let beforeEnd = cl < el || cl == el && cc < ec
-      afterStart && beforeEnd || go rest
 
 -- ── Source spans ──────────────────────────────────
 -- (firstLine, firstCol, lastLine, lastCol) of a node, from the `ELoc`/pattern
@@ -704,9 +700,14 @@ exprPiece e = match exprSpan e
 -- comment after its LAST piece belongs to it only when indented STRICTLY
 -- deeper than its first piece — one at the same column documents the
 -- enclosing sequence's next unit (the next list element, say), whose first
--- token shares that column.
+-- token shares that column.  In a literal whose closing bracket bounds its comments
+-- (`withinBrackets`) nothing follows its last piece, so there the column is enough.
 pieceDocs : (Bool -> Doc) -> List Piece -> List PieceOut
-pieceDocs sepAfter ps = pieceDocsGo sepAfter (firstPieceCol ps + 1) 0 ps
+pieceDocs sepAfter ps =
+  let (bound, bracketed) = !declBoundRef
+  declBoundRef := (bound, False)
+  let deeper = if bracketed then 0 else 1
+  pieceDocsGo sepAfter (firstPieceCol ps + deeper) 0 ps
 
 -- A statement-level sequence (statements, arms, guards, methods, clauses):
 -- one line per piece, so a trailing standalone comment AT the pieces' column
@@ -752,7 +753,7 @@ pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
       commentBoundRef := bound
       let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
       let dangling =
-        if claim && isLast && s > 0 && nextStart == !declBoundRef then
+        if claim && isLast && s > 0 && nextStart == fst !declBoundRef then
           popDanglingBefore nextStart dangCol
         else
           []
@@ -1370,13 +1371,8 @@ isHuggableArg e = match stripLocE e
 appHugsLast : Expr -> Bool
 appHugsLast e = match collectApp [] e
   (_, args) => match last args
-    Some lastArg => isHuggableArg lastArg && allList isSimpleArg (initOf args)
+    Some lastArg => isHuggableArg lastArg && allList isSimpleArg (initList args)
     None => False
-
-initOf : List a -> List a
-initOf [] = []
-initOf [_] = []
-initOf (x :: xs) = x :: initOf xs
 
 isSimpleArg : Expr -> Bool
 isSimpleArg e = not (isHuggableArg e)
@@ -1616,7 +1612,7 @@ interpPartDoc (InterpStr s) = text (stringEscaped s)
 interpPartDoc (InterpExpr e) =
   Cat (text "\\{") (Cat (flatDoc (printExpr precTop e)) (text "}"))
 
--- OCaml `String.escaped`: backslash, quote, \n \t \r (printable passthrough).
+-- Escapes backslash, quote, \n, \t and \r; a printable character is itself.
 stringEscaped : String -> String
 stringEscaped s = stringConcat (escSChars hiddenInSource (stringToChars s))
 
@@ -1945,7 +1941,13 @@ ifBranch kw b
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
-  let scD = noClaimDoc (_ => matchScrutineeDoc sc)
+  let (s, _, en, _) = exprSpan sc
+  let mk = _ => matchScrutineeDoc sc
+  let scD =
+    if isDelimitedBody sc then
+      withinBrackets en mk
+    else
+      noClaimDoc (_ => withBound s mk)
   Cat (text "match ") (Cat scD (printMatchArms arms))
 
 -- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
@@ -1957,37 +1959,36 @@ printMatch sc arms =
 -- which the next run reads as a forced break, so both runs must reach the one
 -- layout: flat on the separator's line, flat one step below it, or hugged on
 -- the separator's line (`AltBelow`).
+-- A bracketed literal keeps the comments between its brackets (`printMatch`).  Any
+-- other scrutinee is printed with no comment in reach: one inside it moves to the
+-- first arm, where the next run finds it, and one of an arm is not its own.
 matchScrutineeDoc : Expr -> Doc
 matchScrutineeDoc sc =
   let d = printExpr precTop sc
   let wrapped = Cat (text "(") (Cat d (text ")"))
   if exprPrec sc >= precAtom then
     d
-  else match exprSpan sc
-    (s, scol, en, ec) =>
-      if s > 0 && pendingInside s scol en ec then
-        wrapped
-      else if docHasHardline d then
-        -- a forced break (a magic-comma literal, a preserved blank line) must
-        -- not be flattened into text; a hugged last argument keeps its opener
-        -- on the `match` line and breaks inside its own brackets.  A hugged
-        -- application whose hug form overflows explodes one argument per line,
-        -- which needs the parentheses.
-        if appHugsLast sc then
-          Alt d wrapped
-        else if isDelimitedBody sc then
-          d
-        else
-          wrapped
-      else
-        let flat = renderFlat d
-        if hugsPerLineLiteral sc then
-          AltBelow
-            (stringLength "match " + stringLength flat)
-            (text flat)
-            (Alt d wrapped)
-        else
-          Alt (text flat) wrapped
+  else if docHasHardline d then
+    -- a forced break (a magic-comma literal, a preserved blank line) must
+    -- not be flattened into text; a hugged last argument keeps its opener
+    -- on the `match` line and breaks inside its own brackets.  A hugged
+    -- application whose hug form overflows explodes one argument per line,
+    -- which needs the parentheses.
+    if appHugsLast sc then
+      Alt d wrapped
+    else if isDelimitedBody sc then
+      d
+    else
+      wrapped
+  else
+    let flat = renderFlat d
+    if hugsPerLineLiteral sc then
+      AltBelow
+        (stringLength "match " + stringLength flat)
+        (text flat)
+        (Alt d wrapped)
+    else
+      Alt (text flat) wrapped
 
 -- Does the application hug a literal that breaks one element per line and is
 -- read back as forced?  Only a literal of two or more elements is: its broken
@@ -2281,7 +2282,7 @@ printAppSpine e = match collectApp [] e
     let headD = printExpr precPostfix head
     let ps = argPiecesIndexed head args
     if appHugsLast e && not (anyCommented ps) then
-      let initOuts = pieceDocs noSep (argPiecesIndexed head (initOf args))
+      let initOuts = pieceDocs noSep (argPiecesIndexed head (initList args))
       let initDocs = map pieceOutDoc initOuts
       match last args
         Some lastArg => match lastArgDocs head (argBefore head args) lastArg
@@ -2310,7 +2311,7 @@ printAppSpine e = match collectApp [] e
 
 -- What the spine prints just ahead of its last argument.
 argBefore : Expr -> List Expr -> Expr
-argBefore head args = optionOr head (last (initOf args))
+argBefore head args = optionOr head (last (initList args))
 
 -- The last argument of a hugging application, as (open, closed): the open
 -- form renders broken (`(x =>` with the body below, `[` with the elements

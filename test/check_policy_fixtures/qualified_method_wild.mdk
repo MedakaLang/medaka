@@ -1,0 +1,4 @@
+-- A pure function of the method's name, for qualified_method_plugin.mdk.
+export
+label : Int -> String
+label _ = "plain"

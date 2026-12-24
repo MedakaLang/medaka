@@ -1,15 +1,15 @@
 -- A bare-value `main` whose value is a record FIELD ACCESS. Both halves are
--- load-bearing: `medaka build` and the WasmGC emitter wrap a bare-value `main` as
--- `main = println <e>` and re-run the check gate on the wrapped program BETWEEN the
--- two emit elaborations of `runEmitWith` (compiler/entries/entry_support.mdk), so a
--- ctor-oracle row that interleaved check leaves behind is read by the emit
--- elaboration that follows it. When that happened, the un-mangled ctor `A` was read
--- as a sibling of the mangled survivor, `a.k` was false-rejected, `Display Int` never
--- grounded, and the emitter wrote a null dict word — clean exit 0 and a SIGSEGV at run
--- time, with eval correct throughout, which is why this is pinned as a three-engine
--- fixture and not an eval-side test. Writing `main = println a.k` instead skips the
--- wrap entirely and never reaches the interleaved check; a single-field record gives
--- the sibling check nothing to withhold.
+-- load-bearing: a bare-value `main` is auto-printed, and the print's `Display`
+-- evidence is solved from the type of `a.k`, which needs the constructor table of
+-- this program's own declarations. A build that reads another program's
+-- constructors instead (rows an earlier check in the same process left behind)
+-- sees a sibling of `A` without a `k`, refuses `a.k`, and has no evidence to print
+-- with: that once emitted a null dictionary word and a SIGSEGV at run time beside a
+-- correct eval, which is why this is a three-engine fixture. `publish_test` ("a
+-- drive reads its own constructors after one that declares the same names
+-- otherwise") puts the two programs in one process, which no single-file fixture
+-- does. Writing `main = println a.k` solves the evidence in the body instead; a
+-- single-field record gives the sibling check nothing to withhold.
 
 data A = A { p : Int, k : Int }
 

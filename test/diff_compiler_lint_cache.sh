@@ -560,7 +560,8 @@ CACHE="$CACHE_SAVE"
 # the active `--only`/`--disable` set never reads it — but a `--cache` POPULATE
 # run persists the FULL rule roster regardless of which rules are
 # active, so populating with every index-reading rule disabled (`rule-stdlib-reimpl`,
-# `rule-let-underscore-unit`, `rule-discarded-result`, `rule-walker-wildcard`,
+# `rule-let-underscore-unit`, `rule-discarded-result`,
+# `rule-foldable-on-result`, `rule-walker-wildcard`,
 # `rule-comment-stale-backtick`, `rule-unused-import`) must not poison the
 # entry with a degraded (empty) stdlib index: a LATER default-rules `--cache`
 # read of the same entry must still see the finding.
@@ -572,7 +573,7 @@ CACHE="$CACHE_SAVE"
 rm -rf "$CACHE" "$XDG_CACHE_HOME" corpus8
 mkdir corpus8
 cp corpus/stdlib-reimpl.mdk corpus8/
-DISABLE8=rule-stdlib-reimpl,rule-let-underscore-unit,rule-discarded-result,rule-walker-wildcard,rule-comment-stale-backtick,rule-unused-import
+DISABLE8=rule-stdlib-reimpl,rule-let-underscore-unit,rule-discarded-result,rule-foldable-on-result,rule-walker-wildcard,rule-comment-stale-backtick,rule-unused-import
 "$MEDAKA" lint --disable "$DISABLE8" --cache corpus8 > "$WORK/warm8_populate.txt" 2>&1
 printf '%s\n' "$?" >> "$WORK/warm8_populate.txt"
 if grep -q 'rule-stdlib-reimpl' "$WORK/warm8_populate.txt"; then

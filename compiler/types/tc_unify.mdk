@@ -49,6 +49,7 @@ import types.tc_types.{
   PredicateSlot,
 }
 import types.tc_mono.{
+  locSpanKey,
   authCellsIn,
   authRowCells,
   cellIdSet,
@@ -154,6 +155,7 @@ import types.effect_rows.{
   rowHasSummary,
 }
 import types.repr.{
+  noTypeNames,
   AuthResidual(..),
   Mono(..),
   Scheme(..),
@@ -1467,7 +1469,7 @@ authorityFailureMsg : ModuleCtx ->
   Option Authority ->
   String
 authorityFailureMsg mctx name label origin lower upper written =
-  let ctx = Ref []
+  let ctx = Ref noTypeNames
   let cnt = Ref 0
   let lo = authorityTermTextIn ctx cnt lower
   let hi = ppAuthority ctx cnt upper
@@ -1600,7 +1602,7 @@ mentionsOpened mctx q =
 -- which reads as the written bound it is.
 solvedUpper : ModuleCtx -> Option Authority -> Bool
 solvedUpper mctx (Some (AVar cell)) = match !cell
-  ALink _ _ _ =>
+  ALink _ _ _ _ =>
     not (IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value)
   AUnbound _ _ _ _ _ => False
 solvedUpper _mctx _ = False
@@ -1653,7 +1655,7 @@ paramVarianceGuard dyn hd b1 b2
 --
 -- Exactly two seeds, not four.  `Vector`/`HashMap` are ordinary Medaka
 -- types declared OVER these, so they inherit invariance transitively through
--- `paramOccPolarities`' `TyApp` composition and must NOT be listed: a hardcoded
+-- `paramOccurrences`' `TyApp` composition and must NOT be listed: a hardcoded
 -- entry would be a second, unkeyed source of the same fact.
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramPolaritiesOf mctx key =
@@ -1721,14 +1723,22 @@ settleShapedJoins dyn shaped =
 -- A poisoned variable is one an earlier diagnostic already explained; whatever
 -- it is bound to inherits that, so an obligation on a variable reached only
 -- through the poisoned one (the result of applying it, a field of its shape)
--- is not reported as a second, unexplained error. The common case has nothing
--- poisoned and costs one emptiness test.
+-- is not reported as a second, unexplained error.
 propagatePoison : ModuleCtx -> Ref Tyvar -> Mono -> Unit
-propagatePoison mctx cell t = match mctx.mcCells.poisonedVars.value
-  [] => ()
-  poisoned =>
-    if containsI (tyvarId cell) poisoned then
-      mctx.mcCells.poisonedVars := monoUnboundIds t ++ poisoned
+propagatePoison mctx cell t =
+  if isPoisoned mctx (tyvarId cell) then poisonVars mctx (monoUnboundIds t)
+
+-- Whether an error already explains the variable [id]: one this module poisoned, or one
+-- that stands for a refused type (`refusedVar`), whichever module refused it.
+export
+isPoisoned : ModuleCtx -> Int -> Bool
+isPoisoned mctx id = id < 0 || IdMap.has id mctx.mcCells.poisonedVars.value
+
+export
+poisonVars : ModuleCtx -> List Int -> Unit
+poisonVars mctx ids =
+  mctx.mcCells.poisonedVars :=
+    fold (acc id => IdMap.insert id () acc) mctx.mcCells.poisonedVars.value ids
 
 -- Follows a binding of a variable the enclosing method body must leave free
 -- (`dcPins`).
@@ -1761,9 +1771,7 @@ notePin dyn cell t = match dyn.dcPins
 export
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonMismatchVars mctx a b =
-  let poisoned =
-    monoUnboundIds a ++ monoUnboundIds b ++ mctx.mcCells.poisonedVars.value
-  mctx.mcCells.poisonedVars := poisoned
+  poisonVars mctx (monoUnboundIds a ++ monoUnboundIds b)
 
 typeMismatch : DynCtx -> Mono -> Mono -> Unit
 typeMismatch dyn a b =
@@ -2166,16 +2174,31 @@ freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
 freshSubst _mctx [] = []
 freshSubst mctx (id :: rest) =
   let v = freshVar mctx ()
-  if id == ambiguousImportTyvarId then poisonMismatchVars mctx v v
+  if isPoisoned mctx id then poisonMismatchVars mctx v v
   (id, v) :: freshSubst mctx rest
 
--- The one quantified id no allocation ever mints (`newTyvarId` counts up from
--- zero). A scheme quantifying it is an error-recovery scheme for an ambiguous
--- import: each occurrence instantiates to a fresh variable that is poisoned on
--- arrival, so no secondary obligation diagnostic is raised on it.
+-- The quantified id of an error-recovery scheme for an ambiguous import.
+-- `newTyvarId` counts up from zero, so a negative id stands for what a reported
+-- error left unknown: each occurrence instantiates to a variable that is poisoned
+-- on arrival, and no secondary obligation diagnostic is raised on it, in the
+-- module of the error or in one that imports the scheme.
 export
 ambiguousImportTyvarId : Int
 ambiguousImportTyvarId = 0 - 1
+
+-- [names], each with a variable for a written type the program's error refuses:
+-- poisoned here, and through its negative id (`ambiguousImportTyvarId`) in every
+-- instance of a scheme that quantifies it.
+export
+refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
+refusedTvMap mctx names = map (n => (n, refusedVar mctx)) names
+
+refusedVar : ModuleCtx -> Mono
+refusedVar mctx =
+  let id = ambiguousImportTyvarId - 1 - newTyvarId mctx.mcGraph ()
+  let v = TVar (Ref (Unbound id mctx.mcCells.currentLevel.value))
+  poisonMismatchVars mctx v v
+  v
 
 export
 freshEffSubst : ModuleCtx -> List Int -> List (Int, Ref Effvar)
@@ -2279,7 +2302,7 @@ lowerAuthLevels level q =
     (_ cell => match !cell
       AUnbound id lvl top pat name =>
         if lvl > level then cell := AUnbound id level top pat name
-      ALink _ _ _ => ())
+      ALink _ _ _ _ => ())
     ()
     (authVars q)
 
@@ -2317,7 +2340,7 @@ withWrittenDomain written (n, cell) =
           top
           pat
           (Some AuthBinder { abName = n, abDomain = domain })
-    ALink _ _ _ => ()
+    ALink _ _ _ _ => ()
   (n, cell)
 
 -- Every named argument with its written domain, if any.
@@ -2730,7 +2753,7 @@ tagLitLocsWithRoot mctx id kind xs0 = go xs0
     go ((mv, l) :: rest) =
       if sameRootId id mv then
         mctx.mcCells.numlitCtxTags :=
-          (l, kind) :: mctx.mcCells.numlitCtxTags.value
+          IdMap.insert (locSpanKey l) kind mctx.mcCells.numlitCtxTags.value
       go rest
 
 -- The arrow a callee presents, introduced when its shape is still unknown.
@@ -3473,7 +3496,7 @@ export
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 raiseAuthvarLevel level cell = match !cell
   AUnbound id _ top pat name => cell := AUnbound id level top pat name
-  ALink _ _ _ => ()
+  ALink _ _ _ _ => ()
 
 export
 polarityAt : List Polarity -> Int -> Polarity

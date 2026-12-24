@@ -116,6 +116,7 @@ public export data DiagCode =
   | RInternalExtern
   | RMethodNotInInterface
   | RMisplacedAuthorityBinder
+  | RMisplacedContext
   | RModuleLoad
   | RNewtypeCtorPrivate
   | RNoExportedCtors
@@ -123,6 +124,7 @@ public export data DiagCode =
   | ROrPatternBinders
   | ROrPatternMisplaced
   | ROrphanSignature
+  | RDefaultWithoutSignature
   | RPackageManifest
   | RPrivateName
   | RPrivilegedReexport
@@ -169,9 +171,6 @@ public export data DiagCode =
   | TEffectParamVariance
   | TEffectUndetermined
   | TExportUnsolvedAuthority
-  | TFfiBuiltinBind
-  | TFfiBuiltinShadow
-  | TFfiCatalogNarrow
   | TFfiCSymbol
   | TFfiDuplicateHost
   | TFfiIoRow
@@ -180,6 +179,7 @@ public export data DiagCode =
   | TFfiNoncrossable
   | TFfiNullary
   | TFfiReservedName
+  | TFfiSymbolSignature
   | TFfiUnboundHost
   | TFfiUnknownHost
   | TFfiUnlabelled
@@ -336,6 +336,7 @@ codeText RImportOwnName = "R-IMPORT-OWN-NAME"
 codeText RInternalExtern = "R-INTERNAL-EXTERN"
 codeText RMethodNotInInterface = "R-METHOD-NOT-IN-INTERFACE"
 codeText RMisplacedAuthorityBinder = "R-MISPLACED-AUTHORITY-BINDER"
+codeText RMisplacedContext = "R-MISPLACED-CONTEXT"
 codeText RModuleLoad = "R-MODULE-LOAD"
 codeText RNewtypeCtorPrivate = "R-NEWTYPE-CTOR-PRIVATE"
 codeText RNoExportedCtors = "R-NO-EXPORTED-CTORS"
@@ -343,6 +344,7 @@ codeText RNonrecValueLet = "R-NONREC-VALUE-LET"
 codeText ROrPatternBinders = "R-OR-PATTERN-BINDERS"
 codeText ROrPatternMisplaced = "R-OR-PATTERN-MISPLACED"
 codeText ROrphanSignature = "R-ORPHAN-SIGNATURE"
+codeText RDefaultWithoutSignature = "R-DEFAULT-WITHOUT-SIGNATURE"
 codeText RPackageManifest = "R-PACKAGE-MANIFEST"
 codeText RPrivateName = "R-PRIVATE-NAME"
 codeText RPrivilegedReexport = "R-PRIVILEGED-REEXPORT"
@@ -389,9 +391,6 @@ codeText TEffectParam = "T-EFFECT-PARAM"
 codeText TEffectParamVariance = "T-EFFECT-PARAM-VARIANCE"
 codeText TEffectUndetermined = "T-EFFECT-UNDETERMINED"
 codeText TExportUnsolvedAuthority = "T-EXPORT-UNSOLVED-AUTHORITY"
-codeText TFfiBuiltinBind = "T-FFI-BUILTIN-BIND"
-codeText TFfiBuiltinShadow = "T-FFI-BUILTIN-SHADOW"
-codeText TFfiCatalogNarrow = "T-FFI-CATALOG-NARROW"
 codeText TFfiCSymbol = "T-FFI-C-SYMBOL"
 codeText TFfiDuplicateHost = "T-FFI-DUPLICATE-HOST"
 codeText TFfiIoRow = "T-FFI-IO-ROW"
@@ -400,6 +399,7 @@ codeText TFfiNoHost = "T-FFI-NO-HOST"
 codeText TFfiNoncrossable = "T-FFI-NONCROSSABLE"
 codeText TFfiNullary = "T-FFI-NULLARY"
 codeText TFfiReservedName = "T-FFI-RESERVED-NAME"
+codeText TFfiSymbolSignature = "T-FFI-SYMBOL-SIGNATURE"
 codeText TFfiUnboundHost = "T-FFI-UNBOUND-HOST"
 codeText TFfiUnknownHost = "T-FFI-UNKNOWN-HOST"
 codeText TFfiUnlabelled = "T-FFI-UNLABELLED"
@@ -512,8 +512,9 @@ allDiagCodes = [
   RDuplicateSignature, REffectLabelNoMembers, RExternWithBody,
   RFieldNotInRecord, RFileNotFound, RFileNotUtf8, RImmutableAssign,
   RImportOwnName, RInternalExtern, RMethodNotInInterface,
-  RMisplacedAuthorityBinder, RModuleLoad, RNewtypeCtorPrivate, RNoExportedCtors,
-  RNonrecValueLet, ROrPatternBinders, ROrPatternMisplaced, ROrphanSignature,
+  RMisplacedAuthorityBinder, RMisplacedContext, RModuleLoad,
+  RNewtypeCtorPrivate, RNoExportedCtors, RNonrecValueLet, ROrPatternBinders,
+  ROrPatternMisplaced, ROrphanSignature, RDefaultWithoutSignature,
   RPackageManifest, RPrivateName, RPrivilegedReexport, RTestModuleImport,
   RUnbound, RUnboundAuthority, RUnboundTypeVar, RUnknownCtor, RUnknownEffect,
   RUnknownField, RUnknownInterface, RUnknownModule, RUnknownType,
@@ -526,24 +527,23 @@ allDiagCodes = [
   TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
   TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
-  TFfiBuiltinBind, TFfiBuiltinShadow, TFfiCatalogNarrow, TFfiCSymbol,
-  TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost, TFfiNoncrossable,
-  TFfiNullary, TFfiReservedName, TFfiUnboundHost, TFfiUnknownHost,
-  TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers, TFieldTypeDiffers,
-  TFileBoundValue, TImplKindMismatch, TImplMissingRequires, TImplTooSpecific,
-  TIncompleteImpl, TInfiniteType, TInternalOrdinal, TInternalStamp, TMainUsed,
-  TManifestEntry, TManifestInvalid, TManifestWrapper, TMethodMismatch,
-  TMissingConstraint, TMissingField, TMissingSuperImpl, TNoImpl,
-  TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes, TOrPatternTooMany,
-  TOrphanImpl, TPatternArity, TPhantomMethod, TRecursiveAlias, TRepeatedField,
-  TRequiresCycle, TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive,
-  TTargetCapability, TTargetNoBinding, TTargetNotProvided, TToplevelEffect,
-  TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField,
-  TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
-  WFfiLibDirUnused, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
-  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm,
-  WUnreachableClause
+  TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost,
+  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiSymbolSignature,
+  TFfiUnboundHost, TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors,
+  TFieldPositionDiffers, TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch,
+  TImplMissingRequires, TImplTooSpecific, TIncompleteImpl, TInfiniteType,
+  TInternalOrdinal, TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid,
+  TManifestWrapper, TMethodMismatch, TMissingConstraint, TMissingField,
+  TMissingSuperImpl, TNoImpl, TNonrecValueLet, TNotAFunction,
+  TOrPatternBinderTypes, TOrPatternTooMany, TOrphanImpl, TPatternArity,
+  TPhantomMethod, TRecursiveAlias, TRepeatedField, TRequiresCycle,
+  TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive, TTargetCapability,
+  TTargetNoBinding, TTargetNotProvided, TToplevelEffect, TTypeMismatch,
+  TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField, TUnknownRecord,
+  TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch, WFfiLibDirUnused,
+  WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed, WMainMissing,
+  WMainShape, WNonexhaustive, WNonexhaustiveClauses, WPackageOverride,
+  WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm, WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

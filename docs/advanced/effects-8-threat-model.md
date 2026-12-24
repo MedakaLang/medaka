@@ -74,7 +74,8 @@ through a link in `tools/` that leads out of it does not start.
 Some grants look like a bound and are not one. `medaka run --policy` prints a
 warning, and runs the program all the same, when the policy's elements grant
 writing a file that its `Exec` elements grant starting, when they grant
-writing the policy file or the program's source, when a `Net` element is a
+writing the policy file, the program's source, a module it imports or a
+`medaka.toml` it is read under, when a `Net` element is a
 host pattern, and when `FileRead` is narrowed beside an `Exec` granted whole.
 "Allowed on purpose" and "What the kernel holds" below say why each matters. A
 label granted whole, such as `FileWrite = true`, gets no warning of its own: it
@@ -223,6 +224,15 @@ A program the run starts, and whatever that program starts:
 - opens no network socket unless the policy grants `Net`;
 - gains no privilege from a set-user-id program such as `sudo`;
 - reads neither the memory nor the environment of a process outside the run;
+- uses no System V shared memory, semaphore or message queue, no POSIX
+  message queue and no kernel key ring, which every process of the same user
+  shares and no label names; each call answers as on a kernel built without
+  it;
+- makes no `inotify` or `fanotify` watch, and adds none to a watch it was
+  handed, unless the policy grants `FileRead` whole: a watch reports the names
+  used in a directory the run cannot list. `tail -f` falls back to reading
+  again, and a file watcher does not start;
+- sets the priority of no process group and of no user's processes at once;
 - traces no process and reads or writes the memory of none, the run's own
   included, so a debugger or `strace` does not work under a policy;
 - reads and sets the resource limits of no process but itself;
@@ -385,6 +395,14 @@ What the kernel does not hold:
 - **A program for another machine.** A 32-bit program on a 64-bit kernel does
   not run under a policy: the system-call filter reads one calling convention
   and refuses the others. `io_uring` is refused as well.
+- **The other ways two processes of one user meet.** The filter names the
+  calls above. A started program can still lower the priority of one process
+  of the same user by its number, or move it to another processor, which
+  slows that process and does not stop it. It sees that System V objects and
+  keys exist (`/proc/sysvipc`, `/proc/keys`) though it reaches none, a futex
+  in memory both map, a file lock on a file both may open, and the load a
+  process puts on the machine. Where the kernel log is open to every user
+  (`kernel.dmesg_restrict = 0`), it reads that too.
 
 The threads the runtime makes before the program starts, which are the
 collector's and the one that waits for the program, are in the process and
@@ -427,8 +445,11 @@ about elements as warnings, on every run. A note refuses nothing.
 | a `*` before the end of a `FileRead`, `FileWrite`, `Exec` or `Net` element, or any `*` in an `Env` element | that `*` is an ordinary character: only a final `*` makes a pattern, and `Env` takes exact names. |
 
 The notes read the manifest and the path of the source file, and nothing else
-of the host. They do not see that a write grant covers a directory of `PATH`,
-or a file some other program reads and trusts.
+of the host. `run --policy` and `test --policy` know the machine they run on,
+and also warn when a write element admits the compiler, the standard library,
+the runtime's sources or the cache directory there. None of them sees that a
+write grant covers a directory of `PATH`, or a file some other program reads
+and trusts.
 
 ## What the guarantee rests on
 
@@ -454,13 +475,29 @@ system:
 
 - **Medaka's own files.** The compiler binary, the standard library's source
   and the run cache (`~/.cache/medaka`, or `MEDAKA_CACHE_DIR`) decide what a
-  later run does. A program that is granted `FileWrite` over any of them can
-  change that, as a program that may write a shell script can. Its manifest
-  shows the grant.
+  later run does, of any program and under any policy: a kept program in the
+  cache is run as it is found, and a build links the runtime kept there. A
+  program that is granted `FileWrite` over any of them can change that, as a
+  program that may write a shell script can. Its manifest shows the grant,
+  and `run --policy` warns when a write element admits one of them. A grant
+  over a home directory does.
 - **The policy file and the program's source.** A run reads both once, when it
   starts, so a program cannot change what it is held to. One that is granted
   `FileWrite` over either changes what the next run is granted, or what it
-  does. Keep both outside every write grant.
+  does. Keep both outside every write grant. The source is every module the
+  program imports and the `medaka.toml` of its project and of each
+  dependency: a manifest that gains `allow-internal = true` lifts a check
+  from every later run in the project. `run --policy` warns when a write
+  element admits any of them.
+
+- **A repository's own git configuration.** `medaka check --changed`,
+  `medaka test <dir>`, `medaka build --stamp-build` and the MCP server's
+  check ask `git` about the directory. Git runs programs that the
+  directory's `.git/config` names. A clone does not carry that file; a
+  directory unpacked from an archive does. These calls turn off the
+  file-system monitor and hooks. A filter that `.gitattributes` assigns and
+  `.git/config` defines still runs when git compares a changed file, here as
+  for any `git status` in that directory.
 
 The rest of the standard library is ordinary Medaka, checked like your own code.
 
@@ -526,9 +563,11 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   to supply an authority, so at run time each grants its whole domain. The
   declaration that reaches one is still held to its declared row by the
   compiler. [Chapter V](effects-5-data.md) introduces existentials.
-- **The wasm host's file check.** It makes the comparison native makes, in a
-  file system that has no symbolic links, with Linux's path-length limit on
-  every platform.
+- **The wasm host's file check.** It makes the comparison native makes, with
+  Linux's path-length limit on every platform. In a browser the file system
+  is the host's own and has no symbolic links. Under node it is the real one:
+  the host checks a path and then makes the call by that path, so a bound
+  has the gap there that it has on macOS ("Known holes").
 - **A panic.** A program that panics writes one message to standard error and
   exits, with or without the `Stderr` label.
 - **What has no label at all.** Writing to a `Ref`, ending the process with
@@ -676,6 +715,11 @@ These are open, and each is the thing to search the tracker for.
   file compare it with the name read again. Where a file system ignores
   case, an open file is judged under the spelling the file system stores, so
   a grant has to use that spelling.
+
+  The tree evaluator, `medaka run --engine eval`, checks a name and then
+  makes the call by that name on every system, so a bound inside the program
+  has the macOS gap there. Under `run --policy` on Linux the kernel holds it
+  to the manifest as it holds the other engine.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for

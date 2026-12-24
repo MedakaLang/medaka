@@ -80,6 +80,7 @@ import types.tc_types.{
   siteFor,
 }
 import types.tc_mono.{
+  locSpanKey,
   headsUnifier,
   isUnboundTvar,
   allConcreteHeads,
@@ -105,6 +106,7 @@ import types.tc_mono.{
   monoUnboundIds,
   monoVarCells,
   monoVectorClosed,
+  oncePerVars,
   schemeIds,
   schemeMono,
   sigCellsOf,
@@ -165,7 +167,8 @@ import types.tc_diag.{
 }
 import types.tc_scope.{argDispatchOf}
 import types.tc_unify.{
-  freshVar, lowerOwnedRoot, monoUnboundVarLevels, recordOblAt, unifyIn
+  freshVar, isPoisoned, lowerOwnedRoot, monoUnboundVarLevels, poisonVars,
+  recordOblAt, unifyIn
 }
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{methodDictArityOf}
@@ -311,7 +314,7 @@ predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 -- downstream consumers (registerLocalScheme/registerSchemeObligations/
 -- checkWrittenContext/numCallObls/…) read (#838 §5.2).
 -- The interface keeps its identity: every consumer feeds `schemeObligationsRef` or the
--- slot table, which are identity-keyed, and `forwardedVecObls` — an UNSIGNED
+-- slot table, which are identity-keyed, and `inferredContext` — an UNSIGNED
 -- constrained forwarder's whole scheme context — reaches `schemeObligationsRef`
 -- through exactly this tuple, so a bare projection would mint bare goals inside a
 -- channel the rest of which carries identity.  Consumers that ask a SPELLING question
@@ -367,19 +370,18 @@ reqWalkReported _mctx _ ReqStopped = None
 -- After a candidate local generalized: the predicates its scheme quantifies become
 -- its dictionary parameters, registered as givens of its own scope so the sites in
 -- its body read them; occurrences inferred before generalization (recursive uses)
--- are applied to those same parameters.
+-- are applied to those same parameters.  [slotsOver] gives the parameters an
+-- abstraction over some variables takes (`localAbsSlots`).
 export
 registerLocalAbs : ModuleCtx ->
   String ->
   ScopeId ->
   Scheme ->
-  Int ->
-  Int ->
+  (List Int -> List PredicateSlot) ->
   Unit
-registerLocalAbs mctx name lscope sch oblN0 callN0 =
+registerLocalAbs mctx name lscope sch slotsOver =
   let boundIds = schemeIds sch
-  let slots =
-    if isEmptyL boundIds then [] else localAbsSlots mctx boundIds oblN0 callN0
+  let slots = if isEmptyL boundIds then [] else slotsOver boundIds
   let st = mctx.mcGraph.graphRun.localAbs
   let recOccs = optionOr [] (omLookup name st.lasRecOccs.value)
   st.lasRecOccs := omDelete name st.lasRecOccs.value
@@ -398,10 +400,12 @@ registerLocalAbs mctx name lscope sch oblN0 callN0 =
           pushLocalDictApp mctx name ev la [] scope at (schemeMono sch))
         recOccs
 
-localAbsSlots : ModuleCtx -> List Int -> Int -> Int -> List PredicateSlot
-localAbsSlots mctx boundIds oblN0 callN0 =
-  let vecs = predsLeftOver mctx boundIds oblN0 callN0
-  inferredPredicateSlots vecs
+-- One dictionary parameter per predicate over [boundIds] that the goals recorded since
+-- the two marks leave unsolved.
+export
+localAbsSlots : ModuleCtx -> Int -> Int -> List Int -> List PredicateSlot
+localAbsSlots mctx oblN0 callN0 boundIds =
+  inferredPredicateSlots (predsLeftOver mctx boundIds oblN0 callN0)
 
 -- The predicates over [boundIds] that the goals recorded since the two marks leave
 -- unsolved: the context an unsigned binder quantifying those variables abstracts, one
@@ -638,8 +642,10 @@ finalizeNumBoundary dyn boundary =
           dyn
           defaultOwnerPolicy
           guard
-          boundary.nbSurvivingIds
           boundary.nbDefaultObls
+          (unprotectedNumCandidates
+            boundary.nbSurvivingIds
+            boundary.nbDefaultObls)
           member
         handOffNumVars
           dyn.dcModule
@@ -734,17 +740,19 @@ handOffPartialVars mctx owner members goals =
         (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
     goals
 
+-- The member rule: ground each of [candidates] (`unprotectedNumCandidates` of [obls])
+-- that [t] mentions outside its arguments.  A candidate grounded since they were read
+-- is in no type, so members may share one reading.
 defaultAmbiguousNumWith : DynCtx ->
   Option Int ->
   ArmedGuard ->
-  OrdMap Unit ->
   List UObligation ->
+  List Int ->
   Mono ->
   Unit
-defaultAmbiguousNumWith dyn ownerPolicy guard protectedIds obls t =
+defaultAmbiguousNumWith dyn ownerPolicy guard obls candidates t =
   let argIds = monoArgUnboundIds t
   let inT = monoUnboundIds t
-  let candidates = unprotectedNumCandidates protectedIds obls
   groundNumVarsWith
     dyn
     ownerPolicy
@@ -923,12 +931,9 @@ defaultEachMemberWith : DynCtx ->
   List UObligation ->
   List Mono ->
   Unit
-defaultEachMemberWith dyn ownerPolicy guard protectedIds obls xs0 = go xs0
-  where
-    go [] = ()
-    go (m :: rest) =
-      defaultAmbiguousNumWith dyn ownerPolicy guard protectedIds obls m
-      go rest
+defaultEachMemberWith dyn ownerPolicy guard protectedIds obls members =
+  let candidates = unprotectedNumCandidates protectedIds obls
+  each (defaultAmbiguousNumWith dyn ownerPolicy guard obls candidates) members
 
 -- RETPOS soundness — ambiguous interface constraint (run≠build hole).
 -- A method obligation recorded inside a binding whose discriminating tyvar is
@@ -1614,9 +1619,7 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
   --     ALL rigid — S2-5's nested-rigid shape, which conjunct 3 now covers.)
   if goalDefersOpenWorld mctx scope iface args then
     ()
-  else if any
-    (i => elem i mctx.mcCells.poisonedVars.value)
-    (flatMap monoUnboundIds args) then
+  else if any (isPoisoned mctx) (flatMap monoUnboundIds args) then
     -- A variable of the goal is one an earlier diagnostic explained.
     ()
   else if goalIsAmbiguous mctx iface args scope then
@@ -1782,9 +1785,7 @@ goalJudgedElsewhere : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalJudgedElsewhere mctx iface args scope =
   iface.irName == "Num"
     || monoVectorClosed args
-    || any
-      (i => elem i mctx.mcCells.poisonedVars.value)
-      (flatMap monoUnboundIds args)
+    || any (isPoisoned mctx) (flatMap monoUnboundIds args)
     || goalGivenAt mctx.mcGraph iface args scope
 
 -- The verdict on an undetermined goal (DICT-SEMANTICS §3, §4.2 OD3).  No unifying
@@ -1834,8 +1835,7 @@ reportUndeterminedNoImpl mctx iface args loc =
   undeterminedNoImpl mctx iface args loc
   -- The report explains the goal's variables, so a later check of the same goal
   -- does not print it again with letters.
-  mctx.mcCells.poisonedVars :=
-    flatMap monoUnboundIds args ++ mctx.mcCells.poisonedVars.value
+  poisonVars mctx (flatMap monoUnboundIds args)
 
 undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 undeterminedNoImpl mctx iface [a] loc =
@@ -2324,7 +2324,7 @@ reportNeedsSpecificType mctx ctx iface args loc =
       (withHoles mctx.mcGraph isOther args))
   -- The goal's other variables are explained by this report, so no later
   -- verdict on a goal over them reports it again.
-  mctx.mcCells.poisonedVars := others ++ mctx.mcCells.poisonedVars.value
+  poisonVars mctx others
 
 -- [gateRefutes] for a goal over the variables of a written type.  The gate leaves such a goal
 -- to generalization while no context in scope claims them (`goalDefersOpenWorld`), and a
@@ -2637,13 +2637,9 @@ numlitMismatchHint mctx loc args = match numlitCtxKind mctx loc
   _ => ""
 
 numlitCtxKind : ModuleCtx -> Option Loc -> Option JoinContext
-numlitCtxKind mctx (Some l) = lookupCtxKind l mctx.mcCells.numlitCtxTags.value
+numlitCtxKind mctx (Some l) =
+  IdMap.get (locSpanKey l) mctx.mcCells.numlitCtxTags.value
 numlitCtxKind _mctx None = None
-
-lookupCtxKind : Loc -> List (Loc, JoinContext) -> Option JoinContext
-lookupCtxKind _ [] = None
-lookupCtxKind l ((l2, k) :: rest) =
-  if locEq l l2 then Some k else lookupCtxKind l rest
 
 -- the dispatch (interface-param) monos at one occurrence: parallel-walk the
 -- declared method type against the normalized occurrence mono; wherever the
@@ -2938,46 +2934,105 @@ writtenPredicateSlots ((iface, monos) :: rest) argVecs =
 -- program's binary would still read an unpassed dict word (issue 1549's second cell).
 export
 registerInferredConstraints : ModuleCtx ->
-  List (String, Ty) ->
   List (IfaceRef, List Mono, Option Loc) ->
   List UObligation ->
   List ScopedScheme ->
   Unit
-registerInferredConstraints mctx sigs callObls addedObls xs0 = go xs0
+registerInferredConstraints mctx callObls addedObls xs0 = go xs0
   where
+    -- Predicate vectors determine both slot existence and slot arguments. A recursive
+    -- sibling can share a direct predicate without an occurrence of its own.
+    predsOver = goalPredsOver mctx callObls addedObls
+    slotsOver = oncePerVars (boundIds =>
+      let preds = predsOver boundIds
+      inferredPredicateSlots
+        (directInferredPreds boundIds preds
+          ++ residualInferredPreds mctx boundIds preds))
     go [] = ()
     go (scoped :: rest) =
       maybeInferConstraint
         mctx
-        sigs
-        callObls
-        addedObls
+        slotsOver
         scoped.ssName
         scoped.ssScope
         scoped.ssScheme
       go rest
 
 maybeInferConstraint : ModuleCtx ->
-  List (String, Ty) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
+  (List Int -> List PredicateSlot) ->
   String ->
   ScopeId ->
   Scheme ->
   Unit
-maybeInferConstraint mctx _sigs callObls addedObls m scope sch
+maybeInferConstraint mctx slotsOver m scope sch
   | not (omHasKey m mctx.mcGraph.dictEligibleSetRef.value) = ()
   | omHasKey m mctx.mcCells.sigNameSetRef.value = ()
-  | otherwise =
-    let boundIds = schemeIds sch
-    -- Predicate vectors determine both slot existence and slot arguments. A recursive
-    -- sibling can share a direct predicate without an occurrence of its own.
-    -- Residual reduction runs once, and both projections consume the same result.
-    let preds =
-      flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
-    let residualPreds = residualInferredPreds mctx boundIds preds
-    let vecs = directInferredPreds boundIds preds ++ residualPreds
-    registerInferredFor mctx m scope vecs
+  | otherwise = registerInferredFor mctx m scope (slotsOver (schemeIds sch))
+
+-- The predicates a group poses, for each list of variables asked about: every one, or
+-- the ones that mention any of those and the ones over no argument, in the order posed.
+-- A predicate over none of a binder's variables is no part of its context
+-- (`residualBoundPreds`), so the two answers give one context.  Filing the predicates by
+-- variable costs more than reading them for a few askers, so it waits for many.
+export
+goalPredsOver : ModuleCtx ->
+  List (IfaceRef, List Mono, Option Loc) ->
+  List UObligation ->
+  List Int ->
+  List (IfaceRef, List Mono, Option Loc)
+goalPredsOver mctx callObls addedObls =
+  let preds =
+    flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
+  let asked = Ref 0
+  let filed = Ref None
+  ids =>
+    asked := asked.value + 1
+    if asked.value <= wholeReads then
+      preds
+    else
+      let byVar = match filed.value
+        Some known => known
+        None =>
+          let new = predsByVar preds
+          filed := Some new
+          new
+      predsAbout byVar ids
+
+-- How many askers `goalPredsOver` answers before it files the predicates.
+wholeReads : Int
+wholeReads = 8
+
+predsAbout : Map Int (Map Int (IfaceRef, List Mono, Option Loc)) ->
+  List Int ->
+  List (IfaceRef, List Mono, Option Loc)
+predsAbout byVar ids =
+  IdMap.values
+    (fold
+      (acc id => match IdMap.get id byVar
+        Some mentioning =>
+          IdMap.foldWithKey (m place p => IdMap.insert place p m) acc mentioning
+        None => acc)
+      IdMap.empty
+      (noVarKey :: ids))
+
+-- The key `predsByVar` files a predicate over no argument under; no variable has it.
+noVarKey : Int
+noVarKey = -1
+
+-- Each variable's predicates, by the place each is posed at.
+predsByVar : List (IfaceRef, List Mono, Option Loc) ->
+  Map Int (Map Int (IfaceRef, List Mono, Option Loc))
+predsByVar preds = fold filed IdMap.empty (indexed preds)
+  where
+    filed byVar (place, p@(_, args, _)) =
+      let ids =
+        if isEmptyL args then [noVarKey] else flatMap monoUnboundIds args
+      fold
+        (m id =>
+          let known = optionOr IdMap.empty (IdMap.get id m)
+          IdMap.insert id (IdMap.insert place p known) m)
+        byVar
+        ids
 
 -- #991: the impl-channel arm only — a call-channel obligation is re-instantiated from
 -- `schemeObligationsRef` by its own path and contributes nothing here.
@@ -3346,16 +3401,15 @@ leadInferredPred (iface, ids, args) = match ids
   id :: _ => [(iface, id, args)]
   [] => []
 
--- [vecs] carries every complete deferred predicate this binding recovered, each a
+-- [slots] carries every complete deferred predicate this binding recovered, each a
 -- dictionary parameter of it.  Predicate identity is `cslotVecKey` (interface and lead
 -- plus the full argument vector), so two predicates may share a lead.
 registerInferredFor : ModuleCtx ->
   String ->
   ScopeId ->
-  List (IfaceRef, Int, List Mono) ->
+  List PredicateSlot ->
   Unit
-registerInferredFor mctx m scope vecs =
-  let slots = inferredPredicateSlots vecs
+registerInferredFor mctx m scope slots =
   if isEmptyL slots then
     ()
   else

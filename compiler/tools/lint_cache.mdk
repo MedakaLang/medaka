@@ -138,7 +138,7 @@ mergeRanked (x :: xs) (y :: ys) =
 -- a miss, so bumping is always safe and never needs a cache purge.  Shards from
 -- before the sexp codec (version 2, JSON) fail at the first byte.
 cacheFormatVersion : Int
-cacheFormatVersion = 4
+cacheFormatVersion = 5
 
 -- ── content hashing ──────────────────────────────────────────────────────────
 -- The key on which a hit is decided: the 64-bit word-wide digest of the source
@@ -274,8 +274,8 @@ encOcc (line, name, key) =
   "(\{intToString line} \{atomText name} \{atomText key})"
 
 encDirective : Directive -> String
-encDirective (Directive scope names) =
-  "(\{encScope scope} \{listText atomText names})"
+encDirective (Directive line scope names) =
+  "(\{intToString line} \{encScope scope} \{listText atomText names})"
 
 encScope : DirScope -> String
 encScope DScopeFile = "f"
@@ -448,6 +448,7 @@ readSpan cur =
 readDirective : SexpCursor -> Directive
 readDirective cur =
   cursorOpen cur
+  let line = cursorInt cur
   let tag = cursorChar cur
   let scope =
     if tag == 102 then
@@ -460,7 +461,7 @@ readDirective cur =
       cursorFail cur DScopeFile
   let names = cursorList cursorAtom cur
   cursorClose cur
-  Directive scope names
+  Directive line scope names
 
 -- ── load ─────────────────────────────────────────────────────────────────────
 

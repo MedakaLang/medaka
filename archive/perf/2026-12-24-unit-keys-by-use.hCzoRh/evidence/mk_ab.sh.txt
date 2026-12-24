@@ -1,0 +1,14 @@
+#!/bin/sh
+# mk_ab.sh <tree> <label>: make-level time of a one-token edit to a private body in a hub
+# (support/util `editRow`), and of taking it back.
+W="$1"; L="$2"; S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+U=$W/compiler/support/util.mdk
+cp $U $S/util.$L.orig
+JOBS=3 sh $S/edit_time.sh $W $L.warm | head -1
+sed -i 's/(left + 1)/(1 + left)/' $U; cmp -s $U $S/util.$L.orig && echo "EDIT NOT APPLIED"
+JOBS=3 sh $S/edit_time.sh $W $L.edit | grep -v "^ *[0-9.]* stage A: /\|BUILT" | cut -c1-170
+sed -i 's/(1 + left)/(left + 2)/' $U
+JOBS=3 sh $S/edit_time.sh $W $L.edit2 | grep -v "^ *[0-9.]* stage A: /\|BUILT" | cut -c1-170
+cp $S/util.$L.orig $U
+JOBS=3 sh $S/edit_time.sh $W $L.back | head -1
+uptime

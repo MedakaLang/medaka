@@ -8,10 +8,22 @@
 -- intentionally outside this model: their meanings depend on filesystem
 -- interpretation and deferred constraints, respectively.
 
+import list.{reverse}
 import test.{Expectation, expectTrue, expectAll, expectEqual, expectFalse}
 import support.util.{allList, anyList, contains, sortUniqS}
 import types.effect_domain.{Param(..), dantichain, djoin, drender, dsub}
-import types.effect_authority.{Authority(..), authJoinAll, authSub}
+import types.effect_authority.{
+  Authority(..),
+  Authvar(..),
+  authJoin,
+  authJoinAll,
+  authJoinOnto,
+  authNorm,
+  authNormVars,
+  authSub,
+  authvarId,
+  linkAuthvar,
+}
 
 bounded : Int -> Int -> Int
 bounded n width = (n % width + width) % width
@@ -398,3 +410,100 @@ prop "Set authority joins obey the lifted row order" (left : List Int) (right : 
 
 prop "Product authority joins obey the lifted row order" (left : List Int) (right : List Int) =
   productAuthorityLaw (map productFromRaw left) (map productFromRaw right)
+
+-- ── Joining many at once ──────────────────────────────────────────────────
+
+pathSpellings : List String
+pathSpellings = [
+  "a",
+  "./a",
+  "a/",
+  "a//x",
+  "a/x",
+  "a/./x",
+  "a/*",
+  "a*",
+  "a/x*",
+  "/a",
+  "/../a",
+  "/a/",
+  "..",
+  "../a",
+  "a/../b",
+  "b",
+  "a/..",
+  "*",
+  "/",
+  "/*",
+  "",
+  "a/x/y",
+]
+
+pathPool : List Param
+pathPool =
+  PPath None
+    :: PPrefix None
+    :: map (s => PPath (Some s)) pathSpellings
+      ++ map (s => PPrefix (Some s)) pathSpellings
+
+programPool : List Param
+programPool = PProgram None :: map (s => PProgram (Some s)) pathSpellings
+
+poolOf : Int -> List Param
+poolOf raw = match bounded raw 5
+  0 => prefixPool
+  1 => pathPool
+  2 => programPool
+  3 => setPool
+  _ => productPool
+
+fromPool : List Param -> Int -> Param
+fromPool pool raw = nthPrefix pool (bounded raw (length pool))
+
+spelledAuthority : Authority -> List String
+spelledAuthority (AConst p) = [drender p]
+spelledAuthority (AVar cell) = ["#\{intToString (authvarId cell)}"]
+spelledAuthority (AJoin ms) = "join" :: flatMap spelledAuthority ms
+spelledAuthority (AProduct axes) =
+  "axes" :: flatMap ((_, a) => spelledAuthority a) axes
+
+-- The join of two or more, one operand at a time, from the last.
+joinedByPairs : List Authority -> Authority
+joinedByPairs ms = match reverse ms
+  [] => AJoin []
+  m :: earlier => fold (acc x => authJoin x acc) m earlier
+
+prop "joining many authorities at once is joining them one at a time" (which : Int) (one : Int) (two : Int) (raw : List Int) =
+  let ms = map (r => AConst (fromPool (poolOf which) r)) (one :: two :: raw)
+  spelledAuthority (authJoinOnto ms) == spelledAuthority (joinedByPairs ms)
+
+freeCell : Int -> Ref Authvar
+freeCell id = Ref (AUnbound id 1 (PPrefix None) False None)
+
+prop "a solved variable reads as its solution does" (which : Int) (raw : List Int) =
+  let solution = AJoin (map (r => AConst (fromPool (poolOf which) r)) raw)
+  let cell = freeCell 1
+  let alias = freeCell 2
+  linkAuthvar cell solution
+  linkAuthvar alias (AVar cell)
+  let want = spelledAuthority (authNorm solution)
+  allList
+    (a =>
+      spelledAuthority (fst (authNormVars a)) == want
+        && spelledAuthority (authNorm a) == want
+        && isEmpty (snd (authNormVars a)))
+    [AVar cell, AVar alias]
+
+test "a solution that names an open variable follows it when it is solved" =
+  let inner = freeCell 1
+  let outer = freeCell 2
+  linkAuthvar outer (AJoin [AConst (PPrefix (Some "a/x")), AVar inner])
+  let before = authNormVars (AVar outer)
+  linkAuthvar inner (AConst (PPrefix (Some "a/*")))
+  let after = authNormVars (AVar outer)
+  expectAll [
+    expectEqual ["join", " \"a/x\"", "#1"] (spelledAuthority (fst before)),
+    expectEqual [1] (map authvarId (snd before)),
+    expectEqual [" \"a/*\""] (spelledAuthority (fst after)),
+    expectEqual [] (map authvarId (snd after)),
+  ]

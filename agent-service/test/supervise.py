@@ -23,6 +23,7 @@ import time
 import traceback
 
 from offline import offline
+from processes import alive, await_dead, await_killed
 
 IDENTITY = 'medaka-lang.dev/identity'
 PROVENANCE = 'medaka-lang.dev/provenance'
@@ -142,13 +143,6 @@ for line in sys.stdin:
 '''
 
 
-def alive(pid):
-    try:
-        return Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1][0] not in 'ZX'
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-
-
 def held_signals(pid):
     """The signals a process has blocked, and those it ignores, as bit sets."""
     fields = dict(line.split(':\t') for line in Path(f'/proc/{pid}/status').read_text().splitlines() if ':\t' in line)
@@ -162,19 +156,33 @@ def fresh():
         signal.signal(number, signal.SIG_DFL)
 
 
-def await_dead(pids, timeout=8):
-    end = time.monotonic() + timeout
-    while any(alive(pid) for pid in pids):
-        assert time.monotonic() < end, f'still running: {[p for p in pids if alive(p)]}'
-        time.sleep(0.02)
-
-
 def await_file(path, timeout=10):
     end = time.monotonic() + timeout
     while not (path.exists() and path.read_text()):
         assert time.monotonic() < end, f'{path} never appeared'
         time.sleep(0.01)
     return path.read_text()
+
+
+def put_program(path, content):
+    """Writes a program that will be started, by a process of its own.
+
+    Scenarios run on several threads. A child that another thread forks holds a copy
+    of every descriptor open here until it calls exec, close-on-exec or not, and a
+    file that is open for writing anywhere cannot be started ("text file busy").
+    """
+    draft = path.with_name(path.name + '.draft')
+    if isinstance(content, bytes):
+        draft.write_bytes(content)
+    else:
+        draft.write_text(content)
+    subprocess.run(['install', '-m', '755', str(draft), str(path)], check=True)
+    draft.unlink()
+
+
+def copy_program(source, path):
+    """Copies a program that will be started, for the reason `put_program` has."""
+    subprocess.run(['cp', '-p', str(source), str(path)], check=True)
 
 
 class Client:
@@ -302,10 +310,9 @@ class Bench:
     def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0, emitter=None, declares=None):
         """Puts a scripted compiler in place the way `make medaka` does."""
         new = root / 'medaka.new'
-        new.write_text(FAKE % {'python': sys.executable, 'name': name, 'state': state,
-                               'protocol': protocol, 'key': IDENTITY, 'emitter': emitter,
-                               'fail_first': fail_first, 'slow_start': slow_start, 'declares': declares})
-        new.chmod(0o755)
+        put_program(new, FAKE % {'python': sys.executable, 'name': name, 'state': state,
+                                 'protocol': protocol, 'key': IDENTITY, 'emitter': emitter,
+                                 'fail_first': fail_first, 'slow_start': slow_start, 'declares': declares})
         new.rename(root / 'medaka')
 
     def fake(self, name, **how):
@@ -324,8 +331,8 @@ class Bench:
             (root / part).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.checkout / part, root / part)
         (root / '.git').write_text('gitdir: elsewhere\n')
-        shutil.copy2(self.checkout / 'medaka', root / 'medaka')
-        shutil.copy2(self.checkout / 'medaka_emitter', root / 'medaka_emitter')
+        copy_program(self.checkout / 'medaka', root / 'medaka')
+        copy_program(self.checkout / 'medaka_emitter', root / 'medaka_emitter')
         return root
 
 
@@ -820,7 +827,7 @@ def stuck_call(bench):
     assert ended['isError'] and 'did not answer in time' in text(ended), ended
     assert time.monotonic() - began < 6
     assert text(client.check(a, 'x')) == 'stuck-a:x'
-    await_dead([child, pids(a)[0]])
+    await_killed([child, pids(a)[0]])
     assert calls(a) == ['hang', 'x'], calls(a)
     client.finish()
 
@@ -851,7 +858,7 @@ def cancelled_call(bench):
     queued = client.start('medaka_check', workspace=str(root), source='queued')
     client.write({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': call}})
     assert text(client.wait(queued)['result']) == 'cancel:queued'
-    await_dead([child, pids(root)[0]])
+    await_killed([child, pids(root)[0]])
     assert call not in client.answers
     client.finish()
 
@@ -907,8 +914,7 @@ def rebuilt_compiler(bench):
         if break_it == 'protocol':
             bench.build(root, 'wrong', protocol='1999-01-01')
         else:
-            (root / 'medaka.new').write_bytes(b'\x7fELF broken')
-            (root / 'medaka.new').chmod(0o755)
+            put_program(root / 'medaka.new', b'\x7fELF broken')
             (root / 'medaka.new').rename(root / 'medaka')
         kept = client.check(root, 'z')
         assert text(kept).startswith('second:z') and said_by(kept) == 'stale', kept
@@ -963,7 +969,7 @@ def damaged_install(bench):
     client.finish()
     empty = bench.tmp / 'install-empty'
     empty.mkdir()
-    shutil.copy2(altered / 'supervisor', empty / 'supervisor')
+    copy_program(altered / 'supervisor', empty / 'supervisor')
     client = Client(empty, app)
     client.request('initialize', {})
     assert len(client.request('tools/list', {})['result']['tools']) == 4
@@ -1109,8 +1115,7 @@ def real_emitter(bench):
     # An emitter that works and keeps quiet about itself.
     emitter = root / 'medaka_emitter'
     emitter.rename(root / 'quiet')
-    emitter.write_text(f'#!/bin/sh\nunset MEDAKA_EMITTER_STAMP\nexec "{root}/quiet" "$@"\n')
-    emitter.chmod(0o755)
+    put_program(emitter, f'#!/bin/sh\nunset MEDAKA_EMITTER_STAMP\nexec "{root}/quiet" "$@"\n')
     assert judged() == ('unproven', 'matching', 'unknown')
     client.finish()
 
@@ -1162,7 +1167,7 @@ def signalled(bench):
             assert call not in client.answers, client.answers
             assert not any(alive(pid) for pid in pids(root) + pids(idle)), 'the supervisor left before its compilers'
             # Killed with its group, but not the supervisor's own child to wait for.
-            await_dead([child], timeout=2)
+            await_killed([child], timeout=2)
         finally:
             client.process.kill()
             for pid in started:
@@ -1181,7 +1186,7 @@ def closing_down(bench):
     child = int(await_file(root / 'child'))
     client.process.stdin.close()
     assert client.process.wait(timeout=10) == 0
-    await_dead([child] + pids(root))
+    await_killed([child] + pids(root))
     # Killed outright, the supervisor cannot tidy up; its compilers read end of
     # input and leave by themselves.
     client = Client(bench.install('install-killed'), root)
@@ -1239,7 +1244,7 @@ def test_jobs(bench):
     assert crashed['verdict'] == 'error' and crashed['partial'] and crashed['tests']['unreported'] == 4, crashed
     assert 'signal 11' in crashed['files'][0]['why'] and 'scripted death' in crashed['files'][0]['why'], crashed
     assert crashed['files'][1]['outcome'] == 'passed', crashed
-    await_dead([int((root / 'child').read_text())], timeout=0.1)
+    await_killed([int((root / 'child').read_text())], timeout=0.1)
     nothing = outcome(zero)
     assert nothing['verdict'] == 'error' and nothing['why'] == 'no test ran', nothing
     assert outcome(zero, good)['verdict'] == 'passed'
@@ -1294,7 +1299,9 @@ def cancelled_job(bench):
         running = runs(root)[-1]['pid']
         assert alive(child) and alive(running) and job_scratch(bench)
         gone = client.job('cancel', job=begun['job'])
-        assert not alive(child) and not alive(running) and job_scratch(bench) == [], gone
+        assert not alive(running), f'the run {running} was not collected: {gone}'
+        assert job_scratch(bench) == [], (job_scratch(bench), gone)
+        await_killed([child], timeout=0.1)
         assert gone['verdict'] == 'cancelled' and gone['partial'] and gone['tests']['executed'] == 1, gone
         assert [f['outcome'] for f in gone['files']] == ['passed', 'cancelled'], gone
         # The emitter had no part in what is left of it.
@@ -1313,7 +1320,7 @@ def cancelled_job(bench):
     call = client.start('medaka_test_job', action='start', paths=[hang], wait=60)
     child = int(await_file(root / 'child'))
     client.write({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': call}})
-    await_dead([child], timeout=3)
+    await_killed([child], timeout=3)
     # The calls of the same checkout went on in the same compiler.
     assert text(client.check(root, 'x')) == 'cancel-job:x' and len(pids(root)) == 1
     client.finish()
@@ -1399,7 +1406,7 @@ def bounded_jobs(bench):
     late = client.job('status', job=first['job'], wait=20)
     assert late['verdict'] == 'error' and '3 seconds (MEDAKA_MCP_JOB_SECONDS)' in late['why'] and late['partial'], late
     assert late['tests']['unreported'] == 2 and late['filesFinished'] == 1, late
-    await_dead([int(await_file(root / 'child'))], timeout=0.1)
+    await_killed([int(await_file(root / 'child'))], timeout=0.1)
     assert client.job('status', job=second['job'], wait=20)['verdict'] == 'passed'
     ran = [run['at'] for run in runs(root) if run['file'] == good]
     assert ran == sorted(ran), ran
@@ -1462,7 +1469,7 @@ def abandoned_jobs(bench):
             code = client.process.wait(timeout=5)
             assert code == (0 if leave == 'close' else -leave), code
             assert not alive(running), 'the supervisor left before its job'
-            await_dead([child], timeout=2)
+            await_killed([child], timeout=2)
         finally:
             client.process.kill()
             for pid in (running, child):
@@ -1499,9 +1506,10 @@ def real_jobs(bench):
     core.write_text(prelude + '\n-- edited\n')
     assert str(core) in client.job('status', job=begun['job'])['changedSince']
     core.write_text(prelude)
-    # A failure of a property comes back with the seed it had.
+    # A failure of a property comes back with the seed it had.  The type has no shrinker, so the detail is the seed's draw.
     small = root / 'small.mdk'
-    small.write_text('prop "small" (n : Int) = n < 40\n')
+    small.write_text('data Draw = Draw Int\n\nimpl Arbitrary Draw where\n  arbitrary () = Draw (randomInt 0 1000000000)\n\n'
+                     'prop "small" (draw : Draw) = False\n')
     seven, again, eight = [client.job('start', paths=[str(small)], engine='eval', seed=seed, wait=100)['failures'][0] for seed in (7, 7, 8)]
     assert seven == again and seven['seed'] == 7 and seven['detail'] != eight['detail'], (seven, again, eight)
     spawning = root / 'spawning.mdk'

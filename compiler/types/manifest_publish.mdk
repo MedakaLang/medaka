@@ -128,7 +128,7 @@ freezeAuthority state (AProduct axes) =
       axes
   (more, FrozenProduct frozen)
 freezeAuthority state (AVar cell) = match !cell
-  ALink _ _ target => freezeAuthority state (authNorm target)
+  ALink _ _ target _ => freezeAuthority state (authNorm target)
   AUnbound _ _ top pattern binder => match M.get (authvarId cell) state
     Some variable => (state, FrozenVar variable)
     None =>

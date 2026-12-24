@@ -181,6 +181,36 @@ readSourceE path =
     Err e =>
       if errCode e == "EILSEQ" then Err None else Err (Some (hostTextAt path e))
 
+-- Why [path] cannot be the file of a load, or of a verb that reads its target
+-- again or writes it back, or `None`.  A pipe or another special file gives its text once and is
+-- empty after that, and where opening a descriptor's name shares its offset
+-- (macOS) so does a regular file under `/dev/stdin` or `/dev/fd/`: the second
+-- reader would judge an empty program.
+export
+readOnceFault : String -> <FileRead> Option String
+readOnceFault path =
+  let special = match statFile path
+    Ok (_, isDirectory, isRegular, _) => not isDirectory && not isRegular
+    Err _ => False
+  if special || path == stdinPath || startsWith "/dev/fd/" path then
+    Some
+      "a pipe or another special file gives its text only once; save the program to a file"
+  else
+    None
+
+-- The file name of standard input.
+export
+stdinPath : String
+stdinPath = "/dev/stdin"
+
+-- `readSourceE` for a file that is read again or written back
+-- (`readOnceFault`).
+export
+readTargetE : String -> <FileRead> Result (Option String) String
+readTargetE path = match readOnceFault path
+  Some why => Err (Some why)
+  None => readSourceE path
+
 -- The message for a source file that is not valid UTF-8.
 export
 sourceNotUtf8Message : String -> String
@@ -202,10 +232,21 @@ readSource path = match readSourceE path
 -- already names the path.
 export
 readVerbTarget : String -> String -> <FileRead> Result String String
-readVerbTarget verb path = match readSourceE path
-  Ok src => Ok src
-  Err None => Err "Error: \{sourceNotUtf8Message path}"
-  Err (Some e) => Err "medaka \{verb}: \{path}: \{e}"
+readVerbTarget verb path = verbRead verb path (readSourceE path)
+
+-- `readVerbTarget` for a verb that reads the file again or writes it back
+-- (`readOnceFault`).
+export
+readKeptTarget : String -> String -> <FileRead> Result String String
+readKeptTarget verb path = verbRead verb path (readTargetE path)
+
+verbRead : String ->
+  String ->
+  Result (Option String) String ->
+  Result String String
+verbRead _ _ (Ok src) = Ok src
+verbRead _ path (Err None) = Err "Error: \{sourceNotUtf8Message path}"
+verbRead verb path (Err (Some e)) = Err "medaka \{verb}: \{path}: \{e}"
 
 -- Walk up from `startDir` to the nearest directory containing `medaka.toml` (the
 -- project / module root).  This
@@ -1341,7 +1382,7 @@ readModuleAt : ModuleParser ->
   <IO> Result LoadError (List Decl)
 readModuleAt parseFn read path = match read path
   Some src => parsedModule parseFn path src
-  None => match readSourceE path
+  None => match readTargetE path
     Err None => Err (LoadMsg (sourceNotUtf8Message path))
     Err (Some e) => Err (LoadMsg "\{path}: \{e}")
     Ok src => parsedModule parseFn path src
@@ -1465,13 +1506,12 @@ loadedHomes mods =
 -- (`mintImported`) from the realpath of the file and the load's `MintScope`,
 -- which is fixed before the walk starts.  The importing module, the import's
 -- spelling and the root that resolved it do not enter, so a file has one id in
--- a load, with two exceptions: the entry keeps its first-root id
--- (MedakaLang/medaka#1223), and a file whose realpath leaves every root is
--- named by the path its import resolved, so two symlinks to it give it two
--- ids.  The walk dedups, detects cycles and records trust by that id, never by
--- a string, and never resolves a key back to a file.  Each `DUse` is rewritten
--- to the module's `moduleKey`, which is what resolve, typecheck and eval key
--- on.
+-- a load, the entry included (`mintEntry`), with one exception: a file whose
+-- realpath leaves every root is named by the path its import resolved, so two
+-- symlinks to it give it two ids.  The walk dedups, detects cycles and records
+-- trust by that id, never by a string, and never resolves a key back to a file.
+-- Each `DUse` is rewritten to the module's `moduleKey`, which is what resolve,
+-- typecheck and eval key on.
 --
 -- A module keeps its dotted spelling as its key unless another module of the
 -- load could have that spelling (`spellingTaken`); then it is `ModuleFile`
@@ -1667,17 +1707,20 @@ innerPackageOf cPath best (name, cRoot) =
       if stringLength b >= stringLength cRoot then best else Some (name, cRoot)
     None => Some (name, cRoot)
 
--- The entry's id: its path below the first root containing it, as the entry
--- has always been keyed (MedakaLang/medaka#1223 keeps that convention).
--- `path` is the file the load reads for it.  An entry with no file behind it
--- keeps the id it is spelled by.
-mintEntry : MintScope -> List String -> String -> String -> <IO> ModuleId
-mintEntry scope roots entry path =
-  let id = ModuleAt (entryHome scope roots entry) (segmentsBelow roots entry)
+-- The entry's id: the one an import of the file at `path` gets (`mintImported`),
+-- `root` being the root that holds it.  Text with no file behind it keeps the id
+-- it is spelled by, below the first root holding that spelling.
+mintEntry : MintScope ->
+  List String ->
+  String ->
+  String ->
+  String ->
+  <IO> ModuleId
+mintEntry scope roots entry path root =
   if entry == stdinEntry || isNone (entryDirectory entry) then
-    id
+    ModuleAt (entryHome scope roots entry) (segmentsBelow roots entry)
   else
-    spelledOrFile scope (canonicalOrSelf path) id
+    fst (mintImported scope path root)
 
 -- The home of the entry, from the first root holding its path as typed
 -- (`entryUnder`), so an entry typed relative to the working directory
@@ -1783,8 +1826,7 @@ otherPackageHas name own cPath s (n, r) =
 -- mint's own answer, so a file whose dotted spelling names another module is
 -- keyed by its path here as the walk keys it.  This is how a module outside
 -- the loader turns a file into a key: a tool that enumerates files, and the
--- test driver for a single-file target (MedakaLang/medaka#1223 keeps the
--- entry's own first-root key, `mintEntry`).  A caller with one root and no
+-- test driver for a single-file target.  A caller with one root and no
 -- stdlib passes that root alone; its files then keep their dotted spellings,
 -- except one with a dot in a segment.  A file whose realpath leaves every
 -- root, through a symlinked directory or file, is named by `path` below the
@@ -3369,7 +3411,7 @@ walkGraph parseFn read roots entry graph =
     Found path root => EdgeTo {
       written = spelled,
       nested = False,
-      id = mintEntry scope roots entry path,
+      id = mintEntry scope roots entry path root,
       file = path,
       contextRoot = root,
       homeRoot = match entryDirectory entry

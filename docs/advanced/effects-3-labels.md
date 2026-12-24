@@ -41,10 +41,11 @@ that. `Audit` above is pure Medaka, and it still tracks: a function that calls
 `audit` without declaring `Audit` is refused,
 
 ```
-error: labels.mdk:8:18: performs <Audit> where only <Stdout> is allowed
+error: labels.mdk:8:8: performs <Audit> where only <Stdout> is allowed
   |
 8 |   audit "transfer \{amount}"
-  |                   ^
+  |         ^
+  help: `transfer`'s signature declares <Stdout>, and a signature names every effect its body performs
 ```
 
 and so is a row that mentions a label nobody declared:
@@ -164,8 +165,9 @@ the rows of every primitive the entry can reach, and the escape check has alread
 refused every attempt to hide a label. Adding a dependency that quietly opens a
 network connection changes the manifest, and a manifest checked into a repository
 would show the change in review. What it can still get wrong is a *parameter*:
-[chapter 4](effects-4-authority.md) shows two places where a path bound is
-narrower than what the program reaches, each with an open issue.
+[chapter 4](effects-4-authority.md) lists the places where a bound is
+narrower than what the program reaches, and
+[the threat model](effects-8-threat-model.md) the ones that are still open.
 
 ## Checking a policy
 
@@ -343,11 +345,12 @@ the effect vocabulary itself, not foreign declarations, so they carry the labels
 from the table in chapter 1 with no `FFI`. Their declared rows are the trusted
 base of the whole system: after checking, rows are erased, so a catalog extern
 that claimed a narrower row than it performs would be a hole nothing downstream
-could detect. That is also why redeclaring a catalog name with a narrower row is
-refused:
+could detect. That is also why a program cannot restate one. An `extern` you write
+is a foreign function of your own, even when it is spelled like a catalog extern,
+so it must name `FFI` like any other:
 
 ```
-error: ffi.mdk:1:18: foreign declaration `putStrLn` redeclares a built-in with a narrower effect row: the built-in performs <Stdout>, which this row does not cover at <Stdout>; declare `<Stdout>` or wider, or rename the extern
+error: ffi.mdk:1:18: foreign declaration `putStrLn` does not name the `FFI` effect in its result row; write `<FFI "c">` joined with whatever else the row names, such as `<FFI "c", Net "a.com/*">`
   |
 1 | extern putStrLn : String -> <> Unit
   |                   ^

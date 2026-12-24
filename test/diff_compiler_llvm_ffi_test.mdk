@@ -108,13 +108,13 @@ cell1 w combined = graded (okOutput
   (boundedVerb "\{w}/probe.bin" [])) (got =>
   expectEqualText expectProbe (trimRight got)))
 
--- # Cell 2: the builtin-name exemption (a local redeclaration of `bitAnd` keeps
--- the builtin's codegen: 255 & 240 = 240)
+-- # Cell 2: an own extern spelled like the prelude's `bitAnd` calls the C symbol it
+-- binds (255 + 240 = 495), not the prelude's (255 & 240 = 240)
 
 cell2 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell2 w combined = graded (writeFile
   "\{w}/builtin_name.mdk"
-  builtinNameSrc) (_ => graded (okOutput
+  catalogNameSrc) (_ => graded (okOutput
   "build builtin_name.mdk"
   (medakaEnv
     ["MEDAKA_RT_OBJ=\{combined}"]
@@ -126,12 +126,13 @@ cell2 w combined = graded (writeFile
     ])) (_ => graded (okOutput
   "run builtin.bin"
   (boundedVerb "\{w}/builtin.bin" [])) (got =>
-  expectEqualText "240" (trimRight got))))
+  expectEqualText "495" (trimRight got))))
 
-builtinNameSrc : String
-builtinNameSrc =
+catalogNameSrc : String
+catalogNameSrc =
   """
-extern bitAnd : Int -> Int -> <> Int
+extern bitAnd : Int -> Int -> <FFI "c"> Int
+  bind c "ffiAddInts"
 
 main : <IO, FFI "c*"> Unit
 main = println (bitAnd 255 240)
@@ -257,23 +258,17 @@ ffiWriteProject dir files = do
   _ <- mapErr display (makeDirAll dir)
   ffiWriteAll dir files
 
-ffiHasLine : String -> String -> Bool
-ffiHasLine text want = length (filter (== want) (lines text)) > 0
-
-ffiLineExpect : String -> String -> Expectation
-ffiLineExpect text want =
-  if ffiHasLine text want then pass else fail "missing line: \{want}"
-
 ffiCollisionDiagnostic : Int -> String -> Expectation
 ffiCollisionDiagnostic code log =
   if code == 0 then
     fail "built despite two contradictory declarations of one C symbol"
   else
     expectAll [
-      expectTextContainsAll ["foreign declaration collision"] log,
-      ffiLineExpect log "colliding symbol: cDouble",
-      ffiLineExpect log "declaration 1: Int -> Int",
-      ffiLineExpect log "declaration 2: Float -> Int",
+      expectTextContainsAll
+        [
+          "liby.mdk:2:7: foreign declaration `cDouble` binds the C symbol `cDouble` as `Float -> Int`, but `cDouble` in module `libx` binds it as `Int -> Int`",
+        ]
+        log,
     ]
 
 dupFiles : List (String, String)
@@ -641,20 +636,20 @@ aliasCase w combined kind src = graded (writeFile
   (boundedVerb "\{w}/alias_\{kind}.bin" [])) (got =>
   expectEqualText "b" (trimRight got))))
 
--- # Cell 12: builtin subtraction reads the typecheck catalog authority (#2135).
--- A builtin redeclaration must run the real builtin AND leave no user-FFI
--- `declare` of its symbol in the emitted IR (the `--keep-ir` text). Value 240 alone
--- would still pass if an unused declaration leaked into the module.
+-- # Cell 12: an own extern spelled like a prelude extern, typed through an alias,
+-- is declared under its C symbol in the emitted IR (the `--keep-ir` text), and the
+-- prelude's operation beside it is not declared as a foreign function.
 
 catalogSrc : String
 catalogSrc =
   """
 type FfiWord = Int
 
-extern bitAnd : FfiWord -> FfiWord -> <> FfiWord
+extern bitAnd : FfiWord -> FfiWord -> <FFI "c"> FfiWord
+  bind c "ffiAddInts"
 
 main : <IO, FFI "c*"> Unit
-main = println (bitAnd 255 240)
+main = println (bitOr (bitAnd 255 240) 512)
 """
 
 ffiDeclares : String -> String -> Bool
@@ -665,10 +660,12 @@ ffiDeclares ir sym =
 
 catalogIrExpect : String -> String -> Expectation
 catalogIrExpect got ir =
-  if got /= "240" then
-    fail "expected builtin value 240, got: \{got}"
-  else if ffiDeclares ir "bitAnd" then
-    fail "builtin leaked into the user-FFI declaration index"
+  if got /= "1007" then
+    fail "expected (255 + 240) | 512 = 1007, got: \{got}"
+  else if not (ffiDeclares ir "ffiAddInts") then
+    fail "the own extern's C symbol is not declared"
+  else if ffiDeclares ir "bitAnd" || ffiDeclares ir "bitOr" then
+    fail "a prelude extern's name is declared as a foreign function"
   else
     pass
 
@@ -691,7 +688,7 @@ catalogCheck w combined = graded (writeFile
   "\{w}/catalog.bin.ll") (ir =>
   catalogIrExpect (trimRight got) ir))))
 
-test "diff_compiler_llvm_ffi cells 9-12: inbound Char out of range traps, array copy-back, alias heads, builtin catalog authority" = withScratchDir
+test "diff_compiler_llvm_ffi cells 9-12: inbound Char out of range traps, array copy-back, alias heads, a prelude extern's name" = withScratchDir
   (w => graded (buildCombined w) (combined => expectEach [
     (
       "cell 9 ffi_inbound_char_oob cCharBig",
@@ -1112,9 +1109,11 @@ cell18Modules w =
       Err e => fail "could not spawn build: \{e}"
       Ok (code, out, err) => expectAll [
         expectEqual 1 code,
-        ffiLineExpect
-          (out ++ err)
-          "Medaka names: ffi_half_a.stub_half, ffi_half_b.stub_half",
+        expectTextContainsAll
+          [
+            "ffi_half_b.mdk:2:7: foreign declaration `stub_half` binds the C symbol `stub_half` as `Int -> Float`, but `stub_half` in module `ffi_half_a` binds it as `Int -> Int`",
+          ]
+          (out ++ err),
       ])))
 
 bindCollisionExpect : Result String (Int, String, String) -> Expectation
@@ -1123,10 +1122,11 @@ bindCollisionExpect (Ok (code, out, err)) =
   if code == 0 then
     fail "built despite two signatures bound to one C symbol"
   else
-    expectAll [
-      ffiLineExpect (out ++ err) "colliding symbol: stub_add",
-      ffiLineExpect (out ++ err) "Medaka names: cAdd, cSum",
-    ]
+    expectTextContainsAll
+      [
+        "foreign declaration `cSum` binds the C symbol `stub_add` as `Int -> Int`, but `cAdd` binds it as `Int -> Int -> Int`",
+      ]
+      (out ++ err)
 
 -- # Cell 19: an extern spelled like a constrained prelude function takes the bare
 -- name in its own module, so its call passes the C function no dictionary.

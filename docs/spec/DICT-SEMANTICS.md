@@ -2728,44 +2728,15 @@ per-module scoping already answers the question they exist to work around. **Tho
 are defects of the flatten, not legitimate 1-module behaviour**, and U2 is what makes
 that judgement rather than leaving it to taste.
 
-⚠️ **This enumeration was incomplete: there was a THIRD residual, not a defect of the
-flatten but of the *name* the single-target arm gave its own node, and it is fixed for
-the single-target arm (ARCH E-5, #1521; #1223 stays open for the entry of a graph
-load).** The prelude-only arm once stamped a single-target test file's declarations
-under a synthetic module id, `"__user__"`, while `loadProgram` stamped the *same file*
-under its loader-derived id, so one declaration carried two identities across one
-`medaka test <dir>` process (#1223, S2). The defect was entirely in *what string named
-that one node*, orthogonal to whether the prelude is flattened into it (the single-target arm was
-already on the Module path: a genuine `elaborateModules … [(rootId, prog)]` call, a
-1-node graph satisfying U1). `singleRootId` (`compiler/tools/test_trees.mdk`) now names the
-node `canonicalPathId` (`compiler/driver/loader.mdk`),
-which answers the loader's own mint (`mintImported`): the key a sibling's `import` of
-this file gets in a graph load. That key depends on the file's realpath and the roots
-and dependencies of its project, never on which module imported it or how the import
-was spelled; a file whose realpath leaves every root (a symlinked directory) is the
-one exception, named by its path below the root it is spelled under on both sides. So
-the single-target arm's node carries the same identity a sibling's
-graph load assigns it, whether or not the two files share a directory. Plain
-`moduleIdOfPath` (the first root) is not that key: it diverges whenever the target sits
-below its own `medaka.toml`.
-
-⚠️ **That closes #1223's ORIGINAL repro, not the general property, and #1223 stays
-OPEN.** The entry of a graph load keeps the id its first search root gives it
-(`mintEntry`, `compiler/driver/loader.mdk`), while the SAME module reached as a
-DEPENDENCY of a DIFFERENT target's graph gets the mint's id, measured from the
-outermost root holding it. For an IMPORT-BEARING file, which goes through `runMulti`
-and never through the single-file drivers E-5 changed, the two can differ, so one
-declaration can carry two ids across two loads. **MEASURED** in #1526's adversarial
-review: `test/origin_entry_residual_fixture/src/a.mdk` (which imports a sibling),
-driven through the probe as its OWN entry in one process, reads `mod:a`; driven again,
-in a SEPARATE process, as `src/b.mdk`'s dependency, the SAME declaration reads
-`mod:src.a`. **DERIVED, not separately measured:** `medaka test <dir>` would exhibit the
-identical divergence within ONE process, since `test_walk.mdk`'s `testFilesGo` loops
-over every expanded target file and calls `loadProgram` (or the single-file path) fresh
-per file, with no state shared between iterations. The former dedicated origin-agreement
-control was retired with the duplicate checking path; see
-`test/MUST-FAIL-NOT-PINNABLE.txt` entry #1223 for why no `medaka` CLI verb can express
-this residual.
+**A module's name does not depend on how it was reached.** One file has one id in every
+load: as a single test target (`singleRootId`, `compiler/tools/test_trees.mdk`), as the
+entry of a graph load (`mintEntry`, `compiler/driver/loader.mdk`) and as another module's
+import (`mintImported`), so a declaration carries one identity across a `medaka test
+<dir>` process. The id depends on the file's realpath and the roots and dependencies of
+its project, never on which module imported it or how the import was spelled. A file
+whose realpath leaves every root (a symlinked directory) is the one exception, named by
+its path below the root it is spelled under. Plain `moduleIdOfPath` (the first root) is
+not that id: it diverges whenever the target sits below its own `medaka.toml`.
 
 ⚠️ **U1/U2 are clauses, not a description of the current state, and that difference
 has already misled.** `archive/design/DRIVER-COLLAPSE-PLAN.md` records U1 as its own

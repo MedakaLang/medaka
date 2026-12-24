@@ -2570,6 +2570,9 @@ nearNamesRun dir =
         "a library name the project does not use",
         expectTextContainsAll
           [
+            "A name of the library, declared at ",
+            "The library's own files are not listed.",
+            "  intersperse : a -> List a -> List a",
             "No file of the project uses the value `intersperse` of the library's `list`.",
           ]
           (resultText unused),
@@ -2579,6 +2582,112 @@ nearNamesRun dir =
 
 test "mcp medaka_find answers a part of a name, a module's qualifier and an unused library name" =
   withScratchDir nearNamesRun
+
+wordSearchLib : String
+wordSearchLib =
+  """{- | Greets a visitor by name.
+
+   The greeting is short. -}
+export
+greet : String -> String
+greet who = "hi " ++ who
+
+-- | How many visitors a room takes.
+export
+capacity : Int -> Int
+capacity rooms = rooms * 4
+
+-- a note for whoever maintains this, about visitors
+tally : Int -> Int
+tally n = n
+"""
+
+query : String -> (String, Json)
+query text = ("medaka_find", jObject [("query", JString text)])
+
+-- Several words describe a declaration: they are looked for in names, signatures and
+-- doc comments, of the library too.  One word is first a part of a name.
+wordSearchRun : String -> <Exec, IO, FileRead> Expectation
+wordSearchRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" wordSearchLib
+    sessionAnswers dir [
+      query "greets visitor",
+      query "visitor",
+      query "Array a -> Array b zip",
+      query "tall",
+      query "visitor zzzqq",
+      query "yyyqq zzzqq",
+      query "visit time",
+    ]
+  match staged
+    Err e => fail e
+    Ok [described, oneWord, typed, part, half, nothing, whole] => expectEach [
+      (
+        "words of a doc comment",
+        expectTextContainsAll
+          [
+            "1 declaration with `greets`, `visitor` in the name, the signature or the doc comment, 1 here.",
+            "greet (value) in lib",
+            "doc: Greets a visitor by name.",
+          ]
+          (resultText described),
+      ),
+      (
+        "one word that no name holds: the doc comments, and no plain comment",
+        expectAll [
+          expectTextContainsAll
+            [
+              "2 declarations with `visitor` in the name",
+              "greet (value) in lib",
+              "capacity (value) in lib",
+            ]
+            (resultText oneWord),
+          expectEqual False (contains "tally" (resultText oneWord)),
+        ],
+      ),
+      (
+        "a type, in the library without a scope",
+        expectTextContainsAll
+          ["zip (value) in array", "zip : Array a -> Array b -> Array (a, b)"]
+          (resultText typed),
+      ),
+      (
+        "a part of a name is a search by name",
+        expectTextContainsAll
+          ["1 symbol found, 1 here.", "tally (value, private) in lib"]
+          (resultText part),
+      ),
+      (
+        "no declaration with every word: those with the most",
+        expectTextContainsAll
+          [
+            "No declaration has all of `visitor`, `zzzqq` in the name, the signature or the doc comment. 2 declarations with 1 of them, 2 here.",
+            "greet (value) in lib",
+          ]
+          (resultText half),
+      ),
+      (
+        "words nothing holds",
+        expectTextContainsAll
+          [
+            "No declaration has `yyyqq`, `zzzqq` in the name, the signature or the doc comment.",
+          ]
+          (resultText nothing),
+      ),
+      (
+        "a word is held whole: `visit` is not in `visitor`, nor `time` in `timed`",
+        expectEqual
+          False
+          (contains "greet (value)" (resultText whole)
+            || contains "timed (value)" (resultText whole)),
+      ),
+    ]
+    Ok _ => fail "expected seven answers"
+
+test "mcp medaka_find searches names, signatures and doc comments by words" =
+  withScratchDir wordSearchRun
 
 importHintLib : String
 importHintLib =
@@ -3194,6 +3303,28 @@ test "medaka check --changed refuses a file, another flag, and --since without i
     changedFlagRow ["--changed", "x.mdk"] "--changed takes no file",
   ]
 
+-- A directory that arrives as an archive brings its own `.git/config`, and
+-- git runs the file-system monitor that file names on any query of the work
+-- tree.  The monitor here leaves a file behind when it runs.
+monitoredRepository : String
+monitoredRepository =
+  "cd \"$1\" && git init -q . && printf 'main = println \"a\"\\n' > a.mdk && git add a.mdk && git -c user.email=a@b.c -c user.name=a commit -q -m a && printf '#!/bin/sh\\necho ran > \"%s/ran\"\\n' \"$1\" > mon.sh && chmod +x mon.sh && git config core.fsmonitor \"$1/mon.sh\" && printf 'main = println \"b\"\\n' > a.mdk && \"$2\" check --changed >/dev/null 2>&1 && if test -e ran; then echo 'the monitor ran'; else echo quiet; fi"
+
+test "medaka check --changed runs no program that the directory's git configuration names" = withScratchDir
+  (dir => match boundedVerbSeconds 60 "sh" [
+    "-c",
+    monitoredRepository,
+    "sh",
+    dir,
+    medakaBin (),
+  ]
+    Err e => fail e
+    Ok (code, out, err) =>
+      if code /= 0 then
+        fail "exit \{intToString code}: \{err}"
+      else
+        expectAll [expectEqual "" err, expectEqual "quiet\n" out])
+
 -- One project for the tool-against-shell comparisons. Each module holds what a
 -- search by spelling cannot tell apart: `count` is also a local, a comment and a
 -- string; two records have a field `name`; one method has two impls.
@@ -3501,6 +3632,201 @@ renameProseRun dir =
 
 test "mcp medaka_rename edits the doctests, comments and test titles that name the binder" =
   withScratchDir renameProseRun
+
+-- A session's directory is often above the project it works on.  A name that the
+-- directory's own files do not declare is answered from the one project below with
+-- the name in a file; with two such projects the caller is told which.
+projectBelowRun : String -> <Exec, IO, FileRead> Expectation
+projectBelowRun dir =
+  let find args = ("medaka_find", jObject args)
+  let staged = do
+    _ <- mapErr display (makeDirAll "\{dir}/app")
+    _ <- mapErr display (makeDirAll "\{dir}/tool")
+    _ <- writeOk "\{dir}/notes.mdk" "export\nloose : Int\nloose = 1\n"
+    _ <- writeOk "\{dir}/app/medaka.toml" "[project]\nname = \"app\"\n"
+    _ <- writeOk
+      "\{dir}/app/lib.mdk"
+      "export\ngreet : String -> String\ngreet who = who\n\nexport\nshared : Int\nshared = 1\n"
+    _ <- writeOk
+      "\{dir}/app/main.mdk"
+      "import lib.{greet}\n\nmain = println (greet \"you\")\n"
+    _ <- writeOk "\{dir}/tool/medaka.toml" "[project]\nname = \"tool\"\n"
+    _ <- writeOk
+      "\{dir}/tool/x.mdk"
+      "-- nowhere is a word of this comment.\nexport\nshared : Int\nshared = 2\n"
+    sessionAnswers dir [
+      find [("name", JString "greet")],
+      find [("name", JString "shared")],
+      find [("name", JString "nowhere")],
+      find [("query", JString "gree")],
+      (
+        "medaka_rename",
+        jObject [
+          ("name", JString "greet"),
+          ("newName", JString "salute"),
+          ("dryRun", JBool True),
+        ],
+      ),
+      find [("name", JString "loose")],
+      find [("name", JString "greet"), ("file", JString "tool")],
+      find [("query", JString "shared int"), ("scope", JString "project")],
+    ]
+  match staged
+    Err e => fail e
+    Ok [one, two, none, part, rename, own, named, words] => expectEach [
+      (
+        "the one project below that holds the name answers",
+        expectTextContainsAll
+          [
+            "4 references in 2 files",
+            "./app/lib.mdk",
+            "./app/main.mdk",
+            "3:16  main = println (greet \"you\")",
+          ]
+          (resultText one),
+      ),
+      (
+        "two projects hold it: they are named and none is searched",
+        expectTextContainsAll
+          [
+            "nothing is declared with the name `shared` in the project at . or in the library. `shared` is in files of 2 projects below it, which were not searched: ./app, ./tool. Pass one as `file`",
+          ]
+          (resultText two),
+      ),
+      (
+        "a word of a comment is no name",
+        expectAll [
+          expectTextContainsAll
+            ["nothing is declared with the name `nowhere` in the project at ."]
+            (resultText none),
+          expectFalse (contains "below it" (resultText none)),
+        ],
+      ),
+      (
+        "a part of a name too",
+        expectTextContainsAll
+          ["1 symbol found", "greet (value) in lib at ./app/lib.mdk:2:0-2:5"]
+          (resultText part),
+      ),
+      (
+        "a rename is of that project",
+        expectTextContainsAll
+          [
+            "Would rename the value `greet` of `lib` to `salute`: 4 edits in 2 files.",
+            "./app/main.mdk",
+          ]
+          (resultText rename),
+      ),
+      (
+        "a name the directory's own files declare is theirs",
+        expectTextContainsAll
+          ["2 references in 1 file", "./notes.mdk"]
+          (resultText own),
+      ),
+      (
+        "a `file` says which project, and no other is looked in",
+        expectAll [
+          expectTextContainsAll
+            ["nothing is declared with the name `greet` in the project at tool"]
+            (resultText named),
+          expectFalse (contains "below it" (resultText named)),
+        ],
+      ),
+      (
+        "a search that found something says which projects below hold the words too",
+        expectTextContainsAll
+          [
+            "No declaration has all of `shared`, `int`",
+            "Not searched: the projects below this one. Of them, these have it in a file: ./app, ./tool. Pass one as `file`.",
+            "loose (value) in notes",
+          ]
+          (resultText words),
+      ),
+    ]
+    Ok _ => fail "expected eight answers"
+
+test "mcp a name the session's directory does not declare is answered from the project below that holds it" =
+  withScratchDir projectBelowRun
+
+-- A longer name moves a line past the width.  The file that was formatted is written
+-- formatted; the one that was not keeps the text of the edits alone.
+renameFormatsRun : String -> <Exec, IO, FileRead> Expectation
+renameFormatsRun dir =
+  let rename dry = (
+    "medaka_rename",
+    jObject [
+      ("name", JString "total"),
+      ("newName", JString "totalOfTheTwo"),
+      ("dryRun", JBool dry),
+    ],
+  )
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk
+      "\{dir}/sums.mdk"
+      "export\ntotal : Int -> Int -> Int\ntotal a b = a + b\n\nexport\ngrand : Int\ngrand = total (total 1000000 2000000) (total (total 3000000 4000000) 5000000)\n"
+    _ <- writeOk
+      "\{dir}/loose.mdk"
+      "import sums.{total}\n\nexport loose : Int\nloose   =   total 1 2\n"
+    answers <- sessionAnswers dir [
+      rename True,
+      rename False,
+      (
+        "medaka_check",
+        jObject [("paths", jArray [JString "sums.mdk", JString "loose.mdk"])],
+      ),
+    ]
+    sums <- readFile "\{dir}/sums.mdk"
+    loose <- readFile "\{dir}/loose.mdk"
+    Ok (answers, sums, loose)
+  match staged
+    Err e => fail e
+    Ok ([planned, wrote, checked], sums, loose) => expectEach [
+      (
+        "a dry run says which files the edits leave unformatted",
+        expectTextContainsAll
+          [
+            "The new name moves lines past the width in 1 file formatted now. Format after applying the edits (medaka_check with `fix`):",
+            "sums.mdk",
+          ]
+          (resultText planned),
+      ),
+      (
+        "the rename says which it formatted",
+        expectAll [
+          expectTextContainsAll
+            [
+              "8 edits in 2 files, written.",
+              "The new name moved lines past the width in 1 file formatted before the rename. Written formatted:",
+            ]
+            (resultText wrote),
+          expectFalse
+            (contains "Written formatted: loose.mdk" (resultText wrote)),
+        ],
+      ),
+      (
+        "the formatted file is formatted",
+        expectEqual
+          "export\ntotalOfTheTwo : Int -> Int -> Int\ntotalOfTheTwo a b = a + b\n\nexport\ngrand : Int\ngrand =\n  totalOfTheTwo\n    (totalOfTheTwo 1000000 2000000)\n    (totalOfTheTwo (totalOfTheTwo 3000000 4000000) 5000000)\n"
+          sums,
+      ),
+      (
+        "the file that was not formatted has the edits alone",
+        expectEqual
+          "import sums.{totalOfTheTwo}\n\nexport loose : Int\nloose   =   totalOfTheTwo 1 2\n"
+          loose,
+      ),
+      (
+        "the project checks",
+        expectTextContainsAll
+          ["Checked 2 files", "no errors."]
+          (resultText checked),
+      ),
+    ]
+    Ok _ => fail "expected three answers"
+
+test "mcp medaka_rename writes a formatted file formatted" =
+  withScratchDir renameFormatsRun
 
 -- Whole words only, spelled so that GNU and BSD `sed` both read it.
 sedRename : String

@@ -9,7 +9,8 @@
 import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{PolicySource(..), testPolicyRef}
-import tools.run_policy.{readPolicy}
+import tools.run_policy.{absoluteIn, machineRemarks, readPolicy, testRemarks}
+import tools.run_cache.{machinePlaces}
 import support.util.{filterList, joinWith}
 import support.path.{hostTextAt}
 import args.{
@@ -82,7 +83,9 @@ testHelpText = stringConcat [
   "                      is written to standard output and each test is marked\n",
   "                      on standard error, and the cases of a property are\n",
   "                      drawn at random, so `Stdout`, `Stderr` and `Rand` are\n",
-  "                      granted besides what the file grants\n", "\n",
+  "                      granted besides what the file grants. The runtime's\n",
+  "                      checks hold a test; the kernel does not, so a program\n",
+  "                      a test starts is held by nothing\n", "\n",
   "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
   "\n",
   "Random draws in the program under test use one seed per run: MEDAKA_SEED\n",
@@ -153,7 +156,7 @@ parseTestIntFlag nm a = match flagValue nm a
     Some n => Ok (Some n)
     None => Err "\{nm} requires an integer value, got `\{s}`"
 
--- `--cases 0`/`--cases -3` parse as integers but `findFailure`'s `run >
+-- `--cases 0`/`--cases -3` parse as integers but `findFailurePlanned`'s `run >
 -- maxTests` guard makes any `n <= 0` an instant vacuous pass (0 draws,
 -- exit 0) — reject non-positive `--cases` the same "named + located" way
 -- as an unparseable one, instead of silently degrading to a vacuous green.
@@ -219,7 +222,14 @@ adoptTestPolicy None a engines = match flagValues "--policy" a
         Ok _ if arrayLength (stringToUtf8Bytes text) > policyByteLimit =>
           Err
             "the policy \{path} is longer than \{policyByteLimit} bytes, the most `medaka test` can hand to the runs it starts"
-        Ok _ =>
+        Ok policy =>
+          let absolute = match currentDir ()
+            Ok cwd => absoluteIn cwd
+            Err _ => identity
+          each
+            (remark => ePutStrLn "warning: \{path}: \{remark}")
+            (testRemarks absolute policy
+              ++ machineRemarks absolute (machinePlaces ()) policy)
           testPolicyRef := Some PolicySource { psFile = path, psText = text }
           Ok ()
 

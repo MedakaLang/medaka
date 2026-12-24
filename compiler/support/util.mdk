@@ -8,7 +8,7 @@
 
 import support.opcount.{opBump}
 import support.path.{dirOf}
-import list.{reverse, zip}
+import list.{reverse, sortBy, zip}
 import hash_map.{HashMap, insertInPlace}
 import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
@@ -189,6 +189,7 @@ dedupBy key xs
 dedupScanLimit : Int
 dedupScanLimit = 8
 
+export
 longerThan : Int -> List a -> Bool
 longerThan _ [] = False
 longerThan n (_ :: rest) = n <= 0 || longerThan (n - 1) rest
@@ -389,6 +390,14 @@ export
 startsWith : String -> String -> Bool
 startsWith pre s = stdStartsWith pre s
 
+-- Options for a `git` call that only asks a question of a working tree the
+-- user did not write: the repository's own configuration names no program
+-- for the call to run.  A filter a `.gitattributes` names still runs when
+-- git compares a changed file.
+export
+gitAsksOnly : List String
+gitAsksOnly = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+
 -- The file-name suffix of a module's test sibling.
 export
 testFileSuffix : String
@@ -440,18 +449,14 @@ arraySubChars chars lo hi =
 -- ── sorted-unique String list (insertion sort, dedups equal keys) ─────────
 export
 sortUniqS : List String -> List String
-sortUniqS xs = sortUniqSGo xs []
+sortUniqS [] = []
+sortUniqS [x] = [x]
+sortUniqS xs = dedupSortedS (sortBy stringCompare xs)
 
-sortUniqSGo : List String -> List String -> List String
-sortUniqSGo [] acc = acc
-sortUniqSGo (x :: xs) acc = sortUniqSGo xs (sortInsertS x acc)
-
-sortInsertS : String -> List String -> List String
-sortInsertS x [] = [x]
-sortInsertS x (y :: ys) = match stringCompare x y
-  Lt => x :: y :: ys
-  Eq => y :: ys
-  Gt => y :: sortInsertS x ys
+dedupSortedS : List String -> List String
+dedupSortedS (x :: rest@(y :: _)) =
+  if x == y then dedupSortedS rest else x :: dedupSortedS rest
+dedupSortedS xs = xs
 
 -- ── UTF-8 byte width ──────────────────────────────────────────────────────
 -- Content-Length frames count bytes; strings count codepoints — sum each

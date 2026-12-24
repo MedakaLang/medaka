@@ -88,7 +88,12 @@ import tools.gate_pack.{
   budgetOutput,
   timeoutFor,
 }
-import support.char.{isIdentChar}
+import tools.gate_source.{
+  charAtOr, importedModules, nativeRootMarkers, rootedPaths, shellRootMarkers,
+  stripComments
+}
+import support.char.{isIdentChar, containsWord}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
 import support.util.{
   envOr,
   anyList,
@@ -185,7 +190,9 @@ gateHelpText = stringConcat [
   "candidate (test/preflight.sh's own candidate universe) is enrolled or\n",
   "explicitly listed as a non-gate tool, every entry's run/oracles/corpus\n",
   "targets exist, every entry is reachable by a selector, no two entries\n",
-  "share a `name`, and every entry's `cost` and `tiers` are well formed.\n",
+  "share a `name`, every entry's `cost` and `tiers` are well formed, and\n",
+  "every merge-tier entry names something it reads, and every entry names\n",
+  "the files its gate can be seen to read.\n",
   "Exits nonzero on any violation. It checks the SHAPE of `tiers`, not\n",
   "whether it agrees with the workflows — that is\n",
   "test/diff_compiler_tier_drift.sh, which reads the workflow YAML.\n", "\n",
@@ -208,10 +215,14 @@ gateHelpText = stringConcat [
   "`gate explain <path>` is the reverse lookup: which entries select a\n",
   "changed path, and why. Two layers, printed with preflight's own prefixes:\n",
   "the registry-level POLICY (FULL on a blast-radius path; UNMAPPED + FULL on\n",
-  "an unmatched non-prose path; UNMAPPED alone on prose), then per-entry\n",
-  "`sources` globs and `corpus` directories on GATE lines. A bare token that\n",
-  "is also a field value (name/area/project/tier/run) gets TOKEN lines.\n",
-  "\n",
+  "an unmatched non-prose path; UNMAPPED alone on prose; INLANG on a test\n",
+  "module of the compiler, which `make test` runs), then, on GATE lines, the\n",
+  "entries whose `sources` globs, `corpus` directories, `run` file or\n",
+  "`oracles` probe name the path. A glob starting with `*`, `compiler/*` or\n",
+  "`test/*` is whole-tree: it selects its gate, but the path stays UNMAPPED\n",
+  "without another reason. A gate no pull request runs is on a NIGHTLY line.\n",
+  "A bare token that is also a field value (name/area/project/tier/run) gets\n",
+  "TOKEN lines.\n", "\n",
   "`gate explain --prose <path>` prints ONLY layer 1b's verdict, `PROSE` or\n",
   "`NONDOC`, and reads no registry. It exists so that\n",
   "test/diff_compiler_prose_classifier.sh can diff this classifier against\n",
@@ -1224,7 +1235,10 @@ runRunCmdBody argv = match parseRunArgs argv
 --      `shell:*` migration is paired with its run script's own
 --      `shell-because:` header.  Each is written up at its definition below.
 --
--- `sources` is deliberately NOT checked the same way, and that is not an
+--   12. every file a gate can be seen to read is named by its row ("what a gate
+--      reads, against its row" below).
+--
+-- `sources` is deliberately NOT checked for existence, and that is not an
 -- oversight: a `sources` value is a GLOB (`compiler/*/*.mdk`, `stdlib/*`),
 -- every `*`/`?` string is syntactically valid by construction, and a glob that
 -- matches nothing TODAY can be exactly right (it names where a file will land).
@@ -1250,18 +1264,19 @@ gitLsFilesSh : String ->
   List String ->
   String ->
   <IO> Result String (List String)
-gitLsFilesSh root args pattern =
-  match runCommandOk "git" (["-C", root] ++ args ++ [pattern])
+gitLsFilesSh root args pattern = gitLsFiles root (args ++ [pattern])
+
+gitLsFiles : String -> List String -> <IO> Result String (List String)
+gitLsFiles root args =
+  match runCommandOk "git" (["-C", root, "ls-files"] ++ args)
     Err e => Err "git ls-files failed: \{e}"
     Ok (out, _) => Ok (filterList nonBlank (splitNl out))
 
 -- Every candidate for ONE glob pattern, tracked or untracked.
 candidatesFor : String -> String -> <IO> Result String (List String)
 candidatesFor root pattern = do
-  tracked <- gitLsFilesSh root ["ls-files"] pattern
-  map
-    (tracked ++ _)
-    (gitLsFilesSh root ["ls-files", "-o", "--exclude-standard"] pattern)
+  tracked <- gitLsFilesSh root [] pattern
+  map (tracked ++ _) (gitLsFilesSh root ["-o", "--exclude-standard"] pattern)
 
 -- Check 1's candidate universe: every `.sh` (the original corpus) PLUS every
 -- `test/*_test.mdk` — the [P-TEST-SIBLING] native-gate naming convention
@@ -1640,6 +1655,21 @@ invalidCostViolations (g :: gs)
   | otherwise =
     "\{g.name}: cost '\{g.cost}' is not one of cheap/medium/heavy"
       :: invalidCostViolations gs
+
+-- A gate of the merge tier runs on a pull request only when a changed path
+-- selects it, so a row that names nothing it reads is a gate the merge queue is
+-- the first to run.
+unselectableViolations : List Gate -> List String
+unselectableViolations gates =
+  map unselectableText (filterList neverSelected gates)
+
+neverSelected : Gate -> Bool
+neverSelected g =
+  anyEqStr "merge" g.tiers && isEmptyStrs g.sources && isEmptyStrs g.corpus
+
+unselectableText : Gate -> String
+unselectableText g =
+  "\{g.name}: `sources` and `corpus` are both empty, so no changed path selects this merge-tier gate — name what it reads"
 
 -- Check 9 (S-tier-is-data, #2181): every entry's `tiers` is a well-formed set of
 -- RUN TOKENS.  A bare `tier : String` has no enum check either, but a bad
@@ -2041,78 +2071,6 @@ data GateChunk = GateChunk {
   text : String,
 }
 
-charAtOr : Array Char -> Int -> Int -> Char
-charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
-
-{- | `src` with every comment blanked out, one output line per input line.
-
-   The clause reads source TEXT, so a marker inside a comment answers for
-   code that is not there (#2899 route 2), and prose naming `io.runVerb` in a
-   module header reads as a spawn site that was never written. String
-   literals are kept, so a flag like `"--json"` is not mistaken for the start
-   of a line comment; `\{…}` interpolation is blanked down to its contents,
-   which is what leaves `\{intToString code}` still matchable. A line that
-   starts inside a triple-quoted string is indented, so a program held in one
-   never puts a declaration of its own at column 0. -}
-stripComments : String -> List String
-stripComments src = stripLines (splitNl src) 0 Code
-
--- Where the scan stands outside a block comment.
-data ScanMode = Code | InString | InTripleString deriving (Eq)
-
-stripLines : List String -> Int -> ScanMode -> List String
-stripLines [] _ _ = []
-stripLines (l :: ls) depth mode =
-  let cs = stringToChars l
-  let indent = if mode == InTripleString then "  " else ""
-  match stripLine cs (arrayLength cs) depth mode
-    (kept, depth2, mode2) =>
-      "\{indent}\{fromChars kept}" :: stripLines ls depth2 mode2
-
--- Only a triple-quoted string is still open at the end of a line.
-stripLine : Array Char -> Int -> Int -> ScanMode -> (List Char, Int, ScanMode)
-stripLine cs n depth0 mode0 = go 0 depth0 mode0
-  where
-    go i depth mode
-      | i >= n =
-        ([], depth, if mode == InTripleString then InTripleString else Code)
-      | otherwise =
-        let c = arrayGetUnsafe i cs
-        let d = charAtOr cs n (i + 1)
-        let tripleQuote = c == '"' && d == '"' && charAtOr cs n (i + 2) == '"'
-        if depth > 0 then
-          if c == '{' && d == '-' then
-            go (i + 2) (depth + 1) Code
-          else if c == '-' && d == '}' then
-            go (i + 2) (depth - 1) Code
-          else
-            go (i + 1) depth Code
-        else if mode /= Code && c == '\\' then
-          keepChars [' ', ' '] (go (i + 2) depth mode)
-        else if mode /= InString && tripleQuote then
-          keepChars
-            ['"', '"', '"']
-            (go (i + 3) depth (if mode == Code then InTripleString else Code))
-        else if mode == InTripleString then
-          keepChars [c] (go (i + 1) depth InTripleString)
-        else if c == '"' then
-          keepChars
-            [c]
-            (go (i + 1) depth (if mode == Code then InString else Code))
-        else if mode == InString then
-          keepChars [c] (go (i + 1) depth InString)
-        else if c == '-' && d == '-' then
-          ([], depth, Code)
-        else if c == '{' && d == '-' then
-          go (i + 2) (depth + 1) Code
-        else
-          keepChars [c] (go (i + 1) depth Code)
-
-keepChars : List Char ->
-  (List Char, Int, ScanMode) ->
-  (List Char, Int, ScanMode)
-keepChars kept (cs, depth, mode) = (kept ++ cs, depth, mode)
-
 startsChunk : String -> Bool
 startsChunk l =
   let cs = stringToChars l
@@ -2149,11 +2107,8 @@ chunkNames l =
     Some lbl => ("test \{escStr lbl}", None)
     None => (h, Some h)
 
-{- | The chunks of one module: `src` comment-stripped, split into top-level
+{- | The chunks of one module: its comment-stripped lines, split into top-level
    bindings, each stamped with `file` so a violation can name its own module. -}
-chunksOf : String -> String -> List GateChunk
-chunksOf file src = gateChunks file (stripComments src)
-
 gateChunks : String -> List String -> List GateChunk
 gateChunks file ls = foldClauses (rawChunks file ls 1)
 
@@ -2270,31 +2225,6 @@ precededByLet cs i =
     && arrayGetUnsafe (k - 2) cs == 'e'
     && arrayGetUnsafe (k - 1) cs == 't'
     && (k == 3 || not (isIdentChar (arrayGetUnsafe (k - 4) cs)))
-
--- `haystack` names `w` as a whole word, rather than as a fragment of some
--- longer identifier. `rule-stdlib-reimpl` matches on the declared signature
--- alone, which `string.contains` shares; taking its suggestion would drop the
--- boundary condition that is the entire point here, so a call name would match
--- inside any longer identifier that happens to embed it.
-containsWord : String -> String -> Bool
--- lint-disable-next-line rule-stdlib-reimpl
-containsWord w haystack = wordBoundary (strSplit w haystack)
-
-wordBoundary : List String -> Bool
-wordBoundary (a :: b :: rest) =
-  not (endsIdent a) && not (startsIdent b) || wordBoundary (b :: rest)
-wordBoundary _ = False
-
-endsIdent : String -> Bool
-endsIdent s =
-  let cs = stringToChars s
-  let n = arrayLength cs
-  n > 0 && isIdentChar (arrayGetUnsafe (n - 1) cs)
-
-startsIdent : String -> Bool
-startsIdent s =
-  let cs = stringToChars s
-  arrayLength cs > 0 && isIdentChar (arrayGetUnsafe 0 cs)
 
 {- | The spawn sites in `src` that no grading evidence answers for.
 
@@ -2426,65 +2356,6 @@ siteError name c =
    between "nothing to grade" and "nothing was looked at". -}
 export data ImportTarget = Followed String String | Elsewhere | Unresolvable
 
-{- | The module ids a source file imports, in source order.
-
-   Reads lines rather than the chunk list: an import line is a chunk too, but
-   folding is irrelevant here and a module id is a prefix of the line. `import m.{a, b}`, `import m.*` and `import m as
-   A` all name `m`; a dotted `import test.oracle_support.{…}` names
-   `test.oracle_support`, because the trailing `.{`/`.*` is what ends the id. -}
-importedModules : String -> List String
-importedModules src = importedGo (stripComments src)
-
-importedGo : List String -> List String
-importedGo [] = []
-importedGo (l :: ls) = match importModuleId l
-  Some m => m :: importedGo ls
-  None => importedGo ls
-
-importModuleId : String -> Option String
-importModuleId l =
-  let rest = afterImportKeyword l
-  if stringLength rest == 0 then
-    None
-  else
-    let id = stringTrimDots (dottedPrefix rest)
-    if stringLength id == 0 then None else Some id
-
--- The text after a column-0 `import ` (or `export import `), or "" when the
--- line is not an import at all.  Column 0 only: an indented `import` is inside
--- a string or a continuation line, not a declaration.
-afterImportKeyword : String -> String
-afterImportKeyword l =
-  if startsWith "import " l then
-    stringSlice 7 (stringLength l) l
-  else if startsWith "export import " l then
-    stringSlice 14 (stringLength l) l
-  else
-    ""
-
-dottedPrefix : String -> String
-dottedPrefix s =
-  let cs = stringToChars s
-  fromChars (dottedPrefixGo cs (arrayLength cs) 0)
-
-dottedPrefixGo : Array Char -> Int -> Int -> List Char
-dottedPrefixGo cs n i0 = go i0
-  where
-    go i
-      | i >= n = []
-      | isIdentChar (arrayGetUnsafe i cs) || arrayGetUnsafe i cs == '.' =
-        arrayGetUnsafe i cs :: go (i + 1)
-      | otherwise = []
-
--- `map.` (from `map.{X}` / `map.*`) is the module `map`; a bare `map` is
--- itself.
-stringTrimDots : String -> String
-stringTrimDots s =
-  if endsWith "." s then
-    stringTrimDots (stringSlice 0 (stringLength s - 1) s)
-  else
-    s
-
 {- | The chunks the grading clause judges for one gate module: its own, plus
    those of every project-local module it imports, together with a message for
    each import that could not be followed.
@@ -2499,12 +2370,11 @@ stringTrimDots s =
    a program. -}
 gradeChunks : (String -> <IO> ImportTarget) ->
   String ->
-  String ->
+  List String ->
   <IO> (List String, List GateChunk)
-gradeChunks resolve file src =
-  let imports = importedModules src
-  match followImports resolve file imports
-    (errs, helperChunks) => (errs, chunksOf file src ++ helperChunks)
+gradeChunks resolve file ls =
+  match followImports resolve file (importedModules ls)
+    (errs, helperChunks) => (errs, gateChunks file ls ++ helperChunks)
 
 followImports : (String -> <IO> ImportTarget) ->
   String ->
@@ -2530,6 +2400,7 @@ followOne resolve file m = match resolve m
     [],
   )
   Followed path src =>
+    let ls = stripComments src
     if path == file then
       (
         [
@@ -2537,7 +2408,7 @@ followOne resolve file m = match resolve m
         ],
         [],
       )
-    else if importsBack resolve file (importedModules src) then
+    else if importsBack resolve file (importedModules ls) then
       (
         [
           "imports '\{m}', which imports it back — an import cycle, which the loader rejects before any grading question arises",
@@ -2545,7 +2416,7 @@ followOne resolve file m = match resolve m
         [],
       )
     else
-      ([], chunksOf path src)
+      ([], gateChunks path ls)
 
 importsBack : (String -> <IO> ImportTarget) ->
   String ->
@@ -2618,8 +2489,9 @@ gradeViolations : (String -> <IO> ImportTarget) ->
   String ->
   <IO> List String
 gradeViolations resolve name file src =
-  let gateText = joinNl (stripComments src)
-  match gradeChunks resolve file src
+  let ls = stripComments src
+  let gateText = joinNl ls
+  match gradeChunks resolve file ls
     (errs, cs) =>
       map (e => "\{name}: \{file}: \{e}") errs
         ++ map (siteError name) (ungradedSpawnSites file gateText cs)
@@ -2628,6 +2500,128 @@ nativeGradeViolations : String -> List Gate -> <IO> List String
 nativeGradeViolations _ [] = []
 nativeGradeViolations root (g :: gs) =
   nativeGradeErrors root g ++ nativeGradeViolations root gs
+
+-- ── what a gate reads, against its row ──────────────────────────────────────
+--
+-- A row's `sources` and `corpus` are written by hand, and a file its gate reads
+-- that they leave out is a change no pull request runs the gate for.  Four kinds
+-- of input can be read off the tree with no exceptions to keep, so each is
+-- compared with the row:
+--
+--   * a file the `run` file opens by a path from the tree's root (`rootedPaths`).
+--     A path written any other way may be help text, a row of test data or a
+--     path in a scratch tree, so it says nothing;
+--   * a module of the tree a native gate imports;
+--   * the two readers of a manifest, for a native gate that names one;
+--   * the modules the gate's probes are built from.  Those are some two hundred
+--     modules for most probes, and a row names the stage its gate is about, so
+--     what is asked is that it names at least one.
+--
+-- A directory is not compared: test/preflight.sh finds the gates that read a
+-- changed fixture directory from their text.  A path that runs the whole suite
+-- anyway needs no entry: one the policy names (`blastRadiusPrefixes`,
+-- `isScopingPath`), and a shell script no row names, which fails open to every
+-- gate as a change to a shared part of the harness must.  Naming such a script in
+-- one row would narrow that to the row.
+
+manifestReaders : List String
+manifestReaders =
+  ["compiler/driver/loader.mdk", "compiler/driver/package_graph.mdk"]
+
+gateInputs : String -> Gate -> <IO> List String
+gateInputs root g = match readFile (joinPath root g.run)
+  Err _ => []
+  Ok src =>
+    if g.kind == "native" then
+      nativeInputs root g src
+    else
+      let live =
+        filterList (l => not (startsWith "#" (trimAscii l))) (splitNl src)
+      rootedPaths shellRootMarkers (joinNl live)
+
+nativeInputs : String -> Gate -> String -> <IO> List String
+nativeInputs root g src =
+  let ls = stripComments src
+  let text = joinNl ls
+  let roots = entrySearchRoots (dirOf (joinPath root g.run))
+  let readers = if strContains "medaka.toml" text then manifestReaders else []
+  rootedPaths nativeRootMarkers text
+    ++ readers
+    ++ followedPaths root roots (importedModules ls)
+
+followedPaths : String -> List String -> List String -> <IO> List String
+followedPaths root roots ms =
+  filterMap (m => map (relToRoot root) (moduleFileOf [] roots m)) ms
+
+-- The files of the tree among `paths`: not a directory, not a build output.
+treeFiles : String -> List String -> <IO> Result String (OrdMap Unit)
+treeFiles _ [] = Ok omEmpty
+treeFiles root paths =
+  map
+    (files => omFromNames files omEmpty)
+    (gitLsFiles root (["-c", "-o", "--exclude-standard", "--"] ++ paths))
+
+{- | One line for each file a gate reads that its row does not name. -}
+unnamedInputViolations : String -> List Gate -> <IO> List String
+unnamedInputViolations root gates =
+  let inputs = map (g => (g, sortUniqS (gateInputs root g))) gates
+  match treeFiles root (sortUniqS (flatMap snd inputs))
+    Err e => [e]
+    Ok files => flatMap ((g, ps) => unnamedInputs files gates g ps) inputs
+
+unnamedInputs : OrdMap Unit -> List Gate -> Gate -> List String -> List String
+unnamedInputs files gates g ps =
+  map
+    (p =>
+      "\{g.name}: reads \{p}, which no `sources` or `corpus` entry of its row names")
+    (filterList (p => omHasKey p files && isUnnamed gates g p) ps)
+
+isUnnamed : List Gate -> Gate -> String -> Bool
+isUnnamed gates g p =
+  not (runsWholeSuite p)
+    && isEmptyStrs (hitReasons (pathHit p g))
+    && not (endsWith ".sh" p && not (isMappedBy (explainPathHits p gates)))
+
+runsWholeSuite : String -> Bool
+runsWholeSuite p = isSome (blastHit blastRadiusPrefixes p) || isScopingPath p
+
+{- | One line for each gate of the pull request tier whose row names no module its
+   probes are built from: no compiler change selects such a gate. -}
+unnamedProbeViolations : String -> List Gate -> <IO> List String
+unnamedProbeViolations root gates =
+  flatMap (unnamedProbe root) (filterList isProbeGate gates)
+
+isProbeGate : Gate -> Bool
+isProbeGate g = anyEqStr "merge" g.tiers && not (isEmptyStrs g.oracles)
+
+unnamedProbe : String -> Gate -> <IO> List String
+unnamedProbe root g =
+  let entries = map (o => "compiler/entries/\{o}.mdk") g.oracles
+  if namesProbeModule root g entries then
+    []
+  else
+    [
+      "\{g.name}: reads the probes \{joinWith ", " g.oracles}, and no `sources` entry names a module they are built from",
+    ]
+
+-- Does the row name a module reached by imports from `entries`?
+namesProbeModule : String -> Gate -> List String -> <IO> Bool
+namesProbeModule root g entries = go omEmpty entries
+  where
+    go _ [] = False
+    go seen (p :: ps)
+      | omHasKey p seen = go seen ps
+      | not (runsWholeSuite p) && any (sourceClaims p) g.sources = True
+      | otherwise = go (omInsert p () seen) (probeImports root p ++ ps)
+
+probeImports : String -> String -> <IO> List String
+probeImports root p = match readFile (joinPath root p)
+  Err _ => []
+  Ok src =>
+    followedPaths
+      root
+      [joinPath root "compiler"]
+      (importedModules (stripComments src))
 
 -- ── assembling and rendering the violation classes ──────────────────────────
 
@@ -2652,6 +2646,7 @@ verifyClasses root gates shs = match gateCandidates root
       ("unsafe entry names", unsafeNameViolations gates shs),
       ("invalid cost class", invalidCostViolations gates),
       ("invalid tiers", invalidTiersViolations gates),
+      ("unselectable merge-tier gates", unselectableViolations gates),
       ("invalid migration class", invalidMigrationViolations gates),
       ("invalid link profile", invalidLinkViolations gates),
       ("invalid prepare", invalidPrepareViolations gates),
@@ -2664,6 +2659,8 @@ verifyClasses root gates shs = match gateCandidates root
         pairedHeaderViolations blockedPairing root gates,
       ),
       ("native gate stdout-only grading", nativeGradeViolations root gates),
+      ("gate inputs its row does not name", unnamedInputViolations root gates),
+      ("probes its row names no module of", unnamedProbeViolations root gates),
     ]
 
 renderClass : (String, List String) -> String
@@ -2758,18 +2755,21 @@ verifyCmdBody argv = match parseVerifyArgs argv
 --      path; `*` crosses `/`) and `corpus` (fixture/project DIRECTORIES — a
 --      path matches when it IS the dir or lives under it).
 --
--- ⚠️ A `sources` glob of exactly `*` is a WHOLE-TREE source (today only
--- two gates, diff_compiler_source_bytes and diff_compiler_comment_shout_diff
--- (#2621), each of which re-scans every tracked file whatever changed).  It
--- matches every path by construction, so it must never establish that a path
--- is MAPPED — otherwise layer 1's fail-open could never fire again and an
--- unmapped path would silently select one whole-tree gate instead of the
--- suite.  preflight draws exactly this line too: its unconditional `add` for
--- each of the two sits OUTSIDE the case table whose misses it reports as
--- UNMAPPED.
+-- Three refinements, each shared with `_registry_selection` in test/preflight.sh:
 --
--- Output uses preflight's own machine-readable prefixes (GATE / FULL /
--- UNMAPPED), so the two derivations can be diffed line-for-line.
+--   * WHOLE TREE (`wholeTreeGlob`).  A glob starting with `*`, `compiler/*` or
+--     `test/*` selects its gate and never establishes that a path is MAPPED.
+--     Such a gate looks at one property of every file, so it is no evidence
+--     that anything examines what the file does; were it evidence, layer 1's
+--     fail-open could never fire.
+--   * SIBLING TESTS (`isSiblingTest`).  A `compiler/**/*_test.mdk` module is
+--     linked into no binary, so a glob over its directory does not claim it.
+--     The in-language suite runs it, so it is not UNMAPPED either.
+--   * NIGHTLY.  A row without the `merge` tier runs on no pull request, so it
+--     is reported and not selected, unless the path is its own `run` file.
+--
+-- Output uses preflight's own machine-readable prefixes (GATE / NIGHTLY / FULL /
+-- UNMAPPED / INLANG), so the two derivations can be diffed line-for-line.
 
 -- Layer 1a: the blast-radius prefixes.  These are exactly the paths
 -- test/preflight.sh answers with mark_full (`compiler/support/*`,
@@ -2842,15 +2842,41 @@ proseVerdict p = if isProsePath p then "PROSE\n" else "NONDOC\n"
 
 -- Layer 2: per-entry matching.
 
-wholeTreeGlob : String -> Bool
-wholeTreeGlob g = g == "*"
+{- | Does this glob look at the tree rather than at the files of one subject?
 
-sourceMatches : String -> List String -> List String
-sourceMatches _ [] = []
-sourceMatches path (s :: ss)
-  | wholeTreeGlob s = sourceMatches path ss
-  | globMatch s path = "sources:\{s}" :: sourceMatches path ss
-  | otherwise = sourceMatches path ss
+   > map wholeTreeGlob ["*", "*.mdk", "compiler/*", "test/*_test.mdk"]
+   [True, True, True, True]
+
+   > map wholeTreeGlob ["compiler/types/*", "docs/spec/*.md", "test/gates.toml"]
+   [False, False, False] -}
+export
+wholeTreeGlob : String -> Bool
+wholeTreeGlob g =
+  startsWith "*" g || startsWith "compiler/*" g || startsWith "test/*" g
+
+{- | A test module of the compiler, which the in-language suite runs and no
+   binary links.
+
+   > isSiblingTest "compiler/types/repr_test.mdk"
+   True
+
+   > isSiblingTest "test/arch_boundaries_test.mdk"
+   False -}
+export
+isSiblingTest : String -> Bool
+isSiblingTest p = startsWith "compiler/" p && endsWith "_test.mdk" p
+
+sourceClaims : String -> String -> Bool
+sourceClaims path s =
+  globMatch s path
+    && (not (isSiblingTest path) || startsWith "*" s || endsWith "_test.mdk" s)
+
+-- The globs of one row that claim `path`, whole-tree ones and the others apart.
+sourceMatches : Bool -> String -> List String -> List String
+sourceMatches whole path ss =
+  map
+    (s => "sources:\{s}")
+    (filterList (s => wholeTreeGlob s == whole && sourceClaims path s) ss)
 
 {- | A `corpus` entry is a DIRECTORY, not a glob: a changed path is in it when
    the path is that directory or lives under it.
@@ -2870,37 +2896,53 @@ corpusMatches path (c :: cs)
   | underDir c path = "corpus:\{c}" :: corpusMatches path cs
   | otherwise = corpusMatches path cs
 
--- A gate's own `run` module is an implicit source: editing it is editing what
--- the gate most directly asserts, whether or not any `sources` glob happens
--- to also cover it (#2822) — a `sources` coincidence is not a design. Scoped
--- to `kind = "native"`: for a `kind = "exec"` gate, `run` names a shell
--- script, not the `*_test.mdk` module the gate's own assertions live in.
+-- A gate's own `run` file is an implicit source: editing it is editing what the
+-- gate asserts, whether or not a `sources` glob also covers it.
 runMatches : String -> Gate -> List String
-runMatches path g =
-  if g.kind == "native" && path == g.run then ["run:\{g.run}"] else []
+runMatches path g = if path == g.run then ["run:\{g.run}"] else []
+
+-- A probe's entry module IS the binary the gates naming it in `oracles` read.
+oracleMatches : String -> List String -> List String
+oracleMatches path os =
+  map
+    (o => "oracle:\{o}")
+    (filterList (o => path == "compiler/entries/\{o}.mdk") os)
 
 targetedReasons : String -> Gate -> List String
 targetedReasons path g =
-  sourceMatches path g.sources
+  sourceMatches False path g.sources
     ++ corpusMatches path g.corpus
     ++ runMatches path g
+    ++ oracleMatches path g.oracles
 
-explainPathHits : String -> List Gate -> List (Gate, List String)
-explainPathHits _ [] = []
-explainPathHits path (g :: gs) =
-  let rs = targetedReasons path g
-  let rest = explainPathHits path gs
-  if isEmptyStrs rs then rest else (g, rs) :: rest
+-- Why a gate runs for `path`: the reasons that map the path, then the whole-tree
+-- ones, which do not.
+data PathHit = PathHit {
+  gate : Gate,
+  targeted : List String,
+  wholeTree : List String,
+}
 
-hasWholeTree : List String -> Bool
-hasWholeTree [] = False
-hasWholeTree (s :: ss) = wholeTreeGlob s || hasWholeTree ss
+explainPathHits : String -> List Gate -> List PathHit
+explainPathHits path gates =
+  filterList (h => not (isEmptyStrs (hitReasons h))) (map (pathHit path) gates)
 
-wholeTreeGates : List Gate -> List Gate
-wholeTreeGates [] = []
-wholeTreeGates (g :: gs)
-  | hasWholeTree g.sources = g :: wholeTreeGates gs
-  | otherwise = wholeTreeGates gs
+pathHit : String -> Gate -> PathHit
+pathHit path g = PathHit {
+  gate = g,
+  targeted = targetedReasons path g,
+  wholeTree = map (s => "\{s}, whole-tree") (sourceMatches True path g.sources),
+}
+
+hitReasons : PathHit -> List String
+hitReasons h = h.targeted ++ h.wholeTree
+
+isMappedBy : List PathHit -> Bool
+isMappedBy hits = any (h => not (isEmptyStrs h.targeted)) hits
+
+-- Whether a pull request runs this gate for `path` at all.
+runsOnPr : String -> Gate -> Bool
+runsOnPr path g = anyEqStr "merge" g.tiers || path == g.run
 
 -- ── the selector-token half (S-4): a bare token that IS a field value ───────
 
@@ -2934,29 +2976,26 @@ isEmptyHits : List (Gate, List String) -> Bool
 isEmptyHits [] = True
 isEmptyHits _ = False
 
-renderGateLines : List (Gate, List String) -> String
-renderGateLines [] = ""
-renderGateLines ((g, rs) :: hs) =
-  "  GATE      \{g.name}  (\{joinWith ", " rs})\n" ++ renderGateLines hs
+renderHit : String -> (Gate -> String) -> PathHit -> String
+renderHit path extra h =
+  let tag = if runsOnPr path h.gate then "GATE   " else "NIGHTLY"
+  "  \{tag}   \{h.gate.name}  (\{joinWith ", " (hitReasons h)}\{extra h.gate})\n"
 
--- Under a blast-radius verdict the whole suite runs anyway; the entries whose
--- own sources or corpus name the path are still listed, with what each costs
--- to run locally, because they are the gates most likely to go red.
-renderBlastGateLines : List (Gate, List String) -> String
-renderBlastGateLines [] = ""
-renderBlastGateLines ((g, rs) :: hs) =
-  let needs =
-    if isEmptyStrs g.toolchain then
-      ""
-    else
-      "; toolchain \{joinWith ", " g.toolchain}"
-  "  GATE      \{g.name}  (\{joinWith ", " rs}; cost \{g.cost}\{needs})\n"
-    ++ renderBlastGateLines hs
+renderHits : String -> (Gate -> String) -> List PathHit -> String
+renderHits path extra hits = stringConcat (map (renderHit path extra) hits)
 
-renderWholeTree : List Gate -> String
-renderWholeTree [] = ""
-renderWholeTree (g :: gs) =
-  "  GATE      \{g.name}  (sources:*, whole-tree)\n" ++ renderWholeTree gs
+noExtra : Gate -> String
+noExtra _ = ""
+
+-- Under a blast-radius verdict the whole suite runs anyway; the entries that
+-- name the path are still listed, with what each costs to run locally, because
+-- they are the gates most likely to go red.
+blastExtra : Gate -> String
+blastExtra g =
+  if isEmptyStrs g.toolchain then
+    "; cost \{g.cost}"
+  else
+    "; cost \{g.cost}; toolchain \{joinWith ", " g.toolchain}"
 
 renderTokenLines : List (Gate, List String) -> String
 renderTokenLines [] = ""
@@ -2979,6 +3018,11 @@ failOpenNote =
   "  (no entry's sources/corpus claims this path and it is not prose, so the\n"
     ++ "   selection FAILS OPEN to the whole suite — never a silent empty set.)\n"
 
+inlangNote : String
+inlangNote =
+  "  (a test module of the compiler: `make test` runs it, and no binary links it,\n"
+    ++ "   so only a gate that names test modules or the whole tree reads it.)\n"
+
 proseNote : String
 proseNote =
   "  (prose: no entry claims it and it cannot widen the suite — ci.yml's own\n"
@@ -2989,27 +3033,29 @@ proseNote =
 export
 explainOutput : String -> List Gate -> String
 explainOutput path gates =
-  let wt = renderWholeTree (wholeTreeGates gates)
-  let tok = tokenSection path gates
   let hits = explainPathHits path gates
-  match blastHit blastRadiusPrefixes path
+  verdictLines path hits ++ tokenSection path gates
+
+verdictLines : String -> List PathHit -> String
+verdictLines path hits
+  | isSiblingTest path =
+    "  INLANG    \{path}\n" ++ inlangNote ++ renderHits path noExtra hits
+  | otherwise = match blastHit blastRadiusPrefixes path
     Some p =>
       "  FULL      blast-radius:\{p}\n"
         ++ blastNote
-        ++ renderBlastGateLines hits
-        ++ wt
-        ++ tok
-    None =>
-      if isEmptyHits hits then
-        (if isProsePath path then
-            "  UNMAPPED  \{path}\n" ++ proseNote
-          else
-            "  UNMAPPED  \{path}\n  FULL      unmatched-non-prose:\{path}\n"
-              ++ failOpenNote)
-          ++ wt
-          ++ tok
-      else
-        renderGateLines hits ++ wt ++ tok
+        ++ renderHits path blastExtra hits
+    None => mappingLines path hits
+
+mappingLines : String -> List PathHit -> String
+mappingLines path hits
+  | isMappedBy hits = renderHits path noExtra hits
+  | isProsePath path =
+    "  UNMAPPED  \{path}\n" ++ proseNote ++ renderHits path noExtra hits
+  | otherwise =
+    "  UNMAPPED  \{path}\n  FULL      unmatched-non-prose:\{path}\n"
+      ++ failOpenNote
+      ++ renderHits path noExtra hits
 
 data ExplainArgs = ExplainArgs {
   registry : Option String,
@@ -3208,11 +3254,29 @@ isScopingPath path =
     || path == "test/preflight.sh"
 
 failsOpen : String -> Bool
-failsOpen path = path == "" || startsWith "/" path || isScopingPath path
+failsOpen path =
+  path == ""
+    || startsWith "/" path
+    || isScopingPath path
+    || isLinkedRuntimePath path
+
+{- | Is this path C that every built program links?  A change to it is in every
+   library's binaries.  The VM's sources are linked into `medaka` alone.
+
+   > isLinkedRuntimePath "runtime/medaka_rt.c"
+   True
+
+   > isLinkedRuntimePath "runtime/vm/apply.c"
+   False
+-}
+isLinkedRuntimePath : String -> Bool
+isLinkedRuntimePath path =
+  underDir "runtime" path && not (underDir "runtime/vm" path)
 
 {- | Must the answer for this changed-path list be the WHOLE project universe?
    True for an empty list, and true as soon as ONE path is malformed (an empty
-   string, an absolute path) or decides the scoping (`isScopingPath`).  A
+   string, an absolute path), decides the scoping (`isScopingPath`) or is linked
+   into every built program (`isLinkedRuntimePath`).  A
    `compiler/` or `stdlib/` path, a `test/` path and a doc are none of those.
 
    > reachIsFailOpen []

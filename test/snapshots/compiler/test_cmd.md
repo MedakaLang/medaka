@@ -1,5 +1,5 @@
 # META
-source_lines=667
+source_lines=666
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
@@ -18,7 +18,7 @@ import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetDesugared, targetExamples
 }
 import driver.loader.{
-  namelessFault, packageFaultsOf, targetSearchRoots, readVerbTarget
+  namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
@@ -36,7 +36,7 @@ import tools.test_pins_report.{
   GradedProp, GradedTest, gradeProps, gradeTests, knownRedCountProps,
   knownRedCountTests
 }
-import driver.diagnostics.{ppDiagCliSrc, parseErrDiag}
+import driver.front_gate.{entryParseErrorText}
 import support.util.{envOr, listLen, isNonEmptyL, anyList}
 import support.path.{dirOf, baseOf, canonicalOrSelf}
 import support.stage_count.{stageExit}
@@ -148,19 +148,18 @@ runTestUnderProfile options report runtimeP path roots =
     Err e =>
       ePutStrLn e
       False
-    Ok inputs => match readVerbTarget "test" path
+    Ok inputs => match readKeptTarget "test" path
       Err e =>
         ePutStrLn e
         False
       -- A parse error in the target's own source must print the same located
       -- `file:L:C:` diagnostic `medaka check` prints, not the unlocated panic that
       -- the memoized `targetDesugared`/`targetRaw` below would raise.  So gate on
-      -- the non-panicking `parseTargetResult` first and render the `ParseError`
-      -- through `parseErrDiag`/`ppDiagCliSrc`; returning False makes the caller
-      -- exit nonzero.
+      -- the non-panicking `parseTargetResult` first; returning False makes the
+      -- caller exit nonzero.
       Ok source => match parseTargetResult source
         Err e =>
-          ePutStrLn (ppDiagCliSrc source path (parseErrDiag path e))
+          ePutStrLn (entryParseErrorText (dirOf runtimeP) source path roots e)
           False
         Ok _ =>
           let target = TestTarget {
@@ -309,8 +308,8 @@ closeReport options target ok tallies =
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or
--- more.  The prelude keeps one probe per arm: its doctest arm is never built
--- (`nativeSkipReason`) and its property arm drops the spliced source.  A file
+-- more.  The prelude keeps one probe per arm: neither arm's probe splices its
+-- source, so there is no copy for them to share.  A file
 -- with a smoke example also keeps them.  A smoke example is a unit function its
 -- own section calls (`native_doctest.mdk` `valueLine`), so a merged binary would
 -- run it once; the split stands only because no gate measures the merged probe
@@ -673,7 +672,7 @@ runTestOne options report target =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "programIsCore" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetDesugared" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readKeptTarget" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
@@ -684,7 +683,7 @@ runTestOne options report target =
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "GradedTest" false) (mem "gradeProps" false) (mem "gradeTests" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false) (mem "parseErrDiag" false))))
+(DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "listLen" false) (mem "isNonEmptyL" false) (mem "anyList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
@@ -706,7 +705,7 @@ runTestOne options report target =
 (DTypeSig false "besideRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "besideRuntime" ((PVar "runtimeP") (PVar "coreP")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "coreP")) (ELit (LString "core.mdk"))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "coreP"))) (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "runtimeP"))))))
 (DTypeSig false "runTestUnderProfile" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
-(DFunDef false "runTestUnderProfile" ((PVar "options") (PVar "report") (PVar "runtimeP") (PVar "path") (PVar "roots")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EApp (EVar "readVerbTarget") (ELit (LString "test"))) (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "source")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "target") (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EApp (EVar "targetDesugared") (EVar "source"))) (fa "roots" (EVar "roots"))))) (DoExpr (EMatch (EApp (EVar "loadTargetPins") (EVar "target")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "pins")) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "inputs"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "options")) (EVar "report")) (EApp (EVar "testPrelude") (EVar "inputs"))) (EVar "target")) (EVar "pins")))))))))))))))
+(DFunDef false "runTestUnderProfile" ((PVar "options") (PVar "report") (PVar "runtimeP") (PVar "path") (PVar "roots")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EApp (EVar "readKeptTarget") (ELit (LString "test"))) (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EApp (EApp (EVar "entryParseErrorText") (EApp (EVar "dirOf") (EVar "runtimeP"))) (EVar "source")) (EVar "path")) (EVar "roots")) (EVar "e")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "target") (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EApp (EVar "targetDesugared") (EVar "source"))) (fa "roots" (EVar "roots"))))) (DoExpr (EMatch (EApp (EVar "loadTargetPins") (EVar "target")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "pins")) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "inputs"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "options")) (EVar "report")) (EApp (EVar "testPrelude") (EVar "inputs"))) (EVar "target")) (EVar "pins")))))))))))))))
 (DTypeSig false "driveAll" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyEffect ("IO") None (TyCon "Bool"))))))))
 (DFunDef false "driveAll" ((PVar "options") (PVar "report") (PVar "prelude") (PVar "target") (PVar "pins")) (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EApp (EApp (EApp (EVar "driveMulti") (EVar "options")) (EVar "report")) (EVar "prelude")) (EVar "target")) (EVar "pins")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "singleFileGate") (EVar "prelude")) (EVar "target")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "held")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveSingle") (EVar "options")) (EVar "report")) (EVar "prelude")) (EVar "target")) (EVar "held")) (EVar "pins")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "driveMulti" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyEffect ("IO") None (TyCon "Bool"))))))))
@@ -757,7 +756,7 @@ runTestOne options report target =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "programIsCore" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetDesugared" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readKeptTarget" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
@@ -768,7 +767,7 @@ runTestOne options report target =
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "GradedTest" false) (mem "gradeProps" false) (mem "gradeTests" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "ppDiagCliSrc" false) (mem "parseErrDiag" false))))
+(DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "listLen" false) (mem "isNonEmptyL" false) (mem "anyList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
@@ -790,7 +789,7 @@ runTestOne options report target =
 (DTypeSig false "besideRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "besideRuntime" ((PVar "runtimeP") (PVar "coreP")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "coreP")) (ELit (LString "core.mdk"))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "coreP"))) (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "runtimeP"))))))
 (DTypeSig false "runTestUnderProfile" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
-(DFunDef false "runTestUnderProfile" ((PVar "options") (PVar "report") (PVar "runtimeP") (PVar "path") (PVar "roots")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EApp (EVar "readVerbTarget") (ELit (LString "test"))) (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "source")) (EVar "path")) (EApp (EApp (EVar "parseErrDiag") (EVar "path")) (EVar "e"))))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "target") (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EApp (EVar "targetDesugared") (EVar "source"))) (fa "roots" (EVar "roots"))))) (DoExpr (EMatch (EApp (EVar "loadTargetPins") (EVar "target")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "pins")) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "inputs"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "options")) (EVar "report")) (EApp (EVar "testPrelude") (EVar "inputs"))) (EVar "target")) (EVar "pins")))))))))))))))
+(DFunDef false "runTestUnderProfile" ((PVar "options") (PVar "report") (PVar "runtimeP") (PVar "path") (PVar "roots")) (EMatch (EApp (EVar "readPreludeSources") (EApp (EVar "dirOf") (EVar "runtimeP"))) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EApp (EVar "readKeptTarget") (ELit (LString "test"))) (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "e"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EApp (EApp (EVar "entryParseErrorText") (EApp (EVar "dirOf") (EVar "runtimeP"))) (EVar "source")) (EVar "path")) (EVar "roots")) (EVar "e")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "target") (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EApp (EVar "targetDesugared") (EVar "source"))) (fa "roots" (EVar "roots"))))) (DoExpr (EMatch (EApp (EVar "loadTargetPins") (EVar "target")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "err"))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "pins")) () (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "True")) (EVar "inputs"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "driveAll") (EVar "options")) (EVar "report")) (EApp (EVar "testPrelude") (EVar "inputs"))) (EVar "target")) (EVar "pins")))))))))))))))
 (DTypeSig false "driveAll" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyEffect ("IO") None (TyCon "Bool"))))))))
 (DFunDef false "driveAll" ((PVar "options") (PVar "report") (PVar "prelude") (PVar "target") (PVar "pins")) (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EApp (EApp (EApp (EVar "driveMulti") (EVar "options")) (EVar "report")) (EVar "prelude")) (EVar "target")) (EVar "pins")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "singleFileGate") (EVar "prelude")) (EVar "target")) (arm (PCon "Err" (PVar "err")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" (PVar "held")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "driveSingle") (EVar "options")) (EVar "report")) (EVar "prelude")) (EVar "target")) (EVar "held")) (EVar "pins")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "driveMulti" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyEffect ("IO") None (TyCon "Bool"))))))))

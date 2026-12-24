@@ -191,6 +191,12 @@ retracting owner path stated =
   else
     M.insert path statements stated
 
+-- What [uri], a document of the file at [path], was last published to hold.
+export
+shownTo : String -> String -> Ledger -> List Diag
+shownTo uri path ledger =
+  optionOr [] (lookup uri (M.getOr [] path ledger.lgShown))
+
 -- One entry per path, in first-seen order, holding every diagnostic stated for it.
 mergePaths : List (String, List Diag) -> List (String, List Diag)
 mergePaths files =

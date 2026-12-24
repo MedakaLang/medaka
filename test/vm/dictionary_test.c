@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/closure.h"
 #include "vm/dictionary.h"
@@ -163,24 +164,24 @@ int vm_dictionary_ownership_test(void) {
   const char *phase = "allocate result and weak links";
   lifetime t = {0}; t.result = calloc(1, sizeof(*t.result));
   t.weak = GC_malloc_atomic_uncollectable(4 * sizeof(*t.weak));
-  if (!t.result || !t.weak) goto fail;
+  if (!t.result || !t.weak) FAIL();
   memset(t.weak, 0, 4 * sizeof(*t.weak)); GC_allow_register_threads();
   phase = "create dictionary and register weak links";
-  if (!worker(create, &t) || !t.ok) goto fail;
+  if (!worker(create, &t) || !t.ok) FAIL();
   GC_gcollect();
   phase = "verify retained dictionary and methods";
-  if (!worker(verify, &t) || !t.ok) goto fail;
+  if (!worker(verify, &t) || !t.ok) FAIL();
   phase = "release result";
-  if (!worker(release, &t)) goto fail;
+  if (!worker(release, &t)) FAIL();
   phase = "check weak links after release";
   int alive = 1;
   for (int i = 0; i < 8 && alive; ++i) {
-    GC_gcollect(); if (!worker(check, &t)) goto fail; alive = t.ok;
+    GC_gcollect(); if (!worker(check, &t)) FAIL(); alive = t.ok;
   }
   if (alive) {
     fprintf(stderr, "still reachable:%s%s%s%s\n", alive & 1 ? " dictionary" : "",
             alive & 2 ? " program" : "", alive & 4 ? " method" : "", alive & 8 ? " child" : "");
-    goto fail;
+    FAIL();
   }
   for (int i = 0; i < 4; ++i) GC_unregister_disappearing_link(&t.weak[i]);
   GC_free(t.weak); free(t.result); return 0;
@@ -246,16 +247,16 @@ done:
 int vm_dictionary_tests(void) {
   object o = fixture();
   o.data[o.method] = 1;
-  if (!refused(&o, "dictionary method is not a bytecode function")) goto fail;
+  if (!refused(&o, "dictionary method is not a bytecode function")) FAIL();
   o = fixture(); o.data[o.method] = 3;
-  if (!refused(&o, "dictionary method is not a bytecode function")) goto fail;
+  if (!refused(&o, "dictionary method is not a bytecode function")) FAIL();
   o = fixture(); o.data[o.captures] = 1;
-  if (!refused(&o, "dictionary method needs a closed receiver function")) goto fail;
+  if (!refused(&o, "dictionary method needs a closed receiver function")) FAIL();
   o = fixture(); o.data[o.witness_count] = 1;
-  if (!refused(&o, "dictionary witness count disagrees with template")) goto fail;
+  if (!refused(&o, "dictionary witness count disagrees with template")) FAIL();
   o = fixture(); o.data[o.make_ref] = 0;
-  if (!refused(&o, "reference is not a dictionary template")) goto fail;
-  if (mdk_vm_dictionary_hash((const unsigned char *)"sub", 3) != 193506191 || !witness_at_join()) goto fail;
+  if (!refused(&o, "reference is not a dictionary template")) FAIL();
+  if (mdk_vm_dictionary_hash((const unsigned char *)"sub", 3) != 193506191 || !witness_at_join()) FAIL();
   return 0;
 fail:
   fprintf(stderr, "VM dictionary regression failed\n");

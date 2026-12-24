@@ -41,8 +41,6 @@ The driver is `compiler/tools/run_cmd.mdk` and the VM executes in `runtime/vm/`.
   `check`/`run`/`build`/LSP — those mark inside typecheck per binding group
   (`markGroupClauses`, `tc_mark.mdk`), so no production verb sees an `EMethodRef`. The file stays live for
   `preludeStandaloneShadows`, `declRefs`, `localBoundNames`.
-- **[P-DOCTEST-RESIDUAL]** #1223 (doctest module identity) is still OPEN for import-bearing
-  doctests. It is unpinned and listed in `test/MUST-FAIL-NOT-PINNABLE.txt`.
 - ⚠️ **[P-TEST-SIBLING]** A compiler-internal test is a `foo_test.mdk` sibling of `foo.mdk`
   (`foo.test.mdk` does not load). The suffix is excluded from the source fingerprints and the
   snapshot corpus. Run with `medaka test <file>`; if no entry imports it, name it in the
@@ -118,8 +116,9 @@ tree, after `medaka gate balance && make gen-ci` also run `sh scripts/gitlab_syn
   `make medaka`, `make check-self`, `test/typecheck_compiler_source.sh`. Name it in the Makefile's `test:`.
 - **[W-SHARD-NEUTRAL]** Executor rows `gates_1`…`gates_8` mean nothing. Read a failure's
   registry `area`, not its row name. Thematic row names are retired.
-- ⚠️ **[W-THIRD-CONSUMER]** `test/preflight.sh` derives its own gate set from the diff. Any new
-  subproject's paths must be visible to it, or preflight silently widens or narrows.
+- ⚠️ **[W-THIRD-CONSUMER]** `test/preflight.sh` and `medaka gate explain` select a diff's gates by
+  each row's `sources`/`corpus` in `test/gates.toml`. A gate that should have run and did not
+  is a row to correct; a path no row names widens a PR to the full suite.
 - ⚠️ **[W-PROJECT-BY-MANIFEST]** A dir with `medaka.toml` outside `compiler/`/`test/` is a
   project. It needs a floor gate under `<project>/test/` and a `test/gates.toml` entry, and
   nothing in preflight. `test/diff_compiler_project_enrolment.sh` checks all three. An
@@ -176,8 +175,10 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   builder under `.medaka/builder/`, and `./medaka_emitter` is a hard link to it: it is the
   emitter by its name or under `MEDAKA_EMITTER_MODE=1`, so never copy it under another name.
   Two stages are taken in CI, under `MEDAKA_TWO_STAGE=1` or `FORCE_EMITTER_REBUILD=1`, and after
-  an edit to `compiler/backend` or `compiler/ir`, or one under `runtime/` that changes what
-  the emitter prints (the build finds that out itself). A tree the builder rejects fails
+  an edit to `compiler/backend`, `compiler/ir` or `runtime/` that changes the IR printed for
+  the stdlib (the build finds that out itself); an edit there that does not leaves `./medaka`'s
+  own machine code the builder's, so ask for two stages to try a code generator on the
+  compiler. A tree the builder rejects fails
   with its diagnostics; if this tree's compiler would accept it, build once with
   `MEDAKA_TWO_STAGE=1`.
 - **[B-UNITS]** Outside CI `./medaka` is linked from units, one LLVM module a source module,
@@ -219,6 +220,7 @@ binary. Then:
 PREFLIGHT_DRY=1 sh test/preflight.sh               # derive the gate set; runs nothing
 make preflight                                     # gates + oracles derived from YOUR diff
 sh test/run_gates.sh 'diff_compiler_parse*'        # targeted (multiple patterns OK; no braces)
+sh test/run_gates.sh --build '<pattern>'           # the same, building the oracles they read first
 sh test/build_oracles.sh --for --list '<pattern>'  # derive oracle names only
 sh test/build_oracles.sh --for 'diff_compiler_*'   # fresh-worktree oracle build, ~2 min
 FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one <name>

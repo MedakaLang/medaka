@@ -354,8 +354,11 @@ test "Array Int crosses the FFI boundary" =
 test "Unit crosses the FFI boundary as C void" =
   expectCheckAccept (fixture "ffi_cross_unit_accept.mdk")
 
-test "a compatible builtin-name redeclaration is exempt from the FFI guard" =
-  expectCheckAccept (fixture "ffi_cross_builtin_name_accept.mdk")
+test "a prelude extern's spelling does not exempt a declaration from the FFI guard" = expectCheckReject
+  (fixture "ffi_cross_catalog_name_reject.mdk")
+  [
+    "type `Option String` cannot cross the foreign-function boundary in extern `getEnv`",
+  ]
 
 test "a bare FFI library name is accepted" =
   expectCheckAccept (fixture "ffi_libname_bare_accept.mdk")
@@ -368,60 +371,60 @@ test "an empty FFI library pattern is rejected" = expectCheckReject (fixture
   "the library pattern is empty",
 ]
 
--- These checks pair with the compatible builtin-name and honest-row accepts
--- above so a broader ban cannot satisfy the rejection cells.
 test "a nullary extern is rejected because it has no row for FFI" = expectCheckReject
   (fixture "ffi_nullary_reject.mdk")
   ["foreign declaration `gNullary` has no arrow in its signature"]
 
-test "a builtin name with an incompatible signature is rejected" = expectCheckReject
-  (fixture "ffi_builtin_shadow_reject.mdk")
-  ["foreign declaration `log` redeclares a built-in at a type it does not have"]
+test "a foreign declaration may take a prelude extern's spelling at its own type" =
+  expectCheckAccept (fixture "ffi_catalog_name_accept.mdk")
 
 test "an extern cannot claim the runtime's mdk_ symbol namespace" = expectCheckReject
   (fixture "ffi_reserved_prefix_reject.mdk")
   ["foreign declaration `mdk_nil` claims a reserved name"]
 
-test "a builtin redeclaration cannot narrow the catalog effect row" = expectCheckReject
+test "getEnv cannot be declared with an empty effect row" = expectCheckReject
   (fixture "ffi_catalog_narrow_reject.mdk")
   [
-    "foreign declaration `getEnv` redeclares a built-in with a narrower effect row",
+    "foreign declaration `getEnv` does not name the `FFI` effect in its result row",
   ]
 
-test "writeFile cannot be redeclared with an empty effect row" = expectCheckReject
+test "writeFile cannot be declared with an empty effect row" = expectCheckReject
   (fixture "ffi_catalog_writefile_narrow_reject.mdk")
   [
-    "foreign declaration `writeFile` redeclares a built-in with a narrower effect row",
+    "foreign declaration `writeFile` does not name the `FFI` effect in its result row",
   ]
 
-test "a builtin redeclaration is not exported" = expectCheckReject (fixture
-  "ffi_catalog_export_reject.mdk") [
-  "foreign declaration `readFile` redeclares a built-in and exports it",
-]
-
-test "a builtin redeclaration keeps the bound its argument names" = expectAll [
+test "a program's own readFile is a foreign declaration, exported or bare" = expectAll [
+  expectCheckRejectLine (fixture "ffi_catalog_export_reject.mdk") [
+    "ffi_catalog_export_reject.mdk:4:",
+    "foreign declaration `readFile` does not name the `FFI` effect",
+  ],
   expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
     "ffi_catalog_bound_reject.mdk:3:",
-    "foreign declaration `readFile` redeclares a built-in that is held to the bound of its argument",
-    "`(path : String) -> <FileRead path> Result String String`",
+    "foreign declaration `readFile` does not name the `FFI` effect",
   ],
   expectCheckRejectLine (fixture "ffi_catalog_bound_reject.mdk") [
     "ffi_catalog_bound_reject.mdk:5:",
-    "foreign declaration `rename` redeclares a built-in that is held to the bound of its argument",
+    "foreign declaration `rename` does not name the `FFI` effect",
   ],
-  expectCheckAccept (fixture "ffi_catalog_bound_wider_accept.mdk"),
+  expectCheckRejectLine (fixture "ffi_catalog_bound_wider_reject.mdk") [
+    "ffi_catalog_bound_wider_reject.mdk:3:",
+    "foreign declaration `readFile` does not name the `FFI` effect",
+  ],
 ]
 
-test "a builtin redeclaration may preserve the catalog effect row" =
+test "a program calls the prelude's writeFile within its row" =
   expectCheckAccept (fixture "ffi_catalog_honest_accept.mdk")
 
 test "a direct alias does not hide a nullary extern" = expectCheckReject
   (fixture "ffi_nullary_alias_direct_reject.mdk")
   ["foreign declaration `k` has no arrow in its signature"]
 
-test "a constrained alias does not hide a nullary extern" = expectCheckReject
+-- An alias cannot carry a context, so the alias is refused where it is declared
+-- and the extern behind it is never elaborated.
+test "a constrained alias in front of a nullary extern is refused as an alias" = expectCheckReject
   (fixture "ffi_nullary_alias_constrained_reject.mdk")
-  ["foreign declaration `k` has no arrow in its signature"]
+  ["the `Sh` context is written in a type alias, which cannot carry one"]
 
 test "an alias's Effect argument is the row an extern declares" = expectAll [
   expectCheckAccept (fixture "ffi_effect_alias_accept.mdk"),
@@ -504,12 +507,8 @@ test "a clean name bound to an mdk_ C symbol is refused" =
 test "an mdk_ name bound to a clean C symbol is accepted" =
   expectCheckAccept (fixture "ffi_bind_reserved_name_accept.mdk")
 
-test "a built-in redeclaration takes no bind clause" =
-  expectFfiRefusal
-    "ffi_bind_builtin_reject.mdk"
-    4
-    "T-FFI-BUILTIN-BIND"
-    "redeclares a built-in, which always runs the built-in's own implementation"
+test "a declaration spelled like a prelude extern takes a bind clause" =
+  expectCheckAccept (fixture "ffi_bind_catalog_name_accept.mdk")
 
 test "a c row on a declaration bound only to js is refused" =
   expectFfiRefusal
@@ -827,9 +826,6 @@ test "Product tuples the bound covers together are within it" = expectAll [
   ],
 ]
 
-test "a catalog extern redeclared at an index join charges each term" =
-  expectCheckAccept (fixture "catalog_index_join_accept.mdk")
-
 test "a Set qualifier naming no binder is a Set bound" = expectAll [
   expectCheckAccept (fixture "qualifier_literal_domain_accept.mdk"),
   expectCheckReject (fixture "qualifier_literal_domain_launder.mdk") [
@@ -969,14 +965,6 @@ test "an authority has the order of its label, and is none at a label of another
     ),
     ("one order", expectCheckAccept (fixture "authority_order_accept.mdk")),
   ]
-
-test "a catalog redeclaration at an index join covers every term" = expectAll [
-  expectCheckReject (fixture "catalog_index_var_join_reject.mdk") [
-    "redeclares a built-in with a narrower effect row",
-    "does not cover at <Net \"a.com/*\"",
-  ],
-  expectCheckAccept (fixture "catalog_index_var_join_accept.mdk"),
-]
 
 test "process exact authority and policy remain indexed" = expectAll [
   expectCheckAccept (fixture "process_positive.mdk"),

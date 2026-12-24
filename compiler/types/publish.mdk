@@ -465,7 +465,7 @@ zonkMono z m = (z, m)
 export
 zonkAuthority : ZState -> Authority -> (ZState, Authority)
 zonkAuthority z (AVar cell) = match !cell
-  ALink _ _ target => zonkAuthority z target
+  ALink _ _ target _ => zonkAuthority z target
   AUnbound id lvl top pat name => match IdMap.get id z.zAuths
     Some c => (z, AVar c)
     None =>
@@ -773,7 +773,7 @@ walkAuth : String -> List Int -> Authority -> Walk -> Walk
 walkAuth name authIds auth0 walk0 = go auth0 walk0
   where
     go (AVar cell) w = match !cell
-      ALink id _ _ => push (LinkCell name AuthVarK (Some id)) w
+      ALink id _ _ _ => push (LinkCell name AuthVarK (Some id)) w
       AUnbound id _ _ _ _ =>
         if hasId id authIds then w else push (FreeMeta name AuthVarK id) w
     go (AJoin ms) w = foldWalk (walkAuth name authIds) ms w

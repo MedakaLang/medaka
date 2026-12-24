@@ -501,7 +501,7 @@ operations require Stdin/Stdout, never an unrelated Exec grant.
 
 ### Launch and stdio prerequisites
 
-`startOwned` needs a nonblocking launch handshake. The launch amendment above
+An owned start needs a nonblocking launch handshake. The launch amendment above
 settles the direct-child private state machine; process.start stays synchronous.
 The adapter must use the indexed LaunchTicket and arrange scheduler-safe submission because
 even begin's clone/setup syscalls can block. Timeout/cancel must retain cleanup
@@ -638,8 +638,8 @@ a broker's child.
 Delivered in `process` and `process_async`, not in a separate `process_scope`
 module: the supervisor keeps its own worker list, and a process group per child
 is the scope. A `Scope` type would add no state the group does not already carry.
-The prospective `process_scope` placement and its `startOwned` and `terminateOwned`
-sketches are dropped.
+The prospective `process_scope` placement and the start and terminate functions
+sketched for it are dropped.
 
 API as delivered:
 

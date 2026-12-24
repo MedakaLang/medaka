@@ -2,15 +2,22 @@
    `compiler/support/diag_codes.mdk`, in both directions.
 
    The table sits between `<!-- registry:begin -->` and `<!-- registry:end -->`,
-   one row per code: `` | `CODE` | live|retired|reserved|runtime | meaning | ``.
-   The `live` rows are exactly the codes `allDiagCodes` lists. A `retired`,
-   `reserved` or `runtime` text is never a live code. The constructor names in
+   one row per code: `` | `CODE` | status | meaning | ``, a status one of
+   `statuses`. The `live` rows are exactly the codes `allDiagCodes` lists, and no
+   text of another status is a live code. The constructor names in
    the `data DiagCode` block follow the naming rule (prefix letter, then the
    CamelCase of the dash segments) and match `allDiagCodes` one for one. Every
    `runtime error [E-...]` banner in `runtime/medaka_rt.c` is a `runtime` or
-   `live` row. -}
+   `live` row.
+
+   A code named in the text of a compiler module or a playground script outside its
+   line comments is a `live`, `runtime` or `host` row, so a message, a WAT comment or
+   a help text cannot go on naming a code that was renamed or retired. -}
+import fs.{fixtureFiles}
 import list.{drop, dropWhile, filter, filterMap, unique, sort, takeWhile}
-import string.{lines, split, startsWith, stripPrefix, stripSuffix, trim}
+import string.{
+  contains, endsWith, lines, split, startsWith, stripPrefix, stripSuffix, trim
+}
 import support.diag_codes.{allDiagCodes, codeText}
 import test.{expectAll, expectAtLeast, expectEqual, fail}
 import test_process.{underRoot}
@@ -33,6 +40,10 @@ rowOf l
         (stripPrefix "`" (trim code))
     _ => None
   | otherwise = None
+
+-- `host` codes are minted by the playground's scripts.
+statuses : List String
+statuses = ["live", "retired", "reserved", "runtime", "host"]
 
 textsWith : String -> List (String, String) -> List String
 textsWith status rows = sort (map fst (filter (r => snd r == status) rows))
@@ -90,7 +101,7 @@ test "diag_codes_doc: the live rows are exactly allDiagCodes" =
         expectEqual (length live) (length (unique live)),
       ]
 
-test "diag_codes_doc: retired, reserved and runtime rows are not live codes" =
+test "diag_codes_doc: rows of every other status are not live codes" =
   match docLines ()
     Err e => fail e
     Ok ls =>
@@ -99,11 +110,7 @@ test "diag_codes_doc: retired, reserved and runtime rows are not live codes" =
       let others = filter (r => snd r /= "live") rows
       expectAll [
         expectEqual [] (filter (r => elem (fst r) live) others),
-        expectEqual
-          []
-          (filter
-            (r => not (elem (snd r) ["live", "retired", "reserved", "runtime"]))
-            rows),
+        expectEqual [] (filter (r => not (elem (snd r) statuses)) rows),
         expectEqual (length rows) (length (unique (map fst rows))),
       ]
 
@@ -133,3 +140,111 @@ test "diag_codes_doc: every C runtime banner is a runtime or live row" = match (
       expectAtLeast 1 (length (textsWith "runtime" rows)),
       expectEqual [] (missingFrom known banners),
     ]
+
+-- ── codes named in source text ────────────────────────────────────────────
+
+-- The letters a code's text opens with, one per producer.
+codePrefixes : List String
+codePrefixes = ["B-", "E-", "L-", "P-", "R-", "T-", "W-"]
+
+-- The code-shaped words of [line]: a producer's prefix, then capitals, digits and
+-- dashes to the end of the word.  A word that stops at its dash (`"T-" ++ name`) names
+-- no code.
+codesNamed : String -> List String
+codesNamed line =
+  if any (p => contains p line) codePrefixes then
+    filter isCodeWord (codeWords (stringToChars line))
+  else
+    []
+
+isCodeWord : String -> Bool
+isCodeWord w =
+  any (p => startsWith p w) codePrefixes
+    && stringLength w > 3
+    && not (endsWith "-" w)
+    && not (any (c => charIsLower c) (stringToChars w))
+    && not (contains "_" w)
+
+-- The maximal runs of letters, digits, dashes and underscores.
+codeWords : Array Char -> List String
+codeWords cs = go 0 0
+  where
+    n = arrayLength cs
+    wordAt from to = if to > from then [stringFromChars cs.[from..to]] else []
+    go from i
+      | i >= n = wordAt from i
+      | isWordChar cs[i] = go from (i + 1)
+      | otherwise = wordAt from i ++ go (i + 1) (i + 1)
+
+isWordChar : Char -> Bool
+isWordChar c = charIsAlpha c || c >= '0' && c <= '9' || c == '-' || c == '_'
+
+-- [text] without what a line comment opened by [opener] holds.
+outsideComments : String -> String -> List String
+outsideComments opener text =
+  map
+    (l => match split " \{opener} " l
+      code :: _ => code
+      [] => "")
+    (filter (l => not (startsWith opener (trim l))) (lines text))
+
+-- `file: CODE` for each code [paths] name that [known] does not hold.
+unknownCodes : List String -> String -> List String -> <FileRead> List String
+unknownCodes known opener paths =
+  flatMap
+    (p => match readFile p
+      Err e => ["\{p}: \{e}"]
+      Ok text =>
+        map
+          (c => "\{p}: \{c}")
+          (missingFrom
+            known
+            (unique (flatMap codesNamed (outsideComments opener text)))))
+    paths
+
+test "diag_codes_doc: a code-shaped word is a producer's prefix and capitals" = expectAll
+  [
+    expectEqual ["T-NO-IMPL"] (codesNamed "  \"[T-NO-IMPL]: \" ++ x"),
+    expectEqual
+      ["E-DIV-ZERO", "W-MAIN-MISSING"]
+      (codesNamed ";; E-DIV-ZERO, not W-MAIN-MISSING"),
+    expectEqual [] (codesNamed "\"T-\" ++ name ++ E-mail UTF-8 AT-T-NO"),
+    expectEqual
+      ["a = \"T-X-Y\""]
+      (outsideComments "--" "a = \"T-X-Y\" -- T-Z-Z\n  -- T-Q-Q"),
+  ]
+
+-- A repository rule's tag (`[W-PROJECT-BY-MANIFEST]`) has a code's shape; the rules are
+-- AGENTS.md's.
+test "diag_codes_doc: every code a compiler module or playground script names has a row in use" =
+  match (
+    docLines (),
+    readFile (underRoot "AGENTS.md"),
+    fixtureFiles (underRoot "compiler"),
+    listDir (underRoot "playground"),
+  )
+    (Ok ls, Ok rules, Ok sources, Ok scripts) =>
+      let rows = registryRows ls
+      let known =
+        flatMap (s => textsWith s rows) ["live", "runtime", "host"]
+          ++ flatMap codesNamed (lines rules)
+      let modules =
+        filter (p => endsWith ".mdk" p && not (endsWith "_test.mdk" p)) sources
+      let hosts =
+        filter
+          (p =>
+            (endsWith ".js" p || endsWith ".mjs" p)
+              && not (endsWith "_test.mjs" p))
+          scripts
+      expectAll [
+        expectAtLeast 100 (length modules),
+        expectAtLeast 10 (length hosts),
+        expectEqual [] (unknownCodes known "--" modules),
+        expectEqual
+          []
+          (unknownCodes
+            known
+            "//"
+            (map (p => underRoot "playground/\{p}") hosts)),
+      ]
+    _ => fail "could not read the sources, AGENTS.md or the registry"

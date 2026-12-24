@@ -1,5 +1,5 @@
 # META
-source_lines=6135
+source_lines=6122
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -80,6 +80,7 @@ import types.dispatch_keys.{
 }
 import types.expr_loc.{noTrapLoc, isNoLoc, exprStartLoc}
 import types.disposition.{DispositionTable, InstanceShape(..), inheritorsOf}
+import types.runtime_abi.{runtimeAbi}
 import types.program_facts.{
   ProgramFacts(..),
   emptyFacts,
@@ -601,13 +602,14 @@ lookupFramesOpt (frame :: rest) name = match lookupFrameCell frame name
   Some cell => Some (readCell cell name)
   None => lookupFramesOpt rest name
 
+foreignCallMessage : String -> String
+foreignCallMessage name =
+  "capability error: `\{name}` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`"
+
 lookupFrames : List (EnvFrame (Value e)) -> String -> <e> Value e
 lookupFrames [] name =
   if contains name !ffiExternNamesRef then
-    panic
-      ("capability error: `"
-        ++ name
-        ++ "` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`")
+    panic (foreignCallMessage name)
   else
     panic ("unbound identifier: " ++ name)
 lookupFrames (frame :: rest) name = match lookupFrameCell frame name
@@ -3218,8 +3220,16 @@ descriptorLink p hops =
         Ok target =>
           let next =
             if startsWith "/" target then target else appendComponent d target
+          -- A file removed while one of this process's descriptors holds
+          -- it is named by the path it had and ` (deleted)`.  A link of any
+          -- other kind whose text is a path is followed.
+          let removed =
+            startsWith "/" target
+              && endsWith " (deleted)" target
+              && resolvePath "/proc/self/fd" == Some d
           let written =
-            isSome (stringIndexOf ":[" target)
+            removed
+              || isSome (stringIndexOf ":[" target)
               || startsWith "anon_inode:" target
           if written && fileExists link && not (fileExists next) then
             Some link
@@ -3452,18 +3462,20 @@ pPutStrLn : Value e -> <e> Value e
 pPutStrLn (VString s) = appendOutput (s ++ "\n")
 pPutStrLn _ = panic "putStrLn: not a String"
 
+-- The three run-driver hooks are inert for a guest program: it must not rewrite
+-- the host's output channel or its abort report, so none calls the C function.
+-- `backend.native_call_plan.inertCalls` names them for the VM.
 pStashRunStdout : Value e -> <e> Value e
-pStashRunStdout (VString s) = let _ = stashRunStdout s in VUnit
+pStashRunStdout (VString _) = VUnit
 pStashRunStdout _ = panic "stashRunStdout: not a String"
 
--- Inert, unlike pStashRunStdout: a guest program under the interpreter must
--- not rewrite the host's abort report, so this never calls the C function.
 pSetAbortReport : Value e -> Value e -> <e> Value e
 pSetAbortReport (VString _) (VString _) = VUnit
 pSetAbortReport _ _ = panic "setAbortReport: not a String"
 
 pEnableRunStdoutFlush : Value e -> <e> Value e
-pEnableRunStdoutFlush _ = let _ = enableRunStdoutFlush () in VUnit
+pEnableRunStdoutFlush VUnit = VUnit
+pEnableRunStdoutFlush _ = panic "enableRunStdoutFlush: expected Unit"
 
 pDiscard : Value e -> <e> Value e
 pDiscard _ = VUnit
@@ -4388,21 +4400,11 @@ pArrayFill v (VArray a) =
 pArrayFill _ _ = panic "arrayFill: not an Array"
 
 -- arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
--- Copies len elements from src[srcOff..] into dst[dstOff..] in place.
--- Mirrors OCaml Array.blit semantics (memmove; handles overlapping regions).
-blitGo : Array (Value e) -> Int -> Array (Value e) -> Int -> Int -> <e> Unit
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-blitGo src srcOff dst dstOff len
-  | len <= 0 = ()
-  | otherwise =
-    let v = arrayGetUnsafe srcOff src
-    arraySetUnsafe dstOff v dst
-    blitGo src (srcOff + 1) dst (dstOff + 1) (len - 1)
-
+-- Copies len elements from src[srcOff..] into dst[dstOff..] in place; the two
+-- regions may overlap in one array.
 pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
 pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
-  blitGo src srcOff dst dstOff len
+  arrayBlit src srcOff dst dstOff len
   VUnit
 pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 
@@ -4414,13 +4416,15 @@ pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 lowByte : Int -> Int
 lowByte n = bitAnd n 255
 
+-- [n] where it can be a block's length, else the panic the native allocator raises.
+blockLength : Int -> <e> Int
+blockLength n
+  | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
+  | otherwise = n
+
 -- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
 pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) =
-  if n < 0 then
-    panic "byteBlockMake: invalid buffer length"
-  else
-    VByteBlock (arrayMake n 0)
+pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
 pByteBlockMake _ = panic "byteBlockMake: bad operands"
 
 pByteBlockLength : Value e -> <e> Value e
@@ -4441,7 +4445,7 @@ pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
 -- fresh block, sharing nothing with the source (freeze's engine half).
 pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
 pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
-  VByteBlock (arrayMakeWith n (i => arrayGetUnsafe i b))
+  VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
 pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
 
 -- byteBlockBlit : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Unit — copies
@@ -4807,6 +4811,7 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fu
       let modCtors = collectCtors decls
       let localCells =
         map (n => (n, Ref VUnit)) (map fst grps ++ map fst modCtors)
+          ++ foreignCells mid decls
       -- Bound: [fullsSoFar] holds one entry per subject module of the graph (a module
       -- that has a test sibling), and the lookup inside importsMapFor runs only for a
       -- test sibling.
@@ -4832,14 +4837,7 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreExports sibling fu
             ++ [fileTagFrame, runtimeFrame])
       let exportsUnder =
         v =>
-          moduleExports
-            v
-            coreExports
-            exportsSoFar
-            globalFrame
-            runtimeFrame
-            localCells
-            decls
+          moduleExports v coreExports exportsSoFar globalFrame localCells decls
       ModInfo mid decls grps localCells menv
         :: go
           (withSubjectFull sibling mid (exportsUnder FullView) fullsSoFar)
@@ -4857,11 +4855,10 @@ moduleExports : ExportView ->
   ModExports (Value e) ->
   List (String, ModExports (Value e)) ->
   EnvFrame (Value e) ->
-  EnvFrame (Value e) ->
   List (String, Ref (Value e)) ->
   List Decl ->
   ModExports (Value e)
-moduleExports view coreExports exportsMap globalFrame runtimeFrame localCells decls =
+moduleExports view coreExports exportsMap globalFrame localCells decls =
   let ctorsByType = ctorsByTypeUnder view decls
   let valueNames = omFromNames (directUnder view nsValues decls) omEmpty
   let ctorNames = omFromNames (flatMap snd ctorsByType) omEmpty
@@ -4870,7 +4867,6 @@ moduleExports view coreExports exportsMap globalFrame runtimeFrame localCells de
   let visible = c => omHasKey (fst c) valueNames || omHasKey (fst c) ctorNames
   ModExports
     (filterList visible localCells
-      ++ publicExternCells (frameCells runtimeFrame) valueNames decls
       ++ methodCellsOf (frameCells globalFrame) methodNames decls
       ++ flatMap (reexport coreExports exportsMap) (carriedPaths view decls))
     ctorsByType
@@ -4902,27 +4898,18 @@ withSubjectFull : List SiblingPair ->
 withSubjectFull siblings mid full fulls =
   if isSubjectIn siblings mid then (mid, full) :: fulls else fulls
 
--- Runtime externs retain one canonical cell. An exported extern must expose that
--- cell under an import spelling, rather than allocate a module-local placeholder
--- that would never receive the primitive value.
-publicExternCells : List (String, Ref (Value e)) ->
-  OrdMap Unit ->
-  List Decl ->
-  List (String, Ref (Value e))
-publicExternCells globalCells valueNames decls =
-  let names =
-    filterList (n => omHasKey n valueNames) (externDeclNamesOfDecls decls)
-  match names
-    [] => []
-    _ => publicExternCellsGo (omFromPairs (reverseL globalCells) omEmpty) names
-
-publicExternCellsGo : OrdMap (Ref (Value e)) ->
-  List String ->
-  List (String, Ref (Value e))
-publicExternCellsGo _ [] = []
-publicExternCellsGo cells (n :: rest) = match omLookup n cells
-  Some cell => (n, cell) :: publicExternCellsGo cells rest
-  None => publicExternCellsGo cells rest
+-- The cells of the externs module [mid] declares under a built-in's name, ahead of
+-- the shared frame that holds the built-in: such an extern is a foreign call, which
+-- this engine cannot make.  An extern of any other name has no cell, and
+-- `lookupFrames` refuses it with the same message.  The module `runtime` declares
+-- the built-ins themselves.
+export
+foreignCells : String -> List Decl -> List (String, Ref (Value e))
+foreignCells "runtime" _ = []
+foreignCells _ decls =
+  externDeclNamesOfDecls decls
+    |> filterList (n => isSome (runtimeAbi n))
+    |> map (n => (n, Ref (VPrim (_ => panic (foreignCallMessage n)))))
 
 -- A module exports the methods of its own exported interfaces.
 --
@@ -6145,6 +6132,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "tupleHeadTag" false) (mem "headTyconHead" false) (mem "tyvarsInArgs" false) (mem "buildIfaceDispatch" false) (mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "noTrapLoc" false) (mem "isNoLoc" false) (mem "exprStartLoc" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false) (mem "InstanceShape" true) (mem "inheritorsOf" false))))
+(DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "fallthroughName" false) (mem "setRefName" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "joinDot" false) (mem "dedup" false) (mem "startsWith" false) (mem "endsWith" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -6300,8 +6288,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "lookupFramesOpt" ((PList) PWild) (EVar "None"))
 (DFunDef false "lookupFramesOpt" ((PCons (PCon "IndexedFrame" PWild PWild) (PVar "rest")) (PVar "name")) (EIf (EBinOp "==" (EVar "name") (EVar "evalFileTagName")) (EApp (EApp (EVar "lookupFramesOpt") (EVar "rest")) (EVar "name")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "lookupFramesOpt" ((PCons (PVar "frame") (PVar "rest")) (PVar "name")) (EMatch (EApp (EApp (EVar "lookupFrameCell") (EVar "frame")) (EVar "name")) (arm (PCon "Some" (PVar "cell")) () (EApp (EVar "Some") (EApp (EApp (EVar "readCell") (EVar "cell")) (EVar "name")))) (arm (PCon "None") () (EApp (EApp (EVar "lookupFramesOpt") (EVar "rest")) (EVar "name")))))
+(DTypeSig false "foreignCallMessage" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "foreignCallMessage" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "capability error: `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`"))))
 (DTypeSig false "lookupFrames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "lookupFrames" ((PList) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EUnOp "!" (EVar "ffiExternNamesRef"))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "capability error: `")) (EVar "name")) (ELit (LString "` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`")))) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "unbound identifier: ")) (EVar "name")))))
+(DFunDef false "lookupFrames" ((PList) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EUnOp "!" (EVar "ffiExternNamesRef"))) (EApp (EVar "panic") (EApp (EVar "foreignCallMessage") (EVar "name"))) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "unbound identifier: ")) (EVar "name")))))
 (DFunDef false "lookupFrames" ((PCons (PVar "frame") (PVar "rest")) (PVar "name")) (EMatch (EApp (EApp (EVar "lookupFrameCell") (EVar "frame")) (EVar "name")) (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EVar "readCell") (EVar "cell")) (EVar "name"))) (arm (PCon "None") () (EApp (EApp (EVar "lookupFrames") (EVar "rest")) (EVar "name")))))
 (DTypeSig true "lookupMethod" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "lookupMethod" ((PCon "EvalEnv" PWild (PVar "frames")) (PVar "name")) (EApp (EApp (EApp (EVar "lookupMethodFrames") (EVar "frames")) (EVar "frames")) (EVar "name")))
@@ -7200,7 +7190,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "p")) (EVar "pathMax"))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EVar "namesEntry") (EVar "p"))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
 (DTypeSig false "descriptorLink" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
-(DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target")))) (DoLet false false (PVar "written") (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EVar "written") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "next")))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EVar "next")) (EBinOp "-" (EVar "hops") (ELit (LInt 1))))))))))))))))
+(DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target")))) (DoLet false false (PVar "removed") (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "endsWith") (ELit (LString " (deleted)"))) (EVar "target"))) (EBinOp "==" (EApp (EVar "resolvePath") (ELit (LString "/proc/self/fd"))) (EApp (EVar "Some") (EVar "d"))))) (DoLet false false (PVar "written") (EBinOp "||" (EBinOp "||" (EVar "removed") (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target")))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EVar "written") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "next")))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EVar "next")) (EBinOp "-" (EVar "hops") (ELit (LInt 1))))))))))))))))
 (DTypeSig false "canonFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") ((GBool (EApp (EVar "fileExists") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))))) (EVar "None")) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "extendAbsent" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -7249,13 +7239,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pPutStrLn" ((PCon "VString" (PVar "s"))) (EApp (EVar "appendOutput") (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
 (DFunDef false "pPutStrLn" (PWild) (EApp (EVar "panic") (ELit (LString "putStrLn: not a String"))))
 (DTypeSig false "pStashRunStdout" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pStashRunStdout" ((PCon "VString" (PVar "s"))) (ELet false PWild (EApp (EVar "stashRunStdout") (EVar "s")) (EVar "VUnit")))
+(DFunDef false "pStashRunStdout" ((PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pStashRunStdout" (PWild) (EApp (EVar "panic") (ELit (LString "stashRunStdout: not a String"))))
 (DTypeSig false "pSetAbortReport" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pSetAbortReport" ((PCon "VString" PWild) (PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pSetAbortReport" (PWild PWild) (EApp (EVar "panic") (ELit (LString "setAbortReport: not a String"))))
 (DTypeSig false "pEnableRunStdoutFlush" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pEnableRunStdoutFlush" (PWild) (ELet false PWild (EApp (EVar "enableRunStdoutFlush") (ELit LUnit)) (EVar "VUnit")))
+(DFunDef false "pEnableRunStdoutFlush" ((PCon "VUnit")) (EVar "VUnit"))
+(DFunDef false "pEnableRunStdoutFlush" (PWild) (EApp (EVar "panic") (ELit (LString "enableRunStdoutFlush: expected Unit"))))
 (DTypeSig false "pDiscard" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pDiscard" (PWild) (EVar "VUnit"))
 (DTypeSig false "pPanic" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyVar "a"))))
@@ -7644,15 +7635,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pArrayFill" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pArrayFill" ((PVar "v") (PCon "VArray" (PVar "a"))) (EBlock (DoExpr (EApp (EApp (EVar "arrayFill") (EVar "v")) (EVar "a"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayFill" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayFill: not an Array"))))
-(DTypeSig false "blitGo" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit"))))))))
-(DFunDef false "blitGo" ((PVar "src") (PVar "srcOff") (PVar "dst") (PVar "dstOff") (PVar "len")) (EIf (EBinOp "<=" (EVar "len") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "srcOff")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "dstOff")) (EVar "v")) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EBinOp "+" (EVar "srcOff") (ELit (LInt 1)))) (EVar "dst")) (EBinOp "+" (EVar "dstOff") (ELit (LInt 1)))) (EBinOp "-" (EVar "len") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pArrayBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
+(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayBlit" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayBlit: bad operands"))))
 (DTypeSig false "lowByte" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "lowByte" ((PVar "n")) (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 255))))
+(DTypeSig false "blockLength" (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int"))))
+(DFunDef false "blockLength" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "runtimePanic") (EVar "EPanic")) (ELit (LString "byteBlockMake: invalid buffer length"))) (EIf (EVar "otherwise") (EVar "n") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pByteBlockMake" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "byteBlockMake: invalid buffer length"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0))))))
+(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EApp (EVar "blockLength") (EVar "n"))) (ELit (LInt 0)))))
 (DFunDef false "pByteBlockMake" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockMake: bad operands"))))
 (DTypeSig false "pByteBlockLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockLength" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "b"))))
@@ -7664,7 +7655,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pByteBlockSetUnsafe" ((PCon "VInt" (PVar "i")) (PCon "VInt" (PVar "v")) (PCon "VByteBlock" (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "lowByte") (EVar "v"))) (EVar "b"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pByteBlockSetUnsafe" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockSetUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockCopyUnsafe" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
+(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "blockLength") (EVar "n"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
 (DFunDef false "pByteBlockCopyUnsafe" (PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockCopyUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "pByteBlockBlit" ((PCon "VByteBlock" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VByteBlock" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
@@ -7741,18 +7732,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "evalModulesWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "evalModulesWith" ((PVar "facts") (PVar "extraExterns") (PVar "preludeDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "mods") PWild) (EApp (EApp (EApp (EApp (EVar "buildRootModuleStateWith") (EVar "facts")) (EVar "extraExterns")) (EVar "preludeDecls")) (EVar "modules"))) (DoExpr (EApp (EVar "rootLocals") (EVar "mods")))))
 (DTypeSig false "buildModInfos" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e"))))))))))))))
-(DFunDef false "buildModInfos" ((PVar "facts") (PVar "globalFrame") (PVar "privateCells") (PVar "runtimeFrame") (PVar "coreExports") (PVar "sibling") (PVar "fulls") (PVar "exportsMap") (PVar "mods")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "fullsSoFar")) (ELam ((PVar "exportsSoFar")) (ELam ((PVar "pending")) (EMatch (EVar "pending") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) () (EBlock (DoLet false false (PVar "grps") (EApp (EVar "groupsOf") (EVar "decls"))) (DoLet false false (PVar "modCtors") (EApp (EVar "collectCtors") (EVar "decls"))) (DoLet false false (PVar "localCells") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EVar "VUnit"))))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "grps")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "modCtors"))))) (DoLet false false (PVar "importsByModule") (EApp (EApp (EApp (EApp (EVar "importsMapFor") (EVar "sibling")) (EVar "mid")) (EVar "fullsSoFar")) (EVar "exportsSoFar"))) (DoLet false false (PVar "imports") (EApp (EApp (EApp (EVar "importFrameOf") (EApp (EApp (EApp (EVar "moduleCoreExports") (EVar "coreExports")) (EVar "localCells")) (EVar "decls"))) (EVar "importsByModule")) (EVar "decls"))) (DoLet false false (PVar "fileTagFrame") (EApp (EVar "ScanFrame") (EListLit (ETuple (EVar "evalFileTagName") (EApp (EVar "Ref") (EApp (EVar "VString") (EApp (EVar "moduleFileOf") (EVar "mid")))))))) (DoLet false false (PVar "menv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "indexedFrame") (EVar "localCells")) (EApp (EVar "indexedFrame") (EVar "imports"))) (EApp (EApp (EApp (EVar "moduleGlobalFrames") (EVar "privateCells")) (EVar "globalFrame")) (EVar "decls"))) (EListLit (EVar "fileTagFrame") (EVar "runtimeFrame"))))) (DoLet false false (PVar "exportsUnder") (ELam ((PVar "v")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleExports") (EVar "v")) (EVar "coreExports")) (EVar "exportsSoFar")) (EVar "globalFrame")) (EVar "runtimeFrame")) (EVar "localCells")) (EVar "decls")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "ModInfo") (EVar "mid")) (EVar "decls")) (EVar "grps")) (EVar "localCells")) (EVar "menv")) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "withSubjectFull") (EVar "sibling")) (EVar "mid")) (EApp (EVar "exportsUnder") (EVar "FullView"))) (EVar "fullsSoFar"))) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "exportsUnder") (EVar "ExportedView"))) (EVar "exportsSoFar"))) (EVar "rest"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "fulls")) (EVar "exportsMap")) (EVar "mods")))))
-(DTypeSig true "moduleExports" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "moduleExports" ((PVar "view") (PVar "coreExports") (PVar "exportsMap") (PVar "globalFrame") (PVar "runtimeFrame") (PVar "localCells") (PVar "decls")) (EBlock (DoLet false false (PVar "ctorsByType") (EApp (EApp (EVar "ctorsByTypeUnder") (EVar "view")) (EVar "decls"))) (DoLet false false (PVar "valueNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "ctorsByType"))) (EVar "omEmpty"))) (DoLet false false (PVar "methodNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "decls")))) (EVar "omEmpty"))) (DoLet false false (PVar "visible") (ELam ((PVar "c")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "valueNames")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "ctorNames"))))) (DoExpr (EApp (EApp (EVar "ModExports") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "filterList") (EVar "visible")) (EVar "localCells")) (EApp (EApp (EApp (EVar "publicExternCells") (EApp (EVar "frameCells") (EVar "runtimeFrame"))) (EVar "valueNames")) (EVar "decls"))) (EApp (EApp (EApp (EVar "methodCellsOf") (EApp (EVar "frameCells") (EVar "globalFrame"))) (EVar "methodNames")) (EVar "decls"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "reexport") (EVar "coreExports")) (EVar "exportsMap"))) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls"))))) (EVar "ctorsByType")))))
+(DFunDef false "buildModInfos" ((PVar "facts") (PVar "globalFrame") (PVar "privateCells") (PVar "runtimeFrame") (PVar "coreExports") (PVar "sibling") (PVar "fulls") (PVar "exportsMap") (PVar "mods")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "fullsSoFar")) (ELam ((PVar "exportsSoFar")) (ELam ((PVar "pending")) (EMatch (EVar "pending") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) () (EBlock (DoLet false false (PVar "grps") (EApp (EVar "groupsOf") (EVar "decls"))) (DoLet false false (PVar "modCtors") (EApp (EVar "collectCtors") (EVar "decls"))) (DoLet false false (PVar "localCells") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EVar "VUnit"))))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "grps")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "modCtors")))) (EApp (EApp (EVar "foreignCells") (EVar "mid")) (EVar "decls")))) (DoLet false false (PVar "importsByModule") (EApp (EApp (EApp (EApp (EVar "importsMapFor") (EVar "sibling")) (EVar "mid")) (EVar "fullsSoFar")) (EVar "exportsSoFar"))) (DoLet false false (PVar "imports") (EApp (EApp (EApp (EVar "importFrameOf") (EApp (EApp (EApp (EVar "moduleCoreExports") (EVar "coreExports")) (EVar "localCells")) (EVar "decls"))) (EVar "importsByModule")) (EVar "decls"))) (DoLet false false (PVar "fileTagFrame") (EApp (EVar "ScanFrame") (EListLit (ETuple (EVar "evalFileTagName") (EApp (EVar "Ref") (EApp (EVar "VString") (EApp (EVar "moduleFileOf") (EVar "mid")))))))) (DoLet false false (PVar "menv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "indexedFrame") (EVar "localCells")) (EApp (EVar "indexedFrame") (EVar "imports"))) (EApp (EApp (EApp (EVar "moduleGlobalFrames") (EVar "privateCells")) (EVar "globalFrame")) (EVar "decls"))) (EListLit (EVar "fileTagFrame") (EVar "runtimeFrame"))))) (DoLet false false (PVar "exportsUnder") (ELam ((PVar "v")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleExports") (EVar "v")) (EVar "coreExports")) (EVar "exportsSoFar")) (EVar "globalFrame")) (EVar "localCells")) (EVar "decls")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "ModInfo") (EVar "mid")) (EVar "decls")) (EVar "grps")) (EVar "localCells")) (EVar "menv")) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "withSubjectFull") (EVar "sibling")) (EVar "mid")) (EApp (EVar "exportsUnder") (EVar "FullView"))) (EVar "fullsSoFar"))) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "exportsUnder") (EVar "ExportedView"))) (EVar "exportsSoFar"))) (EVar "rest"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "fulls")) (EVar "exportsMap")) (EVar "mods")))))
+(DTypeSig true "moduleExports" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "moduleExports" ((PVar "view") (PVar "coreExports") (PVar "exportsMap") (PVar "globalFrame") (PVar "localCells") (PVar "decls")) (EBlock (DoLet false false (PVar "ctorsByType") (EApp (EApp (EVar "ctorsByTypeUnder") (EVar "view")) (EVar "decls"))) (DoLet false false (PVar "valueNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "ctorsByType"))) (EVar "omEmpty"))) (DoLet false false (PVar "methodNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "decls")))) (EVar "omEmpty"))) (DoLet false false (PVar "visible") (ELam ((PVar "c")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "valueNames")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "ctorNames"))))) (DoExpr (EApp (EApp (EVar "ModExports") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "filterList") (EVar "visible")) (EVar "localCells")) (EApp (EApp (EApp (EVar "methodCellsOf") (EApp (EVar "frameCells") (EVar "globalFrame"))) (EVar "methodNames")) (EVar "decls"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "reexport") (EVar "coreExports")) (EVar "exportsMap"))) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls"))))) (EVar "ctorsByType")))))
 (DTypeSig true "importsMapFor" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "importsMapFor" ((PVar "siblings") (PVar "mid") (PVar "fulls") (PVar "exportsMap")) (EMatch (EApp (EApp (EVar "subjectOf") (EVar "siblings")) (EVar "mid")) (arm (PCon "Some" (PVar "subj")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "subj")) (EVar "fulls")) (arm (PCon "Some" (PVar "full")) () (EBinOp "::" (ETuple (EVar "subj") (EVar "full")) (EVar "exportsMap"))) (arm (PCon "None") () (EVar "exportsMap")))) (arm (PCon "None") () (EVar "exportsMap"))))
 (DTypeSig true "withSubjectFull" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "withSubjectFull" ((PVar "siblings") (PVar "mid") (PVar "full") (PVar "fulls")) (EIf (EApp (EApp (EVar "isSubjectIn") (EVar "siblings")) (EVar "mid")) (EBinOp "::" (ETuple (EVar "mid") (EVar "full")) (EVar "fulls")) (EVar "fulls")))
-(DTypeSig false "publicExternCells" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "publicExternCells" ((PVar "globalCells") (PVar "valueNames") (PVar "decls")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "valueNames")))) (EApp (EVar "externDeclNamesOfDecls") (EVar "decls")))) (DoExpr (EMatch (EVar "names") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "publicExternCellsGo") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "globalCells"))) (EVar "omEmpty"))) (EVar "names")))))))
-(DTypeSig false "publicExternCellsGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "publicExternCellsGo" (PWild (PList)) (EListLit))
-(DFunDef false "publicExternCellsGo" ((PVar "cells") (PCons (PVar "n") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "cells")) (arm (PCon "Some" (PVar "cell")) () (EBinOp "::" (ETuple (EVar "n") (EVar "cell")) (EApp (EApp (EVar "publicExternCellsGo") (EVar "cells")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "publicExternCellsGo") (EVar "cells")) (EVar "rest")))))
+(DTypeSig true "foreignCells" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "foreignCells" ((PLit (LString "runtime")) PWild) (EListLit))
+(DFunDef false "foreignCells" (PWild (PVar "decls")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "externDeclNamesOfDecls") (EVar "decls")) (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EVar "runtimeAbi") (EVar "n")))))) (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EApp (EVar "VPrim") (ELam (PWild) (EApp (EVar "panic") (EApp (EVar "foreignCallMessage") (EVar "n")))))))))))
 (DTypeSig false "methodCellsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "methodCellsOf" ((PVar "globalCells") (PVar "exported") (PVar "decls")) (EApp (EApp (EVar "flatMap") (EApp (EVar "methodCell") (EVar "globalCells"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")))) (EApp (EVar "moduleMethodNames") (EVar "decls")))))
 (DTypeSig false "methodCell" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
@@ -8125,6 +8114,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "tupleHeadTag" false) (mem "headTyconHead" false) (mem "tyvarsInArgs" false) (mem "buildIfaceDispatch" false) (mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "noTrapLoc" false) (mem "isNoLoc" false) (mem "exprStartLoc" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false) (mem "InstanceShape" true) (mem "inheritorsOf" false))))
+(DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "anyList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "fallthroughName" false) (mem "setRefName" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "initList" false) (mem "mapOption" false) (mem "joinDot" false) (mem "dedup" false) (mem "startsWith" false) (mem "endsWith" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -8280,8 +8270,10 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "lookupFramesOpt" ((PList) PWild) (EVar "None"))
 (DFunDef false "lookupFramesOpt" ((PCons (PCon "IndexedFrame" PWild PWild) (PVar "rest")) (PVar "name")) (EIf (EBinOp "==" (EVar "name") (EVar "evalFileTagName")) (EApp (EApp (EVar "lookupFramesOpt") (EVar "rest")) (EVar "name")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "lookupFramesOpt" ((PCons (PVar "frame") (PVar "rest")) (PVar "name")) (EMatch (EApp (EApp (EVar "lookupFrameCell") (EVar "frame")) (EVar "name")) (arm (PCon "Some" (PVar "cell")) () (EApp (EVar "Some") (EApp (EApp (EVar "readCell") (EVar "cell")) (EVar "name")))) (arm (PCon "None") () (EApp (EApp (EVar "lookupFramesOpt") (EVar "rest")) (EVar "name")))))
+(DTypeSig false "foreignCallMessage" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "foreignCallMessage" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "capability error: `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`"))))
 (DTypeSig false "lookupFrames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "lookupFrames" ((PList) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EUnOp "!" (EVar "ffiExternNamesRef"))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "capability error: `")) (EVar "name")) (ELit (LString "` is a user-declared FFI extern and the interpreter cannot make a foreign C call; build a native binary with `medaka build`")))) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "unbound identifier: ")) (EVar "name")))))
+(DFunDef false "lookupFrames" ((PList) (PVar "name")) (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EUnOp "!" (EVar "ffiExternNamesRef"))) (EApp (EVar "panic") (EApp (EVar "foreignCallMessage") (EVar "name"))) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "unbound identifier: ")) (EVar "name")))))
 (DFunDef false "lookupFrames" ((PCons (PVar "frame") (PVar "rest")) (PVar "name")) (EMatch (EApp (EApp (EVar "lookupFrameCell") (EVar "frame")) (EVar "name")) (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EVar "readCell") (EVar "cell")) (EVar "name"))) (arm (PCon "None") () (EApp (EApp (EVar "lookupFrames") (EVar "rest")) (EVar "name")))))
 (DTypeSig true "lookupMethod" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "lookupMethod" ((PCon "EvalEnv" PWild (PVar "frames")) (PVar "name")) (EApp (EApp (EApp (EVar "lookupMethodFrames") (EVar "frames")) (EVar "frames")) (EVar "name")))
@@ -9180,7 +9172,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "canonPath" ((PVar "entry") (PVar "whole")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "cPathText") (EVar "whole"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "p") (ELit (LString ""))) (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "p")) (EVar "pathMax"))) (EVar "None") (EBlock (DoLet false false (PVar "absolute") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p"))) (DoLet false false (PVar "cs") (EApp (EVar "pathComponents") (EVar "p"))) (DoExpr (EMatch (EApp (EVar "reverseL") (EVar "cs")) (arm (PCons (PVar "final") (PVar "revInit")) () (EIf (EBinOp "&&" (EBinOp "&&" (EVar "entry") (EBinOp "/=" (EVar "final") (ELit (LString "..")))) (EApp (EVar "namesEntry") (EVar "p"))) (EApp (EApp (EVar "mapOption") (ELam ((PVar "d")) (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "final")))) (EApp (EApp (EVar "canonPath") (EVar "False")) (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EVar "reverseL") (EVar "revInit"))))) (EMatch (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (EApp (EVar "listLen") (EVar "cs"))) (arm (PCon "Some" (PVar "canon")) () (EApp (EVar "Some") (EVar "canon"))) (arm (PCon "None") () (EApp (EApp (EVar "descriptorLink") (EVar "p")) (ELit (LInt 40))))))) (arm (PList) () (EApp (EApp (EApp (EVar "canonFrom") (EVar "absolute")) (EVar "cs")) (ELit (LInt 0)))))))))))
 (DTypeSig false "descriptorLink" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
-(DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target")))) (DoLet false false (PVar "written") (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target"))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EVar "written") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "next")))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EVar "next")) (EBinOp "-" (EVar "hops") (ELit (LInt 1))))))))))))))))
+(DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target")))) (DoLet false false (PVar "removed") (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "endsWith") (ELit (LString " (deleted)"))) (EVar "target"))) (EBinOp "==" (EApp (EVar "resolvePath") (ELit (LString "/proc/self/fd"))) (EApp (EVar "Some") (EVar "d"))))) (DoLet false false (PVar "written") (EBinOp "||" (EBinOp "||" (EVar "removed") (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target")))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EVar "written") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "next")))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EVar "next")) (EBinOp "-" (EVar "hops") (ELit (LInt 1))))))))))))))))
 (DTypeSig false "canonFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") ((GBool (EApp (EVar "fileExists") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))))) (EVar "None")) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "extendAbsent" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -9229,13 +9221,14 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pPutStrLn" ((PCon "VString" (PVar "s"))) (EApp (EVar "appendOutput") (EBinOp "++" (EVar "s") (ELit (LString "\n")))))
 (DFunDef false "pPutStrLn" (PWild) (EApp (EVar "panic") (ELit (LString "putStrLn: not a String"))))
 (DTypeSig false "pStashRunStdout" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pStashRunStdout" ((PCon "VString" (PVar "s"))) (ELet false PWild (EApp (EVar "stashRunStdout") (EVar "s")) (EVar "VUnit")))
+(DFunDef false "pStashRunStdout" ((PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pStashRunStdout" (PWild) (EApp (EVar "panic") (ELit (LString "stashRunStdout: not a String"))))
 (DTypeSig false "pSetAbortReport" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pSetAbortReport" ((PCon "VString" PWild) (PCon "VString" PWild)) (EVar "VUnit"))
 (DFunDef false "pSetAbortReport" (PWild PWild) (EApp (EVar "panic") (ELit (LString "setAbortReport: not a String"))))
 (DTypeSig false "pEnableRunStdoutFlush" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pEnableRunStdoutFlush" (PWild) (ELet false PWild (EApp (EVar "enableRunStdoutFlush") (ELit LUnit)) (EVar "VUnit")))
+(DFunDef false "pEnableRunStdoutFlush" ((PCon "VUnit")) (EVar "VUnit"))
+(DFunDef false "pEnableRunStdoutFlush" (PWild) (EApp (EVar "panic") (ELit (LString "enableRunStdoutFlush: expected Unit"))))
 (DTypeSig false "pDiscard" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pDiscard" (PWild) (EVar "VUnit"))
 (DTypeSig false "pPanic" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyVar "a"))))
@@ -9624,15 +9617,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig false "pArrayFill" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "pArrayFill" ((PVar "v") (PCon "VArray" (PVar "a"))) (EBlock (DoExpr (EApp (EApp (EVar "arrayFill") (EVar "v")) (EVar "a"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayFill" (PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayFill: not an Array"))))
-(DTypeSig false "blitGo" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit"))))))))
-(DFunDef false "blitGo" ((PVar "src") (PVar "srcOff") (PVar "dst") (PVar "dstOff") (PVar "len")) (EIf (EBinOp "<=" (EVar "len") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "srcOff")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "dstOff")) (EVar "v")) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EBinOp "+" (EVar "srcOff") (ELit (LInt 1)))) (EVar "dst")) (EBinOp "+" (EVar "dstOff") (ELit (LInt 1)))) (EBinOp "-" (EVar "len") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pArrayBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "blitGo") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
+(DFunDef false "pArrayBlit" ((PCon "VArray" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VArray" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pArrayBlit" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "arrayBlit: bad operands"))))
 (DTypeSig false "lowByte" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "lowByte" ((PVar "n")) (EApp (EApp (EVar "bitAnd") (EVar "n")) (ELit (LInt 255))))
+(DTypeSig false "blockLength" (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Int"))))
+(DFunDef false "blockLength" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "runtimePanic") (EVar "EPanic")) (ELit (LString "byteBlockMake: invalid buffer length"))) (EIf (EVar "otherwise") (EVar "n") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pByteBlockMake" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "byteBlockMake: invalid buffer length"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0))))))
+(DFunDef false "pByteBlockMake" ((PCon "VInt" (PVar "n"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMake") (EApp (EVar "blockLength") (EVar "n"))) (ELit (LInt 0)))))
 (DFunDef false "pByteBlockMake" (PWild) (EApp (EVar "panic") (ELit (LString "byteBlockMake: bad operands"))))
 (DTypeSig false "pByteBlockLength" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "pByteBlockLength" ((PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VInt") (EApp (EVar "arrayLength") (EVar "b"))))
@@ -9644,7 +9637,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "pByteBlockSetUnsafe" ((PCon "VInt" (PVar "i")) (PCon "VInt" (PVar "v")) (PCon "VByteBlock" (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "lowByte") (EVar "v"))) (EVar "b"))) (DoExpr (EVar "VUnit"))))
 (DFunDef false "pByteBlockSetUnsafe" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockSetUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockCopyUnsafe" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EVar "n")) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
+(DFunDef false "pByteBlockCopyUnsafe" ((PCon "VInt" (PVar "n")) (PCon "VByteBlock" (PVar "b"))) (EApp (EVar "VByteBlock") (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "blockLength") (EVar "n"))) (ELam ((PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "b"))))))
 (DFunDef false "pByteBlockCopyUnsafe" (PWild PWild) (EApp (EVar "panic") (ELit (LString "byteBlockCopyUnsafe: bad operands"))))
 (DTypeSig false "pByteBlockBlit" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "pByteBlockBlit" ((PCon "VByteBlock" (PVar "src")) (PCon "VInt" (PVar "srcOff")) (PCon "VByteBlock" (PVar "dst")) (PCon "VInt" (PVar "dstOff")) (PCon "VInt" (PVar "len"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "srcOff")) (EVar "dst")) (EVar "dstOff")) (EVar "len"))) (DoExpr (EVar "VUnit"))))
@@ -9721,18 +9714,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "evalModulesWith" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "evalModulesWith" ((PVar "facts") (PVar "extraExterns") (PVar "preludeDecls") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "mods") PWild) (EApp (EApp (EApp (EApp (EVar "buildRootModuleStateWith") (EVar "facts")) (EVar "extraExterns")) (EVar "preludeDecls")) (EVar "modules"))) (DoExpr (EApp (EVar "rootLocals") (EVar "mods")))))
 (DTypeSig false "buildModInfos" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "ModInfo") (TyApp (TyCon "Value") (TyVar "e"))))))))))))))
-(DFunDef false "buildModInfos" ((PVar "facts") (PVar "globalFrame") (PVar "privateCells") (PVar "runtimeFrame") (PVar "coreExports") (PVar "sibling") (PVar "fulls") (PVar "exportsMap") (PVar "mods")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "fullsSoFar")) (ELam ((PVar "exportsSoFar")) (ELam ((PVar "pending")) (EMatch (EVar "pending") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) () (EBlock (DoLet false false (PVar "grps") (EApp (EVar "groupsOf") (EVar "decls"))) (DoLet false false (PVar "modCtors") (EApp (EVar "collectCtors") (EVar "decls"))) (DoLet false false (PVar "localCells") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EVar "VUnit"))))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "grps")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "modCtors"))))) (DoLet false false (PVar "importsByModule") (EApp (EApp (EApp (EApp (EVar "importsMapFor") (EVar "sibling")) (EVar "mid")) (EVar "fullsSoFar")) (EVar "exportsSoFar"))) (DoLet false false (PVar "imports") (EApp (EApp (EApp (EVar "importFrameOf") (EApp (EApp (EApp (EVar "moduleCoreExports") (EVar "coreExports")) (EVar "localCells")) (EVar "decls"))) (EVar "importsByModule")) (EVar "decls"))) (DoLet false false (PVar "fileTagFrame") (EApp (EVar "ScanFrame") (EListLit (ETuple (EVar "evalFileTagName") (EApp (EVar "Ref") (EApp (EVar "VString") (EApp (EVar "moduleFileOf") (EVar "mid")))))))) (DoLet false false (PVar "menv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "indexedFrame") (EVar "localCells")) (EApp (EVar "indexedFrame") (EVar "imports"))) (EApp (EApp (EApp (EVar "moduleGlobalFrames") (EVar "privateCells")) (EVar "globalFrame")) (EVar "decls"))) (EListLit (EVar "fileTagFrame") (EVar "runtimeFrame"))))) (DoLet false false (PVar "exportsUnder") (ELam ((PVar "v")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleExports") (EVar "v")) (EVar "coreExports")) (EVar "exportsSoFar")) (EVar "globalFrame")) (EVar "runtimeFrame")) (EVar "localCells")) (EVar "decls")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "ModInfo") (EVar "mid")) (EVar "decls")) (EVar "grps")) (EVar "localCells")) (EVar "menv")) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "withSubjectFull") (EVar "sibling")) (EVar "mid")) (EApp (EVar "exportsUnder") (EVar "FullView"))) (EVar "fullsSoFar"))) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "exportsUnder") (EVar "ExportedView"))) (EVar "exportsSoFar"))) (EVar "rest"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "fulls")) (EVar "exportsMap")) (EVar "mods")))))
-(DTypeSig true "moduleExports" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "moduleExports" ((PVar "view") (PVar "coreExports") (PVar "exportsMap") (PVar "globalFrame") (PVar "runtimeFrame") (PVar "localCells") (PVar "decls")) (EBlock (DoLet false false (PVar "ctorsByType") (EApp (EApp (EVar "ctorsByTypeUnder") (EVar "view")) (EVar "decls"))) (DoLet false false (PVar "valueNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "ctorsByType"))) (EVar "omEmpty"))) (DoLet false false (PVar "methodNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "decls")))) (EVar "omEmpty"))) (DoLet false false (PVar "visible") (ELam ((PVar "c")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "valueNames")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "ctorNames"))))) (DoExpr (EApp (EApp (EVar "ModExports") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "filterList") (EVar "visible")) (EVar "localCells")) (EApp (EApp (EApp (EVar "publicExternCells") (EApp (EVar "frameCells") (EVar "runtimeFrame"))) (EVar "valueNames")) (EVar "decls"))) (EApp (EApp (EApp (EVar "methodCellsOf") (EApp (EVar "frameCells") (EVar "globalFrame"))) (EVar "methodNames")) (EVar "decls"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "reexport") (EVar "coreExports")) (EVar "exportsMap"))) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls"))))) (EVar "ctorsByType")))))
+(DFunDef false "buildModInfos" ((PVar "facts") (PVar "globalFrame") (PVar "privateCells") (PVar "runtimeFrame") (PVar "coreExports") (PVar "sibling") (PVar "fulls") (PVar "exportsMap") (PVar "mods")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "fullsSoFar")) (ELam ((PVar "exportsSoFar")) (ELam ((PVar "pending")) (EMatch (EVar "pending") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) () (EBlock (DoLet false false (PVar "grps") (EApp (EVar "groupsOf") (EVar "decls"))) (DoLet false false (PVar "modCtors") (EApp (EVar "collectCtors") (EVar "decls"))) (DoLet false false (PVar "localCells") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EVar "VUnit"))))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "grps")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "modCtors")))) (EApp (EApp (EVar "foreignCells") (EVar "mid")) (EVar "decls")))) (DoLet false false (PVar "importsByModule") (EApp (EApp (EApp (EApp (EVar "importsMapFor") (EVar "sibling")) (EVar "mid")) (EVar "fullsSoFar")) (EVar "exportsSoFar"))) (DoLet false false (PVar "imports") (EApp (EApp (EApp (EVar "importFrameOf") (EApp (EApp (EApp (EVar "moduleCoreExports") (EVar "coreExports")) (EVar "localCells")) (EVar "decls"))) (EVar "importsByModule")) (EVar "decls"))) (DoLet false false (PVar "fileTagFrame") (EApp (EVar "ScanFrame") (EListLit (ETuple (EVar "evalFileTagName") (EApp (EVar "Ref") (EApp (EVar "VString") (EApp (EVar "moduleFileOf") (EVar "mid")))))))) (DoLet false false (PVar "menv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "indexedFrame") (EVar "localCells")) (EApp (EVar "indexedFrame") (EVar "imports"))) (EApp (EApp (EApp (EVar "moduleGlobalFrames") (EVar "privateCells")) (EVar "globalFrame")) (EVar "decls"))) (EListLit (EVar "fileTagFrame") (EVar "runtimeFrame"))))) (DoLet false false (PVar "exportsUnder") (ELam ((PVar "v")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleExports") (EVar "v")) (EVar "coreExports")) (EVar "exportsSoFar")) (EVar "globalFrame")) (EVar "localCells")) (EVar "decls")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "ModInfo") (EVar "mid")) (EVar "decls")) (EVar "grps")) (EVar "localCells")) (EVar "menv")) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "withSubjectFull") (EVar "sibling")) (EVar "mid")) (EApp (EVar "exportsUnder") (EVar "FullView"))) (EVar "fullsSoFar"))) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "exportsUnder") (EVar "ExportedView"))) (EVar "exportsSoFar"))) (EVar "rest"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "fulls")) (EVar "exportsMap")) (EVar "mods")))))
+(DTypeSig true "moduleExports" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "moduleExports" ((PVar "view") (PVar "coreExports") (PVar "exportsMap") (PVar "globalFrame") (PVar "localCells") (PVar "decls")) (EBlock (DoLet false false (PVar "ctorsByType") (EApp (EApp (EVar "ctorsByTypeUnder") (EVar "view")) (EVar "decls"))) (DoLet false false (PVar "valueNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsValues")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "ctorNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "ctorsByType"))) (EVar "omEmpty"))) (DoLet false false (PVar "methodNames") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "decls")))) (EVar "omEmpty"))) (DoLet false false (PVar "visible") (ELam ((PVar "c")) (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "valueNames")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "c"))) (EVar "ctorNames"))))) (DoExpr (EApp (EApp (EVar "ModExports") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "filterList") (EVar "visible")) (EVar "localCells")) (EApp (EApp (EApp (EVar "methodCellsOf") (EApp (EVar "frameCells") (EVar "globalFrame"))) (EVar "methodNames")) (EVar "decls"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "reexport") (EVar "coreExports")) (EVar "exportsMap"))) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls"))))) (EVar "ctorsByType")))))
 (DTypeSig true "importsMapFor" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "importsMapFor" ((PVar "siblings") (PVar "mid") (PVar "fulls") (PVar "exportsMap")) (EMatch (EApp (EApp (EVar "subjectOf") (EVar "siblings")) (EVar "mid")) (arm (PCon "Some" (PVar "subj")) () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "subj")) (EVar "fulls")) (arm (PCon "Some" (PVar "full")) () (EBinOp "::" (ETuple (EVar "subj") (EVar "full")) (EVar "exportsMap"))) (arm (PCon "None") () (EVar "exportsMap")))) (arm (PCon "None") () (EVar "exportsMap"))))
 (DTypeSig true "withSubjectFull" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "withSubjectFull" ((PVar "siblings") (PVar "mid") (PVar "full") (PVar "fulls")) (EIf (EApp (EApp (EVar "isSubjectIn") (EVar "siblings")) (EVar "mid")) (EBinOp "::" (ETuple (EVar "mid") (EVar "full")) (EVar "fulls")) (EVar "fulls")))
-(DTypeSig false "publicExternCells" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "publicExternCells" ((PVar "globalCells") (PVar "valueNames") (PVar "decls")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "valueNames")))) (EApp (EVar "externDeclNamesOfDecls") (EVar "decls")))) (DoExpr (EMatch (EVar "names") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "publicExternCellsGo") (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "globalCells"))) (EVar "omEmpty"))) (EVar "names")))))))
-(DTypeSig false "publicExternCellsGo" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "publicExternCellsGo" (PWild (PList)) (EListLit))
-(DFunDef false "publicExternCellsGo" ((PVar "cells") (PCons (PVar "n") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "cells")) (arm (PCon "Some" (PVar "cell")) () (EBinOp "::" (ETuple (EVar "n") (EVar "cell")) (EApp (EApp (EVar "publicExternCellsGo") (EVar "cells")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "publicExternCellsGo") (EVar "cells")) (EVar "rest")))))
+(DTypeSig true "foreignCells" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "foreignCells" ((PLit (LString "runtime")) PWild) (EListLit))
+(DFunDef false "foreignCells" (PWild (PVar "decls")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "externDeclNamesOfDecls") (EVar "decls")) (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "isSome") (EApp (EVar "runtimeAbi") (EVar "n")))))) (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EApp (EVar "VPrim") (ELam (PWild) (EApp (EVar "panic") (EApp (EVar "foreignCallMessage") (EVar "n")))))))))))
 (DTypeSig false "methodCellsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "methodCellsOf" ((PVar "globalCells") (PVar "exported") (PVar "decls")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "methodCell") (EVar "globalCells"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")))) (EApp (EVar "moduleMethodNames") (EVar "decls")))))
 (DTypeSig false "methodCell" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))))))

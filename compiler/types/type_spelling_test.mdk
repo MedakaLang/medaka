@@ -1,8 +1,8 @@
 import test.{expectAll, expectEqual}
-import frontend.ast.{Ty(..), TyConOrigin(..), noDeclLoc}
-import types.repr.{Mono(..), ppMono, ppTy}
+import frontend.ast.{TyConOrigin(..)}
+import types.repr.{Mono(..), ppMono}
 import types.tc_mono.{tconBuiltin, tconFrom}
-import types.type_spelling.{anyScope, qualifyTypes, qualifyWritten}
+import types.type_spelling.{anyScope, qualifyTypes}
 
 inA : Mono
 inA = tconFrom (OriginModule "a") "T"
@@ -29,20 +29,3 @@ test "types that share a name across two modules are both qualified, and nothing
 test "a name the scope reads as another declaration is qualified alone" =
   let shadowsT n _ = n == "T"
   expectEqual ["a.T", "Int"] (map ppMono (qualifyTypes shadowsT [inA, int]))
-
-written : String -> TyConOrigin -> Ty
-written name origin = TyCon {
-  tyConName = name,
-  tyConLoc = Some noDeclLoc,
-  tyConOrigin = origin,
-}
-
-test "written types follow the same rule" =
-  let a = written "Id" (OriginModule "a")
-  let b = written "Id" (OriginModule "b")
-  expectAll [
-    expectEqual
-      ["b.Id -> a.Id"]
-      (map ppTy (qualifyWritten anyScope [TyFun b a])),
-    expectEqual ["Id -> Id"] (map ppTy (qualifyWritten anyScope [TyFun a a])),
-  ]

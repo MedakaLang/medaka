@@ -205,8 +205,8 @@ derivation cannot run here — `PREFLIGHT_CHANGED_FILE` parameterizes the INPUT 
 derivation).
 
 Three ways this refuses to narrow, all failing safe (= run everything): (1) preflight exits
-nonzero — a stale glob in its map, or a bug; (2) preflight prints `FULL <reason>` — the diff has
-whole-suite blast radius; (3) preflight prints `UNMAPPED <p>` — its map has no opinion about path
+nonzero — a row whose gate file is gone, or a bug; (2) preflight prints `FULL <reason>` — the diff has
+whole-suite blast radius; (3) preflight prints `UNMAPPED <p>` — no row of test/gates.toml names path
 `<p>`. An unmapped path is only tolerable if it is prose, decided by the same docs allowlist
 (`nondocs.txt`) rather than a second list. A gate wrongly included costs CI minutes, which are
 free on a public repo. A gate wrongly excluded is a bug that reaches the queue. Bias accordingly,
@@ -243,8 +243,8 @@ itself.
 
 ## Shards are scheduled by cost, not by theme (2026-07-14)
 
-The shard NAMES are thematic and that is fine — they make a failure legible. The SCHEDULE is not:
-jobs run in parallel, so total CI wall-clock is the SLOWEST shard, and grouping by subsystem once
+A row's name says nothing about what runs on it ([W-SHARD-NEUTRAL]), and its contents are derived
+from measured cost ([W-SHARD-DERIVED]). The reason for scheduling by cost: jobs run in parallel, so total CI wall-clock is the SLOWEST shard, and grouping by subsystem once
 stacked the three most expensive gates in the repo onto one runner while five others idled for
 four minutes.
 
@@ -269,7 +269,7 @@ frontend (15 gates)         12
 
 The old `engines` shard held 834+282+188 = 1304 of the suite's ~1790 CPU-s. It measured 517s wall
 while `frontend` measured 138s — i.e. ONE shard was the critical path and the other five were
-noise. So: `diff_compiler_engines` got its own runner (it cannot go below Σcpu/ncores, and
+noise. So: `diff_compiler_engines_part*` got its own runner (it cannot go below Σcpu/ncores, and
 `full_cores` gives it the whole box rather than the gate's own `ENGINE_JOBS=NCPU/2` default hedge
 — at 2 workers it was ~420s, at 4, ~210s); the 22 sqlite oracles got their own shard (22
 independent gates, embarrassingly parallel, which is what `CI-COVERAGE-EXCEPTIONS.txt` had been
@@ -288,13 +288,20 @@ pole is not.
 
 ### Per-gate cost placements, as measured at the time each was made (all rotted, keep for context)
 
+The themed rows named below (`engines`, `sqlite`, `frontend`, `types`, `eval`, `backend`, `tools`)
+no longer exist. `ci.yml` has `gates_1`…`gates_8`, and `medaka gate balance` assigns every gate to
+one from `test/gate_cost_baseline.json`, so no sentence here says where a gate runs today. That is
+`./medaka gate list --json | jq -r '.[]|select(.name=="<gate>")|"\(.shard)\t\(.tiers)"'`; a gate
+whose `shard` is `other-job` runs in a job of its own, or nightly. A gate named here
+without code quotes has since been merged into another or removed.
+
 **`engines` shard**: `wasm_arm` (#597) installs wasm-tools + Node and builds the Wasm oracle, so
-`diff_compiler_engines` can actually run its T2 (native == wasm) and T3 (all three agree) tiers.
+`diff_compiler_engines_part*` can actually run its T2 (native == wasm) and T3 (all three agree) tiers.
 Without it the gate honestly degrades to a two-engine differential and the required check goes
 green having never compared the backends. `MEDAKA_REQUIRE_WASM=1` (set with `wasm_arm`) makes
 that degradation a hard fail here, so the wiring can never silently rot back.
 `diff_compiler_rejection_parity` (#709) rides along here, not as new weight: its 26 fixtures were
-removed from `diff_compiler_engines`' value differential (they made zero cross-engine comparison
+removed from `diff_compiler_engines_part*`' value differential (they made zero cross-engine comparison
 — both backends reject them identically), so this shard's total build count dropped. The gate
 re-asserts the property they actually carry (both backends reject), and it needs this shard's
 toolchain: wasm-tools + Node 24 + the wasm oracle + `MEDAKA_REQUIRE_WASM=1`. It is ~3s (rejections
@@ -337,7 +344,7 @@ below `test/`, so even the coverage gate's `test/*.sh` glob could not see it; it
 real failure (compiler bug T-12) is now an XFAIL in the gate's own expected-failure ledger.
 `build_construct_coverage` (T-3, backend gate, 144 construct fixtures through the native `medaka
 build`, stdout diffed against committed goldens) is parked here for cost — frontend's own 15 gates
-were 12 CPU-s combined. `diff_compiler_wasm_shim_parity` (#370, a text diff of the two JS hosts,
+were 12 CPU-s combined. diff_compiler_wasm_shim_parity (#370, a text diff of the two JS hosts,
 WASM-SEMANTICS WH3) needs no compiler, oracle, or wasm toolchain and costs ~0 CPU-s wherever it
 lands; it sits in a required shard because a free gate belongs in whichever required shard has
 room (originally justified because `wasm:` was advisory — that premise is now false, `wasm` has
@@ -352,15 +359,14 @@ pole in both merge_group runs measured on 2026-07-29 (429s/376s) while `frontend
 (182s/228s); it costs ~43s wall and reads no oracle.
 
 **`types` shard**: `diff_compiler_shadow_semantics` (the SHADOW-SEMANTICS.md decision matrix)
-lives here rather than in `tools` (with its closest sibling,
-`diff_compiler_run_check_agreement`) because every stage it exercises is in
-`compiler/types/typecheck.mdk`. It drives check+run+build per fixture but reads no `test/bin`
-oracle, so it adds no oracle-build cost.
+was placed here by hand, away from its closest sibling `diff_compiler_run_check_agreement` in
+`tools`. It drives check+run+build per fixture and reads no `test/bin` oracle, so it adds no
+oracle-build cost to whichever row holds it.
 
 **`eval` shard**: the 4 `bootstrap_*` stage gates ran in NO CI job until 2026-07-13, found by the
 coverage gate once it was taught to look past the `diff_compiler_*` family — all 4 green, ~2s.
-Named individually, not globbed as `bootstrap_*`, because that glob also catches
-`bootstrap_from_seed.sh`, the 80s cold bootstrap `seed-health` already owns.
+Each is its own registry row. `test/bootstrap_from_seed.sh`, the cold bootstrap, is not a registry
+gate: the `seed-health` job runs it.
 `diff_compiler_dispatch_shape` (a backend gate, ~3s, two `medaka build --keep-ir` of tiny probes)
 sits here deliberately because `backend` is one of the heaviest shards and this one has room.
 `diff_compiler_prelude_obj` (39s, the soundness gate for the `MEDAKA_PRELUDE_OBJ` fast path,
@@ -373,10 +379,10 @@ needs `./medaka` + the emitter, already provided here. `diff_compiler_ir_size` (
 `dispatch_shape`'s shape pin, guarding the same #129/#131 prelude-bloat class — parked next to its
 two siblings for the same cost reason.
 
-`diff_compiler_origin_agreement` (#1110) is a frontend/types gate here for cost, fourth time over
+diff_compiler_origin_agreement (#1110) is a frontend/types gate here for cost, fourth time over
 — measured on the 2026-08-02 full merge-queue run 30725382057 (engines 448s, types 422s, backend
 382s, frontend 348s, tools 310s, eval 292s, sqlite 237s), both its thematic homes (`frontend`,
-which owns `diff_compiler_resolve*`, and `types`) were poles and this was the cheapest shard that
+which owns diff_compiler_resolve*, and `types`) were poles and this was the cheapest shard that
 already built a large oracle set (19). `diff_compiler_import_order` (#1319 unit 0, the import-
 clause permutation differential) is here for cost, fifth time over — derived from three
 merge_group runs on 2026-08-05 (31022994812 / 30983572270 / 30981872310: engines 324/334/473s,
@@ -391,7 +397,7 @@ measured 25s wall on the dev box at the corpus it landed with. Case count derive
 `diff_compiler_test_native` (#81 Stage 4) is CI's gate for `medaka test --native` /
 `--engines eval,native`, placed here by cost — measured 2026-08-05, merge_group run 31043828993,
 `eval` 215s was cheapest after excluding `tools`/`engines`; `types` 472s was the pole. It reads no
-oracle, only `./medaka` + clang, and lands beside `diff_compiler_origin_agreement`, which also
+oracle, only `./medaka` + clang, and lands beside diff_compiler_origin_agreement, which also
 probes `test_cmd.mdk`'s elaboration path; measured ~6s.
 
 `diff_compiler_flat_vs_onemodule` (ARCH B-2.1-a, Stage B sprint) is a typecheck gate here for cost,
@@ -412,7 +418,7 @@ backend 402/294/401s, frontend 491/360/393s, types 510/393/499s, engines 398/396
 cheapest by mean AND lowest variance; `types` and `engines` were the poles. Oracle overlap was the
 stronger reason: the gate reads `test/bin/core_ir_typed_modules_main` (new),
 `core_ir_modules_main` and `eval_modules_main` — this shard already built the latter two for
-`diff_compiler_core_ir_modules` and `diff_compiler_eval_modules`, so the true marginal cost was
+diff_compiler_core_ir_modules and diff_compiler_eval_modules, so the true marginal cost was
 one extra oracle build plus ~6 tiny programs; in any other shard it would have been three oracle
 builds.
 
@@ -434,12 +440,12 @@ emitter (6 real `medaka build` + clang), already provided here for `diff_compile
 **`tools` shard**: `diff_compiler_mcp` (#253, golden JSON-RPC transcript gate for `medaka mcp`) is
 the same shape as its nearest sibling, `diff_compiler_lsp` — placed by cost too: it reads no
 oracle and the T1 handshake fixture is a handful of tiny `./medaka mcp` invocations (<1s), while
-`engines`/`backend` (the two heaviest) have none to spare. `diff_compiler_entry_exit_codes` (#440,
+`engines`/`backend` (the two heaviest) have none to spare. diff_compiler_entry_exit_codes (#440,
 pins that `compiler/entries/entry_support.mdk` exits non-zero on error) is parked here for cost —
 one oracle and six cheap invocations (~2s), and `tools` had room (114 CPU-s vs. `engines`' 834,
 the heaviest shard, which must never grow — it is NOT, despite an earlier note, the critical
 path). `diff_compiler_test_typecheck` (#1229) is named explicitly, because the neighbouring
-`diff_compiler_test` entry is an exact name, not a glob — a new sibling would silently never run
+diff_compiler_test entry is an exact name, not a glob — a new sibling would silently never run
 in CI, the exact hazard `diff_compiler_ci_shard_coverage` exists to catch. It reads no oracle and
 is six `./medaka test` invocations over tmp fixtures (~2s).
 
@@ -448,8 +454,8 @@ is six `./medaka test` invocations over tmp fixtures (~2s).
 Every number above is historical and rotted the day it was written. Current per-shard wall time
 comes from `scripts/ci_shard_cost.sh`, which derives the table live from recent green
 `merge_group` runs (the same `gh run view --json jobs` query these paragraphs used by hand,
-scripted once instead of copy-pasted four times). When you add a heavy gate, run the script and
-put it where there is room; do not hand-write a number into `ci.yml`.
+scripted once instead of copy-pasted four times). When you add a gate, `medaka gate balance` picks
+its row; do not hand-write a number or a placement into `ci.yml`.
 
 #### By-job table (S-ledger-close, 2026-08-26, base `ec8670fa`)
 
@@ -655,9 +661,9 @@ entries were already dead when the backlog was re-derived on 2026-07-14 — two 
 build miscompile" — with nothing to notice.
 
 It lives in `soundness`, not in a gate shard, and that is load-bearing: shards are NARROWED on
-`pull_request` by `test/preflight.sh`'s path map, and a fix to `compiler/frontend/parser.mdk`
+`pull_request` by the rows' `sources`, and a fix to `compiler/frontend/parser.mdk`
 derives `'diff_compiler_parse*'` but would NOT derive this gate — the drain would fire only in the
-merge queue, bouncing the PR after review. The alternative (adding it to preflight's `add` arms)
+merge queue, bouncing the PR after review. The alternative (a longer `sources` list)
 would be a hand-maintained map of which-bug-lives-in-which-file, the encoded-fact disease this
 gate exists to cure. `soundness` runs full on every event, is already required, and already built
 `./medaka`.

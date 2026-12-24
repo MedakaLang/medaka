@@ -280,6 +280,16 @@ refuses a path unless some granted element admits the path's canonical form:
   text is no path (`pipe:[4026]`). A path that ends at one has the canonical form
   of that link itself. Such a link reaches a file while its text, read as a path,
   reaches none; a link a program makes with text of that shape is an ordinary one.
+  A file whose name was removed while one of the process's own descriptors
+  holds it is named the same way: its link's text is the path it had and
+  ` (deleted)`, which leads nowhere or to a file made there since. Under the
+  kernel's hold only an exact element that names the descriptor admits it: a
+  pattern over the descriptor directory is given no rule. A path that
+  ends at such a descriptor (`/dev/stdin` with a shell's here-document on it)
+  has the canonical form of the descriptor's link, so the grant that admits
+  the file is one that names the descriptor. No other link of `/proc` has this
+  form, and no program is started by it: `runCommand` on such a path is
+  refused under any `Exec` bound.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An
@@ -378,8 +388,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
   one for each refused row of `runCommandBatch`, and from `process.start` and
   `process.submit` an error of the kind `NotCapable`, with no child created.
 
-A bound says which program file starts. The child is not confined, and it
-inherits the environment, the working directory and the standard input that
+A bound says which program file starts. The runtime's checks do not follow
+the child; on Linux the kernel holds it to the run's bounds under
+`medaka run --policy` and in a built binary (§7), and elsewhere it is not
+confined. It inherits the environment, the working directory and the standard input that
 `runCommand` gives it: an `Exec` authority already covers whatever the program
 does. The check and the execution are two steps, so another process that
 replaces the file, or a directory on the way to it, between them can change what
@@ -397,8 +409,9 @@ declared `Net` bound in force before it looks the name up or opens a socket:
 - An exact element admits the host with its normal form. A pattern `s*` admits
   each host whose normal form begins with that of `s`, and `*` admits every one.
   The empty element admits nothing, and neither does one that holds a NUL.
-- The empty listen address is every interface, so only the whole domain or `*`
-  admits it.
+- The empty listen address is every interface. The checker charges it the
+  whole label, so a program that listens there declares `Net` with no
+  parameter. Of the elements a bound holds at run time, only `*` admits it.
 - A refusal is `Err "ENOTCAPABLE: …"` in the wording above.
 - An extern that takes a socket or a listener judges nothing: the index of the
   handle carries the authority it was opened at, and a connection a listener
@@ -419,7 +432,12 @@ most of a URL depends on case. A pattern must begin the URL as written and also
 as `fetch` resolves it, so `"https://a.com/public/../x"` is refused under
 `"https://a.com/public/*"`, which the checker's order admits. Under a grant or a
 bound that leaves some URL out it follows no redirect, because nothing has
-judged the target; the call is an `Err` that begins `ENOTCAPABLE`.
+judged the target; the call is an `Err` that begins `ENOTCAPABLE`. A URL whose
+host `fetch` reads as an IPv4 address that the URL does not spell, such as
+`http://127.1/` or `http://010.0.0.1/`, is an `Err` that begins `EINVAL` under
+any grant that admits the URL as written: the label is charged at the text,
+and the address is another name. An IPv6 address that holds an IPv4 one
+(`[::ffff:127.0.0.1]`) is spelled by the URL and is judged as written.
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
@@ -1149,10 +1167,8 @@ one answers `EBADF` (a second close is `Ok` and does nothing) and never acts on
 the descriptor that took its number.
 The number read from one (`socketFd`) is that token and grants nothing: no
 extern that reaches an endpoint accepts a number. A program adds no proof
-source: a redeclared catalog extern must be an instance of the catalog's
-signature, so it may fix `h` (`Socket "a.com/*"`) and is then charged at what it
-fixed, and a foreign extern's types must cross the C boundary, which an extern
-type does not.
+source: every extern it declares is a foreign one, whatever its name, and a
+foreign extern's types must cross the C boundary, which an extern type does not.
 
 A constructor may bind an existential authority by a kinded group leading its
 fields, `data AnyHandle = AnyHandle (p : Authority FileRead) (Handle p)`.
@@ -1889,7 +1905,10 @@ the program already) the binary runs with its bounds alone; `MEDAKA_CONFINE=requ
 environment makes it refuse to run there, `MEDAKA_CONFINE=off` leaves the
 profile out of one run, any other value refuses the run, and
 `build --no-confine` makes a binary that carries no profile. A binary made by
-another verb (`medaka test`) carries none. IR kept from a build
+another verb (`medaka test`) carries none. A binary that carries no profile
+reads the variable not at all, `require` included, and one whose row grants
+every label the kernel holds whole has nothing to be held to and runs under
+`require` as it does without. IR kept from a build
 (`--keep-ir`) carries the profile, so IR meant to be linked into another
 program is built `--no-confine`.
 
@@ -1932,17 +1951,21 @@ of `"cfg/*"` through `..` or a symlink
 that is in place when the path is checked, and a link the program makes
 cannot move a bound it runs under (§2.3). Five edges bound that claim:
 
-- **Check, then use.** The runtime resolves the path string once to check it
-  and the operating system resolves it again to perform the operation. A
-  symlink swapped inside the granted tree between the two can escape it.
-  Closing that needs the operation itself to resolve beneath the granted
-  directory (`openat` with `O_NOFOLLOW`, or `openat2` with `RESOLVE_BENEATH`),
-  which the runtime does not do.
+- **Check, then use.** On Linux, a built binary and `medaka run` judge the
+  file a call holds: the call opens the file or the directory that holds the
+  entry, asks the kernel which file that is, judges that, and acts on what it
+  opened, so a symlink swapped inside the granted tree after the check reaches
+  no file outside the bound. (A write whose name is swapped can still leave a
+  new, empty file where the link led; the threat model lists it.) On macOS, and under the tree evaluator on any system, the path
+  string is resolved once to check it and the operating system resolves it
+  again to perform the operation; a symlink swapped between the two can
+  escape the tree there.
 - **The wasm target.** Its host makes the same check, for a pattern grant
   (`"cfg/*"`) as for an exact path, against the call's grant and each enclosing
   declared bound (WASM-SEMANTICS §3). The browser's in-memory file system has no
   symbolic links, and the host measures a path against Linux's `PATH_MAX` on every
-  platform.
+  platform. Under node the file system is the real one, and the host checks a
+  path and then calls by it, as the macOS runtime does.
 - **Sourceless authorities.** An authority opened from an existential, and an
   instance head's index inside a method body, have no caller to supply them
   and are granted the whole domain. The escape check holds the declaration

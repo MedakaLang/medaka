@@ -9,7 +9,10 @@
 #   1. FORMAT: `medaka fmt --check` — aborts if any file differs from its formatted form.
 #   2. LINT:   ONE `medaka lint --cache --internal` process over the staged .mdk plus
 #      the $CROSS_ROOTS project roots (the roots feed the cross-file scan that a
-#      per-staged-file pass cannot do; `--cache` makes them a replay). Which rules
+#      per-staged-file pass cannot do; `--cache` makes them a replay). When a
+#      staged file lies outside the roots, every other tracked .mdk outside them
+#      and test/ is linted too, so a copy of a function that is already committed
+#      is found however the commits are cut (MedakaLang/medaka#5335). Which rules
 #      are checked, and how, is read from the binary's own registry
 #      (`medaka lint --list-rules --names --ratchet=... --tier=...`), never listed
 #      here. `--internal` also switches on the internal-scope rules, which a
@@ -24,8 +27,9 @@
 #      findings, block the commit: an unstaged edit elsewhere is not this commit's.
 #      A staged file outside the $CROSS_ROOTS is refused only for the cross-file
 #      findings its commit adds: a cross-file error involving it that the lint of
-#      a parent's blobs prints too (same line once :LINE:COL is removed) is passed
-#      over with one stderr line, and a file new at HEAD has no earlier errors.
+#      a parent's blobs prints too (at any line, and naming at least the same
+#      files) is passed over with one stderr line, and a file new at HEAD has no
+#      earlier errors. One that involves no staged file is not reported.
 #      The parents are HEAD and, in a merge, each commit being merged in
 #      (test/precommit_cross_ratchet.awk; MedakaLang/medaka#5585). A cross-file
 #      error between files inside the roots, and any error outside the cross-file
@@ -120,9 +124,9 @@ LINT_BASELINE_FILE="test/lint_baseline.toml"
 LINT_EXEMPT_FILE="test/lint_path_exempt.toml"
 # Roots of the project-wide cross-file scan. Narrower than the per-file check on
 # purpose: the other projects carry cross-file findings that are not yet drained
-# (#2881), so scanning them whole would block every commit. A staged file outside
-# the roots is scanned too, and refused only for cross-file errors that no parent
-# of the commit already has.
+# (#2881), so holding them to zero would block every commit. A staged file outside
+# the roots is compared with the rest of the tracked tree, and refused only for
+# cross-file errors that no parent of the commit already has.
 CROSS_ROOTS="compiler stdlib sqlite"
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -199,7 +203,8 @@ fi
 ALL_GATED="$LINT_DENY"
 ONLY_RULES="$LINT_ONLY"
 
-# Targets: the cross-file roots, plus each staged file that lies outside them.
+# Targets: the cross-file roots, plus each staged file that lies outside them,
+# plus, when there is one, the tracked files outside them that are not staged.
 lintfiles=""
 for f in $files; do
   [ -f "$f" ] && lintfiles="$lintfiles $f"
@@ -219,6 +224,19 @@ for f in $lintfiles; do
     outfiles="$outfiles $f"
   fi
 done
+others=""
+if [ -n "$outfiles" ]; then
+  # The pathspecs are relative to the directory git runs in, so ask from the root.
+  others="$(
+    set -- '*.mdk' ':(exclude)test/**'
+    for r in $CROSS_ROOTS; do set -- "$@" ":(exclude)$r/**"; done
+    cd "$ROOT" && git ls-files -- "$@" | while IFS= read -r f; do
+      case "$lintfiles " in *" $f "*) continue ;; esac
+      [ -f "$f" ] && printf ' %s' "$f"
+    done
+  )"
+  targets="$targets$others"
+fi
 
 lintout="$(mktemp)"
 lintErr="$(mktemp)"
@@ -240,7 +258,8 @@ if [ -n "$lintfiles" ]; then
     ratchet="$ROOT/test/precommit_cross_ratchet.awk"
     passed=""
     if [ -f "$ratchet" ]; then
-      decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " -v headfile= -v prefix= \
+      decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " -v others="$others " \
+        -v headfile= -v prefix= \
         -f "$ratchet" "$lintout")"
       involved="$(printf '%s\n' "$decide" | sed -n 's/^I //p' | sort -u)"
       if [ -n "$involved" ]; then
@@ -267,7 +286,7 @@ if [ -n "$lintfiles" ]; then
             fi
           done
           [ -n "$headtargets" ] || continue
-          headtargets="$(for r in $CROSS_ROOTS; do [ -d "$ROOT/$r" ] && printf ' %s' "$r"; done)$headtargets"
+          headtargets="$(for r in $CROSS_ROOTS; do [ -d "$ROOT/$r" ] && printf ' %s' "$r"; done)$headtargets$others"
           # shellcheck disable=SC2086
           "$MEDAKA" lint --cache --internal --baseline="$ROOT/$LINT_BASELINE_FILE" \
             --exempt="$ROOT/$LINT_EXEMPT_FILE" --only="$ONLY_RULES" --deny="$ALL_GATED" \
@@ -276,7 +295,7 @@ if [ -n "$lintfiles" ]; then
           headprefixes="$headprefixes $headdir/$pn/"
         done
         if [ -n "$headouts" ]; then
-          decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " \
+          decide="$(awk -v staged="$lintfiles " -v outroot="$outfiles " -v others="$others " \
             -v headfile="$headouts" -v prefix="$headprefixes" -f "$ratchet" "$lintout")"
         fi
       fi
@@ -304,6 +323,11 @@ if [ -n "$lintfiles" ]; then
       echo "  rule's count may only fall below its row in $LINT_BASELINE_FILE):" >&2
       printf '%s\n' "$blocking" | while IFS= read -r f; do [ -n "$f" ] && echo "      $f" >&2; done
       grep -q '^error: ' "$lintout" || cat "$lintErr" "$lintout" | sed 's/^/      /' | head -20 >&2
+      if sed -n '/^cross-file:$/,$p' "$lintout" | grep -q '^error: '; then
+        echo "" >&2
+        echo "  A function body that another file already has: move it to a module both" >&2
+        echo "  import. Splitting the commit does not help; committed copies count." >&2
+      fi
       echo "" >&2
       echo "  See findings:  medaka lint --internal --baseline=$LINT_BASELINE_FILE --exempt=$LINT_EXEMPT_FILE --only=$ONLY_RULES$lintfiles" >&2
       echo "  If intentional, silence inline with a directive comment above the site:" >&2
@@ -429,8 +453,7 @@ FAIL $(basename "$lf")"
       echo "" >&2
       printf '%s\n' "$lexout" | grep -E '^(FAIL|no golden)' | sed 's/^/    /' >&2
       echo "" >&2
-      echo "  Recapture (per module — the bare form only reaches the fixed 13-module gate" >&2
-      echo "  corpus, which may not include the module(s) above):" >&2
+      echo "  Recapture:" >&2
       for lfn in $lexfail_names; do
         echo "      sh test/capture_goldens.sh --frozen lextok --only $lfn" >&2
       done

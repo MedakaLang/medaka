@@ -536,6 +536,85 @@ main =
   println "done"
 EOF2
 check_target_refusal net-via 'T-TARGET-CAPABILITY main.mdk 5:0 `main` performs <Net> via `main → fetchIt → lookup`, and the target `wasmgc/browser-worker` does not grant Net' "$WORK/target-net-via/netmod.mdk"
+# The same for diagnostics of every other kind (#2470): the editor's squiggles
+# (`analyze`) and the Run button (`compile`) show one report, and it is the one native
+# `check --json` gives. One process compiles every program, so a report one program
+# leaves behind shows in the next. A `main` that is a function is not here: the
+# playground marks its head, and `medaka` its body.
+PARITY="$WORK/parity"
+parity_case() { mkdir -p "$PARITY/$1"; printf '%s\n' "$2" > "$PARITY/$1/codes"; cat > "$PARITY/$1/main.mdk"; }
+parity_case parse 'P-PARSE' <<'EOF2'
+main = println (1 +
+EOF2
+parity_case type 'T-TYPE-MISMATCH' <<'EOF2'
+main = println ("a" ++ 1)
+EOF2
+parity_case unbound 'R-UNBOUND' <<'EOF2'
+main = println (lenght [1, 2])
+EOF2
+parity_case derive 'R-CANNOT-DERIVE' <<'EOF2'
+newtype Metres = Metres Int deriving (Num)
+
+main = println 1
+EOF2
+parity_case warning 'W-NONEXHAUSTIVE' <<'EOF2'
+f : Option Int -> Int
+f o = match o
+  Some n => n
+
+main = println (f (Some 1))
+EOF2
+parity_case error-then-warning 'T-NO-IMPL W-NONEXHAUSTIVE' <<'EOF2'
+data H = H
+
+f : Option Int -> Int
+f o = match o
+  Some n => n
+
+main = H
+EOF2
+parity_case clean '' <<'EOF2'
+main = println 1
+EOF2
+for dir in "$PARITY"/*/; do
+  "$ROOT/medaka" check --json --target wasmgc/browser-worker "${dir}main.mdk" >"${dir}native.json" 2>"${dir}native.err"
+done
+cat > "$WORK/parity.mjs" <<'EOF2'
+import fs from 'node:fs';
+import path from 'node:path';
+const [root, cases] = process.argv.slice(2);
+const pg = await import(path.join(root, 'playground/compile.mjs'));
+const dist = path.join(root, 'playground/dist');
+const read = (name) => fs.readFileSync(path.join(dist, name), 'utf8');
+const wasm = await pg.loadCompiler(path.join(dist, 'playground.wasm'));
+const stdlib = { runtime: read('runtime.mdk'), core: read('core.mdk') };
+// Every field of every diagnostic, apart from the directory of its file.
+const report = (d) => JSON.stringify((d ? d.files : []).filter((f) => f.diagnostics.length)
+  .map((f) => [path.basename(f.file), f.diagnostics.map((x) => Object.entries(x).sort())]));
+let bad = 0;
+const names = fs.readdirSync(cases).sort();
+for (const name of names) {
+  const dir = path.join(cases, name);
+  const source = fs.readFileSync(path.join(dir, 'main.mdk'), 'utf8');
+  const native = JSON.parse(fs.readFileSync(path.join(dir, 'native.json'), 'utf8'));
+  const codes = native.files.flatMap((f) => f.diagnostics.map((d) => d.code)).join(' ');
+  const want = fs.readFileSync(path.join(dir, 'codes'), 'utf8').trim();
+  const got = { compile: await pg.compile(source, { wasm, stdlib }), analyze: await pg.analyze(source, { wasm, stdlib }) };
+  const wrong = [];
+  if (codes !== want) wrong.push(`native reports [${codes}], not [${want}]`);
+  for (const [mode, r] of Object.entries(got))
+    if (report(r.diagnostics) !== report(native)) wrong.push(`${mode}: ${report(r.diagnostics)}\n    native: ${report(native)}`);
+  if (got.compile.ok !== got.analyze.ok) wrong.push(`compile ok=${got.compile.ok}, analyze ok=${got.analyze.ok}`);
+  if (wrong.length) { bad++; console.log(`${name}: ${wrong.join('\n  ')}`); }
+}
+console.log(`diagnostic parity: ${names.length} programs, ${bad} differ`);
+process.exit(bad || !names.length ? 1 : 0);
+EOF2
+checks=$((checks + 1))
+node "$WORK/parity.mjs" "$ROOT" "$PARITY" || bad "playground diagnostics differ from native check"
+# The editor maps those ranges onto its own offsets.
+checks=$((checks + 1))
+node "$ROOT/playground/squiggle_test.mjs" >"$WORK/squiggle.out" 2>&1 || { bad "squiggle_test.mjs failed"; cat "$WORK/squiggle.out"; }
 # The compiler wasm's first run in a browser is baseline-tier (Liftoff), whose frames are
 # several times larger than optimized ones, and a browser worker gives ~1 MB of stack. A
 # program that imports `async` once overflowed it (`sealMethodReturnGoals` in

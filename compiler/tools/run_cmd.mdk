@@ -7,7 +7,7 @@ import tools.run_finish.{
 }
 import tools.run_cache.{
   CachedRun(..), runCacheDir, runCacheKey, framedFields, binaryIdentity,
-  readCachedRun, writeCachedRun
+  readCachedRun, writeCachedRun, machinePlaces
 }
 import tools.vm_run.{PreparedVm(..), runPreparedVm}
 import tools.vm_test_probe.{executeVmProbe, writeVmProbe}
@@ -32,7 +32,7 @@ import support.timer.{
   perfEnabled, now, emitPhase, emitPhaseAO, allocSnap, emitTotal, perfArm,
   emitAbortTotal, perfSinkOn
 }
-import list.{last, take}
+import list.{last, take, unique}
 import driver.profile_select.{carryVerbProfile}
 import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{
@@ -40,29 +40,28 @@ import tools.target_check.{
 }
 import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{
-  RunPolicy, readPolicy, policyFileBounds, policyRemarks, absoluteIn,
-  policyProfile
+  RunPolicy, readPolicy, policyFileBounds, policyRemarks, loadedRemarks,
+  machineRemarks, absoluteIn, policyProfile
 }
-import support.path.{hostTextAt}
+import support.path.{hostTextAt, joinPath}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..), programIsCore}
-import frontend.parser.{parseResult}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
   heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
-  LoadedDecls, loadedSourceOf, loadedSourceDigest, readSourceE
+  LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
 }
-import driver.front_gate.{cliStdlibExports, ppParseError}
+import driver.front_gate.{cliStdlibExports, loadFailureText}
 import driver.diagnostics.{
-  loadErrorText, preludeDriveInputs, frontEnd, FrontProgram(..), frontNamedFile,
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), ppDiagCliLines,
-  ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..), Severity(..),
-  flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf,
-  siblingPairsAt, readFileSafe, diagIsError, diagIsWarn, residualOrGeneric,
-  mainEntryError, relDiagTriple
+  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
+  FrontPolicy(..), FrontOutput(..), ppDiagCliLines, ppDiagBuckets,
+  diagOfTypeError, srcLinesArr, Diag(..), Severity(..), flushRunEnvelope,
+  readDiagSrc, mkDiag, emitOverrideNotes, siblingPairsOf, siblingPairsAt,
+  readFileSafe, diagIsError, diagIsWarn, residualOrGeneric, mainEntryError,
+  relDiagTriple
 }
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
@@ -421,7 +420,8 @@ keepRun (Some (dir, key)) warnings prepared =
       object = prepared.bytes,
     }
 
--- Prints what `policyRemarks` says about the policy the run is held to.
+-- Prints what `policyRemarks` says about the policy the run is held to, and
+-- what `machineRemarks` says about it and this install.
 remarkPolicy : Option String -> RunPolicy -> <IO> Unit
 remarkPolicy entry policy =
   let absolute = match currentDir ()
@@ -429,7 +429,25 @@ remarkPolicy entry policy =
     Err _ => path => path
   each
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
-    (policyRemarks absolute entry policy)
+    (policyRemarks absolute entry policy
+      ++ machineRemarks absolute (machinePlaces ()) policy)
+
+-- Prints what `loadedRemarks` says about [paths], the files the program was
+-- loaded from, without its [entry], which `policyRemarks` speaks of.
+remarkLoaded : String -> List String -> RunPolicy -> <IO> Unit
+remarkLoaded entry paths policy =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  let others = filter (path => absolute path /= absolute entry) paths
+  each
+    (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
+    (loadedRemarks absolute others policy)
+
+-- The manifests of the directories [roots] that have one.
+manifestsOf : List String -> <IO> List String
+manifestsOf roots =
+  filter fileExists (unique (map (root => joinPath root "medaka.toml") roots))
 
 -- The runtime's entry that hands a profile to the kernel
 -- (runtime/medaka_rt.c): "" when the profile holds the process, "elsewhere"
@@ -519,7 +537,8 @@ prepareInvocation invocation sourcesMatch argv =
       rejected
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
-      let isStdin = rawTarget == "-"
+      -- `/dev/stdin` is read the way `-` is, never as a file (`readOnceFault`).
+      let isStdin = rawTarget == "-" || rawTarget == stdinPath
       let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
@@ -587,13 +606,11 @@ prepareInvocation invocation sourcesMatch argv =
         match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
-            match readSourceE target
+            match readTargetE target
               Err (Some reason) if fileExists target =>
                 runAbort "medaka run: \{target}: \{reason}"
               _ => ()
-            let _ =
-              orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
-            runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)
+            runAbort (loadFailureText stdlibDir tsrc target lerr)
             panic "unreachable"
           Ok (mp, notes) =>
             if not jsonMode then emitOverrideNotes notes
@@ -601,6 +618,10 @@ prepareInvocation invocation sourcesMatch argv =
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
+      match (invocation, terms.policy)
+        (UserRun, Some held) if not jsonMode =>
+          remarkLoaded target (map snd pathMap ++ manifestsOf roots) held
+        _ => ()
       -- A prelude-shaped entry meets the prelude it is run over in the check, so
       -- one with no `main` to run is refused for that first, as `build` does.
       if any (entry => programIsCore (snd entry)) (last mods) then
@@ -677,9 +698,7 @@ prepareInvocation invocation sourcesMatch argv =
             seedRun runAbort drive prelude ownedStdlib modsWithPath modsD
           let perfTLoad = now ()
           emitPhase perfOn "load" (perfTLoad - perfT0) target
-          let program = match modsWithPath
-            [m] => frontNamedFile m
-            _ => FrontGraph modsWithPath modsD
+          let program = frontNamedProgram modsWithPath modsD
           let executionDriver =
             EntryKey { moduleId = "async", binding = "runMain" }
           let frontOf drove =

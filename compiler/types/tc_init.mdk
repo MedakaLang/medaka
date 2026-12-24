@@ -49,7 +49,7 @@ import frontend.ast.{
   isUnminted,
   patBoundNames,
 }
-import list.{last, span}
+import list.{indexed, last, span}
 import map as M
 import string.{nextChar, split, startCursor, stripPrefix}
 import support.ordmap.{
@@ -63,8 +63,8 @@ import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
 import types.route_key.{implRouteKeyWord}
 import types.tc_env.{
-  ceRowIface, ceRowMethods, ceRowSupers, ieRowTriple, ieRowsAll, ieScopedFor,
-  methodRowIface
+  ceRowIface, ceRowMethods, ceRowSupers, ieRowTriple, ieRowsRequiring,
+  ieScopedFor, methodRowIface
 }
 import types.tc_types.{
   ClassEnv(..),
@@ -514,7 +514,7 @@ dispatchClosureOf envs mid =
             (map (q => ifaceIdentity q.requireOrigin q.requireHead) reqs)
             acc)
       withSupers
-      (ieRowsAll (ieScopedFor mid envs envs.deImpls))
+      (ieRowsRequiring (ieScopedFor mid envs envs.deImpls))
   M.foldWithKey
     (acc k _ => omInsert k (closureFrom steps [k] omEmpty []) acc)
     omEmpty
@@ -709,9 +709,41 @@ localMethodNames (_ :: rest) acc = localMethodNames rest acc
 
 -- ── the graph ────────────────────────────────────────────────────────────────
 
+-- The initialisation graph of a module's declarations: every node, with its mentions.
 export
 initGraphOf : InitInputs -> InitGraph
-initGraphOf inputs =
+initGraphOf = graphBy (w defaults _ raw => walkNodes w defaults 0 raw [])
+
+-- `initGraphOf` with the nodes no initialised value reaches left out, their bodies never
+-- walked.  The rules and the order are the whole graph's: both depend only on the nodes
+-- the values reach (`orderOf`, `valueReach`).
+export
+initValueGraphOf : InitInputs -> InitGraph
+initValueGraphOf = graphBy walkReached
+
+-- Whether [decls] bind a top-level name with no parameter, `main` aside: a module that
+-- binds none has no value to order or to check.
+export
+bindsValue : List Decl -> Bool
+bindsValue = any bindsValueHere
+
+bindsValueHere : Decl -> Bool
+bindsValueHere (DAttrib _ d) = bindsValueHere d
+bindsValueHere (DFunDef _ n [] _ _ _) = n /= "main"
+bindsValueHere (DLetGroup _ binds) =
+  any
+    (b => match b
+      LetBind n clauses _ _ => n /= "main" && any isNullaryClause clauses)
+    binds
+bindsValueHere _ = False
+
+isNullaryClause : FunClause -> Bool
+isNullaryClause (FunClause ps _) = isEmptyL ps
+
+graphBy : (InitWalk -> OrdMap (List LocalDefault) -> OrdMap Unit -> List RawNode -> List InitNode) ->
+  InitInputs ->
+  InitGraph
+graphBy walkOver inputs =
   let raw = map (classify inputs) (rawNodes inputs.iiDecls)
   let impls = filter (n => n.rnodeKind == ImplNode) raw
   let w = InitWalk {
@@ -740,20 +772,21 @@ initGraphOf inputs =
     iwLocalMethods = localMethodNames inputs.iiDecls omEmpty,
   }
   let defaults = localDefaults inputs.iiDecls omEmpty
+  let notInitialised =
+    fold
+      (acc n =>
+        if n.rnodeArity == 0
+          && n.rnodeKind /= ImplNode
+          && (omHasKey n.rnodeName inputs.iiExempt
+            || omHasKey n.rnodeName inputs.iiConstrained) then
+          omInsert n.rnodeName () acc
+        else
+          acc)
+      omEmpty
+      raw
   InitGraph {
-    igraphNodes = walkNodes w defaults 0 raw [],
-    igraphNotInitialised =
-      fold
-        (acc n =>
-          if n.rnodeArity == 0
-            && n.rnodeKind /= ImplNode
-            && (omHasKey n.rnodeName inputs.iiExempt
-              || omHasKey n.rnodeName inputs.iiConstrained) then
-            omInsert n.rnodeName () acc
-          else
-            acc)
-        omEmpty
-        raw,
+    igraphNodes = walkOver w defaults notInitialised raw,
+    igraphNotInitialised = notInitialised,
     igraphImplWords =
       fold (acc n => addSteps n.rnodeWord [n.rnodeName] acc) omEmpty impls,
   }
@@ -879,26 +912,57 @@ walkNodes : InitWalk ->
 walkNodes w defaults k0 xs0 acc0 = go k0 xs0 acc0
   where
     go _ [] acc = reverseL acc
-    go k (n :: rest) acc =
-      let own = walkBodies w n.rnodeBodies []
-      let mentions =
-        if n.rnodeKind == ImplNode then
-          let ds = optionOr [] (omLookup n.rnodeKey defaults)
-          walkBodies w (map (d => (d.ldParams, d.ldBody)) ds) own
-        else
-          own
-      go
-        (k + 1)
-        rest
-        (InitNode {
-            inodeName = n.rnodeName,
-            inodeLabel = n.rnodeLabel,
-            inodeKind = n.rnodeKind,
-            inodeOrder = k,
-            inodeLoc = n.rnodeLoc,
-            inodeMentions = reverseL mentions,
-          }
-          :: acc)
+    go k (n :: rest) acc = go (k + 1) rest (walkNode w defaults (k, n) :: acc)
+
+-- The walked nodes of [raw] an initialised value reaches, the values included, in source
+-- order; [notInitialised] names the value nodes that are never initialised.
+walkReached : InitWalk ->
+  OrdMap (List LocalDefault) ->
+  OrdMap Unit ->
+  List RawNode ->
+  List InitNode
+walkReached w defaults notInitialised raw = go (map fst roots) omEmpty empty
+  where
+    named = map (kn => ((snd kn).rnodeName, kn)) (indexed raw)
+    byName = fold addNamed omEmpty (reverseL named)
+    addNamed acc (name, kn) =
+      omInsert name (kn :: optionOr [] (omLookup name acc)) acc
+    roots =
+      filter
+        ((name, (_, n)) =>
+          n.rnodeKind == ValueNode && not (omHasKey name notInitialised))
+        named
+    go [] _ walked = M.values walked
+    go (name :: rest) seen walked
+      | omHasKey name seen = go rest seen walked
+      | otherwise =
+        let nodes =
+          map (walkNode w defaults) (optionOr [] (omLookup name byName))
+        go
+          (fold pushTargets rest nodes)
+          (omInsert name () seen)
+          (fold (acc n => M.insert n.inodeOrder n acc) walked nodes)
+    pushTargets work n =
+      fold (acc m => m.mentionTarget :: acc) work n.inodeMentions
+
+-- The node at place [k] of its module with its body's mentions.
+walkNode : InitWalk -> OrdMap (List LocalDefault) -> (Int, RawNode) -> InitNode
+walkNode w defaults (k, n) =
+  let own = walkBodies w n.rnodeBodies []
+  let mentions =
+    if n.rnodeKind == ImplNode then
+      let ds = optionOr [] (omLookup n.rnodeKey defaults)
+      walkBodies w (map (d => (d.ldParams, d.ldBody)) ds) own
+    else
+      own
+  InitNode {
+    inodeName = n.rnodeName,
+    inodeLabel = n.rnodeLabel,
+    inodeKind = n.rnodeKind,
+    inodeOrder = k,
+    inodeLoc = n.rnodeLoc,
+    inodeMentions = reverseL mentions,
+  }
 
 walkBodies : InitWalk ->
   List (List Pat, Expr) ->

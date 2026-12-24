@@ -82,7 +82,7 @@ ok
 ```
 
 `medaka manifest` prints that element as it is, and the same text is a legal
-`--allow` entry, so a manifest always round-trips through `check-policy`:
+`--allow` entry:
 
 ```
 $ medaka manifest notes.mdk --fn countNotes
@@ -93,6 +93,12 @@ $ medaka check-policy notes.mdk --allow FileRead=notes.txt --fn countNotes
 accepted. countNotes requires only <FileRead "notes.txt">
    no sample run: 'countNotes' is not a String -> String entry
 ```
+
+`--allow` reads a comma between entries and one element in each, so an element
+that holds a comma goes in quotes (`--allow 'FileRead="a,b"'`), and a list of
+the manifest is an entry for each element (`FileRead=a,FileRead=b`). It does
+not read the manifest's list brackets or its escapes; a policy file for
+`medaka run --policy` takes a manifest's text as it is.
 
 ## Named arguments
 
@@ -345,9 +351,10 @@ the program is checked. Only the name is judged, never the address it leads to.
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
 
-- The runtime checks the path, and the operating system then opens it. A
-  symlink swapped inside `cfg/` between those two steps can reach a file
-  outside it.
+- On macOS, and under the tree evaluator, the runtime checks the path and the
+  operating system then opens it. A symlink swapped inside `cfg/` between
+  those two steps can reach a file outside it. On Linux a built binary and
+  `medaka run` judge the file the call opened.
 - A function called again reads its bound again. If it put a link under its
   own bound on one call, its next call is bounded by what the link then names,
   and by the bounds around it, `main`'s included. Making or moving a link

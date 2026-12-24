@@ -15,6 +15,7 @@ aliasNode : TabKey -> String
 aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
 aliasNormalMethod : List (TabKey, (List String, Ty)) -> IfaceMethod -> IfaceMethod
 aliasNormalRequire : List (TabKey, (List String, Ty)) -> Require -> Require
+aliasesNamingAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List String, Ty))
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
 ambiguousExportRows : String -> Map String (List (String, String)) -> List (String, List String)
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
@@ -49,9 +50,9 @@ declEnvOwnerModules : List DeclEnvModule -> Map String (List String) -> Map Stri
 declEnvReachGo : Map String (List String) -> List DeclEnvModule -> Map String (Map String Unit) -> Map String (Map String Unit)
 declEnvReachIndex : List DeclEnvModule -> Map String (Map String Unit)
 declEnvReachSeed : String -> Map String Unit
-declEnvRowAtomEntries : GraphCtx -> List Decl -> List (TabKey, List (List Atom))
-declEnvRowAtomsChain : GraphCtx -> List DeclEnvModule -> (Map String (List (TabKey, List (List Atom))), Map String (Map String (List (TabKey, List (List Atom))))) -> (Map String (List (TabKey, List (List Atom))), Map String (Map String (List (TabKey, List (List Atom)))))
-declEnvRowAtomsEntries : GraphCtx -> Int -> DeclEnvModule -> List (TabKey, List (List Atom))
+declEnvRowAtomEntries : GraphCtx -> List (TabKey, List Polarity) -> List Decl -> List (TabKey, List (Option (List Atom)))
+declEnvRowAtomsChain : GraphCtx -> Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))) -> List DeclEnvModule -> (Map String (List (TabKey, List (Option (List Atom)))), Map String (Map String (List (TabKey, List (Option (List Atom)))))) -> (Map String (List (TabKey, List (Option (List Atom)))), Map String (Map String (List (TabKey, List (Option (List Atom))))))
+declEnvRowAtomsEntries : GraphCtx -> Map String (List (TabKey, List Polarity), Map String (List (TabKey, List Polarity))) -> Int -> DeclEnvModule -> List (TabKey, List (Option (List Atom)))
 declEnvRowKindEntries : GraphCtx -> Int -> DeclEnvModule -> List (TabKey, List Kind) -> List (TabKey, List Kind)
 declEnvRowsFrom : GraphCtx -> Int -> List (String, List Decl) -> List DeclEnvModule
 declEnvSeedChain : GraphCtx -> List DeclEnvModule -> DeclEnvSeedAcc -> DeclEnvSeedAcc
@@ -65,6 +66,7 @@ dedupBinders : List (String, Param) -> List (String, Param) -> List (String, Par
 definerPairsOf : String -> Map String (List (String, String)) -> List (String, String)
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
 directInterfaceDecls : List Decl -> List Decl
+drivenPrelude : List Decl -> List (String, List Decl) -> List Decl
 emitCyclicAliasErrors : ModuleCtx -> List Decl -> List (TabKey, (List String, Ty)) -> List String -> Unit
 existentialCells : ModuleCtx -> List (String, KindAnn) -> List (String, Ref Authvar)
 fieldNameOf : Field -> String
@@ -72,19 +74,21 @@ firstRowPerName : Map String Unit -> List (String, (String, String)) -> List (St
 freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) -> ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
 groupDefinerPairs : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
+hasEffectParam : Decl -> Bool
 headAnnotTy : ModuleCtx -> Ty -> Mono
 ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
 implHeadScope : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
-inferParamRowAtoms : GraphCtx -> List String -> List Variant -> List (List Atom)
+inferParamRowAtoms : GraphCtx -> List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List (Option (List Atom))
 installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
 instantiateSigTracked : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars, Option EffRow)
 intersectDeclAtoms : GraphCtx -> List (List Atom) -> List Atom
 isAliasDecl : Decl -> Bool
 isDirectInterfaceDecl : Decl -> Bool
+isEffectKind : Option KindAnn -> Bool
 kauthCells : List String -> List Kind -> List Mono -> List (String, Ref Authvar)
 kindIsDeclared : Kind -> Bool
-krowArgVarAtoms : GraphCtx -> List Kind -> List (List Atom) -> List Ty -> List (String, List Atom)
+krowArgVarAtoms : GraphCtx -> List Kind -> List (Option (List Atom)) -> List Ty -> List (String, List Atom)
 krowRows : List String -> List Kind -> List Mono -> List (String, Ref Effvar)
 ktypeTvs : List String -> List Kind -> List Mono -> List (String, Mono)
 loadDataUniverse : ModuleCtx -> Int -> Unit
@@ -106,9 +110,9 @@ overlayNamesOf : Decl -> List String
 overlayUnattributed : Decl -> Decl
 padCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
 paramEtbl : List String -> List Kind -> List Mono -> SigVars
-paramRowAtomOccs : GraphCtx -> String -> Ty -> List (List Atom)
-paramRowAtomsFor : GraphCtx -> String -> List String -> List EffAtomTy -> List (List Atom)
-paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (List Atom))
+paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (Option (List Atom)))
+performedAtoms : GraphCtx -> List (Polarity, List EffAtomTy) -> Option (List Atom)
+performedLabels : (Polarity, List EffAtomTy) -> Option (List EffAtomTy)
 pickNumLitRow : IfaceRef -> String -> List MethodSchemeRow -> Option MethodSchemeRow
 privateModuleExports : Map String Unit -> List Decl -> ModuleBindings -> List (String, ExportBinding) -> List (String, ExportBinding)
 pubTopFnNames : List Decl -> List String
@@ -119,7 +123,7 @@ recordDeclKindsAs : ModuleCtx -> Option (TabKey, List Kind) -> Decl -> Unit
 recordDeclaredKinds : ModuleCtx -> Decl -> Unit
 recordExistentials : GraphCtx -> List (String, Ref Authvar) -> Unit
 recordParamKinds : ModuleCtx -> TyConOrigin -> String -> List Kind -> Unit
-recordParamRowAtoms : ModuleCtx -> TyConOrigin -> String -> List (List Atom) -> Unit
+recordParamRowAtoms : ModuleCtx -> TyConOrigin -> String -> List (Option (List Atom)) -> Unit
 recordSolvedKinds : ModuleCtx -> TyConOrigin -> String -> Option (TabKey, List Kind) -> Unit
 reexportDefiners : Map String (List (String, (String, String))) -> List UsePath -> List (String, (String, String))
 reexportDefinersOf : Map String (List (String, (String, String))) -> UsePath -> List (String, (String, String))
@@ -128,14 +132,14 @@ registerAllDataGo : TcEnv -> List Decl -> TcEnv
 registerAllDataScoped : TcEnv -> List Decl -> List Decl -> TcEnv
 registerData : TcEnv -> Decl -> TcEnv
 registerDeclsAliasesFirst : TcEnv -> List Decl -> TcEnv
-registerNamedFieldVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List Variant -> List (List (String, KindAnn)) -> Unit
-registerNamedFieldVariantsGo : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List Variant -> List (List (String, KindAnn)) -> Unit
-registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List String -> List Kind -> List (String, KindAnn) -> List Field -> Unit
+registerNamedFieldVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List String -> List Variant -> List (List (String, KindAnn)) -> Unit
+registerNamedFieldVariantsGo : ModuleCtx -> TyConOrigin -> String -> List String -> List Kind -> List String -> List Variant -> List (List (String, KindAnn)) -> Unit
+registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List String -> List Kind -> List String -> List (String, KindAnn) -> List Field -> Unit
 registerVariants : TyConOrigin -> TcEnv -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
 reportsAlias : ModuleCtx -> TabKey -> Bool
-restAtoms : List (List Atom) -> List (List Atom)
+restAtoms : List (Option (List Atom)) -> List (Option (List Atom))
 rowArgAtomsApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String -> List Ty -> Option (List (String, List Atom))
 rowArgAtomsIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Atom)
 rowArgAtomsVarApp : ModuleCtx -> List (String, List Kind) -> String -> List Ty -> Option (List (String, List Atom))
@@ -152,11 +156,13 @@ sigVarsForWith : ModuleCtx -> Ty -> List String -> List (String, Param) -> SigVa
 sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
 signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, List String, List (String, Param))
 signatureTypes : Ty -> List Ty
+slotAtoms : List String -> List Atom -> List (Option (List Atom)) -> List (String, List Atom)
 stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
 takeUntilInclusiveS : String -> List String -> List String
 topFnNamesUnder : ExportView -> List Decl -> List String
+topValueNamesUnder : ExportView -> List Decl -> List String
 tyAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
 tyAliasNormalFormKids : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty
 tyConNamesInConstraint : Constraint -> List String
@@ -164,6 +170,7 @@ tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
 tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlocatedTy : Ty -> Ty
-withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
+valuesAmong : List String -> ExportView -> List Decl -> List String
+withDeclParamKinds : ModuleCtx -> List Decl -> List (String, List Decl) -> (List Decl -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 writtenMono : ModuleCtx -> Ty -> Mono

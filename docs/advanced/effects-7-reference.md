@@ -11,9 +11,8 @@ where the system is known not to express something yet.
 | `f : A -> B` | pure function, the row is `<>` | [I](effects-1-rows.md) |
 | `f : A -> <IO> B` | may perform any of the twelve host labels | [I](effects-1-rows.md) |
 | `f : A -> <Stdout, Clock> B` | may perform exactly those labels | [I](effects-1-rows.md) |
-| `v : <Stdout> Int` | a value whose computation performs `Stdout` | [I](effects-1-rows.md) |
-| `v : <> Int` | a value computed purely (checked) | [I](effects-1-rows.md) |
-| `v : Int` | a value; its row is inferred, not promised | [I](effects-1-rows.md) |
+| `v : Int`, `v : <> Int` | a top-level value, which is computed purely: one whose computation performs an effect is refused | [I](effects-1-rows.md) |
+| `main : <Stdout> Unit` | the entry, the one value that may carry a row | [I](effects-1-rows.md) |
 | `f : (a -> <e> b) -> <e> b` | performs whatever the callback performs | [II](effects-2-polymorphism.md) |
 | `f : … -> <Stdout \| e> b` | `Stdout`, plus the callback's row | [II](effects-2-polymorphism.md) |
 | `f : … -> <e \| e2> b` | the join of two independent rows | [II](effects-2-polymorphism.md) |
@@ -68,7 +67,6 @@ The first words of each message, and where the rule behind it is explained.
 | `` unknown effect `…` `` | a label nobody declared | [III](effects-3-labels.md) |
 | `` ambiguous effect label: `…` is declared by both … `` | two modules' labels with one spelling in scope | [III](effects-3-labels.md) |
 | `` foreign declaration `…` does not name the `FFI` effect `` | an `extern` without `FFI` | [III](effects-3-labels.md) |
-| `` foreign declaration `…` redeclares a built-in with a narrower effect row `` | a catalog name redeclared too narrowly | [III](effects-3-labels.md) |
 | `invalid effect parameter on <…>` | a written element the domain refuses: an empty element, or more than 16 members | [IV](effects-4-authority.md) |
 | `` `…` reaches "…" where only … is admitted `` | a body under a named authority reaches a value it did not derive from it | [IV](effects-4-authority.md) |
 | `` `…` reaches … where its declared bound admits only … `` | a returned value, constructor or existential exceeds a written bound | [IV](effects-4-authority.md), [V](effects-5-data.md) |
@@ -124,11 +122,16 @@ search for.
   host before it looks it up, in lower case and without a final dot. Which
   address the name leads to is not checked. A URL given to `fetchText` is checked
   as it is written, and a redirect is followed only when the `Net` authority
-  leaves no URL out.
+  leaves no URL out. An IPv4 address is written as four decimal numbers: the
+  socket calls and `fetchText` refuse `127.1`, `010.0.0.1` and the other
+  spellings a resolver or a URL parser would read as an IPv4 address. An IPv6
+  address is judged as it is written, one that holds an IPv4 address included.
 - **An `Exec` bound says which program file starts, and nothing about what it
   does.** The runtime checks the real file, after the `PATH` search and with
-  links resolved. The started program is not confined. A file that something
-  else replaces between the check and the start is not caught.
+  links resolved. Under `medaka run --policy` and in a built binary on Linux
+  the kernel holds the started program to the run's own bounds
+  ([VIII](effects-8-threat-model.md)); elsewhere it is not confined. A file
+  that something else replaces between the check and the start is not caught.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 
 [What the Check Guarantees](effects-8-threat-model.md) lists these beside what

@@ -17,8 +17,8 @@
 # to run anywhere, always): every INLINE single-backtick span in the
 # agent-facing docs (AGENTS.md, .claude/skills/*/SKILL.md,
 # .claude/workstreams/*.md, .claude/ORCHESTRATING.md; plus, source-path-gated
-# only, docs/spec, docs/stdlib and test/*.sh gate prose — see the SCOPED-tier
-# comment below for what test/*.sh coverage does and does not catch) that is SHAPED like a
+# only, docs/spec, docs/stdlib and test/*.sh; plus the prose of gates and their
+# ledgers — see the tier comment below) that is SHAPED like a
 # Medaka code identifier — and requires it to appear somewhere in the actual
 # compiler/stdlib/runtime source.
 #
@@ -173,7 +173,21 @@ command -v grep >/dev/null 2>&1 || { echo "FAIL: grep not found"; exit 2; }
 #             same symbol-claiming agent-facing text — so it must not fall out
 #             of this gate on the way. (`docs/ops/*.md` is deliberately NOT a
 #             member, which is exactly why the dossier does not live there.)
-git ls-files 'AGENTS.md' '.claude/skills/*/SKILL.md' '.claude/workstreams/*.md' '.claude/ORCHESTRATING.md' \
+#             docs/design is in this tier by name, not whole: DESIGN_DOCS holds the
+#             contracts of subsystems that are built, whose API names a reader acts
+#             on. The other design docs record decisions, and name rejected
+#             spellings, removed code and unbuilt APIs by purpose. Read whole, the
+#             directory has 1,111 such names, and 139 under the SCOPED rule, so a
+#             ledger for it would excuse more than it checks.
+#             A design doc joins the list when what it describes is built.
+DESIGN_DOCS='docs/design/PROCESS-SUPERVISION.md docs/design/MCP-WORKER-PROTOCOL.md
+  docs/design/MCP-AGENT-SERVICE.md docs/design/HOST-AUTHORITY-DESIGN.md
+  docs/design/FILE-LINKS-DESIGN.md'
+for _doc in $DESIGN_DOCS; do
+  [ -f "$_doc" ] || { echo "FAIL: DESIGN_DOCS names $_doc, which does not exist"; exit 1; }
+done
+# shellcheck disable=SC2086  # DESIGN_DOCS is a list of paths
+git ls-files $DESIGN_DOCS 'AGENTS.md' '.claude/skills/*/SKILL.md' '.claude/workstreams/*.md' '.claude/ORCHESTRATING.md' \
                 '.claude/dossier/*.md' \
   > "$WORK/doc_files_broad.txt"
 # docs/stdlib/*.md (S-reference-lands, #2249) joins the SCOPED tier, not
@@ -186,21 +200,19 @@ git ls-files 'AGENTS.md' '.claude/skills/*/SKILL.md' '.claude/workstreams/*.md' 
 # fence itself has no source-path citation on the same line, so it is inert
 # under this tier; the surrounding prose that DOES cite `stdlib/X.mdk` is
 # what gets checked).
-# test/*.sh (#1574) joins the SCOPED tier, as a PARTIAL cover only. Shell-gate
-# prose (allowlist rows, ledger entries, tripwire premises) cites symbols to
-# constrain a future edit. BROAD is the wrong tier for it: measured on
-# origin/main (f2010e3ad) it gave 176 dead findings, mostly legitimate history
-# ("this used to read X") and placeholder names, while SCOPED gave 7, all
-# triaged. SCOPED counts a symbol only when the SAME LINE also cites a
-# compiler/stdlib/runtime source path, so it does NOT catch: a path on the
-# next or previous line, a backticked symbol with no path on its line, an
-# unbackticked symbol, a backticked glob such as `obUniv*`, a short or
-# single-case name (under 3 characters, or lacking either an uppercase or a
-# lowercase letter), or a `name:LINE` citation (the colon fails the
-# bare-identifier shape, so the name is never extracted). Those are the
-# shapes #1574's own two motivating instances took, so #1574 stays open.
-# Not scanned at all: test/*.txt ledgers, test/gates.toml prose, test/*.mdk.
-# Grep the tree for every symbol a gate comment names.
+# test/*.sh is in the SCOPED tier like docs/spec, and in the GATE tier below.
+#
+#   - GATE:   test/*.sh, test/gates.toml and the ledgers test/*.txt. Their prose
+#             (allowlist rows, ledger entries, tripwire premises) names symbols
+#             to constrain a future edit, so every backticked symbol in it is a
+#             claim, path or no path, and so is a glob such as `obUniv*`. Only
+#             comment lines count in a .sh or .toml file. A gate also names the
+#             symbols of the programs it writes, so a name that occurs in
+#             test/*.mdk or in the executable text of a test/*.sh resolves too.
+#             Not extracted: an unbackticked symbol (so nothing in the allowlist
+#             rows of test/registry_keying_ratchet.sh), a `name:LINE` citation, and
+#             a name under 3 characters or in a single case. test/*.mdk is not
+#             scanned.
 git ls-files 'docs/spec/*.md' 'docs/stdlib/*.md' 'test/*.sh' > "$WORK/doc_files_scoped.txt"
 
 # Coverage tripwire: fail loudly if the scoped list ever stops containing a
@@ -220,6 +232,16 @@ git ls-files 'compiler/*.mdk' 'stdlib/*.mdk' 'runtime/*.c' \
   | awk -F/ '{ print $NF }' | sort -u > "$WORK/src_basenames.txt"
 cat "$WORK/doc_files_broad.txt" "$WORK/doc_files_scoped.txt" > "$WORK/doc_files.txt"
 
+# The GATE tier, and a probe that must come out dead: a checker that stopped
+# reading this tier would otherwise pass.
+git ls-files ':(glob)test/*.sh' 'test/lib/*.sh' 'test/wasm/*.sh' 'test/gates.toml' ':(glob)test/*.txt' \
+  ':!:test/AGENT-DOC-SYMBOL-EXCEPTIONS.txt' ':!:test/DOC-LINK-EXCEPTIONS.txt' > "$WORK/gate_files.txt"
+GATE_PROBE="$WORK/gate_probe.sh"
+# The names are spelled in two halves: this file's own code is a place names resolve.
+printf '%s\n' '# The row keeps `noSuch''GateSymbolRef` alive.' '# The `noSuch''GateGlob*` rows are per run.' \
+  'echo `notA''Comment`' > "$GATE_PROBE"
+printf '%s\n' "$GATE_PROBE" >> "$WORK/gate_files.txt"
+
 if [ ! -s "$WORK/doc_files.txt" ]; then
   echo "FAIL: found NO agent-facing docs (harness bug — wrong cwd, or the corpus moved)"
   exit 1
@@ -231,8 +253,8 @@ TOTAL_FILES="$(wc -l < "$WORK/doc_files.txt" | tr -d ' ')"
 # for why: a filename containing a space would word-split as an ARGV entry).
 # Fenced ``` code blocks are skipped by toggling on any line whose trimmed
 # content starts with ``` (see file header for why fences are out of scope).
-awk -v LISTFILE="$WORK/doc_files.txt" -v SCOPEDLIST="$WORK/doc_files_scoped.txt" -v BASENAMES="$WORK/src_basenames.txt" '
-function emit(fname, lineno, tok) { printf "%s\t%d\t%s\n", fname, lineno, tok }
+awk -v LISTFILE="$WORK/doc_files.txt" -v GATELIST="$WORK/gate_files.txt" -v SCOPEDLIST="$WORK/doc_files_scoped.txt" -v BASENAMES="$WORK/src_basenames.txt" '
+function emit(fname, lineno, tok) { printf "%s\t%d\t%s\t%s\n", fname, lineno, tok, KIND }
 
 function isSymbolShaped(tok,    i, c, hasLower, hasUpper) {
   if (tok !~ /^[A-Za-z_][A-Za-z0-9_]*$/) return 0
@@ -295,7 +317,7 @@ function citesSourcePath(line,    work, mstart, mlen, tok, bn, n, parts) {
   return 0
 }
 
-function processLine(fname, lineno, line, restricted,    work, mstart, mlen, tok) {
+function processLine(fname, lineno, line, restricted,    work, mstart, mlen, tok, stem) {
   if (restricted && !citesSourcePath(line)) return
   work = line
   while (match(work, /`[^`]+`/)) {
@@ -306,12 +328,34 @@ function processLine(fname, lineno, line, restricted,    work, mstart, mlen, tok
     # (see check_doc_links.sh RSTART/RLENGTH clobbering note for the general
     # shape of this hazard; here the fix is simpler: just advance first).
     work = substr(work, mstart + mlen)
-    if (isSymbolShaped(tok)) emit(fname, lineno, tok)
-    else if (isDottedSymbolShaped(tok)) emit(fname, lineno, tok)
+    stem = tok
+    if (KIND == "gate") sub(/\*$/, "", stem)
+    if (isSymbolShaped(stem) || isDottedSymbolShaped(stem)) emit(fname, lineno, tok)
   }
 }
 
+# One GATE-tier file. A line the SCOPED tier already reads (it cites a source
+# path in a test/*.sh file) keeps that tier, which resolves against source alone.
+function processGateFile(fname,    lineno, line, isText, text, pending, pendlno) {
+  isText = (fname ~ /\.txt$/)
+  lineno = 0; pending = ""; pendlno = 0
+  while ((getline line < fname) > 0) {
+    lineno++
+    text = line
+    if (!isText && !sub(/^[ \t]*#+/, "", text)) text = ""
+    if (text ~ /^[ \t]*$/) { pending = ""; continue }
+    if ((fname in scoped) && citesSourcePath(line)) { pending = ""; continue }
+    if (pending == "") pendlno = lineno
+    else text = pending " " text
+    if (countTicks(text) % 2 == 1) { pending = text; continue }
+    pending = ""
+    processLine(fname, pendlno, text, 0)
+  }
+  close(fname)
+}
+
 BEGIN {
+  KIND = "doc"
   while ((getline sfname < SCOPEDLIST) > 0) scoped[sfname] = 1
   close(SCOPEDLIST)
   while ((getline bn < BASENAMES) > 0) srcBasenames[bn] = 1
@@ -353,6 +397,8 @@ BEGIN {
     if (pending != "") processLine(fname, pendlno, pending, isRestricted)
     close(fname)
   }
+  KIND = "gate"
+  while ((getline fname < GATELIST) > 0) processGateFile(fname)
 }
 ' > "$WORK/claims.tsv"
 
@@ -488,7 +534,7 @@ is_file_excused() {
 
 # ── 5. Resolve every DISTINCT token once (the resolution grep is the
 #      expensive step; the doc corpus can cite the same token many times). ──
-cut -f3 "$WORK/claims.tsv" | sort -u > "$WORK/distinct_tokens.txt"
+awk -F '\t' '$4 == "doc" { print $3 }' "$WORK/claims.tsv" | sort -u > "$WORK/distinct_tokens.txt"
 : > "$WORK/resolved_tokens.txt"
 : > "$WORK/dead_tokens.txt"
 while IFS= read -r tok; do
@@ -499,7 +545,32 @@ while IFS= read -r tok; do
     printf '%s\n' "$tok" >> "$WORK/dead_tokens.txt"
   fi
 done < "$WORK/distinct_tokens.txt"
-N_DISTINCT="$(wc -l < "$WORK/distinct_tokens.txt" | tr -d ' ')"
+N_DISTINCT="$(cut -f3 "$WORK/claims.tsv" | sort -u | wc -l | tr -d ' ')"
+
+# GATE-tier names resolve against source and against the test programs, in one
+# awk pass: the last segment of a dotted name, or any word a glob's stem starts.
+{
+  cat "$WORK/stripped_src.txt"
+  git ls-files -z 'test/*.mdk' | xargs -0 cat
+  # An allowlist row (`name -- reason`) is prose in a heredoc, not a definition.
+  git ls-files -z 'test/*.sh' | xargs -0 cat |
+    grep -v -E '^[[:space:]]*#|^[A-Za-z0-9_]+ -- '
+} | LC_ALL=C tr -cs 'A-Za-z0-9_' '\n' | LC_ALL=C sort -u > "$WORK/gate_words.txt"
+awk -F '\t' '$4 == "gate" { print $3 }' "$WORK/claims.tsv" | sort -u > "$WORK/gate_tokens.txt"
+awk -v TOKENS="$WORK/gate_tokens.txt" '
+  BEGIN {
+    while ((getline tok < TOKENS) > 0) {
+      stem = tok
+      if (sub(/\*$/, "", stem)) glob[tok] = stem
+      else { sub(/^.*\./, "", stem); plain[tok] = stem }
+    }
+  }
+  { word[$0] = 1; for (t in glob) if (index($0, glob[t]) == 1) live[t] = 1 }
+  END {
+    for (t in glob) if (!(t in live)) print t
+    for (t in plain) if (!(plain[t] in word)) print t
+  }
+' "$WORK/gate_words.txt" > "$WORK/gate_dead.txt"
 
 # ── 6. Walk every claim occurrence, applying exceptions. ────────────────────
 DEAD=0
@@ -507,8 +578,18 @@ LIVE=0
 EXCUSED=0
 : > "$WORK/exc_hits.tsv"
 
-while IFS="$(printf '\t')" read -r fname lineno tok; do
-  if grep -qx -F "$tok" "$WORK/resolved_tokens.txt" 2>/dev/null; then
+PROBE_DEAD=0
+while IFS="$(printf '\t')" read -r fname lineno tok kind; do
+  if [ "$kind" = gate ]; then
+    if ! grep -qx -F -e "$tok" "$WORK/gate_dead.txt"; then
+      LIVE=$((LIVE + 1))
+      continue
+    fi
+    if [ "$fname" = "$GATE_PROBE" ]; then
+      PROBE_DEAD=$((PROBE_DEAD + 1))
+      continue
+    fi
+  elif grep -qx -F "$tok" "$WORK/resolved_tokens.txt" 2>/dev/null; then
     LIVE=$((LIVE + 1))
     continue
   fi
@@ -532,6 +613,11 @@ while IFS="$(printf '\t')" read -r fname lineno tok; do
   DEAD=$((DEAD + 1))
   echo "$fname:$lineno: DEAD -> \`$tok\` (no such symbol in compiler/*.mdk, stdlib/*.mdk, or runtime/*.c)"
 done < "$WORK/claims.tsv"
+
+if [ "$PROBE_DEAD" -ne 2 ]; then
+  echo "FAIL: the gate-prose control names 2 symbols that do not exist and $PROBE_DEAD came out dead"
+  exit 1
+fi
 
 # ── 7. Ratchet: a stale or orphan exception is an ERROR, not a free pass. ──
 STALE=0
@@ -594,6 +680,7 @@ fi
 # ── 8. Report. ────────────────────────────────────────────────────────────
 echo
 echo "checked $TOTAL_CLAIMS symbol claims ($N_DISTINCT distinct tokens) across $TOTAL_FILES agent-facing docs"
+echo "  docs/design: only the $(printf '%s\n' $DESIGN_DOCS | grep -c .) files DESIGN_DOCS names; the others are not checked"
 echo "  live:    $LIVE"
 echo "  excused: $EXCUSED  (via $((N_EXC_SYM + N_EXC_FILE)) ledger entries: $N_EXC_SYM SYM, $N_EXC_FILE FILE)"
 echo "  dead:    $DEAD"

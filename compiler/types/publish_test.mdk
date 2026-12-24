@@ -408,7 +408,7 @@ test "frozen selected manifests survive source cell mutation and P U P publicati
       False
   let (_, frozen, _) = select [("p", pub s)]
   let before = map manifestAtoms frozen
-  cell := ALink 5500 (PPrefix None) (AConst (PPrefix (Some "changed/*")))
+  cell := ALink 5500 (PPrefix None) (AConst (PPrefix (Some "changed/*"))) None
   let (_, unrelated, _) = select [("p", pub (plainScheme intM))]
   let (_, republished, _) = select [("p", pub s)]
   expectEach [
@@ -765,7 +765,7 @@ test "a rebuilt EJoin keeps one frozen cell per member id" =
 
 test "an AVar link is followed and an unbound AVar is re-minted" =
   let inner = Ref (AUnbound 6 1 PUnit False None)
-  let linked = Ref (ALink 5 PUnit (AVar inner))
+  let linked = Ref (ALink 5 PUnit (AVar inner) None)
   let body = TQual intM (AVar linked)
   let (_, Forall _ _ _ _ _ t) = zonkScheme emptyZonk (plainScheme body)
   let id = match t
@@ -1402,6 +1402,29 @@ test "entry outcomes are isolated across value, Unit, value drives" =
         [True, False, True]
         (map (o => isSome o.eoAutoPrint) [first, middle, last]),
     ),
+  ]
+
+-- `medaka build` compiles a second program in the process of the first, and each reads the
+-- constructors of its own declarations: a `k` the first gave to a sibling constructor would
+-- refuse `a.k` of the second, and its print would have no evidence.
+test "a drive reads its own constructors after one that declares the same names otherwise" =
+  let before =
+    publishedEntryOutcome
+      (joinNl ["data A = A { p : Int } | B { k : Int }", "main = 1"])
+      (Some "runMain")
+  let after =
+    publishedEntryOutcome
+      (joinNl [
+        "data A = A { p : Int, k : Int }",
+        "main =",
+        "  let a = A { p = 10, k = 5 }",
+        "  a.k",
+      ])
+      (Some "runMain")
+  expectEach [
+    ("the first program prints", expectTrue (isSome before.eoAutoPrint)),
+    ("the second is a value main", expectFalse after.eoMainIsUnit),
+    ("the second prints", expectTrue (isSome after.eoAutoPrint)),
   ]
 
 test "#4267: the tree arm publishes the prelude's context" =

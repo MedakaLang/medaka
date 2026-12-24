@@ -2,6 +2,7 @@
 #define _DARWIN_C_SOURCE 1
 #endif
 #define _POSIX_C_SOURCE 200809L
+#include "fail.h"
 #include "medaka_abi.h"
 #include "vm/vm.h"
 #include "vm/object.h"
@@ -213,49 +214,49 @@ static int trap(object o, const char *expected) { return trap_via(o, bytecode, e
 
 int vm_source_location_tests(void) {
   object o = fixture(MDK_BC_MATCH_FAIL, NULL, 0, 0, "魚.mdk"), bad;
-  bad = o; bad.data[bad.site] = 2; if (!rejected(bad, "unknown source site tag")) goto fail;
+  bad = o; bad.data[bad.site] = 2; if (!rejected(bad, "unknown source site tag")) FAIL();
   if (!rejected(fixture(MDK_BC_CALL_DYNAMIC_AT, NULL, 2, 0, "a"), "source site out of bounds") ||
-      !rejected(fixture(MDK_BC_TAIL_DYNAMIC_AT, NULL, 2, 0, "a"), "source site out of bounds")) goto fail;
+      !rejected(fixture(MDK_BC_TAIL_DYNAMIC_AT, NULL, 2, 0, "a"), "source site out of bounds")) FAIL();
   const unsigned direct[] = {MDK_BC_CALL_EXACT_AT, MDK_BC_TAIL_EXACT_AT, MDK_BC_CALL_OVER_AT};
   for (size_t i = 0; i < sizeof(direct) / sizeof(*direct); ++i) {
     int over = direct[i] == MDK_BC_CALL_OVER_AT;
     if (!rejected(direct_fixture(direct[i], over, 2, fails_here), "source site out of bounds") ||
         !rejected(direct_fixture(direct[i], !over, 1, fails_here), over ? "call mode disagrees with target arity" : "call arity disagrees with target") ||
         !trap(direct_fixture(direct[i], over, 1, fails_here),
-              "app.mdk:4:5: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) goto fail;
+              "app.mdk:4:5: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) FAIL();
   }
   if (!trap(direct_fixture(MDK_BC_CALL_EXACT_AT, 0, 1, returns_value),
-            "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) goto fail;
+            "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) FAIL();
   if (!trap_via(fixture(0, "indexErrorAtSite", 0, 0, "leaf.mdk"), across_objects,
                 "app.mdk:4:5: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
       !trap_via(direct_fixture(MDK_BC_CALL_EXACT_AT, 0, 1, fails_here), native_apply,
-                "app.mdk:4:5: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) goto fail;
-  if (!site_growth()) goto fail;
+                "app.mdk:4:5: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) FAIL();
+  if (!site_growth()) FAIL();
   const char *range_error = "source site needs an ordered positive range";
-  bad = o; patch_word(&bad, bad.line, 0); if (!rejected(bad, range_error)) goto fail;
-  bad = o; patch_word(&bad, bad.line + 8, UINT32_MAX - 1); if (!rejected(bad, range_error)) goto fail;
-  bad = o; patch_word(&bad, bad.line + 12, UINT32_MAX - 1); if (!rejected(bad, range_error)) goto fail;
+  bad = o; patch_word(&bad, bad.line, 0); if (!rejected(bad, range_error)) FAIL();
+  bad = o; patch_word(&bad, bad.line + 8, UINT32_MAX - 1); if (!rejected(bad, range_error)) FAIL();
+  bad = o; patch_word(&bad, bad.line + 12, UINT32_MAX - 1); if (!rejected(bad, range_error)) FAIL();
   if (!accepts_range(o, 1, UINT32_MAX, 2, 0) ||
-      !accepts_range(o, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX)) goto fail;
-  bad = o; bad.data[bad.filename] = 0; if (!rejected(bad, "invalid symbolic identity")) goto fail;
-  bad = o; bad.data[bad.filename] = 0xff; if (!rejected(bad, "invalid symbolic identity")) goto fail;
-  bad = o; memset(bad.data + bad.site + 1, 0, 4); if (!rejected(bad, "invalid symbolic identity")) goto fail;
-  bad = o; bad.n = bad.line + 3; if (!rejected(bad, "truncated object")) goto fail;
+      !accepts_range(o, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX)) FAIL();
+  bad = o; bad.data[bad.filename] = 0; if (!rejected(bad, "invalid symbolic identity")) FAIL();
+  bad = o; bad.data[bad.filename] = 0xff; if (!rejected(bad, "invalid symbolic identity")) FAIL();
+  bad = o; memset(bad.data + bad.site + 1, 0, 4); if (!rejected(bad, "invalid symbolic identity")) FAIL();
+  bad = o; bad.n = bad.line + 3; if (!rejected(bad, "truncated object")) FAIL();
   for (size_t n = 8; n < 16; ++n) {
-    bad = o; bad.n = bad.line + n; if (!rejected(bad, "truncated object")) goto fail;
+    bad = o; bad.n = bad.line + n; if (!rejected(bad, "truncated object")) FAIL();
   }
   if (!trap(o, "魚.mdk:4294967295:4294967295: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n") ||
       !trap(fixture(MDK_BC_LET_REFUTED, NULL, 0, 0, "other.mdk"), "other.mdk:4294967295:4294967295: runtime error [E-LET-REFUTE]: let pattern match failed\n") ||
       !trap(fixture(MDK_BC_ADD_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int\n") ||
       !trap(fixture(MDK_BC_DIV_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-DIV-ZERO]: division by zero\n") ||
-      !trap(fixture(MDK_BC_REM_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-MOD-ZERO]: modulo by zero\n")) goto fail;
+      !trap(fixture(MDK_BC_REM_CHECKED, NULL, 0, 0, "a"), "a:4294967295:4294967295: runtime error [E-MOD-ZERO]: modulo by zero\n")) FAIL();
   const char *names[] = {"panicAt", "indexErrorAtSite"};
   for (size_t i = 0; i < 2; ++i)
-    if (!bad_site(names[i], -1, 0) || !bad_site(names[i], 2, 0) || !bad_site(names[i], 0, 1)) goto fail;
+    if (!bad_site(names[i], -1, 0) || !bad_site(names[i], 2, 0) || !bad_site(names[i], 0, 1)) FAIL();
   if (!trap(fixture(0, "panicAt", 1, 0, "a"), "a:4294967295:4294967295: runtime error [E-PANIC]: oops\n") ||
       !trap(fixture(0, "panicAt", 0, 0, "a"), "runtime error [E-PANIC]: oops\n") ||
       !trap(fixture(0, "indexErrorAtSite", 1, 0, "b"), "b:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
-      !trap(fixture(0, "indexErrorAtSite", 0, 0, "b"), "runtime error [E-INDEX-OOB]: index -3 out of bounds\n")) goto fail;
+      !trap(fixture(0, "indexErrorAtSite", 0, 0, "b"), "runtime error [E-INDEX-OOB]: index -3 out of bounds\n")) FAIL();
   for (enum call_route route = native_apply; route <= native_tail_apply; ++route) {
     if (!trap_via(fixture(0, "panicAt", 0, 0, "callback.mdk"), route,
                   "library.mdk:17:3: runtime error [E-PANIC]: oops\n") ||
@@ -266,7 +267,7 @@ int vm_source_location_tests(void) {
         !trap_via(fixture(0, "indexErrorAtSite", 1, 0, "callback.mdk"), route,
                   "callback.mdk:4294967295:4294967295: runtime error [E-INDEX-OOB]: index -3 out of bounds\n") ||
         !trap_via(fixture(MDK_BC_RETURN, NULL, 0, 0, "callback.mdk"), route,
-                  "decoy.mdk:4294967295:4294967295: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) goto fail;
+                  "decoy.mdk:4294967295:4294967295: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n")) FAIL();
   }
   return 0;
 fail:

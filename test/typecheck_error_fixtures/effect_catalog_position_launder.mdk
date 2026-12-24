@@ -1,6 +1,6 @@
--- A redeclaration of a catalog extern must agree with the catalog on WHICH
--- argument each authority names: naming the wrong position, or dropping one
--- of two determining positions, is a narrower row and must reject.
+-- A declaration spelled like a prelude extern is a foreign one, so naming the
+-- wrong argument's authority does not launder the prelude's file write: a row
+-- without `FFI`, and a `Result` that cannot cross, are refused.
 extern writeFile : String -> (content : String) -> <FileWrite content> Result String Unit
 
 extern rename : (src : String) -> (dst : String) -> <FileWrite src> Result String Unit

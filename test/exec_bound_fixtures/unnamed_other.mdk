@@ -1,0 +1,22 @@
+import string.{contains}
+
+-- Two things with no path that are not a removed file on one of this
+-- program's own descriptors, each under a bound that names where its link
+-- lies.  The test starts this in a directory that was removed, with a
+-- removed program on descriptor 7.
+answered : Result String a -> String
+answered (Ok _) = "done"
+answered (Err e) =
+  if contains "cannot be resolved to a real path" e then "no real path" else e
+
+listed : String -> <FileRead "/proc/*"> String
+listed rest = answered (listDir ("/proc/" ++ rest))
+
+started : String -> <Exec "/proc/self/fd/*"> String
+started descriptor =
+  answered (runCommand ("/proc/self/fd/" ++ descriptor) ["hello"])
+
+main : <FileRead, Exec, Stdout> Unit
+main =
+  println "a removed directory behind another process link: \{listed "self/cwd"}"
+  println "a removed program on a descriptor: \{started "7"}"

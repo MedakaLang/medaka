@@ -4,10 +4,11 @@
 -- defined here; these tests build their own small
 -- corpora so each states what it relies on.
 
-import list.{sort}
+import list.{sort, unique}
 import map as ScopeMap
 import test.{
   expectAll,
+  expectEach,
   expectEqual,
   expectFalse,
   expectNotEqual,
@@ -52,6 +53,7 @@ import types.tc_env.{
   ieRowsOwnedBy,
   ifaceTabKey,
   implAccFinish,
+  implScopesOf,
   instRefMid,
   lastComponent,
   lookupCtor,
@@ -68,7 +70,7 @@ import types.tc_state.{blankModuleCtx, emptyClassEnv, probeGraphCtx}
 import types.tc_types.{
   ClassEnv,
   DeclEnvAcc(..),
-  DeclEnvModule,
+  DeclEnvModule(..),
   GraphCtx,
   ImplEnv(..),
   TcEnv,
@@ -76,7 +78,7 @@ import types.tc_types.{
   ModuleCtx(..),
   ModuleCells(..),
 }
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty, omFromNames, omFromPairs, omInsert}
 import types.tc_types.{
   CeRow(..), ImplRow, ImplScope(..), ImplUniverse(..), Kind(..)
 }
@@ -84,7 +86,7 @@ import types.registry.{HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab}
 import types.tc_env.{
   buildFlatImplEnv, ceRowIface, ceRowMethodNames, ceRowMethods, ceRowParamKinds,
   ceRowSupers, ceRowTyparams, dispHeadTab, ieUniverse, instRefSeq, oblIfaceKey,
-  tabNameIndex, tabNameIndexOnto, tabNameLookup
+  oblIfaceKeys, tabNameIndex, tabNameIndexOnto, tabNameLookup
 }
 import frontend.ast.{
   KindAnn(..), Ns(..), Require(..), Super(..), TabKey(..), lookupTab
@@ -300,6 +302,28 @@ test "impl rows are owned by exactly one module and the owned sets cover the gra
     expectEqual
       (length (ieRowsAll env))
       (length (ieRowsOwnedBy 0 env) + length (ieRowsOwnedBy 1 env)),
+  ]
+
+test "a module's scope holds its reach and the prelude, an unknown module's the prelude" =
+  let ords =
+    omFromPairs [("core", 0), ("amod", 1), ("zmod", 2), ("far", 3)] omEmpty
+  let row = names => omFromNames names omEmpty
+  let scopes =
+    implScopesOf
+      ords
+      (omFromPairs
+        [
+          ("amod", row ["core", "amod"]),
+          ("zmod", row ["core", "amod", "zmod", "gone"]),
+        ]
+        omEmpty)
+  let held mid = match omLookup mid scopes
+    Some (ScopeReach s) => map fst (ScopeMap.entries s)
+    _ => []
+  expectAll [
+    expectEqual [0, 1] (held "amod"),
+    expectEqual [0, 1, 2] (held "zmod"),
+    expectEqual None (map (_ => ()) (omLookup "other" scopes)),
   ]
 
 -- DICT-SEMANTICS §8 I5: a module reads the rows of its own reach.  Ordinal 0 is the
@@ -1148,3 +1172,49 @@ prop "a hub naming an interface carries its method at every later hop, never the
           == Some [("pick", ppScheme intScheme)]
         && lookupAssoc mid sets == Some ["pick"]
   all (m => carried (fst m)) hubs
+
+-- A row filed twice under one key is two candidates for its goal.  An origin that mints
+-- no identity has one key, the bare spelling; every other one has two.
+test "an impl is indexed under distinct keys, one of them the bare spelling" =
+  let bare = TkBare NsIface "A"
+  let keysAt =
+    origin => oblIfaceKeys IfaceRef { irName = "A", irOrigin = origin }
+  expectEach
+    (map
+      ((label, origin, count) =>
+        let keys = keysAt origin
+        (
+          label,
+          expectAll [
+            expectEqual count (listLen keys),
+            expectEqual 1 (listLen (filter (== bare) keys)),
+            expectEqual keys (unique keys),
+          ],
+        ))
+      [
+        ("no origin", OriginUnresolved, 1),
+        ("a module with no name", OriginModule "", 1),
+        ("a module", OriginModule "m", 2),
+        ("a builtin", OriginBuiltin, 2),
+      ])
+
+test "a private interface's methods are in no row but the one its test sibling reads" =
+  let g = probeGraphCtx ()
+  let src =
+    "export interface Open a where\n  shown : a -> Int\ninterface Closed a where\n  hidden : a -> Int\n"
+  let row = declEnvModule g 1 "m" (parsedIn "m" src)
+  let subject = { row | demSiblingOrd = Some 2 }
+  let methods = index => map (rs => map fst rs) (omLookup "m" index)
+  let menv = methodEnvGo g [subject] g.declEnvsRef.value.deMethods
+  expectEach [
+    ("methods", expectEqual (Some ["shown"]) (methods menv.meExports)),
+    ("interfaces", expectEqual (Some ["Open"]) (methods menv.meIfaceExports)),
+    (
+      "the sibling's methods",
+      expectEqual (Some ["shown", "hidden"]) (methods menv.meSubjectExports),
+    ),
+    (
+      "the sibling's interfaces",
+      expectEqual (Some ["Open", "Closed"]) (methods menv.meSubjectIfaceExports),
+    ),
+  ]

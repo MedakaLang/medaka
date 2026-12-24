@@ -1,5 +1,5 @@
 # META
-source_lines=1169
+source_lines=1251
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -67,7 +67,8 @@ import frontend.ast.{
   noBinderId,
 }
 import support.ordmap.{
-  OrdMap, omEmpty, omFromPairs, omInsert, omLookup, omMapValues
+  OrdMap, omEmpty, omFromPairs, omInsert, omLookup, omMapValues, omKeys, omSize,
+  omHasKey
 }
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
@@ -652,12 +653,36 @@ public export data LinkedRows = LinkedRows {
   -- carries its name (`unitTag`).
   linkedUnit : Option String,
   -- The functions and impl entries the units before this one expose, as their
-  -- owners optimised them (`exposeBodies`): a function by its Core name, an
-  -- instance's entries of one method by `entryArityKey`, in clause order.  A
-  -- pass that copies a callee's body reads a callee its program does not hold
-  -- from here, as GHC reads an unfolding from an interface.
-  linkedBodies : OrdMap CBind,
-  linkedEntryBodies : OrdMap (List CImplEntry),
+  -- owners optimised them (`exposeBodies`).  A pass that copies a callee's
+  -- body reads a callee its program does not hold from here, as GHC reads an
+  -- unfolding from an interface (`linkedBody`, `linkedEntryBody`).
+  linkedExposed : ExposedBodies,
+}
+
+-- The bodies other units expose to a unit: a function by its Core name, an
+-- instance's entries of one method by `entryArityKey`, in clause order.  The
+-- type is abstract, so `linkedBody` and `linkedEntryBody` are the only readers
+-- of a body and each read is noted where the rows carry a note (`notingReads`).
+-- A unit's key holds the bodies its lowering asked for, found or not, and no
+-- other (`tools.emit_units`): a body read any other way would be one the key
+-- does not hold.
+export data ExposedBodies = ExposedBodies {
+  exFunctions : OrdMap CBind,
+  exEntries : OrdMap (List CImplEntry),
+  exReads : Option BodyReads,
+}
+
+-- The names asked of `linkedBody` and the keys asked of `linkedEntryBody`.
+data BodyReads = BodyReads {
+  readFunctions : Ref (OrdMap Unit),
+  readEntries : Ref (OrdMap Unit),
+}
+
+noBodies : ExposedBodies
+noBodies = ExposedBodies {
+  exFunctions = omEmpty,
+  exEntries = omEmpty,
+  exReads = None,
 }
 
 -- The rows' tables: each binding's physical arity and leading dictionary count
@@ -679,7 +704,7 @@ linkedRowsOf : List LinkedBinding ->
   LinkedRows
 linkedRowsOf bindings instances unfoldings =
   let byName =
-    fold (acc (b : LinkedBinding) => omInsert b.lbName b acc) omEmpty bindings
+    omFromPairs (map ((b : LinkedBinding) => (b.lbName, b)) bindings) omEmpty
   LinkedRows {
     linkedBindings = bindings,
     linkedInstances = instances,
@@ -691,27 +716,84 @@ linkedRowsOf bindings instances unfoldings =
       ltLeast = fold leastLinkedArity omEmpty instances,
     },
     linkedUnit = None,
-    linkedBodies = omEmpty,
-    linkedEntryBodies = omEmpty,
+    linkedExposed = noBodies,
   }
 
 -- [rows] with the functions [binds] and the impl entries [entries] exposed.
 export
 exposeBodies : LinkedRows -> List CBind -> List CImplEntry -> LinkedRows
-exposeBodies rows binds entries = { rows |
-  linkedBodies =
-    fold
-      (acc (b@(CBind name _ _ _)) => omInsert name b acc)
-      rows.linkedBodies
-      binds,
-  linkedEntryBodies =
-    fold
-      (acc ent =>
-        let key = entryArityKey (entryMethod ent) (entryKey ent)
-        omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
-      rows.linkedEntryBodies
-      entries,
-}
+exposeBodies rows binds entries =
+  let exposed = rows.linkedExposed
+  { rows |
+    linkedExposed = { exposed |
+      exFunctions =
+        omFromPairs
+          (map ((b@(CBind name _ _ _)) => (name, b)) binds)
+          exposed.exFunctions,
+      exEntries =
+        fold
+          (acc ent =>
+            let key = entryArityKey (entryMethod ent) (entryKey ent)
+            omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
+          exposed.exEntries
+          entries,
+    },
+  }
+
+-- [rows] noting every body asked of them from here on.
+export
+notingReads : LinkedRows -> LinkedRows
+notingReads rows =
+  let exposed = rows.linkedExposed
+  { rows |
+    linkedExposed = { exposed |
+      exReads = Some BodyReads {
+        readFunctions = Ref omEmpty,
+        readEntries = Ref omEmpty,
+      },
+    },
+  }
+
+-- The function names and the entry keys asked of [rows] since `notingReads`,
+-- each in order; none of either where the rows carry no note.
+export
+bodyReads : LinkedRows -> (List String, List String)
+bodyReads rows = match rows.linkedExposed.exReads
+  Some reads => (omKeys !reads.readFunctions, omKeys !reads.readEntries)
+  None => ([], [])
+
+-- The body another unit exposes for the function [f], when one does.
+export
+linkedBody : LinkedRows -> String -> Option CBind
+linkedBody rows f =
+  let exposed = rows.linkedExposed
+  noteRead (map (reads => (reads : BodyReads).readFunctions) exposed.exReads) f
+  omLookup f exposed.exFunctions
+
+-- The entries another unit exposes under the key [key] (`entryArityKey`), in
+-- clause order, when one does.
+export
+linkedEntryBody : LinkedRows -> String -> Option (List CImplEntry)
+linkedEntryBody rows key =
+  let exposed = rows.linkedExposed
+  noteRead (map (reads => (reads : BodyReads).readEntries) exposed.exReads) key
+  omLookup key exposed.exEntries
+
+-- Whether a reader may skip its reads: no unit exposes a body, and the reads
+-- are not noted.  A reader that skips them under `notingReads` would leave
+-- out of the note the names it would have asked for, and a body that came to
+-- be exposed under one of them would then go unseen by the note's user.
+export
+exposesNothing : LinkedRows -> Bool
+exposesNothing rows =
+  isNone rows.linkedExposed.exReads
+    && omSize rows.linkedExposed.exFunctions == 0
+    && omSize rows.linkedExposed.exEntries == 0
+
+noteRead : Option (Ref (OrdMap Unit)) -> String -> Unit
+noteRead None _ = ()
+noteRead (Some asked) name =
+  if omHasKey name !asked then () else asked := omInsert name () !asked
 
 -- [rows] for the unit that module [mid] is (`LinkedRows.linkedUnit`).
 export
@@ -1176,7 +1258,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" false) (mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" false) (mem "Route" true) (mem "BinderId" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omKeys" false) (mem "omSize" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -1287,12 +1369,29 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "UnfoldHead" () ((variant "HeadVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "HeadMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "HeadDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
 (DData Public "UnfoldTarget" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "LinkedUnfolding" () ((variant "LinkedUnfolding" (ConNamed (field "luTarget" (TyCon "UnfoldTarget")) (field "luUnfolding" (TyCon "Unfolding"))))) ())
-(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance"))) (field "linkedUnfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding"))) (field "linkedTables" (TyCon "LinkedTables")) (field "linkedUnit" (TyApp (TyCon "Option") (TyCon "String"))) (field "linkedBodies" (TyApp (TyCon "OrdMap") (TyCon "CBind"))) (field "linkedEntryBodies" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))) ())
+(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance"))) (field "linkedUnfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding"))) (field "linkedTables" (TyCon "LinkedTables")) (field "linkedUnit" (TyApp (TyCon "Option") (TyCon "String"))) (field "linkedExposed" (TyCon "ExposedBodies"))))) ())
+(DData Abstract "ExposedBodies" () ((variant "ExposedBodies" (ConNamed (field "exFunctions" (TyApp (TyCon "OrdMap") (TyCon "CBind"))) (field "exEntries" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))) (field "exReads" (TyApp (TyCon "Option") (TyCon "BodyReads")))))) ())
+(DData Private "BodyReads" () ((variant "BodyReads" (ConNamed (field "readFunctions" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "readEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
+(DTypeSig false "noBodies" (TyCon "ExposedBodies"))
+(DFunDef false "noBodies" () (ERecordCreate "ExposedBodies" ((fa "exFunctions" (EVar "omEmpty")) (fa "exEntries" (EVar "omEmpty")) (fa "exReads" (EVar "None")))))
 (DData Public "LinkedTables" () ((variant "LinkedTables" (ConNamed (field "ltArities" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltDicts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltEntries" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltLeast" (TyApp (TyCon "OrdMap") (TyCon "Int")))))) ())
 (DTypeSig true "linkedRowsOf" (TyFun (TyApp (TyCon "List") (TyCon "LinkedBinding")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedInstance")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedUnfolding")) (TyCon "LinkedRows")))))
-(DFunDef false "linkedRowsOf" ((PVar "bindings") (PVar "instances") (PVar "unfoldings")) (EBlock (DoLet false false (PVar "byName") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "b") "lbName")) (EVar "b")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "bindings"))) (DoExpr (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EVar "bindings")) (fa "linkedInstances" (EVar "instances")) (fa "linkedUnfoldings" (EVar "unfoldings")) (fa "linkedTables" (ERecordCreate "LinkedTables" ((fa "ltArities" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbArity")))) (EVar "byName"))) (fa "ltDicts" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbDicts")))) (EVar "byName"))) (fa "ltEntries" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (EVar "linkedEntryRows")) (EVar "instances"))) (EVar "omEmpty"))) (fa "ltLeast" (EApp (EApp (EApp (EVar "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EVar "instances")))))) (fa "linkedUnit" (EVar "None")) (fa "linkedBodies" (EVar "omEmpty")) (fa "linkedEntryBodies" (EVar "omEmpty")))))))
+(DFunDef false "linkedRowsOf" ((PVar "bindings") (PVar "instances") (PVar "unfoldings")) (EBlock (DoLet false false (PVar "byName") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (ETuple (EFieldAccess (EVar "b") "lbName") (EVar "b"))))) (EVar "bindings"))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EVar "bindings")) (fa "linkedInstances" (EVar "instances")) (fa "linkedUnfoldings" (EVar "unfoldings")) (fa "linkedTables" (ERecordCreate "LinkedTables" ((fa "ltArities" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbArity")))) (EVar "byName"))) (fa "ltDicts" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbDicts")))) (EVar "byName"))) (fa "ltEntries" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (EVar "linkedEntryRows")) (EVar "instances"))) (EVar "omEmpty"))) (fa "ltLeast" (EApp (EApp (EApp (EVar "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EVar "instances")))))) (fa "linkedUnit" (EVar "None")) (fa "linkedExposed" (EVar "noBodies")))))))
 (DTypeSig true "exposeBodies" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "LinkedRows")))))
-(DFunDef false "exposeBodies" ((PVar "rows") (PVar "binds") (PVar "entries")) (ERecordUpdate (EVar "rows") ((fa "linkedBodies" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PAs "b" (PCon "CBind" (PVar "name") PWild PWild PWild))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "b")) (EVar "acc")))) (EFieldAccess (EVar "rows") "linkedBodies")) (EVar "binds"))) (fa "linkedEntryBodies" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "entryArityKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))) (EListLit (EVar "ent")))) (EVar "acc")))))) (EFieldAccess (EVar "rows") "linkedEntryBodies")) (EVar "entries"))))))
+(DFunDef false "exposeBodies" ((PVar "rows") (PVar "binds") (PVar "entries")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (ERecordUpdate (EVar "rows") ((fa "linkedExposed" (ERecordUpdate (EVar "exposed") ((fa "exFunctions" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PAs "b" (PCon "CBind" (PVar "name") PWild PWild PWild))) (ETuple (EVar "name") (EVar "b")))) (EVar "binds"))) (EFieldAccess (EVar "exposed") "exFunctions"))) (fa "exEntries" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "entryArityKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))) (EListLit (EVar "ent")))) (EVar "acc")))))) (EFieldAccess (EVar "exposed") "exEntries")) (EVar "entries")))))))))))
+(DTypeSig true "notingReads" (TyFun (TyCon "LinkedRows") (TyCon "LinkedRows")))
+(DFunDef false "notingReads" ((PVar "rows")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (ERecordUpdate (EVar "rows") ((fa "linkedExposed" (ERecordUpdate (EVar "exposed") ((fa "exReads" (EApp (EVar "Some") (ERecordCreate "BodyReads" ((fa "readFunctions" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "readEntries" (EApp (EVar "Ref") (EVar "omEmpty")))))))))))))))
+(DTypeSig true "bodyReads" (TyFun (TyCon "LinkedRows") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "bodyReads" ((PVar "rows")) (EMatch (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exReads") (arm (PCon "Some" (PVar "reads")) () (ETuple (EApp (EVar "omKeys") (EUnOp "!" (EFieldAccess (EVar "reads") "readFunctions"))) (EApp (EVar "omKeys") (EUnOp "!" (EFieldAccess (EVar "reads") "readEntries"))))) (arm (PCon "None") () (ETuple (EListLit) (EListLit)))))
+(DTypeSig true "linkedBody" (TyFun (TyCon "LinkedRows") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CBind")))))
+(DFunDef false "linkedBody" ((PVar "rows") (PVar "f")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (EApp (EApp (EVar "noteRead") (EApp (EApp (EVar "map") (ELam ((PVar "reads")) (EFieldAccess (EAnnot (EVar "reads") (TyCon "BodyReads")) "readFunctions"))) (EFieldAccess (EVar "exposed") "exReads"))) (EVar "f"))) (DoExpr (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EVar "exposed") "exFunctions")))))
+(DTypeSig true "linkedEntryBody" (TyFun (TyCon "LinkedRows") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "linkedEntryBody" ((PVar "rows") (PVar "key")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (EApp (EApp (EVar "noteRead") (EApp (EApp (EVar "map") (ELam ((PVar "reads")) (EFieldAccess (EAnnot (EVar "reads") (TyCon "BodyReads")) "readEntries"))) (EFieldAccess (EVar "exposed") "exReads"))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "exposed") "exEntries")))))
+(DTypeSig true "exposesNothing" (TyFun (TyCon "LinkedRows") (TyCon "Bool")))
+(DFunDef false "exposesNothing" ((PVar "rows")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exReads")) (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exFunctions")) (ELit (LInt 0)))) (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exEntries")) (ELit (LInt 0)))))
+(DTypeSig false "noteRead" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyCon "String") (TyCon "Unit"))))
+(DFunDef false "noteRead" ((PCon "None") PWild) (ELit LUnit))
+(DFunDef false "noteRead" ((PCon "Some" (PVar "asked")) (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EUnOp "!" (EVar "asked"))) (ELit LUnit) (EApp (EApp (EVar "$setRef") (EVar "asked")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EUnOp "!" (EVar "asked"))))))
 (DTypeSig true "unitRows" (TyFun (TyCon "String") (TyFun (TyCon "LinkedRows") (TyCon "LinkedRows"))))
 (DFunDef false "unitRows" ((PVar "mid") (PVar "rows")) (ERecordUpdate (EVar "rows") ((fa "linkedUnit" (EApp (EVar "Some") (EVar "mid"))))))
 (DTypeSig true "unitTag" (TyFun (TyCon "LinkedRows") (TyCon "String")))
@@ -1429,7 +1528,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" false) (mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" false) (mem "Route" true) (mem "BinderId" true) (mem "noDeclLoc" false) (mem "noBinderId" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omKeys" false) (mem "omSize" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -1540,12 +1639,29 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "UnfoldHead" () ((variant "HeadVar" (ConPos (TyCon "String") (TyCon "Addr"))) (variant "HeadMethod" (ConPos (TyCon "String") (TyCon "MethodEvidence"))) (variant "HeadDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))) ())
 (DData Public "UnfoldTarget" () ((variant "TopLevel" (ConPos (TyCon "String"))) (variant "ImplEntry" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "LinkedUnfolding" () ((variant "LinkedUnfolding" (ConNamed (field "luTarget" (TyCon "UnfoldTarget")) (field "luUnfolding" (TyCon "Unfolding"))))) ())
-(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance"))) (field "linkedUnfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding"))) (field "linkedTables" (TyCon "LinkedTables")) (field "linkedUnit" (TyApp (TyCon "Option") (TyCon "String"))) (field "linkedBodies" (TyApp (TyCon "OrdMap") (TyCon "CBind"))) (field "linkedEntryBodies" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))) ())
+(DData Public "LinkedRows" () ((variant "LinkedRows" (ConNamed (field "linkedBindings" (TyApp (TyCon "List") (TyCon "LinkedBinding"))) (field "linkedInstances" (TyApp (TyCon "List") (TyCon "LinkedInstance"))) (field "linkedUnfoldings" (TyApp (TyCon "List") (TyCon "LinkedUnfolding"))) (field "linkedTables" (TyCon "LinkedTables")) (field "linkedUnit" (TyApp (TyCon "Option") (TyCon "String"))) (field "linkedExposed" (TyCon "ExposedBodies"))))) ())
+(DData Abstract "ExposedBodies" () ((variant "ExposedBodies" (ConNamed (field "exFunctions" (TyApp (TyCon "OrdMap") (TyCon "CBind"))) (field "exEntries" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))) (field "exReads" (TyApp (TyCon "Option") (TyCon "BodyReads")))))) ())
+(DData Private "BodyReads" () ((variant "BodyReads" (ConNamed (field "readFunctions" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "readEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
+(DTypeSig false "noBodies" (TyCon "ExposedBodies"))
+(DFunDef false "noBodies" () (ERecordCreate "ExposedBodies" ((fa "exFunctions" (EVar "omEmpty")) (fa "exEntries" (EVar "omEmpty")) (fa "exReads" (EVar "None")))))
 (DData Public "LinkedTables" () ((variant "LinkedTables" (ConNamed (field "ltArities" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltDicts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltEntries" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "ltLeast" (TyApp (TyCon "OrdMap") (TyCon "Int")))))) ())
 (DTypeSig true "linkedRowsOf" (TyFun (TyApp (TyCon "List") (TyCon "LinkedBinding")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedInstance")) (TyFun (TyApp (TyCon "List") (TyCon "LinkedUnfolding")) (TyCon "LinkedRows")))))
-(DFunDef false "linkedRowsOf" ((PVar "bindings") (PVar "instances") (PVar "unfoldings")) (EBlock (DoLet false false (PVar "byName") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "b") "lbName")) (EVar "b")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "bindings"))) (DoExpr (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EVar "bindings")) (fa "linkedInstances" (EVar "instances")) (fa "linkedUnfoldings" (EVar "unfoldings")) (fa "linkedTables" (ERecordCreate "LinkedTables" ((fa "ltArities" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbArity")))) (EVar "byName"))) (fa "ltDicts" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbDicts")))) (EVar "byName"))) (fa "ltEntries" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (EVar "linkedEntryRows")) (EVar "instances"))) (EVar "omEmpty"))) (fa "ltLeast" (EApp (EApp (EApp (EMethodRef "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EVar "instances")))))) (fa "linkedUnit" (EVar "None")) (fa "linkedBodies" (EVar "omEmpty")) (fa "linkedEntryBodies" (EVar "omEmpty")))))))
+(DFunDef false "linkedRowsOf" ((PVar "bindings") (PVar "instances") (PVar "unfoldings")) (EBlock (DoLet false false (PVar "byName") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (ETuple (EFieldAccess (EVar "b") "lbName") (EVar "b"))))) (EVar "bindings"))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "LinkedRows" ((fa "linkedBindings" (EVar "bindings")) (fa "linkedInstances" (EVar "instances")) (fa "linkedUnfoldings" (EVar "unfoldings")) (fa "linkedTables" (ERecordCreate "LinkedTables" ((fa "ltArities" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbArity")))) (EVar "byName"))) (fa "ltDicts" (EApp (EApp (EVar "omMapValues") (ELam ((PVar "b")) (ELet false PWild (EAnnot (EVar "b") (TyCon "LinkedBinding")) (EFieldAccess (EVar "b") "lbDicts")))) (EVar "byName"))) (fa "ltEntries" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (EVar "linkedEntryRows")) (EVar "instances"))) (EVar "omEmpty"))) (fa "ltLeast" (EApp (EApp (EApp (EMethodRef "fold") (EVar "leastLinkedArity")) (EVar "omEmpty")) (EVar "instances")))))) (fa "linkedUnit" (EVar "None")) (fa "linkedExposed" (EVar "noBodies")))))))
 (DTypeSig true "exposeBodies" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "LinkedRows")))))
-(DFunDef false "exposeBodies" ((PVar "rows") (PVar "binds") (PVar "entries")) (ERecordUpdate (EVar "rows") ((fa "linkedBodies" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PAs "b" (PCon "CBind" (PVar "name") PWild PWild PWild))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "b")) (EVar "acc")))) (EFieldAccess (EVar "rows") "linkedBodies")) (EVar "binds"))) (fa "linkedEntryBodies" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "entryArityKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))) (EListLit (EVar "ent")))) (EVar "acc")))))) (EFieldAccess (EVar "rows") "linkedEntryBodies")) (EVar "entries"))))))
+(DFunDef false "exposeBodies" ((PVar "rows") (PVar "binds") (PVar "entries")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (ERecordUpdate (EVar "rows") ((fa "linkedExposed" (ERecordUpdate (EVar "exposed") ((fa "exFunctions" (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PAs "b" (PCon "CBind" (PVar "name") PWild PWild PWild))) (ETuple (EVar "name") (EVar "b")))) (EVar "binds"))) (EFieldAccess (EVar "exposed") "exFunctions"))) (fa "exEntries" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "entryArityKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))) (EListLit (EVar "ent")))) (EVar "acc")))))) (EFieldAccess (EVar "exposed") "exEntries")) (EVar "entries")))))))))))
+(DTypeSig true "notingReads" (TyFun (TyCon "LinkedRows") (TyCon "LinkedRows")))
+(DFunDef false "notingReads" ((PVar "rows")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (ERecordUpdate (EVar "rows") ((fa "linkedExposed" (ERecordUpdate (EVar "exposed") ((fa "exReads" (EApp (EVar "Some") (ERecordCreate "BodyReads" ((fa "readFunctions" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "readEntries" (EApp (EVar "Ref") (EVar "omEmpty")))))))))))))))
+(DTypeSig true "bodyReads" (TyFun (TyCon "LinkedRows") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "bodyReads" ((PVar "rows")) (EMatch (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exReads") (arm (PCon "Some" (PVar "reads")) () (ETuple (EApp (EVar "omKeys") (EUnOp "!" (EFieldAccess (EVar "reads") "readFunctions"))) (EApp (EVar "omKeys") (EUnOp "!" (EFieldAccess (EVar "reads") "readEntries"))))) (arm (PCon "None") () (ETuple (EListLit) (EListLit)))))
+(DTypeSig true "linkedBody" (TyFun (TyCon "LinkedRows") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CBind")))))
+(DFunDef false "linkedBody" ((PVar "rows") (PVar "f")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (EApp (EApp (EVar "noteRead") (EApp (EApp (EMethodRef "map") (ELam ((PVar "reads")) (EFieldAccess (EAnnot (EVar "reads") (TyCon "BodyReads")) "readFunctions"))) (EFieldAccess (EVar "exposed") "exReads"))) (EVar "f"))) (DoExpr (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EVar "exposed") "exFunctions")))))
+(DTypeSig true "linkedEntryBody" (TyFun (TyCon "LinkedRows") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "linkedEntryBody" ((PVar "rows") (PVar "key")) (EBlock (DoLet false false (PVar "exposed") (EFieldAccess (EVar "rows") "linkedExposed")) (DoExpr (EApp (EApp (EVar "noteRead") (EApp (EApp (EMethodRef "map") (ELam ((PVar "reads")) (EFieldAccess (EAnnot (EVar "reads") (TyCon "BodyReads")) "readEntries"))) (EFieldAccess (EVar "exposed") "exReads"))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "exposed") "exEntries")))))
+(DTypeSig true "exposesNothing" (TyFun (TyCon "LinkedRows") (TyCon "Bool")))
+(DFunDef false "exposesNothing" ((PVar "rows")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exReads")) (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exFunctions")) (ELit (LInt 0)))) (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EVar "rows") "linkedExposed") "exEntries")) (ELit (LInt 0)))))
+(DTypeSig false "noteRead" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyCon "String") (TyCon "Unit"))))
+(DFunDef false "noteRead" ((PCon "None") PWild) (ELit LUnit))
+(DFunDef false "noteRead" ((PCon "Some" (PVar "asked")) (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EUnOp "!" (EVar "asked"))) (ELit LUnit) (EApp (EApp (EVar "$setRef") (EVar "asked")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EUnOp "!" (EVar "asked"))))))
 (DTypeSig true "unitRows" (TyFun (TyCon "String") (TyFun (TyCon "LinkedRows") (TyCon "LinkedRows"))))
 (DFunDef false "unitRows" ((PVar "mid") (PVar "rows")) (ERecordUpdate (EVar "rows") ((fa "linkedUnit" (EApp (EVar "Some") (EVar "mid"))))))
 (DTypeSig true "unitTag" (TyFun (TyCon "LinkedRows") (TyCon "String")))
