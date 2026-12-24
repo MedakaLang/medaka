@@ -4060,10 +4060,15 @@ static int mdk_fd_digit(char c) { return c >= '0' && c <= '9'; }
 
 /* Whether `link`, a canonical path, is the link of one of this process's own
  * descriptors: `/proc/<pid>/fd/<n>` or `/proc/<pid>/task/<tid>/fd/<n>`.  No
- * program can make a link there. */
+ * program can make a link there.  The number is the one `/proc` gives this
+ * process: where `/proc` was mounted for another PID namespace it is not
+ * getpid's, and getpid's number names another process there. */
 static int mdk_own_fd_link(const char *link) {
-  char own[64];
-  int n = snprintf(own, sizeof own, "/proc/%ld/", (long)getpid());
+  char self[24], own[40];
+  ssize_t got = readlink("/proc/self", self, sizeof self - 1);
+  if (got <= 0) return 0;
+  self[got] = '\0';
+  int n = snprintf(own, sizeof own, "/proc/%s/", self);
   if (strncmp(link, own, (size_t)n) != 0) return 0;
   const char *rest = link + n;
   if (strncmp(rest, "task/", 5) == 0) {

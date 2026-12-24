@@ -128,6 +128,19 @@ test "edge build: an output name that is a link to a device is refused and left 
         Err e => fail e)
     (msg => fail msg)
 
+-- Whatever the standard output is: with a file there the link leads to a
+-- file, and as root the build would remove the link and report success.
+test "node build: /dev/stdout as an output name is refused and left a link" =
+  match built "wasmgc/node" "\{corpus ()}/hello.mdk" "/dev/stdout"
+    Err e => fail e
+    Ok (code, shown, err) => expectAll [
+      expectNotEqual 0 code,
+      expectTextContainsAll
+        ["/dev/stdout", "a symbolic link the system keeps"]
+        (shown ++ err),
+      expectEqual (Ok True) (isSymlink "/dev/stdout"),
+    ]
+
 test "edge build: both loaders export run and a default fetch that answers 200 with stdout" =
   inFreshDirOf
     (scratch =>

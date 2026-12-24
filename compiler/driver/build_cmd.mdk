@@ -1799,17 +1799,30 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 -- takes a link's place.  Written through, a link that came with a checkout
 -- would choose a file outside the output directory for the build to
 -- overwrite.  A link that cannot be removed is an error, since the write that
--- follows would go through it.  So is a link to a device, a pipe or a
--- directory: `-o /dev/stdout` names one, and removing it would take the
--- name from every other program.
+-- follows would go through it.  So is a link the system keeps and a link to a
+-- device, a pipe or a directory: `-o /dev/stdout` names one, whatever the
+-- standard output is, and removing it would take the name from every other
+-- program.
 ownName : String -> <IO> Result String Unit
 ownName path = match isSymlink path
-  Ok True => match statFile path
-    Ok (_, _, False, _) =>
+  Ok True =>
+    if keptBySystem (canonicalOrSelf (dirOf path)) then
       Err
-        "it is a symbolic link to something other than a file, and a build writes through no link"
-    _ => removeFile path
+        "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"
+    else match statFile path
+      Ok (_, _, False, _) =>
+        Err
+          "it is a symbolic link to something other than a file, and a build writes through no link"
+      _ => removeFile path
   _ => Ok ()
+
+-- Whether the canonical directory [holder] is one whose entries the system
+-- makes: `/dev/stdout` and `/dev/fd/1` are links there.
+keptBySystem : String -> Bool
+keptBySystem holder =
+  any
+    (root => holder == root || startsWith (root ++ "/") holder)
+    ["/dev", "/proc"]
 
 -- `writeFile` to an output file of the build, never through a link.
 writeOutput : String -> String -> <IO> Result String Unit
