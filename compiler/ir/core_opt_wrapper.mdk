@@ -2,7 +2,16 @@ import frontend.ast.{Addr(..), Pat(..), noBinderId, noDeclLoc}
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, planConstructors
 }
-import ir.core_ir.{CBind(..), CClause(..), CExpr(..), CProgram(..), mkApp}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram(..),
+  LinkedRows,
+  exposesNothing,
+  linkedBody,
+  mkApp,
+}
 import ir.core_opt_simplify.{copiedLambdas}
 import ir.core_walk.{
   bindName, patBinders, rewriteProgramScoped, readsFallthrough
@@ -43,7 +52,7 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- The emitting lowering runs these passes for a whole program lowered for the
 -- native backend, where every worker a call names is lowered with it, and for
 -- a unit of one: a unit exposes its wrappers among its bodies
--- (`LinkedRows.linkedBodies`), so a unit after it inlines them and calls the
+-- (`core_ir.linkedBody`), so a unit after it inlines them and calls the
 -- workers, which have rows as its other functions do.  A package is lowered
 -- without them (`core_ir_lower.wrapsFunctions`).
 
@@ -219,21 +228,21 @@ export
 rewrapForwards : CProgram -> CProgram
 rewrapForwards (prog@(CProgram binds _ _ _ _ declared)) =
   let table = fold wrapperRow omEmpty binds
-  let exposed = declared.factLinked.linkedBodies
-  if omSize table == 0 && omSize exposed == 0 then
+  let linked = declared.factLinked
+  if omSize table == 0 && exposesNothing linked then
     prog
-  else match rewriteProgramScoped (rewrap (wrapperOf table exposed)) prog
+  else match rewriteProgramScoped (rewrap (wrapperOf table linked)) prog
     CProgram out ca ct impls mc facts =>
       CProgram (map (keepWrapper table) (zip binds out)) ca ct impls mc facts
 
 -- The wrapper whose worker is [w]: the program's own, or the one a unit before
 -- it exposes, read from the body that unit handed on.
-wrapperOf : OrdMap Wrapper -> OrdMap CBind -> String -> Option Wrapper
-wrapperOf table exposed w = match omLookup w table
+wrapperOf : OrdMap Wrapper -> LinkedRows -> String -> Option Wrapper
+wrapperOf table linked w = match omLookup w table
   Some row => Some row
   None => do
     name <- stripPrefix workerPrefix w
-    bind <- omLookup name exposed
+    bind <- linkedBody linked name
     omLookup w (wrapperRow omEmpty bind)
 
 -- A wrapper's own body is the form `rewrap` reads, and stays as it is.

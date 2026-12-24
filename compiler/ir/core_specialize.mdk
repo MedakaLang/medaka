@@ -13,6 +13,7 @@ import ir.core_ir.{
   MethodEvidence(..),
   unitTag,
   leadingDictParams,
+  linkedBody,
   originModule,
 }
 import ir.core_opt_inline.{isSited, raisesUnsited}
@@ -131,11 +132,7 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
       let denied = omFromNames excluded omEmpty
       let own = fold (candidateRow reporting budget denied) omEmpty binds
       let candidates =
-        foreignCandidates
-          budget
-          facts.factLinked.linkedBodies
-          (flatMap dictHeads binds)
-          own
+        foreignCandidates budget facts.factLinked (flatMap dictHeads binds) own
       let occupied = omFromNames (map bindName binds ++ map fst ca) omEmpty
       let rewritten =
         map (rewriteCaller budget candidates occupied state facts) binds
@@ -158,20 +155,20 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
       )
 
 -- [acc] with each candidate among the functions another unit exposes
--- (`LinkedRows.linkedBodies`) that a call in [names], or in such a
+-- (`core_ir.linkedBody`) that a call in [names], or in such a
 -- candidate's body, is headed by.
 foreignCandidates : SpecializeBudget ->
-  OrdMap CBind ->
+  LinkedRows ->
   List String ->
   OrdMap (Result String Candidate) ->
   OrdMap (Result String Candidate)
-foreignCandidates budget bodies names0 acc0 = go names0 omEmpty acc0
+foreignCandidates budget linked names0 acc0 = go names0 omEmpty acc0
   where
     go [] _ acc = acc
     go (name :: rest) seen acc =
       if omHasKey name seen || omHasKey name acc then
         go rest seen acc
-      else match omLookup name bodies
+      else match linkedBody linked name
         None => go rest (omInsert name () seen) acc
         Some b => match assessCandidate budget omEmpty b
           Ok candidate =>

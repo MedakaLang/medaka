@@ -8,12 +8,13 @@
 -- module, of what its closure handed on (`UnitOut`) and of the ids the program
 -- gives the closure's types and files (`UnitRun.runIdentity`).
 --
--- That is what a unit store keys a unit by (`unitKey`): under
+-- That is what a unit store keys a unit by (`weakKey`, `strongKey`): under
 -- `MEDAKA_UNIT_STORE` a unit whose key the store holds is not lowered again.
 -- Its IR is the stored file, and what it hands on is read back only when a unit
 -- that sees it has to be lowered.  The key holds a digest of what each unit of
--- the closure hands on, not of its source, so an edit that changes no row and
--- no exposed body of a module leaves every unit that sees it stored.
+-- the closure hands on, not of its source, and of the bodies they expose only
+-- those the unit's lowering asked for.  So an edit that changes no row of a
+-- module, and no exposed body a unit read, leaves that unit stored.
 --
 -- Modules arrive dependency-first, so everything a unit reads exists when the
 -- unit is lowered.
@@ -46,6 +47,8 @@ import ir.core_ir.{
   CImplBody(..),
   CImplEntry(..),
   CProgram(..),
+  bodyReads,
+  entryArityKey,
   entryKey,
   entryMethod,
   entryParts,
@@ -54,6 +57,7 @@ import ir.core_ir.{
   LinkedRows,
   LinkedUnfolding(..),
   linkedRowsOf,
+  notingReads,
   siteRef,
   siteRefOf,
   UnfoldTarget(..),
@@ -87,10 +91,18 @@ import backend.llvm_emit.{
   withUnit,
 }
 import hash_map.{HashMap, new, get, insertInPlace}
-import list.{range, reverse, sort, sortOn, zip}
+import list.{range, reverse, sort, sortOn, take, zip}
 import string.{contains, join, lines, split, startsWith}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+  omSize,
 }
 import support.sexp_value.{SExp(..)}
 import support.stage_count.{stageExit}
@@ -401,16 +413,25 @@ unitStoreOfEnv prelude mods =
       }
     _ => None
 
--- The key of the unit [mid], when the store may hold it: a digest of everything
--- its IR and what it hands on are a function of.  That is the compiler, the
--- run's configuration, the module's source, whether the program holds its test
--- sibling (which decides what it hands on, `hiddenOf`), the ids the program
--- gives its types and its file, and the interface digest of every other unit
--- it sees, in the order it sees them.  The entry has none: it sees every unit and holds the
--- program's requirement.  A module with no source digest, or one that sees a
--- unit with no interface digest, has none.
-unitKey : UnitRun -> UnitState -> String -> List Decl -> Option String
-unitKey run state mid decls = match run.runStore
+-- A unit's key is made in two steps.  Its weak key holds everything its IR and
+-- what it hands on are a function of, except the bodies other units expose.
+-- Its key adds the digest of each body its lowering asked for
+-- (`ir.core_ir.bodyReads`), found or not.  A lowering asks for the same bodies
+-- in the same order while each answer is the one it got before, so a unit
+-- stored under a key made of the answers a lowering got is the unit a lowering
+-- that gets those answers makes.  Which bodies a unit asks for is known once
+-- it has been lowered: the store keeps the reads of each stored unit beside
+-- it, and under a unit's weak key the keys it was last stored under.
+
+-- The weak key of the unit [mid], when the store may hold it.  It holds the
+-- compiler, the run's configuration, the module's source, whether the program
+-- holds its test sibling (which decides what it hands on, `hiddenOf`), the ids
+-- the program gives its types and its file, and the interface digest of every
+-- other unit it sees, in the order it sees them.  The entry has none: it sees
+-- every unit and holds the program's requirement.  A module with no source
+-- digest, or one that sees a unit with no interface digest, has none.
+weakKey : UnitRun -> UnitState -> String -> List Decl -> Option String
+weakKey run state mid decls = match run.runStore
   Some store if mid /= run.runEntry =>
     let others = filter (/= mid) (map fst (visibleTo run mid))
     let seen =
@@ -424,7 +445,7 @@ unitKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-7",
+                  "mdk-unit-8",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
@@ -436,10 +457,107 @@ unitKey run state mid decls = match run.runStore
       _ => None
   _ => None
 
--- The digest of everything a unit that sees the unit [mid] is lowered from:
--- its rows and its emitter facts as the store holds them, the ids the program
--- gives its types and its file, and its declarations as another module reads
--- them (`frontend.observed_decls.observedDecls`).
+-- The key of a unit whose weak key is [weak] and whose lowering asked for
+-- [reads]: each read with its [answer].
+strongKey : String -> List String -> (String -> String) -> String
+strongKey weak reads answer =
+  sha256Hex (joinNl (weak :: map (name => "\{name}=\{answer name}") reads))
+
+-- The answer the unit [mid] gets when it asks for the body named [name]: the
+-- digest of the body, when a unit it sees exposes one, and `-` otherwise.  A
+-- unit asks for bodies of its own, which no row answers, and the run knows
+-- bodies of units it does not see.
+answerTo : UnitRun -> UnitState -> String -> String -> String
+answerTo run state mid =
+  let seen = optionOr omEmpty (omLookup mid run.runClosures)
+  name => match omLookup name state.stBodies
+    Some (owner, digest) if owner /= mid && omHasKey owner seen => digest
+    _ => "-"
+
+-- The name a function's body is asked by, and the name an instance's entries
+-- of one method are.  A line of a file holds one, so a name that is no line
+-- goes by its digest.
+functionRead : String -> String
+functionRead name = "b:" ++ plainName name
+
+entryRead : String -> String
+entryRead key = "e:" ++ plainName key
+
+plainName : String -> String
+plainName text = if plainField text then text else "#" ++ sha256Hex text
+
+-- The keys the unit with the weak key [weak] was last stored under, latest
+-- first: a unit has one weak key for each set of bodies it has been lowered
+-- against, and a store several trees write to goes back and forth among them.
+candidatesPath : UnitStore -> String -> String
+candidatesPath store weak = "\{store.storeDir}/\{weak}.keys"
+
+candidateLimit : Int
+candidateLimit = 8
+
+-- The bodies the lowering of the unit keyed [key] asked for.
+readsPath : UnitStore -> String -> String
+readsPath store key = "\{store.storeDir}/\{key}.reads"
+
+-- Whether [state] holds the body digests of every unit [mid] sees: a key made
+-- without one of them would say a body it exposes is exposed by none.
+knowsBodies : UnitRun -> UnitState -> String -> Bool
+knowsBodies run state mid =
+  all
+    (other => other == mid || omHasKey other state.stBodyUnits)
+    (omKeys (optionOr omEmpty (omLookup mid run.runClosures)))
+
+-- The key of the unit [mid] whose weak key is [weak], when the store holds a
+-- lowering under it whose every read has the answer it had: the first such
+-- among the keys the unit was last stored under.
+heldKey : UnitRun -> UnitState -> String -> Option String -> <IO> Option String
+heldKey run state mid weak = match (
+  run.runStore,
+  weak,
+  knowsBodies run state mid,
+)
+  (Some store, Some w, True) => match readFile (candidatesPath store w)
+    Ok text => find (isHeld store w (answerTo run state mid)) (fileLines text)
+    Err _ => None
+  _ => None
+
+-- Whether the store holds under [candidate] a lowering of the unit whose weak
+-- key is [weak], each of whose reads has the answer [answer] gives it.
+isHeld : UnitStore -> String -> (String -> String) -> String -> <IO> Bool
+isHeld store weak answer candidate = match readFile (readsPath store candidate)
+  Ok reads => strongKey weak (fileLines reads) answer == candidate
+  Err _ => False
+
+-- The key `heldKey` finds for the unit [mid], or else the one the process of
+-- this run that claimed it left beside its claim (`attempt`).  The keys under a
+-- weak key are one file, which a build of another tree writes too; a key lost
+-- from it must not leave the processes that wait on the claim with nothing to
+-- find.
+claimedKey : UnitRun ->
+  String ->
+  UnitState ->
+  String ->
+  Option String ->
+  <IO> Option String
+claimedKey run claims state mid weak = match heldKey run state mid weak
+  Some key => Some key
+  None => match (run.runStore, weak, knowsBodies run state mid)
+    (Some store, Some w, True) => match readFile (claimKeyPath claims w)
+      Ok key if isHeld store w (answerTo run state mid) key => Some key
+      _ => None
+    _ => None
+
+claimKeyPath : String -> String -> String
+claimKeyPath claims weak = "\{claims}/\{weak}.key"
+
+fileLines : String -> List String
+fileLines text = filter (/= "") (lines text)
+
+-- The digest of everything a unit that sees the unit [mid] is lowered from,
+-- except the bodies it exposes: its rows without them ([rowsText],
+-- `bodiless`) and its emitter facts, the ids the program gives its types and
+-- its file, and its declarations as another module reads them
+-- (`frontend.observed_decls.observedDecls`).
 interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
 interfaceDigest run mid decls rowsText factsText =
   sha256Hex
@@ -450,6 +568,87 @@ interfaceDigest run mid decls rowsText factsText =
           sha256Hex factsText,
           sha256Hex (observedDecls run.runAmong mid decls),
         ]))
+
+-- What a stored unit tells the units that see it, for their keys: its
+-- interface digest, and the digest of each body it exposes under the name a
+-- reader asks by (`functionRead`, `entryRead`).
+data Handed = Handed {
+  handedDigest : String,
+  handedBodies : List (String, String),
+}
+
+handedText : Handed -> String
+handedText handed =
+  joinNl
+      (handed.handedDigest
+        :: map ((name, digest) => "\{name}\t\{digest}") handed.handedBodies)
+    ++ "\n"
+
+handedOf : String -> Handed
+handedOf text = match fileLines text
+  digest :: rest => Handed {
+    handedDigest = digest,
+    handedBodies =
+      filterMap
+        (line => match split "\t" line
+          [name, body] => Some (name, body)
+          _ => None)
+        rest,
+  }
+  [] => Handed { handedDigest = "", handedBodies = [] }
+
+-- [rows] with no body: what an interface digest is taken over.
+bodilessRows : UnitRows -> UnitRows
+bodilessRows rows = { rows | urBinds = [], urEntries = [], urBinders = [] }
+
+-- The digest of each body [rows] expose, under the name a reader asks by: a
+-- function's alone, an instance's entries of one method together.  Each is
+-- taken over the body and the rows of the binders it carries, numbered as the
+-- body meets them (`canonical`), so an edit to one body moves no other's
+-- digest.
+bodyDigests : UnitRows -> List (String, String)
+bodyDigests rows =
+  let byOrdinal =
+    fold
+      (acc (row : BinderRow) => match row.brId
+        BinderId _ n => BM.insert n row acc)
+      BM.empty
+      rows.urBinders
+  let digest binds entries =
+    sha256Hex
+      (encodeUnitRows
+        (canonical UnitRows {
+          urBindings = [],
+          urInstances = [],
+          urUnfoldings = [],
+          urBinds = binds,
+          urEntries = entries,
+          urBinders =
+            filterMap
+              ((BinderId _ n) => BM.get n byOrdinal)
+              (bodyBinderIds binds entries),
+        }))
+  let named =
+    fold
+      (acc bind =>
+        let name = bindName bind
+        omInsert name (optionOr [] (omLookup name acc) ++ [bind]) acc)
+      omEmpty
+      rows.urBinds
+  let groups =
+    fold
+      (acc ent =>
+        let key = entryArityKey (entryMethod ent) (entryKey ent)
+        omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
+      omEmpty
+      rows.urEntries
+  map
+      (name =>
+        (functionRead name, digest (optionOr [] (omLookup name named)) []))
+      (omKeys named)
+    ++ map
+      (key => (entryRead key, digest [] (optionOr [] (omLookup key groups))))
+      (omKeys groups)
 
 -- The ids [identity] gives the types module [mid] declares and its file.
 identityRows : PackageIdentity ->
@@ -488,22 +687,22 @@ configText config = joinNl [
 ]
 
 -- The files of the unit keyed [key]: its IR, its rows, its emitter facts and
--- its interface digest.
+-- what it tells the units that see it (`Handed`).
 storedFiles : UnitStore -> String -> (String, String, String, String)
 storedFiles store key =
   let stem = "\{store.storeDir}/\{key}"
   ("\{stem}.ll", "\{stem}.rows", "\{stem}.facts", "\{stem}.iface")
 
--- The IR file and the interface digest of the unit keyed [key], when the store
--- holds all of the unit.
-storedUnit : UnitRun -> Option String -> <IO> Option (String, String)
+-- The IR file of the unit keyed [key] and what it tells the units that see
+-- it, when the store holds all of the unit.
+storedUnit : UnitRun -> Option String -> <IO> Option (String, Handed)
 storedUnit run key = match (run.runStore, key)
   (Some store, Some k) =>
     let (ll, rows, facts, iface) = storedFiles store k
     if fileExists ll
       && fileExists rows
       && fileExists facts then match readFile iface
-      Ok digest => Some (ll, digest)
+      Ok text => Some (ll, handedOf text)
       Err _ => None
     else
       None
@@ -566,11 +765,52 @@ data UnitState = UnitState {
   stOuts : OrdMap UnitOut,
   stStored : OrdMap String,
   stIfaces : OrdMap String,
+  -- the unit and the digest of each body a unit of `stBodyUnits` exposes, by
+  -- the name a reader asks by
+  stBodies : OrdMap (String, String),
+  stBodyUnits : OrdMap Unit,
   stFacts : ProgramFacts,
   stFiles : List String,
-  -- the entry's IR, once lowered
+  -- the entry's IR, once lowered, and the bodies its lowering asked for
   stEntry : String,
+  stEntryReads : List String,
 }
+
+-- [state] with the stored unit [mid] under [key] telling [handed].
+withStored : String -> String -> Handed -> UnitState -> UnitState
+withStored mid key handed state = withHanded mid handed { state |
+  stStored = omInsert mid key state.stStored,
+}
+
+withHanded : String -> Handed -> UnitState -> UnitState
+withHanded mid handed state = { state |
+  stIfaces = omInsert mid handed.handedDigest state.stIfaces,
+  stBodies =
+    fold
+      (acc (name, digest) => omInsert name (mid, digest) acc)
+      state.stBodies
+      handed.handedBodies,
+  stBodyUnits = omInsert mid () state.stBodyUnits,
+}
+
+-- [state] with the body digests of each of the stored units [mids] it has not
+-- read them of.  A unit whose file does not read stays unknown, and no key is
+-- made over it (`knowsBodies`).
+withBodiesOf : UnitRun -> List String -> UnitState -> <IO> UnitState
+withBodiesOf _ [] state = state
+withBodiesOf run (mid :: rest) state = match (
+  run.runStore,
+  omLookup mid state.stStored,
+)
+  (Some store, Some key) if not (omHasKey mid state.stBodyUnits) =>
+    let (_, _, _, iface) = storedFiles store key
+    match readFile iface
+      Ok text =>
+        let known = withHanded mid (handedOf text) state
+        -- the record gave this unit's interface digest
+        withBodiesOf run rest { known | stIfaces = state.stIfaces }
+      Err _ => withBodiesOf run rest state
+  _ => withBodiesOf run rest state
 
 -- Emit the program [units] a unit at a time: the entry's unit, the last, on
 -- stdout, and every other as a file that `<dir>/manifest` lists, a path a
@@ -635,9 +875,12 @@ emitUnits dir store requirement profile config domain facts srcName files parsed
         stOuts = omEmpty,
         stStored = omEmpty,
         stIfaces = omEmpty,
+        stBodies = omEmpty,
+        stBodyUnits = omEmpty,
         stFacts = facts,
         stFiles = [],
         stEntry = "",
+        stEntryReads = [],
       }
       let jobs = unitJobs ()
       let filled =
@@ -696,7 +939,10 @@ fillStore run jobs pending state =
         worked
       else
         each
-          (claim => attempted (removeDir "\{claims}/\{claim}"))
+          (claim =>
+            -- a claim is a directory, and the key beside it a file
+            attempted (removeFile "\{claims}/\{claim}")
+            attempted (removeDir "\{claims}/\{claim}"))
           (resultOr [] (listDir claims))
         attempted (removeDir claims)
         -- `emitFrom` lists every unit's file as it finds it in the store
@@ -741,7 +987,7 @@ work run claims pending0 state0 = go pending0 state0
       else match pass.passWaiting
         [] => pass.passState
         waiting =>
-          awaitStored run waiting
+          awaitStored run claims pass.passState waiting
           go (reverse pass.passLeft) pass.passState
 
 -- What one pass over the pending units made of them.
@@ -749,7 +995,7 @@ data Pass = Pass {
   passState : UnitState,
   -- the units the pass could not settle, last first
   passLeft : List (String, List Decl),
-  -- those of them another process claimed, with their keys
+  -- those of them another process claimed, with their weak keys
   passWaiting : List (String, String),
   -- whether the pass stored, lowered or dropped a unit
   passMoved : Bool,
@@ -763,20 +1009,19 @@ attempt run claims pass (mid, decls) =
   if not (all (other => omHasKey other state.stIfaces) others) then
     { pass | passLeft = (mid, decls) :: pass.passLeft }
   else
-    let key = unitKey run state mid decls
-    match (storedUnit run key, key)
-      (_, None) => { pass | passMoved = True }
-      (Some (_, digest), Some k) => { pass |
+    let weak = weakKey run state mid decls
+    let key = claimedKey run claims state mid weak
+    match (storedUnit run key, key, weak)
+      (_, _, None) => { pass | passMoved = True }
+      (Some (_, handed), Some k, _) => { pass |
         passMoved = True,
-        passState = { state |
-          stStored = omInsert mid k state.stStored,
-          stIfaces = omInsert mid digest state.stIfaces,
-        },
+        passState = withStored mid k handed state,
       }
-      (None, Some k) => match makeDir "\{claims}/\{k}"
+      -- One process lowers a unit under a weak key: the claim is the weak key.
+      (_, _, Some w) => match makeDir "\{claims}/\{w}"
         Err _ => { pass |
           passLeft = (mid, decls) :: pass.passLeft,
-          passWaiting = (mid, k) :: pass.passWaiting,
+          passWaiting = (mid, w) :: pass.passWaiting,
         }
         Ok _ =>
           let visible = visibleTo run mid
@@ -791,20 +1036,32 @@ attempt run claims pass (mid, decls) =
                 0
                 (mid, decls)
                 visible
-                key
+                weak
                 (lowered => after := lowered)
                 ready
+              match omLookup mid after.value.stStored
+                Some stored =>
+                  attempted (writeFile (claimKeyPath claims w) stored)
+                None => ()
               { pass | passMoved = True, passState = after.value }
 
 -- Sleep until the store holds one of the [waiting] units, each claimed by
--- another process.  A process leaves when one it made has failed or the one
--- that made it is gone, since the claim it waits on may never be stored; the
--- one that made the others is the one that says so.
-awaitStored : UnitRun -> List (String, String) -> <IO, FFI "c"> Unit
-awaitStored run waiting = poll ()
+-- another process, under a key [state] makes for it.  A process leaves when
+-- one it made has failed or the one that made it is gone, since the claim it
+-- waits on may never be stored; the one that made the others is the one that
+-- says so.
+awaitStored : UnitRun ->
+  String ->
+  UnitState ->
+  List (String, String) ->
+  <IO, FFI "c"> Unit
+awaitStored run claims state waiting = poll ()
   where
     poll () =
-      if any ((_, key) => isSome (storedUnit run (Some key))) waiting then
+      if any
+        ((mid, weak) =>
+          isSome (storedUnit run (claimedKey run claims state mid (Some weak))))
+        waiting then
         ()
       else match medakaUnitFailed ()
         0 =>
@@ -825,13 +1082,12 @@ emitFrom run _ [] state =
     Err reason => refuse "units: no manifest written: \{debug reason}"
     Ok _ => saveRecord run state
 emitFrom run n ((mid, decls) :: rest) state =
-  let key = unitKey run state mid decls
+  let weak = weakKey run state mid decls
+  let key = heldKey run state mid weak
   match (storedUnit run key, key)
-    (Some (file, digest), Some k) => emitFrom run (n + 1) rest { state |
-      stStored = omInsert mid k state.stStored,
-      stIfaces = omInsert mid digest state.stIfaces,
-      stFiles = file :: state.stFiles,
-    }
+    (Some (file, handed), Some k) =>
+      let found = withStored mid k handed state
+      emitFrom run (n + 1) rest { found | stFiles = file :: found.stFiles }
     _ =>
       let visible = visibleTo run mid
       match readBack run (filter (/= mid) (map fst visible)) state
@@ -842,7 +1098,7 @@ emitFrom run n ((mid, decls) :: rest) state =
             n
             (mid, decls)
             visible
-            key
+            weak
             (emitFrom run (n + 1) rest)
             ready
 
@@ -1001,7 +1257,7 @@ lowerOne : UnitRun ->
   (UnitState -> <IO> Unit) ->
   UnitState ->
   <IO> Unit
-lowerOne run n (mid, decls) visible key next state =
+lowerOne run n (mid, decls) visible weak next state =
   let imported =
     flatMap
       ((other, _) => match omLookup other state.stOuts
@@ -1010,9 +1266,10 @@ lowerOne run n (mid, decls) visible key next state =
       visible
   let foreign = mergedUnitFacts (map ((out : UnitOut) => out.outFacts) imported)
   let declarations = unitDeclarations mid visible
+  let linked = notingReads (unitRows mid (rowsOver imported))
   let (lowered, optimised) =
     lowerUnit
-      (unitRows mid (rowsOver imported))
+      linked
       run.runConfig
       (seenFacts run visible state.stFacts)
       declarations
@@ -1104,57 +1361,89 @@ lowerOne run n (mid, decls) visible key next state =
                   (binderRowIn state.stFacts.pfBinders)
                   (bodyBinderIds exposedBinds exposedEntries),
             }
+            -- Read here, after every pass and the emitter have run.
+            let (functions, entries) = bodyReads linked
+            let reads = map functionRead functions ++ map entryRead entries
+            let key = match weak
+              Some w if knowsBodies run state mid =>
+                Some (strongKey w reads (answerTo run state mid))
+              _ => None
             let isStored = isSome key || isRoundTrip ()
             let rowsText =
               if isStored then encodeUnitRows (canonical rows) else ""
             let factsText = if isStored then encodeUnitFacts told else ""
-            let digest = interfaceDigest run mid decls rowsText factsText
+            let handed = Handed {
+              handedDigest =
+                interfaceDigest
+                  run
+                  mid
+                  decls
+                  (if isStored then
+                    encodeUnitRows (canonical (bodilessRows rows))
+                  else
+                    "")
+                  factsText,
+              handedBodies = if isSome key then bodyDigests rows else [],
+            }
             let files =
               if isEntry then
                 putStr text
                 Ok []
               else
-                written run n key [text, rowsText, factsText, digest]
+                written run n key weak [
+                  text,
+                  rowsText,
+                  factsText,
+                  handedText handed,
+                  joinNl reads,
+                ]
             match files
               Err why => refuse "unit \{mid}: \{why}"
               Ok file => match handedOn rows told rowsText factsText
                 Err why => refuse "unit \{mid}: \{why}"
                 Ok out =>
                   let after = withOut mid out state
-                  next { after |
-                    stFiles = file ++ after.stFiles,
-                    stStored = match key
-                      Some k => omInsert mid k after.stStored
-                      None => after.stStored,
-                    stIfaces =
-                      if isSome key then
-                        omInsert mid digest after.stIfaces
-                      else
-                        after.stIfaces,
-                    stEntry = if isEntry then text else after.stEntry,
+                  let kept = match key
+                    Some k => withStored mid k handed after
+                    None => after
+                  next { kept |
+                    stFiles = file ++ kept.stFiles,
+                    stEntry = if isEntry then text else kept.stEntry,
+                    stEntryReads = if isEntry then reads else kept.stEntryReads,
                   }
 
 -- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
--- are its IR, its rows, its emitter facts and its interface digest, to the
--- store, any other's IR beside the manifest.  Answers the IR file the manifest
--- lists.
+-- are its IR, its rows, its emitter facts, what it tells the units that see it
+-- and the bodies its lowering asked for, to the store, and its key first among
+-- those under its weak key; any other's IR beside the manifest.  Answers the IR
+-- file the manifest lists.  The list of keys is moved into place last, so a
+-- process that reads a key from it finds the unit.
 written : UnitRun ->
   Int ->
   Option String ->
+  Option String ->
   List String ->
   <IO> Result String (List String)
-written run n key texts = match (run.runStore, key, texts)
-  (Some store, Some k, [text, rowsText, factsText, digest]) =>
+written run n key weak texts = match (run.runStore, key, weak, texts)
+  (Some store, Some k, Some w, [text, rowsText, factsText, handedText, readsText]) =>
     let (ll, rowsPath, factsPath, ifacePath) = storedFiles store k
+    let earlier = match readFile (candidatesPath store w)
+      Ok listed => filter (/= k) (fileLines listed)
+      Err _ => []
     map
       (_ => [ll])
       (writeAllAtomically [
         (ll, text),
         (rowsPath, rowsText),
         (factsPath, factsText),
-        (ifacePath, digest),
+        (ifacePath, handedText),
+        (readsPath store k, readsText),
+        (
+          candidatesPath store w,
+          joinNl (k :: take (candidateLimit - 1) earlier) ++ "\n",
+        ),
       ])
-  (_, _, text :: _) =>
+  (_, _, _, text :: _) =>
     let file = "\{run.runDir}/u\{debug n}.ll"
     match writeFile file text
       Ok _ => Ok [file]
@@ -1240,7 +1529,8 @@ data UnitRecord = UnitRecord {
 
 -- A program record: the type names and the files the identity was planned
 -- over, every unit but the entry in the program's order, and the entry's
--- module, source digest and the digest of its IR.
+-- module, source digest, the digest of its IR and the bodies its lowering
+-- asked for.
 data ProgramRecord = ProgramRecord {
   prTypes : List String,
   prFiles : List (String, String),
@@ -1248,10 +1538,11 @@ data ProgramRecord = ProgramRecord {
   prEntry : String,
   prEntrySource : String,
   prEntryIr : String,
+  prEntryReads : List String,
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-1"
+recordMagic = "mdk-prog-2"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -1306,6 +1597,7 @@ encodeRecord record =
     [[recordMagic]]
       ++ [["E", record.prEntry, record.prEntrySource, record.prEntryIr]]
       ++ map (name => ["T", name]) record.prTypes
+      ++ map (name => ["R", name]) record.prEntryReads
       ++ map ((mid, file) => ["F", mid, file]) record.prFiles
       ++ map
         (u => [
@@ -1342,6 +1634,12 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
           ["F", mid, file] => [(mid, file)]
           _ => [])
         rest
+    let reads =
+      flatMap
+        (row => match row
+          ["R", name] => [name]
+          _ => [])
+        rest
     let units =
       flatMap
         (row => match row
@@ -1358,7 +1656,8 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
           ]
           _ => [])
         rest
-    if length types + length files + length units == length rest then
+    if length types + length files + length reads + length units
+      == length rest then
       Some ProgramRecord {
         prTypes = types,
         prFiles = files,
@@ -1366,6 +1665,7 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
         prEntry = entry,
         prEntrySource = source,
         prEntryIr = ir,
+        prEntryReads = reads,
       }
     else
       None
@@ -1412,6 +1712,7 @@ saveRecord run state = match run.runStore
             prEntry = run.runEntry,
             prEntrySource = source,
             prEntryIr = sha256Hex state.stEntry,
+            prEntryReads = state.stEntryReads,
           }
           (Some state.stEntry)
       _ => ()
@@ -1702,9 +2003,12 @@ emitPart dir plan config domain facts sources files units =
             (acc (u : UnitRecord) => omInsert u.recMid u.recIface acc)
             omEmpty
             kept,
+        stBodies = omEmpty,
+        stBodyUnits = omEmpty,
         stFacts = facts,
         stFiles = [],
         stEntry = "",
+        stEntryReads = record.prEntryReads,
       }
       partFrom
         run
@@ -1757,28 +2061,74 @@ partFrom run plan pending start = go pending start
         finishPart run plan state
       else
         stageExit 1
-    go ((mid, decls) :: rest) state =
+    go ((mid, decls) :: rest) state0 =
       match find ((u : UnitRecord) => u.recMid == mid) plan.ppRecord.prUnits
         Some recorded if importsDigest decls == recorded.recImports
           && identityDigest run.runIdentity run.runFiles mid decls
             == recorded.recIdentity =>
-          let key = unitKey run state mid decls
+          let visible = visibleTo run mid
+          -- The record gives a kept unit's key, and its file its bodies.
+          let state =
+            withBodiesOf run (filter (/= mid) (map fst visible)) state0
+          let weak = weakKey run state mid decls
+          let key = heldKey run state mid weak
           let next =
-            after => match omLookup mid after.stIfaces
-              Some digest if digest == recorded.recIface => go rest after
+            after => match (
+              omLookup mid after.stIfaces,
+              omLookup mid after.stStored,
+            )
+              (Some digest, Some now) if digest == recorded.recIface
+                && movesNoKey run plan recorded.recKey now => go rest after
               _ => stageExit 1
-          match (storedUnit run key, key)
-            (Some (_, digest), Some k) => next { state |
-              stStored = omInsert mid k state.stStored,
-              stIfaces = omInsert mid digest state.stIfaces,
-            }
-            (None, Some _) =>
-              let visible = visibleTo run mid
+          match (storedUnit run key, key, weak)
+            (Some (_, handed), Some k, _) =>
+              next (withStored mid k handed state)
+            (_, _, Some _) =>
               match readBack run (filter (/= mid) (map fst visible)) state
                 Err _ => stageExit 1
-                Ok ready => lowerOne run 0 (mid, decls) visible key next ready
+                Ok ready => lowerOne run 0 (mid, decls) visible weak next ready
             _ => stageExit 1
         _ => stageExit 1
+
+-- Whether no unit the part does not lower, and not the entry, asked for a
+-- body the changed unit exposed otherwise under the key [was] than under
+-- [now]: the key of every such unit, and the entry's IR, then stand as
+-- recorded.  A unit whose reads the store does not hold is taken to have
+-- asked.
+movesNoKey : UnitRun -> PartPlan -> String -> String -> <IO> Bool
+movesNoKey run plan was now = match run.runStore
+  Some store if was /= now =>
+    let (_, _, _, before) = storedFiles store was
+    let (_, _, _, after) = storedFiles store now
+    match (readFile before, readFile after)
+      (Ok a, Ok b) =>
+        let moved =
+          movedBodies (handedOf a).handedBodies (handedOf b).handedBodies
+        omSize moved == 0
+          || not (any (name => omHasKey name moved) plan.ppRecord.prEntryReads)
+            && all
+              ((u : UnitRecord) =>
+                any (== u.recMid) plan.ppChanged
+                  || (match readFile (readsPath store u.recKey)
+                    Ok text =>
+                      not (any (name => omHasKey name moved) (fileLines text))
+                    Err _ => False))
+              plan.ppRecord.prUnits
+      _ => False
+  Some _ => True
+  None => False
+
+-- The names whose digest differs between [was] and [now], or that one of them
+-- lacks.
+movedBodies : List (String, String) -> List (String, String) -> OrdMap Unit
+movedBodies was now =
+  let before = omFromPairs was omEmpty
+  let after = omFromPairs now omEmpty
+  omFromNames
+    (filter
+      (name => omLookup name before /= omLookup name after)
+      (map fst was ++ map fst now))
+    omEmpty
 
 -- Write the manifest and the record of the program of [plan] with its changed
 -- units as [state] holds them.

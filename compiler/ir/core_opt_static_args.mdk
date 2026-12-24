@@ -23,6 +23,8 @@ import ir.core_ir.{
   givenNames,
   instanceWord,
   leadingDictParams,
+  linkedBody,
+  linkedEntryBody,
   mapProgramBinders,
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
@@ -179,14 +181,14 @@ noteRead acc _ = acc
 
 -- [table] with the target another unit's function or method row is, when the
 -- program holds none of that key and the unit exposes its body
--- (`LinkedRows.linkedBodies`).  A copy another unit made is no target: a copy
+-- (`core_ir.linkedBody`).  A copy another unit made is no target: a copy
 -- of it would bind `freeParam` names it already binds, and a whole program
 -- never copies a copy either.
 foreignTarget : LinkedRows -> OrdMap Target -> Read -> OrdMap Target
 foreignTarget linked table (ReadName f) =
   if omHasKey f table || startsWith copyPrefix f then
     table
-  else match omLookup f linked.linkedBodies
+  else match linkedBody linked f
     Some (CBind _ clauses _ _) =>
       addTarget (unitTag linked) f (SelfBind f) clauses table
     None => table
@@ -194,7 +196,7 @@ foreignTarget linked table (ReadRow m word) =
   let key = rowKey m word
   if omHasKey key table then
     table
-  else match omLookup (entryArityKey m word) linked.linkedEntryBodies
+  else match linkedEntryBody linked (entryArityKey m word)
     Some row =>
       addTarget
         (unitTag linked)
