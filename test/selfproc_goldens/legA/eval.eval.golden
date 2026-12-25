@@ -572,7 +572,6 @@ rootFullEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Val
 rootFullEvalEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Value e)) -> EvalEnv (Value e)
 rootLocals : List (ModInfo (Value e)) -> <e> List (String, Value e)
 routeTag : EvalEnv (Value e) -> Route -> <e> String
-runGuardBind : EvalEnv (Value e) -> List Pat -> Value e -> List Guard -> <e> Option (EvalEnv (Value e))
 runGuards : EvalEnv (Value e) -> List Guard -> <e> Option (EvalEnv (Value e))
 runInit : Map String (Ref (Value e), Unit -> <e> Value e) -> String -> <e> Unit
 runInits : List (String, (Ref (Value e), Unit -> <e> Value e)) -> List String -> <e> Unit
