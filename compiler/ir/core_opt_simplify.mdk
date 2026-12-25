@@ -398,9 +398,20 @@ step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
     (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
--- A rule below can leave an application where a head stood.
-step _ fires _ (CApp (CApp f inner _) args (CallSite _ tail loc)) =
-  fired fires (CApp f (inner ++ args) (CallSite CallDynamic tail loc))
+-- A rule below can leave an application where a head stood.  Every later stage
+-- reads nested applications as one, which evaluates all its arguments before it
+-- calls, so the head is called first by a `let` unless the arguments run nothing.
+step facts fires _ (CApp (head@(CApp f inner _)) args (site@(CallSite _ tail loc)))
+  | all (isValue facts.ctors) args =
+    fired fires (CApp f (inner ++ args) (CallSite CallDynamic tail loc))
+  | otherwise =
+    fired
+      fires
+      (CLet
+        False
+        (PVar headTemp noDeclLoc noBinderId)
+        head
+        (CApp (CVar headTemp AGlobal) args site))
 step facts fires _ (e@(CApp (CLam pats body) args _)) =
   optionOr
     e
@@ -442,6 +453,9 @@ step facts fires scope (e@(CDecision scrut arms tree)) =
             (out => fired fires out)
             (topLevelDecision facts scope scrut arms tree))
 step _ _ _ e = e
+
+headTemp : String
+headTemp = "$head"
 
 -- `step` at every node of the held term [e] stands for.
 stepHeld : SimplifyFacts -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
