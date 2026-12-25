@@ -219,7 +219,6 @@ import types.tc_solve_entail.{
 }
 import types.tc_solve.{
   answeredOnlyByBindingHead,
-  determineByUniqueInstance,
   dictAppsSince,
   goalsMark,
   improveByUniqueImpl,
@@ -260,7 +259,9 @@ import types.tc_grants.{
   markSourceless, methodGrantOf, recordClauseFileBound, recordFileBound
 }
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
-import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
+import types.tc_groups.{
+  exprLoc, determineGoals, nestedRequireGoals, sccProtectedSignatureIds
+}
 import types.tc_infer.{
   appArgLoc, declareRigidVars, inferBindingChecked, valueSpanLoc
 }
@@ -2337,7 +2338,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let bodyRigidIds = heldIds ()
   let bodyObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
-  determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
+  determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
   let bodyIsGeneral =
     checkMethodRigidityCore
       env.teDyn.dcModule
@@ -2430,7 +2431,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- Defaulting is a substitution like any other, so the goals it changed are
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
-  determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
+  determineGoals env.teDyn.dcModule bodyRigidIds [] bodyObls
   match kind
     ImplBody site =>
       checkImplHeadPrerequisites

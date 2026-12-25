@@ -1615,7 +1615,25 @@ determineHeldGoal : ModuleCtx ->
   UObligation ->
   List Mono ->
   Bool
-determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
+determineHeldGoal mctx held window o args =
+  commitSoleCandidate
+    mctx
+    held
+    [window]
+    o
+    args
+    (determinationCandidates mctx window args)
+
+-- [counted] keeps the candidates that count, of the instances that unify with the goal,
+-- and [windows] hold the goals beside it.
+commitSoleCandidate : ModuleCtx ->
+  HeldVars ->
+  List GoalWindow ->
+  UObligation ->
+  List Mono ->
+  (List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))) ->
+  Bool
+commitSoleCandidate mctx (HeldVars { hvConstant, hvRigid }) windows o args counted
   | monoVectorClosed args || goalVarsAllHeld hvConstant args = False
   | otherwise =
     let rows = goalRows mctx o.pred.iface args
@@ -1624,7 +1642,7 @@ determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
         []
       else
         goalCandidates mctx hvRigid args rows
-    match determinationCandidates mctx window args unifying
+    match counted unifying
       [(row, _)] if rowBindsNone mctx hvConstant args row
         && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
         let oldIds = dedupI (flatMap monoUnboundIds args)
@@ -1638,9 +1656,63 @@ determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
         fileDeterminedRow mctx row args
         let nowIds = dedupI (flatMap monoUnboundIds args)
         let boundIds = filterList (id => not (containsI id nowIds)) oldIds
-        refileGoals mctx.mcGraph window boundIds
+        each (window => refileGoals mctx.mcGraph window boundIds) windows
         monoSizes args /= sizeBefore || listLen nowIds /= listLen oldIds
       _ => False
+
+-- Determines the prerequisite [o] of an instance a goal of [windows] selected as it
+-- stands (DICT-SEMANTICS §3); True when that changed its shape.  Every instance that
+-- unifies counts, and the goals beside it refute none: refuting the right type would
+-- leave a structural instance as the only one.  Nor is it taken where it would leave a
+-- goal beside it with no instance, or where [ends] finds that the prerequisites below it
+-- do not end: no type answers those goals together, and the verdict is on the types the
+-- program has.
+export
+determinePrerequisite : ModuleCtx ->
+  OrdMap Unit ->
+  List GoalWindow ->
+  (Unit -> Bool) ->
+  UObligation ->
+  Bool
+determinePrerequisite mctx rigidIds windows ends o =
+  let args = map normalize (uOblArgs mctx.mcGraph o)
+  let ids = dedupI (flatMap monoUnboundIds args)
+  let held = withDeclaredVars mctx rigidIds args
+  let settles cand =
+    siblingsStayReachable mctx held windows ids (snd cand) && ends ()
+  not (posedByLocalUses mctx.mcGraph ids)
+    && commitSoleCandidate
+      mctx
+      HeldVars { hvConstant = held, hvRigid = held }
+      windows
+      o
+      args
+      (unifying =>
+        match filterList (cand => rowCountsFor args (fst cand)) unifying
+          [cand] if settles cand => [cand]
+          _ => [])
+
+-- Whether every goal of [windows] on a variable of [ids] that [subst] binds has an
+-- instance, or a predicate in scope, it can still become.
+siblingsStayReachable : ModuleCtx ->
+  OrdMap Unit ->
+  List GoalWindow ->
+  List Int ->
+  List (Int, Mono) ->
+  Bool
+siblingsStayReachable mctx rigidIds windows ids subst =
+  let scratch = Ref subst
+  let bound = filterList (i => isSome (lookupAssocI i subst)) ids
+  let reachable s =
+    let after = map (cohApply scratch) (uOblArgs mctx.mcGraph s)
+    isNonEmptyL
+        (goalCandidates mctx rigidIds after (goalRows mctx s.pred.iface after))
+      || givenReachable mctx rigidIds s.pred.iface after s.uoScope
+  let staysReachable window =
+    allList
+      (i => option True reachable (IdMap.get i window.gwByIndex))
+      (dedupI (flatMap (goalsFiledUnder window.gwPredsByVar.value) bound))
+  allList staysReachable windows
 
 -- Whether [args] take [row]'s head with every variable in [constantIds] left as it is.
 rowBindsNone : ModuleCtx -> OrdMap Unit -> List Mono -> ImplRow -> Bool

@@ -1,0 +1,31 @@
+-- §3 determination at a method dispatched on an argument: the goals `Conv ?k Int Int` and
+-- `Nm ?k` leave the element of the empty list open, each has one instance, and that
+-- instance is the evidence at the occurrence, in a function, in a `where` component and in
+-- a recursive one.  Hand-derived: ACCEPT on all three verbs, the lines below.
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+interface Nm k where
+  nm : List k -> String
+
+impl Nm k where
+  nm ks = "any \{debug (length ks)}"
+
+plain () = conv [] 3 + 1
+
+inWhere () = od 1
+  where
+    od n = conv [] n + 1
+
+recursive () = od 1
+  where
+    ev n ks = if n == 0 then nm ks else od (n - 1)
+    od n = ev n []
+
+main =
+  println (plain ())
+  println (inWhere ())
+  println (recursive ())

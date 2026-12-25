@@ -119,9 +119,8 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  determineByUniqueInstance, goalsMark, goalsSince, goalWindowOf,
-  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
-  settleDeterminedReads, uOblArgs
+  goalsMark, goalsSince, goalWindowOf, improveByUniqueImpl, outerRigidIds,
+  refileDeterminedRows, settleDeterminedReads, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
@@ -180,7 +179,7 @@ import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
   checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
   declRefNames, depGraphMap, groupCallGoals, groupClauses, groupNames,
-  isLetrecGroup, isSyntacticLambda, memberForce, memberVerdicts,
+  isLetrecGroup, isSyntacticLambda, memberForce, memberVerdicts, determineGoals,
   nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
   quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
 }
@@ -1182,7 +1181,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
   let bodyObls = addedObls ++ callUOblsWindow mctx callMark
   let rigidIds = closedBodyRigidIds mctx level bodyObls
   improveByUniqueImpl (dynFor mctx) rigidIds bodyObls
-  determineByUniqueInstance mctx rigidIds bodyObls
+  determineGoals mctx rigidIds [] bodyObls
   let withheld = finalizeNumBoundary (dynFor mctx) NumBoundary {
     nbDisposition = NumBoundaryOwnedMethodBody level,
     nbMembers = [bodyTy],
@@ -1196,7 +1195,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
     },
   }
   improveByUniqueImpl (dynFor mctx) rigidIds bodyObls
-  determineByUniqueInstance mctx rigidIds bodyObls
+  determineGoals mctx rigidIds [] bodyObls
   rejectUndeterminedVectors
     mctx
     rigidIds
@@ -1241,7 +1240,7 @@ settleLiveGoals mctx _ =
             (flatMap openIds goals)))
         omEmpty
     improveByUniqueImpl (dynFor mctx) quantified goals
-    determineByUniqueInstance mctx quantified goals
+    determineGoals mctx quantified [] goals
 
 -- Records, at the module's end, the variables its non-generalized members still
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
@@ -1718,7 +1717,7 @@ settleAwaited dyn marks types =
     let determine =
       _ =>
         improveByUniqueImpl dyn othersIds goals
-        determineByUniqueInstance mctx unownedIds goals
+        determineGoals mctx unownedIds [] goals
     determine ()
     let withheld = finalizeNumBoundary dyn NumBoundary {
       nbDisposition = NumBoundaryOwnedScc (mctx.mcCells.currentLevel.value + 1),
@@ -1910,7 +1909,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     env.teDyn
     protectedSigIds
     (callUOblsWindow env.teDyn.dcModule callN0)
-  determineByUniqueInstance env.teDyn.dcModule unownedIds groupObls
+  determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
   -- #23: also ground an ambiguous Num var that reaches this group ONLY through a
   -- constrained-callee instantiation (its Num obligation lives on the call/dict deltas,
   -- not the impl obligation channel).  See numCallObls/numDictObls.  The synthetic entries
@@ -1941,7 +1940,7 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- Defaulting is a substitution like any other, so the goals it changed are
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
-  determineByUniqueInstance env.teDyn.dcModule unownedIds groupObls
+  determineGoals env.teDyn.dcModule unownedIds (map snd placeholders) groupObls
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
   let writtenContext = WrittenContext {
