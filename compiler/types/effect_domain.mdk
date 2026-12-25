@@ -148,13 +148,12 @@ patternKeepsSuffix : Param -> String -> Bool
 patternKeepsSuffix top suffix =
   not (climbsBack suffix) && not (orderKey top == "program" && hasSlash suffix)
 
--- Whether a suffix can close a `..` component in some value it is appended
--- to: it holds one, at either end included (the value may end in a `/`), or
--- it begins with a `.` component (the value may end in `/.`).
+-- Whether a suffix holds a `..` component, at either end included: the text it
+-- is appended to may end in a `/`.  A run of literal suffixes is judged as one
+-- (`literalRun`, compiler/types/effect_infer.mdk), so a `..` cannot be closed
+-- across two of them.
 climbsBack : String -> Bool
-climbsBack suffix = match splitOnChar '/' suffix
-  first :: rest => first == "." || first == ".." || contains ".." rest
-  [] => False
+climbsBack suffix = contains ".." (splitOnChar '/' suffix)
 
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1

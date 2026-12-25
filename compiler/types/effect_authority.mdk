@@ -484,6 +484,28 @@ pathReadingUnmet lo hi =
   else
     None
 
+-- The operands of [lo] that [hi] holds as text and not as a path: what a
+-- variable of [hi] is left to cover, beyond what `authBeyond` finds in the text
+-- order.
+export
+authPathBeyond : Authority -> Authority -> List Authority
+authPathBeyond lo hi =
+  let bound = authNorm hi
+  filterList (m => isSome (pathReadingUnmet m bound)) (operandsOf (authNorm lo))
+
+-- Equal as far as can be proven now: each within the other, as text and as
+-- paths.  Two text sets can cover each other and differ in what they hold as
+-- paths (`pathReadingUnmet`).
+export
+authEqual : Authority -> Authority -> Bool
+authEqual p q =
+  let a = authNorm p
+  let b = authNorm q
+  authSubN a b
+    && authSubN b a
+    && isNone (pathReadingUnmet a b)
+    && isNone (pathReadingUnmet b a)
+
 operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms
 operandsOf m = [m]

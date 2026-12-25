@@ -1,5 +1,5 @@
 # META
-source_lines=1161
+source_lines=1160
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -152,13 +152,12 @@ patternKeepsSuffix : Param -> String -> Bool
 patternKeepsSuffix top suffix =
   not (climbsBack suffix) && not (orderKey top == "program" && hasSlash suffix)
 
--- Whether a suffix can close a `..` component in some value it is appended
--- to: it holds one, at either end included (the value may end in a `/`), or
--- it begins with a `.` component (the value may end in `/.`).
+-- Whether a suffix holds a `..` component, at either end included: the text it
+-- is appended to may end in a `/`.  A run of literal suffixes is judged as one
+-- (`literalRun`, compiler/types/effect_infer.mdk), so a `..` cannot be closed
+-- across two of them.
 climbsBack : String -> Bool
-climbsBack suffix = match splitOnChar '/' suffix
-  first :: rest => first == "." || first == ".." || contains ".." rest
-  [] => False
+climbsBack suffix = contains ".." (splitOnChar '/' suffix)
 
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1
@@ -1195,7 +1194,7 @@ retagParam _ p = p
 (DTypeSig true "patternKeepsSuffix" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "patternKeepsSuffix" ((PVar "top") (PVar "suffix")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "climbsBack") (EVar "suffix"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "program"))) (EApp (EVar "hasSlash") (EVar "suffix"))))))
 (DTypeSig false "climbsBack" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "climbsBack" ((PVar "suffix")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix")) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "first") (ELit (LString "."))) (EBinOp "==" (EVar "first") (ELit (LString "..")))) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EVar "rest")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
 (DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
 (DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
@@ -1576,7 +1575,7 @@ retagParam _ p = p
 (DTypeSig true "patternKeepsSuffix" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "patternKeepsSuffix" ((PVar "top") (PVar "suffix")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "climbsBack") (EVar "suffix"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "program"))) (EApp (EVar "hasSlash") (EVar "suffix"))))))
 (DTypeSig false "climbsBack" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "climbsBack" ((PVar "suffix")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix")) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "first") (ELit (LString "."))) (EBinOp "==" (EVar "first") (ELit (LString "..")))) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EVar "rest")))) (arm (PList) () (EVar "False"))))
+(DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
 (DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
 (DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))

@@ -81,4 +81,37 @@ orElse p = if p == "" then "a/y" else p
 hidden : String @FileRead "a/*"
 hidden = dir ++ ".bak"
 
+-- A `.` between two parts the checker cannot see is no `..`: a name and its
+-- extension, at a path label, a program label and in text.
+named1 : String -> String -> <FileRead "a/*", Stdout> Unit
+named1 name ext = rf "a/\{name}.\{ext}"
+
+named2 : String -> String -> <FileRead "a/*", Stdout> Unit
+named2 name ext = rf ("a/" ++ name ++ "." ++ ext)
+
+named3 : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+named3 d ext = rf "\{d}.\{ext}"
+
+keyed : String -> Int -> <Store "k/*", Stdout> Unit
+keyed name n = put "k/\{name}.\{n}"
+
+versioned : String -> <Exec "git-*", Stdout> Unit
+versioned v = ex "git-\{v}.\{v}"
+
+-- A function is an instance of its own signature, and an unsigned one keeps
+-- what it owes for its caller.
+only : Db (p | "a/*") -> Db (p | "a/*")
+only d = d
+
+inst : Db ("a/../x" | "a/*") -> Db ("a/../x" | "a/*")
+inst d = only d
+
+take2 : Db p -> String @(p | "a/*") -> Unit
+take2 _ _ = ()
+
+owes d = take2 d "a/../x"
+
+pays : Db "a/../x" -> Unit
+pays d = owes d
+
 main = println atPath

@@ -50,10 +50,10 @@ import types.repr.{
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authEqual,
   authIsTop,
   authJoinAll,
   authNorm,
-  authSub,
   authTop,
   authvarDomain,
   authvarId,
@@ -1066,10 +1066,10 @@ atomsSame (x :: xs) (y :: ys) =
     && atomsSame xs ys
 atomsSame _ _ = False
 
--- Equal as far as can be proven now: each within the other.
+-- Equal as far as can be proven now (`authEqual`).
 export
 authSame : Authority -> Authority -> Bool
-authSame p q = authSub p q && authSub q p
+authSame p q = authEqual p q
 
 -- The record's RESULT type — the head `registerRecordInfoKeyed` minted from the
 -- DECLARATION's origin (`applyParams (tconFrom o typeName) paramVars`), which is why
@@ -1532,7 +1532,7 @@ matchEqR subst a (TQual b q) = authIsTop q && matchEqMono subst a b
 matchEqR _ _ _ = False
 
 matchEqAuth : Authority -> Authority -> Bool
-matchEqAuth a b = authSub a b && authSub b a
+matchEqAuth a b = authEqual a b
 
 -- Whether a type carries a qualifier anywhere.
 export

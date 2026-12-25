@@ -1,5 +1,5 @@
--- A pattern keeps no record of how its value ends, so a suffix that begins
--- with a `.` component can close a `..` with it.
+-- A run of literal suffixes is one suffix, so a `..` closed across two of them
+-- is seen.
 rf : (p : String) -> <FileRead p, Stdout> Unit
 rf p = println p
 
@@ -9,16 +9,13 @@ dir = "a/x"
 split : String @FileRead "a/*"
 split = ((dir ++ "/.") ++ "./.") ++ "./b"
 
-dot : String @FileRead "a/*"
-dot = "a/."
-
-closed : String @FileRead "a/*"
-closed = dot ++ "./b"
+dotted : String @FileRead "a/*"
+dotted = ((dir ++ "/.") ++ ".") ++ "/b"
 
 under : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
-under d = rf (d ++ "./b")
+under d = rf ((d ++ "/.") ++ "./b")
 
 main : <FileRead "a/*", Stdout> Unit
 main =
   rf split
-  rf closed
+  rf dotted
