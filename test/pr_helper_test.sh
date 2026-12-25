@@ -888,7 +888,7 @@ GD="$WORK/gates"
 mkdir -p "$GD/test/must_fail_fixtures/1-old"
 cp "$ROOT/test/run_gates.sh" "$ROOT/test/lib_scratch.sh" "$ROOT/test/lib_stale_warning.sh" \
   "$ROOT/test/gate_native_rows.sh" \
-  "$ROOT/test/diff_compiler_must_fail.sh" "$ROOT/test/gates.toml" "$GD/test/"
+  "$ROOT/test/diff_compiler_must_fail.sh" "$ROOT/test/lib_must_fail.sh" "$ROOT/test/gates.toml" "$GD/test/"
 cat >"$GD/medaka" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -928,6 +928,22 @@ driver() {
 }
 driver "an old pin drains" 1 '^DRAINED    1-old ' "$GD/test/diff_compiler_must_fail.sh"
 driver "a pin this branch adds is suspect" 1 '^SUSPECT    2-new ' "$GD/test/diff_compiler_must_fail.sh"
+# An empty corpus passes only where nothing suggests it is misread: a glob that finds
+# no fixture, a fixture without its claim, a missing README.md or directory, a selection.
+PINS="$GD/test/must_fail_fixtures"
+sed 's|"$FIXDIR"/\*/;|"$FIXDIR"/no-such*/;|' "$GD/test/diff_compiler_must_fail.sh" >"$GD/test/misread.sh"
+echo readme >"$PINS/README.md"
+driver "a corpus the loop misses is not empty" 1 '^FAIL: .* is not empty' "$GD/test/misread.sh"
+driver "must-fail takes no selection" 2 '^takes no arguments' "$GD/test/diff_compiler_must_fail.sh" 1-old
+rm "$PINS/1-old/claim.txt" "$PINS/2-new/claim.txt"
+driver "a fixture without its claim is malformed" 1 '^MALFORMED  1-old ' "$GD/test/diff_compiler_must_fail.sh"
+driver "a fixture without its claim is not nothing" 1 '^FAIL: .* is not empty' "$GD/test/misread.sh"
+rmdir "$PINS/1-old" "$PINS/2-new"
+driver "an empty corpus passes, and says so" 0 'NOTHING WAS GRADED' "$GD/test/diff_compiler_must_fail.sh"
+rm "$PINS/README.md"
+driver "a corpus without its README.md is not trusted" 1 'README.md is missing' "$GD/test/diff_compiler_must_fail.sh"
+rmdir "$PINS"
+driver "no corpus directory" 2 '^missing fixture dir' "$GD/test/diff_compiler_must_fail.sh"
 driver "a fresh binary is graded" 0 '1 passed' "$GD/test/run_gates.sh" diff_compiler_stub
 touch "$GD/stale"
 driver "must-fail refuses a stale binary" 2 '^STALE BINARY' "$GD/test/diff_compiler_must_fail.sh"

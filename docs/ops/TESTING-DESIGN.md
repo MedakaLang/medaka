@@ -691,7 +691,8 @@ Two things worth knowing before extending it:
   Neither drains the tracker; that is the gap this closes.
 - **Deliberately NOT blessable, per §4.5.** A must-fail row you can rubber-stamp is a
   skip-list with extra steps, and a skip-list cannot notice an accidental fix, so it rots.
-- **The member set is `ls test/must_fail_fixtures/`** — no table, no count. Adding a
+- **The member set is the directories of `test/must_fail_fixtures/`** — no table, no
+  count, and it may be empty when every pinned bug is fixed. Adding a
   fixture is adding one directory. (Contrast the shadow gate, which needs a coverage
   self-audit precisely *because* it encodes a set it could derive.)
 
