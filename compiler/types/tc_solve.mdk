@@ -74,6 +74,7 @@ import types.tc_mono.{
   cohOverlap,
   cohOverlapGo,
   dedupI,
+  groupArgUnboundIds,
   headTyconNameMono,
   headsUnifier,
   matchEqMono,
@@ -102,7 +103,6 @@ import types.tc_mono.{
   unrigidSig,
 }
 import types.tc_state.{
-  callUOblsWindow,
   currentScopeStore,
   moduleWindow,
 }
@@ -810,20 +810,26 @@ enclosingVarIds None _ = []
 enclosingVarIds (Some level) args =
   map fst (filterList (p => snd p < level) (flatMap monoUnboundVarLevels args))
 
--- A local boundary's goals are improved before it generalizes, as a top-level
--- group's are (DICT-SEMANTICS §3 "When"), so its scheme is built from the improved
--- type.  A variable below the just-exited level is an enclosing binder's to settle,
--- so it takes part as a constant.
+-- A local boundary's goals are improved and determined before it generalizes, as a
+-- top-level group's are (DICT-SEMANTICS §3 "When"), so its scheme is built from the
+-- settled type.  [members] are the types it binds, whose argument variables are its
+-- uses' to choose.  A variable below the just-exited level is an enclosing binder's to
+-- settle: it takes part in improvement as a constant, and a goal that mentions one is
+-- not determined here, since what it becomes can still tell two instances apart.
 export
-improveLocalGoals : DynCtx -> List UObligation -> Int -> Unit
-improveLocalGoals dyn addedObls callN0 =
-  let goals = addedObls ++ callUOblsWindow dyn.dcModule callN0
-  let outer =
-    outerRigidIds
-      (Some (dyn.dcModule.mcCells.currentLevel.value + 1))
-      (flatMap (uOblArgs dyn.dcModule.mcGraph) goals)
-      omEmpty
+settleLocalGoals : DynCtx -> List Mono -> List UObligation -> Unit
+settleLocalGoals _ _ [] = ()
+settleLocalGoals dyn members goals =
+  let gctx = dyn.dcModule.mcGraph
+  let outerBelow = Some (dyn.dcModule.mcCells.currentLevel.value + 1)
+  let outer = outerRigidIds outerBelow (flatMap (uOblArgs gctx) goals) omEmpty
   improveByUniqueImpl dyn outer goals
+  determineByUniqueInstance
+    dyn.dcModule
+    (omFromNames (map intToString (groupArgUnboundIds members)) omEmpty)
+    (filterList
+      (o => isEmptyL (enclosingVarIds outerBelow (uOblArgs gctx o)))
+      goals)
 
 -- An annotated expression's goals are improved before its context is checked, for the
 -- same reason: its declared variables, [declared], and an enclosing binder's take part as
@@ -1390,7 +1396,7 @@ methodReturnPrerequisitesMatch _ _ = False
 -- after it, each time ahead of
 -- `determineByUniqueInstance`, which commits a goal to its one unifying instance
 -- even where no repeated head variable ties the goal to itself.  A local boundary
--- runs it once, before its Num defaulting (`improveLocalGoals`).
+-- runs both the same way (`settleLocalGoals`).
 --
 -- [sigIds] are the group's declared-signature variables still free at its close
 -- (at a method body, its instance head's and declared signature's variables).
@@ -1667,6 +1673,7 @@ distinctOpenGoals gctx obls = go Map.empty obls
       let args = uOblArgs gctx o
       match flatMap monoUnboundIds args
         [] => go seen rest
+        ids if posedByLocalUses gctx ids => go seen rest
         ids =>
           let key = (ids, predicateHeads o.pred.iface args)
           match posing o args (optionOr [] (Map.get key seen))
@@ -1794,9 +1801,21 @@ siblingStaysSatisfiable mctx scratch bound s =
           listLen (ieRowTys row) > listLen after || rowHeadMatches after row)
         (improvementPool mctx s.pred.iface after)
 
+-- Whether a goal over the variables [ids] is a closed local binding's: one of them is
+-- quantified by its scheme.  The local's dictionary parameter answers it, and each use
+-- poses it at the use's own variables, so an enclosing boundary neither binds one of its
+-- variables through it nor weighs it against another goal.  Binding an enclosing
+-- variable to the quantified one would let that one out of its scheme.
+export
+posedByLocalUses : GraphCtx -> List Int -> Bool
+posedByLocalUses gctx ids =
+  let quantified = gctx.graphRun.localAbs.lasQuantified.value
+  anyList (i => omHasKey (intToString i) quantified) ids
+
 improveGoal : DynCtx -> OrdMap Unit -> IfaceRef -> List Mono -> Unit
 improveGoal dyn sigIds iface args
   | isEmptyL args || monoVectorClosed args = ()
+  | posedByLocalUses dyn.dcModule.mcGraph (flatMap monoUnboundIds args) = ()
   | otherwise =
     let rows = improvementPool dyn.dcModule iface args
     match filterList (rowHeadMatchesByBinding dyn.dcModule args) rows

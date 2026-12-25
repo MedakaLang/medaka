@@ -1,0 +1,39 @@
+-- §3 determination at a local boundary: every local binding form settles the goals
+-- it owns before it generalizes, as its top-level twin `top` does.  `[|5|][0]` poses
+-- `Index (Array e) k v`, whose one instance `Index (Array a) Int a` fixes k = Int and
+-- v = e, and the literal `5` then defaults e = Int, so each form is `c -> Int`.
+-- Hand-derived: ACCEPT on all three verbs, `5` for each of the six forms, then `4`
+-- for `store`, which writes an element of an array of its own and answers its argument.
+top z = [|5|][0]
+
+byWhere : Unit -> Int
+byWhere u = k 9
+  where
+    k z = [|5|][0]
+
+nested : Int -> Int
+nested y =
+  let k z =
+    let inner w = [|5|][0]
+    inner z
+  k "s"
+
+interface Pick a where
+  pick : a -> Int
+
+impl Pick Bool where
+  pick b =
+    let k z = [|5|][0]
+    k b
+
+main =
+  let k z = [|5|][0]
+  let named = z => [|5|][0]
+  let store v = let _ = [|4|][0] := v in v
+  println (top 9)
+  println (k 9)
+  println (named "s")
+  println (byWhere ())
+  println (nested 0)
+  println (pick True)
+  println (store 4)

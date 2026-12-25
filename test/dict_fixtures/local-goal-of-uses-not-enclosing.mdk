@@ -1,0 +1,32 @@
+-- §4.1 G4, §3 "When": a goal over a variable a closed local quantifies is each use's,
+-- so the enclosing boundary binds none of its own variables through it.  `both` uses
+-- one `where` helper at two types; `pair` captures the outer `y`.  Hand-derived:
+-- `both` gives (7, "a"), `pair 2.5` gives (2.5, 2.5), `sum3 b'\x02'` is 2 + 3 = 5.
+-- `twice` adds its argument to the 6 it overwrote elsewhere, at three types: 97 + 6 = 103,
+-- 2.5 + 6.0 = 8.5 and 2 + 6 = 8.
+import u8.*
+
+both : Unit -> (Int, String)
+both u = (at 7, at "a")
+  where
+    at y = [|y, y|][1]
+
+pair : a -> (a, a)
+pair y =
+  let k z = [|y|][0]
+  (k 1, k "s")
+
+sum3 : (Num a, Ord a) => a -> a
+sum3 v =
+  let store w = let _ = [|3|][0] := w in w
+  let add z = store v + [|3|][0]
+  if v < 3 then add () else v
+
+main =
+  let twice x = let _ = [|6|][0] := x in x + [|6|][0]
+  println (both ())
+  println (pair 2.5)
+  println (sum3 b'\x02')
+  println (twice b'a')
+  println (twice 2.5)
+  println (twice 2)

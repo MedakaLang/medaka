@@ -73,7 +73,7 @@ import types.tc_types.{
   MethodReturnRequest,
   MethodReturnResolution,
   ModuleCtx,
-  NumBoundary,
+  NumBoundary(..),
   ReqWalk,
   ScopedImplMethod,
   ScopedScheme,
@@ -235,6 +235,7 @@ import types.tc_solve.{
   reqToObligation,
   residualSelectionStable,
   rigidHeadInstanceContext,
+  settleLocalGoals,
   solvedOnWalk,
   solveExactReturnOnce,
   superGoalClosure,
@@ -814,31 +815,40 @@ tiedSurvivors gctx members guard base =
     (map intToString (connectedTiedIds gctx enclosing members guard.ngGoals))
     base
 
--- A local binding's surviving set: its one member's, over its goals on both
--- windows.
+-- Closes a local binding's or `where` component's goals, those recorded since the two
+-- marks, before its [members] generalize: the settle sequence of a top-level group
+-- (DICT-SEMANTICS §6.3 D1), at the level just exited.  [disposition] says what becomes
+-- of its `Num` variables.  D3 clause 3 reads the same goals, the variables of an
+-- enclosing binder held rigid.
 export
-memberTiedSurvivors : ModuleCtx ->
-  Mono ->
-  List UObligation ->
+settleLocalBoundary : DynCtx ->
+  (Int -> NumBoundaryDisposition) ->
+  List Mono ->
   Int ->
-  OrdMap Unit
-memberTiedSurvivors mctx member addedObls callN0 =
-  tiedSurvivors
-    mctx.mcGraph
-    [member]
-    (localNumGuard mctx addedObls callN0)
-    omEmpty
-
--- A local binding's or `where` component's D3 clause 3 inputs: its goals on both
--- windows, with the variables of an enclosing binder held rigid.  Called right
--- after the boundary's level is exited.
-export
-localNumGuard : ModuleCtx -> List UObligation -> Int -> NumGuard
-localNumGuard mctx addedObls callN0 = NumGuard {
-  ngGoals = addedObls ++ callUOblsWindow mctx callN0,
-  ngRigidIds = omEmpty,
-  ngOuterBelow = Some (mctx.mcCells.currentLevel.value + 1),
-}
+  Int ->
+  Unit
+settleLocalBoundary dyn disposition members oblN0 callN0 =
+  let mctx = dyn.dcModule
+  let owner = mctx.mcCells.currentLevel.value + 1
+  let addedObls = wWindow mctx.mcCells.implObls oblN0
+  let goals = addedObls ++ callUOblsWindow mctx callN0
+  let guard = NumGuard {
+    ngGoals = goals,
+    ngRigidIds = omEmpty,
+    ngOuterBelow = Some owner,
+  }
+  let open =
+    filterList (o => not (monoVectorClosed (uOblArgs mctx.mcGraph o))) goals
+  settleLocalGoals dyn members open
+  let _ = finalizeNumBoundary dyn NumBoundary {
+    nbDisposition = disposition owner,
+    nbMembers = members,
+    nbSurvivingIds = tiedSurvivors mctx.mcGraph members guard omEmpty,
+    nbDefaultObls = addedObls,
+    nbAmbiguityObls = addedObls,
+    nbGuard = guard,
+  }
+  settleLocalGoals dyn members open
 
 connectedTiedIds : GraphCtx ->
   List Int ->
@@ -2140,7 +2150,7 @@ undeterminedNoImplMsg gctx iface args =
 -- method signature's variables), an expression annotation once the annotated
 -- expression has met its written type.  A generalized local declares nothing a
 -- programmer wrote, so it runs no check of its own: its goals are improved before
--- it generalizes (`improveLocalGoals`), its quantified variables turn rigid at
+-- it generalizes (`settleLocalGoals`), its quantified variables turn rigid at
 -- generalization (`declareRigidVars`), each goal improvement leaves on them stays in
 -- its scheme, and each use poses that goal to the binder enclosing the use.
 --
