@@ -1,4 +1,4 @@
--- Self-hosted comment-preserving formatter — `formatProgram`, the driver over
+-- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
 -- compiler/tools/printer.mdk's comment-free Doc printer.
 --
 -- Walks the top-level declarations in source order, interleaving the lexer's
@@ -21,10 +21,14 @@
 --     the statement, arm, element, argument, operand or method — so it rides
 --     along with that unit through any reflow;
 --   * a comment the printer could not place makes the whole declaration fall
---     back to its ORIGINAL source text (the verbatim safety net), so no
---     comment is ever moved across a boundary or dropped;
+--     back to its ORIGINAL source text (the verbatim safety net), and so
+--     does one whose comments, once printed, stand beside other code than
+--     before (`tools/fmt_faithful.mdk`), so no comment is ever moved across a
+--     boundary or dropped;
 --   * every comment is accounted for at the end (`checkCommentCount`): a
---     formatter run that would lose one refuses to produce output.
+--     formatter run that would lose one refuses to produce output;
+--   * the output is parsed, and when it is not the program that was read, each
+--     declaration that does not read back as itself keeps its source text.
 --
 -- Pure state threading (no refs): the cursor quartet (cs / vlines / cursor /
 -- started) plus the output pieces is carried as an explicit `FmtState` and the
@@ -71,7 +75,10 @@ import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
   metadataTrailingCommas, metadataUnitStarts, parseErrorMessage
 }
+import tools.fmt_faithful.{commentsKept, sameDecl, sameProgram}
 import support.char.{hiddenInSource}
+import list.{head, last, zip, zipWith}
+import string.{trimLeft}
 import support.util.{
   anyList,
   listLen,
@@ -98,6 +105,20 @@ public export data FmtMode = FmtWrite | FmtStdout | FmtCheck
 -- started: whether any output has been emitted (gates the blank-line rule)
 -- placed : comments emitted so far (for the final accounting)
 data FmtState = FmtState (List String) (List Comment) (List Int) Int Bool Int
+
+fmtPieces : FmtState -> List String
+fmtPieces (FmtState pieces _ _ _ _ _) = pieces
+
+-- What a walk reads: the source lines, the trailing commas the parser recorded,
+-- and whether each printed declaration is parsed and compared with its own.
+data FmtInput = FmtInput {
+  srcLines : Array String,
+  commas : List (Int, Int),
+  readBack : Bool,
+}
+
+-- A declaration to print, and the one it was read as when a codemod changed it.
+data Subject = Subject Decl (Option Decl)
 
 -- ── String helpers ────────────────────────────────
 
@@ -176,26 +197,38 @@ takeBeforeGo (c :: rest) line acc =
   else
     (reverseL acc, c :: rest)
 
--- Pop the single-line comments ON `line` (a variant's TRAILING comments).
-takeSameLine : List Comment -> Int -> (List String, List Comment)
-takeSameLine [] _ = ([], [])
-takeSameLine (c :: rest) line =
-  if commentLine c == line
-    && isSingleLine (commentText c) then match takeSameLine rest line
-    (more, leftover) => (commentText c :: more, leftover)
-  else
-    ([], c :: rest)
+-- Pop a variant's TRAILING comments: the single-line comments on `line`, where
+-- it starts, and those that end one of its later lines, up to the line `next`
+-- where the next variant starts.
+takeVariantTrailing : Array String ->
+  List Comment ->
+  Int ->
+  Option Int ->
+  (List String, List Comment)
+takeVariantTrailing srcLines cs0 line next = go cs0
+  where
+    go (c :: rest)
+      | endsVariant c =
+        let (more, leftover) = go rest
+        (commentText c :: more, leftover)
+    go cs = ([], cs)
+    endsVariant c =
+      isSingleLine (commentText c)
+        && (commentLine c == line
+          || not (isStandaloneSrc srcLines c)
+            && optionOr True (map (> commentLine c) next))
 
--- For each variant line, pop its preceding (leading) comments AND its same-line
--- (trailing) comments.  Returns per-variant (leading, trailing) lexeme lists
--- (parallel to vls) and the leftover stream.
-vcommentsFor : List Comment ->
+-- For each variant line, pop its preceding (leading) comments AND its trailing
+-- comments.  Returns per-variant (leading, trailing) lexeme lists (parallel to
+-- vls) and the leftover stream.
+vcommentsFor : Array String ->
+  List Comment ->
   List Int ->
   (List (List String, List String), List Comment)
-vcommentsFor cs [] = ([], cs)
-vcommentsFor cs (l :: ls) = match takeBefore cs l
-  (leading, rest1) => match takeSameLine rest1 l
-    (trailing, rest2) => match vcommentsFor rest2 ls
+vcommentsFor _ cs [] = ([], cs)
+vcommentsFor srcLines cs (l :: ls) = match takeBefore cs l
+  (leading, rest1) => match takeVariantTrailing srcLines rest1 l (head ls)
+    (trailing, rest2) => match vcommentsFor srcLines rest2 ls
       (more, leftover) => ((leading, trailing) :: more, leftover)
 
 allEmptyPairs : List (List String, List String) -> Bool
@@ -211,10 +244,10 @@ countPairs ((ld, tr) :: xs) = listLen ld + listLen tr + countPairs xs
 -- Render one declaration's Doc, consuming variant lines for a DData (always,
 -- to keep vlines aligned) and interleaving any interior comment before the
 -- variant it documents.  Other decls render opaquely.
-declDoc : FmtState -> Decl -> (String, FmtState)
-declDoc (FmtState pieces cs vlines cursor started placed) (d@(DData { dataVis = vis, dataName = n, dataParams = params, dataParamKinds = kinds, dataCtors = variants, dataCtorBinders = binders, dataDerives = derives })) =
+declDoc : FmtState -> Array String -> Decl -> (String, FmtState)
+declDoc (FmtState pieces cs vlines cursor started placed) srcLines (d@(DData { dataVis = vis, dataName = n, dataParams = params, dataParamKinds = kinds, dataCtors = variants, dataCtorBinders = binders, dataDerives = derives })) =
   match takeNVariantLines vlines (listLen variants)
-    (vlinesRest, vls) => match vcommentsFor cs vls
+    (vlinesRest, vls) => match vcommentsFor srcLines cs vls
       (vcomments, csRest) =>
         if listLen vcomments == listLen variants
           && not (allEmptyPairs vcomments) then
@@ -242,7 +275,7 @@ declDoc (FmtState pieces cs vlines cursor started placed) (d@(DData { dataVis = 
             render (printDecl d),
             FmtState pieces cs vlinesRest cursor started placed,
           )
-declDoc st decl = (render (printDecl decl), st)
+declDoc st _ decl = (render (printDecl decl), st)
 
 -- ── Trailing comments ─────────────────────────────
 
@@ -310,7 +343,7 @@ renderNamedFieldMulti (FmtState pieces cs vlines cursor started placed) (DData {
           derivesOwnLine),
       FmtState pieces cs vlinesRest cursor started placed,
     )
-renderNamedFieldMulti st decl _ = declDoc st decl
+renderNamedFieldMulti st decl _ = declDoc st (arrayFromList []) decl
 
 -- Does an interior comment come after the last field, on the closing brace's
 -- line or between it and `deriving`?  The splice (`classifyIdxs`) puts the
@@ -354,7 +387,7 @@ spliceInterior srcLines declStr startLine interior =
 
 -- Fetch source line `n` (1-indexed) from the whole-file `srcLines`, or "".
 -- `n <= 1` reads the first line; O(1) because `srcLines` is an Array built
--- once per `formatProgram` call.
+-- once per `formatParsed` call.
 nthLine : Array String -> Int -> String
 nthLine srcLines n =
   let i = if n <= 1 then 0 else n - 1
@@ -499,16 +532,20 @@ spanGo srcLines idx0 lo acc0 = go idx0 acc0
 
 -- ── Main walk ─────────────────────────────────────
 
--- Split the (source-line-sorted) comment stream into those on/before
--- `endLine` — this decl's span — and those strictly after it.  The perf seam:
+-- Split the (source-line-sorted) comment stream into those on this decl's
+-- lines, up to `endLine`, and those after them.  A comment that starts on the
+-- line where one of the decl's comments ends is the decl's too.  The perf seam:
 -- every per-decl scan below is bounded by this decl's own comments.
 splitByEndLine : List Comment -> Int -> (List Comment, List Comment)
 splitByEndLine [] _ = ([], [])
 splitByEndLine (c :: rest) endLine =
   if commentLine c > endLine then
     ([], c :: rest)
-  else match splitByEndLine rest endLine
+  else match splitByEndLine rest (max endLine (commentEndLine c))
     (mine, after) => (c :: mine, after)
+
+commentEndLine : Comment -> Int
+commentEndLine c = commentLine c + countNl (commentText c)
 
 appendAfterComments : FmtState -> List Comment -> FmtState
 appendAfterComments (FmtState p c v cur s pl) after =
@@ -534,13 +571,8 @@ anyCommaWithin lo hi xs0 = go xs0
 -- Process one (decl, declPos) pair.  Narrows the pending comment stream to
 -- this decl's span before dispatching; the after-span remainder is
 -- re-appended on the way out.
-stepDecl : FmtState ->
-  Array String ->
-  List (Int, Int) ->
-  Decl ->
-  DeclPos ->
-  FmtState
-stepDecl st srcLines commas decl dp =
+stepDecl : FmtState -> FmtInput -> Subject -> DeclPos -> FmtState
+stepDecl st input subject dp =
   let line = declPosLine dp
   let endLine = declPosEndLine dp
   let st1 = flushBefore st line
@@ -549,24 +581,66 @@ stepDecl st srcLines commas decl dp =
       match splitByEndLine cs1 endLine
         (mine, after) =>
           let stSpan = FmtState pieces1 mine vlines1 cursor1 started1 placed1
-          let stOut = stepDeclSpan stSpan srcLines commas decl line endLine
+          let stOut = stepDeclSpan stSpan input subject line endLine
           appendAfterComments stOut after
 
--- The per-decl body, over a comment stream narrowed to [line, endLine].
-stepDeclSpan : FmtState ->
-  Array String ->
-  List (Int, Int) ->
-  Decl ->
-  Int ->
-  Int ->
-  FmtState
-stepDeclSpan (FmtState pieces1 cs1 vlines1 cursor1 started1 placed1) srcLines commas decl line endLine =
-  let pieces2 = blankLineIfNeeded pieces1 line cursor1 started1
-  let st2 = FmtState pieces2 cs1 vlines1 cursor1 started1 placed1
-  if isDataDeclF decl then
-    stepAttributedData st2 srcLines decl line endLine
+-- The per-decl body, over a comment stream narrowed to [line, endLine].  A
+-- declaration whose printed text does not keep its comments in place, or, when
+-- asked, does not read back as the declaration, keeps its source text.  The
+-- comments of a changed declaration are looked for in the text of the unchanged
+-- one, whose tokens are the source's.
+stepDeclSpan : FmtState -> FmtInput -> Subject -> Int -> Int -> FmtState
+stepDeclSpan (FmtState pieces0 cs vlines cursor started placed) input (Subject decl changedFrom) line endLine =
+  let pieces = blankLineIfNeeded pieces0 line cursor started
+  let st = FmtState [] cs vlines cursor started placed
+  let print d =
+    if isDataDeclF d then
+      stepAttributedData st input.srcLines d line endLine
+    else
+      stepExprDecl st input.srcLines input.commas d line endLine
+  let (FmtState own csRest vlinesRest cursor2 started2 placed2) = print decl
+  let commented = match changedFrom
+    Some original if isNonEmptyL cs => fmtPieces (print original)
+    _ => own
+  let source = verbatimDecl input.srcLines pieces0 cursor line endLine cs
+  let faithful =
+    (isEmptyL cs || commentsKept source (printedText commented))
+      && (not input.readBack || sameProgram [decl] (printedText own))
+  if faithful then
+    FmtState (own ++ pieces) csRest vlinesRest cursor2 started2 placed2
   else
-    stepExprDecl st2 srcLines commas decl line endLine
+    FmtState
+      ("\n" :: source :: pieces)
+      []
+      vlinesRest
+      (max endLine (lastCommentLine cs))
+      True
+      (placed + listLen cs)
+
+printedText : List String -> String
+printedText pieces = stringConcat (reverseL pieces)
+
+lastCommentLine : List Comment -> Int
+lastCommentLine cs = fold (l c => max l (commentEndLine c)) 0 cs
+
+-- The source text of a declaration and of every comment on its lines.  A block
+-- comment that ends on its first line has been emitted (it is the head of
+-- [pieces], and [cursor] is its last line), so the text starts after it, at the
+-- margin; one that starts on its last line ends the text.
+verbatimDecl : Array String ->
+  List String ->
+  Int ->
+  Int ->
+  Int ->
+  List Comment ->
+  String
+verbatimDecl srcLines pieces cursor line endLine cs =
+  let whole = verbatimSpan srcLines line (max endLine (lastCommentLine cs))
+  match pieces
+    _ :: comment :: _ if cursor == line =>
+      let shared = optionOr "" (last (splitNl comment))
+      trimLeft (stringSlice (stringLength shared) (stringLength whole) whole)
+    _ => whole
 
 -- A non-data declaration: the printer places every interior comment; any it
 -- cannot place sends the declaration to the verbatim safety net.
@@ -674,7 +748,7 @@ stepDataDecl (FmtState pieces2 cs1 vlines1 cursor1 started1 placed1) srcLines de
         if nfMulti then
           renderNamedFieldMulti st2 decl derivesOwnLine
         else
-          declDoc st2 decl
+          declDoc st2 srcLines decl
       match rendered
         (declStr0, FmtState pieces3 cs3 vlines3 _cursor3 _started3 placed3) =>
           let interior =
@@ -699,44 +773,39 @@ isStrictInterior startLine endLine c =
   let l = commentLine c
   l > startLine && l < endLine && isSingleLine (commentText c)
 
-walkDecls : FmtState ->
-  Array String ->
-  List (Int, Int) ->
-  List Decl ->
-  List DeclPos ->
-  FmtState
-walkDecls st0 srcLines commas xs0 xs1 = go st0 xs0 xs1
+walkDecls : FmtState -> FmtInput -> List Subject -> List DeclPos -> FmtState
+walkDecls st0 input xs0 xs1 = go st0 xs0 xs1
   where
     go st [] _ = st
     go st _ [] = st
-    go st (d :: ds) (p :: ps) = go (stepDecl st srcLines commas d p) ds ps
+    go st (d :: ds) (p :: ps) = go (stepDecl st input d p) ds ps
 
 -- ── Public entry ──────────────────────────────────
 
--- Interleave comments into the rendered program.  Refuses (panics) rather
--- than produce output that lost a comment.
-export
-formatProgram : List Decl ->
-  List DeclPos ->
-  List Int ->
-  List (Int, Int) ->
-  List (Int, Int, Int) ->
-  List Comment ->
-  String ->
-  String
-formatProgram decls declPositions variantLines commas arms comments src =
-  if listLen declPositions /= listLen decls then
+-- Print the declarations over the layout and the comments [parsed] was read with, each
+-- literal spelled as [src] spells it.  Refuses (panics) rather than produce output that
+-- lost a comment.
+formatSubjects : Bool -> List Subject -> ParsedSource -> String -> String
+formatSubjects readBack subjects parsed src =
+  let positions = parsedPositions parsed
+  let commas = metadataTrailingCommas (parsedMetadata parsed)
+  let comments = collectComments src
+  if listLen (positionsDecls positions) /= listLen subjects then
     panic
       "medaka fmt: internal error — declaration positions do not line up with the declarations; refusing to format"
   else
     setTrailingCommas commas
-    setUnitStarts arms
-    let st0 = FmtState [] comments variantLines 0 False 0
-    match (drainAll
-      (walkDecls st0 (arrayFromList (splitNl src)) commas decls declPositions))
-      FmtState finalPieces _ _ _ _ placed =>
-        checkCommentCount (listLen comments) placed
-        stringConcat (reverseL finalPieces)
+    setUnitStarts (metadataUnitStarts (parsedMetadata parsed))
+    let st0 = FmtState [] comments (positionsVariantLines positions) 0 False 0
+    let input = FmtInput {
+      srcLines = arrayFromList (splitNl src),
+      commas = commas,
+      readBack = readBack,
+    }
+    let walked = walkDecls st0 input subjects (positionsDecls positions)
+    let (FmtState pieces _ _ _ _ placed) = drainAll walked
+    checkCommentCount (listLen comments) placed
+    restoreVerbatimLiterals src (printedText pieces)
 
 -- Every captured comment must have been emitted exactly once.
 checkCommentCount : Int -> Int -> Unit
@@ -767,25 +836,75 @@ formatSourcePairs src toks pairs = match parseSourceSyntaxPairs src toks pairs
   Some parsed => formatParsed src parsed
   None => panic "parse error"
 
--- Format using the immutable positions and cues from this source parse.
+-- Format using the immutable positions and cues from this source parse, to a text
+-- that formatting leaves alone: a literal that a pass breaks over lines gains a
+-- trailing comma, which the next pass reads as a forced break and may lay the text
+-- around it out by.
 export
 formatParsed : String -> ParsedSource -> String
-formatParsed src parsed =
+formatParsed src0 parsed0 = go passLimit src0 parsed0
+  where
+    go n src parsed =
+      let formatted = formatOnce src parsed
+      if n == 1 || formatted == src then
+        formatted
+      else
+        let (toks, pairs) = tokenizeWithOffsetPairs formatted
+        optionOr
+          formatted
+          (map
+            (again => go (n - 1) formatted again)
+            (parseSourceSyntaxPairs formatted toks pairs))
+
+-- Most passes a run makes, the one that finds nothing to change included.
+passLimit : Int
+passLimit = 4
+
+formatOnce : String -> ParsedSource -> String
+formatOnce src parsed =
   let decls = parsedDecls parsed
-  let pos = parsedPositions parsed
-  let metadata = parsedMetadata parsed
-  let commas = metadataTrailingCommas metadata
-  let arms = metadataUnitStarts metadata
-  restoreVerbatimLiterals
-    src
-    (formatProgram
-      decls
-      (positionsDecls pos)
-      (positionsVariantLines pos)
-      commas
-      arms
-      (collectComments src)
-      src)
+  let subjects = map (d => Subject d None) decls
+  let formatted = formatSubjects False subjects parsed src
+  if sameProgram decls formatted then
+    formatted
+  else
+    let checked = formatSubjects True subjects parsed src
+    if sameProgram decls checked then
+      checked
+    else
+      panic
+        "medaka fmt: internal error — the formatted text is not the program that was read; refusing to produce it"
+
+-- Print [parsed] with declarations changed by a codemod: [rewritten] is what each one
+-- became, one for one.  A declaration with a comment the printer cannot place has only
+-- its source text, which holds no change, so the result is then the line of the first
+-- such declaration.
+export
+formatRewritten : String ->
+  ParsedSource ->
+  List (Decl, Bool) ->
+  Result Int String
+formatRewritten src parsed rewritten =
+  let subject original (now, changed) =
+    Subject now (if changed then Some original else None)
+  let subjects = zipWith subject (parsedDecls parsed) rewritten
+  let formatted = formatSubjects True subjects parsed src
+  let now = map fst rewritten
+  if sameProgram now formatted then
+    Ok formatted
+  else
+    let lines = map declPosLine (positionsDecls (parsedPositions parsed))
+    Err (firstChanged now formatted lines)
+
+-- The line, among those of the declarations [decls], of the first one [text] reads
+-- differently.
+firstChanged : List Decl -> String -> List Int -> Int
+firstChanged decls text lines =
+  let (toks, pairs) = tokenizeWithOffsetPairs text
+  let again = resultOr [] (parseResultPairs text toks pairs)
+  let same = zipWith (a b => sameDecl a b) decls again
+  let first = optionOr 1 (head lines)
+  optionOr first (map snd (find ((kept, _) => not kept) (zip same lines)))
 
 -- `medaka fmt`'s parse check and formatter in one, over an ALREADY-tokenized
 -- stream.  Same verdict as `parseResultPairs` followed by `formatSourcePairs`,
@@ -820,7 +939,7 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
     Ok _ => None
 
 -- ── Verbatim-spelled literal preservation ─────────────
--- `formatProgram` re-renders every string literal in the canonical
+-- `formatParsed` re-renders every string literal in the canonical
 -- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
 -- type has no room to remember that a literal was written `"""..."""`.  This
 -- restores the original spelling as a pure TEXT patch applied AFTER

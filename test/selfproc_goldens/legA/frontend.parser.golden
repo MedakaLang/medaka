@@ -88,6 +88,7 @@ clauseGuardIf : String
 coalesceClauses : List (String, List Pat, Expr, Loc) -> List LetBind
 coalesceGo : String -> Loc -> List FunClause -> List (String, List Pat, Expr, Loc) -> List LetBind
 coalesceStep : String -> Loc -> List FunClause -> String -> List Pat -> Expr -> Loc -> List (String, List Pat, Expr, Loc) -> List LetBind
+codeBefore : Array Token -> Int -> Int
 combineDerives : List DeriveRef -> List DeriveRef -> List DeriveRef
 committedErrorPos : ParseContext -> Int -> Int
 committedExpr : String -> ParserE <> Expr -> ParserE <> Expr
@@ -258,6 +259,7 @@ labelledLiteralFor : String -> Token -> ParserE <> EffParamTy
 labelledTermP : ParserE <> EffParamTy
 lamBody : List Pat -> ParserE <> Expr
 lamParamPats : ParserE <> (List Pat)
+lastCodePos : ParserE <> Int
 leadingColonKind : String -> Array Token -> Array Int -> Int -> ParseDiagnosticKind -> Int -> ParseDiagnosticKind
 leadingIndentAllBlank : Array Char -> Int -> Int -> Bool
 leadingIndentAt : String -> Int -> Option Int

@@ -7,7 +7,7 @@ codemodListing : String
 codemodListingLine : Codemod -> String
 codemodMk : Codemod -> List String -> Result String (Decl -> (Decl, Bool))
 codemodName : Codemod -> String
-codemodSource : (Decl -> (Decl, Bool)) -> String -> Result ParseError (Option String)
+codemodSource : (Decl -> (Decl, Bool)) -> String -> Result CodemodFault (Option String)
 codemodWarnDecls : Codemod -> List String -> List Decl -> List String
 collectKept : List (Option EffAtomTy, Bool) -> List EffAtomTy
 declEffectWarn : List (String, EffAction) -> Decl -> List String
@@ -17,7 +17,6 @@ effTyNode : List (String, EffAction) -> Ty -> (Ty, Bool)
 effectLabelsCodemod : Codemod
 findCodemod : String -> Option Codemod
 findCodemodGo : String -> List Codemod -> Option Codemod
-mapDeclsChanged : (Decl -> (Decl, Bool)) -> List Decl -> (List Decl, Bool)
 mkEffectLabels : List String -> Result String (Decl -> (Decl, Bool))
 parseEffectArgs : List String -> List (String, EffAction) -> Result String (List (String, EffAction))
 prependDrops : List String -> List (String, EffAction) -> List (String, EffAction)

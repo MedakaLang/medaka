@@ -537,7 +537,7 @@ fieldCheck check =
 written : List FileEdit -> <IO> List (String, String)
 written edits =
   filterMap
-    (e => match rewriteSource e.fePath e.feAfter
+    (e => match rewriteSource e.fePath e.feBefore e.feAfter
       Ok _ => None
       Err why => Some (e.fePath, hostTextAt e.fePath why))
     edits

@@ -1,5 +1,5 @@
 # META
-source_lines=6075
+source_lines=6087
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -4299,6 +4299,16 @@ ifaceMember = defer
   t <- peekP
   ifaceMemberRest name (Some (locOfSpan ctx s q)) pats t
 
+-- The position of the last token consumed that is not a layout token: a type wrapped
+-- onto deeper lines ends in the dedents that close them.
+lastCodePos : Parser Int
+lastCodePos = ParserE (ctx pos => POk (codeBefore (contextTokens ctx) pos) pos)
+
+codeBefore : Array Token -> Int -> Int
+codeBefore toks pos = match peekTok toks (pos - 1)
+  TNewline | TIndent | TDedent if pos > 1 => codeBefore toks (pos - 1)
+  _ => pos - 1
+
 ifaceMemberRest : String ->
   Option Loc ->
   List Pat ->
@@ -4307,6 +4317,8 @@ ifaceMemberRest : String ->
 ifaceMemberRest name nameLoc _ TColon = defer
   advance
   ty <- sigTy
+  end <- lastCodePos
+  recordUnitStart 6 end
   deferPure (IfaceMethod name ty None nameLoc)
 ifaceMemberRest name nameLoc pats t
   | startsClauseBody t = defer
@@ -5539,7 +5551,7 @@ parseProgram = defer
 
 -- ── Position side-channel ─────────────────────────────────────────────────
 -- Three channels, surfaced for `medaka fmt`'s
--- comment-interleaving engine (`formatProgram`):
+-- comment-interleaving engine (`formatParsed`):
 --   * decl_positions  — per top-level decl, a (line, end_line) pair, in source
 --                        order;
 --   * variant_lines   — start line of each `data` variant, flat across the file
@@ -7370,8 +7382,12 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "ifaceMembersCons" () (EApp (EApp (EVar "$core.deferThen") (EVar "ifaceMember")) (ELam ((PVar "m")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "ifaceMembersLoop")) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EBinOp "::" (EVar "m") (EVar "rest"))))))))))
 (DTypeSig false "ifaceMember" (TyApp (TyCon "Parser") (TyCon "IfaceMethod")))
 (DFunDef false "ifaceMember" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "parseParamPat"))) (ELam ((PVar "pats")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "ifaceMemberRest") (EVar "name")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q")))) (EVar "pats")) (EVar "t")))))))))))))))
+(DTypeSig false "lastCodePos" (TyApp (TyCon "Parser") (TyCon "Int")))
+(DFunDef false "lastCodePos" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "codeBefore") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EVar "pos")))))
+(DTypeSig false "codeBefore" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "codeBefore" ((PVar "toks") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (arm (POr (PCon "TNewline") (PCon "TIndent") (PCon "TDedent")) ((GBool (EBinOp ">" (EVar "pos") (ELit (LInt 1))))) (EApp (EApp (EVar "codeBefore") (EVar "toks")) (EBinOp "-" (EVar "pos") (ELit (LInt 1))))) (arm PWild () (EBinOp "-" (EVar "pos") (ELit (LInt 1))))))
 (DTypeSig false "ifaceMemberRest" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "IfaceMethod")))))))
-(DFunDef false "ifaceMemberRest" ((PVar "name") (PVar "nameLoc") PWild (PCon "TColon")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "sigTy")) (ELam ((PVar "ty")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EVar "ty")) (EVar "None")) (EVar "nameLoc"))))))))
+(DFunDef false "ifaceMemberRest" ((PVar "name") (PVar "nameLoc") PWild (PCon "TColon")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "sigTy")) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "lastCodePos")) (ELam ((PVar "end")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "recordUnitStart") (ELit (LInt 6))) (EVar "end"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EVar "ty")) (EVar "None")) (EVar "nameLoc"))))))))))))
 (DFunDef false "ifaceMemberRest" ((PVar "name") (PVar "nameLoc") (PVar "pats") (PVar "t")) (EIf (EApp (EVar "startsClauseBody") (EVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "implMethodRest") (EVar "name")) (EVar "pats")) (EVar "t"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "ImplMethod" PWild (PVar "ps") (PVar "body")) () (ELet false (PVar "clause") (EApp (EApp (EVar "FunClause") (EVar "ps")) (EVar "body")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EApp (EVar "TyVar") (ELit (LString "_")))) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EListLit (EVar "clause"))))) (EVar "nameLoc")))))))) (EIf (EVar "otherwise") (EApp (EVar "failP") (ELit (LString "expected `:`, `=` or `|` after the interface member name"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "startsClauseBody" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "startsClauseBody" ((PCon "TEqual")) (EVar "True"))
@@ -9083,8 +9099,12 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "ifaceMembersCons" () (EApp (EApp (EVar "$core.deferThen") (EVar "ifaceMember")) (ELam ((PVar "m")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "ifaceMembersLoop")) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EBinOp "::" (EVar "m") (EVar "rest"))))))))))
 (DTypeSig false "ifaceMember" (TyApp (TyCon "Parser") (TyCon "IfaceMethod")))
 (DFunDef false "ifaceMember" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "parseParamPat"))) (ELam ((PVar "pats")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "ifaceMemberRest") (EVar "name")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "q")))) (EVar "pats")) (EVar "t")))))))))))))))
+(DTypeSig false "lastCodePos" (TyApp (TyCon "Parser") (TyCon "Int")))
+(DFunDef false "lastCodePos" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "codeBefore") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))) (EVar "pos")))))
+(DTypeSig false "codeBefore" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "codeBefore" ((PVar "toks") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EVar "toks")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (arm (POr (PCon "TNewline") (PCon "TIndent") (PCon "TDedent")) ((GBool (EBinOp ">" (EVar "pos") (ELit (LInt 1))))) (EApp (EApp (EVar "codeBefore") (EVar "toks")) (EBinOp "-" (EVar "pos") (ELit (LInt 1))))) (arm PWild () (EBinOp "-" (EVar "pos") (ELit (LInt 1))))))
 (DTypeSig false "ifaceMemberRest" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "IfaceMethod")))))))
-(DFunDef false "ifaceMemberRest" ((PVar "name") (PVar "nameLoc") PWild (PCon "TColon")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "sigTy")) (ELam ((PVar "ty")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EVar "ty")) (EVar "None")) (EVar "nameLoc"))))))))
+(DFunDef false "ifaceMemberRest" ((PVar "name") (PVar "nameLoc") PWild (PCon "TColon")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "sigTy")) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "lastCodePos")) (ELam ((PVar "end")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "recordUnitStart") (ELit (LInt 6))) (EVar "end"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EVar "ty")) (EVar "None")) (EVar "nameLoc"))))))))))))
 (DFunDef false "ifaceMemberRest" ((PVar "name") (PVar "nameLoc") (PVar "pats") (PVar "t")) (EIf (EApp (EVar "startsClauseBody") (EVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "implMethodRest") (EVar "name")) (EVar "pats")) (EVar "t"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "ImplMethod" PWild (PVar "ps") (PVar "body")) () (ELet false (PVar "clause") (EApp (EApp (EVar "FunClause") (EVar "ps")) (EVar "body")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "name")) (EApp (EVar "TyVar") (ELit (LString "_")))) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EListLit (EVar "clause"))))) (EVar "nameLoc")))))))) (EIf (EVar "otherwise") (EApp (EVar "failP") (ELit (LString "expected `:`, `=` or `|` after the interface member name"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "startsClauseBody" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "startsClauseBody" ((PCon "TEqual")) (EVar "True"))

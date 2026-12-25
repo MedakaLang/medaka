@@ -194,3 +194,18 @@ identityWrite dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
 
 test "diff_compiler_codemod: --write on a listed file with an identity rewrite is not refused" =
   withScratchDir identityWrite
+
+-- The rewrite drops the brackets that the comment stands in.
+test "diff_compiler_codemod: a rewrite that would move a comment is an error that writes nothing" = withScratchDir
+  (dir =>
+    let file = "\{dir}/kept.mdk"
+    let source = "f : (Int {- kept -}) -> <Mut> Unit\nf _ = ()\n"
+    match writeFile file source
+      Err e => fail "setup: \{e}"
+      Ok _ => match runCodemod ["--strip", "Mut", "--write", file]
+        Err e => fail "could not spawn codemod --write: \{e}"
+        Ok (1, _, err) => expectAll [
+          expectTextContainsAll ["\{file}:1: not rewritten"] err,
+          expectEqual (Ok source) (readFile file),
+        ]
+        Ok (code, out, err) => fail "exit \{code}: \{out}\{err}")

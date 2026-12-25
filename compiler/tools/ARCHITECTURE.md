@@ -16,7 +16,8 @@ set of entries (#4141).
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
 | `target_parse.mdk` | The file a `medaka test` run is over (`TestTarget`), and its one parse, desugar and comment scan per process | per-process memo |
 | `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
-| `fmt.mdk` | The comment-preserving formatter over `printer.mdk` | `formatProgram` |
+| `fmt.mdk` | The comment-preserving formatter over `printer.mdk` | `formatParsed` |
+| `fmt_faithful.mdk` | Whether formatted text still says what its source says: the same declarations, each comment beside the same code | `sameProgram`, `sameDecl`, `commentsKept` |
 | `lint.mdk` | The `medaka lint` facade: re-exports the framework, registry and runner surface the CLI, MCP and tests consume; holds the `--fix` driver | re-exports, `fixSource` |
 | `lint_core.mdk` | The framework's data types: `Finding`, `Fix`, `FixEdit`, `Applicability`, `Fixability`, `Directive`, `FileFacts`, `Rule`, `ProjectRule`, `Summary`, `RuleCheck`, `Ctx`, `Visitor`, `RuleMeta`, `StdlibIndex`; imports no rule, registry or runner; its closure still holds about 100 `types.*` modules, reached through `frontend.exhaust` (`Oracle`) and `tools.printer` (`ppTy`), pinned by `test/arch_goldens/closure.tools.lint_core.golden` | types |
 | `lint_index.mdk` | The declaration index: one row per declared name (stdlib and project scopes), per-file row shards, and the abstract `ProjectIndex` whose every accessor asks a `Query` through one function, so a recording index logs each question with a digest of its answer; imports nothing from `types/` | `ProjectIndex`, `rowsNamed`, `recording`, `answersHold` |

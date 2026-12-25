@@ -1,0 +1,9 @@
+-- A comment that starts where a block comment ends.
+{- above
+ -} export -- why
+who = {- the name
+  of it -} "p"
+
+x = 1 {- one
+two -} -- three
+y = 2
