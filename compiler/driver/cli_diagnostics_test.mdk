@@ -1682,6 +1682,20 @@ test "a cycle of private aliases is reported where it stands, and in no other mo
       "error: lib.mdk:1:12: type alias `Loop` is recursive; a type alias cannot refer to itself, so declare a `data` type instead",
     ]
 
+test "two recursive aliases of one name are each reported in their own module" =
+  let recursive at =
+    "error: \{at}: type alias `T` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
+  checks
+    [
+      ("a.mdk", "export type T = T\n"),
+      ("main.mdk", "import a as A\n\ntype T = T\n\nmain = println 1\n"),
+    ]
+    [
+      recursive "a.mdk:1:16",
+      recursive "main.mdk:1:0",
+      recursive "main.mdk:3:9",
+    ]
+
 test "aliases of one name in two modules make no cycle between them" =
   prints
     [
