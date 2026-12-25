@@ -918,6 +918,7 @@ freshModuleCells seed mid = ModuleCells {
   numlitCtxTags = Ref M.empty,
   localBindRefs = Ref [],
   localSchemesOut = Ref [],
+  ctorsOut = Ref spEmpty,
   seedOut = Ref (plainModuleSeed []),
   funPredicateSlotsRef = Ref [],
   funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
@@ -994,7 +995,7 @@ blankModuleCtx gctx mid =
 --   [ident] — the module id and the invocation view.  As [tables].
 --   [entry] — what no stamper reads: a module's own check does, and a drive's caller
 --     from the record of the last module checked (`captureEntryTables`): the locals a
---     hover shows (`localBindRefs`, `localSchemesOut`) and the import seed (`seedOut`).  A
+--     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed (`seedOut`).  A
 --     carry takes a fresh record's; a stamp context drops them, since every module's
 --     would otherwise stay live until the drain; the drain's enter takes the stamp
 --     context's.
@@ -1040,6 +1041,7 @@ moduleCellsFrom detach run tables drain ident entry = { run |
   invocationBasisRef = refFrom detach ident.invocationBasisRef,
   localBindRefs = refFrom detach entry.localBindRefs,
   localSchemesOut = refFrom detach entry.localSchemesOut,
+  ctorsOut = refFrom detach entry.ctorsOut,
   seedOut = refFrom detach entry.seedOut,
 }
 

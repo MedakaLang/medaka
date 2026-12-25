@@ -404,6 +404,31 @@ test "rejectCyclicAliases reports a cycle of aliases and accepts a chain" =
     expectEqual [] (codesOf m2),
   ]
 
+test "rejectCyclicAliases reports every member of two cycles that share a member" =
+  let decls =
+    parse
+      """
+    type T4 = T7
+    type T3 = T6
+    type T6 = T4
+    type T7 = (T6, T3)
+    type Beside = T4
+    """
+  let m = fresh ()
+  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  rejectCyclicAliases m decls
+  expectAll [
+    expectEqual
+      [
+        "T-RECURSIVE-ALIAS", "T-RECURSIVE-ALIAS", "T-RECURSIVE-ALIAS",
+        "T-RECURSIVE-ALIAS"
+      ]
+      (codesOf m),
+    expectEqual
+      ["Beside"]
+      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value),
+  ]
+
 test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cycle's" =
   let decls =
     parse

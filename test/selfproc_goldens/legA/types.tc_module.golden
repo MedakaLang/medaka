@@ -10,6 +10,7 @@ awaitedVarIds : Bool -> List Mono -> List String
 bindingGroups : TcEnv -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List String -> (TcEnv, List BindingGroup)
 cachedRecordRow : SpellingPop RecordInfo -> Ident -> String -> ConPayload -> Option (Option RecordInfo)
 cachedVariantRows : SpellingPop Scheme -> SpellingPop RecordInfo -> TyConOrigin -> List Variant -> Option (List CachedCtor)
+captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 ceRowInClosure : Map String Unit -> Int -> CeRow -> Bool
 checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 checkGraphFinish : ModuleCtx -> List DrainFinding
@@ -103,10 +104,11 @@ reportUnsolvedExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> Map In
 rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
 runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
 scopeMembers : ModuleCtx -> ScopeId -> Map String (List (List Pat, Expr)) -> List (String, Mono) -> List ScopedMember
+scopeNamesOf : ModuleCtx -> String -> Unit -> ScopeNames
 scopedMemberBinding : ScopedMember -> (String, EnvBinding)
 seedBuiltinClasses : GraphCtx -> String -> List Decl -> Unit
 seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> List VecObl
-seedRows : ModuleCtx -> Map String (List VecObl) -> List (String, PubScheme)
+seedRows : ModuleCtx -> String -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
 settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit

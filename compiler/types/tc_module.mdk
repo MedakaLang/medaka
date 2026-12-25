@@ -40,16 +40,17 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
-  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DynCtx(..), DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..),
-  GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
-  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
-  UObligation(..), dynFor
+  AliasKeyBinding(..), funSlotTableWithout, setFunConstraintDeclared,
+  setMethodPredicateSlots, ScopeClass(..), BuiltinClasses(..), CeRow(..),
+  CheckRunSeed(..), ClassEnv(..), ConstraintReg(..), DeclaringBinder(..),
+  WrittenContext(..), DeclEnvModule(..), DynCtx(..), DeclEnvs(..),
+  OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
+  GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..), LiveGoal(..),
+  LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..),
+  ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
+  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
+  dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map}
@@ -60,10 +61,13 @@ import support.ordmap.{
 import types.evidence.{ScopeId(..)}
 import types.registry.{
   identKey, regEmpty, regKeyOfTab, regKeyRender, SpellingPop, spEmpty, spInsert,
-  spLookupIdent
+  spLookup, spLookupIdent
 }
 import types.effect_solver.{SummaryFailure}
-import types.publish.{PubScheme(..), TcDiag(..)}
+import types.publish.{
+  EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), freezePub,
+  freezeRows, noEntryTables
+}
 import types.tc_env.{
   ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt, ceRowDoneKey,
   ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers, ceRowsVisibleAt,
@@ -192,9 +196,11 @@ import types.tc_foreign.{
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
-import list.{findMap, updateAt}
+import list.{findMap, last, updateAt}
 import types.effect_bindings.{newBindingSummary}
-import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
+import types.tc_diag.{
+  pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, typeScopeIn
+}
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, settleDeferredPatLits}
 import types.tc_infer_records.{recordFieldNames}
@@ -1067,6 +1073,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   checkWideLiterals mctx mctx.mcCells.wideLitRanges.value
   mctx.mcCells.localSchemesOut :=
     mapLocalSchemes mctx mctx.mcCells.localBindRefs.value
+  mctx.mcCells.ctorsOut := dataEnv.teCtors
   -- #154 PR-A: grow the persistent DATA-universe by THIS module's PUBLIC data, AFTER the
   -- module's inference is complete (so the copy+overlay above saw pub 1..k-1 and NEVER this
   -- module's own pub twice) — the register-time mirror of foldModules' oracle
@@ -2435,13 +2442,70 @@ importedContextRows qual (DUse _ path _) =
       (schemeOblEntriesFor (useModId path) path qual)
 importedContextRows _ _ = []
 
--- The import seed of the module last checked in [mctx], one row a name: the binding
--- the name denotes, an import's over the prelude's.  Each carries the context its
--- declaring module gave it; [coreContexts] is the prelude's, by name.
+-- The last module of [modules], checked in [mctx]: its locals, its import seed and
+-- the names it can write, frozen with their contexts.  [coreContexts] is
+-- `graphPreamble`'s snapshot of the prelude's.
 export
-seedRows : ModuleCtx -> OrdMap (List VecObl) -> List (String, PubScheme)
-seedRows mctx coreContexts =
+captureEntryTables : ModuleCtx ->
+  OrdMap (List VecObl) ->
+  List (String, List Decl) ->
+  EntryTables
+captureEntryTables mctx coreContexts modules = match last modules
+  None => noEntryTables
+  Some (mid, _) => EntryTables {
+    etModule = mid,
+    etLocals =
+      map
+        ((n, p, loc) => (n, freezePub p.psScheme p.psContext, loc))
+        mctx.mcCells.localSchemesOut.value,
+    etSeed = freezeRows (seedRows mctx mid coreContexts),
+    etImported = mctx.mcCells.seedOut.value.msImportedNames,
+    etTypeScope = typeScopeIn mctx.mcGraph mid,
+    etNames = scopeNamesOf mctx mid,
+    etRejected = not (isEmpty mctx.mcGraph.graphRejected),
+  }
+
+-- The names module [mid], checked last in [mctx], can write, read on demand: the answer
+-- holds its scope and its constructors, and nothing else of the drive.
+scopeNamesOf : ModuleCtx -> String -> Unit -> ScopeNames
+scopeNamesOf mctx mid = match mctx.mcGraph.markSetsRef.value
+  None => noEntryTables.etNames
+  Some marks =>
+    let ctors = mctx.mcCells.ctorsOut.value
+    let meaning = marks.msNamespace mid
+    let spellings = marks.msSpellings mid
+    let named ns = filterList (n => isSome (meaning ns n)) (spellings ns)
+    let schemeOf n = match meaning NsCtor n
+      Some (Global (i@(Ident NsCtor _ declared))) =>
+        map (s => (n, freezePub s [])) (spLookup (Some i) declared ctors)
+      _ => None
+    () => ScopeNames {
+      snCtors = filterMap schemeOf (spellings NsCtor),
+      snTypes = named NsType,
+      snIfaces = named NsIface,
+      snLabels = named NsEffect,
+    }
+
+-- The import seed of the module last checked in [mctx], one row a name: the binding
+-- the name denotes, an import's over the prelude's, and none for a name two
+-- declarations supply (`moduleSeedFor` files a bare one under no declaration, and the
+-- scope of [mid] calls a dotted one ambiguous).  Each carries the context its
+-- declaring module gave it; [coreContexts] is the prelude's, by name.
+seedRows : ModuleCtx ->
+  String ->
+  OrdMap (List VecObl) ->
+  List (String, PubScheme)
+seedRows mctx mid coreContexts =
   let seed = mctx.mcCells.seedOut.value
+  let suppliers = optionOr omEmpty seed.msSuppliers
+  let aliasKey = match mctx.mcGraph.markSetsRef.value
+    Some marks => marks.msAliasKey mid
+    None => _ => AliasKeyUnknown
+  let contested n =
+    omLookup n suppliers == Some (Some "")
+      || (match aliasKey n
+        AliasKeyAmbiguous _ _ => True
+        _ => False)
   map
     ((n, scheme) => (
       n,
@@ -2450,7 +2514,9 @@ seedRows mctx coreContexts =
         psContext = seedContext mctx seed coreContexts n,
       },
     ))
-    (reverseL (dedupBy fst (reverseL seed.msSchemes)))
+    (filterList
+      ((n, _) => not (contested n))
+      (reverseL (dedupBy fst (reverseL seed.msSchemes))))
 
 -- A name an import binds takes the context that import supplies, and none when it
 -- supplies none, unless what it denotes is a prelude function (a rename, or a hub's

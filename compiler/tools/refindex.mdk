@@ -128,7 +128,7 @@ import frontend.visibility.{
 }
 import support.util.{zipL, startsWith, endsWith, splitOnChar}
 import support.path.{joinPath}
-import support.ordmap.{omEmpty}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import list.{drop, findMap, sort, take, unique}
 import support.char.{isUpper}
 import array.{get as arrayGet}
@@ -2058,7 +2058,7 @@ addOwnToEnv ctx useEnv clash xs0 = go xs0
 registerExports : Ctx -> String -> List DefEntry -> List Decl -> Unit
 registerExports ctx mid ownDefs decls =
   registerOwnExports ctx mid ownDefs
-  registerReExports ctx mid decls
+  registerReExports ctx mid ownDefs decls
 
 registerOwnExports : Ctx -> String -> List DefEntry -> Unit
 registerOwnExports ctx mid xs0 = go xs0
@@ -2113,14 +2113,23 @@ addEntry ctx hidden mid ns name originKey =
   if ns == nsTy then addTypeOrigin ctx slot originKey
   scope ctx (Member hidden mid ns name originKey)
 
-registerReExports : Ctx -> String -> List Decl -> Unit
-registerReExports ctx mid decls =
-  let rowsOf = reExportRows ctx mid
-  let slotOf = carriedSlot ctx
-  addExports
-    ctx
-    mid
-    (carriedRows slotOf (map slotOf << rowsOf) rowsOf (reExportPaths decls))
+-- The rows [mid]'s `export import`s carry, but for a name the module exports a
+-- declaration of its own under.
+registerReExports : Ctx -> String -> List DefEntry -> List Decl -> Unit
+registerReExports ctx mid ownDefs decls = match reExportPaths decls
+  [] => ()
+  paths =>
+    let rowsOf = reExportRows ctx mid
+    let slotOf = carriedSlot ctx
+    let ownSlot (DefEntry ns name key _ pub _) =
+      if pub then Some (slotOf (ns, name, key)) else None
+    let own = omFromNames (filterMap ownSlot ownDefs) omEmpty
+    addExports
+      ctx
+      mid
+      (filter
+        (row => not (omHasKey (slotOf row) own))
+        (carriedRows slotOf (map slotOf << rowsOf) rowsOf paths))
 
 addExports : Ctx -> String -> List (String, String, String) -> Unit
 addExports ctx mid rows =

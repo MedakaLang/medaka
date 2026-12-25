@@ -1,0 +1,8 @@
+import h.{R(..)}
+
+f : R -> Int
+f (R { x }) = x
+
+r = R { x = 4 }
+
+main = println (f r + f { r | x = 5 } + r.x)

@@ -1,0 +1,126 @@
+-- compiler/tools/name_places.mdk — what kind of name each place of a source calls for,
+-- read from its tokens alone, so a text in the middle of an edit has an answer.  A type
+-- and a constructor are spelled alike, and only the place tells `R` in `f : R -> Int`
+-- from `R` in `f R = 1`.
+
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import list.{findMap, reverse, zip}
+import tools.source_tokens.{Tok, identifiersAmong}
+
+public export data NamePlace =
+  -- An expression or a pattern: a value or a constructor.
+  | PlaceValue
+  -- A type: a type, an interface or an effect label.
+  | PlaceType
+  -- The name of a type a `data`, `newtype` or `type` declares.
+  | PlaceTypeHead
+  -- A constructor where its type declares it.
+  | PlaceConstructor
+  -- A label of a record declaration.
+  | PlaceField
+  -- An import's path or member list.
+  | PlaceImport
+  deriving (Eq, Debug)
+
+-- One open bracket or indented block: the place each item of it starts with, the place
+-- reached in the item being read, the place an `=` leads to there, and whether it is a
+-- brace.
+data Frame = {
+  frStart : NamePlace,
+  frNow : NamePlace,
+  frEqual : NamePlace,
+  frBrace : Bool,
+}
+
+-- The place of the token that starts at offset [at], which [offsets] gives for each of
+-- [tokens]; a value's when no token does.
+export
+placeAt : Int -> List Token -> List (Int, Int) -> NamePlace
+placeAt at tokens offsets =
+  zip offsets (namePlaces tokens)
+    |> findMap (((start, end), place) =>
+      if start == at && end > start then Some place else None)
+    |> optionOr PlaceValue
+
+-- The place of each of [tokens].
+export
+namePlaces : List Token -> List NamePlace
+namePlaces tokens = go statement [] TNewline [] tokens
+  where
+    go _ _ _ places [] = reverse places
+    go frame outer before places (t :: ts) =
+      let place =
+        if frame.frBrace && isLabel before ts then PlaceField else frame.frNow
+      let (frame2, outer2) = after t frame outer
+      go frame2 outer2 t (place :: places) ts
+
+-- Whether the token between [before] and [rest], in a brace, is the label of a record
+-- expression or pattern.
+isLabel : Token -> List Token -> Bool
+isLabel (TLBrace | TDotLBrace | TComma | TPipe) (TEqual :: _) = True
+isLabel _ _ = False
+
+-- The identifiers of [src] in order, each with its place.
+export
+placedIdentifiers : String -> List (Tok, NamePlace)
+placedIdentifiers src =
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  let places =
+    filterMap
+      ((t, place) => if isIdentifier t then Some place else None)
+      (zip tokens (namePlaces tokens))
+  zip (identifiersAmong src tokens offsets) places
+
+isIdentifier : Token -> Bool
+isIdentifier (TIdent _ | TUpper _) = True
+isIdentifier _ = False
+
+-- The start of a declaration or a statement.
+statement : Frame
+statement = insideOf PlaceValue
+
+insideOf : NamePlace -> Frame
+insideOf place = Frame {
+  frStart = place,
+  frNow = place,
+  frEqual = PlaceValue,
+  frBrace = False,
+}
+
+-- The innermost open frame and those around it once [t] is read.
+after : Token -> Frame -> List Frame -> (Frame, List Frame)
+after t frame outer =
+  let start = frame.frStart
+  let now = frame.frNow
+  let equal = frame.frEqual
+  let reach place = ({ frame | frNow = place }, outer)
+  let declare leads =
+    ({ frame | frNow = PlaceTypeHead, frEqual = leads }, outer)
+  match t
+    TLParen | TLBracket | TLBracketTight | TLArray =>
+      (insideOf now, frame :: outer)
+    TInterpOpen _ => (statement, frame :: outer)
+    TLBrace | TDotLBrace =>
+      ({ insideOf (bracedPlace now) | frBrace = True }, frame :: outer)
+    TIndent => ({ insideOf now | frEqual = equal }, frame :: outer)
+    TRParen | TRBracket | TRArray | TRBrace | TInterpEnd _ | TDedent =>
+      match outer
+        enclosing :: rest => (enclosing, rest)
+        [] => (statement, [])
+    TNewline if isEmpty outer => (statement, [])
+    TNewline | TComma => reach start
+    TData | TNewtype => declare PlaceConstructor
+    TType => declare PlaceType
+    TInterface | TImpl | TRequires | TDeriving | TEffect | TColon =>
+      reach PlaceType
+    TImport => reach PlaceImport
+    TWhere | TLArrow => reach PlaceValue
+    TEqual => ({ insideOf equal | frBrace = frame.frBrace }, outer)
+    TUpper _ if now == PlaceConstructor => reach PlaceType
+    TPipe if start == PlaceConstructor => reach PlaceConstructor
+    _ => (frame, outer)
+
+-- What a `{` opened at [now] starts each item with: a constructor's holds its fields.
+bracedPlace : NamePlace -> NamePlace
+bracedPlace (PlaceConstructor | PlaceType) = PlaceField
+bracedPlace now = now

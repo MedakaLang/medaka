@@ -7,9 +7,6 @@ addRecordIdentRaw : String -> String -> Ident -> List Field -> DataEnv -> DataEn
 addVariantIdentsRaw : String -> TyConOrigin -> List Variant -> DataEnv -> DataEnv
 addVariants : TcEnv -> TyConOrigin -> String -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 aliasDeclaredBy : String -> TabKey -> Bool
-aliasDfsVisit : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> String -> Unit
-aliasDfsVisitAll : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
-aliasDfsVisitNeighbors : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
 aliasExpansionStep : List (TabKey, (List String, Ty)) -> Ty -> Option (TabKey, Ty)
 aliasNode : TabKey -> String
 aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
@@ -34,6 +31,7 @@ constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> L
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
 constraintVarNames : Constraint -> List String
 constraintVarNamesTy : Ty -> List String
+cyclicNodes : Map String (List String) -> List String -> List String
 dataEnvAddDecl : Int -> Decl -> DataEnv -> DataEnv
 dataEnvFinish : DataEnv -> DataEnv
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
@@ -66,7 +64,7 @@ definerPairsOf : String -> Map String (List (String, String)) -> List (String, S
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
 directInterfaceDecls : List Decl -> List Decl
 drivenPrelude : List Decl -> List (String, List Decl) -> List Decl
-emitCyclicAliasErrors : ModuleCtx -> List Decl -> List (TabKey, (List String, Ty)) -> List String -> Unit
+emitCyclicAliasErrors : ModuleCtx -> List Decl -> List (TabKey, (List String, Ty)) -> Unit
 existentialCells : ModuleCtx -> List (String, KindAnn) -> List (String, Ref Authvar)
 fieldNameOf : Field -> String
 firstRowPerName : Map String Unit -> List (String, (String, String)) -> List (String, (String, String))
@@ -159,7 +157,6 @@ slotAtoms : List String -> List Atom -> List (Option (List Atom)) -> List (Strin
 stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)
-takeUntilInclusiveS : String -> List String -> List String
 topFnNamesUnder : ExportView -> List Decl -> List String
 topValueNamesUnder : ExportView -> List Decl -> List String
 tyAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Ty -> Ty

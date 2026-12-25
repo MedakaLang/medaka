@@ -48,6 +48,7 @@ import frontend.visibility.{
   nsValues,
   privilegedCarry,
   pubIfaceMethodSets,
+  spBindsCtor,
   typeCtorsOf,
   typeDeclOf,
   useModId,
@@ -290,19 +291,20 @@ test "the import indexes of a module's exports hold what its export lists hold" 
             (
               sort (unique exp.expValues),
               sort (unique (exp.expTypes ++ exp.expCtors)),
-              map (c => lookupLast c exp.expCtorOrigins) exp.expCtors,
+              map (c => homesOf c exp.expCtorOrigins) exp.expCtors,
             )
             (
               omKeys exp.valueSet,
               omKeys exp.ownerSet,
-              map (c => omLookup c exp.ctorOrigin) exp.expCtors,
+              map (c => map sort (omLookup c exp.ctorDeclarers)) exp.expCtors,
             ),
         ))
       [ExportedView, FullView])
 
-lookupLast : String -> List (String, String) -> Option String
-lookupLast k rows =
-  fold (acc (n, v) => if n == k then Some v else acc) None rows
+homesOf : String -> List (String, String) -> Option (List String)
+homesOf c rows =
+  Some
+    (sort (unique (filterMap ((n, m) => if n == c then Some m else None) rows)))
 
 test "only the importer whose subject a module is sees it in the full view" = expectEach
   [
@@ -765,7 +767,33 @@ prop "a name a hub's list re-exports is that module's in every namespace, over a
 
 -- The fields [exp] gives constructor [c].
 fieldsOf : String -> ModuleExports -> List String
-fieldsOf c exp = map fst (filter (r => snd r == c) exp.expFieldOwners)
+fieldsOf c exp = map fst (filter (r => fst (snd r) == c) exp.expFieldOwners)
+
+-- `h` carries `pa`'s type `R` and, through `q`, the constructor `R` of `pb`'s type.
+test "`R(..)` on a hub brings the constructor of the type it names, with that one's fields" =
+  let record field =
+    "public export data R = R { \{field} : Int } | Only_\{field}\n"
+  let boundAt hubLines =
+    let known = chainKnown [
+      ("pa", record "x"),
+      ("pb", record "y"),
+      ("q", "export import pa.{R}\nexport import pb.*\n"),
+      ("h", hubLines),
+    ]
+    match omLookup "h" known
+      Some exp => (
+        pathBoundNames (UseGroup ["h"] [UseMember "R" True noLoc None]) exp,
+        sort (filter (r => fst (snd r) == "R") exp.expFieldOwners),
+      )
+      None => ([], [])
+  let want = (
+    [Spelling "R" [], Spelling "R" ["pa"], Spelling "Only_x" ["pa"]],
+    [("x", ("R", "pa")), ("y", ("R", "pb"))],
+  )
+  expectAll [
+    expectEqual want (boundAt "export import pa.*\nexport import q.*\n"),
+    expectEqual want (boundAt "export import q.*\nexport import pa.*\n"),
+  ]
 
 test "a plain re-export of a type keeps the constructors the wildcard of its own module carries, and loses another module's" =
   let hubOf wild = chainKnown [
@@ -835,24 +863,22 @@ test "only a (..) member, a wildcard and an alias bind a constructor" = expectEa
   [
     (
       "a plain member naming a self-named type",
-      expectEqual
-        [Spelling "T" False]
-        (boundFromM (UseGroup ["m"] [member "T"])),
+      expectEqual [Spelling "T" []] (boundFromM (UseGroup ["m"] [member "T"])),
     ),
     (
       "a dotted name",
-      expectEqual [Spelling "T" False] (boundFromM (UseName ["m", "T"])),
+      expectEqual [Spelling "T" []] (boundFromM (UseName ["m", "T"])),
     ),
     (
       "a (..) member",
       expectEqual
-        [Spelling "T" False, Spelling "T" True, Spelling "U" True]
+        [Spelling "T" [], Spelling "T" ["m"], Spelling "U" ["m"]]
         (boundFromM (UseGroup ["m"] [UseMember "T" True noLoc None])),
     ),
     (
       "a (..) member spelled like another type's constructor",
       expectEqual
-        [Spelling "Vee" False, Spelling "Vee" True, Spelling "Wye" True]
+        [Spelling "Vee" [], Spelling "Vee" ["d"], Spelling "Wye" ["d"]]
         (match surfaceOf (chainKnown [("d", dualRoleSrc)]) "d"
           Some exp =>
             pathBoundNames
@@ -862,26 +888,24 @@ test "only a (..) member, a wildcard and an alias bind a constructor" = expectEa
     ),
     (
       "a newtype by a plain member",
-      expectEqual
-        [Spelling "N" False]
-        (boundFromM (UseGroup ["m"] [member "N"])),
+      expectEqual [Spelling "N" []] (boundFromM (UseGroup ["m"] [member "N"])),
     ),
     (
       "a wildcard, every constructor but the newtype's",
       expectEqual
         [
-          Spelling "T" False,
-          Spelling "N" False,
-          Spelling "T" True,
-          Spelling "U" True,
+          Spelling "T" [],
+          Spelling "N" [],
+          Spelling "T" ["m"],
+          Spelling "U" ["m"],
         ]
         (boundFromM (UseWild ["m"])),
     ),
     (
       "an alias, each constructor qualified",
       expectEqual
-        [Spelling "A.T" True, Spelling "A.U" True]
-        (filter (sp => sp.spBindsCtor) (boundFromM (UseAlias ["m"] "A"))),
+        [Spelling "A.T" ["m"], Spelling "A.U" ["m"]]
+        (filter spBindsCtor (boundFromM (UseAlias ["m"] "A"))),
     ),
   ]
 

@@ -76,7 +76,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b4-inlayhint` | didOpen, inlayHint over the buffer | one `: <ty>` hint per UNSIGNATURED top-level binding, at the real end-of-name column |
    | `b4-hover-shadowed-local` | didOpen, hover on a local shadowing a prelude name | the LOCAL's type (#2092, an S0: the prelude's scheme was answered instead) |
    | `b4-hover-no-local-control` | didOpen, hover where no local is in scope | the PRELUDE's scheme — proving #2092's fix is position-scoped, not "locals always win" |
-   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, and a string's text answer nothing; a `where` helper answers its own generalized type at its uses and at every clause of its definition |
+   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, a label and a string's text answer nothing; a `where` helper answers its own generalized type at its uses and at every clause of its definition |
    | `hover-own-profile` | hover, inlay hints and completion in a project after a second project was analysed | the row of the document's own target, not of the last one analysed (#4253) |
    | `kept-sibling-other-buffer` | didOpen a project entry, hover, didOpen its sibling with new text, hover | the second hover reads the sibling's BUFFER, not the analysis the entry's publish kept |
    | `hover-contexts` | hover on imported and local names | the constraints each was generalized under, and an imported `count`'s own type rather than the prelude's |
@@ -86,6 +86,13 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `kept-cold` | didOpen a buffer whose publish kept nothing, then completion and inlayHint | both drive and answer: the buffer's own `level6` completes, `bad` earns its hint |
    | `kept-stale-edit` | didOpen, didChange to a resolve-erroring text, hover | the NEW text's type, never the analysis the first publish kept |
    | `completion-qualified` | completion after a module qualifier, with and without a name begun | the names that module exports, and no other name in scope |
+   | `completion-places` | completion after a qualifier and at a bare prefix, in an expression, a pattern, a type and a declared type's name | values and constructors where a value is written, types, interfaces and labels where a type is, nothing where a name is made |
+   | `hover-constructor` | hover on constructors where they are declared, applied, matched and qualified, and on types and a qualifier of the same spellings | the constructor's scheme; a type and a qualifier answer nothing |
+   | `hover-rejected-program` | hover in programs resolve rejects: an impl of an unknown interface, a constrained signature with no binding, a method declared twice, a pattern written as an expression | the server answers, with the type of the binding that is well formed |
+   | `hover-ambiguous-import` | hover on a name two declarations supply, bare and through an alias, beside one the alias binds once | no type for the first two |
+   | `highlight-one-binding` | documentHighlight on a type and a constructor of one name, a parameter and a top-level name of one spelling, and a comment's word | the places that can mean the same thing, and none for a comment |
+   | `definition-by-binding` | definition of a hub's own method that hides a value it re-exports, of a record label spelled like a value, and of a word in a string | the hub's method; nothing for the other two |
+   | `semantic-tokens-open-backtick` | semanticTokens of a buffer with an unclosed backtick | tokens, not an error |
    | `sibling-view-sibling` | hover, completion, definition and references on a private name of the subject, in its test sibling | each verb sees `step` as `check` does: the type, the candidate, and the definition in the subject |
    | `sibling-view-other` | the same four requests in a module that is not the sibling | none of them sees the private `step`, as `check` rejects the import |
    | `sibling-view-imported` | definition and references on a name the subject imports, in the sibling, and references from that name's own definition | the definition is in the defining module; references reach the sibling's use and the subject's import |
@@ -164,10 +171,11 @@ import json.{
   parse,
   render,
 }
-import list.{drop, mapWithIndex, unique, reverse, somes, sort, take}
+import list.{drop, head, mapWithIndex, unique, reverse, somes, sort, take}
 import path.{basename, dirname}
 import string.{
-  contains, countOccurrences, join, lines, split, startsWith, trim, unlines
+  contains, countOccurrences, join, lines, replaceAll, split, startsWith, trim,
+  unlines
 }
 import percent.{encodeString}
 import test.{
@@ -659,6 +667,215 @@ gradeQualified s =
     offers 4 ["greet", "grow"],
     offers 5 [],
   ]
+
+-- # What a place calls for
+
+placesLibSrc : String
+placesLibSrc =
+  """
+    public export data Shape = Dot | Box { side : Int }
+
+    export interface Sized a where
+      size : a -> Int
+
+    export effect Shout
+
+    export grow : Int -> Int
+    grow n = n + 1
+    """
+
+-- | Each document is a buffer about to go on writing at `@`: after a qualifier, or
+-- after a prefix the module's own names have.
+placeAsks : List (Int, String, List (String, Int))
+placeAsks = [
+  (2, "v = H.@", [("Box", 4), ("Dot", 4), ("grow", 3), ("size", 3)]),
+  (3, "v (H.@) = 1", [("Box", 4), ("Dot", 4), ("grow", 3), ("size", 3)]),
+  (4, "v : H.@", [("Shape", 7), ("Sized", 8)]),
+  (5, "v : Int -> H.Sh@", [("Shape", 7)]),
+  (6, "v = Own@", [("OwnCtor", 4)]),
+  (7, "v : Own@", [("OwnType", 7)]),
+  (8, "data Own@", []),
+  (9, "v : Int -> <Shou@> Int", [("Shout", 23)]),
+]
+
+placeRequests : String -> List Json
+placeRequests dir =
+  let ask (n, written, _) =
+    let uri = "file://\{dir}/u\{n}.mdk"
+    let before = optionOr "" (head (split "@" written))
+    [
+      didOpenMsg
+        uri
+        "import lib as H\n\ndata OwnType = OwnCtor\n\n\{replaceAll "@" "" written}\n",
+      rpc n "textDocument/completion" (posParams uri 4 (stringLength before)),
+    ]
+  [initCaps] ++ flatMap ask placeAsks ++ [bye]
+
+gradePlaces : Seen -> List String
+gradePlaces s =
+  let offered n =
+    map
+      (i => (strField "label" i, intField "kind" i))
+      (itemsOf (resultTo n s.objs))
+  somes
+    (map
+      ((n, written, want) =>
+        unless
+          (sort (offered n) == want)
+          "`\{written}` offered \{debug (sort (offered n))}, expected \{debug want}")
+      placeAsks)
+
+-- # A constructor's scheme
+
+ctorUserSrc : String
+ctorUserSrc =
+  """
+import lib.{Shape(..)}
+import lib as L
+
+data Pair a = Pair a a deriving (Eq)
+
+area : Shape -> Int
+area Dot = 0
+area (Box { side }) = side
+
+p = Pair 1 2
+q = L.Dot
+r : Pair Int
+r = p
+"""
+
+ctorHovers : List (Int, Int, Int, String)
+ctorHovers = [
+  (2, 3, 5, ""),
+  (3, 3, 14, "Pair : a -> a -> Pair a"),
+  (4, 5, 7, ""),
+  (5, 6, 5, "Dot : Shape"),
+  (6, 7, 6, "Box : Int -> Shape"),
+  (7, 9, 4, "Pair : a -> a -> Pair a"),
+  (8, 10, 6, "Dot : Shape"),
+  (9, 10, 4, ""),
+  (10, 11, 4, ""),
+]
+
+-- | One hover a row, `(id, line, character, answer)`, in the document [uri].
+hoverRow : String -> (Int, Int, Int, String) -> Json
+hoverRow uri (id, line, col, _) =
+  rpc id "textDocument/hover" (posParams uri line col)
+
+-- # Programs resolve rejects
+
+rejectedSrcs : List (Int, String)
+rejectedSrcs = [
+  (
+    2,
+    "ok = 1\ndata T = T Int\nimpl D T where\n  display (T x) = \"B\" ++ display x\n",
+  ),
+  (
+    3,
+    "ok = 1\ntwice : Thenable m => (Int -> m Int) -> Int\nmain = println (twice (x => [x]))\n",
+  ),
+  (
+    4,
+    "ok = 1\ninterface Named a where\n  named : a -> String\n  named : a -> String\nimpl Named Int where\n  named _ = \"int\"\n",
+  ),
+  (5, "ok = 1\nb = 2\nu = (b | b)\n"),
+  (6, "ok = 1\nb = 2\nu = [w@(b)]\n"),
+]
+
+-- # A name two imports bind
+
+ambiguousSrc : String
+ambiguousSrc =
+  """
+  import a.*
+  import b.*
+  import a as A
+  import h as H
+
+  u = n
+  v = H.n
+  w = A.n
+  """
+
+ambiguousHovers : List (Int, Int, Int, String)
+ambiguousHovers = [(2, 5, 4, ""), (3, 6, 6, ""), (4, 7, 6, "n : Int")]
+
+-- # One name, several bindings
+
+highlightSrc : String
+highlightSrc =
+  """
+data T = T Int
+
+f : T -> Int
+f (T n) = n  -- T
+
+g foo = foo
+foo = 1
+h = foo
+"""
+
+highlightAsks : List (Int, (Int, Int), List (Int, Int))
+highlightAsks = [
+  (2, (0, 9), [(0, 9), (3, 3)]),
+  (3, (2, 4), [(0, 5), (2, 4)]),
+  (4, (5, 2), [(5, 2), (5, 8)]),
+  (5, (6, 0), [(6, 0), (7, 4)]),
+  (6, (3, 16), []),
+]
+
+gradeHighlights : Seen -> List String
+gradeHighlights s =
+  let starts n =
+    map
+      (h => match dig ["range", "start"] h
+        Some p => (intField "line" p, intField "character" p)
+        None => (0 - 1, 0 - 1))
+      (elems (resultTo n s.objs))
+  somes
+    (map
+      ((n, at, want) =>
+        unless
+          (starts n == want)
+          "highlight at \{debug at} is \{debug (starts n)}, expected \{debug want}")
+      highlightAsks)
+
+bindingUserSrc : String
+bindingUserSrc =
+  """
+import hub as H
+
+data R = R { foo : Int }
+foo = 2
+v r = { r | foo = 3 }
+w = "see foo"
+x = H.pick 1
+"""
+
+bindingFiles : List (String, String)
+bindingFiles = [
+  manifest,
+  ("values.mdk", "export pick : Int\npick = 1\n"),
+  (
+    "hub.mdk",
+    "export import values.*\n\nexport interface Pick a where\n  pick : a -> Int\n\nimpl Pick Int where\n  pick n = n\n",
+  ),
+  ("main.mdk", bindingUserSrc),
+]
+
+gradeByBinding : Seen -> List String
+gradeByBinding s = somes [
+  unless
+    (locatesIn "hub.mdk" 2 s && not (locatesIn "values.mdk" 2 s))
+    "`H.pick` is the hub's own method: \{debug (resultTo 2 s.objs)}",
+  unless
+    (resultTo 3 s.objs == Some JNull)
+    "the label `foo` was given the value's definition",
+  unless
+    (resultTo 4 s.objs == Some JNull)
+    "a word of a string was given a definition",
+]
 
 completesStep : Seen -> Bool
 completesStep s =
@@ -1190,7 +1407,7 @@ probes = [
         hoverIs s 12 "both : Ord a => a -> b -> (a, b)",
         hoverIs s 13 "size : Int -> String",
         hoverIs s 14 "size : Int -> String",
-        hoverIs s 15 "size : R -> Int",
+        hoverIs s 15 "",
       ],
   },
   Probe {
@@ -1395,6 +1612,108 @@ probes = [
     requests = qualRequests,
     oracle = NoOracle,
     grade = gradeQualified,
+  },
+  Probe {
+    name = "completion-places",
+    files = [manifest, ("lib.mdk", placesLibSrc)],
+    requests = placeRequests,
+    oracle = NoOracle,
+    grade = gradePlaces,
+  },
+  Probe {
+    name = "hover-constructor",
+    files = [manifest, ("lib.mdk", placesLibSrc), ("main.mdk", ctorUserSrc)],
+    requests =
+      dir =>
+        let uri = "file://\{dir}/main.mdk"
+        [initCaps, didOpenMsg uri ctorUserSrc]
+          ++ map (hoverRow uri) ctorHovers
+          ++ [bye],
+    oracle = NoOracle,
+    grade = s => somes (map ((n, _, _, want) => hoverIs s n want) ctorHovers),
+  },
+  Probe {
+    name = "hover-rejected-program",
+    files = [],
+    requests =
+      _ =>
+        [initCaps]
+          ++ flatMap
+            ((n, src) =>
+              let uri = "file:///rejected\{n}.mdk"
+              [didOpenMsg uri src, hoverRow uri (n, 0, 0, "")])
+            rejectedSrcs
+          ++ [bye],
+    oracle = NoOracle,
+    grade = s => somes (map ((n, _) => hoverIs s n "ok : Int") rejectedSrcs),
+  },
+  Probe {
+    name = "highlight-one-binding",
+    files = [],
+    requests =
+      _ =>
+        [initCaps, didOpenMsg "file:///h.mdk" highlightSrc]
+          ++ map
+            ((n, (line, col), _) =>
+              rpc
+                n
+                "textDocument/documentHighlight"
+                (posParams "file:///h.mdk" line col))
+            highlightAsks
+          ++ [bye],
+    oracle = NoOracle,
+    grade = gradeHighlights,
+  },
+  Probe {
+    name = "hover-ambiguous-import",
+    files = [
+      manifest,
+      ("a.mdk", "export n : Int\nn = 1\n"),
+      ("b.mdk", "export n : Bool\nn = True\n"),
+      ("h.mdk", "export import a.*\nexport import b.*\n"),
+      ("main.mdk", ambiguousSrc),
+    ],
+    requests =
+      dir =>
+        let uri = "file://\{dir}/main.mdk"
+        [initCaps, didOpenMsg uri ambiguousSrc]
+          ++ map (hoverRow uri) ambiguousHovers
+          ++ [bye],
+    oracle = NoOracle,
+    grade =
+      s => somes (map ((n, _, _, want) => hoverIs s n want) ambiguousHovers),
+  },
+  Probe {
+    name = "definition-by-binding",
+    files = bindingFiles,
+    requests =
+      dir =>
+        let uri = "file://\{dir}/main.mdk"
+        let ask (n, line, col) =
+          rpc n "textDocument/definition" (posParams uri line col)
+        [initCaps, didOpenMsg uri bindingUserSrc]
+          ++ map ask [(2, 6, 6), (3, 4, 12), (4, 5, 9)]
+          ++ [bye],
+    oracle = NoOracle,
+    grade = gradeByBinding,
+  },
+  Probe {
+    name = "semantic-tokens-open-backtick",
+    files = [],
+    requests =
+      _ => [
+        initCaps,
+        didOpenMsg "file:///tick.mdk" "q = ``` 1\n",
+        rpc 2 "textDocument/semanticTokens/full" (docParams "file:///tick.mdk"),
+        bye,
+      ],
+    oracle = NoOracle,
+    grade =
+      s => somes [
+        unless
+          (flatMap (get "data") (resultTo 2 s.objs) /= None)
+          "no tokens: \{render (optionOr JNull (replyTo 2 s.objs))}",
+      ],
   },
   Probe {
     name = "kept-inlay-project",

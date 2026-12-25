@@ -1204,6 +1204,7 @@ explainedSpans W -- List of source spans of this module`s own goals
 ambiguityVarsRef - -- Map keyed by variable id; ids are run-unique
 bindersWarned W -- OrdMap keyed by source span of this module`s own bindings, file included
 bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record
+ctorsOut W -- the constructors the bodies of the module were checked against, by declaration; per module
 curEffect - -- stack of effect rows of the walk; not keyed
 currentFn W -- one String; not a table
 currentImportDefinersRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the defining module
