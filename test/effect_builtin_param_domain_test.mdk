@@ -1371,6 +1371,18 @@ test "a bound an impl, default or test body puts on a module's cell is decided" 
       expectCheckAccept (fixture "tail_body_root_authority_accept.mdk"),
     ),
     (
+      "a module's cell read at an opened or a caller's authority holds none of its own, and one written at a caller's is the whole domain",
+      expectCheckReject (fixture "leaving_scope_reject.mdk") [
+        "leaving_scope_reject.mdk:29:18: `viaOpened` reaches \"etc/*\" where only p is admitted, the authority of the value this arm or clause opened",
+        "leaving_scope_reject.mdk:33:14: `viaCaller` reaches (\"etc/*\" | p) where only p is admitted, an authority the caller chooses",
+        "leaving_scope_reject.mdk:45:20: `readWide` reaches the whole domain where its declared bound admits only \"cfg/*\"",
+      ],
+    ),
+    (
+      "a signed function writes a caller's or an opened authority into a module's cell, and reads an empty one at a caller's",
+      expectCheckAccept (fixture "leaving_scope_accept.mdk"),
+    ),
+    (
       "a body beside a cell the top-level bindings have settled: a caller's path and an opened index into one they widened, an empty one read at a caller's index",
       expectCheckAccept (fixture "tail_body_after_top_level_accept.mdk"),
     ),

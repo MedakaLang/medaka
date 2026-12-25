@@ -1,0 +1,39 @@
+data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+data Files = Files (p : Authority FileRead) (List (String @p))
+
+un : Dir p -> List (String @p)
+un (Dir xs) = xs
+
+cfgFile : String @FileRead "cfg/*"
+cfgFile = "cfg/a"
+
+some : Files
+some = Files [cfgFile]
+
+wide = Ref []
+
+fill : Unit -> Unit
+fill _ = wide := [cfgFile]
+
+store : Dir p -> Unit
+store d = wide := un d ++ !wide
+
+open : Unit -> Unit
+open _ = match some
+  Files xs => wide := xs ++ !wide
+
+none = Ref []
+
+reset : Unit -> Unit
+reset _ = none := un (Dir [])
+
+withNone : Dir p -> List (String @p)
+withNone d = un d ++ !none
+
+main =
+  fill ()
+  store (Dir ["etc/x"])
+  open ()
+  reset ()
+  println (debug (!wide, withNone (Dir [cfgFile])))

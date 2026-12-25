@@ -1,0 +1,54 @@
+data Dir (p : Authority FileRead) = Dir (List (String @p))
+
+data Tool =
+  Tool (p : Authority FileRead) (List (String @p)) (String @p -> <Stdout> Unit)
+
+un : Dir p -> List (String @p)
+un (Dir xs) = xs
+
+showCfg : String @FileRead "cfg/*" -> <Stdout> Unit
+showCfg s = println s
+
+cfgFile : String @FileRead "cfg/*"
+cfgFile = "cfg/a"
+
+tool : Tool
+tool = Tool [cfgFile] showCfg
+
+secret : String @FileRead "etc/*"
+secret = "etc/passwd"
+
+kept = Ref []
+
+keep : Unit -> Unit
+keep _ = kept := [secret]
+
+viaOpened : Unit -> <Stdout> Unit
+viaOpened _ = match tool
+  Tool _ use => match !kept
+    s :: _ => use s
+    [] => ()
+
+viaCaller : Dir p -> List (String @p)
+viaCaller d = un d ++ !kept
+
+wide = Ref []
+
+fill : Unit -> Unit
+fill _ = wide := [cfgFile]
+
+store : Dir p -> Unit
+store d = wide := un d ++ !wide
+
+readWide : Unit -> <Stdout> Unit
+readWide _ = match !wide
+  s :: _ => showCfg s
+  [] => ()
+
+main =
+  keep ()
+  viaOpened ()
+  each showCfg (viaCaller (Dir [cfgFile]))
+  fill ()
+  store (Dir [secret])
+  readWide ()
