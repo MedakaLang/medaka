@@ -57,9 +57,11 @@ handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
-holdDeterminedGoal : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
-holdReachedRow : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
+holdDeterminedGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdOpenGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdReachedRow : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
 holdReducedGoal : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdRowContext : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
 holdRowHead : SiteCtx -> Option Loc -> IfaceRef -> List Mono -> ImplRow -> Unit
 idSetOf : List Int -> Map Int Unit -> Map Int Unit
 implRowId : ImplRow -> Int
