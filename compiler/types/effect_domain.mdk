@@ -155,22 +155,8 @@ patternKeepsSuffix top suffix =
 climbsBack : String -> Bool
 climbsBack suffix = contains ".." (splitOnChar '/' suffix)
 
-export
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1
-
--- Whether appending text that begins with [right] to text that ends in [left]
--- closes a `..` neither holds alone: [left] ends in a `.` component and
--- [right] begins with one.  [more]: text the checker cannot see follows
--- [right], so its first component is whole only where a `/` ends it.
-export
-closesDots : String -> String -> Bool -> Bool
-closesDots left right more = match (
-  splitLast (splitOnChar '/' left),
-  splitOnChar '/' right,
-)
-  (Some (_, "."), "." :: rest) => not (more && isEmptyL rest)
-  _ => False
 
 export
 lookupAxis : String -> List (String, Param) -> Option Param

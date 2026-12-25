@@ -1,5 +1,5 @@
 # META
-source_lines=1174
+source_lines=1160
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -159,22 +159,8 @@ patternKeepsSuffix top suffix =
 climbsBack : String -> Bool
 climbsBack suffix = contains ".." (splitOnChar '/' suffix)
 
-export
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1
-
--- Whether appending text that begins with [right] to text that ends in [left]
--- closes a `..` neither holds alone: [left] ends in a `.` component and
--- [right] begins with one.  [more]: text the checker cannot see follows
--- [right], so its first component is whole only where a `/` ends it.
-export
-closesDots : String -> String -> Bool -> Bool
-closesDots left right more = match (
-  splitLast (splitOnChar '/' left),
-  splitOnChar '/' right,
-)
-  (Some (_, "."), "." :: rest) => not (more && isEmptyL rest)
-  _ => False
 
 export
 lookupAxis : String -> List (String, Param) -> Option Param
@@ -1209,10 +1195,8 @@ retagParam _ p = p
 (DFunDef false "patternKeepsSuffix" ((PVar "top") (PVar "suffix")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "climbsBack") (EVar "suffix"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "program"))) (EApp (EVar "hasSlash") (EVar "suffix"))))))
 (DTypeSig false "climbsBack" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
-(DTypeSig true "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
-(DTypeSig true "closesDots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "Bool")))))
-(DFunDef false "closesDots" ((PVar "left") (PVar "right") (PVar "more")) (EMatch (ETuple (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "left"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "right"))) (arm (PTuple (PCon "Some" (PTuple PWild (PLit (LString ".")))) (PCons (PLit (LString ".")) (PVar "rest"))) () (EApp (EVar "not") (EBinOp "&&" (EVar "more") (EApp (EVar "isEmptyL") (EVar "rest"))))) (arm PWild () (EVar "False"))))
 (DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
 (DFunDef false "lookupAxis" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupAxis" ((PVar "name") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "k")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "rest"))))
@@ -1592,10 +1576,8 @@ retagParam _ p = p
 (DFunDef false "patternKeepsSuffix" ((PVar "top") (PVar "suffix")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "climbsBack") (EVar "suffix"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EApp (EVar "orderKey") (EVar "top")) (ELit (LString "program"))) (EApp (EVar "hasSlash") (EVar "suffix"))))))
 (DTypeSig false "climbsBack" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
-(DTypeSig true "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
-(DTypeSig true "closesDots" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "Bool")))))
-(DFunDef false "closesDots" ((PVar "left") (PVar "right") (PVar "more")) (EMatch (ETuple (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "left"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "right"))) (arm (PTuple (PCon "Some" (PTuple PWild (PLit (LString ".")))) (PCons (PLit (LString ".")) (PVar "rest"))) () (EApp (EVar "not") (EBinOp "&&" (EVar "more") (EApp (EVar "isEmptyL") (EVar "rest"))))) (arm PWild () (EVar "False"))))
 (DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
 (DFunDef false "lookupAxis" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupAxis" ((PVar "name") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "k")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "rest"))))

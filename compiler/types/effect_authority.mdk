@@ -231,6 +231,16 @@ authAppend suffix a =
     (cell => patternKeepsSuffix (authvarDomain cell) suffix)
     a
 
+-- [a] with each pattern of it that does not keep [suffix] widened to its
+-- domain's top.  An exact element is left as it is.
+export
+authHoldSuffix : String -> Authority -> Authority
+authHoldSuffix suffix a =
+  mapConstants
+    (p => if isPatternParam p then appendParam suffix p else p)
+    (cell => patternKeepsSuffix (authvarDomain cell) suffix)
+    a
+
 -- A Product tuple extends on its primary axis only, as a constant does
 -- (`extendParam`).  [keeps] is whether a pattern-ranging variable still holds
 -- the extended value.

@@ -1,5 +1,5 @@
 # META
-source_lines=769
+source_lines=779
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -232,6 +232,16 @@ authAppend : String -> Authority -> Authority
 authAppend suffix a =
   mapConstants
     (appendParam suffix)
+    (cell => patternKeepsSuffix (authvarDomain cell) suffix)
+    a
+
+-- [a] with each pattern of it that does not keep [suffix] widened to its
+-- domain's top.  An exact element is left as it is.
+export
+authHoldSuffix : String -> Authority -> Authority
+authHoldSuffix suffix a =
+  mapConstants
+    (p => if isPatternParam p then appendParam suffix p else p)
     (cell => patternKeepsSuffix (authvarDomain cell) suffix)
     a
 
@@ -829,6 +839,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authExtend" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
 (DTypeSig true "authAppend" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authAppend" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EApp (EVar "appendParam") (EVar "suffix"))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
+(DTypeSig true "authHoldSuffix" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
+(DFunDef false "authHoldSuffix" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (ELam ((PVar "p")) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "p")) (EVar "p")))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
 (DTypeSig false "mapConstants" (TyFun (TyFun (TyCon "Param") (TyCon "Param")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyCon "Authority") (TyCon "Authority")))))
 (DFunDef false "mapConstants" ((PVar "f") (PVar "keeps") (PVar "a")) (ELetGroup ((lgb "go" (clause ((PVar "term")) (EMatch (EApp (EVar "authNorm") (EVar "term")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "AConst") (EApp (EVar "f") (EVar "p")))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EVar "authJoinAll") (EApp (EApp (EVar "map") (EVar "go")) (EVar "ms")))) (arm (PCon "AProduct" (PCons (PTuple (PVar "name") (PVar "t")) (PVar "rest"))) () (EApp (EVar "authNorm") (EApp (EVar "AProduct") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "go") (EVar "t"))) (EVar "rest"))))) (arm (PCon "AVar" (PVar "cell")) () (EIf (EBinOp "&&" (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "keeps") (EVar "cell"))) (EApp (EVar "AVar") (EVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))))) (arm (PVar "v") () (EVar "v")))))) (EApp (EVar "go") (EVar "a"))))
 (DTypeSig true "authDomainTop" (TyFun (TyCon "Authority") (TyCon "Param")))
@@ -1048,6 +1060,8 @@ paramElements p = [trimLeft (drender p)]
 (DFunDef false "authExtend" ((PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EVar "extendParam")) (ELam (PWild) (EVar "True"))) (EVar "a")))
 (DTypeSig true "authAppend" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
 (DFunDef false "authAppend" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (EApp (EVar "appendParam") (EVar "suffix"))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
+(DTypeSig true "authHoldSuffix" (TyFun (TyCon "String") (TyFun (TyCon "Authority") (TyCon "Authority"))))
+(DFunDef false "authHoldSuffix" ((PVar "suffix") (PVar "a")) (EApp (EApp (EApp (EVar "mapConstants") (ELam ((PVar "p")) (EIf (EApp (EVar "isPatternParam") (EVar "p")) (EApp (EApp (EVar "appendParam") (EVar "suffix")) (EVar "p")) (EVar "p")))) (ELam ((PVar "cell")) (EApp (EApp (EVar "patternKeepsSuffix") (EApp (EVar "authvarDomain") (EVar "cell"))) (EVar "suffix")))) (EVar "a")))
 (DTypeSig false "mapConstants" (TyFun (TyFun (TyCon "Param") (TyCon "Param")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyCon "Authority") (TyCon "Authority")))))
 (DFunDef false "mapConstants" ((PVar "f") (PVar "keeps") (PVar "a")) (ELetGroup ((lgb "go" (clause ((PVar "term")) (EMatch (EApp (EVar "authNorm") (EVar "term")) (arm (PCon "AConst" (PVar "p")) () (EApp (EVar "AConst") (EApp (EVar "f") (EVar "p")))) (arm (PCon "AJoin" (PVar "ms")) () (EApp (EVar "authJoinAll") (EApp (EApp (EMethodRef "map") (EVar "go")) (EVar "ms")))) (arm (PCon "AProduct" (PCons (PTuple (PVar "name") (PVar "t")) (PVar "rest"))) () (EApp (EVar "authNorm") (EApp (EVar "AProduct") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "go") (EVar "t"))) (EVar "rest"))))) (arm (PCon "AVar" (PVar "cell")) () (EIf (EBinOp "&&" (EApp (EVar "authvarIsPattern") (EVar "cell")) (EApp (EVar "keeps") (EVar "cell"))) (EApp (EVar "AVar") (EVar "cell")) (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell"))))) (arm (PVar "v") () (EVar "v")))))) (EApp (EVar "go") (EVar "a"))))
 (DTypeSig true "authDomainTop" (TyFun (TyCon "Authority") (TyCon "Param")))

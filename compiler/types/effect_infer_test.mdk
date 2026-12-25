@@ -345,38 +345,106 @@ test "a `.` that is part of a name is not half a `..`" =
     ),
   ]
 
-test "a right operand seen to begin with a text extends the left by it" = expectEach
-  [
+test "a right operand is applied part by part" =
+  let dir = EVar "dir"
+  let leaf = EVar "leaf"
+  let choice = EIf (EVar "c") (str "b") (str "c")
+  expectEach [
     (
-      "an append",
+      "its seen head is appended",
       expectEqual
         "\"a/b/*\""
-        (alphaPathIn [] (cat (str "a/") (cat (str "b/") (EVar "leaf")))),
+        (alphaPathIn [] (cat (str "a/") (cat (str "b/") leaf))),
     ),
     (
-      "two branches",
+      "a branch is a part not seen",
+      expectEqual "\"a/*\"" (alphaPathIn [] (cat (str "a/") (cat choice leaf))),
+    ),
+    (
+      "a text after an unseen part is judged",
       expectEqual
-        "(\"a/b*\" | \"a/c*\")"
+        "top"
+        (alphaPathIn
+          []
+          (cat (str "a/") (cat (cat (str "b/") leaf) (str "/../z")))),
+    ),
+    (
+      "a text after an unseen part, under a pattern",
+      expectEqual "top" (alphaPathIn [] (cat dir (cat leaf (str "/../b")))),
+    ),
+    (
+      "an exact text keeps its spelling",
+      expectEqual
+        "\"a/x/../b\""
+        (alphaPathIn [("up", ALet (str "/../b"))] (cat (str "a/x") (EVar "up"))),
+    ),
+  ]
+
+test "the text a value shows is read whole" =
+  let dir = EVar "dir"
+  let dot = ("dot", ALet (str "."))
+  let none = ("none", ALet (str ""))
+  let five =
+    EIf
+      (EVar "c")
+      (EIf (EVar "c") (str "/a") (str "/b"))
+      (EIf (EVar "c") (str "/c") (EIf (EVar "c") (str "/d") (str "/../e")))
+  expectEach [
+    (
+      "two names bound to a dot",
+      expectEqual
+        "top"
+        (alphaPathIn
+          [dot]
+          (cat (cat (cat dir (str "/")) (EVar "dot")) (EVar "dot"))),
+    ),
+    (
+      "an empty text between the halves",
+      expectEqual
+        "top"
+        (alphaPathIn
+          [none]
+          (cat (cat (cat dir (str "/.")) (EVar "none")) (str "./b"))),
+    ),
+    (
+      "a name and a text in the right operand",
+      expectEqual
+        "top"
+        (alphaPathIn
+          [("up", ALet (str "/."))]
+          (cat dir (cat (EVar "up") (str "./../b")))),
+    ),
+    (
+      "the fifth of five branches",
+      expectEqual "top" (alphaPathIn [] (cat dir five)),
+    ),
+    (
+      "a character shown",
+      expectEqual
+        "top"
+        (alphaPathIn
+          []
+          (cat (cat (cat dir (str "/.")) (part (ELit (LChar ".")))) (str "/b"))),
+    ),
+    (
+      "an arm that renames its scrutinee",
+      expectEqual
+        "top"
         (alphaPathIn
           []
           (cat
-            (str "a/")
-            (cat (EIf (EVar "c") (str "b") (str "c")) (EVar "leaf")))),
+            dir
+            (EMatch (str "/../b") [
+              Arm (PVar "up" at noBinderId) [] (EVar "up"),
+            ]))),
     ),
     (
-      "more branches than are kept",
+      "a lone dot beside an unseen part",
       expectEqual
-        "\"a/*\""
+        "\"data/*\""
         (alphaPathIn
-          []
-          (cat
-            (str "a/")
-            (cat
-              (EIf
-                (EVar "c")
-                (EIf (EVar "c") (str "b") (str "c"))
-                (EIf (EVar "c") (str "d") (EIf (EVar "c") (str "e") (str "f"))))
-              (EVar "leaf")))),
+          [dot]
+          (cat (cat (cat dir (str "/")) (EVar "leaf")) (EVar "dot"))),
     ),
   ]
 

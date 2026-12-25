@@ -1244,6 +1244,24 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckAccept (fixture "order_append_seen_ends_accept.mdk"),
     ),
     (
+      "the text a value shows is read whole, whichever operands hold it",
+      expectCheckReject (fixture "order_append_seen_text_reject.mdk") [
+        "order_append_seen_text_reject.mdk:11:17: `inRight` reaches the whole domain where only d is admitted",
+        "order_append_seen_text_reject.mdk:14:16: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
+        "order_append_seen_text_reject.mdk:19:5: `named` reaches the whole domain where only d is admitted",
+        "order_append_seen_text_reject.mdk:24:5: `emptied` reaches the whole domain where only d is admitted",
+        "order_append_seen_text_reject.mdk:29:5: `dotted` reaches the whole domain where only d is admitted",
+        "order_append_seen_text_reject.mdk:39:5: `fifth` reaches the whole domain where only d is admitted",
+        "order_append_seen_text_reject.mdk:45:5: `renamed` reaches the whole domain where only d is admitted",
+        "order_append_seen_text_reject.mdk:48:17: `slashed` reaches the whole domain where only p is admitted",
+        "order_append_seen_text_reject.mdk:51:19: `slashedIn` reaches the whole domain where only p is admitted",
+      ],
+    ),
+    (
+      "text that does not climb widens nothing",
+      expectCheckAccept (fixture "order_append_seen_text_accept.mdk"),
+    ),
+    (
       "an instance and a given compare indices in both orders",
       expectCheckReject (fixture "order_text_index_instance_reject.mdk") [
         "order_text_index_instance_reject.mdk:20:13: no impl of Conv for (Db (\"a/*\" | \"a/../x\")) (Db \"a/*\")",
