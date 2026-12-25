@@ -2497,6 +2497,7 @@ if [ "$ONE_STAGE" = "1" ]; then
     echo "stage A: not taken — $BUILDER compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two)."
   else
     echo "stage A: not taken — $BUILDER compiles this tree, and its code generator is an earlier one: one stage stands if both print the same stdlib package (MEDAKA_TWO_STAGE=1 for two)."
+    build_said "the builder's code generator is an earlier one"
   fi
 else
   stage_a
