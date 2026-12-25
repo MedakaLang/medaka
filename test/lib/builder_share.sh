@@ -27,10 +27,34 @@ builder_sources_on_main() {
 # repository knows (its own, or any remote's), on the first-parent line or inside a
 # merged branch.
 builder_commit_on_main() {
-  for _bm_ref in $(git -C "$1" for-each-ref --format='%(refname)' refs/heads/main 'refs/remotes/*/main' 2>/dev/null); do
+  for _bm_ref in $(git -C "$1" for-each-ref --format='%(refname)' refs/heads/main refs/remotes 2>/dev/null); do
+    # A remote's name may hold a slash, which a for-each-ref pattern's `*` does not cross.
+    case "$_bm_ref" in
+      refs/heads/main|refs/remotes/*/main) ;;
+      *) continue ;;
+    esac
     git -C "$1" merge-base --is-ancestor "$2" "$_bm_ref" 2>/dev/null && return 0
   done
   return 1
+}
+
+# builder_digest FILE: the digest a `main` stamp holds of the builder it speaks of.
+builder_digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1" 2>/dev/null | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 < "$1" 2>/dev/null | cut -d' ' -f1
+  else
+    cksum < "$1" 2>/dev/null | cut -d' ' -f1
+  fi
+}
+
+# builder_stamped_main DIR: the builder in DIR is stamped `main`, by a stamp that holds
+# its digest. A script from before the stamp leaves it beside a builder it replaces,
+# and the digest is what says so.
+builder_stamped_main() {
+  _sm="$(builder_digest "$1/medaka_emitter")"
+  [ -n "$_sm" ] && [ "$(cat "$1/sources" 2>/dev/null)" = "main $_sm" ]
 }
 
 # builder_kin_basis ROOT HEAD OTHER: how a tree at commit OTHER stands to ROOT at HEAD.
@@ -88,10 +112,8 @@ builder_kin_basis() {
 #
 # Of the worktrees that count, the one whose HEAD is nearest to ROOT's is printed,
 # and of two equally near, one whose builder is stamped `main`: its last emission is
-# of the sources most like ROOT's. The stamp is `main` and the digest of the builder
-# it speaks of; this function reads the word, and the build script, which copies the
-# builder, holds the copy to the digest and asks builder_kin_basis again of what it
-# copied.
+# of the sources most like ROOT's. The build script, which copies the builder, asks
+# builder_kin_basis and the stamp again of what it copied.
 builder_kin() {
   command -v git >/dev/null 2>&1 || return 1
   _bk_head="$(git -C "$1" rev-parse --verify -q HEAD 2>/dev/null)" || return 1
@@ -111,10 +133,8 @@ builder_kin() {
     [ -s "$_bk_p/.medaka/builder/backend.srcstamp" ] || continue
     _bk_basis="$(builder_kin_basis "$1" "$_bk_head" "$_bk_h")" || continue
     _bk_d="${_bk_basis%% *}"
-    case "$(cat "$_bk_p/.medaka/builder/sources" 2>/dev/null)" in
-      main|"main "*) _bk_main=1 ;;
-      *) _bk_main=0 ;;
-    esac
+    _bk_main=0
+    if [ -s "$_bk_p/.medaka/builder/sources" ] && builder_stamped_main "$_bk_p/.medaka/builder"; then _bk_main=1; fi
     case "$_bk_basis" in
       *" main") [ "$_bk_main" = 1 ] || continue ;;
     esac

@@ -730,9 +730,6 @@ kin_setup || {
   echo "FAIL: could not build the repo for the kin cases, so they did not run."
   exit 1
 }
-kin_digest() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1" | cut -d' ' -f1; else shasum -a 256 <"$1" | cut -d' ' -f1; fi
-}
 kin_none() { rm -rf "${KIN:?}/${1:?}/.medaka"; }
 # kin_builder TREE GENERATION CODEGEN [SOURCES]: give TREE a builder with those stamps.
 # SOURCES `main` writes the stamp the build script writes, with the builder's digest;
@@ -747,7 +744,7 @@ kin_builder() {
   echo "package of $1" >"$KIN/$1/.medaka/package/package.o"
   case "${4:-}" in
     '') ;;
-    main) printf 'main %s\n' "$(kin_digest "$KIN/$1/.medaka/builder/medaka_emitter")" >"$KIN/$1/.medaka/builder/sources" ;;
+    main) printf 'main %s\n' "$(builder_digest "$KIN/$1/.medaka/builder/medaka_emitter")" >"$KIN/$1/.medaka/builder/sources" ;;
     *) printf '%s\n' "$4" >"$KIN/$1/.medaka/builder/sources" ;;
   esac
 }
@@ -776,6 +773,10 @@ kin_none p
 kin_builder q 5 cg; kin_case q "a worktree at an earlier commit of the branch"
 kin_builder p 5 cg; kin_case p "the nearer of two worktrees on the branch"
 kin_at q "$k_w2"; kin_builder q 5 cg main; kin_case q "of two equally near, the one whose builder is of main's sources"
+kin_builder p 5 cg "main 0000"; kin_case q "a main stamp that speaks of another binary is no main stamp"
+kin_at asks "$k_m2"; kin_at p "$k_m2"; kin_at q "$k_m2"; kin_builder p 5 cg "main 0000"; kin_builder q 5 cg main
+kin_case q "on main, a tree with a stale stamp does not hide one with a good stamp"
+kin_at asks "$k_w2"; kin_at p "$k_w2"
 kin_at q "$k_w1"; kin_none p; kin_none q
 kin_at asks "$k_w1"; kin_at p "$k_w2"; kin_builder p 5 cg; kin_case p "a worktree at a later commit of the branch"
 kin_none p
@@ -792,6 +793,8 @@ kin_at asks "$k_w2"; kin_at p "$k_w2"; kin_builder p 5 cg
 git -C "$KIN/repo" update-ref refs/remotes/origin/main "$k_m1"
 git -C "$KIN/repo" update-ref refs/remotes/other/main "$k_w2"; kin_case none "a commit that is in another remote's main"
 git -C "$KIN/repo" update-ref -d refs/remotes/other/main
+git -C "$KIN/repo" update-ref refs/remotes/team/fork/main "$k_w2"; kin_case none "a commit that is in the main of a remote with a slash in its name"
+git -C "$KIN/repo" update-ref -d refs/remotes/team/fork/main
 git -C "$KIN/repo" update-ref -d refs/remotes/origin/main; kin_case none "a repository with no origin/main"
 git -C "$KIN/repo" update-ref refs/remotes/origin/main "$k_m2"
 
@@ -814,7 +817,6 @@ take_case() {
     PKG_KEEP_DIR="$ROOT/.medaka/package"
     PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
     BASE_RECORD_DIR="$ROOT/.medaka/base-record"
-    hash_stream() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
     builder_kin() { printf '%s\n' "$KIN/p"; }
     mkdir -p "$BUILDER_DIR"
     if builder_from_kin; then echo yes; else echo no; fi

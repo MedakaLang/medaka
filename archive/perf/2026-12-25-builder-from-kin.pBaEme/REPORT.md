@@ -77,7 +77,7 @@ stamps read around the copy were compared with each other and not with what the 
 needs, that the `main` stamp was read after the copy and would outlive a builder
 replaced by an earlier script, and that `main` was decided at the end of a build whose
 sources a checkout could have replaced during the link. Each is closed and has a case
-in `test/diff_compiler_preflight_base.sh` (23 for the rule, 22 for the take; breaking
+in `test/diff_compiler_preflight_base.sh` (26 for the rule, 22 for the take; breaking
 the three tightened checks fails twelve).
 
 ## Method and controls

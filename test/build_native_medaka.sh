@@ -1209,7 +1209,7 @@ builder_from_kin() {
      && [ "$(cat "$_fk_from/builder/sources" 2>/dev/null)" = "$_fk_src" ] \
      && [ -s "$_fk_tmp/package.o" ] && grep -q MEDAKA_EMITTER_MODE "$_fk_tmp/medaka_emitter" 2>/dev/null; then
     _fk_main=0
-    _fk_digest="$(hash_stream < "$_fk_tmp/medaka_emitter" 2>/dev/null | cut -d' ' -f1)"
+    _fk_digest="$(builder_digest "$_fk_tmp/medaka_emitter")"
     [ -z "$_fk_digest" ] || [ "$_fk_src" != "main $_fk_digest" ] || _fk_main=1
     case "$_fk_basis" in
       *" main") _fk_may="$_fk_main" ;;
@@ -1246,7 +1246,7 @@ builder_from_kin() {
 # builder_main_stamp: say that $BUILDER is of sources the merge queue tested, in a
 # stamp that holds its digest and so speaks of no other binary.
 builder_main_stamp() {
-  _ms="$(hash_stream < "$BUILDER" 2>/dev/null | cut -d' ' -f1)"
+  _ms="$(builder_digest "$BUILDER")"
   rm -f "$BUILDER_SOURCES_STAMP"
   [ -z "$_ms" ] || printf 'main %s\n' "$_ms" > "$BUILDER_SOURCES_STAMP"
 }
@@ -2316,7 +2316,7 @@ pair_keep() {
   [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${CI:-}" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] || return 0
   ls "$UNIT_DIR"/base-*.rec >/dev/null 2>&1 || return 0
   _pkp="$BASE_RECORD_DIR.new.$$"
-  rm -rf "$_pkp"
+  rm -rf "$BASE_RECORD_DIR".new.[0-9]*
   if mkdir -p "$_pkp" && cp "$UNIT_DIR"/base-*.rec "$UNIT_DIR"/base-*.ll "$_pkp/" 2>/dev/null; then
     rm -rf "$BASE_RECORD_DIR"
     mv "$_pkp" "$BASE_RECORD_DIR" 2>/dev/null || rm -rf "$_pkp"
