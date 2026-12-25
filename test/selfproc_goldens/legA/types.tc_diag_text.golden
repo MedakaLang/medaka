@@ -27,7 +27,6 @@ argumentCount : Int -> String
 argumentNoun : Int -> String
 arrayListHint : Mono -> Mono -> Option String
 authorityAsTypeMsg : String -> String
-authorityAtomicLabelMsg : String -> String
 authorityCoverMsg : Authority -> Authority -> String
 authorityIndexMsg : Authority -> Authority -> String
 authorityOrderMsg : Authority -> Authority -> (String, String) -> String
@@ -114,6 +113,7 @@ headL : List String -> String
 headLabel : String -> List Ty -> String
 helpText : String -> Option String
 helpedKey : String -> Option String -> String
+hostLabelHiddenHelp : String -> String
 i64RangeText : String
 idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
 ifaceParamAuthorityKindMsg : String -> String -> String
@@ -181,7 +181,6 @@ orderWord : String -> String
 ordinalSentinelMsg : String
 ordinalWord : Int -> String
 ordinaryInPatternSlotMsg : String -> String -> String
-originPhrase : TyConOrigin -> String
 orphanImplMsg : String -> String -> List String -> String
 otherIfaceNote : String -> List Mono -> String -> String
 overAppliedMsg : String -> Int -> Int -> String
@@ -220,6 +219,7 @@ sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpellingHint : String -> Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
+sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
 sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
 sharesLabelSpelling : Atom -> Atom -> Bool

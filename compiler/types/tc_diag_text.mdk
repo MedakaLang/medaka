@@ -102,8 +102,8 @@ import support.util.{
   startsWith,
 }
 import types.effect_rows.{
-  Atom(..), atomAuth, atomKey, atomLabel, atomLabelOf, effLabelName,
-  effLabelOrigin, Effvar(..), renderAtoms
+  originPhrase, Atom(..), atomAuth, atomKey, atomLabel, atomLabelOf,
+  effLabelName, effLabelOrigin, Effvar(..), renderAtoms
 }
 import types.effect_authority.{authConsts, authIsTop, Authority(..)}
 import types.effect_domain.{
@@ -197,11 +197,6 @@ export
 patternDomainMsg : String -> String -> String
 patternDomainMsg written l =
   "`\{written}` ranges over patterns, but `\{l}` is not a `Prefix` domain and has none; drop the `*`"
-
-export
-authorityAtomicLabelMsg : String -> String
-authorityAtomicLabelMsg l =
-  "`Authority \{l}` needs a domain, but `\{l}` is an atomic label and declares none; declare it `effect \{l} Prefix`"
 
 export
 qualifierShapeMsg : String -> String -> String
@@ -699,12 +694,15 @@ idConflictHelp here (name, o1, o2) =
 -- rows: where each is declared.  [one] and [other] say which row is which.
 export
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
-sharedLabelClause one xs other ys =
-  match findMap (x => map (y => (x, y)) (find (sharesLabelSpelling x) ys)) xs
-    None => ""
-    Some (x, y) =>
-      let lead = if one == "one" then one else "the \{one}"
-      "; two different effects share the name `\{atomLabel x}`: \{lead} comes from \{labelOriginPhrase x}, the \{other} from \{labelOriginPhrase y}"
+sharedLabelClause one xs other ys = match sharedLabel xs ys
+  None => ""
+  Some (x, y) =>
+    let lead = if one == "one" then one else "the \{one}"
+    "; two different effects share the name `\{atomLabel x}`: \{lead} comes from \{labelOriginPhrase x}, the \{other} from \{labelOriginPhrase y}"
+
+sharedLabel : List Atom -> List Atom -> Option (Atom, Atom)
+sharedLabel xs ys =
+  findMap (x => map (y => (x, y)) (find (sharesLabelSpelling x) ys)) xs
 
 -- Why a path in [xs] is not within the bound [ys] states for its label, when the two
 -- print as if it were.
@@ -781,16 +779,6 @@ sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
 
 labelOriginPhrase : Atom -> String
 labelOriginPhrase = atomLabelOf >> effLabelOrigin >> originPhrase
-
--- User vocabulary, never a constructor spelling (ERROR-QUALITY.md §1).  The
--- unresolved case is unreachable from `firstIdConflict` (a conflict needs two
--- present identities) and is answered rather than omitted so this stays total.
-originPhrase : TyConOrigin -> String
-originPhrase (OriginModule "core") = "the prelude"
-originPhrase (OriginModule "__user__") = "this program"
-originPhrase (OriginModule m) = "module `\{m}`"
-originPhrase OriginBuiltin = "the language itself"
-originPhrase OriginUnresolved = "an unknown module"
 
 export
 doRequiresMonadMsg : String
@@ -1731,8 +1719,18 @@ signatureRowHelp name [] extras None =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras}>` before its result type, or leave the signature off"
 signatureRowHelp name [] extras (Some row) =
   "`\{name}`'s signature declares no effects; write `<\{renderAtoms extras} | \{row}>` before its result type, `| \{row}` for what an argument it runs performs, or leave the signature off"
-signatureRowHelp name declared _ _ =
-  "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+signatureRowHelp name declared extras _ = match sharedLabel extras declared
+  Some (_, y) =>
+    "`\{atomLabel y}` in `\{name}`'s signature is the one from \{labelOriginPhrase y}; leave the signature off, or move `\{name}` to a module where `\{atomLabel y}` is the performed one"
+  None =>
+    "`\{name}`'s signature declares <\{renderAtoms declared}>, and a signature names every effect its body performs"
+
+-- The `help:` line of a fault in what a row writes for a module's label that
+-- has the spelling [name] of one of the language's own.
+export
+hostLabelHiddenHelp : String -> String
+hostLabelHiddenHelp name =
+  "the language's own `\{name}` can be written only in a module that neither declares nor imports another `\{name}`"
 
 renderDeclaredRow : List Atom -> List String -> String
 renderDeclaredRow declared [] = "<\{renderAtoms declared}>"

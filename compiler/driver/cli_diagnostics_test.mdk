@@ -396,6 +396,85 @@ main = println "x"
       "error: main.mdk:5:9: performs <E> where only <E, FFI \"c\"> is allowed; two different effects share the name `E`: the performed one comes from module `a`, the allowed one from module `b`",
     ]
 
+-- `noop` performs its module's own `FileWrite`, `ping` its module's own `Net`.
+hostNamesakes : String -> Files
+hostNamesakes body = [
+  (
+    "fw.mdk",
+    "export effect FileWrite Prefix\nexport\nnoop : Int -> <FileWrite \"n\"> Int\nnoop n = n\n",
+  ),
+  (
+    "l.mdk",
+    "export effect Net\nexport\nping : Int -> <Net> Int\nping n = n\n",
+  ),
+  ("main.mdk", body),
+]
+
+test "a report on a module's label under a host label's name says whose the label is" =
+  let written =
+    "import l.{ping}\n\nf : Unit -> <Net \"a.com\"> Int\nf () = ping 1\n\nmain = println (f ())\n"
+  let performed =
+    "import fw.{noop}\n\nf : Unit -> <FileWrite \"out/k\"> Result String Unit\nf () = writeFile \"out/k\" \"x\"\n\nmain = f ()\n"
+  let literal =
+    "import l.{ping}\n\nhost : (String @Net \"a.com\") -> <Net> Int\nhost _ = ping 1\n\nmain = println \"x\"\n"
+  let authority =
+    "import l.{ping}\n\ndata Host (h : Authority Net) = Host\n\nmain = println (ping 1)\n"
+  expectEach [
+    (
+      "a parameter its domain has not",
+      checks (hostNamesakes written) [
+        "error: main.mdk:3:13: invalid effect parameter on <Net>: label `Net` is atomic and takes no parameter; this `Net` comes from module `l` and is not the language's own `Net`",
+      ],
+    ),
+    (
+      "how to write the host's",
+      helps (hostNamesakes written) [
+        "the language's own `Net` can be written only in a module that neither declares nor imports another `Net`",
+      ],
+    ),
+    (
+      "a signature that names the other one",
+      helps (hostNamesakes performed) [
+        "`FileWrite` in `f`'s signature is the one from module `fw`; leave the signature off, or move `f` to a module where `FileWrite` is the performed one",
+      ],
+    ),
+    (
+      "without that signature",
+      checks
+        (hostNamesakes
+          (replaceAll
+            "f : Unit -> <FileWrite \"out/k\"> Result String Unit\n"
+            ""
+            performed))
+        [],
+    ),
+    (
+      "an authority over it",
+      checks (hostNamesakes authority) [
+        "error: main.mdk:3:25: `Authority Net` needs a domain, but `Net` is an atomic label and declares none; this `Net` comes from module `l` and is not the language's own `Net`",
+      ],
+    ),
+    (
+      "a qualifier's literal under it",
+      checks (hostNamesakes literal) [
+        "error: main.mdk:3:15: invalid authority in the qualifier `@Net \"a.com\"`: label `Net` is atomic and takes no parameter; this `Net` comes from module `l` and is not the language's own `Net`",
+      ],
+    ),
+    (
+      "a label no host label is named like",
+      checks
+        [
+          (
+            "main.mdk",
+            "effect Own\n\nf : Unit -> <Own \"a\"> Int\nf () = 1\n\nmain = println (f ())\n",
+          ),
+        ]
+        [
+          "error: main.mdk:3:13: invalid effect parameter on <Own>: label `Own` is atomic and takes no parameter; declare it `effect Own Prefix` to parameterize it",
+        ],
+    ),
+  ]
+
 -- ── what a report advises ─────────────────────────────────────────────────
 
 -- Runs `check` on `main.mdk` of [files] and compares the lines of its standard error

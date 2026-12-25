@@ -32,6 +32,15 @@ export
 effLabelOrigin : EffLabel -> TyConOrigin
 effLabelOrigin (EffLabel _ o) = o
 
+-- User vocabulary, never a constructor spelling (ERROR-QUALITY.md §1).
+export
+originPhrase : TyConOrigin -> String
+originPhrase (OriginModule "core") = "the prelude"
+originPhrase (OriginModule "__user__") = "this program"
+originPhrase (OriginModule m) = "module `\{m}`"
+originPhrase OriginBuiltin = "the language itself"
+originPhrase OriginUnresolved = "an unknown module"
+
 export
 labelKey : EffLabel -> String
 labelKey (EffLabel n o) = match o

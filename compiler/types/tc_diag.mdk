@@ -291,11 +291,22 @@ pushTypeErrorOnceAt mctx code loc msg =
 export
 pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorOncePerSite mctx code loc msg =
+  pushTypeErrorHelpOncePerSite mctx code loc msg ""
+
+-- `pushTypeErrorOncePerSite` with a `help:` line, or none where [help] is empty.
+export
+pushTypeErrorHelpOncePerSite : ModuleCtx ->
+  DiagCode ->
+  Option Loc ->
+  String ->
+  String ->
+  Unit
+pushTypeErrorHelpOncePerSite mctx code loc msg help =
   let at = orElseLoc loc mctx.mcLoc
   recordUnlessSeen
     mctx
     (alreadyReportedAt mctx msg at)
-    (TcDiag code 1 at msg None None)
+    (TcDiag code 1 at msg (helpText help) None)
 
 -- A `T-AMBIGUOUS-INSTANCE` is one diagnostic per span, however many checks judge
 -- the goal there: the boundary, the module's obligation check and the selector each
