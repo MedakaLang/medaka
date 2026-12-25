@@ -434,7 +434,6 @@ import types.tc_module.{
   checkGraphFinish,
   checkModuleFull,
   checkModuleFullDiags,
-  elabModuleStamp,
   externSchemesGo,
   seedRows,
   settleClosedBody,
@@ -1456,7 +1455,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- restore of `GraphCtx.graphRun`, never before, which is what keeps a minted cell indexing
   -- the table it was minted into.  `markSetsOf` publishes the sets to
   -- `checkBodyImpl` and writes `argDispatchIdxByIdRef`.
-  -- The split of the mark set (`msMarkRpNames` vs `msMarkSharedNames`) and every
+  -- The shared part of the mark set (`msMarkSharedNames`) and every
   -- input that can become an `EMethodAt` are enumerated in `moduleMarkCtx`; the
   -- return-position/non-nameable axis it scopes is expressed by
   -- `test/shadow_fixtures/d24_definer_return_pos_not_nameable/`.
@@ -1517,7 +1516,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
         )
       None =>
         let (bindings, tree, coreCtx) =
-          elabModuleStamp initial "" runtimeSeed coreDecls coreDecls
+          checkModuleFull initial runtimeSeed coreDecls
         (bindings, None, coreOwnContexts coreCtx, tree, coreCtx)
   GraphPreamble {
     gpRuntimeSeed = runtimeSeed,
@@ -1554,12 +1553,12 @@ treeArmHit inputs coreDecls gctx = do
 --
 -- #1508 (U2a): it calls `checkModuleFullImpl` with the module id `foldModules` hands
 -- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
--- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; only
--- the prelude is `""`, and a user module keyed `""` loses the qualified cross-module
--- tables (below).  The perf-gate path reads neither accumulator.
+-- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; and
+-- a user module keyed by any other loses the qualified cross-module tables (below).
+-- The perf-gate path reads neither accumulator.
 --
 -- 🚨 THIS IS NOT ATTRIBUTION-ONLY, AND THE FIRST DRAFT OF THIS COMMENT SAID IT WAS.
--- The `""` key made `crossModuleSchemeOblsQualRef` and its three sibling qual tables
+-- Another key makes `crossModuleSchemeOblsQualRef` and its three sibling qual tables
 -- unreadable on this driver — their readers derive `src` from a real import path
 -- (`useModId`), so they missed universally — which means an INFERRED
 -- cross-module obligation was SILENTLY DROPPED from the importer's scheme.  MEASURED,

@@ -58,7 +58,7 @@ import list.{findMap, lookup}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
-import support.util.{anyList, dedup, filterList, listLen}
+import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
@@ -557,7 +557,7 @@ implModules mctx iface arg =
 -- A type or interface with no resolved identity is taken as the program's.
 stdlibOwnsModule : GraphCtx -> String -> Bool
 stdlibOwnsModule gctx mid =
-  mid == "" || mid == "core" || omHasKey mid gctx.config.value.tcStdlibOwned
+  mid == preludeModuleId || omHasKey mid gctx.config.value.tcStdlibOwned
 
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
 headIsStdlibOwned gctx arg = match headTyconMono arg

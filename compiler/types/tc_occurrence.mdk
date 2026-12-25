@@ -2165,7 +2165,8 @@ methodReturnProbeCodes : ModuleCtx ->
 methodReturnProbeCodes prev ownedRow impls =
   let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
   let mctx = carryModuleCtx gctx prev
-  let _ = methodReturnProbeScope mctx "return-owner-checker"
+  let probeId = "return-owner-checker"
+  let _ = methodReturnProbeScope mctx probeId
   let foreignRow =
     firstMethodRow
       (ifaceMethodSchemeRows mctx [
@@ -2177,8 +2178,8 @@ methodReturnProbeCodes prev ownedRow impls =
   let request = methodReturnProbeRequest mctx ownedRow
   methodReturnProbeSpelling mctx foreignRow
   let _ = recordExactMethodObligation mctx request
-  let universe = buildImplUniverse impls
-  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv impls
+  let universe = buildImplUniverse probeId impls
+  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv probeId impls
   checkCallObligationsU mctx True universe (wAll mctx.mcCells.implObls)
   (
     map

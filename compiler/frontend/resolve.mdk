@@ -5972,15 +5972,8 @@ stampTopScope mid decls =
   -- Counted as the typechecker's per-module entry: valid only while checkBodyImpl is the sole caller, once per module (user modules + prelude); a second caller must not bump.
   stageBump "typecheck.module"
   let (ids, scope) =
-    mintTop (ownModuleOrigin mid) 1 (topBinderNames decls) [] omEmpty
+    mintTop (OriginModule mid) 1 (topBinderNames decls) [] omEmpty
   (scope, reverseL ids)
-
--- The core/prelude pass and bare test drivers check a module whose id is `""`,
--- which `mkIdent` refuses as an identity; the prelude's identity key everywhere
--- else is `core`, so its own binders are minted under that name.
-ownModuleOrigin : String -> TyConOrigin
-ownModuleOrigin "" = OriginModule "core"
-ownModuleOrigin mid = OriginModule mid
 
 -- Numbers the distinct names from `i` (ids are 1-based; 0 is sentinel) and mints
 -- each one's `Global` identity in one pass; a repeated name keeps its first id.

@@ -2226,6 +2226,46 @@ test "a stdlib import resolves for a server started in a project" = withScratchD
           ),
         ])
 
+-- `core.util` is a file of the directory `core`, not a name of the prelude.
+underCoreImporter : String -> String
+underCoreImporter use =
+  """import core.util\{use}
+
+main = println (Util.shout "a")
+"""
+
+test "a module under a directory named core resolves in the buffer that imports it" = withScratchDir
+  (dir => match layOut dir [
+    (
+      "core/util.mdk",
+      """
+export
+shout : String -> String
+shout s = s ++ "!"
+""",
+    ),
+    ("main.mdk", underCoreImporter ""),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let uri = "file://" ++ dir ++ "/main.mdk"
+      let (errors, out) = driveIn dir [
+        didOpenMsg uri (underCoreImporter ""),
+        didChangeMsg uri (underCoreImporter ".{shout}"),
+        bye,
+      ]
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectEach [
+          ("process", expectEqual [] errors),
+          (
+            "both spellings are clean",
+            expectEqual
+              [[], []]
+              (map diagsOf (filter (p => uriOf p == uri) (publishes objs))),
+          ),
+        ])
+
 test "a stdlib import resolves again after a change in a project with a manifest" = withScratchDir
   (dir => match layOut dir [
     ("medaka.toml", """

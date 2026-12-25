@@ -1489,7 +1489,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 10
+interfaceFormatVersion = 11
 
 export
 cacheOfSections : List InterfaceSection ->

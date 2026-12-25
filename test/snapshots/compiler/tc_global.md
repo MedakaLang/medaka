@@ -1,5 +1,5 @@
 # META
-source_lines=3338
+source_lines=3334
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -1062,20 +1062,17 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
 -- F-3d, on these same two paths — so narrowing it here would be an unrelated
 -- behaviour change riding this one, and one that moves error goldens.
 -- The answer depends on the sweep, not on the shape of the module ids: the
--- per-module sweep's rows carry real module ids, so an intra-module pair arrives
--- as `(m, m)` with `m /= ""`, and a blank-id test would drop every intra-module
--- `W-INCOMPARABLE-IMPLS` (a diagnostic-only loss no value golden can see).
+-- per-module sweep's intra-module pair arrives as `(m, m)`, and a test of the ids
+-- would drop it.
 --
 -- The sweep tag says outright what the mid shapes were being read to infer:
 --   * `CohSweepOwn` — the per-module sweep.  Its input is ONE module's own rows, so
 --     every pair it sees is intra-module BY CONSTRUCTION and it owns all of them.
 --     It answers `True` unconditionally.
 --   * `CohSweepGlobal` — the whole-graph sweep.  It owns only the pair that SPANS two
---     modules; the intra-module ones already belong to the sweep above.  The `"" ""`
---     arm answers `True` for a degenerate global input in which both ids are blank.
+--     modules; the intra-module ones already belong to the sweep above.
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohSoftInScope CohSweepOwn _ _ = True
-cohSoftInScope (CohSweepGlobal _) "" "" = True
 cohSoftInScope (CohSweepGlobal _) mid1 mid2 = cohIsCrossModule mid1 mid2
 
 -- Whether an incomparable pair sits in two modules neither of which imports the
@@ -1137,8 +1134,7 @@ cohKeepFirst : Option a -> Option a -> Option a
 cohKeepFirst (Some x) _ = Some x
 cohKeepFirst None y = y
 
--- HARD wording.  When the two impls come from DIFFERENT modules (mid1 /= mid2, both
--- non-empty), the message names BOTH owning modules (the cross-module global-
+-- HARD wording.  When the two impls come from DIFFERENT modules (mid1 /= mid2), the message names BOTH owning modules (the cross-module global-
 -- coherence case, D3/WS-2 — which is exactly the duplicate-instance class).
 cohHardMsg : CohImpl -> List Mono -> List Mono -> String -> String -> String
 cohHardMsg e1 xs ys mid1 mid2
@@ -1153,7 +1149,7 @@ cohPairsPrelude : String -> String -> Bool
 cohPairsPrelude mid1 mid2 = mid1 == preludeModuleId || mid2 == preludeModuleId
 
 cohIsCrossModule : String -> String -> Bool
-cohIsCrossModule mid1 mid2 = mid1 /= "" && mid2 /= "" && mid1 /= mid2
+cohIsCrossModule mid1 mid2 = mid1 /= mid2
 
 -- SOFT wording (`W-INCOMPARABLE-IMPLS`).  Carries the "Warning: " prefix the
 -- `matchWarnings` channel's text renderers expect and `stripWarnPrefix` removes for
@@ -3480,7 +3476,6 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohClassify" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PAs "e2" (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (PCon "CohScan" (PVar "hard") (PVar "soft"))) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "ys")) (EVar "xs")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EBinOp "&&" (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EApp (EVar "cohHardInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohHardMsg") (EVar "e1")) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohSoftInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EApp (EVar "cohUnrelated") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohUnrelatedMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "ranked") (EVar "e1")) (EVar "e2")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EVar "hard")) (EApp (EApp (EVar "cohKeepFirst") (EVar "soft")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohIncomparableMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "cohSoftInScope" (TyFun (TyCon "CohSweep") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepOwn") PWild PWild) (EVar "True"))
-(DFunDef false "cohSoftInScope" ((PCon "CohSweepGlobal" PWild) (PLit (LString "")) (PLit (LString ""))) (EVar "True"))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepGlobal" PWild) (PVar "mid1") (PVar "mid2")) (EApp (EApp (EVar "cohIsCrossModule") (EVar "mid1")) (EVar "mid2")))
 (DTypeSig false "cohUnrelated" (TyFun (TyCon "CohSweep") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "cohUnrelated" ((PCon "CohSweepOwn") PWild PWild) (EVar "False"))
@@ -3497,7 +3492,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohPairsPrelude" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "cohPairsPrelude" ((PVar "mid1") (PVar "mid2")) (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "preludeModuleId")) (EBinOp "==" (EVar "mid2") (EVar "preludeModuleId"))))
 (DTypeSig false "cohIsCrossModule" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "cohIsCrossModule" ((PVar "mid1") (PVar "mid2")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "mid1") (ELit (LString ""))) (EBinOp "/=" (EVar "mid2") (ELit (LString "")))) (EBinOp "/=" (EVar "mid1") (EVar "mid2"))))
+(DFunDef false "cohIsCrossModule" ((PVar "mid1") (PVar "mid2")) (EBinOp "/=" (EVar "mid1") (EVar "mid2")))
 (DTypeSig false "cohIncomparableMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
 (DFunDef false "cohIncomparableMsg" ((PVar "iface") (PVar "xs") (PVar "ys") (PVar "mid1") (PVar "mid2")) (EMatch (EApp (EApp (EVar "cohPpPair") (EVar "xs")) (EVar "ys")) (arm (PTuple (PVar "s1") (PVar "s2")) () (EIf (EApp (EApp (EVar "cohPairsPrelude") (EVar "mid1")) (EVar "mid2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: overlapping impls of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ": neither "))) (EApp (EVar "$core.display") (EVar "s1"))) (ELit (LString " nor the prelude's "))) (EApp (EVar "$core.display") (EVar "s2"))) (ELit (LString " is more specific than the other, so a goal matching both has no impl to pick"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: overlapping impls of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cohWhereSuffix") (EVar "mid1")) (EVar "mid2")))) (ELit (LString ": neither "))) (EApp (EVar "$core.display") (EVar "s1"))) (ELit (LString " nor "))) (EApp (EVar "$core.display") (EVar "s2"))) (ELit (LString " is more specific than the other, so a goal matching both has no impl to pick")))))))
 (DTypeSig false "cohWhereSuffix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -3859,7 +3854,6 @@ numDictObls gctx (app :: rest) =
 (DFunDef false "cohClassify" ((PVar "sweep") (PVar "ranked") (PAs "e1" (PCon "CohImpl" PWild (PVar "xs") (PVar "mid1") PWild)) (PAs "e2" (PCon "CohImpl" PWild (PVar "ys") (PVar "mid2") PWild)) (PCon "CohScan" (PVar "hard") (PVar "soft"))) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EVar "cohStrictlyMoreSpecific") (EVar "ys")) (EVar "xs")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EBinOp "&&" (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EApp (EVar "cohHardInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohHardMsg") (EVar "e1")) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "cohMutuallySubsumes") (EVar "xs")) (EVar "ys")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "cohSoftInScope") (EVar "sweep")) (EVar "mid1")) (EVar "mid2"))) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EApp (EApp (EApp (EVar "cohUnrelated") (EVar "sweep")) (EVar "mid1")) (EVar "mid2")) (EApp (EApp (EVar "CohScan") (EApp (EApp (EVar "cohKeepFirst") (EVar "hard")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohUnrelatedMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EVar "soft")) (EIf (EApp (EApp (EVar "ranked") (EVar "e1")) (EVar "e2")) (EApp (EApp (EVar "CohScan") (EVar "hard")) (EVar "soft")) (EIf (EVar "otherwise") (EApp (EApp (EVar "CohScan") (EVar "hard")) (EApp (EApp (EVar "cohKeepFirst") (EVar "soft")) (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EApp (EApp (EVar "cohIncomparableMsg") (EApp (EVar "cohImplIfaceName") (EVar "e1"))) (EVar "xs")) (EVar "ys")) (EVar "mid1")) (EVar "mid2")) (EApp (EVar "cohImplLoc") (EVar "e1")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "cohSoftInScope" (TyFun (TyCon "CohSweep") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepOwn") PWild PWild) (EVar "True"))
-(DFunDef false "cohSoftInScope" ((PCon "CohSweepGlobal" PWild) (PLit (LString "")) (PLit (LString ""))) (EVar "True"))
 (DFunDef false "cohSoftInScope" ((PCon "CohSweepGlobal" PWild) (PVar "mid1") (PVar "mid2")) (EApp (EApp (EVar "cohIsCrossModule") (EVar "mid1")) (EVar "mid2")))
 (DTypeSig false "cohUnrelated" (TyFun (TyCon "CohSweep") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "cohUnrelated" ((PCon "CohSweepOwn") PWild PWild) (EVar "False"))
@@ -3876,7 +3870,7 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohPairsPrelude" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "cohPairsPrelude" ((PVar "mid1") (PVar "mid2")) (EBinOp "||" (EBinOp "==" (EVar "mid1") (EVar "preludeModuleId")) (EBinOp "==" (EVar "mid2") (EVar "preludeModuleId"))))
 (DTypeSig false "cohIsCrossModule" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "cohIsCrossModule" ((PVar "mid1") (PVar "mid2")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "mid1") (ELit (LString ""))) (EBinOp "/=" (EVar "mid2") (ELit (LString "")))) (EBinOp "/=" (EVar "mid1") (EVar "mid2"))))
+(DFunDef false "cohIsCrossModule" ((PVar "mid1") (PVar "mid2")) (EBinOp "/=" (EVar "mid1") (EVar "mid2")))
 (DTypeSig false "cohIncomparableMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))))
 (DFunDef false "cohIncomparableMsg" ((PVar "iface") (PVar "xs") (PVar "ys") (PVar "mid1") (PVar "mid2")) (EMatch (EApp (EApp (EVar "cohPpPair") (EVar "xs")) (EVar "ys")) (arm (PTuple (PVar "s1") (PVar "s2")) () (EIf (EApp (EApp (EVar "cohPairsPrelude") (EVar "mid1")) (EVar "mid2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: overlapping impls of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ": neither "))) (EApp (EVar "$core.display") (EVar "s1"))) (ELit (LString " nor the prelude's "))) (EApp (EVar "$core.display") (EVar "s2"))) (ELit (LString " is more specific than the other, so a goal matching both has no impl to pick"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Warning: overlapping impls of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cohWhereSuffix") (EVar "mid1")) (EVar "mid2")))) (ELit (LString ": neither "))) (EApp (EVar "$core.display") (EVar "s1"))) (ELit (LString " nor "))) (EApp (EVar "$core.display") (EVar "s2"))) (ELit (LString " is more specific than the other, so a goal matching both has no impl to pick")))))))
 (DTypeSig false "cohWhereSuffix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

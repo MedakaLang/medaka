@@ -120,9 +120,9 @@ test "visibility seeds the prelude without traversing its synthetic import edges
   ]
   let reached mid = map omKeys (omLookup mid rows)
   expectAll [
-    expectEqual (Some ["", "core", "hidden"]) (reached "core"),
-    expectEqual (Some ["", "a", "core"]) (reached "a"),
-    expectEqual (Some ["", "a", "b", "core"]) (reached "b"),
+    expectEqual (Some ["core", "hidden"]) (reached "core"),
+    expectEqual (Some ["a", "core"]) (reached "a"),
+    expectEqual (Some ["a", "b", "core"]) (reached "b"),
   ]
 
 -- The envelope of a prelude-free graph of the modules [mods] (id, source), in dependency

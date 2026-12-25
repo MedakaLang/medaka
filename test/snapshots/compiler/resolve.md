@@ -1,5 +1,5 @@
 # META
-source_lines=6908
+source_lines=6901
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -5976,15 +5976,8 @@ stampTopScope mid decls =
   -- Counted as the typechecker's per-module entry: valid only while checkBodyImpl is the sole caller, once per module (user modules + prelude); a second caller must not bump.
   stageBump "typecheck.module"
   let (ids, scope) =
-    mintTop (ownModuleOrigin mid) 1 (topBinderNames decls) [] omEmpty
+    mintTop (OriginModule mid) 1 (topBinderNames decls) [] omEmpty
   (scope, reverseL ids)
-
--- The core/prelude pass and bare test drivers check a module whose id is `""`,
--- which `mkIdent` refuses as an identity; the prelude's identity key everywhere
--- else is `core`, so its own binders are minted under that name.
-ownModuleOrigin : String -> TyConOrigin
-ownModuleOrigin "" = OriginModule "core"
-ownModuleOrigin mid = OriginModule mid
 
 -- Numbers the distinct names from `i` (ids are 1-based; 0 is sentinel) and mints
 -- each one's `Global` identity in one pass; a repeated name keeps its first id.
@@ -8429,10 +8422,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "stampImplMethod" (TyFun (TyCon "StampEnv") (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "top") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "top"))) (EVar "pats"))) (EApp (EApp (EApp (EVar "stampBody") (EVar "top")) (EVar "pats")) (EVar "body"))))
 (DTypeSig true "stampTopScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))))
-(DFunDef false "stampTopScope" ((PVar "mid") (PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.module")))) (DoLet false false (PTuple (PVar "ids") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EApp (EVar "ownModuleOrigin") (EVar "mid"))) (ELit (LInt 1))) (EApp (EVar "topBinderNames") (EVar "decls"))) (EListLit)) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "scope") (EApp (EVar "reverseL") (EVar "ids"))))))
-(DTypeSig false "ownModuleOrigin" (TyFun (TyCon "String") (TyCon "TyConOrigin")))
-(DFunDef false "ownModuleOrigin" ((PLit (LString ""))) (EApp (EVar "OriginModule") (ELit (LString "core"))))
-(DFunDef false "ownModuleOrigin" ((PVar "mid")) (EApp (EVar "OriginModule") (EVar "mid")))
+(DFunDef false "stampTopScope" ((PVar "mid") (PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.module")))) (DoLet false false (PTuple (PVar "ids") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EApp (EVar "OriginModule") (EVar "mid"))) (ELit (LInt 1))) (EApp (EVar "topBinderNames") (EVar "decls"))) (EListLit)) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "scope") (EApp (EVar "reverseL") (EVar "ids"))))))
 (DTypeSig false "mintTop" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "OrdMap") (TyCon "NameRef")))))))))
 (DFunDef false "mintTop" (PWild PWild (PList) (PVar "ids") (PVar "scope")) (ETuple (EVar "ids") (EVar "scope")))
 (DFunDef false "mintTop" ((PVar "origin") (PVar "i") (PCons (PVar "n") (PVar "rest")) (PVar "ids") (PVar "scope")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "scope")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EVar "origin")) (EVar "n")) (arm (PCon "Some" (PVar "ident")) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EVar "i")) (EVar "ids"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Global") (EVar "ident"))) (EVar "scope")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope")))))))
@@ -10167,10 +10157,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "stampImplMethod" (TyFun (TyCon "StampEnv") (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "top") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "top"))) (EVar "pats"))) (EApp (EApp (EApp (EVar "stampBody") (EVar "top")) (EVar "pats")) (EVar "body"))))
 (DTypeSig true "stampTopScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))))))
-(DFunDef false "stampTopScope" ((PVar "mid") (PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.module")))) (DoLet false false (PTuple (PVar "ids") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EApp (EVar "ownModuleOrigin") (EVar "mid"))) (ELit (LInt 1))) (EApp (EVar "topBinderNames") (EVar "decls"))) (EListLit)) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "scope") (EApp (EVar "reverseL") (EVar "ids"))))))
-(DTypeSig false "ownModuleOrigin" (TyFun (TyCon "String") (TyCon "TyConOrigin")))
-(DFunDef false "ownModuleOrigin" ((PLit (LString ""))) (EApp (EVar "OriginModule") (ELit (LString "core"))))
-(DFunDef false "ownModuleOrigin" ((PVar "mid")) (EApp (EVar "OriginModule") (EVar "mid")))
+(DFunDef false "stampTopScope" ((PVar "mid") (PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.module")))) (DoLet false false (PTuple (PVar "ids") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EApp (EVar "OriginModule") (EVar "mid"))) (ELit (LInt 1))) (EApp (EVar "topBinderNames") (EVar "decls"))) (EListLit)) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "scope") (EApp (EVar "reverseL") (EVar "ids"))))))
 (DTypeSig false "mintTop" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "OrdMap") (TyCon "NameRef")))))))))
 (DFunDef false "mintTop" (PWild PWild (PList) (PVar "ids") (PVar "scope")) (ETuple (EVar "ids") (EVar "scope")))
 (DFunDef false "mintTop" ((PVar "origin") (PVar "i") (PCons (PVar "n") (PVar "rest")) (PVar "ids") (PVar "scope")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "scope")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EVar "origin")) (EVar "n")) (arm (PCon "Some" (PVar "ident")) () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (ETuple (EVar "n") (EVar "i")) (EVar "ids"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "Global") (EVar "ident"))) (EVar "scope")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "mintTop") (EVar "origin")) (EVar "i")) (EVar "rest")) (EVar "ids")) (EVar "scope")))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2311
+source_lines=2290
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -9,10 +9,9 @@ stages=DESUGAR,MARK
 -- a type's constructors are numbered in declaration order (`(k field...)`, or
 -- the bare `k` for a constructor with no fields); a type with one constructor
 -- is just its fields in a list; a placeholder `Loc` is `z`; an `EvId` or
--- `BinderId` of module `""` is its bare ordinal; a `Bool` is `t` or `f`; a
+-- `BinderId` of module `""` and an `EvId` of the prelude are bare ordinals; a `Bool` is `t` or `f`; a
 -- `Float` is the two 32-bit halves of its IEEE 754 bits as a pair, so NaN
--- payloads and signed zeros survive. A `Route` is a graph (`frontend/route.mdk`): an
--- `RKey` with parts that the route has already spelled is a tag and its number.
+-- payloads and signed zeros survive.
 --
 -- Every writer match is exhaustive with no wildcard arm, so a new constructor
 -- in `frontend.ast` stops this module compiling until it is given a tag.
@@ -21,10 +20,6 @@ stages=DESUGAR,MARK
 -- node; the cursor records the first refusal and `readDecls` and
 -- `readEvEntries` turn it into an `Err` rather than a half-read value.
 
-import frontend.route.{
-  instanceRoute, RoutesWritten, routesWritten, writtenNumber, noteWritten,
-  RoutesRead, routesRead, readBack, noteRead
-}
 import frontend.ast.*
 import array.{fromList}
 import list.{splitAt}
@@ -120,7 +115,9 @@ sexpLoc (Loc "" 1 0 1 0) = SAtom "z"
 sexpLoc (Loc f a b c d) =
   SList [SAtom f, sexpInt a, sexpInt b, sexpInt c, sexpInt d]
 
+-- A bare ordinal is one of the prelude's sites, or, when negative, no site.
 sexpEvId : EvId -> SExp
+sexpEvId (EvId "core" n) = sexpInt n
 sexpEvId (EvId "" n) = sexpInt n
 sexpEvId (EvId m n) = SList [SAtom m, sexpInt n]
 
@@ -252,7 +249,8 @@ readEvId cur =
     cursorClose cur
     EvId m n
   else
-    EvId "" (readInt cur)
+    let n = readInt cur
+    if n < 0 then unminted else EvId "core" n
 
 readOpPlace : SexpCursor -> OpPlace
 readOpPlace cur =
@@ -413,10 +411,6 @@ tagRScalar : Unit -> Int
 tagRScalar () = 5
 tagRProj : Unit -> Int
 tagRProj () = 6
-
--- An `RKey` the route's text has already spelled, by number.
-tagRouteAgain : Unit -> Int
-tagRouteAgain () = 7
 
 -- EvVal
 tagEvOne : Unit -> Int
@@ -760,28 +754,19 @@ sexpKindAnn (KindAuthority a0 a1 a2 a3) = SList [
 sexpKindAnn (KindArrow a0 a1) =
   SList [tagAtom (tagKindArrow ()), sexpKindAnn a0, sexpKindAnn a1]
 
--- Each route is a text of its own (`route.RoutesWritten`).
 sexpRoute : Route -> SExp
-sexpRoute route = sexpRouteIn (routesWritten ()) route
-
-sexpRouteIn : RoutesWritten -> Route -> SExp
-sexpRouteIn _ RNone = tagAtom (tagRNone ())
-sexpRouteIn written (route@(RKey _ a0 a1 a2)) =
-  match writtenNumber written route
-    Some number => SList [tagAtom (tagRouteAgain ()), sexpInt number]
-    None =>
-      let reqs = sexpList (sexpRouteIn written) a1
-      let supers = sexpList (sexpRouteIn written) a2
-      noteWritten written route
-      SList [tagAtom (tagRKey ()), sexpString a0, reqs, supers]
-sexpRouteIn _ (RDict a0) = SList [tagAtom (tagRDict ()), sexpString a0]
-sexpRouteIn _ (RDictFwd a0) = SList [tagAtom (tagRDictFwd ()), sexpString a0]
-sexpRouteIn _ (RScalar a0) = SList [tagAtom (tagRScalar ()), sexpString a0]
-sexpRouteIn written (RProj a0 a1) = SList [
-  tagAtom (tagRProj ()),
-  sexpRouteIn written a0,
-  sexpList sexpInt a1,
+sexpRoute RNone = tagAtom (tagRNone ())
+sexpRoute (RKey a0 a1 a2) = SList [
+  tagAtom (tagRKey ()),
+  sexpString a0,
+  sexpList sexpRoute a1,
+  sexpList sexpRoute a2,
 ]
+sexpRoute (RDict a0) = SList [tagAtom (tagRDict ()), sexpString a0]
+sexpRoute (RDictFwd a0) = SList [tagAtom (tagRDictFwd ()), sexpString a0]
+sexpRoute (RScalar a0) = SList [tagAtom (tagRScalar ()), sexpString a0]
+sexpRoute (RProj a0 a1) =
+  SList [tagAtom (tagRProj ()), sexpRoute a0, sexpList sexpInt a1]
 
 sexpEvVal : EvVal -> SExp
 sexpEvVal (EvOne a0) = SList [tagAtom (tagEvOne ()), sexpRoute a0]
@@ -1485,26 +1470,20 @@ readKindAnnTagged t cur
   | otherwise = cursorFail cur dfltKindAnn
 
 readRoute : SexpCursor -> Route
-readRoute cur = readRouteIn (routesRead ()) cur
-
-readRouteIn : RoutesRead -> SexpCursor -> Route
-readRouteIn read cur = readTagged (readRouteTagged read) readRouteBare cur
+readRoute cur = readTagged readRouteTagged readRouteBare cur
 
 readRouteBare : Int -> SexpCursor -> Route
 readRouteBare t cur
   | t == tagRNone () = RNone
   | otherwise = cursorFail cur dfltRoute
 
-readRouteTagged : RoutesRead -> Int -> SexpCursor -> Route
-readRouteTagged read t cur
+readRouteTagged : Int -> SexpCursor -> Route
+readRouteTagged t cur
   | t == tagRKey () =
     let a0 = readString cur
-    let a1 = cursorList (readRouteIn read) cur
-    let a2 = cursorList (readRouteIn read) cur
-    noteRead read (instanceRoute a0 a1 a2)
-  | t == tagRouteAgain () = match readBack read (readInt cur)
-    Some route => route
-    None => cursorFail cur dfltRoute
+    let a1 = cursorList readRoute cur
+    let a2 = cursorList readRoute cur
+    RKey a0 a1 a2
   | t == tagRDict () =
     let a0 = readString cur
     RDict a0
@@ -1515,7 +1494,7 @@ readRouteTagged read t cur
     let a0 = readString cur
     RScalar a0
   | t == tagRProj () =
-    let a0 = readRouteIn read cur
+    let a0 = readRoute cur
     let a1 = cursorList readInt cur
     RProj a0 a1
   | otherwise = cursorFail cur dfltRoute
@@ -2315,7 +2294,6 @@ readDeclTagged t cur
   | otherwise = cursorFail cur dfltDecl
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "RoutesWritten" false) (mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false) (mem "RoutesRead" false) (mem "routesRead" false) (mem "readBack" false) (mem "noteRead" false))))
 (DUse false (UseWild ("frontend" "ast")))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("list") ((mem "splitAt" false))))
@@ -2355,6 +2333,7 @@ readDeclTagged t cur
 (DFunDef false "sexpLoc" ((PCon "Loc" (PLit (LString "")) (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EVar "SAtom") (ELit (LString "z"))))
 (DFunDef false "sexpLoc" ((PCon "Loc" (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "f")) (EApp (EVar "sexpInt") (EVar "a")) (EApp (EVar "sexpInt") (EVar "b")) (EApp (EVar "sexpInt") (EVar "c")) (EApp (EVar "sexpInt") (EVar "d")))))
 (DTypeSig false "sexpEvId" (TyFun (TyCon "EvId") (TyCon "SExp")))
+(DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "core")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PVar "m") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "m")) (EApp (EVar "sexpInt") (EVar "n")))))
 (DTypeSig false "sexpOpPlace" (TyFun (TyCon "OpPlace") (TyCon "SExp")))
@@ -2407,7 +2386,7 @@ readDeclTagged t cur
 (DTypeSig false "readLoc" (TyFun (TyCon "SexpCursor") (TyCon "Loc")))
 (DFunDef false "readLoc" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "f") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "b") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "c") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "d") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "a")) (EVar "b")) (EVar "c")) (EVar "d")))) (EIf (EApp (EVar "isPlaceholderChar") (EApp (EVar "cursorChar") (EVar "cur"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltLoc")))))
 (DTypeSig false "readEvId" (TyFun (TyCon "SexpCursor") (TyCon "EvId")))
-(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EApp (EApp (EVar "EvId") (ELit (LString ""))) (EApp (EVar "readInt") (EVar "cur")))))
+(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EVar "unminted") (EApp (EApp (EVar "EvId") (ELit (LString "core"))) (EVar "n")))))))
 (DTypeSig false "readOpPlace" (TyFun (TyCon "SexpCursor") (TyCon "OpPlace")))
 (DFunDef false "readOpPlace" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "at") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "ev") (EApp (EVar "readEvId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "OpPlace") (EVar "at")) (EVar "ev")))))
 (DTypeSig true "readBinderId" (TyFun (TyCon "SexpCursor") (TyCon "BinderId")))
@@ -2498,8 +2477,6 @@ readDeclTagged t cur
 (DFunDef false "tagRScalar" ((PLit LUnit)) (ELit (LInt 5)))
 (DTypeSig false "tagRProj" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagRProj" ((PLit LUnit)) (ELit (LInt 6)))
-(DTypeSig false "tagRouteAgain" (TyFun (TyCon "Unit") (TyCon "Int")))
-(DFunDef false "tagRouteAgain" ((PLit LUnit)) (ELit (LInt 7)))
 (DTypeSig false "tagEvOne" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagEvOne" ((PLit LUnit)) (ELit (LInt 0)))
 (DTypeSig false "tagEvMany" (TyFun (TyCon "Unit") (TyCon "Int")))
@@ -2749,14 +2726,12 @@ readDeclTagged t cur
 (DFunDef false "sexpKindAnn" ((PCon "KindAuthority" (PVar "a0") (PVar "a1") (PVar "a2") (PVar "a3"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagKindAuthority") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpTyConOrigin") (EVar "a1")) (EApp (EVar "sexpBool") (EVar "a2")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpLoc")) (EVar "a3")))))
 (DFunDef false "sexpKindAnn" ((PCon "KindArrow" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagKindArrow") (ELit LUnit))) (EApp (EVar "sexpKindAnn") (EVar "a0")) (EApp (EVar "sexpKindAnn") (EVar "a1")))))
 (DTypeSig false "sexpRoute" (TyFun (TyCon "Route") (TyCon "SExp")))
-(DFunDef false "sexpRoute" ((PVar "route")) (EApp (EApp (EVar "sexpRouteIn") (EApp (EVar "routesWritten") (ELit LUnit))) (EVar "route")))
-(DTypeSig false "sexpRouteIn" (TyFun (TyCon "RoutesWritten") (TyFun (TyCon "Route") (TyCon "SExp"))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RNone")) (EApp (EVar "tagAtom") (EApp (EVar "tagRNone") (ELit LUnit))))
-(DFunDef false "sexpRouteIn" ((PVar "written") (PAs "route" (PCon "RKey" PWild (PVar "a0") (PVar "a1") (PVar "a2")))) (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "written")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRouteAgain") (ELit LUnit))) (EApp (EVar "sexpInt") (EVar "number"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "reqs") (EApp (EApp (EVar "sexpList") (EApp (EVar "sexpRouteIn") (EVar "written"))) (EVar "a1"))) (DoLet false false (PVar "supers") (EApp (EApp (EVar "sexpList") (EApp (EVar "sexpRouteIn") (EVar "written"))) (EVar "a2"))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "written")) (EVar "route"))) (DoExpr (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRKey") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EVar "reqs") (EVar "supers"))))))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RDict" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDict") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RDictFwd" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RScalar" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRScalar") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpRouteIn" ((PVar "written") (PCon "RProj" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRProj") (ELit LUnit))) (EApp (EApp (EVar "sexpRouteIn") (EVar "written")) (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpInt")) (EVar "a1")))))
+(DFunDef false "sexpRoute" ((PCon "RNone")) (EApp (EVar "tagAtom") (EApp (EVar "tagRNone") (ELit LUnit))))
+(DFunDef false "sexpRoute" ((PCon "RKey" (PVar "a0") (PVar "a1") (PVar "a2"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRKey") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpRoute")) (EVar "a1")) (EApp (EApp (EVar "sexpList") (EVar "sexpRoute")) (EVar "a2")))))
+(DFunDef false "sexpRoute" ((PCon "RDict" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDict") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
+(DFunDef false "sexpRoute" ((PCon "RDictFwd" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
+(DFunDef false "sexpRoute" ((PCon "RScalar" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRScalar") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
+(DFunDef false "sexpRoute" ((PCon "RProj" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRProj") (ELit LUnit))) (EApp (EVar "sexpRoute") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpInt")) (EVar "a1")))))
 (DTypeSig false "sexpEvVal" (TyFun (TyCon "EvVal") (TyCon "SExp")))
 (DFunDef false "sexpEvVal" ((PCon "EvOne" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEvOne") (ELit LUnit))) (EApp (EVar "sexpRoute") (EVar "a0")))))
 (DFunDef false "sexpEvVal" ((PCon "EvMany" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEvMany") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (EVar "sexpRoute")) (EVar "a0")))))
@@ -2991,13 +2966,11 @@ readDeclTagged t cur
 (DTypeSig false "readKindAnnTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "KindAnn"))))
 (DFunDef false "readKindAnnTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagKindAuthority") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "KindAuthority") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagKindArrow") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readKindAnn") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readKindAnn") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "KindArrow") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltKindAnn")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "readRoute" (TyFun (TyCon "SexpCursor") (TyCon "Route")))
-(DFunDef false "readRoute" ((PVar "cur")) (EApp (EApp (EVar "readRouteIn") (EApp (EVar "routesRead") (ELit LUnit))) (EVar "cur")))
-(DTypeSig false "readRouteIn" (TyFun (TyCon "RoutesRead") (TyFun (TyCon "SexpCursor") (TyCon "Route"))))
-(DFunDef false "readRouteIn" ((PVar "read") (PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EApp (EVar "readRouteTagged") (EVar "read"))) (EVar "readRouteBare")) (EVar "cur")))
+(DFunDef false "readRoute" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readRouteTagged")) (EVar "readRouteBare")) (EVar "cur")))
 (DTypeSig false "readRouteBare" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "Route"))))
 (DFunDef false "readRouteBare" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRNone") (ELit LUnit))) (EVar "RNone") (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "readRouteTagged" (TyFun (TyCon "RoutesRead") (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "Route")))))
-(DFunDef false "readRouteTagged" ((PVar "read") (PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRKey") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EApp (EVar "readRouteIn") (EVar "read"))) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EApp (EVar "readRouteIn") (EVar "read"))) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "noteRead") (EVar "read")) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "a0")) (EVar "a1")) (EVar "a2"))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRouteAgain") (ELit LUnit))) (EMatch (EApp (EApp (EVar "readBack") (EVar "read")) (EApp (EVar "readInt") (EVar "cur"))) (arm (PCon "Some" (PVar "route")) () (EVar "route")) (arm (PCon "None") () (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDict") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDict") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDictFwd") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRScalar") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RScalar") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRProj") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "readRouteIn") (EVar "read")) (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readInt")) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DTypeSig false "readRouteTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "Route"))))
+(DFunDef false "readRouteTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRKey") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readRoute")) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readRoute")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "RKey") (EVar "a0")) (EVar "a1")) (EVar "a2")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDict") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDict") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDictFwd") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRScalar") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RScalar") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRProj") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readRoute") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readInt")) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
 (DTypeSig false "readEvVal" (TyFun (TyCon "SexpCursor") (TyCon "EvVal")))
 (DFunDef false "readEvVal" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readEvValTagged")) (EApp (EVar "refuse") (EVar "dfltEvVal"))) (EVar "cur")))
 (DTypeSig false "readEvValTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "EvVal"))))
@@ -3100,7 +3073,6 @@ readDeclTagged t cur
 (DFunDef false "readDeclTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDTypeSig") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readTy") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readLoc") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDExtern") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readExternDecl") (EVar "cur"))) (DoExpr (EApp (EVar "DExtern") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDFunDef") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readPat")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readExpr") (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EVar "readBinderId") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")) (EVar "a5")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDData") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readDataVis") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "cursorList") (EApp (EVar "readOpt") (EVar "readKindAnn"))) (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EApp (EVar "cursorList") (EVar "readVariant")) (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EApp (EVar "cursorList") (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readKindAnn")))) (EVar "cur"))) (DoLet false false (PVar "a6") (EApp (EApp (EVar "cursorList") (EVar "readDeriveRef")) (EVar "cur"))) (DoLet false false (PVar "a7") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a8") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a9") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoLet false false (PVar "a10") (EApp (EApp (EVar "cursorList") (EApp (EVar "readOpt") (EVar "readLoc"))) (EVar "cur"))) (DoExpr (ERecordCreate "DData" ((fa "dataVis" (EVar "a0")) (fa "dataName" (EVar "a1")) (fa "dataParams" (EVar "a2")) (fa "dataParamKinds" (EVar "a3")) (fa "dataCtors" (EVar "a4")) (fa "dataCtorBinders" (EVar "a5")) (fa "dataDerives" (EVar "a6")) (fa "dataOrigin" (EVar "a7")) (fa "dataExtern" (EVar "a8")) (fa "dataNameLoc" (EVar "a9")) (fa "dataCtorLocs" (EVar "a10")))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDUse") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readUsePath") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readLoc") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "DUse") (EVar "a0")) (EVar "a1")) (EVar "a2")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDEffect") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "readOpt") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readString"))) (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")) (EVar "a5")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDProp") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readPropParam")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")) (EVar "a4")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDTest") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EVar "readExpr") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDInterface") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EApp (EVar "cursorList") (EApp (EVar "readOpt") (EVar "readKindAnn"))) (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EApp (EVar "cursorList") (EVar "readSuper")) (EVar "cur"))) (DoLet false false (PVar "a6") (EApp (EApp (EVar "cursorList") (EVar "readIfaceMethod")) (EVar "cur"))) (DoLet false false (PVar "a7") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a8") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (ERecordCreate "DInterface" ((fa "pub" (EVar "a0")) (fa "def" (EVar "a1")) (fa "name" (EVar "a2")) (fa "typarams" (EVar "a3")) (fa "typaramKinds" (EVar "a4")) (fa "supers" (EVar "a5")) (fa "methods" (EVar "a6")) (fa "ifaceOrigin" (EVar "a7")) (fa "ifaceNameLoc" (EVar "a8")))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDImpl") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readTy")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "cursorList") (EVar "readRequire")) (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EApp (EVar "cursorList") (EVar "readImplMethod")) (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a6") (EApp (EVar "readImplSource") (EVar "cur"))) (DoExpr (ERecordCreate "DImpl" ((fa "pub" (EVar "a0")) (fa "iface" (EVar "a1")) (fa "tys" (EVar "a2")) (fa "reqs" (EVar "a3")) (fa "methods" (EVar "a4")) (fa "implOrigin" (EVar "a5")) (fa "implSource" (EVar "a6")))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDTypeAlias") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "cursorList") (EApp (EVar "readOpt") (EVar "readKindAnn"))) (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readTy") (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a6") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (ERecordCreate "DTypeAlias" ((fa "tyAliasPub" (EVar "a0")) (fa "tyAliasName" (EVar "a1")) (fa "tyAliasParams" (EVar "a2")) (fa "tyAliasParamKinds" (EVar "a3")) (fa "tyAliasRhs" (EVar "a4")) (fa "tyAliasOrigin" (EVar "a5")) (fa "tyAliasNameLoc" (EVar "a6")))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDNewtype") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readString")) (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "cursorList") (EApp (EVar "readOpt") (EVar "readKindAnn"))) (EVar "cur"))) (DoLet false false (PVar "a4") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a5") (EApp (EApp (EVar "cursorList") (EApp (EApp (EVar "readPair") (EVar "readString")) (EVar "readKindAnn"))) (EVar "cur"))) (DoLet false false (PVar "a6") (EApp (EVar "readTy") (EVar "cur"))) (DoLet false false (PVar "a7") (EApp (EApp (EVar "cursorList") (EVar "readDeriveRef")) (EVar "cur"))) (DoLet false false (PVar "a8") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a9") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (ERecordCreate "DNewtype" ((fa "newtypePub" (EVar "a0")) (fa "newtypeName" (EVar "a1")) (fa "newtypeParams" (EVar "a2")) (fa "newtypeParamKinds" (EVar "a3")) (fa "newtypeCtor" (EVar "a4")) (fa "newtypeCtorBinders" (EVar "a5")) (fa "newtypeFieldTy" (EVar "a6")) (fa "newtypeDerives" (EVar "a7")) (fa "newtypeOrigin" (EVar "a8")) (fa "newtypeNameLoc" (EVar "a9")))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDLetGroup") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readLetBind")) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DLetGroup") (EVar "a0")) (EVar "a1")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagDAttrib") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "cursorList") (EVar "readAttr")) (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readDecl") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DAttrib") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltDecl")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "RoutesWritten" false) (mem "routesWritten" false) (mem "writtenNumber" false) (mem "noteWritten" false) (mem "RoutesRead" false) (mem "routesRead" false) (mem "readBack" false) (mem "noteRead" false))))
 (DUse false (UseWild ("frontend" "ast")))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("list") ((mem "splitAt" false))))
@@ -3140,6 +3112,7 @@ readDeclTagged t cur
 (DFunDef false "sexpLoc" ((PCon "Loc" (PLit (LString "")) (PLit (LInt 1)) (PLit (LInt 0)) (PLit (LInt 1)) (PLit (LInt 0)))) (EApp (EVar "SAtom") (ELit (LString "z"))))
 (DFunDef false "sexpLoc" ((PCon "Loc" (PVar "f") (PVar "a") (PVar "b") (PVar "c") (PVar "d"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "f")) (EApp (EVar "sexpInt") (EVar "a")) (EApp (EVar "sexpInt") (EVar "b")) (EApp (EVar "sexpInt") (EVar "c")) (EApp (EVar "sexpInt") (EVar "d")))))
 (DTypeSig false "sexpEvId" (TyFun (TyCon "EvId") (TyCon "SExp")))
+(DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "core")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PLit (LString "")) (PVar "n"))) (EApp (EVar "sexpInt") (EVar "n")))
 (DFunDef false "sexpEvId" ((PCon "EvId" (PVar "m") (PVar "n"))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EVar "m")) (EApp (EVar "sexpInt") (EVar "n")))))
 (DTypeSig false "sexpOpPlace" (TyFun (TyCon "OpPlace") (TyCon "SExp")))
@@ -3192,7 +3165,7 @@ readDeclTagged t cur
 (DTypeSig false "readLoc" (TyFun (TyCon "SexpCursor") (TyCon "Loc")))
 (DFunDef false "readLoc" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "f") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "b") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "c") (EApp (EVar "readInt") (EVar "cur"))) (DoLet false false (PVar "d") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "a")) (EVar "b")) (EVar "c")) (EVar "d")))) (EIf (EApp (EVar "isPlaceholderChar") (EApp (EVar "cursorChar") (EVar "cur"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 1))) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltLoc")))))
 (DTypeSig false "readEvId" (TyFun (TyCon "SexpCursor") (TyCon "EvId")))
-(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EApp (EApp (EVar "EvId") (ELit (LString ""))) (EApp (EVar "readInt") (EVar "cur")))))
+(DFunDef false "readEvId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "EvId") (EVar "m")) (EVar "n")))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (EVar "unminted") (EApp (EApp (EVar "EvId") (ELit (LString "core"))) (EVar "n")))))))
 (DTypeSig false "readOpPlace" (TyFun (TyCon "SexpCursor") (TyCon "OpPlace")))
 (DFunDef false "readOpPlace" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "at") (EApp (EVar "readLoc") (EVar "cur"))) (DoLet false false (PVar "ev") (EApp (EVar "readEvId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "OpPlace") (EVar "at")) (EVar "ev")))))
 (DTypeSig true "readBinderId" (TyFun (TyCon "SexpCursor") (TyCon "BinderId")))
@@ -3283,8 +3256,6 @@ readDeclTagged t cur
 (DFunDef false "tagRScalar" ((PLit LUnit)) (ELit (LInt 5)))
 (DTypeSig false "tagRProj" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagRProj" ((PLit LUnit)) (ELit (LInt 6)))
-(DTypeSig false "tagRouteAgain" (TyFun (TyCon "Unit") (TyCon "Int")))
-(DFunDef false "tagRouteAgain" ((PLit LUnit)) (ELit (LInt 7)))
 (DTypeSig false "tagEvOne" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DFunDef false "tagEvOne" ((PLit LUnit)) (ELit (LInt 0)))
 (DTypeSig false "tagEvMany" (TyFun (TyCon "Unit") (TyCon "Int")))
@@ -3534,14 +3505,12 @@ readDeclTagged t cur
 (DFunDef false "sexpKindAnn" ((PCon "KindAuthority" (PVar "a0") (PVar "a1") (PVar "a2") (PVar "a3"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagKindAuthority") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EVar "sexpTyConOrigin") (EVar "a1")) (EApp (EVar "sexpBool") (EVar "a2")) (EApp (EApp (EVar "sexpOpt") (EVar "sexpLoc")) (EVar "a3")))))
 (DFunDef false "sexpKindAnn" ((PCon "KindArrow" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagKindArrow") (ELit LUnit))) (EApp (EVar "sexpKindAnn") (EVar "a0")) (EApp (EVar "sexpKindAnn") (EVar "a1")))))
 (DTypeSig false "sexpRoute" (TyFun (TyCon "Route") (TyCon "SExp")))
-(DFunDef false "sexpRoute" ((PVar "route")) (EApp (EApp (EVar "sexpRouteIn") (EApp (EVar "routesWritten") (ELit LUnit))) (EVar "route")))
-(DTypeSig false "sexpRouteIn" (TyFun (TyCon "RoutesWritten") (TyFun (TyCon "Route") (TyCon "SExp"))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RNone")) (EApp (EVar "tagAtom") (EApp (EVar "tagRNone") (ELit LUnit))))
-(DFunDef false "sexpRouteIn" ((PVar "written") (PAs "route" (PCon "RKey" PWild (PVar "a0") (PVar "a1") (PVar "a2")))) (EMatch (EApp (EApp (EVar "writtenNumber") (EVar "written")) (EVar "route")) (arm (PCon "Some" (PVar "number")) () (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRouteAgain") (ELit LUnit))) (EApp (EVar "sexpInt") (EVar "number"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "reqs") (EApp (EApp (EVar "sexpList") (EApp (EVar "sexpRouteIn") (EVar "written"))) (EVar "a1"))) (DoLet false false (PVar "supers") (EApp (EApp (EVar "sexpList") (EApp (EVar "sexpRouteIn") (EVar "written"))) (EVar "a2"))) (DoExpr (EApp (EApp (EVar "noteWritten") (EVar "written")) (EVar "route"))) (DoExpr (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRKey") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EVar "reqs") (EVar "supers"))))))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RDict" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDict") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RDictFwd" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpRouteIn" (PWild (PCon "RScalar" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRScalar") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
-(DFunDef false "sexpRouteIn" ((PVar "written") (PCon "RProj" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRProj") (ELit LUnit))) (EApp (EApp (EVar "sexpRouteIn") (EVar "written")) (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpInt")) (EVar "a1")))))
+(DFunDef false "sexpRoute" ((PCon "RNone")) (EApp (EVar "tagAtom") (EApp (EVar "tagRNone") (ELit LUnit))))
+(DFunDef false "sexpRoute" ((PCon "RKey" (PVar "a0") (PVar "a1") (PVar "a2"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRKey") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpRoute")) (EVar "a1")) (EApp (EApp (EVar "sexpList") (EVar "sexpRoute")) (EVar "a2")))))
+(DFunDef false "sexpRoute" ((PCon "RDict" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDict") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
+(DFunDef false "sexpRoute" ((PCon "RDictFwd" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
+(DFunDef false "sexpRoute" ((PCon "RScalar" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRScalar") (ELit LUnit))) (EApp (EVar "sexpString") (EVar "a0")))))
+(DFunDef false "sexpRoute" ((PCon "RProj" (PVar "a0") (PVar "a1"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagRProj") (ELit LUnit))) (EApp (EVar "sexpRoute") (EVar "a0")) (EApp (EApp (EVar "sexpList") (EVar "sexpInt")) (EVar "a1")))))
 (DTypeSig false "sexpEvVal" (TyFun (TyCon "EvVal") (TyCon "SExp")))
 (DFunDef false "sexpEvVal" ((PCon "EvOne" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEvOne") (ELit LUnit))) (EApp (EVar "sexpRoute") (EVar "a0")))))
 (DFunDef false "sexpEvVal" ((PCon "EvMany" (PVar "a0"))) (EApp (EVar "SList") (EListLit (EApp (EVar "tagAtom") (EApp (EVar "tagEvMany") (ELit LUnit))) (EApp (EApp (EVar "sexpList") (EVar "sexpRoute")) (EVar "a0")))))
@@ -3776,13 +3745,11 @@ readDeclTagged t cur
 (DTypeSig false "readKindAnnTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "KindAnn"))))
 (DFunDef false "readKindAnnTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagKindAuthority") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readTyConOrigin") (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EVar "readBool") (EVar "cur"))) (DoLet false false (PVar "a3") (EApp (EApp (EVar "readOpt") (EVar "readLoc")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "KindAuthority") (EVar "a0")) (EVar "a1")) (EVar "a2")) (EVar "a3")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagKindArrow") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readKindAnn") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EVar "readKindAnn") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "KindArrow") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltKindAnn")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "readRoute" (TyFun (TyCon "SexpCursor") (TyCon "Route")))
-(DFunDef false "readRoute" ((PVar "cur")) (EApp (EApp (EVar "readRouteIn") (EApp (EVar "routesRead") (ELit LUnit))) (EVar "cur")))
-(DTypeSig false "readRouteIn" (TyFun (TyCon "RoutesRead") (TyFun (TyCon "SexpCursor") (TyCon "Route"))))
-(DFunDef false "readRouteIn" ((PVar "read") (PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EApp (EVar "readRouteTagged") (EVar "read"))) (EVar "readRouteBare")) (EVar "cur")))
+(DFunDef false "readRoute" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readRouteTagged")) (EVar "readRouteBare")) (EVar "cur")))
 (DTypeSig false "readRouteBare" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "Route"))))
 (DFunDef false "readRouteBare" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRNone") (ELit LUnit))) (EVar "RNone") (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "readRouteTagged" (TyFun (TyCon "RoutesRead") (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "Route")))))
-(DFunDef false "readRouteTagged" ((PVar "read") (PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRKey") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EApp (EVar "readRouteIn") (EVar "read"))) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EApp (EVar "readRouteIn") (EVar "read"))) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "noteRead") (EVar "read")) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "a0")) (EVar "a1")) (EVar "a2"))))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRouteAgain") (ELit LUnit))) (EMatch (EApp (EApp (EVar "readBack") (EVar "read")) (EApp (EVar "readInt") (EVar "cur"))) (arm (PCon "Some" (PVar "route")) () (EVar "route")) (arm (PCon "None") () (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDict") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDict") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDictFwd") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRScalar") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RScalar") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRProj") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EApp (EVar "readRouteIn") (EVar "read")) (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readInt")) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")) (EApp (EVar "$fallthrough") (ELit LUnit))))))))))
+(DTypeSig false "readRouteTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "Route"))))
+(DFunDef false "readRouteTagged" ((PVar "t") (PVar "cur")) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRKey") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readRoute")) (EVar "cur"))) (DoLet false false (PVar "a2") (EApp (EApp (EVar "cursorList") (EVar "readRoute")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "RKey") (EVar "a0")) (EVar "a1")) (EVar "a2")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDict") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDict") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRDictFwd") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RDictFwd") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRScalar") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "RScalar") (EVar "a0")))) (EIf (EBinOp "==" (EVar "t") (EApp (EVar "tagRProj") (ELit LUnit))) (EBlock (DoLet false false (PVar "a0") (EApp (EVar "readRoute") (EVar "cur"))) (DoLet false false (PVar "a1") (EApp (EApp (EVar "cursorList") (EVar "readInt")) (EVar "cur"))) (DoExpr (EApp (EApp (EVar "RProj") (EVar "a0")) (EVar "a1")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltRoute")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
 (DTypeSig false "readEvVal" (TyFun (TyCon "SexpCursor") (TyCon "EvVal")))
 (DFunDef false "readEvVal" ((PVar "cur")) (EApp (EApp (EApp (EVar "readTagged") (EVar "readEvValTagged")) (EApp (EVar "refuse") (EVar "dfltEvVal"))) (EVar "cur")))
 (DTypeSig false "readEvValTagged" (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyCon "EvVal"))))

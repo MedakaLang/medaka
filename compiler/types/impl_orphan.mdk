@@ -10,6 +10,7 @@
 
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
+import support.util.{preludeModuleId}
 import list.{unique}
 
 -- Who declares the impl.  The sized integers and `Array` are the stdlib's: any module
@@ -33,14 +34,6 @@ public export data ImplPlacement =
   | PlacedByType String
   | Orphan (List String)
   deriving (Eq, Debug)
-
--- The prelude is `"core"`; the core pass of the drive names it `""`.
-preludeHome : String
-preludeHome = "core"
-
-preludeIfEmpty : String -> String
-preludeIfEmpty "" = preludeHome
-preludeIfEmpty m = m
 
 -- The stdlib module that carries a builtin type's impls, `None` when it is the
 -- prelude.  The name is for the diagnostic; ownership is `ImplOwner`'s.
@@ -78,14 +71,14 @@ homeName (DeclaredIn m) = m
 homeName (StdlibShared m) = m
 
 originHome : String -> TyConOrigin -> Option Home
-originHome _ (OriginModule m) = Some (DeclaredIn (preludeIfEmpty m))
+originHome _ (OriginModule m) = Some (DeclaredIn m)
 originHome name OriginBuiltin = Some (match builtinTypeHome name
   Some m => StdlibShared m
-  None => DeclaredIn preludeHome)
+  None => DeclaredIn preludeModuleId)
 originHome _ _ = None
 
 homeOwnedBy : ImplOwner -> Home -> Bool
-homeOwnedBy owner (DeclaredIn m) = m == preludeIfEmpty (ownerId owner)
+homeOwnedBy owner (DeclaredIn m) = m == ownerId owner
 homeOwnedBy (UserModule _) (StdlibShared _) = False
 homeOwnedBy (StdlibModule _) (StdlibShared _) = True
 
@@ -97,8 +90,9 @@ tyHeads (TyCon { tyConName, tyConOrigin }) =
     None => []
 tyHeads (TyVar _) = []
 tyHeads (TyApp f a) = tyHeads f ++ tyHeads a
-tyHeads (TyFun a b) = ("->", DeclaredIn preludeHome) :: tyHeads a ++ tyHeads b
-tyHeads (TyTuple ts) = ("(,)", DeclaredIn preludeHome) :: flatMap tyHeads ts
+tyHeads (TyFun a b) =
+  ("->", DeclaredIn preludeModuleId) :: tyHeads a ++ tyHeads b
+tyHeads (TyTuple ts) = ("(,)", DeclaredIn preludeModuleId) :: flatMap tyHeads ts
 tyHeads (TyEffect _ _ t) = tyHeads t
 tyHeads (TyConstrained _ t) = tyHeads t
 tyHeads (TyNamed _ t _) = tyHeads t

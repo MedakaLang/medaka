@@ -21,8 +21,7 @@ import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
 import eval.eval.{currentEvalFile}
 import tools.doctest.{
-  RunResult, Engine, engineName, DoctestBatch, doctestBatch, hasUseDecls,
-  exampleExpected
+  RunResult, Engine, engineName, DoctestBatch, hasUseDecls, exampleExpected
 }
 import tools.native_probe.{NativeArmResults, runMergedNativeArms}
 import tools.probe_backend.{probeBackendOf}
@@ -196,16 +195,14 @@ driveMulti : TestOptions ->
   <IO> Bool
 driveMulti options report prelude target pins =
   currentEvalFile := target.path
-  let batch =
-    targetExamples target.source
-      |> filterExamplesByName options.filter
-      |> doctestBatch target.decls
+  let examples =
+    filterExamplesByName options.filter (targetExamples target.source)
   let held = heldByGroup options target
   let gated = prepareMulti MultiRequest {
     prelude = prelude,
     target = target,
     treeUse = treeUseOf options.engines target,
-    batch = batch,
+    examples = examples,
     stdlibTrees = FromShippedFiles,
     held = held,
   }
@@ -573,15 +570,13 @@ reportMulti : TestOptions ->
   TargetPins ->
   <IO> Result TestReportError GradedReport
 reportMulti options prelude target pins =
-  let batch =
-    targetExamples target.source
-      |> filterExamplesByName options.filter
-      |> doctestBatch target.decls
+  let examples =
+    filterExamplesByName options.filter (targetExamples target.source)
   let gated = prepareMulti MultiRequest {
     prelude = prelude,
     target = target,
     treeUse = treeUseOf options.engines target,
-    batch = batch,
+    examples = examples,
     stdlibTrees = FromSource,
     held = False,
   }

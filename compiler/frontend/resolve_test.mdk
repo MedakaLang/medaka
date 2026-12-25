@@ -65,7 +65,6 @@ import frontend.resolve.{
   mapOriginsInDecl,
   importNamesIn,
   indexOwners,
-  ownModuleOrigin,
   importedNamesMM,
   usePathsOf,
   ppResError,
@@ -2141,27 +2140,11 @@ test "a top-level reference holds the module's own identity, and a local binder 
         f = g + 1
         """)),
     expectEqual
-      [declRef NsValue "core" "g"]
-      (refsOf "g" (stampedWith "" """
-        g = 1
-        f = g + 1
-        """)),
-    expectEqual
       [True]
       (map isLocalRef (refsOf "g" (stampedWith "m" """
         g = 1
         f g = g
         """))),
-  ]
-
-ownModuleName : TyConOrigin -> Option String
-ownModuleName (OriginModule m) = Some m
-ownModuleName _ = None
-
-test "the empty module id is minted as core, any other id as itself" = expectAll
-  [
-    expectEqual (Some "core") (ownModuleName (ownModuleOrigin "")),
-    expectEqual (Some "m") (ownModuleName (ownModuleOrigin "m")),
   ]
 
 test "an imported or prelude name stays a bare EVar" =
@@ -2415,58 +2398,47 @@ label x = if same x 1 then Some (intToString x) else None
 flag = True
 """)
 
--- [stampCore] stamped as a drive stamps core's text checked under [mid]: the prelude
--- pass checks it as `""`, core's text as the program's module as `core`.
-stampedCore : String -> List Decl
-stampedCore mid =
+-- [stampCore] stamped as a drive stamps core's text, the prelude or the program's
+-- own module.
+stampedCore : List Decl
+stampedCore =
   let answers =
     scopeAnswersOf (resolveGraph (openWalk catalogDecls stampCore) [])
-  stampedUnder (answers.saReference mid) mid stampCore
+  stampedUnder (answers.saReference "core") "core" stampCore
 
 -- The `EVar`s left in the bodies of [decls].
 varsLeft : List Decl -> Int
 varsLeft = varsNamed (_ => True)
 
-test "core's own method, constructor, catalog extern and True hold the identity core's scope binds, under the prelude pass's id and core's alike" = expectEach
+test "core's own method, constructor, catalog extern and True hold the identity core's scope binds" = expectEach
   [
     (
       "method",
-      expectEqual
-        [declRef NsMethod "core" "same"]
-        (refsOf "same" (stampedCore "")),
+      expectEqual [declRef NsMethod "core" "same"] (refsOf "same" stampedCore),
     ),
     (
       "constructor",
       expectEqual
         [declRef NsCtor "core" "Some", declRef NsCtor "core" "None"]
-        (refsOf "Some" (stampedCore "") ++ refsOf "None" (stampedCore "")),
+        (refsOf "Some" stampedCore ++ refsOf "None" stampedCore),
     ),
     (
       "catalog extern",
       expectEqual
         [declRef NsValue "runtime" "intToString"]
-        (refsOf "intToString" (stampedCore "")),
+        (refsOf "intToString" stampedCore),
     ),
     (
       "True",
       expectEqual
         [Global (Ident NsCtor identOriginBuiltin "True")]
-        (refsOf "True" (stampedCore "")),
-    ),
-    (
-      "core's id answers as the prelude pass's",
-      expectEqual
-        (map (n => refsOf n (stampedCore "")) stampCoreNames)
-        (map (n => refsOf n (stampedCore "core")) stampCoreNames),
+        (refsOf "True" stampedCore),
     ),
     (
       "no EVar left",
-      expectEqual [0, 0] (map (mid => varsLeft (stampedCore mid)) ["", "core"]),
+      expectEqual 0 (varsLeft stampedCore),
     ),
   ]
-
-stampCoreNames : List String
-stampCoreNames = ["same", "Some", "None", "intToString", "True", "x"]
 
 -- A single file whose imports name core under `C` and, once a string interpolates,
 -- under the generated `$core`.

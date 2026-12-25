@@ -631,17 +631,16 @@ test "each constrained prelude function the scope binds has the prelude as its d
       "a name the scope leaves unbound has no row",
       expectEqual [] (rows "main" []),
     ),
-    ("the prelude has no rows of its own", expectEqual [] (rows "" [])),
+    ("the prelude has no rows of its own", expectEqual [] (rows "core" [])),
   ]
 
--- The prelude's qual rows carry the `""` module id, its definer rows `core`.
 test "a module alias of a hub reaches the re-exported prelude function's qual row" =
   let importer = declsOf "main" "import hub as H\n"
   let g = hubClampGraph importer
   expectEqual
     [("H.clamp", 1)]
     (aliasConstraintEntries (importerDefiners g "main") importer [
-      (("", "clamp"), 1),
+      (("core", "clamp"), 1),
       (("hub", "clamp"), 2),
     ])
 
@@ -656,7 +655,7 @@ test "the elaborating check is the module check over an impl universe" =
   )
 
 test "the core pass publishes its declarations and raises no error" =
-  let (m, decls) = prepared [("m", """
+  let (m, decls) = prepared [("core", """
 x : Int
 x = 1
 """)]
@@ -690,8 +689,6 @@ test "a body check under a module id the envelope indexed raises no ordinal erro
   [
     expectEqual [] (codesBodyCheckedAs "m"),
     expectEqual [] (fullCheckedAs "m"),
-    expectEqual [] (codesBodyCheckedAs ""),
-    expectEqual [] (fullCheckedAs ""),
   ]
 
 test "a body check under a module id the envelope never indexed says so, once" = expectAll
@@ -797,12 +794,12 @@ test "a module checked under an id with no scope of its own gets no answer for i
         ),
     ),
     (
-      "the prelude pass's id, answered by core's scope",
+      "the prelude's id, answered by core's scope",
       expectEqual
         ([], 1)
         (
-          refsOf "shown" (stampedTreeAs "" "bit_test" stampMods),
-          bareVarsOf "shown" (stampedTreeAs "" "bit_test" stampMods),
+          refsOf "shown" (stampedTreeAs "core" "bit_test" stampMods),
+          bareVarsOf "shown" (stampedTreeAs "core" "bit_test" stampMods),
         ),
     ),
   ]
@@ -839,7 +836,7 @@ methodReturnProbeStamp prev ownedRow foreignRow impls =
   let scope = methodReturnProbeScope mctx "return-owner-stamper"
   let request = methodReturnProbeRequest mctx ownedRow
   methodReturnProbeSpelling mctx foreignRow
-  let env = buildFlatImplEnv impls
+  let env = buildFlatImplEnv "m" impls
   mctx.mcCells.bodyImplEnvRef := env
   let tagRef = Ref RNone
   let implRef = Ref []

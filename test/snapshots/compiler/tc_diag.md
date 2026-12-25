@@ -62,7 +62,7 @@ import list.{findMap, lookup}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
-import support.util.{anyList, dedup, filterList, listLen}
+import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
@@ -561,7 +561,7 @@ implModules mctx iface arg =
 -- A type or interface with no resolved identity is taken as the program's.
 stdlibOwnsModule : GraphCtx -> String -> Bool
 stdlibOwnsModule gctx mid =
-  mid == "" || mid == "core" || omHasKey mid gctx.config.value.tcStdlibOwned
+  mid == preludeModuleId || omHasKey mid gctx.config.value.tcStdlibOwned
 
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
 headIsStdlibOwned gctx arg = match headTyconMono arg
@@ -810,7 +810,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse true (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "TcDiag" true) (mem "tcLoc" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "appliedArgs" false) (mem "helpedKey" false) (mem "boundaryAmbiguityMsg" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "sharesExpr" false) (mem "startKey" false) (mem "noImplImportAdvice" false) (mem "otherIfaceNote" false) (mem "tupleImplArity" false) (mem "tupleImplIface" false) (mem "tupleImplLimitHint" false) (mem "writtenDiag" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -883,7 +883,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "implModules" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "implModules" ((PVar "mctx") (PVar "iface") (PVar "arg")) (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "increments") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "config") "value") "tcIncrements")) (DoLet false true (PVar "mayDeclare") (ELam ((PVar "m")) (EBinOp "||" (EBinOp "==" (EVar "m") (EVar "here")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "here")) (EVar "increments")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "increments")))))) (DoLet false false (PVar "headOrigin") (EMatch (EApp (EVar "headTyconMono") (EVar "arg")) (arm (PCon "Some" (PCon "HkDecl" (PCon "TkIdent" (PCon "Ident" PWild (PVar "io") PWild)))) () (EApp (EVar "Some") (EVar "io"))) (arm PWild () (EVar "None")))) (DoExpr (EMatch (ETuple (EApp (EVar "identOriginOf") (EFieldAccess (EVar "iface") "irOrigin")) (EVar "headOrigin")) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) () (EBlock (DoLet false false (PVar "homes") (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EApp (EApp (EVar "identOriginFold") (ELit (LString "core"))) (EVar "identity"))) (EListLit (EVar "a") (EVar "b"))))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "mayDeclare")) (EVar "homes")) (EListLit) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "stdlibOwnsModule") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "m"))))) (EVar "homes")))))) (arm PWild () (EListLit))))))
 (DTypeSig false "stdlibOwnsModule" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "stdlibOwnsModule" ((PVar "gctx") (PVar "mid")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcStdlibOwned"))))
+(DFunDef false "stdlibOwnsModule" ((PVar "gctx") (PVar "mid")) (EBinOp "||" (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcStdlibOwned"))))
 (DTypeSig false "headIsStdlibOwned" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "headIsStdlibOwned" ((PVar "gctx") (PVar "arg")) (EMatch (EApp (EVar "headTyconMono") (EVar "arg")) (arm (PCon "Some" (PCon "HkDecl" (PCon "TkIdent" (PCon "Ident" PWild (PVar "io") PWild)))) () (EApp (EApp (EApp (EVar "identOriginFold") (EVar "True")) (EApp (EVar "stdlibOwnsModule") (EVar "gctx"))) (EVar "io"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ifaceIsStdlibOwned" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
@@ -937,7 +937,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse true (UseGroup ("types" "publish") ((mem "tcCode" false) (mem "TcDiag" true) (mem "tcLoc" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "appliedArgs" false) (mem "helpedKey" false) (mem "boundaryAmbiguityMsg" false) (mem "findTupleCand" false) (mem "helpText" false) (mem "locKey" false) (mem "msgAtKey" false) (mem "noImplAdvice" false) (mem "noImplFoundMsg" false) (mem "sharesExpr" false) (mem "startKey" false) (mem "noImplImportAdvice" false) (mem "otherIfaceNote" false) (mem "tupleImplArity" false) (mem "tupleImplIface" false) (mem "tupleImplLimitHint" false) (mem "writtenDiag" false))))
 (DTypeSig true "typeErrorsArmed" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
@@ -1010,7 +1010,7 @@ pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
 (DTypeSig false "implModules" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "implModules" ((PVar "mctx") (PVar "iface") (PVar "arg")) (EBlock (DoLet false false (PVar "here") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (DoLet false false (PVar "increments") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "config") "value") "tcIncrements")) (DoLet false true (PVar "mayDeclare") (ELam ((PVar "m")) (EBinOp "||" (EBinOp "==" (EVar "m") (EVar "here")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "here")) (EVar "increments")) (EApp (EApp (EVar "omHasKey") (EVar "m")) (EVar "increments")))))) (DoLet false false (PVar "headOrigin") (EMatch (EApp (EVar "headTyconMono") (EVar "arg")) (arm (PCon "Some" (PCon "HkDecl" (PCon "TkIdent" (PCon "Ident" PWild (PVar "io") PWild)))) () (EApp (EVar "Some") (EVar "io"))) (arm PWild () (EVar "None")))) (DoExpr (EMatch (ETuple (EApp (EVar "identOriginOf") (EFieldAccess (EVar "iface") "irOrigin")) (EVar "headOrigin")) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) () (EBlock (DoLet false false (PVar "homes") (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "identOriginFold") (ELit (LString "core"))) (EVar "identity"))) (EListLit (EVar "a") (EVar "b"))))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "mayDeclare")) (EVar "homes")) (EListLit) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "stdlibOwnsModule") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "m"))))) (EVar "homes")))))) (arm PWild () (EListLit))))))
 (DTypeSig false "stdlibOwnsModule" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "stdlibOwnsModule" ((PVar "gctx") (PVar "mid")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EBinOp "==" (EVar "mid") (ELit (LString "core")))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcStdlibOwned"))))
+(DFunDef false "stdlibOwnsModule" ((PVar "gctx") (PVar "mid")) (EBinOp "||" (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcStdlibOwned"))))
 (DTypeSig false "headIsStdlibOwned" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "headIsStdlibOwned" ((PVar "gctx") (PVar "arg")) (EMatch (EApp (EVar "headTyconMono") (EVar "arg")) (arm (PCon "Some" (PCon "HkDecl" (PCon "TkIdent" (PCon "Ident" PWild (PVar "io") PWild)))) () (EApp (EApp (EApp (EVar "identOriginFold") (EVar "True")) (EApp (EVar "stdlibOwnsModule") (EVar "gctx"))) (EVar "io"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ifaceIsStdlibOwned" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))

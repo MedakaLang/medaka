@@ -273,7 +273,6 @@ ownDeclText : Option OwnDecl -> String
 ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
 ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethods : List Decl -> List (String, List String)
-ownModuleOrigin : String -> TyConOrigin
 ownValueNames : List Decl -> List String
 ownedBy : String -> List (String, String) -> List (String, (String, String))
 ownedFieldOwners : ModuleExports -> List (String, String) -> List (String, (String, String))

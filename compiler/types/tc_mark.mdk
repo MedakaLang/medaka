@@ -107,6 +107,7 @@ import support.util.{
   filterList,
   listLen,
   lookupAssoc,
+  preludeModuleId,
 }
 import types.chain_key.{
   constrainedSigName,
@@ -190,7 +191,9 @@ mintSite mctx cell =
 -- A name for the candidate local [x]: `<x>$<module>$<declaration>$<k>$lb`.  [k]
 -- counts the locals of one declaration, so an edit inside a declaration renames
 -- no local of another, and the names a module hands to its importers move only
--- with the declaration that owns them.
+-- with the declaration that owns them.  The prelude's locals leave [module] empty
+-- (`localSegment`): a symbol of a compiled program holds the name, and no other
+-- module's segment is empty.
 freshLocalAbsName : GraphCtx -> String -> String
 freshLocalAbsName gctx x =
   let st = gctx.graphRun.localAbs
@@ -200,6 +203,9 @@ freshLocalAbsName gctx x =
   st.lasNext := (mid, decl, omInsert decl (k + 1) next)
   st.lasMinted := name :: st.lasMinted.value
   name
+
+localSegment : String -> String
+localSegment mid = if mid == preludeModuleId then "" else mid
 
 -- Name the declaration whose bodies are marked next.  Two declarations given
 -- one name share one count, so their locals stay distinct.  The name keeps
@@ -702,7 +708,6 @@ markSetsOf gctx pmf coreDecls modules allDecls answers =
       (rpNames ++ pmf.pmfMethodConstraints ++ methodConstraintNames userDecls)
   let graphShadowNames = buildStandaloneShadowsGraph allDecls userDecls
   let ms = MarkSets {
-    msMarkRpNames = dedup (markSharedNames ++ graphShadowNames),
     msMarkSharedNames = markSharedNames,
     msGraphShadowNames = graphShadowNames,
     msArgNames = map fst (pmf.pmfArgDispatch ++ argDispatchIndices userDecls),
@@ -775,8 +780,8 @@ declaredIn units =
 -- module (`frontend.resolve.resolvedScopes`), and the runtime catalog those scopes'
 -- prelude rung answers from.  Core marks its own names without a scope class,
 -- whichever module resolve scoped as `core`; its occurrences are stamped from
--- core's scope under both ids a drive checks core by: `""`, the prelude pass,
--- and `core`, core's text as the program's module.  A type, interface or label
+-- core's scope, for the prelude pass and for core's text as the program's
+-- module.  A type, interface or label
 -- of core's text is answered by the program's own `core` module's scope when the
 -- program has one (core's text under test), else by the program's prelude rung,
 -- which binds core's EXPORTED types, interfaces and labels only
@@ -800,7 +805,7 @@ scopeAnswersOf rp =
     saAliasKey = aliasKeyFrom userScopes,
     saReference =
       mid =>
-        if mid == "" || mid == "core" then
+        if mid == preludeModuleId then
           n => referenceIn (coreScope ()) n
         else
           referenceFrom userScopes mid,
@@ -815,7 +820,7 @@ scopeAnswersOf rp =
   }
 
 -- The answer [read] gives from module [mid]'s scope, or [none] for a module the
--- program does not scope; `""` and `core` are answered from [coreOf].  [read]
+-- program does not scope; the prelude is answered from [coreOf].  [read]
 -- takes the scope as a thunk, so no scope is built before an answer is asked.
 answerFrom : OrdMap NameScope ->
   ((Unit -> NameScope) -> a) ->
@@ -824,7 +829,7 @@ answerFrom : OrdMap NameScope ->
   String ->
   a
 answerFrom scopes read none coreOf mid =
-  if mid == "" || mid == "core" then
+  if mid == preludeModuleId then
     read coreOf
   else match omLookup mid scopes
     Some scope => read (_ => scope)
@@ -1139,18 +1144,6 @@ buildStandaloneShadowsGraph allDecls userDecls =
 -- admits standalone routes only for this module's definitions or actual imported
 -- standalone descriptors, never for private functions elsewhere in the graph.
 methodMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
-methodMarkCtx gctx ms "" coreProg
-  | omSize (ifaceExportsIndex gctx ()) == 0 = MarkCtx {
-    mcRp = omFromNames ms.msMarkRpNames omEmpty,
-    mcAn = omFromNames ms.msArgNames omEmpty,
-  }
-  | otherwise =
-    let nameable = nameableIfaceMethodSet gctx "" coreProg
-    let keep = n => omHasKey n nameable
-    MarkCtx {
-      mcRp = omFromNames (filterList keep ms.msMarkRpNames) omEmpty,
-      mcAn = omFromNames (filterList keep ms.msArgNames) omEmpty,
-    }
 methodMarkCtx gctx ms mid prog
   -- fail OPEN when the graph index is absent: an unscoped mark set is today's behaviour,
   -- an empty one filters out every imported shadow name, and `build` ships a binary
@@ -1222,12 +1215,8 @@ methodMarkCtx gctx ms mid prog
           (omFromNames (filterList keep ms.msArgNames) omEmpty),
     }
 
--- `moduleMarkCtx ms mid prog`: core (`mid == ""`) is marked with the unsplit set and
--- the core-scoped shadow map.  A user module gets the split set, scoped by the
--- filter below.
---
--- CORE'S rp/arg SETS ARE S1-FILTERED TOO, and the argument that they need not be is
--- retired.  It read: "core's references to its own standalones are all mangled
+-- Core's rp/arg sets are S1-filtered as a user module's are, and the argument that
+-- they need not be does not hold.  It reads: "core's references to its own standalones are all mangled
 -- `core__<n>` by the time this runs, so neither set can match one."  Mangling now
 -- runs AFTER elaboration, so core's references carry the names its author
 -- wrote and a USER interface method spelled like a core standalone matches them.
@@ -1283,13 +1272,11 @@ beginModuleMarking mctx mid prog top seed =
       mctx.mcGraph.markSetsRef.value
   -- A name in the module's own top scope shadows every imported spelling. Its
   -- signature can require dictionaries now, or its group can infer them later.
-  let inherited = match mid
-    "" => []
-    _ =>
-      filterList
-        (n => not (omHasKey n top))
-        (preludeDictNamesIn ms mid ++ seed.msImportedDictNames)
-  mctx.mcGraph.graphRun.localAbs.lasNext := (mid, "", omEmpty)
+  let inherited =
+    filterList
+      (n => not (omHasKey n top))
+      (preludeDictNamesIn ms mid ++ seed.msImportedDictNames)
+  mctx.mcGraph.graphRun.localAbs.lasNext := (localSegment mid, "", omEmpty)
   mctx.mcGraph.graphRun.localAbs.lasMinted := []
   let candidates = moduleMarkCtx mctx.mcGraph ms mid prog
   mctx.mcCells.markingRef := Some ModuleMarking {

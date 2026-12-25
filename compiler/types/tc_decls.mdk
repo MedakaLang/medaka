@@ -248,6 +248,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
   zipL,
+  preludeModuleId,
 }
 import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
@@ -355,7 +356,7 @@ buildDeclEnvs gctx acc coreRow modRows =
       snd
         (declEnvRowAtomsChain gctx (snd a.daPolarity) mods (
           omEmpty,
-          omInsert "" omEmpty omEmpty,
+          omEmpty,
         )),
     deOwnersBefore = a.daSeeds.dsOwners,
     -- #1597: the two halves of the field-owner REACHABILITY filter.  Both are
@@ -603,10 +604,9 @@ declEnvVariantOwnerModules mid (_ :: rest) acc =
 -- was factored for, which is what these two lines LEFT.
 --
 -- Keyed by the loader MODULE ID, the same string `buildDeclEnvs` stamped the chain
--- under, so no ordinal arithmetic happens at the read.  The core pass arrives as
--- `""` — the spelling both drivers pass for it — and `buildDeclEnvs` registers that
--- key explicitly, exactly as `declEnvOrdIndex` does, so ordinal 0's empty seed is a
--- HIT rather than a miss that happens to agree.
+-- under, so no ordinal arithmetic happens at the read.  The prelude is a row like
+-- any other, so ordinal 0's empty seed is a HIT rather than a miss that happens to
+-- agree.
 --
 -- A miss yields the empty seed, and the two halves then fail in opposite
 -- DIRECTIONS.  Do not read this as one fail-CLOSED story — an earlier version of
@@ -2656,6 +2656,8 @@ declEnvImportIndex (m :: rest) acc
       rest
       (omInsert m.demId (flatMap useModuleId m.demDecls) acc)
 
+-- A module reaches itself and the prelude, which no module writes a `DUse` for: a
+-- closure without the prelude would drop every prelude record's vote in silence.
 declEnvReachGo : OrdMap (List String) ->
   List DeclEnvModule ->
   OrdMap (OrdMap Unit) ->
@@ -2667,16 +2669,12 @@ declEnvReachGo edges (m :: rest) acc =
     rest
     (omInsert
       m.demId
-      (declEnvImportClosure edges acc m.demId (declEnvReachSeed m.demId))
+      (declEnvImportClosure
+        edges
+        acc
+        m.demId
+        (omInsert m.demId () (omInsert preludeModuleId () omEmpty)))
       acc)
-
--- The reader's OWN module is reachable from itself, and so is the PRELUDE under both
--- spellings the drivers use for it (`"core"` here, `""` from `declEnvOrdIndex`): no
--- module writes a `DUse` for the implicit prelude, so a closure that did not seed it
--- would silently disenfranchise every prelude record.
-declEnvReachSeed : String -> OrdMap Unit
-declEnvReachSeed mid =
-  omInsert mid () (omInsert "" () (omInsert "core" () omEmpty))
 
 -- ── the per-graph derivation of `deDefiners`, built once by `buildDeclEnvs` ────────────
 --

@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=131
 stages=DESUGAR,MARK
 # SOURCE
 -- impl_orphan: decide whether an impl may be declared in a module.
@@ -14,6 +14,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
+import support.util.{preludeModuleId}
 import list.{unique}
 
 -- Who declares the impl.  The sized integers and `Array` are the stdlib's: any module
@@ -37,14 +38,6 @@ public export data ImplPlacement =
   | PlacedByType String
   | Orphan (List String)
   deriving (Eq, Debug)
-
--- The prelude is `"core"`; the core pass of the drive names it `""`.
-preludeHome : String
-preludeHome = "core"
-
-preludeIfEmpty : String -> String
-preludeIfEmpty "" = preludeHome
-preludeIfEmpty m = m
 
 -- The stdlib module that carries a builtin type's impls, `None` when it is the
 -- prelude.  The name is for the diagnostic; ownership is `ImplOwner`'s.
@@ -82,14 +75,14 @@ homeName (DeclaredIn m) = m
 homeName (StdlibShared m) = m
 
 originHome : String -> TyConOrigin -> Option Home
-originHome _ (OriginModule m) = Some (DeclaredIn (preludeIfEmpty m))
+originHome _ (OriginModule m) = Some (DeclaredIn m)
 originHome name OriginBuiltin = Some (match builtinTypeHome name
   Some m => StdlibShared m
-  None => DeclaredIn preludeHome)
+  None => DeclaredIn preludeModuleId)
 originHome _ _ = None
 
 homeOwnedBy : ImplOwner -> Home -> Bool
-homeOwnedBy owner (DeclaredIn m) = m == preludeIfEmpty (ownerId owner)
+homeOwnedBy owner (DeclaredIn m) = m == ownerId owner
 homeOwnedBy (UserModule _) (StdlibShared _) = False
 homeOwnedBy (StdlibModule _) (StdlibShared _) = True
 
@@ -101,8 +94,9 @@ tyHeads (TyCon { tyConName, tyConOrigin }) =
     None => []
 tyHeads (TyVar _) = []
 tyHeads (TyApp f a) = tyHeads f ++ tyHeads a
-tyHeads (TyFun a b) = ("->", DeclaredIn preludeHome) :: tyHeads a ++ tyHeads b
-tyHeads (TyTuple ts) = ("(,)", DeclaredIn preludeHome) :: flatMap tyHeads ts
+tyHeads (TyFun a b) =
+  ("->", DeclaredIn preludeModuleId) :: tyHeads a ++ tyHeads b
+tyHeads (TyTuple ts) = ("(,)", DeclaredIn preludeModuleId) :: flatMap tyHeads ts
 tyHeads (TyEffect _ _ t) = tyHeads t
 tyHeads (TyConstrained _ t) = tyHeads t
 tyHeads (TyNamed _ t _) = tyHeads t
@@ -143,6 +137,7 @@ declaredAmong _ (StdlibShared _) = False
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
 (DData Public "ImplOwner" () ((variant "UserModule" (ConPos (TyCon "String"))) (variant "StdlibModule" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "ImplOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UserModule" (PVar "$der$a0")) (PCon "UserModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StdlibModule" (PVar "$der$a0")) (PCon "StdlibModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -153,11 +148,6 @@ declaredAmong _ (StdlibShared _) = False
 (DData Public "ImplPlacement" () ((variant "PlacedByIface" (ConPos)) (variant "PlacedByType" (ConPos (TyCon "String"))) (variant "Orphan" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "ImplPlacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlacedByIface") (PCon "PlacedByIface")) () (EVar "True")) (arm (PTuple (PCon "PlacedByType" (PVar "$der$a0")) (PCon "PlacedByType" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Orphan" (PVar "$der$a0")) (PCon "Orphan" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ImplPlacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlacedByIface") () (ELit (LString "PlacedByIface"))) (arm (PCon "PlacedByType" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PlacedByType ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Orphan" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Orphan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DTypeSig false "preludeHome" (TyCon "String"))
-(DFunDef false "preludeHome" () (ELit (LString "core")))
-(DTypeSig false "preludeIfEmpty" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "preludeIfEmpty" ((PLit (LString ""))) (EVar "preludeHome"))
-(DFunDef false "preludeIfEmpty" ((PVar "m")) (EVar "m"))
 (DTypeSig true "builtinTypeHome" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LString "u8"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LString "u16"))))
@@ -174,19 +164,19 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "homeName" ((PCon "DeclaredIn" (PVar "m"))) (EVar "m"))
 (DFunDef false "homeName" ((PCon "StdlibShared" (PVar "m"))) (EVar "m"))
 (DTypeSig false "originHome" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "Home")))))
-(DFunDef false "originHome" (PWild (PCon "OriginModule" (PVar "m"))) (EApp (EVar "Some") (EApp (EVar "DeclaredIn") (EApp (EVar "preludeIfEmpty") (EVar "m")))))
-(DFunDef false "originHome" ((PVar "name") (PCon "OriginBuiltin")) (EApp (EVar "Some") (EMatch (EApp (EVar "builtinTypeHome") (EVar "name")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "StdlibShared") (EVar "m"))) (arm (PCon "None") () (EApp (EVar "DeclaredIn") (EVar "preludeHome"))))))
+(DFunDef false "originHome" (PWild (PCon "OriginModule" (PVar "m"))) (EApp (EVar "Some") (EApp (EVar "DeclaredIn") (EVar "m"))))
+(DFunDef false "originHome" ((PVar "name") (PCon "OriginBuiltin")) (EApp (EVar "Some") (EMatch (EApp (EVar "builtinTypeHome") (EVar "name")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "StdlibShared") (EVar "m"))) (arm (PCon "None") () (EApp (EVar "DeclaredIn") (EVar "preludeModuleId"))))))
 (DFunDef false "originHome" (PWild PWild) (EVar "None"))
 (DTypeSig false "homeOwnedBy" (TyFun (TyCon "ImplOwner") (TyFun (TyCon "Home") (TyCon "Bool"))))
-(DFunDef false "homeOwnedBy" ((PVar "owner") (PCon "DeclaredIn" (PVar "m"))) (EBinOp "==" (EVar "m") (EApp (EVar "preludeIfEmpty") (EApp (EVar "ownerId") (EVar "owner")))))
+(DFunDef false "homeOwnedBy" ((PVar "owner") (PCon "DeclaredIn" (PVar "m"))) (EBinOp "==" (EVar "m") (EApp (EVar "ownerId") (EVar "owner"))))
 (DFunDef false "homeOwnedBy" ((PCon "UserModule" PWild) (PCon "StdlibShared" PWild)) (EVar "False"))
 (DFunDef false "homeOwnedBy" ((PCon "StdlibModule" PWild) (PCon "StdlibShared" PWild)) (EVar "True"))
 (DTypeSig false "tyHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Home")))))
 (DFunDef false "tyHeads" ((PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "tyConName")) (EVar "tyConOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (EVar "tyConName") (EVar "h")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "tyHeads" ((PCon "TyVar" PWild)) (EListLit))
 (DFunDef false "tyHeads" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EBinOp "++" (EApp (EVar "tyHeads") (EVar "f")) (EApp (EVar "tyHeads") (EVar "a"))))
-(DFunDef false "tyHeads" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "::" (ETuple (ELit (LString "->")) (EApp (EVar "DeclaredIn") (EVar "preludeHome"))) (EBinOp "++" (EApp (EVar "tyHeads") (EVar "a")) (EApp (EVar "tyHeads") (EVar "b")))))
-(DFunDef false "tyHeads" ((PCon "TyTuple" (PVar "ts"))) (EBinOp "::" (ETuple (ELit (LString "(,)")) (EApp (EVar "DeclaredIn") (EVar "preludeHome"))) (EApp (EApp (EVar "flatMap") (EVar "tyHeads")) (EVar "ts"))))
+(DFunDef false "tyHeads" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "::" (ETuple (ELit (LString "->")) (EApp (EVar "DeclaredIn") (EVar "preludeModuleId"))) (EBinOp "++" (EApp (EVar "tyHeads") (EVar "a")) (EApp (EVar "tyHeads") (EVar "b")))))
+(DFunDef false "tyHeads" ((PCon "TyTuple" (PVar "ts"))) (EBinOp "::" (ETuple (ELit (LString "(,)")) (EApp (EVar "DeclaredIn") (EVar "preludeModuleId"))) (EApp (EApp (EVar "flatMap") (EVar "tyHeads")) (EVar "ts"))))
 (DFunDef false "tyHeads" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "tyHeads") (EVar "t")))
 (DFunDef false "tyHeads" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "tyHeads") (EVar "t")))
 (DFunDef false "tyHeads" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyHeads") (EVar "t")))
@@ -206,6 +196,7 @@ declaredAmong _ (StdlibShared _) = False
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
+(DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
 (DData Public "ImplOwner" () ((variant "UserModule" (ConPos (TyCon "String"))) (variant "StdlibModule" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "ImplOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UserModule" (PVar "$der$a0")) (PCon "UserModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StdlibModule" (PVar "$der$a0")) (PCon "StdlibModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -216,11 +207,6 @@ declaredAmong _ (StdlibShared _) = False
 (DData Public "ImplPlacement" () ((variant "PlacedByIface" (ConPos)) (variant "PlacedByType" (ConPos (TyCon "String"))) (variant "Orphan" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "ImplPlacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlacedByIface") (PCon "PlacedByIface")) () (EVar "True")) (arm (PTuple (PCon "PlacedByType" (PVar "$der$a0")) (PCon "PlacedByType" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Orphan" (PVar "$der$a0")) (PCon "Orphan" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ImplPlacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlacedByIface") () (ELit (LString "PlacedByIface"))) (arm (PCon "PlacedByType" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PlacedByType ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Orphan" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Orphan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DTypeSig false "preludeHome" (TyCon "String"))
-(DFunDef false "preludeHome" () (ELit (LString "core")))
-(DTypeSig false "preludeIfEmpty" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "preludeIfEmpty" ((PLit (LString ""))) (EVar "preludeHome"))
-(DFunDef false "preludeIfEmpty" ((PVar "m")) (EVar "m"))
 (DTypeSig true "builtinTypeHome" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LString "u8"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LString "u16"))))
@@ -237,19 +223,19 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "homeName" ((PCon "DeclaredIn" (PVar "m"))) (EVar "m"))
 (DFunDef false "homeName" ((PCon "StdlibShared" (PVar "m"))) (EVar "m"))
 (DTypeSig false "originHome" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "Home")))))
-(DFunDef false "originHome" (PWild (PCon "OriginModule" (PVar "m"))) (EApp (EVar "Some") (EApp (EVar "DeclaredIn") (EApp (EVar "preludeIfEmpty") (EVar "m")))))
-(DFunDef false "originHome" ((PVar "name") (PCon "OriginBuiltin")) (EApp (EVar "Some") (EMatch (EApp (EVar "builtinTypeHome") (EVar "name")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "StdlibShared") (EVar "m"))) (arm (PCon "None") () (EApp (EVar "DeclaredIn") (EVar "preludeHome"))))))
+(DFunDef false "originHome" (PWild (PCon "OriginModule" (PVar "m"))) (EApp (EVar "Some") (EApp (EVar "DeclaredIn") (EVar "m"))))
+(DFunDef false "originHome" ((PVar "name") (PCon "OriginBuiltin")) (EApp (EVar "Some") (EMatch (EApp (EVar "builtinTypeHome") (EVar "name")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "StdlibShared") (EVar "m"))) (arm (PCon "None") () (EApp (EVar "DeclaredIn") (EVar "preludeModuleId"))))))
 (DFunDef false "originHome" (PWild PWild) (EVar "None"))
 (DTypeSig false "homeOwnedBy" (TyFun (TyCon "ImplOwner") (TyFun (TyCon "Home") (TyCon "Bool"))))
-(DFunDef false "homeOwnedBy" ((PVar "owner") (PCon "DeclaredIn" (PVar "m"))) (EBinOp "==" (EVar "m") (EApp (EVar "preludeIfEmpty") (EApp (EVar "ownerId") (EVar "owner")))))
+(DFunDef false "homeOwnedBy" ((PVar "owner") (PCon "DeclaredIn" (PVar "m"))) (EBinOp "==" (EVar "m") (EApp (EVar "ownerId") (EVar "owner"))))
 (DFunDef false "homeOwnedBy" ((PCon "UserModule" PWild) (PCon "StdlibShared" PWild)) (EVar "False"))
 (DFunDef false "homeOwnedBy" ((PCon "StdlibModule" PWild) (PCon "StdlibShared" PWild)) (EVar "True"))
 (DTypeSig false "tyHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Home")))))
 (DFunDef false "tyHeads" ((PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "tyConName")) (EVar "tyConOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (EVar "tyConName") (EVar "h")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "tyHeads" ((PCon "TyVar" PWild)) (EListLit))
 (DFunDef false "tyHeads" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EBinOp "++" (EApp (EVar "tyHeads") (EVar "f")) (EApp (EVar "tyHeads") (EVar "a"))))
-(DFunDef false "tyHeads" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "::" (ETuple (ELit (LString "->")) (EApp (EVar "DeclaredIn") (EVar "preludeHome"))) (EBinOp "++" (EApp (EVar "tyHeads") (EVar "a")) (EApp (EVar "tyHeads") (EVar "b")))))
-(DFunDef false "tyHeads" ((PCon "TyTuple" (PVar "ts"))) (EBinOp "::" (ETuple (ELit (LString "(,)")) (EApp (EVar "DeclaredIn") (EVar "preludeHome"))) (EApp (EApp (EDictApp "flatMap") (EVar "tyHeads")) (EVar "ts"))))
+(DFunDef false "tyHeads" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "::" (ETuple (ELit (LString "->")) (EApp (EVar "DeclaredIn") (EVar "preludeModuleId"))) (EBinOp "++" (EApp (EVar "tyHeads") (EVar "a")) (EApp (EVar "tyHeads") (EVar "b")))))
+(DFunDef false "tyHeads" ((PCon "TyTuple" (PVar "ts"))) (EBinOp "::" (ETuple (ELit (LString "(,)")) (EApp (EVar "DeclaredIn") (EVar "preludeModuleId"))) (EApp (EApp (EDictApp "flatMap") (EVar "tyHeads")) (EVar "ts"))))
 (DFunDef false "tyHeads" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "tyHeads") (EVar "t")))
 (DFunDef false "tyHeads" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "tyHeads") (EVar "t")))
 (DFunDef false "tyHeads" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyHeads") (EVar "t")))

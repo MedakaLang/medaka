@@ -25,7 +25,6 @@ contextIn : Map String (List VecObl) -> String -> List VecObl
 ctorSpelling : GraphCtx -> String -> List String -> String -> String
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declOwnedBy : String -> String -> TyConOrigin -> Bool
-declaredFnNames : List Decl -> Map String Unit
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
 exportedRootCells : Map String Unit -> List (String, Scheme) -> Map Int Unit

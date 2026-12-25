@@ -698,7 +698,7 @@ methodReturnResolutionMutationProbe _ =
       (TyFun (tyConBuiltin "Unit" None) (TyVar "a"))
   let ownedRow = methodRowOf mctx ownedDecl
   let ownedImpl = methodReturnProbeImpl "return-owner" "Owner"
-  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv [ownedImpl]
+  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv "m" [ownedImpl]
   let request = methodReturnProbeRequest mctx ownedRow
   let resolution = solveExactReturnOnce (siteFor mctx) request
   let valid = methodReturnResolutionValid mctx request resolution

@@ -15,9 +15,9 @@ argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind)
 bindingDeclared : TcEnv -> String -> Option CDeclared
 bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
 buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> List DeclEnvModule -> ClassEnv -> ClassEnv
-buildFlatImplEnv : List Decl -> ImplEnv
+buildFlatImplEnv : String -> List Decl -> ImplEnv
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
-buildImplUniverse : List Decl -> ImplUniverse
+buildImplUniverse : String -> List Decl -> ImplUniverse
 builtinClassName : BuiltinClass -> String
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOrigin : GraphCtx -> BuiltinClass -> TyConOrigin
@@ -309,7 +309,6 @@ passesHead : Ty -> Bool
 passesHeadIn : Ty -> Bool
 publicDataDecl : Decl -> Bool
 publicDataDecls : List Decl -> List Decl
-qualKey : String -> String -> (String, String)
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
 reachesOrd : String -> DeclEnvs -> Int -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo

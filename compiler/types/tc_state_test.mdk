@@ -145,7 +145,7 @@ test "a blank record names its module and an initial one names none" =
   let initial = initialModuleCtx g
   expectAll [
     expectEqual "some.module" named.mcCells.currentModuleRef.value,
-    expectEqual "" initial.mcCells.currentModuleRef.value,
+    expectEqual "core" initial.mcCells.currentModuleRef.value,
     expectEqual [] (errorMessages named),
   ]
 

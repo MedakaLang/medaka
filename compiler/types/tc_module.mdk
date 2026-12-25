@@ -85,16 +85,26 @@ import types.tc_scope.{
   withoutAliasRows, isAliasRowName, aliasConstraintEntries,
   aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
   declCtorNamed, importedMemberBindingNames, insertCtorPop, insertRecordPop,
-  isPreludeMid, nameableIfaceMethodSet, nameableIfaceRows,
-  reportAmbiguousImportsIn, resolveMemberRows, schemeOblEntriesFor
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
+  resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
   monoUnboundIds, schemeMono, tconBuiltin, tconUnresolved, unquantifiedAuthIds
 }
 import support.util.{
-  allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
-  listLen, orElseOpt, reverseL, zipL
+  allList,
+  anyList,
+  contains,
+  dedupBy,
+  filterList,
+  isEmptyL,
+  isNonEmptyL,
+  listLen,
+  orElseOpt,
+  reverseL,
+  zipL,
+  preludeModuleId,
 }
 import types.tc_occurrence.{argDispatchIndicesById}
 import types.tc_init.{
@@ -241,18 +251,12 @@ mapLocalSchemes mctx = map (b => (
 --     Num→Eq module orders retain both identities without allowing a later duplicate
 --     declaration to replace an earlier one.
 seedBuiltinClasses : GraphCtx -> String -> List Decl -> Unit
--- Both spellings of the prelude's module id are tested, for the same reason
--- `declEnvsOrdOf` indexes it twice: the export index `meExports`
--- keys the prelude under `"core"`, but the `mid` `graphPreamble`
--- actually PASSES for the core pass is `""` on both output selections
--- (`GOutDiags`: `checkModuleFull` → `checkModuleFullImpl ""`;
--- `GOutTrees`: `elabModuleStamp ""`).  Testing
--- only `"core"` would silently never fire on either selection — and the miss is silent
--- because an unseeded table yields `OriginUnresolved`, i.e. a `TkBare` goal key against
+-- A prelude pass that did not seed the table would be silent here:
+-- an unseeded table yields `OriginUnresolved`, i.e. a `TkBare` goal key against
 -- `TkIdent` impls: a false REJECT of the prelude, which is the #1112 prototype's
 -- 634-diagnostic signature.
 seedBuiltinClasses gctx mid prog =
-  if isPreludeMid mid then
+  if mid == preludeModuleId then
     let seeded = builtinClassesOf prog
     gctx.crossRun.builtinClassesRef :=
       BuiltinClasses { seeded | bcPreludeSeeded = isNonEmptyL prog }
@@ -777,7 +781,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
         (importerDefiners gctx mid)
         prog
         gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value))
-    (selfDeclMask mid prog)
+    (selfDeclMask prog)
     gctx.crossRun.crossModuleFunPredicateSlotsRef.value
   setFunConstraintDeclared
     mctx.mcCells
@@ -979,7 +983,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
       (isAliasRowName prog)
       (funSlotTableAfterPass
         mctx
-        (declaredFnNames prog)
+        (selfDeclMask prog)
         gctx.crossRun.crossModuleFunPredicateSlotsRef.value)
   gctx.crossRun.crossModuleFunPredicateSlotsQualRef :=
     attributeModuleEntries mid prog mctx.mcCells.funPredicateSlotsRef.value
@@ -2229,7 +2233,8 @@ checkModuleFull : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
   (ModuleBindings, List Decl, ModuleCtx)
-checkModuleFull prev seedVars prog = elabModuleStamp prev "" seedVars prog prog
+checkModuleFull prev seedVars prog =
+  elabModuleStamp prev preludeModuleId seedVars prog prog
 
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
@@ -2428,14 +2433,15 @@ seedRows mctx coreContexts =
 
 -- A name an import binds takes the context that import supplies, and none when it
 -- supplies none, unless what it denotes is a prelude function (a rename, or a hub's
--- re-export), which the qual tables key under the definer `""`.
+-- re-export).
 seedContext : ModuleCtx ->
   ModuleSeed ->
   OrdMap (List VecObl) ->
   String ->
   List VecObl
 seedContext mctx seed coreContexts n = match qualConstraintKey mctx n
-  Some ("", origin) => contextIn coreContexts origin
+  Some (definer, origin) if definer == preludeModuleId =>
+    contextIn coreContexts origin
   _ =>
     if omHasKey n seed.msImportedNames then
       contextIn mctx.mcCells.importedSchemeOblsRef.value n
@@ -2813,8 +2819,7 @@ declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
 -- The graph is what supplies the missing member list, and it is already built and
 -- already keyed by module id: `declEnvsRef.deModules`.  On the Flat/loader-less paths
 -- that envelope is EMPTY, so the wildcard rows are empty and this is byte-identically
--- today's behaviour — the same fail-closed-on-absent-identity discipline
--- `selfDeclArities` takes for `mid == ""`.
+-- today's behaviour.
 --
 -- Order and shadowing.  Named-form rows come FIRST (every reader is first-match), and a
 -- wildcard row is dropped when the name is already spoken for: by a named import in
@@ -2872,8 +2877,8 @@ importDefinersOf gctx mid prog0 =
 -- An unconstrained prelude function needs no row: no call to it takes a dictionary.
 preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
 preludeDefinerRows gctx mid = match gctx.markSetsRef.value
-  Some ms if not (isPreludeMid mid) =>
-    map (n => (n, ("core", n))) (preludeDictNamesIn ms mid)
+  Some ms if mid /= preludeModuleId =>
+    map (n => (n, (preludeModuleId, n))) (preludeDictNamesIn ms mid)
   _ => []
 
 -- one precedence TIER of the walk above — [wild] selects the wildcard-form rows or the
@@ -2917,8 +2922,7 @@ useDefinerRows defs wild path =
 -- table is silent about every dependency, and a named import must keep contributing its
 -- row (attributed to the SPELLED module, which is what it contributed before this
 -- derivation existed) rather than vanish.  The wildcard form has no such fallback — it
--- cannot enumerate without the graph — which is the same fail-closed-on-absent-identity
--- discipline `selfDeclArities` takes for `mid == ""`.
+-- cannot enumerate without the graph.
 memberDefinerRow : String ->
   List (String, (String, String)) ->
   (String, String) ->
@@ -3004,11 +3008,11 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
             declEnvsHere)
       |> spelledFor gctx mid (moduleAliases prog)
   -- The interface prefix includes the current module in declaration order.
-  -- #749: thread the REAL module id (not "") so this module's constrained fns are
+  -- #749: thread the REAL module id so this module's constrained fns are
   -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
-  -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  With mid=""
-  -- every module attributed under "", so qualConstraintFor (which keys by the import's
-  -- real source module via currentImportDefinersRef) always MISSED for a user-module
+  -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  Under
+  -- any other id qualConstraintFor (which keys by the import's
+  -- real source module via currentImportDefinersRef) misses for a user-module
   -- constrained callee → declaredCrossModuleObls dropped its obligation → `check`
   -- false-greened on `p.f Z` (Display Z missing) while run/build rejected (the #673
   -- residual #738 fixed only for the prelude/core coreSchemeObligationsRef flow).  The
@@ -3114,12 +3118,8 @@ mainSpellingsOf mctx envs marked =
 -- puts back the same rows through `funSlotTableAfterPass`.
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 selfNameRows prog old =
-  let own = declaredFnNames prog
+  let own = selfDeclMask prog
   filterList (e => omHasKey (fst e) own) old
-
--- The names of the functions [prog] declares at top level.
-declaredFnNames : List Decl -> OrdMap Unit
-declaredFnNames prog = namesToSet (declTopFnNames prog) omEmpty
 
 -- attribute each fn DEFINED in [prog] that carries a per-fn table entry to [mid] —
 -- the source-exact `(mid, name)` key every cross-module fn table is read under.
@@ -3278,9 +3278,8 @@ elabModuleStamp prev mid seedVars implDecls prog =
     prog
     (preludeStepOf mid seed)
 
--- The core pass's initialisation step: the prelude's order alone, under its mangle id
--- `core`, as `initStepOf` makes a module's.  The core pass runs neither rule (I2, I3)
--- on the prelude.  [mid] is the pass's module id; a module that is not the prelude has
+-- The core pass's initialisation step: the prelude's order alone, as `initStepOf`
+-- makes a module's.  The core pass runs neither rule (I2, I3) on the prelude.  [mid] is the pass's module id; a module that is not the prelude has
 -- no step here.
 preludeStepOf : String ->
   ModuleSeed ->
@@ -3289,11 +3288,11 @@ preludeStepOf : String ->
   ModuleCtx ->
   Option InitStep
 preludeStepOf mid seed bindings marked mctx =
-  if isPreludeMid mid then
+  if mid == preludeModuleId then
     Some
       (initStepOf
         OrderOnly
-        "core"
+        mid
         seed
         bindings
         marked

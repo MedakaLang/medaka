@@ -213,6 +213,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
   zipL,
+  preludeModuleId,
 }
 import list.{drop, filterMap, findMap, get, mapWithIndex, zipWith}
 import string.{join}
@@ -3388,7 +3389,7 @@ checkImplOrphans mctx mid env cur =
     (ieRowsOwnedBy cur env)
 
 -- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
--- flat-entry fact, and `""` is the prelude's own pass.  Any other id is a loaded
+-- flat-entry fact, and the prelude is the stdlib's.  Any other id is a loaded
 -- module, owned by the stdlib iff the drive lists it (`driveInputsFor`).
 implOwnerOf : GraphCtx -> String -> ImplOwner
 implOwnerOf gctx mid =
@@ -3397,7 +3398,7 @@ implOwnerOf gctx mid =
     if mid == "__user__" then
       config.tcFlatEntryIsStdlib
     else
-      mid == "" || omHasKey mid config.tcStdlibOwned
+      mid == preludeModuleId || omHasKey mid config.tcStdlibOwned
   if owned then StdlibModule mid else UserModule mid
 
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
