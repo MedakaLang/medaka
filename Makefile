@@ -18,6 +18,11 @@ export TMPDIR := $(shell mkdir -p $(MEDAKA_SCRATCH) 2>/dev/null && echo $(MEDAKA
 # compiler/tools/run_cache_test.mdk clears this for the runs it spawns.
 export MEDAKA_NO_RUN_CACHE ?= 1
 
+# Nor may a test or gate that grades what `medaka check` says of a program be
+# served a module an earlier check kept in that directory.
+# compiler/driver/module_store_test.mdk clears this for the checks it spawns.
+export MEDAKA_NO_CHECK_STORE ?= 1
+
 .PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight preflight-inlang ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census lint-expiry-census
 
 ## medaka  — build the native `medaka` CLI.

@@ -210,6 +210,10 @@ export MEDAKA_EMITTER="${MEDAKA_EMITTER:-$ROOT/medaka_emitter}"
 # which clears this for the runs it spawns. An explicit value still wins.
 export MEDAKA_NO_RUN_CACHE="${MEDAKA_NO_RUN_CACHE-1}"
 
+# The same holds of `medaka check` and the modules an earlier check kept there
+# (compiler/driver/module_store_test.mdk has the store's tests).
+export MEDAKA_NO_CHECK_STORE="${MEDAKA_NO_CHECK_STORE-1}"
+
 # ── Worker mode: run one gate, record its status ──────────────────────────────
 if [ "${1:-}" = "--run-one" ]; then
   g="$2"

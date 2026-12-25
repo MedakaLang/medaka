@@ -1,0 +1,23 @@
+#!/bin/sh
+# ord_emit.sh <tree> <label>: the tree's emitter over private stores: fill, then a hub body
+# edit with no new binder, then one that adds a binder; the modules each emission typechecked.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+T=$1; L=$2; P=$S/chk/ord-$L; BIN=$T/medaka
+mkdir -p $P/m $P/u
+run() { # <name>
+  _d=$P/$1; mkdir -p "$_d/units"; cd $T
+  t0=$(date +%s%N)
+  env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$_d/units MEDAKA_UNIT_STORE=$P/u MEDAKA_UNIT_COMPILER=ord-$L \
+    MEDAKA_MODULE_STORE=$P/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=2 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    MEDAKA_STAGE_COUNTS=1 \
+    nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $_d/out.ll 2> $_d/err
+  echo "$L $1: rc=$? $(( ($(date +%s%N) - t0) / 1000000 )) ms; $(grep 'typecheck.module\|modstore.write\|modstore.hit' $_d/err | tr '\t' ' ' | tr '\n' ';'); $(grep '^units:' $_d/err | head -1 | cut -c1-120)"
+}
+python3 -I $S/chk/ord_edit.py "$T" undo
+run fill
+python3 -I $S/chk/ord_edit.py "$T" a
+run nobinder
+python3 -I $S/chk/ord_edit.py "$T" b
+run binder
+python3 -I $S/chk/ord_edit.py "$T" undo
