@@ -347,6 +347,7 @@ wPat w (PRec name origin fields rest) =
   wOrigin w origin
   wList wRecField w fields
   wBool w rest
+wPat w (PLoc _ inner) = wPat w inner
 wPat w (PAnn inner ty) =
   wInt w 11
   wPat w inner

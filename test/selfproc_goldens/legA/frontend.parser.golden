@@ -179,6 +179,7 @@ guardArmsLoop : ParserE <> (List GuardArm)
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
 guardBind : Pat -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
+headSpan : Pat -> Loc -> Loc
 identNameFor : Token -> ParserE <> String
 identNameP : ParserE <> String
 ifConditionOnItsLine : String
@@ -483,6 +484,7 @@ pipeLevel : Int
 pipeTail : ParserE <> (List String)
 pipeTailFor : Token -> ParserE <> (List String)
 placeOfToken : ParseContext -> Int -> OpPlace
+placedAt : ParseContext -> Int -> PR Pat -> PR Pat
 plainName : Expr -> Option String
 postfixChain : Expr -> ParserE <> Expr
 postfixTail : Expr -> ParserE <> Expr
@@ -547,6 +549,7 @@ sliceHi : Expr -> Expr -> Bool -> ParserE <> Expr
 spanDeclThenNoise : ParserE <> (Decl, Int, Int)
 spineBinds : Ty -> Bool
 spineHead : Expr -> Expr
+spineHeadLoc : List Expr -> Loc
 spineList : Expr -> List Expr
 spineOnto : Expr -> List Expr -> List Expr
 startsClauseBody : Token -> Bool

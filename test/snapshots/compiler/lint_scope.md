@@ -306,7 +306,7 @@ patNames (PCon n _ ps) = n :: flatMap patNames ps
 patNames (PCons a b) = patNames a ++ patNames b
 patNames (PTuple ps) = flatMap patNames ps
 patNames (PList ps) = flatMap patNames ps
-patNames (PAs _ _ _ p) = patNames p
+patNames (PAs _ _ _ p | PLoc _ p) = patNames p
 patNames (POr ps) = flatMap patNames ps
 patNames (PRec n _ fields _) = n :: flatMap recFieldNames fields
 patNames (PAnn p ty) = patNames p ++ tyNames ty
@@ -429,7 +429,7 @@ patNameSites (PAs x l _ p) = NameSite x l SiteAs :: patNameSites p
 patNameSites (POr ps) = flatMap patNameSites ps
 patNameSites (PRng _ _ _) = []
 patNameSites (PRec _ _ fields _) = flatMap recFieldNameSites fields
-patNameSites (PAnn p _) = patNameSites p
+patNameSites (PAnn p _ | PLoc _ p) = patNameSites p
 
 recFieldNameSites : RecPatField -> List NameSite
 recFieldNameSites (RecPatField name l _ None) = [NameSite name l SitePun]
@@ -796,7 +796,7 @@ walkAssign w scope loc x e =
 (DFunDef false "patNames" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "a")) (EApp (EVar "patNames") (EVar "b"))))
 (DFunDef false "patNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
-(DFunDef false "patNames" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patNames") (EVar "p")))
+(DFunDef false "patNames" ((POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patNames") (EVar "p")))
 (DFunDef false "patNames" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PRec" (PVar "n") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "flatMap") (EVar "recFieldNames")) (EVar "fields"))))
 (DFunDef false "patNames" ((PCon "PAnn" (PVar "p") (PVar "ty"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "p")) (EApp (EVar "tyNames") (EVar "ty"))))
@@ -857,7 +857,7 @@ walkAssign w scope loc x e =
 (DFunDef false "patNameSites" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PRng" PWild PWild PWild)) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "recFieldNameSites")) (EVar "fields")))
-(DFunDef false "patNameSites" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patNameSites") (EVar "p")))
+(DFunDef false "patNameSites" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patNameSites") (EVar "p")))
 (DTypeSig false "recFieldNameSites" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "recFieldNameSites" ((PCon "RecPatField" (PVar "name") (PVar "l") PWild (PCon "None"))) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "name")) (EVar "l")) (EVar "SitePun"))))
 (DFunDef false "recFieldNameSites" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patNameSites") (EVar "p")))
@@ -1058,7 +1058,7 @@ walkAssign w scope loc x e =
 (DFunDef false "patNames" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "a")) (EApp (EVar "patNames") (EVar "b"))))
 (DFunDef false "patNames" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
-(DFunDef false "patNames" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patNames") (EVar "p")))
+(DFunDef false "patNames" ((POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patNames") (EVar "p")))
 (DFunDef false "patNames" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps")))
 (DFunDef false "patNames" ((PCon "PRec" (PVar "n") PWild (PVar "fields") PWild)) (EBinOp "::" (EVar "n") (EApp (EApp (EDictApp "flatMap") (EVar "recFieldNames")) (EVar "fields"))))
 (DFunDef false "patNames" ((PCon "PAnn" (PVar "p") (PVar "ty"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "p")) (EApp (EVar "tyNames") (EVar "ty"))))
@@ -1119,7 +1119,7 @@ walkAssign w scope loc x e =
 (DFunDef false "patNameSites" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))
 (DFunDef false "patNameSites" ((PCon "PRng" PWild PWild PWild)) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "recFieldNameSites")) (EVar "fields")))
-(DFunDef false "patNameSites" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patNameSites") (EVar "p")))
+(DFunDef false "patNameSites" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patNameSites") (EVar "p")))
 (DTypeSig false "recFieldNameSites" (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "NameSite"))))
 (DFunDef false "recFieldNameSites" ((PCon "RecPatField" (PVar "name") (PVar "l") PWild (PCon "None"))) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "name")) (EVar "l")) (EVar "SitePun"))))
 (DFunDef false "recFieldNameSites" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patNameSites") (EVar "p")))

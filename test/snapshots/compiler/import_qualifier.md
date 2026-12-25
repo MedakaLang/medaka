@@ -353,7 +353,7 @@ patHeads cands acc (PCons a b) = patHeads cands (patHeads cands acc a) b
 patHeads cands acc (PTuple ps) = patsHeads cands acc ps
 patHeads cands acc (PList ps) = patsHeads cands acc ps
 patHeads cands acc (POr ps) = patsHeads cands acc ps
-patHeads cands acc (PAs _ _ _ p) = patHeads cands acc p
+patHeads cands acc (PAs _ _ _ p | PLoc _ p) = patHeads cands acc p
 patHeads cands acc (PAnn p t) = tyHeads cands (patHeads cands acc p) t
 patHeads _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = acc
 
@@ -502,7 +502,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EApp (EVar "patsHeads") (EVar "cands")) (EVar "acc")) (EVar "ps")))
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PList" (PVar "ps"))) (EApp (EApp (EApp (EVar "patsHeads") (EVar "cands")) (EVar "acc")) (EVar "ps")))
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "POr" (PVar "ps"))) (EApp (EApp (EApp (EVar "patsHeads") (EVar "cands")) (EVar "acc")) (EVar "ps")))
-(DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
+(DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EApp (EVar "tyHeads") (EVar "cands")) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p"))) (EVar "t")))
 (DFunDef false "patHeads" (PWild (PVar "acc") (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "acc"))
 (DTypeSig false "recFieldHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -643,7 +643,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EApp (EVar "patsHeads") (EVar "cands")) (EVar "acc")) (EVar "ps")))
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PList" (PVar "ps"))) (EApp (EApp (EApp (EVar "patsHeads") (EVar "cands")) (EVar "acc")) (EVar "ps")))
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "POr" (PVar "ps"))) (EApp (EApp (EApp (EVar "patsHeads") (EVar "cands")) (EVar "acc")) (EVar "ps")))
-(DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
+(DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p")))
 (DFunDef false "patHeads" ((PVar "cands") (PVar "acc") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EApp (EVar "tyHeads") (EVar "cands")) (EApp (EApp (EApp (EVar "patHeads") (EVar "cands")) (EVar "acc")) (EVar "p"))) (EVar "t")))
 (DFunDef false "patHeads" (PWild (PVar "acc") (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild))) (EVar "acc"))
 (DTypeSig false "recFieldHeads" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RecPatField") (TyApp (TyCon "List") (TyCon "String"))))))

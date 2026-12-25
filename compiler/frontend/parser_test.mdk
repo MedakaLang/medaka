@@ -6,7 +6,7 @@
 
 import frontend.ast.{
   Expr(..), Decl(..), Attr(..), Loc(..), Section(..), Pat(..), Arm(..), Lit(..),
-  stripLocE
+  RecPatField(..), DoStmt(..), patLoc, stripLocE
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.parse_engine.{
@@ -1290,6 +1290,94 @@ test "alternatives nest in parentheses, tuples and as-patterns" =
   (1 | 2, _) => 2
   q@(1 | 2) => 3
   A x | B x if x > 0 => 4
+""")
+
+-- Each pattern of [p] that has a place, outermost first, as its start and end column
+-- counted from [base].
+patSpans : Int -> Pat -> List (Int, Int)
+patSpans base p =
+  let here = match patLoc p
+    Some (Loc _ _ col _ endCol) => [(col - base, endCol - base)]
+    None => []
+  let inside = match p
+    PLoc _ q => innerPats q
+    _ => innerPats p
+  here ++ flatMap (patSpans base) inside
+
+innerPats : Pat -> List Pat
+innerPats (PCon _ _ ps | PTuple ps | PList ps | POr ps) = ps
+innerPats (PCons h t) = [h, t]
+innerPats (PAs _ _ _ p | PAnn p _ | PLoc _ p) = [p]
+innerPats (PRec _ _ fields _) =
+  flatMap ((RecPatField _ _ _ sub) => toList sub) fields
+innerPats (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+
+-- The pattern [src] writes after `f` as a clause parameter, a lambda's parameter,
+-- a `match` arm and a do-bind.
+patsOf : String -> List (Int, Pat)
+patsOf src =
+  flatMap
+    (d => match d
+      DFunDef _ _ [p] _ _ _ => [(2, p)]
+      DFunDef _ _ [] e _ _ => match stripLocE e
+        ELam [p] _ => [(4, p)]
+        EMatch _ [Arm p _ _] => [(2, p)]
+        EDo _ ((DoBind p _) :: _) => [(2, p)]
+        _ => []
+      _ => [])
+    (parseLocated
+      """f \{src} = 0
+f = \{src} => 0
+f = match x
+  \{src} => 0
+f = do
+  \{src} <- x
+  y
+""")
+
+test "a pattern is placed at its head's name or its whole text, wherever it is written" =
+  expectEach
+    (map
+      ((src, spans) => (
+        src,
+        expectEqual
+          [spans, spans, spans, spans]
+          (map ((base, p) => patSpans base p) (patsOf src)),
+      ))
+      [
+        ("(Some x)", [(1, 5), (6, 7)]),
+        ("(Mo.Some _)", [(1, 8), (9, 10)]),
+        ("(P { a = 12, b })", [(1, 2), (9, 11)]),
+        ("(x, 12)", [(0, 7), (1, 2), (4, 6)]),
+        ("[_, None]", [(0, 9), (1, 2), (4, 8)]),
+      ])
+
+-- A lambda's parameter and a do-bind's pattern are read as expressions, where an
+-- operator between parentheses has the span of the parentheses.
+test "a cons or an or-pattern is placed with its parentheses where it is read as an expression" =
+  let places src outer inner =
+    expectEqual
+      (map (:: inner) [
+        outer,
+        (0, stringLength src),
+        outer,
+        (0, stringLength src),
+      ])
+      (map ((base, p) => patSpans base p) (patsOf src))
+  expectEach [
+    (
+      "a cons",
+      places "(Some x :: [])" (1, 13) [(1, 5), (6, 7), (11, 13)],
+    ),
+    ("alternatives", places "(1 | 2)" (1, 6) [(1, 2), (5, 6)]),
+  ]
+
+test "a pattern of an unlocated parse has no place" =
+  expectEqual
+    ["(Some 1)", "(x :: _)"]
+    (matchArmShapes """x = match n
+  Some 1 => 1
+  x :: _ => 2
 """)
 
 test "a nested or-pattern flattens into its parent" =

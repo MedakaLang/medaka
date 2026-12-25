@@ -406,6 +406,7 @@ patShapeOk : Pat -> Bool
 patShapeOk (PVar _ _ _) = True
 patShapeOk PWild = True
 patShapeOk (PTuple ps) = allList patShapeOk ps
+patShapeOk (PLoc _ p) = patShapeOk p
 patShapeOk (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PAs _ _ _ _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   False
 

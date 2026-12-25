@@ -84,6 +84,7 @@ headTyconMono : Mono -> Option HeadKey
 headTyconNameMono : Mono -> Option String
 headTyconTy : Ty -> Option HeadKey
 headVarRootOf : Mono -> Option HeadVarRoot
+headsClash : Mono -> Mono -> Bool
 headsUnifier : GraphCtx -> Map String Unit -> List Mono -> List Mono -> Option (Ref (List (Int, Mono)))
 idsInEveryMember : List Mono -> List Int -> List Int
 implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
@@ -189,6 +190,7 @@ sigCellsOf : Map String Unit -> List (Ref Tyvar) -> List (Ref Tyvar)
 sigRigidBindings : Map String Unit -> List (Ref Tyvar) -> List (Int, Mono)
 sigStandIn : Ref Tyvar -> String
 sigTvarIds : List Mono -> List Int
+spineArgs : Mono -> List Mono
 spineHead : Mono -> Mono
 spineHeadMono : Mono -> Mono
 spineHeadsClash : Mono -> Mono -> Bool

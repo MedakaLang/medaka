@@ -83,7 +83,7 @@ patSize (PCons h t) = 1 + patSize h + patSize t
 patSize (PTuple ps | PList ps | POr ps) = fold (acc p => acc + patSize p) 1 ps
 patSize (PAs _ _ _ p) = patSize p
 patSize (PRec _ _ _ _) = 1
-patSize (PAnn p _) = patSize p
+patSize (PAnn p _ | PLoc _ p) = patSize p
 
 -- The pattern of an arm.
 export
@@ -211,7 +211,7 @@ overParts (e :: rest) i done use =
 (DFunDef false "patSize" ((POr (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")) (PCon "POr" (PVar "ps")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EBinOp "+" (EVar "acc") (EApp (EVar "patSize") (EVar "p"))))) (ELit (LInt 1))) (EVar "ps")))
 (DFunDef false "patSize" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patSize") (EVar "p")))
 (DFunDef false "patSize" ((PCon "PRec" PWild PWild PWild PWild)) (ELit (LInt 1)))
-(DFunDef false "patSize" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patSize") (EVar "p")))
+(DFunDef false "patSize" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patSize") (EVar "p")))
 (DTypeSig true "carmPat" (TyFun (TyCon "CArm") (TyCon "Pat")))
 (DFunDef false "carmPat" ((PCon "CArm" (PVar "pat") PWild PWild)) (EVar "pat"))
 (DFunDef false "carmPat" ((PCon "CArmAlt" (PVar "pat") PWild PWild)) (EVar "pat"))
@@ -273,7 +273,7 @@ overParts (e :: rest) i done use =
 (DFunDef false "patSize" ((POr (PCon "PTuple" (PVar "ps")) (PCon "PList" (PVar "ps")) (PCon "POr" (PVar "ps")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EBinOp "+" (EVar "acc") (EApp (EVar "patSize") (EVar "p"))))) (ELit (LInt 1))) (EVar "ps")))
 (DFunDef false "patSize" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patSize") (EVar "p")))
 (DFunDef false "patSize" ((PCon "PRec" PWild PWild PWild PWild)) (ELit (LInt 1)))
-(DFunDef false "patSize" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "patSize") (EVar "p")))
+(DFunDef false "patSize" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patSize") (EVar "p")))
 (DTypeSig true "carmPat" (TyFun (TyCon "CArm") (TyCon "Pat")))
 (DFunDef false "carmPat" ((PCon "CArm" (PVar "pat") PWild PWild)) (EVar "pat"))
 (DFunDef false "carmPat" ((PCon "CArmAlt" (PVar "pat") PWild PWild)) (EVar "pat"))

@@ -615,7 +615,7 @@ mergeArgs (x :: xs) (y :: ys) = (if x == "_" then y else x) :: mergeArgs xs ys
 headArgName : Pat -> String
 headArgName (PVar v _ _) = v
 headArgName (PAs v _ _ _) = v
-headArgName (PAnn p _) = headArgName p
+headArgName (PAnn p _ | PLoc _ p) = headArgName p
 headArgName _ = "_"
 
 renderHead : String -> List String -> String
@@ -2352,7 +2352,7 @@ loadFailureText filename roots =
 (DTypeSig false "headArgName" (TyFun (TyCon "Pat") (TyCon "String")))
 (DFunDef false "headArgName" ((PCon "PVar" (PVar "v") PWild PWild)) (EVar "v"))
 (DFunDef false "headArgName" ((PCon "PAs" (PVar "v") PWild PWild PWild)) (EVar "v"))
-(DFunDef false "headArgName" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "headArgName") (EVar "p")))
+(DFunDef false "headArgName" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "headArgName") (EVar "p")))
 (DFunDef false "headArgName" (PWild) (ELit (LString "_")))
 (DTypeSig false "renderHead" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderHead" ((PVar "name") (PVar "args")) (EIf (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "_"))))) (EVar "args")) (ELit (LString "")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EVar "args")))))
@@ -2898,7 +2898,7 @@ loadFailureText filename roots =
 (DTypeSig false "headArgName" (TyFun (TyCon "Pat") (TyCon "String")))
 (DFunDef false "headArgName" ((PCon "PVar" (PVar "v") PWild PWild)) (EVar "v"))
 (DFunDef false "headArgName" ((PCon "PAs" (PVar "v") PWild PWild PWild)) (EVar "v"))
-(DFunDef false "headArgName" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "headArgName") (EVar "p")))
+(DFunDef false "headArgName" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "headArgName") (EVar "p")))
 (DFunDef false "headArgName" (PWild) (ELit (LString "_")))
 (DTypeSig false "renderHead" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderHead" ((PVar "name") (PVar "args")) (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "_"))))) (EVar "args")) (ELit (LString "")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EBinOp "::" (EVar "name") (EVar "args")))))

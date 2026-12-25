@@ -597,7 +597,7 @@ binderParams (PList ps) = flatMap binderParams ps
 binderParams (POr (p :: _)) = binderParams p
 binderParams (POr []) = []
 binderParams (PRec _ _ fields _) = flatMap fieldParams fields
-binderParams (PAnn p _) = binderParams p
+binderParams (PAnn p _ | PLoc _ p) = binderParams p
 binderParams PWild = []
 binderParams (PLit _) = []
 binderParams (PRng _ _ _) = []
@@ -831,7 +831,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "binderParams" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "POr" (PList))) (EListLit))
 (DFunDef false "binderParams" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "flatMap") (EVar "fieldParams")) (EVar "fields")))
-(DFunDef false "binderParams" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "binderParams") (EVar "p")))
+(DFunDef false "binderParams" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "PWild")) (EListLit))
 (DFunDef false "binderParams" ((PCon "PLit" PWild)) (EListLit))
 (DFunDef false "binderParams" ((PCon "PRng" PWild PWild PWild)) (EListLit))
@@ -1031,7 +1031,7 @@ liftStmts lf s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "binderParams" ((PCon "POr" (PCons (PVar "p") PWild))) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "POr" (PList))) (EListLit))
 (DFunDef false "binderParams" ((PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "fieldParams")) (EVar "fields")))
-(DFunDef false "binderParams" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "binderParams") (EVar "p")))
+(DFunDef false "binderParams" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "binderParams") (EVar "p")))
 (DFunDef false "binderParams" ((PCon "PWild")) (EListLit))
 (DFunDef false "binderParams" ((PCon "PLit" PWild)) (EListLit))
 (DFunDef false "binderParams" ((PCon "PRng" PWild PWild PWild)) (EListLit))

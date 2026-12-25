@@ -1,5 +1,5 @@
 # META
-source_lines=4183
+source_lines=4187
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -570,7 +570,7 @@ patMayFail : Pat -> Bool
 patMayFail PWild = False
 patMayFail (PVar _ _ _) = False
 patMayFail (PLit LUnit) = False
-patMayFail (PAs _ _ _ p) = patMayFail p
+patMayFail (PAs _ _ _ p | PLoc _ p) = patMayFail p
 patMayFail (PTuple ps) = anyList patMayFail ps
 patMayFail (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   True
@@ -615,6 +615,7 @@ treeablePat (PRng _ _ _) = True
 treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
 treeablePat (PAnn _ _) = False
+treeablePat (PLoc _ p) = treeablePat p
 
 -- Whether a leaf that selects this pattern must test it again: the matrix saw a
 -- wildcard where the pattern can still miss.
@@ -626,7 +627,7 @@ patNeedsGuard (PCon _ _ args) = anyList patNeedsGuard args
 patNeedsGuard (PCons h t) = patNeedsGuard h || patNeedsGuard t
 patNeedsGuard (PList ps) = anyList patNeedsGuard ps
 patNeedsGuard (PTuple ps) = anyList patNeedsGuard ps
-patNeedsGuard (PAs _ _ _ p) = patNeedsGuard p
+patNeedsGuard (PAs _ _ _ p | PLoc _ p) = patNeedsGuard p
 patNeedsGuard (POr _) = True
 patNeedsGuard (PVar _ _ _ | PWild | PLit _ | PAnn _ _) = False
 
@@ -801,13 +802,15 @@ unitName = "__unit__"
 -- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
 -- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
 -- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
--- each of those erases through here, and a new entry must too.
+-- each of those erases through here, and a new entry must too.  The place of a
+-- pattern (`PLoc`) ends here, so no later pass of the compiler sees one.
 eraseBytePat : Pat -> Pat
 eraseBytePat (PLit (LByte n)) = PLit (LInt n)
 eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
 eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
 eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
 eraseBytePat (PList ps) = PList (map eraseBytePat ps)
+eraseBytePat (PLoc _ p) = eraseBytePat p
 eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
 eraseBytePat (POr ps) = POr (map eraseBytePat ps)
 eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
@@ -860,7 +863,7 @@ canonPat (PRec _ _ _ _) = PWild
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
 canonPat (POr _) = PWild
-canonPat (PAnn p _) = canonPat p
+canonPat (PAnn p _ | PLoc _ p) = canonPat p
 
 -- ── matrix predicates / column analysis ────────────────────────────────────
 allWild : List Pat -> Bool
@@ -1223,7 +1226,7 @@ patCanMiss _ PWild = False
 patCanMiss _ (PVar _ _ _) = False
 patCanMiss _ (PLit LUnit) = False
 patCanMiss _ (PLit _) = True
-patCanMiss sib (PAs _ _ _ p) = patCanMiss sib p
+patCanMiss sib (PAs _ _ _ p | PLoc _ p) = patCanMiss sib p
 patCanMiss sib (PTuple ps) = anyList (patCanMiss sib) ps
 patCanMiss sib (PCon c _ ps) =
   ctorHasSibling sib c || anyList (patCanMiss sib) ps
@@ -2773,6 +2776,7 @@ rewritePat fo (PCon c org args) = PCon c org (map (rewritePat fo) args)
 rewritePat fo (PCons h t) = PCons (rewritePat fo h) (rewritePat fo t)
 rewritePat fo (PTuple ps) = PTuple (map (rewritePat fo) ps)
 rewritePat fo (PList ps) = PList (map (rewritePat fo) ps)
+rewritePat fo (PLoc _ p) = rewritePat fo p
 rewritePat fo (PAs x l bid p) = PAs x l bid (rewritePat fo p)
 rewritePat _ (p@(PVar _ _ _ | PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _)) =
   p
@@ -4344,7 +4348,7 @@ nodeTag _ = "?"
 (DFunDef false "patMayFail" ((PCon "PWild")) (EVar "False"))
 (DFunDef false "patMayFail" ((PCon "PVar" PWild PWild PWild)) (EVar "False"))
 (DFunDef false "patMayFail" ((PCon "PLit" (PCon "LUnit"))) (EVar "False"))
-(DFunDef false "patMayFail" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patMayFail") (EVar "p")))
+(DFunDef false "patMayFail" ((POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patMayFail") (EVar "p")))
 (DFunDef false "patMayFail" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patMayFail")) (EVar "ps")))
 (DFunDef false "patMayFail" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "True"))
 (DTypeSig false "lowerStmts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))
@@ -4366,6 +4370,7 @@ nodeTag _ = "?"
 (DFunDef false "treeablePat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "treeablePat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "treeablePat")) (EVar "ps")))
 (DFunDef false "treeablePat" ((PCon "PAnn" PWild PWild)) (EVar "False"))
+(DFunDef false "treeablePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "treeablePat") (EVar "p")))
 (DTypeSig true "patNeedsGuard" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patNeedsGuard" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
@@ -4373,7 +4378,7 @@ nodeTag _ = "?"
 (DFunDef false "patNeedsGuard" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "||" (EApp (EVar "patNeedsGuard") (EVar "h")) (EApp (EVar "patNeedsGuard") (EVar "t"))))
 (DFunDef false "patNeedsGuard" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patNeedsGuard")) (EVar "ps")))
 (DFunDef false "patNeedsGuard" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patNeedsGuard")) (EVar "ps")))
-(DFunDef false "patNeedsGuard" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patNeedsGuard") (EVar "p")))
+(DFunDef false "patNeedsGuard" ((POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patNeedsGuard") (EVar "p")))
 (DFunDef false "patNeedsGuard" ((PCon "POr" PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PAnn" PWild PWild))) (EVar "False"))
 (DTypeSig true "compileTree" (TyFun (TyCon "FailSite") (TyFun (TyApp (TyCon "List") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
@@ -4421,6 +4426,7 @@ nodeTag _ = "?"
 (DFunDef false "eraseBytePat" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EVar "eraseBytePat") (EVar "h"))) (EApp (EVar "eraseBytePat") (EVar "t"))))
 (DFunDef false "eraseBytePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
 (DFunDef false "eraseBytePat" ((PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "eraseBytePat") (EVar "p")))
 (DFunDef false "eraseBytePat" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EVar "eraseBytePat") (EVar "p"))))
 (DFunDef false "eraseBytePat" ((PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
 (DFunDef false "eraseBytePat" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "eraseByteLit") (EVar "lo"))) (EApp (EVar "eraseByteLit") (EVar "hi"))) (EVar "incl")))
@@ -4455,7 +4461,7 @@ nodeTag _ = "?"
 (DFunDef false "canonPat" ((PCon "PRng" PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "POr" PWild)) (EVar "PWild"))
-(DFunDef false "canonPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "canonPat") (EVar "p")))
+(DFunDef false "canonPat" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "canonPat") (EVar "p")))
 (DTypeSig false "allWild" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "allWild" ((PVar "ps")) (EApp (EApp (EVar "allList") (EVar "isWildPat")) (EVar "ps")))
 (DTypeSig false "rowHasCon" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")) (TyCon "Bool")))
@@ -4560,7 +4566,7 @@ nodeTag _ = "?"
 (DFunDef false "patCanMiss" (PWild (PCon "PVar" PWild PWild PWild)) (EVar "False"))
 (DFunDef false "patCanMiss" (PWild (PCon "PLit" (PCon "LUnit"))) (EVar "False"))
 (DFunDef false "patCanMiss" (PWild (PCon "PLit" PWild)) (EVar "True"))
-(DFunDef false "patCanMiss" ((PVar "sib") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "patCanMiss") (EVar "sib")) (EVar "p")))
+(DFunDef false "patCanMiss" ((PVar "sib") (POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EVar "patCanMiss") (EVar "sib")) (EVar "p")))
 (DFunDef false "patCanMiss" ((PVar "sib") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "patCanMiss") (EVar "sib"))) (EVar "ps")))
 (DFunDef false "patCanMiss" ((PVar "sib") (PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "||" (EApp (EApp (EVar "ctorHasSibling") (EVar "sib")) (EVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "patCanMiss") (EVar "sib"))) (EVar "ps"))))
 (DFunDef false "patCanMiss" (PWild (PCon "PRec" PWild PWild PWild PWild)) (EVar "False"))
@@ -4979,6 +4985,7 @@ nodeTag _ = "?"
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "h"))) (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "t"))))
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EApp (EVar "rewritePat") (EVar "fo"))) (EVar "ps"))))
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EApp (EVar "rewritePat") (EVar "fo"))) (EVar "ps"))))
+(DFunDef false "rewritePat" ((PVar "fo") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "p")))
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "p"))))
 (DFunDef false "rewritePat" (PWild (PAs "p" (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild)))) (EVar "p"))
 (DTypeSig false "recPatForLabel" (TyFun (TyCon "RecOrders") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyCon "String") (TyCon "Pat")))))
@@ -5553,7 +5560,7 @@ nodeTag _ = "?"
 (DFunDef false "patMayFail" ((PCon "PWild")) (EVar "False"))
 (DFunDef false "patMayFail" ((PCon "PVar" PWild PWild PWild)) (EVar "False"))
 (DFunDef false "patMayFail" ((PCon "PLit" (PCon "LUnit"))) (EVar "False"))
-(DFunDef false "patMayFail" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patMayFail") (EVar "p")))
+(DFunDef false "patMayFail" ((POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patMayFail") (EVar "p")))
 (DFunDef false "patMayFail" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patMayFail")) (EVar "ps")))
 (DFunDef false "patMayFail" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "True"))
 (DTypeSig false "lowerStmts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "List") (TyCon "CStmt")))))
@@ -5575,6 +5582,7 @@ nodeTag _ = "?"
 (DFunDef false "treeablePat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "treeablePat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "treeablePat")) (EVar "ps")))
 (DFunDef false "treeablePat" ((PCon "PAnn" PWild PWild)) (EVar "False"))
+(DFunDef false "treeablePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "treeablePat") (EVar "p")))
 (DTypeSig true "patNeedsGuard" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patNeedsGuard" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
@@ -5582,7 +5590,7 @@ nodeTag _ = "?"
 (DFunDef false "patNeedsGuard" ((PCon "PCons" (PVar "h") (PVar "t"))) (EBinOp "||" (EApp (EVar "patNeedsGuard") (EVar "h")) (EApp (EVar "patNeedsGuard") (EVar "t"))))
 (DFunDef false "patNeedsGuard" ((PCon "PList" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patNeedsGuard")) (EVar "ps")))
 (DFunDef false "patNeedsGuard" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EVar "patNeedsGuard")) (EVar "ps")))
-(DFunDef false "patNeedsGuard" ((PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EVar "patNeedsGuard") (EVar "p")))
+(DFunDef false "patNeedsGuard" ((POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "patNeedsGuard") (EVar "p")))
 (DFunDef false "patNeedsGuard" ((PCon "POr" PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PAnn" PWild PWild))) (EVar "False"))
 (DTypeSig true "compileTree" (TyFun (TyCon "FailSite") (TyFun (TyApp (TyCon "List") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int"))) (TyCon "CTree")))))
@@ -5630,6 +5638,7 @@ nodeTag _ = "?"
 (DFunDef false "eraseBytePat" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EVar "eraseBytePat") (EVar "h"))) (EApp (EVar "eraseBytePat") (EVar "t"))))
 (DFunDef false "eraseBytePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
 (DFunDef false "eraseBytePat" ((PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "eraseBytePat") (EVar "p")))
 (DFunDef false "eraseBytePat" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EVar "eraseBytePat") (EVar "p"))))
 (DFunDef false "eraseBytePat" ((PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
 (DFunDef false "eraseBytePat" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "eraseByteLit") (EVar "lo"))) (EApp (EVar "eraseByteLit") (EVar "hi"))) (EVar "incl")))
@@ -5664,7 +5673,7 @@ nodeTag _ = "?"
 (DFunDef false "canonPat" ((PCon "PRng" PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "POr" PWild)) (EVar "PWild"))
-(DFunDef false "canonPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "canonPat") (EVar "p")))
+(DFunDef false "canonPat" ((POr (PCon "PAnn" (PVar "p") PWild) (PCon "PLoc" PWild (PVar "p")))) (EApp (EVar "canonPat") (EVar "p")))
 (DTypeSig false "allWild" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "allWild" ((PVar "ps")) (EApp (EApp (EVar "allList") (EVar "isWildPat")) (EVar "ps")))
 (DTypeSig false "rowHasCon" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")) (TyCon "Bool")))
@@ -5769,7 +5778,7 @@ nodeTag _ = "?"
 (DFunDef false "patCanMiss" (PWild (PCon "PVar" PWild PWild PWild)) (EVar "False"))
 (DFunDef false "patCanMiss" (PWild (PCon "PLit" (PCon "LUnit"))) (EVar "False"))
 (DFunDef false "patCanMiss" (PWild (PCon "PLit" PWild)) (EVar "True"))
-(DFunDef false "patCanMiss" ((PVar "sib") (PCon "PAs" PWild PWild PWild (PVar "p"))) (EApp (EApp (EVar "patCanMiss") (EVar "sib")) (EVar "p")))
+(DFunDef false "patCanMiss" ((PVar "sib") (POr (PCon "PAs" PWild PWild PWild (PVar "p")) (PCon "PLoc" PWild (PVar "p")))) (EApp (EApp (EVar "patCanMiss") (EVar "sib")) (EVar "p")))
 (DFunDef false "patCanMiss" ((PVar "sib") (PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "anyList") (EApp (EVar "patCanMiss") (EVar "sib"))) (EVar "ps")))
 (DFunDef false "patCanMiss" ((PVar "sib") (PCon "PCon" (PVar "c") PWild (PVar "ps"))) (EBinOp "||" (EApp (EApp (EVar "ctorHasSibling") (EVar "sib")) (EVar "c")) (EApp (EApp (EVar "anyList") (EApp (EVar "patCanMiss") (EVar "sib"))) (EVar "ps"))))
 (DFunDef false "patCanMiss" (PWild (PCon "PRec" PWild PWild PWild PWild)) (EVar "False"))
@@ -6188,6 +6197,7 @@ nodeTag _ = "?"
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "h"))) (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "t"))))
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EApp (EVar "rewritePat") (EVar "fo"))) (EVar "ps"))))
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EApp (EVar "rewritePat") (EVar "fo"))) (EVar "ps"))))
+(DFunDef false "rewritePat" ((PVar "fo") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "p")))
 (DFunDef false "rewritePat" ((PVar "fo") (PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EApp (EVar "rewritePat") (EVar "fo")) (EVar "p"))))
 (DFunDef false "rewritePat" (PWild (PAs "p" (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild)))) (EVar "p"))
 (DTypeSig false "recPatForLabel" (TyFun (TyCon "RecOrders") (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyCon "String") (TyCon "Pat")))))

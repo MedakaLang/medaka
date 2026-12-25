@@ -13642,7 +13642,8 @@ bindPatStamps e env (PList ps) = bindPatsStamps e env ps
 bindPatStamps e env (PCons h t) = bindPatsStamps e env [h, t]
 bindPatStamps e env (PRec _ _ fields _) =
   fold (acc f => bindFieldStamps e acc f) env fields
-bindPatStamps _ env (PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _) = env
+bindPatStamps _ env (PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _ | PLoc _ _) =
+  env
 
 bindPatsStamps : Emit ->
   OrdMap (String, LTy) ->

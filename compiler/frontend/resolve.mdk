@@ -43,6 +43,8 @@ import frontend.ast.{
   Loc(..),
   declNameLoc,
   orElseLoc,
+  patLoc,
+  writtenLoc,
   Lit(..),
   Ty(..),
   TyConOrigin(..),
@@ -200,9 +202,9 @@ public export data AmbigDecl = AmbigDecl {
   adAlone : Bool,
 }
 
--- What the location of an unknown-constructor error starts at.  A pattern
--- carries no location, so an error for one is placed on the construct around
--- it (a clause's body, a `match`'s scrutinee): text other than the constructor.
+-- What the location of an unknown-constructor error starts at.  A pattern with
+-- no place of its own (`PLoc`) has its error on the construct around it (a
+-- clause's body, a `match`'s scrutinee): text other than the constructor.
 public export data CtorPlace = AtConstructor | AroundPattern
 
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
@@ -825,12 +827,39 @@ patsBindings ps = flatMap patBindings ps
 -- `x x => …`).  The language binds each variable exactly once; a repeat is not
 -- shadowing (these binders share one scope) but a silent drop — `(x, x)` binds
 -- only the FIRST component → runtime garbage.  `findDups` yields each repeated
--- name once (keyed on the 2nd occurrence).  Patterns carry no own Loc, so the
--- error is positioned at the enclosing clause/expr span `loc`.  `kind` is the
+-- name once per repeat, and the error is at that repeat's name, or at the
+-- enclosing clause/expr span `loc` where the binder has no place.  `kind` is the
 -- group's noun phrase ("pattern" / "parameter list").
 patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
-patGroupDupErrors loc kind ps =
-  map (n => DuplicateBinder kind n loc) (findDups [] (patsBindings ps))
+patGroupDupErrors loc kind ps = match findDups [] (patsBindings ps)
+  [] => []
+  _ =>
+    map
+      ((n, at) => DuplicateBinder kind n (orElseLoc at loc))
+      (repeatedBinders omEmpty (flatMap binderPlaces ps))
+
+-- The binders of a group whose name an earlier one binds, in order.
+repeatedBinders : OrdMap Unit ->
+  List (String, Option Loc) ->
+  List (String, Option Loc)
+repeatedBinders _ [] = []
+repeatedBinders seen ((n, at) :: rest)
+  | omHasKey n seen = (n, at) :: repeatedBinders seen rest
+  | otherwise = repeatedBinders (omInsert n () seen) rest
+
+-- The names a pattern binds, in `patBindings` order, each where it is written.
+binderPlaces : Pat -> List (String, Option Loc)
+binderPlaces (PVar x loc _) = [(x, writtenLoc loc)]
+binderPlaces (PAs x loc _ p) = (x, writtenLoc loc) :: binderPlaces p
+binderPlaces (PCon _ _ ps | PTuple ps | PList ps) = flatMap binderPlaces ps
+binderPlaces (PCons h t) = binderPlaces h ++ binderPlaces t
+binderPlaces (POr (p :: _) | PAnn p _ | PLoc _ p) = binderPlaces p
+binderPlaces (PRec _ _ fields _) = flatMap fieldBinderPlaces fields
+binderPlaces (PWild | PLit _ | PRng _ _ _ | POr []) = []
+
+fieldBinderPlaces : RecPatField -> List (String, Option Loc)
+fieldBinderPlaces (RecPatField n l _ None) = [(n, writtenLoc l)]
+fieldBinderPlaces (RecPatField _ _ _ (Some p)) = binderPlaces p
 
 -- ── check_type ────────────────────────────────────────────────────────────
 -- Where a context was written that no declaration reads.
@@ -1126,30 +1155,36 @@ checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = a
     ++ flatMap (checkTypeLost InsideType [] cur env) args
 
 -- ── check_pat ─────────────────────────────────────────────────────────────
+-- [cur] is the construct around the pattern, which locates what the pattern has no
+-- place for.
 checkPat : Option Loc -> Env -> Pat -> List ResError
-checkPat cur env x0 = go x0
+checkPat cur env p = checkPatAt AroundPattern cur env p
+
+-- [cur] is the span of what [place] says.
+checkPatAt : CtorPlace -> Option Loc -> Env -> Pat -> List ResError
+checkPatAt place cur env x0 = go x0
   where
     go (PCon c _ ps) =
-      map aroundPattern (ctorOccurrenceErrs env c cur)
+      map (withCtorPlace place) (ctorOccurrenceErrs env c cur)
         ++ flatMap (checkPat cur env) ps
-    go (PCons a b) = go a ++ go b
+    go (PCons a b) = checkPat cur env a ++ checkPat cur env b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
     go (PAs _ _ _ p) = go p
     go (POr ps) = flatMap (checkPat cur env) ps ++ orBinderErrors cur ps
-    go (PRec name _ fields _) = checkRecPat cur env name fields
+    go (PRec name _ fields _) = checkRecPat place cur env name fields
+    go (PLoc loc p) = checkPatAt AtConstructor (Some loc) env p
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
--- An error for a constructor a pattern writes: [cur] is the construct around
--- the pattern, which the error says of its location.
-aroundPattern : ResError -> ResError
-aroundPattern (UnknownConstructor n loc sug _) =
-  UnknownConstructor n loc sug AroundPattern
-aroundPattern e = e
+-- An unknown-constructor error that says its location is [place].
+withCtorPlace : CtorPlace -> ResError -> ResError
+withCtorPlace place (UnknownConstructor n loc sug _) =
+  UnknownConstructor n loc sug place
+withCtorPlace _ e = e
 
 -- Every alternative of an or-pattern binds the same names (order and
--- repetition aside).  One error per or-pattern: the first alternative that
+-- repetition aside).  One error per or-pattern, at the first alternative that
 -- differs from alternative 1.
 orBinderErrors : Option Loc -> List Pat -> List ResError
 orBinderErrors _ [] = []
@@ -1158,7 +1193,11 @@ orBinderErrors cur (p :: rest) =
   match filter (q => not (sameBinders names (patBindings q))) rest
     [] => []
     q :: _ => [
-      OrPatternBinders names (patBindings q) (any isBareVarPat (p :: rest)) cur,
+      OrPatternBinders
+        names
+        (patBindings q)
+        (any isBareVarPat (p :: rest))
+        (orElseLoc (patLoc q) cur),
     ]
 
 sameBinders : List String -> List String -> Bool
@@ -1172,9 +1211,14 @@ renderBinderSet : List String -> String
 renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
-checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields =
-  match map aroundPattern (ctorOccurrenceErrs env name cur)
+checkRecPat : CtorPlace ->
+  Option Loc ->
+  Env ->
+  String ->
+  List RecPatField ->
+  List ResError
+checkRecPat place cur env name fields =
+  match map (withCtorPlace place) (ctorOccurrenceErrs env name cur)
     [] => flatMap (checkRecField cur env name (headOwner env name)) fields
     -- The fields of a head that names no constructor are not judged against it.
     errs => errs ++ flatMap (recFieldSub cur env) fields
@@ -1185,8 +1229,9 @@ checkRecField : Option Loc ->
   (String, String) ->
   RecPatField ->
   List ResError
-checkRecField cur env name owner (f@(RecPatField fname _ _ _)) =
-  fieldVerdict cur env name owner fname ++ recFieldSub cur env f
+checkRecField cur env name owner (f@(RecPatField fname loc _ _)) =
+  fieldVerdict (orElseLoc (writtenLoc loc) cur) env name owner fname
+    ++ recFieldSub cur env f
 
 -- The constructor a bound record head [n] names, as a field owner.  The head is
 -- bound (`ctorOccurrenceErrs` reported nothing), so the scope binds one.
@@ -2801,6 +2846,7 @@ checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
 checkClauseBody : Env -> List Pat -> Expr -> List ResError
 checkClauseBody env pats body =
   flatMap (checkPat (firstExprLoc body) env) pats
+    ++ patGroupDupErrors (firstExprLoc body) "parameter list" pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
 -- [loc] is the span of the interface name in the head.

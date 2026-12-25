@@ -1,5 +1,5 @@
 # META
-source_lines=569
+source_lines=570
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -450,6 +450,7 @@ renamePat f (PList ps) = PList (map (renamePat f) ps)
 renamePat f (POr ps) = POr (map (renamePat f) ps)
 renamePat f (PRec c org fields open) =
   PRec c org (map (renameRecField f) fields) open
+renamePat f (PLoc _ p) = renamePat f p
 renamePat f (PAnn p t) = PAnn (renamePat f p) t
 renamePat _ PWild = PWild
 renamePat _ (PLit l) = PLit l
@@ -779,6 +780,7 @@ isFallthrough _ = False
 (DFunDef false "renamePat" ((PVar "f") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "renameRecField") (EVar "f"))) (EVar "fields"))) (EVar "open")))
+(DFunDef false "renamePat" ((PVar "f") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p")))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p"))) (EVar "t")))
 (DFunDef false "renamePat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "renamePat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))
@@ -1042,6 +1044,7 @@ isFallthrough _ = False
 (DFunDef false "renamePat" ((PVar "f") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EApp (EVar "renamePat") (EVar "f"))) (EVar "ps"))))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renameRecField") (EVar "f"))) (EVar "fields"))) (EVar "open")))
+(DFunDef false "renamePat" ((PVar "f") (PCon "PLoc" PWild (PVar "p"))) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p")))
 (DFunDef false "renamePat" ((PVar "f") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "p"))) (EVar "t")))
 (DFunDef false "renamePat" (PWild (PCon "PWild")) (EVar "PWild"))
 (DFunDef false "renamePat" (PWild (PCon "PLit" (PVar "l"))) (EApp (EVar "PLit") (EVar "l")))

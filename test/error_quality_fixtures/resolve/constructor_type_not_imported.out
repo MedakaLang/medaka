@@ -1,10 +1,10 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:5:10: unknown constructor `JInt`
+error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:6:6: unknown constructor `JInt`
   |
-5 | label n = match parse "1"
-  |           ^
+6 |   Ok (JInt k) => "int"
+  |       ^
   help: add `import json.{Json(..)}`
 error: test/error_quality_fixtures/resolve/constructor_type_not_imported.mdk:9:8: unknown constructor `Null`
   |

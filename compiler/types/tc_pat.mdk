@@ -26,12 +26,17 @@ import types.tc_mono.{
   authCellsIn,
   foldrFun,
   funArity,
+  headsClash,
   litType,
   monoScheme,
+  peelArrows,
   recordAuthCells,
+  resultAfterArrows,
+  spineArgs,
   substMono,
   tconBuiltin,
   tupleMono,
+  tyvarId,
 }
 import types.tc_diag_text.{
   boxedLitPatHelp,
@@ -44,7 +49,7 @@ import types.tc_diag_text.{
   unknownFieldMsg,
   unknownRecordMsg,
 }
-import types.tc_state.{dynAtIfSome}
+import types.tc_state.{dynAtIfSome, envAtIfSome}
 import types.tc_env.{lookupCtor, lookupHeadRecord}
 import types.tc_diag.{
   erredDuring, pushTypeError, pushTypeErrorAt, recordTypeError, typeScopeHere
@@ -61,7 +66,6 @@ import types.tc_unify.{
   freshVar,
   operandSlot,
   raiseAuthvarLevel,
-  unifyAll,
   unifyIn,
 }
 import types.tc_solve.{localSourceName}
@@ -81,12 +85,17 @@ import frontend.ast.{
   isTaggedFixedHead,
   orCountProduct,
   orElseLoc,
+  patLoc,
+  writtenLoc,
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
 import types.tc_diag_text.{mismatchSides}
 import types.publish.{TcDiag(..)}
-import support.util.{anyList, i64HalvesLiteral, lookupAssoc, u64HalvesHex}
+import support.util.{
+  allList, anyList, i64HalvesLiteral, listLen, lookupAssoc, u64HalvesHex, zipL
+}
+import list.{filterMap, findMap}
 import types.effect_rows.{Effvar}
 import map as IdMap
 import map.{Map}
@@ -166,6 +175,161 @@ openExistentials mctx cells =
   mctx.mcCells.openedExistentialsRef :=
     cells ++ mctx.mcCells.openedExistentialsRef.value
 
+-- ── a pattern meets the type of what it matches ───────────────────────────
+-- [pat], whose own type is [own], takes a value of type [given].
+export
+bindPat : TcEnv -> Pat -> Mono -> Mono -> Unit
+bindPat env pat own given =
+  let dyn =
+    if patIsFlat pat && not (headsClash own given) then
+      env.teDyn
+    else
+      meetingAt env env.teDyn pat given
+  bindFrom dyn own given
+
+-- Whether [pat] tests no more than its own head, whose type is then the only one
+-- that can clash.
+patIsFlat : Pat -> Bool
+patIsFlat (PLoc _ p) = patIsFlat p
+patIsFlat (PCon _ _ ps | PTuple ps | PList ps) = allList patBindsAny ps
+patIsFlat (PCons h t) = patBindsAny h && patBindsAny t
+patIsFlat (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = True
+patIsFlat (PAs _ _ _ _ | PRec _ _ _ _ | PAnn _ _ | POr _) = False
+
+-- The context in which the constructor of type [ctorType], written at [at], is
+-- applied to [pats].
+meetingFields : TcEnv -> Option Loc -> List Pat -> Mono -> DynCtx
+meetingFields env at pats ctorType
+  | allList patBindsAny pats = env.teDyn
+  | otherwise =
+    let place a b =
+      let fields = peelArrows (listLen pats) ctorType
+      orElseLoc (placeOfClash a b (clashesIn env pats fields)) at
+    { env.teDyn | dcBlame = Some place }
+
+-- The parameters [pats], of types [owns], take values of types [given], for the
+-- prefix all three lists cover.  The answer is the types they are taken at: a
+-- parameter whose pattern does not fit its type is reported there and is read as
+-- the type it was given.
+export
+bindParams : TcEnv -> List Pat -> List Mono -> List Mono -> List Mono
+bindParams env pats owns0 wants0
+  | allList patBindsAny pats =
+    bindEach owns0 wants0
+    owns0
+  | otherwise = go pats owns0 wants0
+  where
+    bindEach (own :: owns) (want :: wants) =
+      bindFrom env.teDyn own want
+      bindEach owns wants
+    bindEach _ _ = ()
+    go (p :: ps) (own :: owns) (want :: wants) =
+      let (erred, _) =
+        erredDuring env.teDyn.dcModule (_ => bindPat env p own want)
+      (if erred then want else own) :: go ps owns wants
+    go _ owns _ = owns
+
+-- [dyn] while [pat] is equated with [given]: a mismatch is placed at the part of
+-- the pattern it comes from, or at the whole of it.
+export
+meetingAt : TcEnv -> DynCtx -> Pat -> Mono -> DynCtx
+meetingAt env dyn pat given
+  | patBindsAny pat = dyn
+  | otherwise =
+    let place a b =
+      orElseLoc (placeOfClash a b (patClashes env None pat given)) (patLoc pat)
+    { dyn | dcBlame = Some place }
+
+patBindsAny : Pat -> Bool
+patBindsAny (PVar _ _ _ | PWild | PLoc _ PWild) = True
+patBindsAny _ = False
+
+-- A part of a pattern that no value of the type expected there matches: its place,
+-- the type it has and the type expected.
+data PatClash = PatClash (Option Loc) Mono Mono
+
+-- The clash that unification met as [a] against [b].
+placeOfClash : Mono -> Mono -> List PatClash -> Option Loc
+placeOfClash a b clashes = flatMap clashPlace (find met clashes)
+  where
+    clashPlace (PatClash loc _ _) = loc
+    met (PatClash _ own want) =
+      alike own a && alike want b || alike own b && alike want a
+    alike x y = not (headsClash x y)
+
+-- The clashes of [pat], written at [at] when it has no place, with the type [want],
+-- outermost first.  Only a report asks, so inference keeps no sub-pattern's type.  An
+-- integer literal has none: its type is settled apart (`settlePatLits`).
+patClashes : TcEnv -> Option Loc -> Pat -> Mono -> List PatClash
+patClashes env place pat want = go place pat
+  where
+    go _ (PLoc loc p) = go (Some loc) p
+    go at (PAs _ _ _ p | PAnn p _) = go at p
+    go at (POr ps) = flatMap (go at) ps
+    go _ (PLit (LInt _) | PRng (LInt _) _ _ | PVar _ _ _ | PWild) = []
+    go at (PLit l | PRng l _ _) = clashOr at (litType l) want (_ => [])
+    go at (PTuple ps) =
+      clashOr at (tupleMono (map (_ => anyMono env) ps)) want (clashesIn env ps)
+    go at (PList ps) = clashOr at (listOf (anyMono env)) want (args =>
+      flatMap (p => clashesIn env [p] args) ps)
+    go at (PCons h t) = clashOr at (listOf (anyMono env)) want (args =>
+      clashesIn env [h] args ++ go None t)
+    go at (PCon name org ps) = match lookupCtor env org name
+      None => []
+      Some (Forall _ _ _ _ _ t) =>
+        let result = optionOr t (resultAfterArrows (funArity t) t)
+        clashOr at result want (args =>
+          let params = peelArrows (funArity t) t
+          clashesIn env ps (map (typeAt env result args) params))
+    go at (PRec name org fields _) =
+      match lookupHeadRecord env.teDyn.dcModule name org
+        None => []
+        Some (RecordInfo _ _ result types _) => clashOr at result want (args =>
+          flatMap
+            (fieldClashes env (label =>
+              map (typeAt env result args) (lookupAssoc label types)))
+            fields)
+
+fieldClashes : TcEnv -> (String -> Option Mono) -> RecPatField -> List PatClash
+fieldClashes env typeOf (RecPatField label loc _ (Some p)) = match typeOf label
+  Some want => patClashes env (writtenLoc loc) p want
+  None => []
+fieldClashes _ _ (RecPatField _ _ _ None) = []
+
+-- A clash of the heads, or those [inside] finds given the arguments of [want]'s head.
+clashOr : Option Loc ->
+  Mono ->
+  Mono ->
+  (List Mono -> List PatClash) ->
+  List PatClash
+clashOr at own want inside
+  | headsClash own want = [PatClash at own want]
+  | otherwise = inside (spineArgs want)
+
+clashesIn : TcEnv -> List Pat -> List Mono -> List PatClash
+clashesIn env ps wants =
+  flatMap ((p, want) => patClashes env None p want) (zipL ps wants)
+
+-- [t], written over the variables that [result]'s head is applied to, at [args].
+typeAt : TcEnv -> Mono -> List Mono -> Mono -> Mono
+typeAt env result args t =
+  substMono
+    env.teDyn.dcModule.mcGraph
+    (filterMap
+      ((v, arg) => match normalize v
+        TVar cell => Some (tyvarId cell, arg)
+        _ => None)
+      (zipL (spineArgs result) args))
+    []
+    []
+    t
+
+anyMono : TcEnv -> Mono
+anyMono env = freshVar env.teDyn.dcModule ()
+
+listOf : Mono -> Mono
+listOf t = TApp (tconBuiltin "List") t
+
 -- ── pattern inference: returns the pattern's type + the bindings it adds ───
 -- The entry points for a pattern context: a clause's parameters, an arm's
 -- pattern, a let or guard pattern.  Lowering expands the whole context's
@@ -187,39 +351,44 @@ checkOrCandidateCap : TcEnv -> List Pat -> Unit
 checkOrCandidateCap env ps =
   let n = orCountProduct ps
   if n > orCandidateCap then
-    pushTypeError
+    pushTypeErrorAt
       env.teDyn.dcModule
       TOrPatternTooMany
+      (orElseLoc (findMap patLoc ps) env.teDyn.dcModule.mcLoc)
       (orTooManyMsg n orCandidateCap)
 
 orCandidateCap : Int
 orCandidateCap = 256
 
 inferPatNode : TcEnv -> Pat -> (Mono, List (String, Scheme))
-inferPatNode env (PVar x xloc bid) =
+inferPatNode env (PLoc loc p) = inferPatAt env (Some loc) p
+inferPatNode env p = inferPatAt env None p
+
+-- [at] is where the source writes the pattern, when it says; an error about the
+-- pattern's own form is placed there, or at the construct around it.
+inferPatAt : TcEnv -> Option Loc -> Pat -> (Mono, List (String, Scheme))
+inferPatAt env _ (PVar x xloc bid) =
   let v = freshVar env.teDyn.dcModule ()
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid v []
   (v, [(x, monoScheme v)])
-inferPatNode env PWild = (freshVar env.teDyn.dcModule (), [])
-inferPatNode env (PLit (LInt n)) = inferIntLitPat env.teDyn.dcModule n
-inferPatNode env (PLit (LU64 hi lo)) = inferU64LitPat env.teDyn.dcModule hi lo
-inferPatNode env (PLit (LI64 hi lo)) =
-  refuseBoxedLitPat
-    env.teDyn.dcModule
-    "I64"
-    (i64HalvesLiteral hi lo)
-    env.teDyn.dcModule.mcLoc
+inferPatAt env _ PWild = (freshVar env.teDyn.dcModule (), [])
+inferPatAt env at (PLit (LInt n)) = inferIntLitPat env.teDyn.dcModule at n
+inferPatAt env at (PLit (LU64 hi lo)) =
+  inferU64LitPat env.teDyn.dcModule at hi lo
+inferPatAt env at (PLit (LI64 hi lo)) =
+  refuseBoxedLitPat env.teDyn.dcModule "I64" (i64HalvesLiteral hi lo) at
   (tconBuiltin "I64", [])
-inferPatNode _env (PLit l) = (litType l, [])
-inferPatNode env (PCon name org pats) = inferPatCon env name org pats
-inferPatNode env (PTuple pats) = inferPatTuple env pats
-inferPatNode env (PCons h t) = inferPatCons env h t
-inferPatNode env (PList pats) = inferPatList env pats
-inferPatNode env (PAs x xloc bid p) = inferPatAs env x xloc bid p
-inferPatNode env (PRec name org fields _) = inferPatRec env name org fields
-inferPatNode env (PRng lo hi _) = inferPatRng env.teDyn.dcModule lo hi
-inferPatNode env (POr alts) = inferOrPat env alts
-inferPatNode _env _ = panic "typecheck: unsupported pattern"
+inferPatAt _env _ (PLit l) = (litType l, [])
+inferPatAt env at (PCon name org pats) = inferPatCon env at name org pats
+inferPatAt env _ (PTuple pats) = inferPatTuple env pats
+inferPatAt env _ (PCons h t) = inferPatCons env h t
+inferPatAt env _ (PList pats) = inferPatList env pats
+inferPatAt env _ (PAs x xloc bid p) = inferPatAs env x xloc bid p
+inferPatAt env at (PRec name org fields _) = inferPatRec env at name org fields
+inferPatAt env at (PRng lo hi _) = inferPatRng env.teDyn.dcModule at lo hi
+inferPatAt env _ (POr alts) = inferOrPat env alts
+inferPatAt env _ (PLoc loc p) = inferPatAt env (Some loc) p
+inferPatAt _env _ (PAnn _ _) = panic "typecheck: unsupported pattern"
 
 -- An or-pattern matches the scrutinee through any alternative, so every alternative has
 -- the scrutinee's type and binds each name at one type.  A binder holds the value of
@@ -244,8 +413,9 @@ inferOrAlts env (scrutTy, binds0) k0 alts0 = go k0 binds0 alts0
     go _ binds [] = binds
     go k binds (alt :: rest) =
       let ar = inferPatNode env alt
-      unifyIn env.teDyn scrutTy (fst ar)
-      go (k + 1) (map (joinOrBinder env k (snd ar)) binds) rest
+      unifyIn (meetingAt env env.teDyn alt scrutTy) scrutTy (fst ar)
+      let at = envAtIfSome (patLoc alt) env
+      go (k + 1) (map (joinOrBinder at k (snd ar)) binds) rest
 
 -- The mismatch is also reported by unification itself; this adds the diagnostic that
 -- names the two alternatives, which unification cannot.
@@ -276,30 +446,40 @@ joinOrBinder env k binds (name, scheme@(Forall _ _ _ _ _ t1)) =
 -- are valid; binds no variables.  Integer bounds are typed by the scrutinee
 -- exactly as integer literal patterns are (`inferIntLitPat`), one parked
 -- literal per bound, so both are range-checked against a fixed-width head.
-inferPatRng : ModuleCtx -> Lit -> Lit -> (Mono, List (String, Scheme))
-inferPatRng mctx (LInt lo) (LInt hi) =
+inferPatRng : ModuleCtx ->
+  Option Loc ->
+  Lit ->
+  Lit ->
+  (Mono, List (String, Scheme))
+inferPatRng mctx at (LInt lo) (LInt hi) =
   let a = freshVar mctx ()
-  parkIntLit mctx a lo
-  parkIntLit mctx a hi
+  parkIntLit mctx at a lo
+  parkIntLit mctx at a hi
   (a, [])
-inferPatRng _mctx (LByte _) (LByte _) = (tconBuiltin "U8", [])
-inferPatRng _mctx (LChar _) (LChar _) = (tconBuiltin "Char", [])
-inferPatRng mctx lo hi =
-  pushTypeError
+inferPatRng _mctx _ (LByte _) (LByte _) = (tconBuiltin "U8", [])
+inferPatRng _mctx _ (LChar _) (LChar _) = (tconBuiltin "Char", [])
+inferPatRng mctx at lo hi =
+  pushTypeErrorAt
     mctx
     TTypeMismatch
+    (orElseLoc at mctx.mcLoc)
     "type mismatch: \{ppMono (litType lo)} vs \{ppMono (litType hi)}"
   (tconBuiltin "Int", [])
 
 inferPatRec : TcEnv ->
+  Option Loc ->
   String ->
   TyConOrigin ->
   List RecPatField ->
   (Mono, List (String, Scheme))
-inferPatRec env name org fields =
+inferPatRec env at name org fields =
   match lookupHeadRecord env.teDyn.dcModule name org
     None =>
-      pushTypeError env.teDyn.dcModule TUnknownRecord (unknownRecordMsg name)
+      pushTypeErrorAt
+        env.teDyn.dcModule
+        TUnknownRecord
+        (orElseLoc at env.teDyn.dcModule.mcLoc)
+        (unknownRecordMsg name)
       (freshVar env.teDyn.dcModule (), bindRecPatFieldsFresh env fields)
     Some ri => inferPatRecWith env name ri fields
 
@@ -329,22 +509,20 @@ inferRecPatFields : TcEnv ->
 inferRecPatFields env rname fieldTypes xs0 = go xs0
   where
     go [] = []
-    go ((RecPatField fname _ bid mp) :: rest) =
-      inferRecPatField env rname fieldTypes fname bid mp ++ go rest
+    go (field :: rest) = inferRecPatField env rname fieldTypes field ++ go rest
 
 inferRecPatField : TcEnv ->
   String ->
   List (String, Mono) ->
-  String ->
-  BinderId ->
-  Option Pat ->
+  RecPatField ->
   List (String, Scheme)
-inferRecPatField env rname fieldTypes fname bid mp =
+inferRecPatField env rname fieldTypes (RecPatField fname loc bid mp) =
   match lookupAssoc fname fieldTypes
     None =>
-      pushTypeError
+      pushTypeErrorAt
         env.teDyn.dcModule
         TUnknownField
+        (orElseLoc (writtenLoc loc) env.teDyn.dcModule.mcLoc)
         (unknownFieldMsg fname rname)
       inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) fname bid mp
     Some ft => inferRecPatFieldWith env ft fname bid mp
@@ -362,7 +540,7 @@ inferRecPatFieldWith env ft fname bid None =
   [(fname, monoScheme ft)]
 inferRecPatFieldWith env ft _ _ (Some p) =
   let pr = inferPatNode env p
-  bindFrom env.teDyn (fst pr) ft
+  bindPat env p (fst pr) ft
   snd pr
 
 -- INTEGER-TYPES-DESIGN §3.2 item 5: an integer literal PATTERN takes its type from
@@ -372,16 +550,16 @@ inferRecPatFieldWith env ft _ _ (Some p) =
 -- with `settlePatLits`, or defers it to `generalize` when the scrutinee's type is
 -- not known yet.  Either way the var is settled before anything can quantify it,
 -- so a literal pattern never makes a binding polymorphic.
-inferIntLitPat : ModuleCtx -> Int -> (Mono, List (String, Scheme))
-inferIntLitPat mctx n =
+inferIntLitPat : ModuleCtx -> Option Loc -> Int -> (Mono, List (String, Scheme))
+inferIntLitPat mctx at n =
   let a = freshVar mctx ()
-  parkIntLit mctx a n
+  parkIntLit mctx at a n
   (a, [])
 
-parkIntLit : ModuleCtx -> Mono -> Int -> Unit
-parkIntLit mctx a n =
+parkIntLit : ModuleCtx -> Option Loc -> Mono -> Int -> Unit
+parkIntLit mctx at a n =
   mctx.mcCells.patLitPending :=
-    (a, n, mctx.mcLoc) :: mctx.mcCells.patLitPending.value
+    (a, n, orElseLoc at mctx.mcLoc) :: mctx.mcCells.patLitPending.value
 
 -- Open a pattern site: park the literals of any enclosing site and start
 -- empty.  The existentials a pattern opens are parked the same way; a match
@@ -402,11 +580,12 @@ takePatLits mctx _ =
 -- non-integer scrutinee is the same `Int vs T` mismatch).  A var still unknown here
 -- (a lambda's parameter, typed only by a later argument) is deferred: `generalize`
 -- defaults it to `Int` before it could be quantified, and the module's end settles
--- whatever remains (`settleDeferredPatLits`).
+-- whatever remains (`settleDeferredPatLits`).  [at] is where the site's pattern is
+-- written, for an existential it may not open.
 export
-settlePatLits : DynCtx -> List (Mono, Int, Option Loc) -> Unit
-settlePatLits dyn saved =
-  refuseOpenedExistentials dyn.dcModule ()
+settlePatLits : DynCtx -> Option Loc -> List (Mono, Int, Option Loc) -> Unit
+settlePatLits dyn at saved =
+  refuseOpenedExistentials dyn.dcModule at
   settlePatLitsOnly dyn saved
 
 parkOpenedExistentials : ModuleCtx -> Unit -> Unit
@@ -425,8 +604,8 @@ takeOpenedExistentials mctx _ =
   mctx.mcCells.openedExistentialsRef := []
   opened
 
-refuseOpenedExistentials : ModuleCtx -> Unit -> Unit
-refuseOpenedExistentials mctx _ =
+refuseOpenedExistentials : ModuleCtx -> Option Loc -> Unit
+refuseOpenedExistentials mctx at =
   let opened = mctx.mcCells.openedExistentialsRef.value
   match opened
     [] => ()
@@ -434,7 +613,7 @@ refuseOpenedExistentials mctx _ =
       pushTypeErrorAt
         mctx
         TAuthorityExistentialScope
-        mctx.mcLoc
+        (orElseLoc at mctx.mcLoc)
         (existentialScopeMsg (authvarName cell))
   match mctx.mcCells.openedExistentialsStackRef.value
     outer :: rest =>
@@ -495,41 +674,58 @@ refuseBoxedLitPat mctx tag lit loc =
       (Some (boxedLitPatHelp lit))
       None)
 
-inferU64LitPat : ModuleCtx -> Int -> Int -> (Mono, List (String, Scheme))
-inferU64LitPat mctx hi lo =
-  refuseBoxedLitPat mctx "U64" ("0x" ++ u64HalvesHex hi lo) mctx.mcLoc
+inferU64LitPat : ModuleCtx ->
+  Option Loc ->
+  Int ->
+  Int ->
+  (Mono, List (String, Scheme))
+inferU64LitPat mctx at hi lo =
+  refuseBoxedLitPat mctx "U64" ("0x" ++ u64HalvesHex hi lo) at
   (tconBuiltin "U64", [])
 
 inferPatCon : TcEnv ->
+  Option Loc ->
   String ->
   TyConOrigin ->
   List Pat ->
   (Mono, List (String, Scheme))
-inferPatCon env name org pats = match lookupCtor env org name
+inferPatCon env at name org pats = match lookupCtor env org name
   None =>
-    pushTypeError env.teDyn.dcModule TUnknownCtor (unknownCtorMsg name)
+    pushTypeErrorAt
+      env.teDyn.dcModule
+      TUnknownCtor
+      (orElseLoc at env.teDyn.dcModule.mcLoc)
+      (unknownCtorMsg name)
     let pr = inferPatsNode env pats
     (freshVar env.teDyn.dcModule (), snd pr)
-  Some scheme => inferPatConWith env name scheme pats
+  Some scheme => inferPatConWith env at name scheme pats
 
 -- The count is checked before the types: a pattern short of arguments would
 -- otherwise have the type of the partly applied constructor and match a function.
 inferPatConWith : TcEnv ->
+  Option Loc ->
   String ->
   Scheme ->
   List Pat ->
   (Mono, List (String, Scheme))
-inferPatConWith env name scheme pats =
+inferPatConWith env at name scheme pats =
   let mctx = env.teDyn.dcModule
   let ctorType = instantiateCtorPattern mctx scheme
   let pr = inferPatsNode env pats
   let (takes, got) = (funArity ctorType, length pats)
   if takes /= got then
-    pushTypeError mctx TPatternArity (patternArityMsg name takes got)
+    pushTypeErrorAt
+      mctx
+      TPatternArity
+      (orElseLoc at mctx.mcLoc)
+      (patternArityMsg name takes got)
     (freshVar mctx (), snd pr)
   else
     let resultVar = freshVar mctx ()
-    unifyIn env.teDyn ctorType (foldrFun (fst pr) resultVar)
+    unifyIn
+      (meetingFields env at pats ctorType)
+      ctorType
+      (foldrFun (fst pr) resultVar)
     (resultVar, snd pr)
 
 export
@@ -549,16 +745,18 @@ inferPatCons : TcEnv -> Pat -> Pat -> (Mono, List (String, Scheme))
 inferPatCons env h t =
   let hr = inferPatNode env h
   let tr = inferPatNode env t
-  let listTy = TApp (tconBuiltin "List") (fst hr)
-  unifyIn env.teDyn (fst tr) listTy
+  let listTy = listOf (fst hr)
+  unifyIn (meetingAt env env.teDyn t listTy) (fst tr) listTy
   (listTy, snd hr ++ snd tr)
 
 inferPatList : TcEnv -> List Pat -> (Mono, List (String, Scheme))
 inferPatList env pats =
   let elem = freshVar env.teDyn.dcModule ()
   let pr = inferPatsNode env pats
-  unifyAll env.teDyn elem (fst pr)
-  (TApp (tconBuiltin "List") elem, snd pr)
+  each
+    ((p, t) => unifyIn (meetingAt env env.teDyn p elem) elem t)
+    (zipL pats (fst pr))
+  (listOf elem, snd pr)
 
 inferPatAs : TcEnv ->
   String ->
@@ -589,7 +787,7 @@ patOpensExistentials env (PCons h t) =
   patOpensExistentials env h || patOpensExistentials env t
 patOpensExistentials env (PAs _ _ _ p) = patOpensExistentials env p
 patOpensExistentials env (POr alts) = anyList (patOpensExistentials env) alts
-patOpensExistentials env (PAnn p _) = patOpensExistentials env p
+patOpensExistentials env (PAnn p _ | PLoc _ p) = patOpensExistentials env p
 patOpensExistentials _env (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
 recPatFieldOpens : TcEnv -> RecPatField -> Bool

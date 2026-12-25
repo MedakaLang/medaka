@@ -849,7 +849,7 @@ patNamesOnto (PCon _ _ ps | PTuple ps | PList ps) names =
   patListNamesOnto ps names
 patNamesOnto (PCons h t) names = patNamesOnto h (patNamesOnto t names)
 patNamesOnto (PAs x _ _ p) names = x :: patNamesOnto p names
-patNamesOnto (POr (p :: _) | PAnn p _) names = patNamesOnto p names
+patNamesOnto (POr (p :: _) | PAnn p _ | PLoc _ p) names = patNamesOnto p names
 patNamesOnto (PRec _ _ fields _) names = recPatNamesOnto fields names
 patNamesOnto (PWild | PLit _ | PRng _ _ _ | POr []) names = names
 
@@ -881,7 +881,7 @@ bindersOnto (PVar x _ b) acc = (x, b) :: acc
 bindersOnto (PCon _ _ ps | PTuple ps | PList ps) acc = bindersListOnto ps acc
 bindersOnto (PCons h t) acc = bindersOnto h (bindersOnto t acc)
 bindersOnto (PAs x _ b p) acc = (x, b) :: bindersOnto p acc
-bindersOnto (POr (p :: _) | PAnn p _) acc = bindersOnto p acc
+bindersOnto (POr (p :: _) | PAnn p _ | PLoc _ p) acc = bindersOnto p acc
 bindersOnto (PRec _ _ fields _) acc = recBindersOnto fields acc
 bindersOnto (PWild | PLit _ | PRng _ _ _ | POr []) acc = acc
 
@@ -913,7 +913,7 @@ patHasOr (PTuple ps) = any patHasOr ps
 patHasOr (PList ps) = any patHasOr ps
 patHasOr (PAs _ _ _ p) = patHasOr p
 patHasOr (PRec _ _ fields _) = any recFieldHasOr fields
-patHasOr (PAnn p _) = patHasOr p
+patHasOr (PAnn p _ | PLoc _ p) = patHasOr p
 patHasOr (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
 -- Whether [p] holds a written type annotation (`PAnn`) anywhere.
@@ -924,7 +924,7 @@ patHasAnnot (PCon _ _ ps) = any patHasAnnot ps
 patHasAnnot (PCons a b) = patHasAnnot a || patHasAnnot b
 patHasAnnot (PTuple ps) = any patHasAnnot ps
 patHasAnnot (PList ps) = any patHasAnnot ps
-patHasAnnot (PAs _ _ _ p) = patHasAnnot p
+patHasAnnot (PAs _ _ _ p | PLoc _ p) = patHasAnnot p
 patHasAnnot (POr ps) = any patHasAnnot ps
 patHasAnnot (PRec _ _ fields _) = any recFieldHasAnnot fields
 patHasAnnot (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
@@ -941,7 +941,7 @@ patAnnotTys (PCon _ _ ps) = flatMap patAnnotTys ps
 patAnnotTys (PCons a b) = patAnnotTys a ++ patAnnotTys b
 patAnnotTys (PTuple ps) = flatMap patAnnotTys ps
 patAnnotTys (PList ps) = flatMap patAnnotTys ps
-patAnnotTys (PAs _ _ _ p) = patAnnotTys p
+patAnnotTys (PAs _ _ _ p | PLoc _ p) = patAnnotTys p
 patAnnotTys (POr ps) = flatMap patAnnotTys ps
 patAnnotTys (PRec _ _ fields _) = flatMap recFieldAnnotTys fields
 patAnnotTys (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
@@ -973,7 +973,7 @@ orCount (PTuple ps) = orCountProduct ps
 orCount (PList ps) = orCountProduct ps
 orCount (PAs _ _ _ p) = orCount p
 orCount (PRec _ _ fields _) = fold (n f => satMul n (recFieldCount f)) 1 fields
-orCount (PAnn p _) = orCount p
+orCount (PAnn p _ | PLoc _ p) = orCount p
 orCount (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = 1
 
 -- The candidate count of a parameter list, as `paramCandidates` would build it.
@@ -1006,6 +1006,7 @@ orExpand (PAs x l bid p) = map (PAs x l bid) (orExpand p)
 orExpand (PRec c org fields open) =
   map (fs => PRec c org fs open) (recFieldProduct fields)
 orExpand (PAnn p t) = map (q => PAnn q t) (orExpand p)
+orExpand (PLoc l p) = map (PLoc l) (orExpand p)
 orExpand p = [p]
 
 orProduct : List Pat -> List (List Pat)
@@ -1127,6 +1128,66 @@ export
 stripLocE : Expr -> Expr
 stripLocE (ELoc _ e) = stripLocE e
 stripLocE e = e
+
+-- Whether a span is one the source has: a node a pass builds carries a zero-width one
+-- (`noDeclLoc`), and so does every node of an unlocated parse.
+isWrittenLoc : Loc -> Bool
+isWrittenLoc (Loc _ line col endLine endCol) = line /= endLine || col /= endCol
+
+-- [loc], when the source has it.
+export
+writtenLoc : Loc -> Option Loc
+writtenLoc loc = if isWrittenLoc loc then Some loc else None
+
+-- [p] placed at [loc], unless it has a place already or [loc] is not one.
+export
+placedPat : Loc -> Pat -> Pat
+placedPat loc p =
+  if holdsPlace p || not (isWrittenLoc loc) then p else PLoc loc p
+
+-- Whether [p] has a place of its own or is an annotation, whose pattern has one.
+export
+holdsPlace : Pat -> Bool
+holdsPlace (PVar _ _ _ | PAs _ _ _ _ | PAnn _ _ | PLoc _ _) = True
+holdsPlace (PWild | PLit _ | PCon _ _ _ | PCons _ _ | PTuple _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _) =
+  False
+
+-- Where the source writes [p]; none for a pattern a pass built.
+export
+patLoc : Pat -> Option Loc
+patLoc (PLoc loc _) = Some loc
+patLoc (PVar _ loc _ | PAs _ loc _ _) = writtenLoc loc
+patLoc (PAnn p _) = patLoc p
+patLoc (PWild | PLit _ | PCon _ _ _ | PCons _ _ | PTuple _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _) =
+  None
+
+-- Peel [p]'s own place; the patterns inside it keep theirs.
+export
+stripLocP : Pat -> Pat
+stripLocP (PLoc _ p) = stripLocP p
+stripLocP p = p
+
+-- [p] with no place anywhere in it: the bare shape the source spells, which a
+-- reader that tests shapes and never reports a pattern's place (`lint`) takes.
+export
+dropPatPlaces : Pat -> Pat
+dropPatPlaces (PLoc _ p) = dropPatPlaces p
+dropPatPlaces (PCon c org ps) = PCon c org (map dropPatPlaces ps)
+dropPatPlaces (PCons h t) = PCons (dropPatPlaces h) (dropPatPlaces t)
+dropPatPlaces (PTuple ps) = PTuple (map dropPatPlaces ps)
+dropPatPlaces (PList ps) = PList (map dropPatPlaces ps)
+dropPatPlaces (PAs x l bid p) = PAs x l bid (dropPatPlaces p)
+dropPatPlaces (POr ps) = POr (map dropPatPlaces ps)
+dropPatPlaces (PRec c org fields rest) =
+  PRec
+    c
+    org
+    (map
+      ((RecPatField n l bid sub) => RecPatField n l bid (map dropPatPlaces sub))
+      fields)
+    rest
+dropPatPlaces (PAnn p t) = PAnn (dropPatPlaces p) t
+dropPatPlaces (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
 
 export
 isWildPat : Pat -> Bool
@@ -1775,6 +1836,12 @@ public export data Pat =
   -- written type; desugar turns it into an expression
   -- annotation on the bound value, so no pass from resolve on sees one.
   | PAnn Pat Ty
+  -- Where the source writes the pattern under it: the head's name for a `PCon` or a
+  -- `PRec`, the whole pattern for any other.  The parser puts one on every pattern
+  -- but a `PVar`, a `PAs` (each has its own name's place) and a `PAnn` (its pattern
+  -- has one); a pattern a pass builds has none.  It is transparent, as `ELoc` is to an
+  -- expression, and is dropped where a pattern enters Core IR (`eraseBytePat`).
+  | PLoc Loc Pat
 
 -- one field of a record pattern: `field` (pun, None) or `field = pat`
 -- The Loc is the field-name token (#913 Inc 2b: a punned field `{x}` binds
@@ -3148,6 +3215,9 @@ mapAnnotsInPat f (POr ps) =
 mapAnnotsInPat f (PRec n org fields open) =
   let (fs2, ch) = mapAnnotsInFields f fields
   (PRec n org fs2 open, ch)
+mapAnnotsInPat f (PLoc l p) =
+  let (p2, ch) = mapAnnotsInPat f p
+  (PLoc l p2, ch)
 mapAnnotsInPat _ p = (p, False)
 
 mapAnnotsInPats : (Ty -> (Ty, Bool)) -> List Pat -> (List Pat, Bool)

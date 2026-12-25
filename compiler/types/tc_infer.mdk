@@ -154,11 +154,9 @@ import types.tc_unify.{
   unify,
   unifyIn,
   unifyIntoOrd,
-  unifyParamsExpected,
   unifySourceDomains,
   valueJoinOps,
   wantSlotAuthority,
-  zipBindFrom,
   closeScope,
   lowerToCurrent,
   monoUnboundVarLevels,
@@ -263,9 +261,12 @@ import types.tc_groups.{
   sigConstraints,
 }
 import types.tc_pat.{
+  bindParams,
+  bindPat,
   closeExistentialScope,
   inferPat,
   inferPats,
+  meetingAt,
   openExistentialScope,
   patOpensExistentials,
   recordLetBindType,
@@ -299,6 +300,8 @@ import types.tc_infer_records.{
 }
 import frontend.ast.{
   isWildPat,
+  patLoc,
+  stripLocP,
   OpPlace(..),
   stripLocE,
   noDeclLoc,
@@ -366,6 +369,7 @@ import map.{Map}
 import support.util.{
   allList,
   anyList,
+  contains,
   isEmptyL,
   joinWith,
   listLen,
@@ -391,7 +395,7 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.module_interface.{forgetLocalRows}
-import list.{last, somes}
+import list.{findMap, last, somes}
 import types.effect_values.{joinProducedEnvelope}
 import types.scopes as Scopes
 import map as IdMap
@@ -674,8 +678,8 @@ inferStmtAt env (DoBind pat e) =
   pushTypeError env.teDyn.dcModule TBindOutsideDo bindOutsideDoMsg
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
-  bindFrom env.teDyn (fst pr) t
-  settlePatLits env.teDyn lits
+  bindPat env pat (fst pr) t
+  settlePatLits env.teDyn (patLoc pat) lits
   extendLocalVars env (snd pr)
 
 -- A bare (non-final, non-`let`) block statement discards its value.  A free
@@ -880,8 +884,8 @@ blockLet env pat e =
   let t = infer env e
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
-  bindFrom env.teDyn (fst pr) t
-  settlePatLits env.teDyn lits
+  bindPat env pat (fst pr) t
+  settlePatLits env.teDyn (patLoc pat) lits
   checkBinderPat env (fst pr) pat
   extendLocalVars env (snd pr)
 
@@ -2030,16 +2034,15 @@ inferBindingChecked judge outer expected pats body =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPats env pats
   let arity = listLen pats
-  match expected
-    Some want =>
-      unifyParamsExpected env.teDyn (fst pr) (expectedParamTypes want arity)
-    None => ()
+  let params = match expected
+    Some want => bindParams env pats (fst pr) (expectedParamTypes want arity)
+    None => fst pr
   let scope =
     openExistentialScope
       env.teDyn.dcModule
       (takeOpenedExistentials env.teDyn.dcModule ())
-  settlePatLits env.teDyn lits
-  if judge then checkBinderPats env (fst pr) pats
+  settlePatLits env.teDyn None lits
+  if judge then checkBinderPats env params pats
   let (bodyTy, bodyEff) = captureEffects
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
@@ -2053,7 +2056,7 @@ inferBindingChecked judge outer expected pats body =
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   let force = if isEmptyL pats then bodyEff else pureRow
   -- closure construction is pure; only the source body's final application runs it
-  let own = bodyArrows (fst pr) bodyEff bodyTy
+  let own = bodyArrows params bodyEff bodyTy
   recordClauseFileBound env.teDyn.dcModule body arity (optionOr own expected)
   (own, force)
 
@@ -2404,8 +2407,7 @@ inferAppNotFunction mctx appExpr ft r =
 
 inferLam : TcEnv -> List Pat -> Expr -> Mono
 inferLam env pats body =
-  -- Patterns carry no source Loc, so a pattern-level type error (e.g. an
-  -- over-applied nullary constructor `A _`) is located at THIS clause's body.
+  -- What a pattern has no place for is located at this lambda's body.
   inferLamChecked (envAtIfSome (exprLoc body) env) None pats body
 
 inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
@@ -2492,7 +2494,7 @@ inferRecursiveValue env name expr =
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
     (_ => infer envSelf expr)
-  unifySourceDomains env.teDyn arity owned.bsValue actual
+  unifySourceDomains env.teDyn [] arity owned.bsValue actual
   publishProducedResults env.teDyn owned [(exprLoc expr, actual)]
   recordEffectBody env.teDyn.dcModule owned.bsBody (if arity == 0 then
     immediate
@@ -2666,8 +2668,8 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 
 inferLetBody env want bodyLoc pat t1 _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
-  bindFrom env.teDyn (fst pr) t1
-  settlePatLits env.teDyn lits
+  bindPat env pat (fst pr) t1
+  settlePatLits env.teDyn (patLoc pat) lits
   checkBinderPat env (fst pr) pat
   inferTails (envAt bodyLoc (extendLocalVars env (snd pr))) want e2
 
@@ -2928,6 +2930,15 @@ checkBinderPat env ty pat =
       [Arm pat [] (EVar binderMarker)]
       env.teDyn.dcModule.mcLoc
 
+-- Where a binder's pattern is written: a parameter list, which no source writes as
+-- one pattern, is at its first parameter that is no variable or wildcard.
+binderPlace : List Arm -> Option Loc
+binderPlace ((Arm (PTuple ps) _ _) :: _) =
+  let tests p = not (patIsVar p || isWildPat (stripLocP p))
+  findMap patLoc (filterList tests ps)
+binderPlace ((Arm pat _ _) :: _) = patLoc pat
+binderPlace [] = None
+
 -- A match's warnings are located at the match through its last arm.  The
 -- match's own span runs on over any comment or blank line that follows, on the
 -- last arm's line or after it, so it is cut at the end of the last arm.  On
@@ -2979,17 +2990,17 @@ checkMatchExhaustive mctx scrutTy arms =
     let (msg, help) = nonExhaustiveMsg mctx oracle scrutTy rows binder
     -- A let-bound function is nested one-parameter lambdas that share the
     -- binding's location; the first refutable parameter's warning is the one.
-    if binder
-      && anyList (warnedAt mctx.mcLoc) mctx.mcCells.matchWarnings.value then
+    let key = if binder then locKey mctx.mcLoc else ""
+    if key /= "" && contains key mctx.mcCells.bindersWarned.value then
       ()
     else
+      if key /= "" then
+        mctx.mcCells.bindersWarned := key :: mctx.mcCells.bindersWarned.value
+      let at = if binder then binderPlace arms else None
+      let warning =
+        TcDiag WNonexhaustive 2 (orElseLoc at mctx.mcLoc) msg help None
       mctx.mcCells.matchWarnings :=
-        writtenDiag (TcDiag WNonexhaustive 2 mctx.mcLoc msg help None)
-          :: mctx.mcCells.matchWarnings.value
-
-warnedAt : Option Loc -> TcDiag -> Bool
-warnedAt loc (TcDiag code _ at _ _ _) =
-  code == WNonexhaustive && locKey loc /= "" && locKey at == locKey loc
+        writtenDiag warning :: mctx.mcCells.matchWarnings.value
 
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
 checkMatchRedundant mctx scrutTy arms =
@@ -3036,15 +3047,16 @@ checkRedundantGo mctx oracle col0 width p0 h0 o0 l0 = go p0 h0 o0 l0
     go _ _ _ [] = ()
     go prec heads offCol ((Arm pat gs body) :: rest) =
       let dp = desugarPat mctx.mcCells.matchOracle.value pat
-      let warn = pushMatchWarning mctx (orElseLoc (exprLoc body) mctx.mcLoc)
+      let here = orElseLoc (patLoc pat) (orElseLoc (exprLoc body) mctx.mcLoc)
+      let warn loc = pushMatchWarning mctx (orElseLoc loc here)
       if armUnreachable oracle col0 width prec heads offCol dp then
-        warn WUnreachableArm unreachableArmWarning
+        warn None WUnreachableArm unreachableArmWarning
       else if not (patHasRange pat) then
         -- A range is not in the covered matrix, so alternatives beside one cannot be
         -- judged against it.
         each
-          (alt => warn WUnreachableAlt (unreachableAltWarning alt))
-          (unreachableAlts oracle col0 prec (armIsUnguarded gs) dp)
+          ((alt, loc) => warn loc WUnreachableAlt (unreachableAltWarning alt))
+          (unreachableAlts oracle col0 prec (armIsUnguarded gs) pat)
       -- Only UNGUARDED, range-free arms contribute to the covered set: a guarded arm
       -- may not fire, and a range covers part of its type that the matrix cannot name
       -- (patHasRange) — either would produce a false "redundant" on a later arm.
@@ -3172,8 +3184,8 @@ inferArm env want scrut scrutTy pat gs body
   | otherwise =
     let lits = takePatLits env.teDyn.dcModule ()
     let pr = inferPat env pat
-    bindFrom env.teDyn (fst pr) scrutTy
-    settlePatLits env.teDyn lits
+    bindPat env pat (fst pr) scrutTy
+    settlePatLits env.teDyn None lits
     let named = extendLocalVars env (snd pr)
     -- An arm that only renames the scrutinee binds it as a `let` does.
     let renamed = match pat
@@ -3200,12 +3212,12 @@ inferArmOpening : TcEnv ->
 inferArmOpening env want scrutTy pat gs body =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
-  bindFrom env.teDyn (fst pr) scrutTy
+  bindPat env pat (fst pr) scrutTy
   let scope =
     openExistentialScope
       env.teDyn.dcModule
       (takeOpenedExistentials env.teDyn.dcModule ())
-  settlePatLits env.teDyn lits
+  settlePatLits env.teDyn None lits
   let envBody = inferArmGuards (extendLocalVars env (snd pr)) gs
   let t = inferTails envBody want body
   closeExistentialScope env.teDyn.dcModule scope t (exprLoc body)
@@ -3228,8 +3240,8 @@ inferArmGuards env ((GBind p e) :: rest) =
   let at = envAtIfSome (exprSpanLoc e) env
   let lits = takePatLits at.teDyn.dcModule ()
   let pr = inferPat at p
-  bindFrom at.teDyn (fst pr) te
-  settlePatLits at.teDyn lits
+  bindPat at p (fst pr) te
+  settlePatLits at.teDyn (patLoc p) lits
   inferArmGuards (extendLocalVars env (snd pr)) rest
 
 inferLetGroup : TcEnv -> Option Mono -> List LetBind -> Expr -> Mono
@@ -3513,11 +3525,10 @@ inferClauseValues env peel owned xs0 = go xs0
       -- A clause that does not fit the member's type is reported at the value it
       -- returns.
       let value = valueSpanLoc (snd cl)
-      unifySourceDomains
-        (dynAtIfSome value env.teDyn)
-        (listLen (fst cl))
-        owned.bsValue
-        (fst ce)
+      let dyn = dynAtIfSome value env.teDyn
+      -- A signed clause's parameters have met their types (`peelOntoParams`).
+      let meeting = if isSome peel then [] else map (meetingAt env dyn) (fst cl)
+      unifySourceDomains dyn meeting (listLen (fst cl)) owned.bsValue (fst ce)
       recordEffectBody env.teDyn.dcModule owned.bsBody (snd ce)
       let (values, effects) = go rest
       ((value, fst ce) :: values, snd ce :: effects)
@@ -3530,19 +3541,17 @@ inferClauseValues env peel owned xs0 = go xs0
 -- inferring the body (bidirectional checking mode).
 inferClauseEff : TcEnv -> Option Mono -> (List Pat, Expr) -> (Mono, EffRow)
 inferClauseEff outer peel (pats, body) =
-  -- The clause is located at its body: patterns carry no source Loc, so an
-  -- over-applied-constructor / arity pattern error lands on this clause, and a
-  -- body the parser leaves unwrapped (an application, an operator) is still
-  -- located.  See the twin note in inferLam.
+  -- The clause is located at its body, which places what a pattern has no place
+  -- for and a body the parser leaves unwrapped (an application, an operator).
   let env = inBodyOf pats (envAtIfSome (exprSpanLoc body) outer)
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPats env pats
-  peelOntoParams env.teDyn peel (fst pr) pats
+  let params = peelOntoParams env peel (fst pr) pats
   let scope =
     openExistentialScope
       env.teDyn.dcModule
       (takeOpenedExistentials env.teDyn.dcModule ())
-  settlePatLits env.teDyn lits
+  settlePatLits env.teDyn None lits
   -- #2109: a signed clause's body is inferred AGAINST the signature's result
   -- type (result-first), so a fresh construction at a non-covariant slot meets
   -- the declaration while its own slot is still a metavariable.  See
@@ -3557,13 +3566,13 @@ inferClauseEff outer peel (pats, body) =
         None => infer (extendLocalVars env (snd pr)) body
       None => infer (extendLocalVars env (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
-  (bodyArrows (fst pr) bodyEff bodyTy, bodyEff)
+  (bodyArrows params bodyEff bodyTy, bodyEff)
 
 -- For a signed clause with params, zip-unify the peeled sig
--- domains onto the inferred param types.  No-op for an unsigned member, a value
--- binding (no params), or a sig with no remaining arrows.
-peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
-peelOntoParams _dyn None _ _ = ()
-peelOntoParams _dyn (Some _) _ [] = ()
-peelOntoParams dyn (Some src) patTypes pats =
-  zipBindFrom dyn patTypes (peelArrows (listLen pats) src)
+-- domains onto the inferred param types, which are the answer.  No-op for an
+-- unsigned member, a value binding (no params), or a sig with no remaining arrows.
+peelOntoParams : TcEnv -> Option Mono -> List Mono -> List Pat -> List Mono
+peelOntoParams _env None patTypes _ = patTypes
+peelOntoParams _env (Some _) patTypes [] = patTypes
+peelOntoParams env (Some src) patTypes pats =
+  bindParams env pats patTypes (peelArrows (listLen pats) src)

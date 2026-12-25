@@ -2281,6 +2281,7 @@ public export data ModuleCells = ModuleCells {
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
+  bindersWarned : Ref (List String),  -- where each binding with a refutable pattern already warned about is (`locKey`)
   fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`
@@ -2517,6 +2518,8 @@ public export data TcEnv = TcEnv {
 --   dcTupleCall — while applying a function to a tuple of as many elements as the
 --     function takes arguments: the help and the edit for a call written `f(a, b)`,
 --     which a mismatch there carries.
+--   dcBlame — while a pattern meets the type of what it matches: where the part of
+--     the pattern that a mismatch of two types comes from is written.
 --   dcPins — inside a method body: the variables the body must leave free, and where
 --     it fixed one.
 --   dcMethodMismatch — while unifying an interface default body against its
@@ -2580,6 +2583,7 @@ public export data DynCtx = DynCtx {
   dcCallee : Option String,
   dcArgument : Option (Mono, Mono),
   dcTupleCall : Option (String, Option (Loc, String)),
+  dcBlame : Option (Mono -> Mono -> Option Loc),
   dcPins : Option PinWatch,
   dcGroup : Option GroupCtx,
   dcPerformSites : Option (Ref (List (Ref Effvar, Option Loc))),
@@ -2598,6 +2602,7 @@ dynFor mctx = DynCtx {
   dcCallee = None,
   dcArgument = None,
   dcTupleCall = None,
+  dcBlame = None,
   dcPins = None,
   dcGroup = None,
   dcPerformSites = None,

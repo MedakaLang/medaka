@@ -1,4 +1,4 @@
-main|ctor|MkCirc  DEF main.mdk:37:12  USES 0  
+main|ctor|MkCirc  DEF main.mdk:37:12  USES 1  main.mdk:41:2
 main|field|radius  DEF main.mdk:37:5  USES 0  
 main|local|c|4  DEF main.mdk:40:9  USES 1  main.mdk:40:19
 main|local|p|1  DEF main.mdk:14:9  USES 1  main.mdk:14:13

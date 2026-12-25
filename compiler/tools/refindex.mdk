@@ -248,8 +248,8 @@ public export data RefIndex = RefIndex {
   ops : Int,
 }
 
--- A use whose name token the parse does not locate: a constructor in a pattern, a
--- constraint head, a field label.  [luName] is the name as written, without a
+-- A use whose name token the parse does not locate: a constraint head, a field
+-- label.  [luName] is the name as written, without a
 -- qualifier; [luFirst] and [luLast] are the 1-based lines of its declaration.  [luAt]
 -- is set for a field label beside a variable of its name: the variable's token, which is
 -- the label's too in the pun `{ x }` and not in `{ x = x }`.  [luBinder]
@@ -547,7 +547,7 @@ patBinders fb (PAs x l _ p) = (x, l) :: patBinders fb p
 patBinders fb (POr ps) = flatMap (patBinders fb) ps
 patBinders _ (PRng _ _ _) = []
 patBinders fb (PRec _ _ fields _) = flatMap (recFieldBinders fb) fields
-patBinders fb (PAnn p _) = patBinders fb p
+patBinders fb (PAnn p _ | PLoc _ p) = patBinders fb p
 
 recFieldBinders : Loc -> RecPatField -> List (String, Loc)
 recFieldBinders _ (RecPatField name l _ None) = [(name, l)]
@@ -1159,9 +1159,21 @@ walkPatNames w (PList ps) = each (walkPatNames w) ps
 walkPatNames w (POr ps) = each (walkPatNames w) ps
 walkPatNames w (PAs _ _ _ p) = walkPatNames w p
 walkPatNames w (PAnn p _) = walkPatNames w p
+walkPatNames w (PLoc l (PCon c _ ps)) =
+  recordPatHead w l c
+  each (walkPatNames w) ps
+walkPatNames w (PLoc l (PRec c _ fields _)) =
+  recordPatHead w l c
+  each (walkFieldPat w) fields
+walkPatNames w (PLoc _ p) = walkPatNames w p
 walkPatNames w (PRec c _ fields _) =
   recordLoose w (resolveIn w nsCtor c) c
   each (walkFieldPat w) fields
+
+-- A constructor at the head of a pattern, whose place is that of its name.
+recordPatHead : W -> Loc -> String -> Unit
+recordPatHead w loc c =
+  recordUse w nsCtor c (endToken (lastSegment c) (locWithUriOf w loc))
 
 -- A punned field `{ x }` is one token for the field and the local it binds.  The
 -- position answers for the local, so the field's use is a loose one that says where.

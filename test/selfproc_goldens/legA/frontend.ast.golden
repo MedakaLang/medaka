@@ -25,6 +25,7 @@ declNameLoc : Decl -> Option Loc
 declaredRecordFieldOrders : List Decl -> List (String, List String)
 defaultReceiverDict : String -> String
 deriveRefName : DeriveRef -> String
+dropPatPlaces : Pat -> Pat
 effAtomAt : String -> EffParamTy -> Loc -> EffAtomTy
 effAtomBare : String -> EffAtomTy
 effAtomSurface : (String -> String) -> EffAtomTy -> String
@@ -48,6 +49,7 @@ guardMiss : Pat
 guardMissName : String
 hasFoldable : List Decl -> Bool
 hasOrdering : List Decl -> Bool
+holdsPlace : Pat -> Bool
 hostRows : String -> List (String, (List (String, String), a)) -> List (String, (String, a))
 hostSymbol : String -> List (String, String) -> Option String
 identModule : Ident -> String
@@ -75,6 +77,7 @@ isU64Head : String -> Bool
 isUnminted : EvId -> Bool
 isUnsignedHead : String -> Bool
 isWildPat : Pat -> Bool
+isWrittenLoc : Loc -> Bool
 kindAnnArg : KindAnn -> String
 kindAnnSource : KindAnn -> String
 kindAuthorityUnstamped : String -> Bool -> Option Loc -> KindAnn
@@ -134,8 +137,10 @@ patBoundNames : Pat -> List String
 patHasAnnot : Pat -> Bool
 patHasOr : Pat -> Bool
 patListNamesOnto : List Pat -> List String -> List String
+patLoc : Pat -> Option Loc
 patNamesOnto : Pat -> List String -> List String
 patternMark : Bool -> String
+placedPat : Loc -> Pat -> Pat
 preludeAlias : String
 preludeQualified : String -> String
 programIsCore : List Decl -> Bool
@@ -162,6 +167,7 @@ satMul : Int -> Int -> Int
 setDataCtorLocs : List (Option Loc) -> Decl -> Decl
 setDeclNameLoc : Loc -> Decl -> Decl
 stripLocE : Expr -> Expr
+stripLocP : Pat -> Pat
 superUnresolved : String -> List String -> Option Loc -> Super
 tabHasName : String -> List (TabKey, a) -> Bool
 tabKeyEq : TabKey -> TabKey -> Bool
@@ -185,3 +191,4 @@ variantArity : Variant -> (String, Int)
 variantFieldOrder : Variant -> List (String, List String)
 variantFieldTys : Variant -> List Ty
 variantName : Variant -> String
+writtenLoc : Loc -> Option Loc
