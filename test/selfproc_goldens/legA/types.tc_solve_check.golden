@@ -1,4 +1,5 @@
 absorbMeeting : Map Int Unit -> List (List Int) -> List (List Int) -> Bool -> (Map Int Unit, List (List Int), Bool)
+argsReaching : ModuleCtx -> ImplRow -> List (ImplRow, List (Int, Mono)) -> List Mono -> List Mono
 armNumGuard : GraphCtx -> NumGuard -> ArmedGuard
 bucketAnyLonger : List ImplRow -> Int -> Bool
 bucketRecvMatch : List ImplRow -> Mono -> Bool
@@ -55,7 +56,15 @@ guardsDefaulting : GraphCtx -> UObligation -> Bool
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
+holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
+holdDeterminedGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdOpenGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdReachedRow : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
+holdReducedGoal : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+holdRowContext : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
+holdRowHead : SiteCtx -> Option Loc -> IfaceRef -> List Mono -> ImplRow -> Unit
 idSetOf : List Int -> Map Int Unit -> Map Int Unit
+implRowId : ImplRow -> Int
 inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
 inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
 isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
@@ -71,6 +80,8 @@ maybeInferConstraint : ModuleCtx -> (List Int -> List PredicateSlot) -> String -
 memberTiedSurvivors : ModuleCtx -> Mono -> List UObligation -> Int -> Map String Unit
 mentionsDeclared : WrittenContext -> List Mono -> Bool
 methodDictArityInClassEnv : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> String -> Int
+nameHeadVar : List (Int, Mono) -> List (Int, Mono) -> Ref Tyvar -> List (Int, Mono)
+namedByGoal : ModuleCtx -> List Mono -> List (Int, Mono) -> List (Int, Mono)
 noVarKey : Int
 noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
 numConstrainedIds : List UObligation -> List Int

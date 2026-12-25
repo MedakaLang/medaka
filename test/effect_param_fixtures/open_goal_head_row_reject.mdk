@@ -1,0 +1,61 @@
+-- An instance selected for a goal that still has a type variable is held to
+-- its head's rows where the binder stands: no use of the binder poses the
+-- goal again.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+impl Rank a (Unit -> <Stdout> Bool) where
+  rank _ = _ => loud () > 0
+
+impl Rank a (Unit -> <Stdout> String) where
+  rank _ = _ => intToString (loud ())
+
+impl Rank a (Unit -> <Stdout> Char) where
+  rank _ = _ => if loud () > 0 then 'y' else 'n'
+
+interface Run a b where
+  run : a -> List b -> Int
+
+impl Run (Unit -> <> Int) b where
+  run f _ = f ()
+
+signed : List a -> Int
+signed xs =
+  let f = (rank xs : Unit -> <> Int)
+  f ()
+
+unsigned xs = (rank xs : Unit -> <> Bool) ()
+
+interface Held a where
+  held : a -> Unit -> <> String
+
+data W a = W a
+
+impl Held (W a) where
+  held (W x) = rank [x]
+
+needs : Rank a (Unit -> <> Char) => List a -> Char
+needs xs = (rank xs) ()
+
+viaConstraint : List a -> Char
+viaConstraint xs = needs xs
+
+byArgument : List b -> Int
+byArgument xs = run loud xs
+
+quiet : Unit -> <> Int
+quiet () =
+  if unsigned [1] && held (W 1) () == "3" && viaConstraint [1] == 'y' then
+    signed [1] + byArgument [1]
+  else
+    0
+
+main = println (quiet ())

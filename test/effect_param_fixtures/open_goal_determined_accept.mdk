@@ -1,0 +1,216 @@
+-- A goal with a variable nothing fixes, answered by the one instance that
+-- unifies with it, at the rows and the authority that instance's head writes.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+quietly : Unit -> <> Int
+quietly () = 7
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+data K = K (Unit -> <> Int)
+
+runK : K -> Int
+runK (K f) = f ()
+
+data Dir (d : Authority FileRead) = Dir String
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+viaConv : Conv k a b => List k -> a -> b
+viaConv ks x = conv ks x
+
+sameRow : Unit -> <> Int
+sameRow () = app (viaConv [] quietly)
+
+loudRow : Unit -> <Stdout> Int
+loudRow () = (viaConv [] loud : Unit -> <Stdout> Int) ()
+
+sameDir : Dir "a/*" -> Dir "a/*"
+sameDir d = viaConv [] d
+
+interface Need a b where
+  need : a -> b
+
+impl Need (List a) (Unit -> <> Int) where
+  need _ = quietly
+
+interface Mk a where
+  mk : List a -> K
+
+impl Mk a requires Need (List a) (Unit -> <> Int) where
+  mk xs = K (need xs)
+
+viaMk : Mk a => List a -> K
+viaMk xs = mk xs
+
+overVariables : Unit -> <> Int
+overVariables () = runK (viaMk [])
+
+interface Base a b where
+  base : List a -> b
+
+impl Base a (Unit -> <e> Int) where
+  base _ = _ => 7
+
+interface Sub a b requires Base a b where
+  sub : List a -> b -> Int
+
+impl Sub a (Unit -> <e> Int) where
+  sub _ _ = 1
+
+viaSub : Sub a b => List a -> b
+viaSub xs = base xs
+
+inSuper : Unit -> <> Int
+inSuper () = app (viaSub [])
+
+interface Fixed a b where
+  fixed : List a -> b
+
+impl Fixed Int (Unit -> <> Int) where
+  fixed _ = quietly
+
+viaFixed : Fixed a b => List a -> b
+viaFixed xs = fixed xs
+
+byHead : Unit -> <> Int
+byHead () = app (viaFixed [])
+
+-- A method whose result alone names its interface's first parameter poses the
+-- goal in two parts, and the part over one position is not held as the goal.
+interface Decode e a where
+  decode : String -> Result e a
+
+impl Decode e Int where
+  decode _ = Ok 3
+
+decoded : Unit -> Int
+decoded () = match decode "3"
+  Ok n => n + 1
+  Err _ => 0
+
+-- A chain of supers over an open variable is walked once.
+interface C0 a b where
+  c0 : List a -> b -> Int
+
+impl C0 a (List b) where
+  c0 _ _ = 0
+
+interface C1 a b requires C0 a b where
+  c1 : List a -> b -> Int
+
+impl C1 a (List b) where
+  c1 _ _ = 1
+
+interface C2 a b requires C1 a b where
+  c2 : List a -> b -> Int
+
+impl C2 a (List b) where
+  c2 _ _ = 2
+
+interface C3 a b requires C2 a b where
+  c3 : List a -> b -> Int
+
+impl C3 a (List b) where
+  c3 _ _ = 3
+
+interface C4 a b requires C3 a b where
+  c4 : List a -> b -> Int
+
+impl C4 a (List b) where
+  c4 _ _ = 4
+
+interface C5 a b requires C4 a b where
+  c5 : List a -> b -> Int
+
+impl C5 a (List b) where
+  c5 _ _ = 5
+
+interface C6 a b requires C5 a b where
+  c6 : List a -> b -> Int
+
+impl C6 a (List b) where
+  c6 _ _ = 6
+
+interface C7 a b requires C6 a b where
+  c7 : List a -> b -> Int
+
+impl C7 a (List b) where
+  c7 _ _ = 7
+
+interface C8 a b requires C7 a b where
+  c8 : List a -> b -> Int
+
+impl C8 a (List b) where
+  c8 _ _ = 8
+
+interface C9 a b requires C8 a b where
+  c9 : List a -> b -> Int
+
+impl C9 a (List b) where
+  c9 _ _ = 9
+
+interface C10 a b requires C9 a b where
+  c10 : List a -> b -> Int
+
+impl C10 a (List b) where
+  c10 _ _ = 10
+
+interface C11 a b requires C10 a b where
+  c11 : List a -> b -> Int
+
+impl C11 a (List b) where
+  c11 _ _ = 11
+
+interface C12 a b requires C11 a b where
+  c12 : List a -> b -> Int
+
+impl C12 a (List b) where
+  c12 _ _ = 12
+
+interface C13 a b requires C12 a b where
+  c13 : List a -> b -> Int
+
+impl C13 a (List b) where
+  c13 _ _ = 13
+
+interface C14 a b requires C13 a b where
+  c14 : List a -> b -> Int
+
+impl C14 a (List b) where
+  c14 _ _ = 14
+
+interface C15 a b requires C14 a b where
+  c15 : List a -> b -> Int
+
+impl C15 a (List b) where
+  c15 _ _ = 15
+
+interface C16 a b requires C15 a b where
+  c16 : List a -> b -> Int
+
+impl C16 a (List b) where
+  c16 _ _ = 16
+
+chained : C16 a b => List a -> b -> Int
+chained xs y = c0 xs y
+
+main : <Stdout> Unit
+main =
+  println (sameRow ())
+  println (loudRow ())
+  match sameDir (Dir "a/x")
+    Dir s => println s
+  println (overVariables ())
+  println (inSuper ())
+  println (byHead ())
+  println (decoded ())
+  println (chained [] [1])

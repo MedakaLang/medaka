@@ -1,0 +1,65 @@
+-- Goals of a parametric impl's method body that no instance is held for: one a
+-- local function keeps for its uses, one an annotation's own context gives,
+-- and one the more specific of two instances answers at its own row.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+impl Rank Int (Unit -> <> Int) where
+  rank _ = _ => 7
+
+interface Pick a b where
+  pick : List a -> b -> b
+
+impl Pick a (Unit -> <Stdout> r) where
+  pick _ g = g
+
+impl Pick a (Unit -> <> Int) where
+  pick _ g = g
+
+interface Local a where
+  local : a -> List b -> Int
+
+impl Local (Option a) where
+  local _ _ =
+    let f xs = app (rank xs)
+    f [1]
+
+interface Below a where
+  below : a -> List b -> Int
+
+impl Below (Option a) where
+  below _ _ = go [1]
+    where
+      go zs = app (rank zs)
+
+interface Given a where
+  given : a -> List b -> Int
+
+impl Given (Option a) where
+  given _ _ =
+    let g = ((zs => app (rank zs)) : Rank c (Unit -> <> Int) => List c -> Int)
+    g [1]
+
+interface Specific a where
+  specific : a -> List b -> Int
+
+impl Specific (Option a) where
+  specific _ ys = app (pick ys (() => 7))
+
+main : <Stdout> Unit
+main =
+  println (local (Some 1) ["s"])
+  println (below (Some 1) ["s"])
+  println (given (Some 1) ["s"])
+  println (specific (Some 1) ["s"])

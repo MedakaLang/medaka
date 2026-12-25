@@ -72,6 +72,7 @@ predicateScalarRoute : String -> Mono -> Option Route
 repeatedBindings : List (String, Mono) -> List (String, Mono) -> List (Mono, Mono)
 reportAmbiguousOverlap : SiteCtx -> List Mono -> List KeyEntry -> Unit
 reportGivenQualifiers : SiteCtx -> IfaceRef -> List Mono -> List Mono -> Unit
+reportHeadDiffers : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportHeadQualifiers : SiteCtx -> IfaceRef -> List Ty -> List (String, Mono) -> List Mono -> Unit
 reportHeadRowsDiffer : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
