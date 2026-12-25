@@ -95,7 +95,8 @@ import driver.loader.{
   LoadError(..), stdlibHolds, entryFileFrom, parseCachedLocated, retainParsed,
   clearLoadedSourceRecords, GraphJudged, judgeGraphFrom, overrideNotesOf,
   targetSearchRootsOf, loadErrorMessage, EntryTrust(..), entryTrustFrom,
-  DerivedProject(..), deriveProject, projectDirOf, projectRootFrom, textEntry
+  DerivedProject(..), deriveProject, projectDirOf, projectRootFrom, textEntry,
+  namesPrelude
 }
 import driver.package_graph.{
   PackageError, faultSites, faultManifests, rootDependent, graphPackages,
@@ -1905,23 +1906,9 @@ bufferHasImports src = match parseResult src
 
 anyImport : List Decl -> Bool
 anyImport [] = False
-anyImport ((DUse _ path _) :: rest) = not (isCoreImport path) || anyImport rest
+anyImport ((DUse _ path _) :: rest) = not (namesPrelude path) || anyImport rest
 anyImport ((DAttrib _ d) :: rest) = anyImport (d :: rest)
 anyImport (_ :: rest) = anyImport rest
-
--- core is the implicit prelude — an `import core.{…}` is not a sibling dep.
-isCoreImport : UsePath -> Bool
-isCoreImport p = useHead p == "core"
-
-useHead : UsePath -> String
-useHead (UseName ns) = headOr "" ns
-useHead (UseGroup ns _) = headOr "" ns
-useHead (UseWild ns) = headOr "" ns
-useHead (UseAlias ns _) = headOr "" ns
-
-headOr : String -> List String -> String
-headOr d [] = d
-headOr _ (x :: _) = x
 
 -- One analysis of an open document: each owner's diagnostics by the path the
 -- load names the file at (clean files → []), the texts the load read by that

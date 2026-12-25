@@ -136,6 +136,7 @@ nameStep : DepLine -> Unnamed -> String -> String
 namelessFault : String -> Option LoadError
 namesDependency : List String -> List String -> Bool
 namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
+namesPrelude : UsePath -> Bool
 nestedImportNote : List String -> String -> List Decl -> <IO> String
 noImportNotes : ImportNotes
 noLoadRecords : LoadRecords
