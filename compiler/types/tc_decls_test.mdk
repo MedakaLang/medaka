@@ -12,6 +12,7 @@
 
 import list.{
   indexed,
+  reverse,
   unique,
   sort,
   take,
@@ -21,6 +22,8 @@ import test.{
   expectAll,
   expectAtLeast,
   expectEqual,
+  expectGreaterThan,
+  expectLessThan,
 }
 import frontend.parser.{parse}
 import frontend.ast.{
@@ -1446,3 +1449,27 @@ export import pb.{foo}
   expectEqual
     ([("foo", ("a", "foo"))], [])
     (definerTableOf envs "h2", ambiguousIn envs "h2")
+
+-- `type A0 = Int`, `type A1 = A0`, ... [n] aliases, the last one first.
+aliasChain : Int -> List Decl
+aliasChain n =
+  let row i = "type A\{i} = A\{i - 1}\n"
+  parse "\{stringConcat (map row (reverse [1..=n]))}type A0 = Int\n"
+
+aliasWalkAllocation : Int -> <IO> Float
+aliasWalkAllocation n =
+  let decls = aliasChain n
+  let m = fresh ()
+  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  let before = allocBytes ()
+  rejectCyclicAliases m decls
+  let bytes = allocBytes () - before
+  if isEmpty (codesOf m) then bytes else panic "a chain is no cycle"
+
+test "a chain of aliases is walked in work linear in its length" =
+  let small = aliasWalkAllocation 200
+  let large = aliasWalkAllocation 800
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 7.0) large,
+  ]
