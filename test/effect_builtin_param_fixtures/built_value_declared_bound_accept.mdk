@@ -1,0 +1,133 @@
+-- EFFECTS-SEMANTICS §4: a list, a cons, a tuple and a constructor application
+-- build a new value, so each part is held to the slot the declared type gives
+-- it, a literal by its own text.
+one : String @FileRead "cfg/*"
+one = "cfg/one"
+
+data Wrap a = Wrap a
+
+data Roots = Roots { roots : List (String @FileRead "cfg/*"), name : String }
+
+takeList : List (String @FileRead "cfg/*") -> Int
+takeList xs = length xs
+
+takeOpt : Option (String @FileRead "cfg/*") -> Int
+takeOpt _ = 1
+
+takePair : (String @FileRead "cfg/*", Int) -> Int
+takePair _ = 1
+
+hosts : List (String @"127.0.0.1")
+hosts = ["127.0.0.1"]
+
+opt : Option (String @"cfg/*")
+opt = Some "cfg/a"
+
+pair : (String @"cfg/*", Int)
+pair = ("cfg/a", 1)
+
+nested : List (Option (String @FileRead "cfg/*"))
+nested = [Some "cfg/a", None]
+
+mixed : String -> List (String @FileRead "cfg/*")
+mixed n = [one, "cfg/b", "cfg/" ++ n]
+
+wrapped : Wrap (String @FileRead "cfg/*")
+wrapped = Wrap "cfg/a"
+
+result : Result String (List (String @FileRead "cfg/*"))
+result = Ok ["cfg/a"]
+
+programs : List (String @Exec "git")
+programs = ["git"]
+
+consed : List (String @FileRead "cfg/*") -> List (String @FileRead "cfg/*")
+consed xs = "cfg/a" :: "cfg/b" :: xs
+
+branches : Bool -> List (String @FileRead "cfg/*")
+branches c = if c then ["cfg/a"] else ["cfg/b", "cfg/c"]
+
+arms : Bool -> Option (String @FileRead "cfg/*")
+arms c = match c
+  True => Some "cfg/a"
+  False => None
+
+annotated : Unit -> Int
+annotated () =
+  let xs : List (String @FileRead "cfg/*") = ["cfg/a"]
+  length xs
+
+field : Roots
+field = Roots { roots = ["cfg/a"], name = "n" }
+
+updated : Roots -> Roots
+updated r = { r | roots = ["cfg/b"] }
+
+under : (d : String @FileRead*) -> String -> List (String @d)
+under d n = [d, d ++ "/" ++ n]
+
+arguments : Bool -> Int
+arguments c =
+  takeList ["cfg/a", "cfg/b"]
+    + takeOpt (Some "cfg/a")
+    + takePair ("cfg/a", 1)
+    + takeList (if c then ["cfg/a"] else [])
+
+interface Rank a b where
+  rank : a -> b
+
+-- A part whose type is still open takes its slot's type, and the constraint
+-- that gives it that type answers for the bound.
+ranked : Rank Int (String @FileRead "cfg/*") =>
+  Int ->
+  List (String @FileRead "cfg/*")
+ranked n = [rank n]
+
+-- So does a parameter no annotation types: its caller is held to the bound.
+viaList : Unit -> Int
+viaList () =
+  let pass = x => takeList [x]
+  pass "cfg/a"
+
+viaOpt : Unit -> Int
+viaOpt () =
+  let pass = x => takeOpt (Some x)
+  pass "cfg/a"
+
+-- A part that builds nothing is read as it is anywhere, so a lambda beside a
+-- named function joins at the function's type, and the list of functions then
+-- meets the declared one.
+plainLen : String -> Int
+plainLen s = stringLength s
+
+handlers : List (String @FileRead "cfg/*" -> Int)
+handlers = [p => stringLength p, plainLen, _ => 0]
+
+shows : List (String @FileRead "cfg/*" -> String)
+shows = [display, p => "\{p}"]
+
+optional : List (Option (String @FileRead "cfg/*" -> Int))
+optional = [Some (_ => 1), Some plainLen]
+
+named : List (String, String @FileRead "cfg/*" -> Int)
+named = [("len", p => stringLength p), ("plain", plainLen)]
+
+-- A constructor's arguments are read one after another, a lambda among them as
+-- an argument is anywhere: its parameter is typed by the arguments before it.
+data Two a = Two a a
+
+data Both h = Both (h, h) h
+
+keeps : Two (String @FileRead "cfg/*" -> String @FileRead "cfg/*")
+keeps = Two (_ => one) (p => p)
+
+both : Both (String @FileRead "cfg/*" -> String @FileRead "cfg/*")
+both = Both (_ => one, _ => one) (p => p)
+
+held : Two (String @FileRead "cfg/*" -> String @FileRead "cfg/*")
+held =
+  let first = _ => one
+  Two first (p => p)
+
+main : <Stdout> Unit
+main = println (arguments True + length hosts + length (consed []))
