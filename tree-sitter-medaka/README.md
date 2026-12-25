@@ -83,5 +83,5 @@ Key syntax:
 - `->` — type arrow only
 - `match x ...` — pattern matching (indented arms)
 - `do ...` — monadic do-notation (indented stmts)
-- `<IO>`, `<Mut>` — effect annotations in types
+- `<IO>`, `<FileRead>` — effect annotations in types
 - `--` — line comments
