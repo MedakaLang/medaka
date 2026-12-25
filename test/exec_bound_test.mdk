@@ -915,6 +915,39 @@ test "a held program removes and replaces a symbolic link an exact element names
 test "a program started under an exact element that names a link makes no file beside the link" =
   expectBuilt relinkedTree "relinked_by" [] [] "refused\nthrough the link\n"
 
+-- The command that runs another with mounts of its own, for a user who may
+-- mount or who may become one that may.
+mounter : Unit -> <Exec> Option (List String)
+mounter () =
+  let works cmd = match boundedVerb "env" (cmd ++ ["true"])
+    Ok (0, _, _) => True
+    _ => False
+  find works [["unshare", "-m"], ["sudo", "-n", "unshare", "-m"]]
+
+{- | What [script] prints and how it exits, run by `sh` in [dir] with mounts
+   of its own and [args], after [ready] has built what it runs. A machine that
+   gives no right to mount fails, since a passing test's output is not shown. -}
+expectMounted : String ->
+  List String ->
+  String ->
+  (String -> <Exec, Env, FileRead, FileWrite> Result String Unit) ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+expectMounted script args printed ready = match boundedVerb "uname" ["-s"]
+  Ok (0, "Linux\n", _) => match mounter ()
+    None =>
+      if getEnv "MEDAKA_NO_MOUNT_TESTS" == Some "1" then
+        pass
+      else
+        fail
+          "not run: it needs the right to mount, which root has, or a user `sudo` asks no password; MEDAKA_NO_MOUNT_TESTS=1 passes it unrun"
+    Some mount => withScratchDir (dir => match ready dir
+      Err e => fail e
+      Ok _ =>
+        expectEqual
+          (Ok (0, printed))
+          (inTree dir "env" (mount ++ ["sh", "-c", script, "sh", dir] ++ args)))
+  _ => pass
+
 -- [dir] as `/mnt` under a temporary directory nothing else uses, where
 -- `./program` runs and what it left in that directory is counted.
 alone : String
@@ -926,98 +959,71 @@ alone =
 -- program [outer] starts, when one starts it.
 expectStaged : Option (List String) ->
   <Exec, Env, FileRead, FileWrite> Expectation
-expectStaged inner = withScratchDir (dir =>
-  let ready = do
+expectStaged inner = expectMounted
+  alone
+  []
+  "copy: done\nstart: 0 hello\n0\n"
+  (dir => do
     writeFile "\{dir}/src.txt" "kept\n"
     match inner
       None => build "staged" "\{dir}/program"
       Some flags => do
         buildWith flags "staged" "\{dir}/inner"
-        build "staged_by" "\{dir}/program"
-  match ready
-    Err e => fail e
-    Ok _ =>
-      expectEqual
-        (Ok (0, "copy: done\nstart: 0 hello\n0\n"))
-        (inTree dir "unshare" ["-m", "sh", "-c", alone, "sh", dir]))
+        build "staged_by" "\{dir}/program")
 
--- The count needs a temporary directory no other program writes, which takes
--- the right to mount one.  Where `unshare -m` is refused, as it is for a user
--- who is not root, the test passes unrun.
-test "the runtime leaves no file of its own behind where a row lets it make one and not read it" =
-  match (boundedVerb "uname" ["-s"], boundedVerb "unshare" ["-m", "true"])
-    (Ok (0, "Linux\n", _), Ok (0, _, _)) => expectEach [
-      ("a program that holds itself", expectStaged None),
-      (
-        "a program started by one, with no profile of its own",
-        expectStaged (Some ["--no-confine"]),
-      ),
-    ]
-    _ => pass
+-- The count needs a temporary directory no other program writes.
+test "the runtime leaves no file of its own behind where a row lets it make one and not read it" = expectEach
+  [
+    ("a program that holds itself", expectStaged None),
+    (
+      "a program started by one, with no profile of its own",
+      expectStaged (Some ["--no-confine"]),
+    ),
+  ]
 
--- A root directory of its own for `/prog/program`, with the file the row of
--- `rooted.mdk` names and a directory beside it.
-ownRoot : String -> List String
-ownRoot dir = [
-  "--ro-bind",
-  "/usr",
-  "/usr",
-  "--ro-bind",
-  "/bin",
-  "/bin",
-  "--ro-bind",
-  "/lib",
-  "/lib",
-  "--ro-bind",
-  "/lib64",
-  "/lib64",
-  "--ro-bind",
-  "/etc",
-  "/etc",
-  "--proc",
-  "/proc",
-  "--dev",
-  "/dev",
-  "--tmpfs",
-  "/tmp",
-  "--dir",
-  "/data",
-  "--ro-bind",
-  dir,
-  "/prog",
-  "--chdir",
-  "/",
-]
+-- Runs the command `$2` in a root directory of its own, which it may write:
+-- `$1` is `/prog`, the system's programs stand in it read-only, and `/data` and
+-- `/dev/shm` are empty.
+ownRoot : String
+ownRoot =
+  """
+set -e
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t tmpfs none /mnt
+cd /mnt
+for d in usr bin lib lib64 etc; do
+  if [ -d "/$d" ]; then mkdir "$d"; mount -o bind,ro "/$d" "$d"; fi
+done
+mkdir proc dev data prog tmp old
+mount --rbind /proc proc
+mount --rbind /dev dev
+mount -t tmpfs none dev/shm
+mount --bind "$1" prog
+pivot_root . old
+cd /
+umount -l /old
+rmdir /old
+exec /bin/sh -c "$2"
+"""
 
-rooted : String
-rooted =
-  "echo before > /exact.txt && /prog/program && cat /exact.txt && ls /data | wc -l"
+expectRooted : String ->
+  String ->
+  String ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+expectRooted name command printed =
+  expectMounted ownRoot [command] printed (dir => build name "\{dir}/program")
 
--- The test needs a root directory it may write, which `bwrap` gives where
--- the system lets a user make one.  Where it does not, the test passes unrun.
-test "an exact element that names an entry of the root directory is that file alone" = withScratchDir
-  (dir => match boundedVerb "bwrap" (ownRoot dir ++ ["/bin/true"])
-    Ok (0, _, _) => match build "rooted" "\{dir}/program"
-      Err e => fail e
-      Ok _ =>
-        expectEqual
-          (Ok (0, "a started program: 2\nwrite the file: done\nown\n0\n"))
-          (inTree dir "bwrap" (ownRoot dir ++ ["/bin/sh", "-c", rooted]))
-    _ => pass)
+test "an exact element that names an entry of the root directory is that file alone" =
+  expectRooted
+    "rooted"
+    "echo before > /exact.txt && /prog/program && cat /exact.txt && ls /data | wc -l"
+    "a started program: 2\nwrite the file: done\nown\n0\n"
 
-rootedWide : String
-rootedWide =
-  "echo before > /exact.txt && /prog/program && cat /exact.txt && ls /data /dev/shm | grep -c other; true"
-
-test "an element whose directory is every file or every device is what is there, for a started program" = withScratchDir
-  (dir => match boundedVerb "bwrap" (ownRoot dir ++ ["/bin/true"])
-    Ok (0, _, _) => match build "rooted_wide" "\{dir}/program"
-      Err e => fail e
-      Ok _ =>
-        expectEqual
-          (Ok (0, "the device\nthe entry\nb\n0\n"))
-          (inTree dir "bwrap" (ownRoot dir ++ ["/bin/sh", "-c", rootedWide]))
-    _ => pass)
+test "an element whose directory is every file or every device is what is there, for a started program" =
+  expectRooted
+    "rooted_wide"
+    "echo before > /exact.txt && /prog/program && cat /exact.txt && ls /data /dev/shm | grep -c other; true"
+    "the device\nthe entry\nb\n0\n"
 
 -- valgrind runs a program on a machine of its own, which has no call that
 -- installs the system call filter.  `make test` in CI has no valgrind and

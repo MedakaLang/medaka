@@ -1030,6 +1030,8 @@ inlang-shard:
   timeout: 30 minutes
   variables:
     RUN_IF_ANY: "COMPILER_TOUCHED INLANG_CORPORA"
+    # A job container has no right to mount (test/exec_bound_test.mdk).
+    MEDAKA_NO_MOUNT_TESTS: "1"
   script:
     - SKIP_CLI_LINK_IF_FRESH=1 INLANG_SHARD="$SHARD" make test
   parallel:
