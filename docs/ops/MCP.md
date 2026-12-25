@@ -886,6 +886,12 @@ for the numbers alone), what three records hold:
   subagent's calls are counted with its session's. This is the record that tells a
   tool nobody calls from a server nobody reached.
 
+From the same transcripts it then counts, by day, the throwaway scripts agents wrote
+in Python, shell and Medaka: a program run from the command line itself (`python3 -c`,
+a here-document, `medaka run -`) or a file written outside the checkout. A `.mdk` file
+counts when it names a file, process or data library, since most scratch `.mdk` files
+are probes of the compiler.
+
 The records stay on the machine: the report reads them and prints. `MEDAKA_USAGE_DIR`
 names another directory for the first two, and `MEDAKA_NO_USAGE_RECORD=1` in a
 session's environment writes neither. A `MEDAKA_MCP_TRACE` that is already set is
