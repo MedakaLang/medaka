@@ -1,0 +1,30 @@
+#!/bin/sh
+# The evidence of the report: the old writer (main's binary, in its own tree)
+# against the new one (this tree's binary).
+# usage: tail_ab.sh <base tree> <new tree> <out dir>
+BASE=$1; NEW=$2; OUT=$3
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+mkdir -p "$OUT"
+# 1. time, the two writers in turn so they share the box's load
+: > "$OUT/time.txt"
+i=0
+while [ "$i" -lt 5 ]; do
+  i=$((i+1))
+  sh "$S/iface_time.sh" before "$BASE/medaka" "$BASE" 1 >> "$OUT/time.txt"
+  sh "$S/iface_time.sh" after "$NEW/medaka" "$NEW" 1 >> "$OUT/time.txt"
+done
+sh "$S/iface_time.sh" after-one-at-a-time "$NEW/medaka" "$NEW" 2 MEDAKA_INTERFACE_JOBS=1 >> "$OUT/time.txt"
+# 2. sizes of what each left
+for kind in mdki mdke mdkd; do
+  b=$(find "$BASE/stdlib" -name "*.$kind" -exec cat {} + | wc -c)
+  a=$(find "$NEW/stdlib" -name "*.$kind" -exec cat {} + | wc -c)
+  echo "$kind files: before $b bytes, after $a bytes"
+done > "$OUT/sizes.txt"
+# 3. every section of the new files against the old writer's first drive of that profile
+REV="$OUT/reversed"
+rm -rf "$REV"; mkdir -p "$REV"; cp -R "$BASE/stdlib" "$REV/stdlib"
+find "$REV/stdlib" \( -name '*.mdki' -o -name '*.mdke' -o -name '*.mdkd' \) -delete
+MEDAKA_ROOT="$REV" "$BASE/medaka" interface write --stdlib --target wasmgc/browser-worker --target "" > "$OUT/reversed.out" 2>&1
+echo "old writer, profiles reversed: exit $?" > "$OUT/sections.txt"
+python3 "$S/sections2.py" "$NEW/stdlib" "$BASE/stdlib" "$REV/stdlib" >> "$OUT/sections.txt"
+rm -rf "$REV"

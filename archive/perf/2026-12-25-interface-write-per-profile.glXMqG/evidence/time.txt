@@ -1,0 +1,12 @@
+before rc=0 load=12.94 wall,user,sys=10.18 10.48 0.82 instructions=30070560908
+after rc=0 load=13.85 wall,user,sys=5.91 8.11 0.95 instructions=26535942870
+before rc=0 load=13.65 wall,user,sys=10.13 10.85 0.74 instructions=30449098325
+after rc=0 load=13.48 wall,user,sys=7.46 10.09 1.17 instructions=26542529395
+before rc=0 load=13.28 wall,user,sys=9.69 10.54 0.66 instructions=30402504788
+after rc=0 load=13.96 wall,user,sys=6.96 9.64 1.04 instructions=26534160402
+before rc=0 load=13.96 wall,user,sys=10.08 10.98 0.80 instructions=30398011555
+after rc=0 load=13.29 wall,user,sys=6.85 9.30 0.98 instructions=26565723810
+before rc=0 load=13.27 wall,user,sys=8.85 9.28 0.81 instructions=30084549823
+after rc=0 load=13.95 wall,user,sys=6.65 9.37 0.99 instructions=26540324798
+after-one-at-a-time rc=0 load=13.64 wall,user,sys=9.23 8.87 0.89 instructions=26334748230
+after-one-at-a-time rc=0 load=13.53 wall,user,sys=9.77 9.40 0.85 instructions=26338595033

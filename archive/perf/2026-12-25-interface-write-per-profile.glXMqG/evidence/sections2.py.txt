@@ -1,0 +1,30 @@
+"""Every section of the files a write of both profiles leaves (argv[1]) against
+the old writer's: the sections under the full join against those of its write
+in the usual order (argv[2]), the sections under the other join against those of
+its write with the profiles reversed (argv[3]), where that join is driven first."""
+import sys, os
+S='/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/'
+exec(open(S+'sections.py').read().split("both,full,wasm=")[0])
+new,usual,rev=sys.argv[1:4]
+def is_full(j): return b'Net' in j
+n=0; counts={'full equal':0,'full differs':0,'full absent in old':0,'other equal':0,'other differs':0,'other absent in old':0}
+shown=0
+for d,_,fs in os.walk(new):
+    for f in fs:
+        if not (f.endswith('.mdki') or f.endswith('.mdke')): continue
+        if f in ('core.mdki','core.mdke','runtime.mdki','runtime.mdke'): continue
+        rel=os.path.relpath(os.path.join(d,f),new)
+        n+=1
+        for (j,t) in sections(os.path.join(new,rel)):
+            kind='full' if is_full(j) else 'other'
+            old=os.path.join(usual if kind=='full' else rev, rel)
+            m=[ot for (oj,ot) in (sections(old) if os.path.exists(old) else []) if oj==j]
+            if not m: counts[kind+' absent in old']+=1
+            elif m[0]==t: counts[kind+' equal']+=1
+            else:
+                counts[kind+' differs']+=1
+                if shown<4:
+                    shown+=1
+                    i=next((k for k in range(min(len(m[0]),len(t))) if m[0][k]!=t[k]), None)
+                    print('DIFFERS',rel,kind,len(t),len(m[0]),'at',i,t[max(0,(i or 0)-60):(i or 0)+60],m[0][max(0,(i or 0)-60):(i or 0)+60])
+print('files',n,counts)
