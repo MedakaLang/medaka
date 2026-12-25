@@ -1,0 +1,47 @@
+#!/bin/sh
+# bu_round5.sh: edits to import lists, each against an emission from nothing, over the
+# stores an earlier edit left.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk; F=$T/compiler/tools/fmt.mdk; C=$T/compiler/ir/core_ir.mdk
+base() { cp $S/util.mdk.orig $U; cp $S/fmt.c3.orig $F; cp $S/core_ir.mdk.orig $C; }
+same() { sed 's#.*/##' $S/prof.bu.$1/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.$2/units/manifest > $S/bu.mb
+  if cmp -s $S/bu.ma $S/bu.mb && cmp -s $S/prof.bu.$1/out.ll $S/prof.bu.$2/out.ll; then echo "  $1: same as from nothing: $(wc -l < $S/bu.ma) units and the entry"; else echo "  $1 DIFFERS FROM NOTHING"; fi; }
+lowered() { ls $S/bu.inc.u | grep '\.ll$' | grep -v '^prog-' | sort > $S/bu.now.lst; echo "  units lowered: $(comm -13 $S/bu.prev.lst $S/bu.now.lst | wc -l)"; cp $S/bu.now.lst $S/bu.prev.lst; }
+edit() { python3 -I - "$@" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+for a,b in zip(sys.argv[2::2], sys.argv[3::2]):
+    assert s.count(a)==1, a
+    s=s.replace(a,b)
+open(p,'w').write(s)
+PY
+}
+base
+sh $S/bu_run.sh warm warm
+ls $S/bu.snap/u | grep '\.ll$' | grep -v '^prog-' | sort > $S/bu.prev.lst
+MEDAKA_UNIT_PART=0 sh $S/bu_run.sh floor stat; lowered
+echo "== i1 a new export in a hub"
+printf '\nexport\nprobeTwice : Int -> Int\nprobeTwice n = n + n\n' >> $U; sh $S/bu_run.sh i1 stat; lowered
+echo "== i2 a leaf lists it in an import and calls it from a function it keeps to itself (tools/fmt)"
+edit $F 'import support.util.{' 'import support.util.{probeTwice, '; printf '\nprobeUse : Int -> Int\nprobeUse n = probeTwice (n + 1)\n' >> $F
+sh $S/bu_run.sh i2 cont; lowered; sh $S/bu_run.sh i2.full full; same i2 i2.full
+echo "== i3 a module 118 modules import lists it and calls it from a new exported function with a signature (ir/core_ir)"
+edit $C 'import support.util.{lenKey, ' 'import support.util.{probeTwice, lenKey, '; printf '\nexport\nprobeVia : Int -> Int\nprobeVia n = probeTwice (n + 2)\n' >> $C
+sh $S/bu_run.sh i3 cont; lowered; sh $S/bu_run.sh i3.full full; same i3 i3.full
+echo "== i4 that module calls it from an exported function with no signature"
+printf '\nexport\nprobeOpen n = probeTwice (n + 3)\n' >> $C
+sh $S/bu_run.sh i4 cont; lowered; sh $S/bu_run.sh i4.full full; same i4 i4.full
+echo "== i5 the hub function's signature changes, read through that function with no signature"
+edit $U 'probeTwice : Int -> Int
+probeTwice n = n + n' 'probeTwice : Int -> List Int
+probeTwice n = [n, n]'
+edit $F 'probeUse : Int -> Int
+probeUse n = probeTwice (n + 1)' 'probeUse : Int -> List Int
+probeUse n = probeTwice (n + 1)'
+edit $C 'probeVia : Int -> Int' 'probeVia : Int -> List Int'
+sh $S/bu_run.sh i5 cont; lowered; sh $S/bu_run.sh i5.full full; same i5 i5.full
+base
+echo "== i6 back at the base sources over the same stores"
+sh $S/bu_run.sh i6 cont; lowered
+sed 's#.*/##' $S/prof.bu.i6/units/manifest > $S/bu.ma; sed 's#.*/##' $S/prof.bu.warm/units/manifest > $S/bu.mb; cmp -s $S/bu.ma $S/bu.mb && echo "  back at the base keys" || echo "  KEYS DIFFER FROM BASE"
+uptime

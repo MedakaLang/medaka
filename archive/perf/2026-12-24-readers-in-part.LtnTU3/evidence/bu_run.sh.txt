@@ -1,0 +1,29 @@
+#!/bin/sh
+# bu_run.sh <label> <mode>: one unit emit of the scratch copy of the compiler's sources.
+#   warm : into fresh stores bu.inc.*, then snapshot them (bu.snap)
+#   stat : restore the snapshot into bu.inc.*, emit under perf stat
+#   cont : emit into bu.inc.* as they stand, under perf stat
+#   full : into fresh stores bu.full.* (three lowering processes)
+# BIN names the compiler (default: the tree's).
+L="$1"; M="$2"; S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+W=/root/medaka/.claude/worktrees/silly-noodling-ullman; T=$S/fetree; BIN=${BIN:-$W/medaka}
+D=$S/prof.bu.$L; rm -rf "${D:?}"; mkdir -p $D/units
+RUN=""; ST=inc; UJ=1
+case "$M" in
+  warm) rm -rf $S/bu.inc.m $S/bu.inc.u $S/bu.snap; mkdir -p $S/bu.inc.m $S/bu.inc.u; UJ=3 ;;
+  stat) rm -rf $S/bu.inc.m $S/bu.inc.u; cp -a $S/bu.snap/m $S/bu.inc.m; cp -a $S/bu.snap/u $S/bu.inc.u
+        RUN="perf stat -e instructions:u,task-clock -x, -o $D/stat" ;;
+  cont) RUN="perf stat -e instructions:u,task-clock -x, -o $D/stat" ;;
+  full) ST=full; rm -rf $S/bu.full.m $S/bu.full.u; mkdir -p $S/bu.full.m $S/bu.full.u; UJ=3 ;;
+esac
+cd $T || exit 1
+env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$S/bu.$ST.u MEDAKA_UNIT_COMPILER=ab-compare \
+  MEDAKA_MODULE_STORE=$S/bu.$ST.m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=$UJ \
+  MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+  $RUN $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err
+rc=$?
+[ "$M" = warm ] && { mkdir -p $S/bu.snap; cp -a $S/bu.inc.m $S/bu.snap/m; cp -a $S/bu.inc.u $S/bu.snap/u; }
+line="$L/$M rc=$rc"
+[ -f $D/stat ] && line="$line $(grep instructions $D/stat | cut -d, -f1 | awk '{printf "%.2f G", $1/1e9}') $(grep task-clock $D/stat | cut -d, -f1 | awk '{printf "%.1f s", $1/1000}')"
+echo "$line | $(grep -v '^warning: this' $D/err | tail -1 | cut -c1-110)"

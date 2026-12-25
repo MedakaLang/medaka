@@ -1,0 +1,27 @@
+#!/bin/sh
+# bu_round6.sh: edits to parameterless definitions with a signature (values) in a hub.
+# FULL=1 compares each with an emission from nothing.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree
+U=$T/compiler/support/util.mdk
+base() { cp $S/util.mdk.orig $U; }
+edit() { python3 -I - "$@" <<'PY'
+import sys
+p=sys.argv[1]; s=open(p).read()
+for a,b in zip(sys.argv[2::2], sys.argv[3::2]):
+    assert s.count(a)==1, a
+    s=s.replace(a,b)
+open(p,'w').write(s)
+PY
+}
+case_() { if [ "${FULL:-}" = 1 ]; then sh $S/bu_case.sh $1; else NOFULL=1 sh $S/bu_case.sh $1; fi; }
+base
+sh $S/bu_run.sh warm warm
+echo "== v1 the body of an exported value no other module names (fallthroughExternDecl)"
+edit $U 'fallthroughExternDecl = "__fallthrough__"' 'fallthroughExternDecl = "__fallthrougx__"'; case_ v1; base
+echo "== v2 the body of an exported value five modules name (testFileSuffix)"
+edit $U 'testFileSuffix = "_test.mdk"' 'testFileSuffix = "_test.mdK"'; case_ v2; base
+echo "== v3 a new exported value with a signature"
+printf '\nexport\nprobeWords : List String\nprobeWords = ["a", "b"]\n' >> $U; case_ v3; base
+echo "== v4 a value's body stops being a value (a call)"
+edit $U 'testFileSuffix = "_test.mdk"' 'testFileSuffix = joinDot ["_test", "mdk"]'; case_ v4; base
+uptime
