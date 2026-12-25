@@ -27,6 +27,7 @@ import ir.core_walk.{
   foldExpr,
   freeNames,
   guardBinders,
+  isLambda,
   mapChildren,
   nodeCount,
   patBinders,
@@ -574,7 +575,8 @@ bindingRule _ x (rhs@(CLam _ _)) body = map (Rebound
   applied => applied)
 bindingRule ctors x rhs body = do
   (ctor, args) <- knownCtor ctors rhs
-  let moved = isValue ctors rhs && readCount x body == 1
+  -- Only the reading of a lambda field asks whether the binding is dropped.
+  let moved = any isLambda args && isValue ctors rhs && readCount x body == 1
   body2 <- throughBinding x (Bound ctor (map (fieldRead moved) args)) body
   Some (Rebound (not (isValue ctors rhs) || mentions [x] body2) body2)
 
@@ -605,10 +607,19 @@ isValue ctors e = match knownCtor ctors e
 -- field reads.
 throughBinding : String -> Bound -> CExpr -> Option CExpr
 throughBinding x bound body =
-  if assignsAny (x :: boundNames bound) body then
+  if not (decidesOn x body) || assignsAny (x :: boundNames bound) body then
     None
   else
     rewriteOnce (readThrough x bound) body
+
+-- Whether [e] holds a decision on a variable spelled [x], shadowed or not: the one node
+-- `readThrough` rewrites.
+decidesOn : String -> CExpr -> Bool
+decidesOn x e = foldExpr (acc node => acc || isDecisionOn x node) False e
+
+isDecisionOn : String -> CExpr -> Bool
+isDecisionOn x (CDecision (CVar y _) _ _) = x == y
+isDecisionOn _ _ = False
 
 -- [body] rewritten by the scoped rule [f], which sets its flag when it fires.
 -- `None` when it never did.

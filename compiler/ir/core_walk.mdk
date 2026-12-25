@@ -76,6 +76,11 @@ export
 nodeCount : CExpr -> Int
 nodeCount e = foldExpr (n _ => n + 1) 0 e
 
+export
+isLambda : CExpr -> Bool
+isLambda (CLam _ _) = True
+isLambda _ = False
+
 -- Every name a pattern binds, in source order: `PRec` puns included, an or-pattern
 -- by its first alternative.  Total over `Pat`: `ast.patBindings` names every
 -- constructor.
