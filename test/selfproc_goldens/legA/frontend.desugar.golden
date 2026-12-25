@@ -68,7 +68,6 @@ eqSameConArm : Variant -> Arm
 eraseArmAnnots : Arm -> Arm
 eraseLamAnnots : List Pat -> Expr -> Expr
 eraseMatchAnnots : Expr -> List Arm -> Expr
-exceeds : Int -> Expr -> Bool
 expandDecl : Decl -> List Decl
 exprLoc : Expr -> Option Loc
 exprSpanLoc : Expr -> Option Loc
@@ -123,10 +122,8 @@ mergedLoc : Option Loc -> Option Loc -> Option Loc
 mergedType : Ty -> Ty -> Ty
 methodAt : Map String IfaceMethod -> String -> IfaceMethod
 methodName : IfaceMethod -> String
-missCopyNodes : Int
 moduleAliases : List Decl -> List String
 newtypeDerivers : String -> List String -> List (Option KindAnn) -> String -> Ty -> List (String, Unit -> Decl)
-nodesLeft : Int -> Expr -> Int
 notationMethods : String -> List String
 orAlternatives : Pat -> List Pat
 orAnnotsOut : List Pat -> Int -> (Pat, List Expr, Int)
@@ -173,10 +170,8 @@ secB : String
 secS : String
 sectionOp : Loc -> String -> Expr -> Expr -> Expr
 sectionToCore : Option Loc -> Section -> Expr
-several : List Guard -> Bool
 shareUpdateBase : Expr -> Expr
 sharedBinderId : (String -> BinderId) -> List (String, BinderId) -> String -> BinderId
-sharedMiss : List Guard -> Expr -> Expr -> Expr
 showArm : String -> Variant -> Arm
 showBody : String -> String -> ConPayload -> List String -> Expr
 showFieldPart : String -> Int -> String -> List Expr
