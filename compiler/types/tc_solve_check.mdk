@@ -163,7 +163,6 @@ import types.tc_diag.{
   pushUndeterminedNoImpl,
   writtenIfaceHere,
 }
-import types.tc_scope.{argDispatchOf}
 import types.tc_unify.{
   freshVar, isPoisoned, lowerOwnedRoot, monoUnboundVarLevels, poisonVars,
   recordOblAt, unifyIn
@@ -280,7 +279,6 @@ import support.ordmap.{
 import support.util.{
   allList,
   anyList,
-  contains,
   dedupBy,
   filterList,
   isEmptyL,
@@ -3030,13 +3028,10 @@ goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 arg
                         args))))
     unreported iface args = if reported iface args then [] else [(iface, args)]
 
--- AFTER body inference: for each method of the impl that dispatches the element
--- (return-position OR, on the emit path, argument-position), register the requires as
--- givens of its body's scope, each its `$dict_<method>_<slot>` param.  D3b-1: arg-position methods (`eq`/`compare`/`debug`/… on the element)
--- register whenever argDispatchOf finds a dispatch index (single elaboration mode;
--- return-position-only methods are unaffected).  (The element tyvar is shared
--- across an impl's methods, so per-method dict names only disambiguate for
--- single-method interfaces — exactly the D3b-1 targets Eq/Ord/Debug/Display/Hashable.)
+-- After body inference: the impl's requires are givens of every one of its method
+-- bodies (DICT-SEMANTICS §3 W3-inst), each the body's `$dict_<method>_<slot>` parameter.
+-- The method is read through the impl's own interface: a bare method name can be
+-- declared by several interfaces this module sees.
 export
 registerImplRequires : ModuleCtx ->
   ClassEnv ->
@@ -3044,18 +3039,16 @@ registerImplRequires : ModuleCtx ->
   IfaceRef ->
   SigVars ->
   List (String, Mono) ->
-  List String ->
   List Require ->
   List ScopedImplMethod ->
   Unit
-registerImplRequires mctx ce cur iface headSig implTvMap rpNames reqs l0 = go l0
+registerImplRequires mctx ce cur iface headSig implTvMap reqs l0 = go l0
   where
     go [] = ()
     go (scoped :: rest) =
       let mname = implMethodName scoped.simMethod
-      if registersElementDict mctx mname rpNames then
-        let methodArity = methodDictArityInClassEnv mctx ce cur iface mname
-        registerReqSlots mctx scoped.simScope headSig implTvMap methodArity reqs
+      let methodArity = methodDictArityInClassEnv mctx ce cur iface mname
+      registerReqSlots mctx scoped.simScope headSig implTvMap methodArity reqs
       go rest
 
 methodDictArityInClassEnv : ModuleCtx ->
@@ -3068,12 +3061,6 @@ methodDictArityInClassEnv mctx ce cur iface method =
   match ceMethodTyAt iface method cur ce
     Some (_, ty, _) => listLen (methodLevelConstraints ty)
     None => methodDictArityOf mctx (methodSlotKey iface method)
-
--- a method registers an element dict if it is return-position (rpNames) or — on
--- the emit path only — an arg-position dispatch method (argDispatchOf is Some).
-registersElementDict : ModuleCtx -> String -> List String -> Bool
-registersElementDict mctx mname rpNames =
-  contains mname rpNames || isSome (argDispatchOf mctx mname)
 
 -- One dict parameter per declared `requires` predicate, starting at [base]: each is given
 -- in the body's scope with its supers, exactly as a signature's slots are.

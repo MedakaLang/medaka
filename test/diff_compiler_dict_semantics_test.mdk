@@ -7112,6 +7112,72 @@ table = [
     pinned = "",
     codes = [Present "T-AMBIGUOUS-INSTANCE"],
   },
+  Row {
+    entry = "index-assign-container-known-later.mdk",
+    label =
+      "§3 improvement: an index assignment stands alone when its container, known only from what follows it, from a caller of a local function or from an `Index` goal's instance, is changed in place. Hand-derived: [1,4,3] is 341, [1,5,3] is 351, [1,2,7] is 721.",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "341\n351\n721\n",
+    codes = [],
+  },
+  Row {
+    entry = "index-assign-open-container-rejected.mdk",
+    label =
+      "REJECT half of index-assign-container-known-later.mdk: a container of any type may be one whose update is lost.",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-DISCARDED-VALUE"],
+  },
+  Row {
+    entry = "index-assign-rebuilt-container-rejected.mdk",
+    label =
+      "REJECT half of index-assign-container-known-later.mdk: the container, known only after the statement, is not changed in place.",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-DISCARDED-VALUE"],
+  },
+  Row {
+    entry = "index-element-field-read.mdk",
+    label =
+      "§3 improvement: a field two records declare is read off the element the one `Index` instance determines, at a signed function, through two indexes, through joins of elements and in an impl body. Hand-derived: 4 + 1, 2, 8, 3 * 10 + 1.",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n2\n8\n31\n",
+    codes = [],
+  },
+  Row {
+    entry = "index-element-field-two-instances-rejected.mdk",
+    label =
+      "REJECT half of index-element-field-read.mdk: two instances leave the element open, so the record is not chosen.",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-FIELD"],
+  },
+  Row {
+    entry = "requires-method-name-of-two-interfaces/main.mdk",
+    label =
+      "§3 W3-inst: an instance's `requires` are given in the body of a method whose name another interface declares too. Hand-derived: 5 + 100 * 6 + 10000 * 7.",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "70605\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -7123,7 +7189,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 634
+tableRows = 640
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

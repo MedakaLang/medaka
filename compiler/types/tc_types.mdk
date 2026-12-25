@@ -2280,6 +2280,7 @@ public export data ModuleCells = ModuleCells {
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
   matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   bindersWarned : Ref (OrdMap Unit),  -- where each binding with a refutable pattern already warned about is (`locKey`)
+  indexDiscardsHeld : Ref (List (Mono, ModuleCtx, Expr)),  -- statements that assign to an index of a container whose type was unknown where they stand, each with its container's type (`settleIndexDiscards`)
   fieldReadsHeld : Ref (List HeldFieldRead),  -- field reads and record updates whose receiver type was unknown where they stand while several record types declare the field, newest first (`settleFieldReads`)
   numlitRanges : Ref (List (Mono, Int, Option Loc)),  -- every source integer literal's (var, value, loc), for the fixed-width range check (`checkFixedWidthLiterals`)
   wideLitRanges : Ref (List (Mono, String, Int, Int, Bool, Option Loc)),  -- every wide literal's (var, lexeme, halves, negated, loc), for `checkWideLiterals`

@@ -1,0 +1,16 @@
+-- REJECT: `Shelf` has an element type for each key type, and the key is any `Num`, so no
+-- one instance determines the element and nothing says which record `count` is read from.
+data Box = Box { count : Bool }
+data Jar = Jar { count : Int }
+data Shelf = Shelf
+
+interface Slot c k e where
+  slot : c -> k -> e
+
+impl Slot Shelf Int Jar where
+  slot _ n = Jar { count = n }
+
+impl Slot Shelf Float Box where
+  slot _ _ = Box { count = True }
+
+main = println (slot Shelf 1).count

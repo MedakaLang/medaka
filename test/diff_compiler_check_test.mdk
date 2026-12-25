@@ -1805,6 +1805,27 @@ main =
       "help: assigning to an index returns the updated `Vector`; bind it, as in `let updated = c[k] := v`",
     ]
 
+-- The body's last expression is on line 5; the binding's own value starts on line 3.
+test "a goal of a block's last expression is located at that expression" =
+  cycleTreeRun
+    "last_expression_site"
+    [
+      (
+        "main.mdk",
+        """
+pick : Int -> Int
+pick n =
+  let first = 5
+
+  [n, first]["bad"]
+
+main = println (pick 1)
+""",
+      ),
+    ]
+    ["check", "@main.mdk"]
+    ["main.mdk:5:2: no impl of Index for (List Int) String Int"]
+
 test "a constructor pattern over an abstract type is reported once, by its written name" =
   cycleTreeRun
     "abstract_ctor_pattern"

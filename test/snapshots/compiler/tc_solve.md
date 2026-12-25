@@ -1,5 +1,5 @@
 # META
-source_lines=2346
+source_lines=2378
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -136,6 +136,8 @@ import types.tc_unify.{
   instantiateMethodTracked,
   monoUnboundVarLevels,
   predicateSlotArgs,
+  resolveShapedJoins,
+  settleFieldReads,
   unify,
   unifyIn,
 }
@@ -1458,6 +1460,36 @@ determineByUniqueInstance mctx rigidIds obls =
     HeldVars { hvConstant = rigidIds, hvRigid = rigidIds }
     obls
 
+-- The field reads still held where a boundary closes, whose receiver can be a type only
+-- the instance of a goal gives: in `rows[0].name` it is the element `Index` determines.
+-- Improvement and determination run over the boundary's own [goals], as they will once
+-- more after it; a branch they give a type decides the join it is an alternative of, and
+-- each read they give a receiver is resolved, which can pose the goals another read waits
+-- for.  A read they leave without one stays held.
+export
+settleDeterminedReads : DynCtx ->
+  (Unit -> OrdMap Unit) ->
+  (Unit -> OrdMap Unit) ->
+  (Unit -> List UObligation) ->
+  Unit
+settleDeterminedReads dyn sigIds unownedIds goals = go ()
+  where
+    mctx = dyn.dcModule
+    -- What is still held: its count falls in every round but the last.
+    held _ =
+      listLen mctx.mcCells.fieldReadsHeld.value
+        + listLen mctx.mcCells.pendingJoinsRef.value
+    go _ =
+      settleFieldReads mctx False
+      if isNonEmptyL mctx.mcCells.fieldReadsHeld.value then
+        let before = held ()
+        let window = goals ()
+        improveByUniqueImpl dyn (sigIds ()) window
+        determineByUniqueInstance mctx (unownedIds ()) window
+        resolveShapedJoins dyn
+        settleFieldReads mctx False
+        if held () < before then go ()
+
 -- The variables a determination binds none of, and those of them it matches as rigid.
 -- One that is held and not rigid can still take another type later, so an instance that
 -- needs it to is a candidate, and the goal is left as it is when that one is the only
@@ -2356,7 +2388,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "moduleWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "anyArgMentions" false) (mem "dispatchTyparams" false) (mem "ieIfaceHeadRows" false) (mem "ieRowIfaceMatches" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "instRefSeq" false) (mem "methodArgs" false) (mem "methodRowIface" false) (mem "methodRowTestIface" false) (mem "methodSlotKey" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateMethodTracked" false) (mem "monoUnboundVarLevels" false) (mem "predicateSlotArgs" false) (mem "unify" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateMethodTracked" false) (mem "monoUnboundVarLevels" false) (mem "predicateSlotArgs" false) (mem "resolveShapedJoins" false) (mem "settleFieldReads" false) (mem "unify" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "reqTyToMono" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenEvidence" false) (mem "givenFor" false) (mem "givenRoute" false) (mem "givensOnChain" false) (mem "goalGivenAt" false) (mem "ifaceVectorsAt" false) (mem "noteAssumption" false) (mem "predicateSlotKnownArgs" false) (mem "predicateSupers" false) (mem "projectedGivenOf" false) (mem "slotStates" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "selectedHeadRowsDiffer" false) (mem "determinedGoalInstance" false) (mem "directSuperGoals" false) (mem "enteredGoalKey" false) (mem "freshRowHeads" false) (mem "goalCandidates" false) (mem "goalHeadCon" false) (mem "goalIsProjection" false) (mem "goalRows" false) (mem "ieSelectRowByIface" false) (mem "paramMonoOf" false) (mem "positionBindings" false) (mem "repeatedBindings" false) (mem "reqWalkMemo" false) (mem "reqWalkStart" false) (mem "routeOfD" false) (mem "rowCountsFor" false) (mem "rowHeadMatches" false) (mem "rowHeadMatchesByBinding" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false) (mem "selectedRowReqMatch" false) (mem "stableGoalReach" false) (mem "findMatchingImplReqsU" false))))
@@ -2609,6 +2641,8 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "improveHolding" ((PVar "dyn") (PVar "constantIds") (PVar "rigidIds") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "improveGoal") (EVar "dyn")) (EVar "constantIds")) (EVar "rigidIds")) (EVar "o")) (EApp (EApp (EVar "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "o"))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "determineByUniqueInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
 (DFunDef false "determineByUniqueInstance" ((PVar "mctx") (PVar "rigidIds") (PVar "obls")) (EApp (EApp (EApp (EVar "determineHolding") (EVar "mctx")) (ERecordCreate "HeldVars" ((fa "hvConstant" (EVar "rigidIds")) (fa "hvRigid" (EVar "rigidIds"))))) (EVar "obls")))
+(DTypeSig true "settleDeterminedReads" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "UObligation"))) (TyCon "Unit"))))))
+(DFunDef false "settleDeterminedReads" ((PVar "dyn") (PVar "sigIds") (PVar "unownedIds") (PVar "goals")) (ELetGroup ((lgb "mctx" (clause () (EFieldAccess (EVar "dyn") "dcModule"))) (lgb "held" (clause (PWild) (EBinOp "+" (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "pendingJoinsRef") "value"))))) (lgb "go" (clause (PWild) (EBlock (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "held") (ELit LUnit))) (DoLet false false (PVar "window") (EApp (EVar "goals") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "improveByUniqueImpl") (EVar "dyn")) (EApp (EVar "sigIds") (ELit LUnit))) (EVar "window"))) (DoExpr (EApp (EApp (EApp (EVar "determineByUniqueInstance") (EVar "mctx")) (EApp (EVar "unownedIds") (ELit LUnit))) (EVar "window"))) (DoExpr (EApp (EVar "resolveShapedJoins") (EVar "dyn"))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "held") (ELit LUnit)) (EVar "before")) (EApp (EVar "go") (ELit LUnit)) (ELit LUnit)))) (ELit LUnit))))))) (EApp (EVar "go") (ELit LUnit))))
 (DData Private "HeldVars" () ((variant "HeldVars" (ConNamed (field "hvConstant" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "hvRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig false "determineHolding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeldVars") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
 (DFunDef false "determineHolding" ((PVar "mctx") (PVar "held") (PVar "obls")) (EIf (EApp (EVar "isNonEmptyL") (EVar "obls")) (EApp (EApp (EApp (EApp (EVar "determineSweeps") (EVar "mctx")) (EVar "held")) (EApp (EApp (EVar "goalWindowOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "obls"))) (EBinOp "+" (EApp (EVar "listLen") (EVar "obls")) (ELit (LInt 1)))) (ELit LUnit)))
@@ -2775,7 +2809,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "moduleWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "anyArgMentions" false) (mem "dispatchTyparams" false) (mem "ieIfaceHeadRows" false) (mem "ieRowIfaceMatches" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "instRefSeq" false) (mem "methodArgs" false) (mem "methodRowIface" false) (mem "methodRowTestIface" false) (mem "methodSlotKey" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateMethodTracked" false) (mem "monoUnboundVarLevels" false) (mem "predicateSlotArgs" false) (mem "unify" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateMethodTracked" false) (mem "monoUnboundVarLevels" false) (mem "predicateSlotArgs" false) (mem "resolveShapedJoins" false) (mem "settleFieldReads" false) (mem "unify" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "reqTyToMono" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenEvidence" false) (mem "givenFor" false) (mem "givenRoute" false) (mem "givensOnChain" false) (mem "goalGivenAt" false) (mem "ifaceVectorsAt" false) (mem "noteAssumption" false) (mem "predicateSlotKnownArgs" false) (mem "predicateSupers" false) (mem "projectedGivenOf" false) (mem "slotStates" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "selectedHeadRowsDiffer" false) (mem "determinedGoalInstance" false) (mem "directSuperGoals" false) (mem "enteredGoalKey" false) (mem "freshRowHeads" false) (mem "goalCandidates" false) (mem "goalHeadCon" false) (mem "goalIsProjection" false) (mem "goalRows" false) (mem "ieSelectRowByIface" false) (mem "paramMonoOf" false) (mem "positionBindings" false) (mem "repeatedBindings" false) (mem "reqWalkMemo" false) (mem "reqWalkStart" false) (mem "routeOfD" false) (mem "rowCountsFor" false) (mem "rowHeadMatches" false) (mem "rowHeadMatchesByBinding" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false) (mem "selectedRowReqMatch" false) (mem "stableGoalReach" false) (mem "findMatchingImplReqsU" false))))
@@ -3028,6 +3062,8 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "improveHolding" ((PVar "dyn") (PVar "constantIds") (PVar "rigidIds") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "improveGoal") (EVar "dyn")) (EVar "constantIds")) (EVar "rigidIds")) (EVar "o")) (EApp (EApp (EMethodRef "map") (EVar "normalize")) (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcGraph")) (EVar "o"))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "determineByUniqueInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
 (DFunDef false "determineByUniqueInstance" ((PVar "mctx") (PVar "rigidIds") (PVar "obls")) (EApp (EApp (EApp (EVar "determineHolding") (EVar "mctx")) (ERecordCreate "HeldVars" ((fa "hvConstant" (EVar "rigidIds")) (fa "hvRigid" (EVar "rigidIds"))))) (EVar "obls")))
+(DTypeSig true "settleDeterminedReads" (TyFun (TyCon "DynCtx") (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "UObligation"))) (TyCon "Unit"))))))
+(DFunDef false "settleDeterminedReads" ((PVar "dyn") (PVar "sigIds") (PVar "unownedIds") (PVar "goals")) (ELetGroup ((lgb "mctx" (clause () (EFieldAccess (EVar "dyn") "dcModule"))) (lgb "held" (clause (PWild) (EBinOp "+" (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "pendingJoinsRef") "value"))))) (lgb "go" (clause (PWild) (EBlock (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldReadsHeld") "value")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "held") (ELit LUnit))) (DoLet false false (PVar "window") (EApp (EVar "goals") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "improveByUniqueImpl") (EVar "dyn")) (EApp (EVar "sigIds") (ELit LUnit))) (EVar "window"))) (DoExpr (EApp (EApp (EApp (EVar "determineByUniqueInstance") (EVar "mctx")) (EApp (EVar "unownedIds") (ELit LUnit))) (EVar "window"))) (DoExpr (EApp (EVar "resolveShapedJoins") (EVar "dyn"))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "held") (ELit LUnit)) (EVar "before")) (EApp (EVar "go") (ELit LUnit)) (ELit LUnit)))) (ELit LUnit))))))) (EApp (EVar "go") (ELit LUnit))))
 (DData Private "HeldVars" () ((variant "HeldVars" (ConNamed (field "hvConstant" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "hvRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig false "determineHolding" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeldVars") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit")))))
 (DFunDef false "determineHolding" ((PVar "mctx") (PVar "held") (PVar "obls")) (EIf (EApp (EVar "isNonEmptyL") (EVar "obls")) (EApp (EApp (EApp (EApp (EVar "determineSweeps") (EVar "mctx")) (EVar "held")) (EApp (EApp (EVar "goalWindowOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "obls"))) (EBinOp "+" (EApp (EVar "listLen") (EVar "obls")) (ELit (LInt 1)))) (ELit LUnit)))

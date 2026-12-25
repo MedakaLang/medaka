@@ -278,6 +278,7 @@ exitLevel mctx _ =
     (refReadClosing (mctx.mcCells.currentLevel.value - 1))
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value - 1
   keepFieldReadsMonomorphic mctx
+  keepIndexDiscardsMonomorphic mctx
 
 -- #821: a rigid method effect variable (its cell id is in the current impl
 -- body's rigid set) must never be identified with another tail; two such tails
@@ -2664,6 +2665,17 @@ lowerHeldFieldRead mctx (HeldFieldRead receiver through _ _) =
   lowerToCurrent mctx receiver
   each (lowerToCurrent mctx) through
 
+-- A local binding does not quantify the container of an index assignment it discards
+-- (`settleIndexDiscards`): the type its uses give the container decides whether the
+-- update is lost.  At level 0 a top-level binding has closed, whose container is its
+-- callers' to choose and so has no type to decide by.
+keepIndexDiscardsMonomorphic : ModuleCtx -> Unit
+keepIndexDiscardsMonomorphic mctx =
+  if mctx.mcCells.currentLevel.value > 0 then
+    each
+      ((container, _, _) => lowerToCurrent mctx container)
+      mctx.mcCells.indexDiscardsHeld.value
+
 export
 unifyAll : DynCtx -> Mono -> List Mono -> Unit
 unifyAll dyn t xs0 = go xs0
@@ -3482,6 +3494,22 @@ resolvePendingJoins dyn level = go ()
           resolvePendingJoin dyn pj
           go ()
       [] => ()
+
+-- Decide the joins of the closing scope that have an alternative with a shape by now,
+-- keeping the others.
+export
+resolveShapedJoins : DynCtx -> Unit
+resolveShapedJoins dyn =
+  let mctx = dyn.dcModule
+  let level = mctx.mcCells.currentLevel.value
+  let (shaped, kept) =
+    partition
+      (pj =>
+        pj.pjLevel >= level
+          && anyList (value => not (isUnshaped (snd value))) pj.pjValues)
+      mctx.mcCells.pendingJoinsRef.value
+  mctx.mcCells.pendingJoinsRef := kept
+  each (resolvePendingJoin dyn) shaped
 
 -- Settle the joins a local binding scope recorded before the binding
 -- generalizes.  A join whose alternatives are all still unshaped variables of

@@ -116,7 +116,8 @@ import types.value_main.{
 }
 import types.tc_solve.{
   determineByUniqueInstance, goalsMark, goalsSince, goalWindowOf,
-  improveByUniqueImpl, outerRigidIds, refileDeterminedRows, uOblArgs
+  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
+  settleDeterminedReads, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
@@ -167,9 +168,9 @@ import types.tc_decls_types.{
   checkEffectParams, checkExternAliases
 }
 import types.tc_infer.{
-  checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
-  contractBinding, declareRigidVars, inferExpected, inferMemberClauses,
-  preunifySigsEx, valueSpanLoc
+  checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
+  checkWideLiterals, contractBinding, declareRigidVars, inferExpected,
+  inferMemberClauses, preunifySigsEx, valueSpanLoc
 }
 import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
@@ -954,17 +955,11 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- that shadows an interface method (List Int vs Int).
 
   -- Unified impl-body inference form (Module arm, both drivers): inferUserImplBodies
-  -- infers parametric heads and preserves diagnostics. allProg = implDecls
-  -- (interfaces + accumulated impls) grounds the field types. See
+  -- infers parametric heads and preserves diagnostics. See
   -- compiler/TYPECHECK-TARGET-ARCHITECTURE.md § "SA-10a. Landing log" (#2546, ARCH Q3a).
 
   enterPass "inferUserImplBodies"
-  inferUserImplBodies
-    tailEnv
-    implDecls
-    (fst classEnvHere)
-    (snd classEnvHere)
-    progOut
+  inferUserImplBodies tailEnv (fst classEnvHere) (snd classEnvHere) progOut
   enterPass "inferDefaultBodies"
   inferDefaultBodies tailEnv progOut
   enterPass "inferPropBodies"
@@ -1066,6 +1061,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   settleDeferredPatLits mctx ()
   enterPass "checkDeferredMatches"
   checkDeferredMatches mctx (reverseL mctx.mcCells.matchChecksDeferred.value)
+  settleIndexDiscards mctx True
   enterPass "checkFixedWidthLiterals"
   checkFixedWidthLiterals mctx mctx.mcCells.numlitRanges.value
   checkWideLiterals mctx mctx.mcCells.wideLitRanges.value
@@ -1148,11 +1144,23 @@ inferClosedBody outer owner params body bodyTy =
     (dynAtIfSome (valueSpanLoc body) env.teDyn)
     (inferExpected local body bodyTy)
     bodyTy
+  let bodyGoals =
+    _ => wWindow mctx.mcCells.implObls oblMark ++ callUOblsWindow mctx callMark
+  let outerIds =
+    _ => closedBodyRigidIds mctx mctx.mcCells.currentLevel.value (bodyGoals ())
+  settleDeterminedReads env.teDyn outerIds outerIds bodyGoals
   settleFieldReads mctx True
+  settleIndexDiscards mctx False
   finishEffectContract env.teDyn savedRoots
   exitLevel mctx ()
   settleClosedBody mctx bodyTy oblMark callMark dictMark
   closeScope mctx ()
+
+-- The variables of the goals [obls] that belong to a binder outside a closed body, whose
+-- own are of level [level] and deeper.
+closedBodyRigidIds : ModuleCtx -> Int -> List UObligation -> OrdMap Unit
+closedBodyRigidIds mctx level obls =
+  outerRigidIds (Some level) (flatMap (uOblArgs mctx.mcGraph) obls) omEmpty
 
 -- A test or property body is a numeric boundary that publishes no polymorphic
 -- result: nothing after it can determine its variables.  A variable below the
@@ -1167,11 +1175,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
   let level = mctx.mcCells.currentLevel.value + 1
   let addedObls = wWindow mctx.mcCells.implObls oblMark
   let bodyObls = addedObls ++ callUOblsWindow mctx callMark
-  let rigidIds =
-    outerRigidIds
-      (Some level)
-      (flatMap (uOblArgs mctx.mcGraph) bodyObls)
-      omEmpty
+  let rigidIds = closedBodyRigidIds mctx level bodyObls
   improveByUniqueImpl (dynFor mctx) rigidIds bodyObls
   determineByUniqueInstance mctx rigidIds bodyObls
   let withheld = finalizeNumBoundary (dynFor mctx) NumBoundary {
@@ -1833,7 +1837,18 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- A field read still waiting for its receiver's type is resolved by the end
   -- of the declaration it is written in: a later declaration does not choose
   -- the record an earlier one reads.
+  let windowGoals =
+    _ =>
+      wWindow env.teDyn.dcModule.mcCells.implObls oblN0
+        ++ callUOblsWindow env.teDyn.dcModule callN0
+  let sigIds = _ => sccProtectedSignatureIds sigTvMaps
+  settleDeterminedReads
+    env.teDyn
+    sigIds
+    (_ => groupUnownedIds bgAwaited (map snd placeholders) (sigIds ()))
+    windowGoals
   settleFieldReads env.teDyn.dcModule True
+  settleIndexDiscards env.teDyn.dcModule False
   each (member => checkRecursiveValue env.teDyn member.smOwned) scopedMembers
   resolvePendingJoins env.teDyn env.teDyn.dcModule.mcCells.currentLevel.value
   let residuals =
@@ -1875,16 +1890,9 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
   -- after it can fix by calling it; no more is it a defaulting candidate
   -- (DICT-SEMANTICS §6.3 D3).  Any other result-position or body-local variable is
   -- the group's.
-  let awaitedIds =
-    if bgAwaited then
-      map intToString (flatMap (snd >> monoUnboundIds) placeholders)
-    else
-      []
+  let awaitedIds = awaitedVarIds bgAwaited (map snd placeholders)
   let unownedIds =
-    omFromNames
-      (map intToString (groupArgUnboundIds (map snd placeholders))
-        ++ awaitedIds)
-      protectedSigIds
+    groupUnownedIds bgAwaited (map snd placeholders) protectedSigIds
   improveByUniqueImpl env.teDyn protectedSigIds addedObls
   improveByUniqueImpl
     env.teDyn
@@ -2034,6 +2042,19 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
         groupedOut
     None => ()
   (extendTermBindings outer schemes, schemes, groupedOut)
+
+-- The variables of an awaited group's member types [monos], by id.
+awaitedVarIds : Bool -> List Mono -> List String
+awaitedVarIds awaited monos =
+  if awaited then map intToString (flatMap monoUnboundIds monos) else []
+
+-- The variables a group whose members have types [monos] does not own, [sigIds] its
+-- declared ones (DICT-SEMANTICS §3, "Determination").
+groupUnownedIds : Bool -> List Mono -> OrdMap Unit -> OrdMap Unit
+groupUnownedIds awaited monos sigIds =
+  omFromNames
+    (map intToString (groupArgUnboundIds monos) ++ awaitedVarIds awaited monos)
+    sigIds
 
 scopedMemberBinding : ScopedMember -> (String, EnvBinding)
 scopedMemberBinding member =
