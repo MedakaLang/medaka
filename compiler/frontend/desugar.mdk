@@ -15,8 +15,6 @@ import frontend.ast.{
   unwrittenOp,
   ImplSource(..),
   TyConOrigin(..),
-  patHasOr,
-  patBoundNames,
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
@@ -288,40 +286,25 @@ guardsToCore ((GuardArm quals body) :: rest) =
 fallthrough : Expr
 fallthrough = EApp (EVar fallthroughName) (ELit LUnit)
 
+-- `els` appears once, so a run of arms grows as the arms do.  A guard-bind keeps
+-- the qualifiers after it on its match arm: one that fails under an or-pattern
+-- re-tries the next alternative, and `els` stays outside the pattern's scope,
+-- where a binder spelling a name free in it would capture it.
 armChain : List Guard -> Expr -> Expr -> Expr
-armChain quals body els =
-  guardChain (mentionsAny (guardBindNames quals) els) quals body els
+armChain [] body _ = body
+armChain ((GBind p e) :: qs) body els =
+  eraseMatchAnnots e [Arm p qs body, Arm guardMiss [] els]
+armChain quals body els = match allConditions quals
+  Some conditions => EIf (andAll conditions) body els
+  None =>
+    eraseMatchAnnots (ELit LUnit) [Arm PWild quals body, Arm guardMiss [] els]
 
--- The names bound by a non-or guard-bind that later qualifiers follow: the
--- default chain copies `els` inside that pattern's scope.  A last qualifier's
--- pattern has no `els` copy under it, and an or-pattern keeps its guards on
--- its arm already.
-guardBindNames : List Guard -> List String
-guardBindNames [] = []
-guardBindNames [_] = []
-guardBindNames ((GBind p _) :: rest)
-  | patHasOr p = []
-  | otherwise = patBoundNames p ++ guardBindNames rest
-guardBindNames ((GBool _) :: rest) = guardBindNames rest
+allConditions : List Guard -> Option (List Expr)
+allConditions quals = traverse condition quals
 
-mentionsAny : List String -> Expr -> Bool
-mentionsAny [] _ = False
-mentionsAny names (EVar n) = contains n names
-mentionsAny names e = any (mentionsAny names) (childExprs e)
-
-guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
-guardChain onArm quals0 body els = go quals0
-  where
-    go [] = body
-    go ((GBool e) :: qs) = EIf e (go qs) els
-    -- Keeping the guards after a guard-bind on its match arm serves two ends: a
-    -- later guard that fails under an or-pattern re-tries the next alternative,
-    -- and no copy of `els` sits inside the pattern's scope, where a binder
-    -- spelling a name free in `els` would capture it (`onArm`).
-    go ((GBind p e) :: qs)
-      | onArm || patHasOr p =
-        eraseMatchAnnots e [Arm p qs body, Arm guardMiss [] els]
-      | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm guardMiss [] els]
+condition : Guard -> Option Expr
+condition (GBool e) = Some e
+condition (GBind _ _) = None
 
 -- ── Pattern annotations ───────────────────────────────────────────────────
 -- `(p : T)` in a binding position is checked as the expression annotation

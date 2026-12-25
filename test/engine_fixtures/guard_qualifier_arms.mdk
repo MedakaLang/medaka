@@ -1,0 +1,70 @@
+-- Thirty arms of several qualifiers each: a qualifier that fails goes to the
+-- next arm, and the arms after it are compiled once.  Alternatives of which one
+-- value matches one at most do not copy the qualifiers after them; those of
+-- which it may match two try them again.
+seen : Int -> Int -> <Stdout> Option Int
+seen want x =
+  println "ask \{want}"
+  if x == want then Some (x * 2) else None
+
+pick : Int -> Int -> <Stdout> Int
+pick x y
+  | x == 0, y > 0 = 0
+  | x == 1, (Some z) <- seen 1 y, z > 1 = z
+  | (Some z) <- Some x, z == 2, y > 0 = 200
+  | x == 3, y > 3 = 3
+  | x == 4, (Some z) <- seen 4 y, z > 4 = z
+  | (Some z) <- Some x, z == 5, y > 0 = 500
+  | x == 6, y > 6 = 6
+  | x == 7, (Some z) <- seen 7 y, z > 7 = z
+  | (Some z) <- Some x, z == 8, y > 0 = 800
+  | x == 9, y > 9 = 9
+  | x == 10, (Some z) <- seen 10 y, z > 10 = z
+  | (Some z) <- Some x, z == 11, y > 0 = 1100
+  | x == 12, y > 12 = 12
+  | x == 13, (Some z) <- seen 13 y, z > 13 = z
+  | (Some z) <- Some x, z == 14, y > 0 = 1400
+  | x == 15, y > 15 = 15
+  | x == 16, (Some z) <- seen 16 y, z > 16 = z
+  | (Some z) <- Some x, z == 17, y > 0 = 1700
+  | x == 18, y > 18 = 18
+  | x == 19, (Some z) <- seen 19 y, z > 19 = z
+  | (Some z) <- Some x, z == 20, y > 0 = 2000
+  | x == 21, y > 21 = 21
+  | x == 22, (Some z) <- seen 22 y, z > 22 = z
+  | (Some z) <- Some x, z == 23, y > 0 = 2300
+  | x == 24, y > 24 = 24
+  | x == 25, (Some z) <- seen 25 y, z > 25 = z
+  | (Some z) <- Some x, z == 26, y > 0 = 2600
+  | x == 27, y > 27 = 27
+  | x == 28, (Some z) <- seen 28 y, z > 28 = z
+  | (Some z) <- Some x, z == 29, y > 0 = 2900
+  | otherwise = 0 - 1
+
+chain : Int -> Int
+chain n
+  | ([v0] | [_, v0]) <- [n, n + 1], (1 | 2 | 4) <- n
+    + 1, (None | Some 4) <- Some (n + 1), (1 | 2 | 6) <- n
+    + 3, (None | Some 4) <- Some (n + 1), (1 | 2 | 8) <- n
+    + 5, (None | Some 4) <- Some (n + 1), (1 | 2 | 10) <- n
+    + 7, (None | Some 4) <- Some (n + 1), (1 | 2 | 12) <- n
+    + 9, (None | Some 4) <- Some (n + 1), (1 | 2 | 14) <- n
+    + 11, (None | Some 4) <- Some (n + 1), ([v13] | [_, v13]) <- [n + 13] =
+    v0 + v13
+  | otherwise = 0 - 1
+
+overlap : List Int -> Option Int
+overlap xs
+  | ([x, _] | [_, x]) <- xs, (1 | 2) <- x = Some x
+  | otherwise = None
+
+main =
+  println (pick 27 28)
+  println (pick 27 27)
+  println (pick 28 28)
+  println (pick 28 4)
+  println (pick 29 1)
+  println (pick 29 0)
+  println (overlap [5, 2])
+  println (overlap [5, 6])
+  println (chain 3)
