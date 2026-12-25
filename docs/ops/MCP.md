@@ -589,6 +589,7 @@ with no compiler built nothing is checked.
   largest programs. A quarter of the machine's cores run such checks at a time, over
   all of a user's sessions; `MEDAKA_EDIT_CHECK_SLOTS` sets the number.
 - **`MEDAKA_NO_EDIT_CHECK=1`** in a session's environment turns it off.
+- **Each run leaves one line** in the usage record: see "Whether agents use it" below.
 
 ### Diagnostics with no call: the language-server plugin
 
@@ -861,6 +862,34 @@ STRESS-TEST. If any tool crashes, returns a wrong or misleading answer, leaks
 a path, or is just awkward to call, file a GitHub issue with `ws:tooling`.
 This is exactly how the tools got hardened so far — a dogfood soak already
 found and fixed #298/#299/#300/#301/#331/#332. Keep the flywheel turning.
+
+### Whether agents use it
+
+`python3 scripts/agent_usage.py` prints, for the last 7 days (`--days N`; `--json`
+for the numbers alone), what three records hold:
+
+- **The calls of the server.** `scripts/medaka-mcp-wrapper.sh` has each connection
+  write the events of "Completion telemetry" below to a file of its own, under
+  `~/.local/state/medaka/usage/mcp/`: the tool, how the call ended, the time it took
+  and the size of its answer, with no argument and no answer. The report gives each
+  tool's calls, their outcomes and the median time of one. The tools the agent
+  service answers itself (`medaka_status`, `medaka_search`, `medaka_docs`,
+  `medaka_test_job`) are not in it.
+- **The checks after an edit.** `.claude/hooks/check-after-edit.py` writes one line a
+  run to `edit-check.jsonl` beside them: the checkout, the file, the seconds, and
+  whether the check was clean, reported errors, was overtaken by a later edit, ran
+  out of time, found the file changed, or found no compiler.
+- **The sessions of Claude Code**, from its transcripts under `~/.claude/projects`,
+  which need nothing recorded beforehand: by day, the sessions of this repository's
+  checkouts, how many called a tool of the server, how many the server did not
+  connect in, the calls by tool, and the `medaka check` commands run in a shell. A
+  subagent's calls are counted with its session's. This is the record that tells a
+  tool nobody calls from a server nobody reached.
+
+The records stay on the machine: the report reads them and prints. `MEDAKA_USAGE_DIR`
+names another directory for the first two, and `MEDAKA_NO_USAGE_RECORD=1` in a
+session's environment writes neither. A `MEDAKA_MCP_TRACE` that is already set is
+left as it is, so its events go where it says and not to the usage directory.
 
 ### Completion telemetry
 
