@@ -1,10 +1,11 @@
 -- Written effect parameters decoded against declared domains, without inference state.
-import frontend.ast.{EffParamTy(..)}
+import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{
   Param(..), canonParam, subTopOf, lookupAxis, productPrimaryLift, productOver
 }
 import types.effect_rows.{
-  EffLabel, Atom, labelKey, builtinLabel, atomWith, effLabelName
+  EffLabel(..), Atom, labelKey, builtinLabel, atomWith, effLabelName,
+  effLabelOrigin, hostLabels, originPhrase
 }
 import support.util.{
   sortUniqS, filterList, contains, escStr, initList, joinWith
@@ -135,8 +136,33 @@ lastPart (_ :: rest) = lastPart rest
 
 -- v2 Stage 2a: diagnostic for a rejected written effect param.
 export
-effectParamMsg : String -> String -> String
-effectParamMsg label why = "invalid effect parameter on <\{label}>: \{why}"
+effectParamFault : String -> String -> String
+effectParamFault name why = "invalid effect parameter on <\{name}>: \{why}"
+
+-- `effectParamFault` at a use of [label], which says whose the label is when the
+-- language has one of that spelling too.
+export
+effectParamMsg : EffLabel -> String -> String
+effectParamMsg label why =
+  effectParamFault (effLabelName label) why ++ hostNamesakeClause label
+
+-- Whose [label] is, to end a report that names it, when the language has one of
+-- that spelling too.
+export
+hostNamesakeClause : EffLabel -> String
+hostNamesakeClause label =
+  let name = effLabelName label
+  if standsForHostLabel label then
+    "; this `\{name}` comes from \{originPhrase (effLabelOrigin label)} and is not the language's own `\{name}`"
+  else
+    ""
+
+-- Whether [label] is a module's own under the spelling of one of the language's.
+export
+standsForHostLabel : EffLabel -> Bool
+standsForHostLabel (EffLabel name (OriginModule _)) =
+  name == "FFI" || contains name hostLabels
+standsForHostLabel _ = False
 
 -- The refusal for an empty Prefix element, parameterized by the noun (`pattern`
 -- for a top-level Prefix param, `<axis> pattern` for a product axis).
@@ -151,13 +177,16 @@ prefixPatternErrMsg noun =
 -- source atom is.  A `*` inside an element is refused in source alone
 -- (`wildcardProblems`).
 export
-effectParamProblems : String -> Param -> EffParamTy -> List String
+effectParamProblems : EffLabel -> Param -> EffParamTy -> List String
 effectParamProblems l PUnit (EPName _) = [atomicLabelParamText l]
 effectParamProblems _ _ (EPName _) = []
 effectParamProblems _ _ EPTop = []
-effectParamProblems l (PPrefix None) (EPLit pat) = prefixLiteralProblems l pat
-effectParamProblems l (PPath None) (EPLit pat) = prefixLiteralProblems l pat
-effectParamProblems l (PProgram None) (EPLit pat) = prefixLiteralProblems l pat
+effectParamProblems l (PPrefix None) (EPLit pat) =
+  prefixLiteralProblems (effLabelName l) pat
+effectParamProblems l (PPath None) (EPLit pat) =
+  prefixLiteralProblems (effLabelName l) pat
+effectParamProblems l (PProgram None) (EPLit pat) =
+  prefixLiteralProblems (effLabelName l) pat
 effectParamProblems _ (PSet None) (EPLit _) = []
 -- A bare literal on a Product label lifts into the first axis as the
 -- domain does (`productPrimaryLift`): a prefix pattern for a Prefix axis, a
@@ -170,13 +199,13 @@ effectParamProblems l _ (EPLit _) = [atomicLabelParamText l]
 -- other elements its label writes.
 effectParamProblems _ (PSet None) (EPSet _) = []
 effectParamProblems l (PPrefix None) (EPSet _) =
-  ["label `\{l}` takes a prefix pattern, not a set"]
+  ["label `\{effLabelName l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PPath None) (EPSet _) =
-  ["label `\{l}` takes a prefix pattern, not a set"]
+  ["label `\{effLabelName l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PProgram None) (EPSet _) =
-  ["label `\{l}` takes a prefix pattern, not a set"]
+  ["label `\{effLabelName l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PProduct _) (EPSet _) = [
-  "label `\{l}` takes named axes such as `Host=... Method=...`, not a bare set",
+  "label `\{effLabelName l}` takes named axes such as `Host=... Method=...`, not a bare set",
 ]
 effectParamProblems l _ (EPSet _) = [atomicLabelParamText l]
 effectParamProblems _ (PProduct schema) (EPProduct axes) =
@@ -184,11 +213,11 @@ effectParamProblems _ (PProduct schema) (EPProduct axes) =
     ++ productAxesProblems schema (PProduct (map (checkedAxis schema) axes))
 effectParamProblems l PUnit (EPProduct _) = [atomicLabelParamText l]
 effectParamProblems l _ (EPProduct _) =
-  ["label `\{l}` is not a product domain and takes no axes"]
+  ["label `\{effLabelName l}` is not a product domain and takes no axes"]
 -- A qualifier's labelled literal is read as its label's own parameter
 -- (`unlabelledTerm`), so none reaches an atom.
 effectParamProblems l _ (EPIn other _ _) =
-  ["label `\{l}` takes no literal under another label, `\{other}`"]
+  ["label `\{effLabelName l}` takes no literal under another label, `\{other}`"]
 
 -- A written parameter as an element of [label]'s declared domain, or the
 -- first problem that keeps it from being one (`effectParamMsg`'s wording).
@@ -201,9 +230,9 @@ decodeWrittenParam : List (String, Param) ->
   Result String Param
 decodeWrittenParam domains label p =
   let top = dtopIn domains label
-  match effectParamProblems (effLabelName label) top p
+  match effectParamProblems label top p
     [] => Ok (writtenParam top p)
-    m :: _ => Err (effectParamMsg (effLabelName label) m)
+    m :: _ => Err (effectParamMsg label m)
 
 -- An FFI parameter names a LIBRARY, not a host or path.  `<FFI "libcurl">`
 -- read as a prefix is what the author meant, and `prefixConcrete` strips a
@@ -222,9 +251,26 @@ prefixLiteralProblems l pat =
     [prefixPatternErrMsg "pattern"]
 
 export
-atomicLabelParamText : String -> String
-atomicLabelParamText l =
-  "label `\{l}` is atomic and takes no parameter; declare it `effect \{l} Prefix` to parameterize it"
+authorityAtomicLabelMsg : EffLabel -> String
+authorityAtomicLabelMsg label =
+  let name = effLabelName label
+  let end =
+    if standsForHostLabel label then
+      hostNamesakeClause label
+    else
+      "; declare it `effect \{name} Prefix`"
+  "`Authority \{name}` needs a domain, but `\{name}` is an atomic label and declares none\{end}"
+
+export
+atomicLabelParamText : EffLabel -> String
+atomicLabelParamText label =
+  let name = effLabelName label
+  let advice =
+    if standsForHostLabel label then
+      ""
+    else
+      "; declare it `effect \{name} Prefix` to parameterize it"
+  "label `\{name}` is atomic and takes no parameter\{advice}"
 
 -- A bare literal is checked as the first axis's value BEFORE it is lifted:
 -- the lift canonicalises it, and an empty pattern canonicalises to the top.

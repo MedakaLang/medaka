@@ -2059,7 +2059,7 @@ patNamed name (PRec n _ fields _) =
         Some p => patNamed name p
         None => ())
     fields
-patNamed name (PAnn p _) = patNamed name p
+patNamed name (PAnn p _ | PLoc _ p) = patNamed name p
 patNamed _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = ()
 
 -- Lower and emit the unit [mid], which sees [visible], and go on with [next]

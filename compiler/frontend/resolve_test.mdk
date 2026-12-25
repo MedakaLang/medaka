@@ -834,9 +834,9 @@ errorSpan e = match resErrorLoc e
   Some (Loc _ line col _ endCol) => [(line, col, endCol)]
   None => []
 
--- A pattern has no span.  A `let`'s is located at the `let` keyword, and a guard's
--- at the value it matches.
-test "an error in a pattern is located whatever holds the pattern" =
+-- A constructor is located at its name, a repeated binder at the repeat and an
+-- alternative at itself, whatever holds the pattern.
+test "an error in a pattern is located at the part of the pattern it is about" =
   expectEach
     (map
       ((label, code, want, src) =>
@@ -847,7 +847,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "constructor head in a block",
           "R-UNKNOWN-CTOR",
-          (2, 2, 5),
+          (2, 6, 8),
           """
         f r =
           let Aq n = r
@@ -857,7 +857,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "record head in a block",
           "R-UNKNOWN-CTOR",
-          (2, 2, 5),
+          (2, 6, 8),
           """
         f r =
           let Rq { n } = r
@@ -867,7 +867,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "`let` with `in`",
           "R-UNKNOWN-CTOR",
-          (1, 6, 9),
+          (1, 10, 12),
           """
         f r = let Aq n = r in n
         """,
@@ -875,7 +875,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "`let` inside another call's argument",
           "R-UNKNOWN-CTOR",
-          (3, 2, 5),
+          (3, 6, 8),
           """
         f r = g r (x =>
           1
@@ -887,7 +887,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "a repeated binder",
           "R-DUP-BINDER",
-          (2, 2, 5),
+          (2, 10, 11),
           """
         f r =
           let (n, n) = r
@@ -897,7 +897,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "alternatives that bind different names",
           "R-OR-PATTERN-BINDERS",
-          (2, 2, 5),
+          (2, 16, 17),
           """
         f r =
           let ((n, _) | _) = r
@@ -907,7 +907,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "a local function's parameter",
           "R-UNKNOWN-CTOR",
-          (2, 2, 5),
+          (2, 9, 11),
           """
         f r =
           let g (Aq n) = n
@@ -917,7 +917,7 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "a function guard",
           "R-UNKNOWN-CTOR",
-          (2, 12, 13),
+          (2, 4, 6),
           """
         f r
           | Aq n <- r = n
@@ -927,11 +927,63 @@ test "an error in a pattern is located whatever holds the pattern" =
         (
           "a match arm's guard",
           "R-UNKNOWN-CTOR",
-          (2, 15, 16),
+          (2, 7, 9),
           """
         f r = match r
           x if Aq n <- x => n
           _ => r
+        """,
+        ),
+        (
+          "an unknown field, at its label",
+          "R-UNKNOWN-FIELD",
+          (4, 10, 12),
+          """
+        data P = P { px : Int }
+
+        f p = match p
+          P { px, zz = 1 } => px
+        """,
+        ),
+        (
+          "a qualified constructor, over the whole name",
+          "R-UNKNOWN-CTOR",
+          (2, 3, 9),
+          """
+        f r = match r
+          (Mo.Aqq n) => n
+        """,
+        ),
+        (
+          "a do-bind",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 4),
+          """
+        f r = do
+          Aq n <- r
+          pure n
+        """,
+        ),
+        (
+          "an interface default's repeated parameter",
+          "R-DUP-BINDER",
+          (3, 9, 10),
+          """
+        interface Both a where
+          both : a -> a -> Int
+          both x x = 1
+        """,
+        ),
+        (
+          "an impl method's repeated parameter",
+          "R-DUP-BINDER",
+          (5, 9, 10),
+          """
+        interface Both a where
+          both : a -> a -> Int
+
+        impl Both Int where
+          both x x = 1
         """,
         ),
       ])
@@ -3836,14 +3888,9 @@ a o = toResult 0 o
 b r = fromResult r
 """)))
 
-test "an unknown constructor is answered with the nearest one in scope, and in a pattern says its location is the construct around it" =
-  let errs =
-    resolveProgram
-      []
-      []
-      (desugar
-        (parse
-          """
+test "an unknown constructor is answered with the nearest one in scope, and a pattern with no place says its location is the construct around it" =
+  let src =
+    """
 data Shape = Circle Int | Square { side : Int }
 
 area sh = match sh
@@ -3854,7 +3901,9 @@ area sh = match sh
 double (Sqaure { side }) = side * 2
 
 mk n = Squar { side = n }
-"""))
+"""
+  let errs = resolveProgram [] [] (desugar (parse src))
+  let placed = resolveProgram [] [] (desugar (parseLocated src))
   expectAll [
     expectEqual
       [
@@ -3866,6 +3915,9 @@ mk n = Squar { side = n }
       ]
       (map resErrorText errs),
     expectEqual [True, True, True, True, False] (map resErrorAroundName errs),
+    expectEqual
+      [False, False, False, False, False]
+      (map resErrorAroundName placed),
   ]
 
 helperCore : List Decl

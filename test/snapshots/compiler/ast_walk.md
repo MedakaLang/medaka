@@ -1,5 +1,5 @@
 # META
-source_lines=420
+source_lines=480
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -323,6 +323,66 @@ mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
 mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
 mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (f e)
 
+-- Rebuild a declaration with [f] applied to every pattern it writes: parameters,
+-- and the patterns of every expression node below it.  [f] is given a whole
+-- pattern and reaches the ones inside it itself.
+export
+mapDeclPats : (Pat -> Pat) -> Decl -> Decl
+mapDeclPats f d = mapDeclParams f (mapDeclBodies (mapExprPats f) d)
+
+mapExprPats : (Pat -> Pat) -> Expr -> Expr
+mapExprPats f e = nodePats f (mapChildExprs (mapExprPats f) e)
+
+nodePats : (Pat -> Pat) -> Expr -> Expr
+nodePats f (ELam ps b) = ELam (map f ps) b
+nodePats f (ELet site r p e1 e2) = ELet site r (f p) e1 e2
+nodePats f (ELetGroup bs e) = ELetGroup (map (letBindParams f) bs) e
+nodePats f (EMatch e arms) = EMatch e (map (armPats f) arms)
+nodePats f (EGuards arms) =
+  EGuards (map ((GuardArm gs b) => GuardArm (map (guardPat f) gs) b) arms)
+nodePats f (EBlock stmts) = EBlock (map (stmtPat f) stmts)
+nodePats f (EDo d stmts) = EDo d (map (stmtPat f) stmts)
+nodePats _ (e@(ELit _ | EVar _ | EApp _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EStringInterp _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | ELoc _ _ | EDoOrigin _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _)) =
+  e
+
+armPats : (Pat -> Pat) -> Arm -> Arm
+armPats f (Arm p gs b) = Arm (f p) (map (guardPat f) gs) b
+
+guardPat : (Pat -> Pat) -> Guard -> Guard
+guardPat _ (GBool e) = GBool e
+guardPat f (GBind p e) = GBind (f p) e
+
+stmtPat : (Pat -> Pat) -> DoStmt -> DoStmt
+stmtPat f (DoBind p e) = DoBind (f p) e
+stmtPat f (DoLet m r p e site) = DoLet m r (f p) e site
+stmtPat _ (s@(DoExpr _ | DoAssign _ _)) = s
+
+clauseParams : (Pat -> Pat) -> FunClause -> FunClause
+clauseParams f (FunClause ps b) = FunClause (map f ps) b
+
+letBindParams : (Pat -> Pat) -> LetBind -> LetBind
+letBindParams f (LetBind n clauses site bid) =
+  LetBind n (map (clauseParams f) clauses) site bid
+
+mapDeclParams : (Pat -> Pat) -> Decl -> Decl
+mapDeclParams f (DFunDef pub n ps e site bid) =
+  DFunDef pub n (map f ps) e site bid
+mapDeclParams f (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (ifaceMethodParams f) methods }
+mapDeclParams f (d@(DImpl { methods, ... })) = DImpl { d |
+  methods = map ((ImplMethod n ps e) => ImplMethod n (map f ps) e) methods,
+}
+mapDeclParams f (DAttrib attrs d) = DAttrib attrs (mapDeclParams f d)
+mapDeclParams f (DLetGroup pub binds) =
+  DLetGroup pub (map (letBindParams f) binds)
+mapDeclParams _ (d@(DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
+  d
+
+ifaceMethodParams : (Pat -> Pat) -> IfaceMethod -> IfaceMethod
+ifaceMethodParams _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
+ifaceMethodParams f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (clauseParams f) cs))) mloc
+
 -- Every expression body directly held by one top-level declaration, in source
 -- order; an attributed declaration yields the bodies of the one it wraps.
 export
@@ -613,6 +673,42 @@ stmtLoc (DoAssign _ e) = firstExprLoc e
 (DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))
+(DTypeSig true "mapDeclPats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclPats" ((PVar "f") (PVar "d")) (EApp (EApp (EVar "mapDeclParams") (EVar "f")) (EApp (EApp (EVar "mapDeclBodies") (EApp (EVar "mapExprPats") (EVar "f"))) (EVar "d"))))
+(DTypeSig false "mapExprPats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "mapExprPats" ((PVar "f") (PVar "e")) (EApp (EApp (EVar "nodePats") (EVar "f")) (EApp (EApp (EVar "mapChildExprs") (EApp (EVar "mapExprPats") (EVar "f"))) (EVar "e"))))
+(DTypeSig false "nodePats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "ELam" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "ELam") (EApp (EApp (EVar "map") (EVar "f")) (EVar "ps"))) (EVar "b")))
+(DFunDef false "nodePats" ((PVar "f") (PCon "ELet" (PVar "site") (PVar "r") (PVar "p") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "site")) (EVar "r")) (EApp (EVar "f") (EVar "p"))) (EVar "e1")) (EVar "e2")))
+(DFunDef false "nodePats" ((PVar "f") (PCon "ELetGroup" (PVar "bs") (PVar "e"))) (EApp (EApp (EVar "ELetGroup") (EApp (EApp (EVar "map") (EApp (EVar "letBindParams") (EVar "f"))) (EVar "bs"))) (EVar "e")))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EMatch" (PVar "e") (PVar "arms"))) (EApp (EApp (EVar "EMatch") (EVar "e")) (EApp (EApp (EVar "map") (EApp (EVar "armPats") (EVar "f"))) (EVar "arms"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EVar "map") (ELam ((PCon "GuardArm" (PVar "gs") (PVar "b"))) (EApp (EApp (EVar "GuardArm") (EApp (EApp (EVar "map") (EApp (EVar "guardPat") (EVar "f"))) (EVar "gs"))) (EVar "b")))) (EVar "arms"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EBlock" (PVar "stmts"))) (EApp (EVar "EBlock") (EApp (EApp (EVar "map") (EApp (EVar "stmtPat") (EVar "f"))) (EVar "stmts"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EVar "map") (EApp (EVar "stmtPat") (EVar "f"))) (EVar "stmts"))))
+(DFunDef false "nodePats" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EApp" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EStringInterp" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ELoc" PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild)))) (EVar "e"))
+(DTypeSig false "armPats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Arm") (TyCon "Arm"))))
+(DFunDef false "armPats" ((PVar "f") (PCon "Arm" (PVar "p") (PVar "gs") (PVar "b"))) (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "f") (EVar "p"))) (EApp (EApp (EVar "map") (EApp (EVar "guardPat") (EVar "f"))) (EVar "gs"))) (EVar "b")))
+(DTypeSig false "guardPat" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Guard") (TyCon "Guard"))))
+(DFunDef false "guardPat" (PWild (PCon "GBool" (PVar "e"))) (EApp (EVar "GBool") (EVar "e")))
+(DFunDef false "guardPat" ((PVar "f") (PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "f") (EVar "p"))) (EVar "e")))
+(DTypeSig false "stmtPat" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
+(DFunDef false "stmtPat" ((PVar "f") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EVar "f") (EVar "p"))) (EVar "e")))
+(DFunDef false "stmtPat" ((PVar "f") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EVar "f") (EVar "p"))) (EVar "e")) (EVar "site")))
+(DFunDef false "stmtPat" (PWild (PAs "s" (POr (PCon "DoExpr" PWild) (PCon "DoAssign" PWild PWild)))) (EVar "s"))
+(DTypeSig false "clauseParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "FunClause") (TyCon "FunClause"))))
+(DFunDef false "clauseParams" ((PVar "f") (PCon "FunClause" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "FunClause") (EApp (EApp (EVar "map") (EVar "f")) (EVar "ps"))) (EVar "b")))
+(DTypeSig false "letBindParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
+(DFunDef false "letBindParams" ((PVar "f") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "clauseParams") (EVar "f"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
+(DTypeSig false "mapDeclParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EApp (EApp (EVar "map") (EVar "f")) (EVar "ps"))) (EVar "e")) (EVar "site")) (EVar "bid")))
+(DFunDef false "mapDeclParams" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "ifaceMethodParams") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (ELam ((PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EApp (EApp (EVar "map") (EVar "f")) (EVar "ps"))) (EVar "e")))) (EVar "methods"))))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclParams") (EVar "f")) (EVar "d"))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "letBindParams") (EVar "f"))) (EVar "binds"))))
+(DFunDef false "mapDeclParams" (PWild (PAs "d" (POr (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "ifaceMethodParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
+(DFunDef false "ifaceMethodParams" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
+(DFunDef false "ifaceMethodParams" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "clauseParams") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "declBodies" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DExtern" PWild)) (EListLit))
@@ -867,6 +963,42 @@ stmtLoc (DoAssign _ e) = firstExprLoc e
 (DFunDef false "mapIfaceMethod" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig false "mapImplMethod" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "mapImplMethod" ((PVar "f") (PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EVar "ps")) (EApp (EVar "f") (EVar "e"))))
+(DTypeSig true "mapDeclPats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclPats" ((PVar "f") (PVar "d")) (EApp (EApp (EVar "mapDeclParams") (EVar "f")) (EApp (EApp (EVar "mapDeclBodies") (EApp (EVar "mapExprPats") (EVar "f"))) (EVar "d"))))
+(DTypeSig false "mapExprPats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "mapExprPats" ((PVar "f") (PVar "e")) (EApp (EApp (EVar "nodePats") (EVar "f")) (EApp (EApp (EVar "mapChildExprs") (EApp (EVar "mapExprPats") (EVar "f"))) (EVar "e"))))
+(DTypeSig false "nodePats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "ELam" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "ELam") (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "ps"))) (EVar "b")))
+(DFunDef false "nodePats" ((PVar "f") (PCon "ELet" (PVar "site") (PVar "r") (PVar "p") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "site")) (EVar "r")) (EApp (EVar "f") (EVar "p"))) (EVar "e1")) (EVar "e2")))
+(DFunDef false "nodePats" ((PVar "f") (PCon "ELetGroup" (PVar "bs") (PVar "e"))) (EApp (EApp (EVar "ELetGroup") (EApp (EApp (EMethodRef "map") (EApp (EVar "letBindParams") (EVar "f"))) (EVar "bs"))) (EVar "e")))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EMatch" (PVar "e") (PVar "arms"))) (EApp (EApp (EVar "EMatch") (EVar "e")) (EApp (EApp (EMethodRef "map") (EApp (EVar "armPats") (EVar "f"))) (EVar "arms"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EGuards" (PVar "arms"))) (EApp (EVar "EGuards") (EApp (EApp (EMethodRef "map") (ELam ((PCon "GuardArm" (PVar "gs") (PVar "b"))) (EApp (EApp (EVar "GuardArm") (EApp (EApp (EMethodRef "map") (EApp (EVar "guardPat") (EVar "f"))) (EVar "gs"))) (EVar "b")))) (EVar "arms"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EBlock" (PVar "stmts"))) (EApp (EVar "EBlock") (EApp (EApp (EMethodRef "map") (EApp (EVar "stmtPat") (EVar "f"))) (EVar "stmts"))))
+(DFunDef false "nodePats" ((PVar "f") (PCon "EDo" (PVar "d") (PVar "stmts"))) (EApp (EApp (EVar "EDo") (EVar "d")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stmtPat") (EVar "f"))) (EVar "stmts"))))
+(DFunDef false "nodePats" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EApp" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EStringInterp" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ELoc" PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild)))) (EVar "e"))
+(DTypeSig false "armPats" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Arm") (TyCon "Arm"))))
+(DFunDef false "armPats" ((PVar "f") (PCon "Arm" (PVar "p") (PVar "gs") (PVar "b"))) (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "f") (EVar "p"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "guardPat") (EVar "f"))) (EVar "gs"))) (EVar "b")))
+(DTypeSig false "guardPat" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Guard") (TyCon "Guard"))))
+(DFunDef false "guardPat" (PWild (PCon "GBool" (PVar "e"))) (EApp (EVar "GBool") (EVar "e")))
+(DFunDef false "guardPat" ((PVar "f") (PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "f") (EVar "p"))) (EVar "e")))
+(DTypeSig false "stmtPat" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
+(DFunDef false "stmtPat" ((PVar "f") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EApp (EVar "f") (EVar "p"))) (EVar "e")))
+(DFunDef false "stmtPat" ((PVar "f") (PCon "DoLet" (PVar "m") (PVar "r") (PVar "p") (PVar "e") (PVar "site"))) (EApp (EApp (EApp (EApp (EApp (EVar "DoLet") (EVar "m")) (EVar "r")) (EApp (EVar "f") (EVar "p"))) (EVar "e")) (EVar "site")))
+(DFunDef false "stmtPat" (PWild (PAs "s" (POr (PCon "DoExpr" PWild) (PCon "DoAssign" PWild PWild)))) (EVar "s"))
+(DTypeSig false "clauseParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "FunClause") (TyCon "FunClause"))))
+(DFunDef false "clauseParams" ((PVar "f") (PCon "FunClause" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "FunClause") (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "ps"))) (EVar "b")))
+(DTypeSig false "letBindParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
+(DFunDef false "letBindParams" ((PVar "f") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "clauseParams") (EVar "f"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
+(DTypeSig false "mapDeclParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "ps"))) (EVar "e")) (EVar "site")) (EVar "bid")))
+(DFunDef false "mapDeclParams" ((PVar "f") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceMethodParams") (EVar "f"))) (EVar "methods"))))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (ELam ((PCon "ImplMethod" (PVar "n") (PVar "ps") (PVar "e"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "ps"))) (EVar "e")))) (EVar "methods"))))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "mapDeclParams") (EVar "f")) (EVar "d"))))
+(DFunDef false "mapDeclParams" ((PVar "f") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "letBindParams") (EVar "f"))) (EVar "binds"))))
+(DFunDef false "mapDeclParams" (PWild (PAs "d" (POr (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
+(DTypeSig false "ifaceMethodParams" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
+(DFunDef false "ifaceMethodParams" (PWild (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "None") (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EVar "None")) (EVar "mloc")))
+(DFunDef false "ifaceMethodParams" ((PVar "f") (PCon "IfaceMethod" (PVar "n") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "clauseParams") (EVar "f"))) (EVar "cs"))))) (EVar "mloc")))
 (DTypeSig true "declBodies" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "DeclBody"))))
 (DFunDef false "declBodies" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "declBodies" ((PCon "DExtern" PWild)) (EListLit))

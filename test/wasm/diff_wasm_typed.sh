@@ -79,7 +79,7 @@ fi
 for sym in \
   WasmFnImplIndex WasmRecordValueIndex WasmProgramIndex Prog \
   progIndex makeWasmProgramIndex makeWasmProgramIndexGaps makeWasmProgramIndexOf \
-  indexFnNamesW indexValNamesW indexAritiesW indexImplsByMethodW \
+  indexFnNamesW indexValNamesW indexAritiesW indexImplsBySiteW \
   indexFnsUsedAsValuesW indexCtorAritiesW; do
   grep -E "^$sym[[:space:]]*:|^data $sym" "$WASM_SRC" >/dev/null || {
     echo "FAIL wasm typed index ratchet: missing private carrier/accessor $sym"

@@ -1,5 +1,5 @@
 # META
-source_lines=1107
+source_lines=1108
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -1065,6 +1065,7 @@ fillPatNode _ g (PTuple ps) = PTuple (map g ps)
 fillPatNode _ g (PList ps) = PList (map g ps)
 fillPatNode _ g (PAs x l b p) = PAs x l b (g p)
 fillPatNode _ g (PAnn p t) = PAnn (g p) t
+fillPatNode _ g (PLoc l p) = PLoc l (g p)
 fillPatNode _ g (POr ps) = POr (map g ps)
 fillPatNode _ _ (p@(PVar _ _ _ | PWild | PLit _ | PRng _ _ _)) = p
 
@@ -1341,6 +1342,7 @@ firstOriginBindings mint origins =
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EVar "g")) (EVar "ps"))))
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PAs" (PVar "x") (PVar "l") (PVar "b") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "b")) (EApp (EVar "g") (EVar "p"))))
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EVar "g") (EVar "p"))) (EVar "t")))
+(DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PLoc" (PVar "l") (PVar "p"))) (EApp (EApp (EVar "PLoc") (EVar "l")) (EApp (EVar "g") (EVar "p"))))
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EVar "g")) (EVar "ps"))))
 (DFunDef false "fillPatNode" (PWild PWild (PAs "p" (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild)))) (EVar "p"))
 (DTypeSig false "fillRecPatField" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
@@ -1588,6 +1590,7 @@ firstOriginBindings mint origins =
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EVar "g")) (EVar "ps"))))
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PAs" (PVar "x") (PVar "l") (PVar "b") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "b")) (EApp (EVar "g") (EVar "p"))))
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PAnn" (PVar "p") (PVar "t"))) (EApp (EApp (EVar "PAnn") (EApp (EVar "g") (EVar "p"))) (EVar "t")))
+(DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "PLoc" (PVar "l") (PVar "p"))) (EApp (EApp (EVar "PLoc") (EVar "l")) (EApp (EVar "g") (EVar "p"))))
 (DFunDef false "fillPatNode" (PWild (PVar "g") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EVar "g")) (EVar "ps"))))
 (DFunDef false "fillPatNode" (PWild PWild (PAs "p" (POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PRng" PWild PWild PWild)))) (EVar "p"))
 (DTypeSig false "fillRecPatField" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))

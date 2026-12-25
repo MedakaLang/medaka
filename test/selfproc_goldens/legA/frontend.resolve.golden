@@ -20,7 +20,6 @@ ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
-aroundPattern : ResError -> ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
@@ -29,6 +28,7 @@ bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String,
 bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String, Int)
 bestOfNames : SugQuery -> List String -> Option String
 bestOfPool : SugQuery -> List SugCand -> Option String
+binderPlaces : Pat -> List (String, Option Loc)
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
 bitsAtMost : Int -> Int -> Bool
 buildEnv : NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
@@ -68,10 +68,11 @@ checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetGroup : Option Loc -> Env -> Scope -> List LetBind -> Expr -> List ResError
 checkMethodMember : String -> List String -> ImplMethod -> List ResError
 checkPat : Option Loc -> Env -> Pat -> List ResError
+checkPatAt : CtorPlace -> Option Loc -> Env -> Pat -> List ResError
 checkProp : Env -> List PropParam -> Expr -> List ResError
 checkPropParamTy : Env -> PropParam -> List ResError
 checkRecField : Option Loc -> Env -> String -> (String, String) -> RecPatField -> List ResError
-checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
+checkRecPat : CtorPlace -> Option Loc -> Env -> String -> List RecPatField -> List ResError
 checkRecordCreate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
 checkRecordUpdate : Option Loc -> Env -> Scope -> Expr -> List FieldAssign -> List ResError
 checkRequire : Env -> String -> List String -> Require -> List ResError
@@ -136,6 +137,7 @@ exportedValueNames : List Decl -> List String
 externNames : List Decl -> List String
 externSites : List Decl -> List (String, Option Loc)
 externWithBodyErrors : List String -> List Decl -> List ResError
+fieldBinderPlaces : RecPatField -> List (String, Option Loc)
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
 fieldOwnerIndexOver : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
@@ -305,6 +307,7 @@ renamedHint : List (String, List String) -> String -> Option Loc -> Option Strin
 renamedIn : Env -> String -> Option (String, List String)
 renderBinderSet : List String -> String
 reopenedGroupErrors : List (String, Option Loc) -> List ResError
+repeatedBinders : Map String Unit -> List (String, Option Loc) -> List (String, Option Loc)
 repeatedSignatureErrors : List IfaceMethod -> List ResError
 resErrorAroundName : ResError -> Bool
 resErrorCode : ResError -> DiagCode
@@ -487,6 +490,7 @@ valueBinderNames : Decl -> List String
 variantFreeVars : Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
 variantName : Variant -> String
 whenL : Bool -> List a -> List a
+withCtorPlace : CtorPlace -> ResError -> ResError
 withResErrorLoc : Loc -> ResError -> ResError
 withStdlibExports : List (String, List String) -> List ResError -> List ResError
 withheldCtorRemedy : TypeDeclKind -> String -> String -> String

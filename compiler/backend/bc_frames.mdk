@@ -275,7 +275,7 @@ parameterBindings : FrameState -> Int -> Pat -> List SlotBinding
 parameterBindings state slot = go
   where
     go (PVar name _ id) = [slotBinding state False slot name (binderId id)]
-    go (PAnn pat _) = go pat
+    go (PAnn pat _ | PLoc _ pat) = go pat
     go pat = map (allocate state False) (patternNames pat)
 
 export

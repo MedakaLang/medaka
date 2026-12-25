@@ -319,6 +319,66 @@ mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
 mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
 mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (f e)
 
+-- Rebuild a declaration with [f] applied to every pattern it writes: parameters,
+-- and the patterns of every expression node below it.  [f] is given a whole
+-- pattern and reaches the ones inside it itself.
+export
+mapDeclPats : (Pat -> Pat) -> Decl -> Decl
+mapDeclPats f d = mapDeclParams f (mapDeclBodies (mapExprPats f) d)
+
+mapExprPats : (Pat -> Pat) -> Expr -> Expr
+mapExprPats f e = nodePats f (mapChildExprs (mapExprPats f) e)
+
+nodePats : (Pat -> Pat) -> Expr -> Expr
+nodePats f (ELam ps b) = ELam (map f ps) b
+nodePats f (ELet site r p e1 e2) = ELet site r (f p) e1 e2
+nodePats f (ELetGroup bs e) = ELetGroup (map (letBindParams f) bs) e
+nodePats f (EMatch e arms) = EMatch e (map (armPats f) arms)
+nodePats f (EGuards arms) =
+  EGuards (map ((GuardArm gs b) => GuardArm (map (guardPat f) gs) b) arms)
+nodePats f (EBlock stmts) = EBlock (map (stmtPat f) stmts)
+nodePats f (EDo d stmts) = EDo d (map (stmtPat f) stmts)
+nodePats _ (e@(ELit _ | EVar _ | EApp _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EStringInterp _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | ELoc _ _ | EDoOrigin _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _)) =
+  e
+
+armPats : (Pat -> Pat) -> Arm -> Arm
+armPats f (Arm p gs b) = Arm (f p) (map (guardPat f) gs) b
+
+guardPat : (Pat -> Pat) -> Guard -> Guard
+guardPat _ (GBool e) = GBool e
+guardPat f (GBind p e) = GBind (f p) e
+
+stmtPat : (Pat -> Pat) -> DoStmt -> DoStmt
+stmtPat f (DoBind p e) = DoBind (f p) e
+stmtPat f (DoLet m r p e site) = DoLet m r (f p) e site
+stmtPat _ (s@(DoExpr _ | DoAssign _ _)) = s
+
+clauseParams : (Pat -> Pat) -> FunClause -> FunClause
+clauseParams f (FunClause ps b) = FunClause (map f ps) b
+
+letBindParams : (Pat -> Pat) -> LetBind -> LetBind
+letBindParams f (LetBind n clauses site bid) =
+  LetBind n (map (clauseParams f) clauses) site bid
+
+mapDeclParams : (Pat -> Pat) -> Decl -> Decl
+mapDeclParams f (DFunDef pub n ps e site bid) =
+  DFunDef pub n (map f ps) e site bid
+mapDeclParams f (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (ifaceMethodParams f) methods }
+mapDeclParams f (d@(DImpl { methods, ... })) = DImpl { d |
+  methods = map ((ImplMethod n ps e) => ImplMethod n (map f ps) e) methods,
+}
+mapDeclParams f (DAttrib attrs d) = DAttrib attrs (mapDeclParams f d)
+mapDeclParams f (DLetGroup pub binds) =
+  DLetGroup pub (map (letBindParams f) binds)
+mapDeclParams _ (d@(DProp _ _ _ _ _ | DTest _ _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
+  d
+
+ifaceMethodParams : (Pat -> Pat) -> IfaceMethod -> IfaceMethod
+ifaceMethodParams _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
+ifaceMethodParams f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (clauseParams f) cs))) mloc
+
 -- Every expression body directly held by one top-level declaration, in source
 -- order; an attributed declaration yields the bodies of the one it wraps.
 export

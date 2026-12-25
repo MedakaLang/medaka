@@ -739,11 +739,14 @@ Mechanism: `open` dups fd 0 and fd 1 to private close-on-exec pins at descriptor
 only, then repoints fd 0 to `/dev/null` and fd 1 to fd 2. `release` flushes
 stdio, restores fd 0 and fd 1 and their saved flags, closes the pins and clears
 libc's sticky stdin EOF (a legacy read during the lease hits `/dev/null`). An
-`atexit` handler registered at the first successful `open` performs the same
+`atexit` handler that `open` registers before it moves a descriptor performs the same
 restore when `main` returns or `exit()` runs with the channel still open; abort,
 `_exit` and fatal signals leave the descriptors repointed. A pin shares its open file description
 with fd 0 or fd 1, so the flag restore returns the borrowed descriptors to their
-original state.
+original state. The restore is all or nothing: where a step fails, `release` reports
+`StdioFailed`, the pins stay open and the channel stays usable, so `release` can be
+called again. An `open` that fails and cannot undo itself keeps its pins too, for the
+next `open` or the exit handler, which puts back whatever it can.
 
 Termination: a client may stop its server by signal, and a supervisor that dies at
 once leaves its workers running. While the channel is open, the first SIGHUP,

@@ -911,6 +911,7 @@ freshModuleCells seed mid = ModuleCells {
   patLitPending = Ref [],
   patLitDeferred = Ref [],
   matchChecksDeferred = Ref [],
+  bindersWarned = Ref omEmpty,
   fieldReadsHeld = Ref [],
   numlitOpen = Ref M.empty,
   numlitOpLocs = Ref [],

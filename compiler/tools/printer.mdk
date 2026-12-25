@@ -649,6 +649,7 @@ patSpan (PTuple ps) = spansOf patSpan ps
 patSpan (PList ps) = spansOf patSpan ps
 patSpan (PRec _ _ fs _) = spansOf recPatFieldSpan fs
 patSpan (POr ps) = spansOf patSpan ps
+patSpan (PLoc _ p) = patSpan p
 patSpan (PAnn p t) = match firstTyLoc t
   Some l => mergeSpan (patSpan p) (locSpan l)
   None => patSpan p
@@ -1125,6 +1126,7 @@ printTypeAppLhs t = printTypeAtom t
 printPat : Pat -> Doc
 printPat (PVar x _ _) = text (if x == guardMissName then "_" else x)
 printPat PWild = text "_"
+printPat (PLoc _ p) = printPat p
 printPat (PLit l) = printLit l
 printPat (PCon c _ []) = text c
 printPat (PCon c _ pats) =
@@ -1168,6 +1170,7 @@ recPatFieldDoc (RecPatField k _ _ (Some q)) =
 printPatAtom : Pat -> Doc
 printPatAtom (PVar x l bid) = printPat (PVar x l bid)
 printPatAtom PWild = printPat PWild
+printPatAtom (PLoc _ p) = printPatAtom p
 printPatAtom (PLit l) = printPat (PLit l)
 printPatAtom (PCon c org ps) = printPat (PCon c org ps)
 printPatAtom (PTuple ps) = printPat (PTuple ps)
@@ -1183,10 +1186,12 @@ printPatAtom p = Cat (text "(") (Cat (printPat p) (text ")"))
 -- do-bind or guard-bind pattern) is parenthesized.
 printPatNoBareOr : Pat -> Doc
 printPatNoBareOr (POr ps) = Cat (text "(") (Cat (printPat (POr ps)) (text ")"))
+printPatNoBareOr (PLoc _ p) = printPatNoBareOr p
 printPatNoBareOr p = printPat p
 
 printPatListElem : Pat -> Doc
 printPatListElem (POr ps) = printPatNoBareOr (POr ps)
+printPatListElem (PLoc _ p) = printPatListElem p
 printPatListElem p = printPatArm p
 
 -- Top-of-a-match-arm pattern: an outer constructor application stands alone, so
@@ -1194,6 +1199,7 @@ printPatListElem p = printPatArm p
 printPatArm : Pat -> Doc
 printPatArm (PCon c _ (p :: ps)) =
   Cat (text c) (concatD (map (q => Cat (text " ") (printPatAtom q)) (p :: ps)))
+printPatArm (PLoc _ p) = printPatArm p
 printPatArm p = printPat p
 
 -- ── Expression precedence ─────────────────────────
@@ -1758,6 +1764,7 @@ letBinderNeedsParens : Pat -> Bool
 letBinderNeedsParens (PAs _ _ _ _) = True
 letBinderNeedsParens (PCons _ _) = True
 letBinderNeedsParens (POr _) = True
+letBinderNeedsParens (PLoc _ p) = letBinderNeedsParens p
 letBinderNeedsParens _ = False
 
 -- A recursive block `let`: either a curried function form (`let f a b = …`,

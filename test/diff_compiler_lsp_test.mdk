@@ -4940,6 +4940,106 @@ test "a resolve diagnostic's fix is a quick fix on its range" =
       ("fixed text", expectEqual [] (elems (resultTo 6 objs))),
     ]
 
+test "a misspelled constructor in a pattern has a quick fix on its name alone" =
+  let uri = "file:///pattern.mdk"
+  let (errors, out) = drive [
+    initBare,
+    didOpenMsg
+      uri
+      """data Shape = Circle Int | Square Int
+area s = match s
+  Circel r => r
+  Square s => s
+""",
+    codeActionsOn 2 uri (coordRange 2 4 4) [],
+    codeActionsOn 3 uri (coordRange 1 15 15) [],
+    bye,
+  ]
+  let want = [
+    (
+      Some "Replace with Circle",
+      Some "quickfix",
+      Some (JBool True),
+      [(Some (JInt 1), Some (coordRange 2 2 8), Some (JString "Circle"))],
+    ),
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "caret in the name",
+        expectEqual want (map actionSummary (elems (resultTo 2 objs))),
+      ),
+      ("caret on the scrutinee", expectEqual [] (elems (resultTo 3 objs))),
+    ]
+
+test "a constructor in a pattern has its definition, and references find it at its name" = withScratchDir
+  (dir =>
+    let src =
+      """data Shape = Circle Int | Square { side : Int }
+area s = match s
+  Circle r => r
+  Square { side } => side
+twice (Circle r) = Circle (r + r)
+"""
+    match layOut dir [
+      ("medaka.toml", "[project]\nname = \"patrefs\"\n"),
+      ("main.mdk", src),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let main = stringConcat ["file://", dir, "/main.mdk"]
+        let refs id line col =
+          rpc
+            id
+            "textDocument/references"
+            (jObject [
+              ("textDocument", jObject [("uri", JString main)]),
+              ("position", coordPos line col),
+              ("context", jObject [("includeDeclaration", JBool True)]),
+            ])
+        let (errors, out) = drive [
+          didOpenMsg main src,
+          refs 2 2 3,
+          refs 3 3 3,
+          rpc 4 "textDocument/definition" (posParams main 4 8),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "constructor",
+              expectEqual
+                (Some
+                  (jArray [
+                    coordLocation main 0 13 19,
+                    coordLocation main 2 2 8,
+                    coordLocation main 4 7 13,
+                    coordLocation main 4 19 25,
+                  ]))
+                (resultTo 2 objs),
+            ),
+            (
+              "record constructor",
+              expectEqual
+                (Some
+                  (jArray [
+                    coordLocation main 0 26 32,
+                    coordLocation main 3 2 8,
+                  ]))
+                (resultTo 3 objs),
+            ),
+            (
+              "definition",
+              expectEqual
+                (Some (jArray [coordLocation main 0 13 19]))
+                (resultTo 4 objs),
+            ),
+          ])
+
 test "a lint fix is a quick fix, and one action makes every safe one" = withScratchDir
   (dir => match (
     makeDirAll (dir ++ "/test"),

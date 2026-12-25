@@ -1,5 +1,5 @@
 # META
-source_lines=309
+source_lines=310
 stages=DESUGAR,MARK
 # SOURCE
 -- One walk over the Core structures a compilation unit hands on, rewriting the
@@ -108,6 +108,7 @@ mapPat m (POr ps) = POr (map (mapPat m) ps)
 mapPat _ (PRng lo hi inclusive) = PRng lo hi inclusive
 mapPat m (PRec name origin fields rest) =
   PRec name origin (map (mapRecField m) fields) rest
+mapPat m (PLoc _ inner) = mapPat m inner
 mapPat m (PAnn inner ty) =
   let inner2 = mapPat m inner
   PAnn inner2 (mapTy m.onLoc ty)
@@ -349,6 +350,7 @@ withSpineArgs _ (head@(CLit _ | CVar _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _
 (DFunDef false "mapPat" ((PVar "m") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EApp (EVar "mapPat") (EVar "m"))) (EVar "ps"))))
 (DFunDef false "mapPat" (PWild (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "inclusive"))) (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "inclusive")))
 (DFunDef false "mapPat" ((PVar "m") (PCon "PRec" (PVar "name") (PVar "origin") (PVar "fields") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EVar "origin")) (EApp (EApp (EVar "map") (EApp (EVar "mapRecField") (EVar "m"))) (EVar "fields"))) (EVar "rest")))
+(DFunDef false "mapPat" ((PVar "m") (PCon "PLoc" PWild (PVar "inner"))) (EApp (EApp (EVar "mapPat") (EVar "m")) (EVar "inner")))
 (DFunDef false "mapPat" ((PVar "m") (PCon "PAnn" (PVar "inner") (PVar "ty"))) (EBlock (DoLet false false (PVar "inner2") (EApp (EApp (EVar "mapPat") (EVar "m")) (EVar "inner"))) (DoExpr (EApp (EApp (EVar "PAnn") (EVar "inner2")) (EApp (EApp (EVar "mapTy") (EFieldAccess (EVar "m") "onLoc")) (EVar "ty"))))))
 (DTypeSig false "mapRecField" (TyFun (TyCon "Marks") (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
 (DFunDef false "mapRecField" ((PVar "m") (PCon "RecPatField" (PVar "name") (PVar "loc") (PVar "bid") (PVar "sub"))) (EBlock (DoLet false false (PVar "bid2") (EApp (EFieldAccess (EVar "m") "onBinder") (EVar "bid"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "name")) (EApp (EFieldAccess (EVar "m") "onLoc") (EVar "loc"))) (EVar "bid2")) (EApp (EApp (EVar "map") (EApp (EVar "mapPat") (EVar "m"))) (EVar "sub"))))))
@@ -478,6 +480,7 @@ withSpineArgs _ (head@(CLit _ | CVar _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _
 (DFunDef false "mapPat" ((PVar "m") (PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapPat") (EVar "m"))) (EVar "ps"))))
 (DFunDef false "mapPat" (PWild (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "inclusive"))) (EApp (EApp (EApp (EVar "PRng") (EVar "lo")) (EVar "hi")) (EVar "inclusive")))
 (DFunDef false "mapPat" ((PVar "m") (PCon "PRec" (PVar "name") (PVar "origin") (PVar "fields") (PVar "rest"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "name")) (EVar "origin")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapRecField") (EVar "m"))) (EVar "fields"))) (EVar "rest")))
+(DFunDef false "mapPat" ((PVar "m") (PCon "PLoc" PWild (PVar "inner"))) (EApp (EApp (EVar "mapPat") (EVar "m")) (EVar "inner")))
 (DFunDef false "mapPat" ((PVar "m") (PCon "PAnn" (PVar "inner") (PVar "ty"))) (EBlock (DoLet false false (PVar "inner2") (EApp (EApp (EVar "mapPat") (EVar "m")) (EVar "inner"))) (DoExpr (EApp (EApp (EVar "PAnn") (EVar "inner2")) (EApp (EApp (EVar "mapTy") (EFieldAccess (EVar "m") "onLoc")) (EVar "ty"))))))
 (DTypeSig false "mapRecField" (TyFun (TyCon "Marks") (TyFun (TyCon "RecPatField") (TyCon "RecPatField"))))
 (DFunDef false "mapRecField" ((PVar "m") (PCon "RecPatField" (PVar "name") (PVar "loc") (PVar "bid") (PVar "sub"))) (EBlock (DoLet false false (PVar "bid2") (EApp (EFieldAccess (EVar "m") "onBinder") (EVar "bid"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "name")) (EApp (EFieldAccess (EVar "m") "onLoc") (EVar "loc"))) (EVar "bid2")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapPat") (EVar "m"))) (EMethodRef "sub"))))))

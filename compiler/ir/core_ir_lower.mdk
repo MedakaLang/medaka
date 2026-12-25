@@ -18,7 +18,8 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders, spineOf}
 import ir.match_decision.{
-  boundedDecision, carmPat, treeFailSite, treeFailSiteOpt, withFailSite
+  boundedDecision, carmPat, eraseByteGuard, eraseBytePat, treeFailSite,
+  treeFailSiteOpt, withFailSite
 }
 import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
@@ -567,7 +568,7 @@ patMayFail : Pat -> Bool
 patMayFail PWild = False
 patMayFail (PVar _ _ _) = False
 patMayFail (PLit LUnit) = False
-patMayFail (PAs _ _ _ p) = patMayFail p
+patMayFail (PAs _ _ _ p | PLoc _ p) = patMayFail p
 patMayFail (PTuple ps) = anyList patMayFail ps
 patMayFail (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   True
@@ -612,6 +613,7 @@ treeablePat (PRng _ _ _) = True
 treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
 treeablePat (PAnn _ _) = False
+treeablePat (PLoc _ p) = treeablePat p
 
 -- Whether a leaf that selects this pattern must test it again: the matrix saw a
 -- wildcard where the pattern can still miss.
@@ -623,7 +625,7 @@ patNeedsGuard (PCon _ _ args) = anyList patNeedsGuard args
 patNeedsGuard (PCons h t) = patNeedsGuard h || patNeedsGuard t
 patNeedsGuard (PList ps) = anyList patNeedsGuard ps
 patNeedsGuard (PTuple ps) = anyList patNeedsGuard ps
-patNeedsGuard (PAs _ _ _ p) = patNeedsGuard p
+patNeedsGuard (PAs _ _ _ p | PLoc _ p) = patNeedsGuard p
 patNeedsGuard (POr _) = True
 patNeedsGuard (PVar _ _ _ | PWild | PLit _ | PAnn _ _) = False
 
@@ -794,31 +796,6 @@ nilName = "__nil__"
 unitName : String
 unitName = "__unit__"
 
--- A byte literal pattern is its `U8` word, like the expression `lower` gives the
--- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
--- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
--- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
--- each of those erases through here, and a new entry must too.
-eraseBytePat : Pat -> Pat
-eraseBytePat (PLit (LByte n)) = PLit (LInt n)
-eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
-eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
-eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
-eraseBytePat (PList ps) = PList (map eraseBytePat ps)
-eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
-eraseBytePat (POr ps) = POr (map eraseBytePat ps)
-eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
-eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
-eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
-
-eraseBytePatField : RecPatField -> RecPatField
-eraseBytePatField (RecPatField n l bid sub) =
-  RecPatField n l bid (map eraseBytePat sub)
-
-eraseByteLit : Lit -> Lit
-eraseByteLit (LByte n) = LInt n
-eraseByteLit l = l
-
 -- The variable of a guard's miss arm binds nothing the body reads.
 eraseMissPat : Arm -> Arm
 eraseMissPat (arm@(Arm (PVar name _ _) guards body)) =
@@ -828,10 +805,6 @@ eraseMissPat arm = arm
 eraseByteArm : Arm -> Arm
 eraseByteArm (Arm pat guards body) =
   Arm (eraseBytePat pat) (map eraseByteGuard guards) body
-
-eraseByteGuard : Guard -> Guard
-eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
-eraseByteGuard g = g
 
 -- exported for the LLVM backend (slice 7): impl-method clauses are canonicalised
 -- into the matrix form before `compileTree` (same as `cInitialRows` does for match
@@ -857,7 +830,7 @@ canonPat (PRec _ _ _ _) = PWild
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
 canonPat (POr _) = PWild
-canonPat (PAnn p _) = canonPat p
+canonPat (PAnn p _ | PLoc _ p) = canonPat p
 
 -- ── matrix predicates / column analysis ────────────────────────────────────
 allWild : List Pat -> Bool
@@ -1220,7 +1193,7 @@ patCanMiss _ PWild = False
 patCanMiss _ (PVar _ _ _) = False
 patCanMiss _ (PLit LUnit) = False
 patCanMiss _ (PLit _) = True
-patCanMiss sib (PAs _ _ _ p) = patCanMiss sib p
+patCanMiss sib (PAs _ _ _ p | PLoc _ p) = patCanMiss sib p
 patCanMiss sib (PTuple ps) = anyList (patCanMiss sib) ps
 patCanMiss sib (PCon c _ ps) =
   ctorHasSibling sib c || anyList (patCanMiss sib) ps
@@ -2802,6 +2775,7 @@ rewritePat fo (PCon c org args) = PCon c org (map (rewritePat fo) args)
 rewritePat fo (PCons h t) = PCons (rewritePat fo h) (rewritePat fo t)
 rewritePat fo (PTuple ps) = PTuple (map (rewritePat fo) ps)
 rewritePat fo (PList ps) = PList (map (rewritePat fo) ps)
+rewritePat fo (PLoc _ p) = rewritePat fo p
 rewritePat fo (PAs x l bid p) = PAs x l bid (rewritePat fo p)
 rewritePat _ (p@(PVar _ _ _ | PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _)) =
   p

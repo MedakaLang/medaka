@@ -1,5 +1,5 @@
 # META
-source_lines=15557
+source_lines=15558
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -13487,7 +13487,8 @@ bindPatStamps e env (PList ps) = bindPatsStamps e env ps
 bindPatStamps e env (PCons h t) = bindPatsStamps e env [h, t]
 bindPatStamps e env (PRec _ _ fields _) =
   fold (acc f => bindFieldStamps e acc f) env fields
-bindPatStamps _ env (PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _) = env
+bindPatStamps _ env (PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _ | PLoc _ _) =
+  env
 
 bindPatsStamps : Emit ->
   OrdMap (String, LTy) ->
@@ -17824,7 +17825,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "bindPatStamps" ((PVar "e") (PVar "env") (PCon "PList" (PVar "ps"))) (EApp (EApp (EApp (EVar "bindPatsStamps") (EVar "e")) (EVar "env")) (EVar "ps")))
 (DFunDef false "bindPatStamps" ((PVar "e") (PVar "env") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EApp (EVar "bindPatsStamps") (EVar "e")) (EVar "env")) (EListLit (EVar "h") (EVar "t"))))
 (DFunDef false "bindPatStamps" ((PVar "e") (PVar "env") (PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "f")) (EApp (EApp (EApp (EVar "bindFieldStamps") (EVar "e")) (EVar "acc")) (EVar "f")))) (EVar "env")) (EVar "fields")))
-(DFunDef false "bindPatStamps" (PWild (PVar "env") (POr (PCon "PWild") (PCon "PLit" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "env"))
+(DFunDef false "bindPatStamps" (PWild (PVar "env") (POr (PCon "PWild") (PCon "PLit" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild) (PCon "PLoc" PWild PWild))) (EVar "env"))
 (DTypeSig false "bindPatsStamps" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "bindPatsStamps" ((PVar "e") (PVar "env") (PVar "pats")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EApp (EVar "bindPatStamps") (EVar "e")) (EVar "acc")) (EVar "p")))) (EVar "env")) (EVar "pats")))
 (DTypeSig false "bindFieldStamps" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "RecPatField") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))
@@ -20428,7 +20429,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "bindPatStamps" ((PVar "e") (PVar "env") (PCon "PList" (PVar "ps"))) (EApp (EApp (EApp (EVar "bindPatsStamps") (EVar "e")) (EVar "env")) (EVar "ps")))
 (DFunDef false "bindPatStamps" ((PVar "e") (PVar "env") (PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EApp (EVar "bindPatsStamps") (EVar "e")) (EVar "env")) (EListLit (EVar "h") (EVar "t"))))
 (DFunDef false "bindPatStamps" ((PVar "e") (PVar "env") (PCon "PRec" PWild PWild (PVar "fields") PWild)) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "f")) (EApp (EApp (EApp (EVar "bindFieldStamps") (EVar "e")) (EVar "acc")) (EVar "f")))) (EVar "env")) (EVar "fields")))
-(DFunDef false "bindPatStamps" (PWild (PVar "env") (POr (PCon "PWild") (PCon "PLit" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "env"))
+(DFunDef false "bindPatStamps" (PWild (PVar "env") (POr (PCon "PWild") (PCon "PLit" PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PAnn" PWild PWild) (PCon "PLoc" PWild PWild))) (EVar "env"))
 (DTypeSig false "bindPatsStamps" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "bindPatsStamps" ((PVar "e") (PVar "env") (PVar "pats")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EApp (EVar "bindPatStamps") (EVar "e")) (EVar "acc")) (EVar "p")))) (EVar "env")) (EVar "pats")))
 (DTypeSig false "bindFieldStamps" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "RecPatField") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))

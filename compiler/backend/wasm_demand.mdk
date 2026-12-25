@@ -395,7 +395,7 @@ dPat acc (PAs _ _ _ p) = dPat acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) =
+dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _ | PLoc _ _) =
   acc
 
 -- a decision tree's switch heads, the lowered shape of list and tuple patterns
@@ -1475,7 +1475,7 @@ hPat refMode acc (PAs _ _ _ p) = hPat refMode acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
 -- out, so none of them reaches a backend.
-hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _) =
+hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _ | PLoc _ _) =
   acc
 
 hExpr : WasmTypeContext ->

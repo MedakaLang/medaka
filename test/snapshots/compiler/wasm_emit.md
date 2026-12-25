@@ -1,5 +1,5 @@
 # META
-source_lines=11238
+source_lines=11244
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -298,6 +298,7 @@ import support.ordmap.{
 import support.util.{
   joinNl,
   joinWith,
+  lenKey,
   reverseL,
   contains,
   filterList,
@@ -822,8 +823,8 @@ indexValNamesW index = index.fnImpl.valNames
 indexAritiesW : WasmProgramIndex -> ArityEnv
 indexAritiesW index = index.fnImpl.arities
 
-indexImplsByMethodW : WasmProgramIndex -> OrdMap (List CImplEntry)
-indexImplsByMethodW index = index.fnImpl.implBuckets
+indexImplsBySiteW : WasmProgramIndex -> OrdMap (List CImplEntry)
+indexImplsBySiteW index = index.fnImpl.implBuckets
 
 progTrmcW : Prog -> TrmcVerdicts
 progTrmcW prog = (progIndex prog).fnImpl.trmc
@@ -1026,9 +1027,9 @@ progFnMemberW prog n = omHasKey n (indexFnNamesW (progIndex prog))
 progValMemberW : Prog -> String -> Bool
 progValMemberW prog x = omHasKey x (indexValNamesW (progIndex prog))
 
--- ── impl INDEX by method name (perf #382 — the #350/#349 twins) ───────────────
--- Dispatch scans use the per-method index, preserving input order within each
--- bucket. The separate plan partition supplies the emitted physical groups.
+-- ── impl index by method and instance (`implSiteKeyW`) ─────────────────────
+-- A dispatch site reads its bucket of this index, which preserves input order.
+-- The separate plan partition supplies the emitted physical groups.
 -- method name of an impl entry (field 1 — the interface method it implements).
 implEntryMethod : CImplEntry -> String
 implEntryMethod (CImplEntry n _ _ _) = n
@@ -1037,13 +1038,13 @@ orEmptyEntriesW : Option (List CImplEntry) -> List CImplEntry
 orEmptyEntriesW (Some xs) = xs
 orEmptyEntriesW None = []
 
--- one LEFT fold prepending each entry to its method's bucket (O(1) per entry), then
+-- one LEFT fold prepending each entry to its bucket (O(1) per entry), then
 -- `omMapValues reverseL` restores original order in each bucket — total O(entries).
--- (A right-append build would be O(bucket²) on a many-impl method; prepend+reverse is
+-- (A right-append build would be O(bucket²); prepend+reverse is
 -- linear, the same discipline the fn-index / ctor tables use.)
-groupImplsByMethodW : List CImplEntry -> OrdMap (List CImplEntry)
-groupImplsByMethodW entries =
-  omMapValues reverseL (foldImplsByMethodW entries omEmpty)
+groupImplsBySiteW : List CImplEntry -> OrdMap (List CImplEntry)
+groupImplsBySiteW entries =
+  omMapValues reverseL (foldImplsBySiteW entries omEmpty)
 
 makeWasmProgramIndex : EmitPlan ->
   DeclFacts ->
@@ -1119,7 +1120,7 @@ makeWasmProgramIndexOf constructors ctorFields facts groups ctorArs ctorTypes im
       valNames = valIndex,
       arities =
         programArities (CProgram groups ctorArs ctorTypes impls [] noDeclFacts),
-      implBuckets = groupImplsByMethodW impls,
+      implBuckets = groupImplsBySiteW impls,
       superCounts = omFromPairs facts.factSupers omEmpty,
       methodTables = tables,
       trmc = trmc,
@@ -1135,19 +1136,24 @@ makeWasmProgramIndexOf constructors ctorFields facts groups ctorArs ctorTypes im
         (CProgram groups ctorArs ctorTypes impls [] facts),
   }
 
-foldImplsByMethodW : List CImplEntry ->
+foldImplsBySiteW : List CImplEntry ->
   OrdMap (List CImplEntry) ->
   OrdMap (List CImplEntry)
-foldImplsByMethodW [] m = m
-foldImplsByMethodW (e :: rest) m =
-  let k = implEntryMethod e
-  foldImplsByMethodW rest (omInsert k (e :: orEmptyEntriesW (omLookup k m)) m)
+foldImplsBySiteW [] m = m
+foldImplsBySiteW (e :: rest) m =
+  let k = implSiteKeyW (implEntryMethod e) (implEntryKeyW e)
+  foldImplsBySiteW rest (omInsert k (e :: orEmptyEntriesW (omLookup k m)) m)
 
--- [method]'s impl entries from this Prog's immutable bucket, in original order.
--- Dispatch sites read their method bucket through this lookup.
-methodEntriesW : Prog -> String -> List CImplEntry
-methodEntriesW prog method =
-  orEmptyEntriesW (omLookup method (indexImplsByMethodW (progIndex prog)))
+-- What an impl bucket is keyed by: a method and the instance key a site has for
+-- it (`implEntryAnswersW`).
+implSiteKeyW : String -> String -> String
+implSiteKeyW method tag = lenKey method ++ tag
+
+-- The impl entries of [method] in the instance [tag], in original order.
+siteEntriesW : Prog -> String -> String -> List CImplEntry
+siteEntriesW prog method tag =
+  let bucket = implSiteKeyW method tag
+  orEmptyEntriesW (omLookup bucket (indexImplsBySiteW (progIndex prog)))
 
 -- The defined arity of a callee reached outside an application (a value-position
 -- occurrence, a dispatch-group member), read from the program as
@@ -4460,7 +4466,7 @@ implForWSite prog method iface tag siteArity =
   findByKeyArityW
     tag
     siteArity
-    (narrowByIfaceW iface (methodEntriesW prog method))
+    (narrowByIfaceW iface (siteEntriesW prog method tag))
 
 findByKeyArityW : String -> Int -> List CImplEntry -> Option CImplEntry
 findByKeyArityW tag siteArity xs0 = go xs0
@@ -11269,7 +11275,7 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "findingBinding" false) (mem "isUnprovidedOn" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "unrefusedExternMessage" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omEmpty" false) (mem "omDelete" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "reverseL" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "maxI" false) (mem "minI" false) (mem "setRefName" false) (mem "startsWith" false) (mem "u64HalvesHex" false) (mem "isEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lenKey" false) (mem "reverseL" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "maxI" false) (mem "minI" false) (mem "setRefName" false) (mem "startsWith" false) (mem "u64HalvesHex" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "isPartialMode" false) (mem "definedArityOf" false) (mem "programArities" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "methodSelf" false) (mem "freeVars" false) (mem "freeVarsClauses" false) (mem "isCtorTail" false) (mem "isSelfSatApp" false) (mem "selfFree" false) (mem "consTailArgs" false) (mem "ctorTailName" false) (mem "ctorTailIsCons" false) (mem "ctorTailLeadFields" false) (mem "ctorTailSelfIdx" false) (mem "DispGroup" true) (mem "dispRootOf" false) (mem "dispMembersOf" false) (mem "dispEntriesOf" false) (mem "dispGroupOf" false) (mem "dispIsBaseLeaf" false) (mem "dispSpineParts" false) (mem "dispCallee" false) (mem "dispSaturates" false) (mem "dropFirstN" false) (mem "flattenApp" false) (mem "clauseArityOf" false) (mem "clauseBodyOf" false) (mem "armBody" false) (mem "lastStmtExpr" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "dictTag" false))))
@@ -11349,8 +11355,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "indexValNamesW" ((PVar "index")) (EFieldAccess (EFieldAccess (EVar "index") "fnImpl") "valNames"))
 (DTypeSig false "indexAritiesW" (TyFun (TyCon "WasmProgramIndex") (TyCon "ArityEnv")))
 (DFunDef false "indexAritiesW" ((PVar "index")) (EFieldAccess (EFieldAccess (EVar "index") "fnImpl") "arities"))
-(DTypeSig false "indexImplsByMethodW" (TyFun (TyCon "WasmProgramIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "indexImplsByMethodW" ((PVar "index")) (EFieldAccess (EFieldAccess (EVar "index") "fnImpl") "implBuckets"))
+(DTypeSig false "indexImplsBySiteW" (TyFun (TyCon "WasmProgramIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
+(DFunDef false "indexImplsBySiteW" ((PVar "index")) (EFieldAccess (EFieldAccess (EVar "index") "fnImpl") "implBuckets"))
 (DTypeSig false "progTrmcW" (TyFun (TyCon "Prog") (TyCon "TrmcVerdicts")))
 (DFunDef false "progTrmcW" ((PVar "prog")) (EFieldAccess (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "fnImpl") "trmc"))
 (DTypeSig false "indexFnsUsedAsValuesW" (TyFun (TyCon "WasmProgramIndex") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
@@ -11394,19 +11400,21 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "orEmptyEntriesW" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
 (DFunDef false "orEmptyEntriesW" ((PCon "Some" (PVar "xs"))) (EVar "xs"))
 (DFunDef false "orEmptyEntriesW" ((PCon "None")) (EListLit))
-(DTypeSig false "groupImplsByMethodW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "groupImplsByMethodW" ((PVar "entries")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "foldImplsByMethodW") (EVar "entries")) (EVar "omEmpty"))))
+(DTypeSig false "groupImplsBySiteW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
+(DFunDef false "groupImplsBySiteW" ((PVar "entries")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "foldImplsBySiteW") (EVar "entries")) (EVar "omEmpty"))))
 (DTypeSig false "makeWasmProgramIndex" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "WasmProgramIndex"))))))))))
 (DFunDef false "makeWasmProgramIndex" ((PVar "plan") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeWasmProgramIndexOf") (EFieldAccess (EVar "plan") "constructorFacts")) (EFieldAccess (EFieldAccess (EVar "plan") "wasmInputs") "ctorFloatFields")) (EVar "facts")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EVar "fnNames")) (EVar "valNames")) (EFieldAccess (EVar "plan") "trmc")) (EFieldAccess (EVar "plan") "methodTables")) (EFieldAccess (EApp (EVar "physicalPlanW") (EVar "plan")) "fnValues")))
 (DTypeSig false "makeWasmProgramIndexGaps" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "MethodTables") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "WasmProgramIndex"))))))))))))))
 (DFunDef false "makeWasmProgramIndexGaps" ((PVar "constructors") (PVar "ctorFields") (PVar "trmc") (PVar "tables") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames") (PVar "fnValues")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeWasmProgramIndexOf") (EVar "constructors")) (EVar "ctorFields")) (EVar "facts")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EVar "fnNames")) (EVar "valNames")) (EVar "trmc")) (EVar "tables")) (EVar "fnValues")))
 (DTypeSig false "makeWasmProgramIndexOf" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "MethodTables") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "WasmProgramIndex"))))))))))))))
-(DFunDef false "makeWasmProgramIndexOf" ((PVar "constructors") (PVar "ctorFields") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames") (PVar "trmc") (PVar "tables") (PVar "fnValues")) (EBlock (DoLet false false (PVar "fnIndex") (EApp (EApp (EVar "omFromNames") (EVar "fnNames")) (EVar "omEmpty"))) (DoLet false false (PVar "valIndex") (EApp (EApp (EVar "omFromNames") (EVar "valNames")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "WasmProgramIndex" ((fa "fnImpl" (ERecordCreate "WasmFnImplIndex" ((fa "fnNames" (EVar "fnIndex")) (fa "valNames" (EVar "valIndex")) (fa "arities" (EApp (EVar "programArities") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "noDeclFacts")))) (fa "implBuckets" (EApp (EVar "groupImplsByMethodW") (EVar "impls"))) (fa "superCounts" (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factSupers")) (EVar "omEmpty"))) (fa "methodTables" (EVar "tables")) (fa "trmc" (EVar "trmc"))))) (fa "recordValue" (ERecordCreate "WasmRecordValueIndex" ((fa "fnValues" (EVar "fnValues"))))) (fa "ctor" (EVar "constructors")) (fa "stamps" (EApp (EApp (EVar "makeWasmStamps") (EVar "groups")) (EFieldAccess (EVar "facts") "factBinders"))) (fa "typeContext" (EApp (EApp (EVar "wasmTypeContext") (EVar "ctorFields")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "facts")))))))))
-(DTypeSig false "foldImplsByMethodW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
-(DFunDef false "foldImplsByMethodW" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldImplsByMethodW" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "implEntryMethod") (EVar "e"))) (DoExpr (EApp (EApp (EVar "foldImplsByMethodW") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
-(DTypeSig false "methodEntriesW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "methodEntriesW" ((PVar "prog") (PVar "method")) (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "method")) (EApp (EVar "indexImplsByMethodW") (EApp (EVar "progIndex") (EVar "prog"))))))
+(DFunDef false "makeWasmProgramIndexOf" ((PVar "constructors") (PVar "ctorFields") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames") (PVar "trmc") (PVar "tables") (PVar "fnValues")) (EBlock (DoLet false false (PVar "fnIndex") (EApp (EApp (EVar "omFromNames") (EVar "fnNames")) (EVar "omEmpty"))) (DoLet false false (PVar "valIndex") (EApp (EApp (EVar "omFromNames") (EVar "valNames")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "WasmProgramIndex" ((fa "fnImpl" (ERecordCreate "WasmFnImplIndex" ((fa "fnNames" (EVar "fnIndex")) (fa "valNames" (EVar "valIndex")) (fa "arities" (EApp (EVar "programArities") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "noDeclFacts")))) (fa "implBuckets" (EApp (EVar "groupImplsBySiteW") (EVar "impls"))) (fa "superCounts" (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factSupers")) (EVar "omEmpty"))) (fa "methodTables" (EVar "tables")) (fa "trmc" (EVar "trmc"))))) (fa "recordValue" (ERecordCreate "WasmRecordValueIndex" ((fa "fnValues" (EVar "fnValues"))))) (fa "ctor" (EVar "constructors")) (fa "stamps" (EApp (EApp (EVar "makeWasmStamps") (EVar "groups")) (EFieldAccess (EVar "facts") "factBinders"))) (fa "typeContext" (EApp (EApp (EVar "wasmTypeContext") (EVar "ctorFields")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "facts")))))))))
+(DTypeSig false "foldImplsBySiteW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "foldImplsBySiteW" ((PList) (PVar "m")) (EVar "m"))
+(DFunDef false "foldImplsBySiteW" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "implSiteKeyW") (EApp (EVar "implEntryMethod") (EVar "e"))) (EApp (EVar "implEntryKeyW") (EVar "e")))) (DoExpr (EApp (EApp (EVar "foldImplsBySiteW") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
+(DTypeSig false "implSiteKeyW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "implSiteKeyW" ((PVar "method") (PVar "tag")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "tag")))
+(DTypeSig false "siteEntriesW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "siteEntriesW" ((PVar "prog") (PVar "method") (PVar "tag")) (EBlock (DoLet false false (PVar "bucket") (EApp (EApp (EVar "implSiteKeyW") (EVar "method")) (EVar "tag"))) (DoExpr (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "bucket")) (EApp (EVar "indexImplsBySiteW") (EApp (EVar "progIndex") (EVar "prog"))))))))
 (DTypeSig false "definedArityW" (TyFun (TyCon "Prog") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "definedArityW" ((PVar "prog") (PVar "hd")) (EApp (EApp (EApp (EVar "definedArityOf") (EApp (EVar "indexAritiesW") (EApp (EVar "progIndex") (EVar "prog")))) (EVar "omEmpty")) (EVar "hd")))
 (DTypeSig false "fnParamCountW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
@@ -11985,7 +11993,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitClausesImpl" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "WParam")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "emitClausesImpl" ((PVar "prog") (PVar "fnName") (PVar "params") (PVar "arity") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EVar "emitClausesRef") (EVar "prog")) (EVar "fnName")) (EVar "params")) (EVar "arity")) (EVar "clauses")))
 (DTypeSig false "implForWSite" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))))
-(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIfaceW") (EVar "iface")) (EApp (EApp (EVar "methodEntriesW") (EVar "prog")) (EVar "method")))))
+(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIfaceW") (EVar "iface")) (EApp (EApp (EApp (EVar "siteEntriesW") (EVar "prog")) (EVar "method")) (EVar "tag")))))
 (DTypeSig false "findByKeyArityW" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByKeyArityW" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswersW") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "emitRefExpr" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -12998,7 +13006,7 @@ hasFamilyW prog symbol tag =
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmFamily" true) (mem "WasmUse" true) (mem "isWasmExternFamily" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "findingBinding" false) (mem "isUnprovidedOn" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "unrefusedExternMessage" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omEmpty" false) (mem "omDelete" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "reverseL" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "maxI" false) (mem "minI" false) (mem "setRefName" false) (mem "startsWith" false) (mem "u64HalvesHex" false) (mem "isEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lenKey" false) (mem "reverseL" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "maxI" false) (mem "minI" false) (mem "setRefName" false) (mem "startsWith" false) (mem "u64HalvesHex" false) (mem "isEmptyL" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "isPartialMode" false) (mem "definedArityOf" false) (mem "programArities" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "methodSelf" false) (mem "freeVars" false) (mem "freeVarsClauses" false) (mem "isCtorTail" false) (mem "isSelfSatApp" false) (mem "selfFree" false) (mem "consTailArgs" false) (mem "ctorTailName" false) (mem "ctorTailIsCons" false) (mem "ctorTailLeadFields" false) (mem "ctorTailSelfIdx" false) (mem "DispGroup" true) (mem "dispRootOf" false) (mem "dispMembersOf" false) (mem "dispEntriesOf" false) (mem "dispGroupOf" false) (mem "dispIsBaseLeaf" false) (mem "dispSpineParts" false) (mem "dispCallee" false) (mem "dispSaturates" false) (mem "dropFirstN" false) (mem "flattenApp" false) (mem "clauseArityOf" false) (mem "clauseBodyOf" false) (mem "armBody" false) (mem "lastStmtExpr" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "dictTag" false))))
@@ -13078,8 +13086,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "indexValNamesW" ((PVar "index")) (EFieldAccess (EFieldAccess (EMethodRef "index") "fnImpl") "valNames"))
 (DTypeSig false "indexAritiesW" (TyFun (TyCon "WasmProgramIndex") (TyCon "ArityEnv")))
 (DFunDef false "indexAritiesW" ((PVar "index")) (EFieldAccess (EFieldAccess (EMethodRef "index") "fnImpl") "arities"))
-(DTypeSig false "indexImplsByMethodW" (TyFun (TyCon "WasmProgramIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "indexImplsByMethodW" ((PVar "index")) (EFieldAccess (EFieldAccess (EMethodRef "index") "fnImpl") "implBuckets"))
+(DTypeSig false "indexImplsBySiteW" (TyFun (TyCon "WasmProgramIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
+(DFunDef false "indexImplsBySiteW" ((PVar "index")) (EFieldAccess (EFieldAccess (EMethodRef "index") "fnImpl") "implBuckets"))
 (DTypeSig false "progTrmcW" (TyFun (TyCon "Prog") (TyCon "TrmcVerdicts")))
 (DFunDef false "progTrmcW" ((PVar "prog")) (EFieldAccess (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "fnImpl") "trmc"))
 (DTypeSig false "indexFnsUsedAsValuesW" (TyFun (TyCon "WasmProgramIndex") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
@@ -13123,19 +13131,21 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "orEmptyEntriesW" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
 (DFunDef false "orEmptyEntriesW" ((PCon "Some" (PVar "xs"))) (EVar "xs"))
 (DFunDef false "orEmptyEntriesW" ((PCon "None")) (EListLit))
-(DTypeSig false "groupImplsByMethodW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "groupImplsByMethodW" ((PVar "entries")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "foldImplsByMethodW") (EVar "entries")) (EVar "omEmpty"))))
+(DTypeSig false "groupImplsBySiteW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
+(DFunDef false "groupImplsBySiteW" ((PVar "entries")) (EApp (EApp (EVar "omMapValues") (EVar "reverseL")) (EApp (EApp (EVar "foldImplsBySiteW") (EVar "entries")) (EVar "omEmpty"))))
 (DTypeSig false "makeWasmProgramIndex" (TyFun (TyCon "EmitPlan") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "WasmProgramIndex"))))))))))
 (DFunDef false "makeWasmProgramIndex" ((PVar "plan") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeWasmProgramIndexOf") (EFieldAccess (EVar "plan") "constructorFacts")) (EFieldAccess (EFieldAccess (EVar "plan") "wasmInputs") "ctorFloatFields")) (EVar "facts")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EVar "fnNames")) (EVar "valNames")) (EFieldAccess (EVar "plan") "trmc")) (EFieldAccess (EVar "plan") "methodTables")) (EFieldAccess (EApp (EVar "physicalPlanW") (EVar "plan")) "fnValues")))
 (DTypeSig false "makeWasmProgramIndexGaps" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "MethodTables") (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "WasmProgramIndex"))))))))))))))
 (DFunDef false "makeWasmProgramIndexGaps" ((PVar "constructors") (PVar "ctorFields") (PVar "trmc") (PVar "tables") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames") (PVar "fnValues")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeWasmProgramIndexOf") (EVar "constructors")) (EVar "ctorFields")) (EVar "facts")) (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EVar "fnNames")) (EVar "valNames")) (EVar "trmc")) (EVar "tables")) (EVar "fnValues")))
 (DTypeSig false "makeWasmProgramIndexOf" (TyFun (TyCon "ConstructorFacts") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "MethodTables") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "WasmProgramIndex"))))))))))))))
-(DFunDef false "makeWasmProgramIndexOf" ((PVar "constructors") (PVar "ctorFields") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames") (PVar "trmc") (PVar "tables") (PVar "fnValues")) (EBlock (DoLet false false (PVar "fnIndex") (EApp (EApp (EVar "omFromNames") (EVar "fnNames")) (EVar "omEmpty"))) (DoLet false false (PVar "valIndex") (EApp (EApp (EVar "omFromNames") (EVar "valNames")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "WasmProgramIndex" ((fa "fnImpl" (ERecordCreate "WasmFnImplIndex" ((fa "fnNames" (EVar "fnIndex")) (fa "valNames" (EVar "valIndex")) (fa "arities" (EApp (EVar "programArities") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "noDeclFacts")))) (fa "implBuckets" (EApp (EVar "groupImplsByMethodW") (EVar "impls"))) (fa "superCounts" (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factSupers")) (EVar "omEmpty"))) (fa "methodTables" (EVar "tables")) (fa "trmc" (EVar "trmc"))))) (fa "recordValue" (ERecordCreate "WasmRecordValueIndex" ((fa "fnValues" (EVar "fnValues"))))) (fa "ctor" (EVar "constructors")) (fa "stamps" (EApp (EApp (EVar "makeWasmStamps") (EVar "groups")) (EFieldAccess (EVar "facts") "factBinders"))) (fa "typeContext" (EApp (EApp (EVar "wasmTypeContext") (EVar "ctorFields")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "facts")))))))))
-(DTypeSig false "foldImplsByMethodW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
-(DFunDef false "foldImplsByMethodW" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldImplsByMethodW" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "implEntryMethod") (EVar "e"))) (DoExpr (EApp (EApp (EVar "foldImplsByMethodW") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
-(DTypeSig false "methodEntriesW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "methodEntriesW" ((PVar "prog") (PVar "method")) (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "method")) (EApp (EVar "indexImplsByMethodW") (EApp (EVar "progIndex") (EVar "prog"))))))
+(DFunDef false "makeWasmProgramIndexOf" ((PVar "constructors") (PVar "ctorFields") (PVar "facts") (PVar "groups") (PVar "ctorArs") (PVar "ctorTypes") (PVar "impls") (PVar "fnNames") (PVar "valNames") (PVar "trmc") (PVar "tables") (PVar "fnValues")) (EBlock (DoLet false false (PVar "fnIndex") (EApp (EApp (EVar "omFromNames") (EVar "fnNames")) (EVar "omEmpty"))) (DoLet false false (PVar "valIndex") (EApp (EApp (EVar "omFromNames") (EVar "valNames")) (EVar "omEmpty"))) (DoExpr (ERecordCreate "WasmProgramIndex" ((fa "fnImpl" (ERecordCreate "WasmFnImplIndex" ((fa "fnNames" (EVar "fnIndex")) (fa "valNames" (EVar "valIndex")) (fa "arities" (EApp (EVar "programArities") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "noDeclFacts")))) (fa "implBuckets" (EApp (EVar "groupImplsBySiteW") (EVar "impls"))) (fa "superCounts" (EApp (EApp (EVar "omFromPairs") (EFieldAccess (EVar "facts") "factSupers")) (EVar "omEmpty"))) (fa "methodTables" (EVar "tables")) (fa "trmc" (EVar "trmc"))))) (fa "recordValue" (ERecordCreate "WasmRecordValueIndex" ((fa "fnValues" (EVar "fnValues"))))) (fa "ctor" (EVar "constructors")) (fa "stamps" (EApp (EApp (EVar "makeWasmStamps") (EVar "groups")) (EFieldAccess (EVar "facts") "factBinders"))) (fa "typeContext" (EApp (EApp (EVar "wasmTypeContext") (EVar "ctorFields")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EVar "groups")) (EVar "ctorArs")) (EVar "ctorTypes")) (EVar "impls")) (EListLit)) (EVar "facts")))))))))
+(DTypeSig false "foldImplsBySiteW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "foldImplsBySiteW" ((PList) (PVar "m")) (EVar "m"))
+(DFunDef false "foldImplsBySiteW" ((PCons (PVar "e") (PVar "rest")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "implSiteKeyW") (EApp (EVar "implEntryMethod") (EVar "e"))) (EApp (EVar "implEntryKeyW") (EVar "e")))) (DoExpr (EApp (EApp (EVar "foldImplsBySiteW") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EBinOp "::" (EVar "e") (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "m"))))))
+(DTypeSig false "implSiteKeyW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "implSiteKeyW" ((PVar "method") (PVar "tag")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "tag")))
+(DTypeSig false "siteEntriesW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
+(DFunDef false "siteEntriesW" ((PVar "prog") (PVar "method") (PVar "tag")) (EBlock (DoLet false false (PVar "bucket") (EApp (EApp (EVar "implSiteKeyW") (EVar "method")) (EVar "tag"))) (DoExpr (EApp (EVar "orEmptyEntriesW") (EApp (EApp (EVar "omLookup") (EVar "bucket")) (EApp (EVar "indexImplsBySiteW") (EApp (EVar "progIndex") (EVar "prog"))))))))
 (DTypeSig false "definedArityW" (TyFun (TyCon "Prog") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "definedArityW" ((PVar "prog") (PVar "hd")) (EApp (EApp (EApp (EVar "definedArityOf") (EApp (EVar "indexAritiesW") (EApp (EVar "progIndex") (EVar "prog")))) (EVar "omEmpty")) (EVar "hd")))
 (DTypeSig false "fnParamCountW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
@@ -13714,7 +13724,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "emitClausesImpl" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "WParam")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "emitClausesImpl" ((PVar "prog") (PVar "fnName") (PVar "params") (PVar "arity") (PVar "clauses")) (EApp (EApp (EApp (EApp (EApp (EVar "emitClausesRef") (EVar "prog")) (EVar "fnName")) (EVar "params")) (EVar "arity")) (EVar "clauses")))
 (DTypeSig false "implForWSite" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))))
-(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIfaceW") (EVar "iface")) (EApp (EApp (EVar "methodEntriesW") (EVar "prog")) (EVar "method")))))
+(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIfaceW") (EVar "iface")) (EApp (EApp (EApp (EVar "siteEntriesW") (EVar "prog")) (EVar "method")) (EVar "tag")))))
 (DTypeSig false "findByKeyArityW" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByKeyArityW" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswersW") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "emitRefExpr" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))

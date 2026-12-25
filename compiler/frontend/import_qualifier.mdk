@@ -349,7 +349,7 @@ patHeads cands acc (PCons a b) = patHeads cands (patHeads cands acc a) b
 patHeads cands acc (PTuple ps) = patsHeads cands acc ps
 patHeads cands acc (PList ps) = patsHeads cands acc ps
 patHeads cands acc (POr ps) = patsHeads cands acc ps
-patHeads cands acc (PAs _ _ _ p) = patHeads cands acc p
+patHeads cands acc (PAs _ _ _ p | PLoc _ p) = patHeads cands acc p
 patHeads cands acc (PAnn p t) = tyHeads cands (patHeads cands acc p) t
 patHeads _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = acc
 

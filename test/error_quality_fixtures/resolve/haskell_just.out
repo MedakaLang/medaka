@@ -1,13 +1,13 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/haskell_just.mdk:1:6: unknown constructor `Just`
+error: test/error_quality_fixtures/resolve/haskell_just.mdk:2:2: unknown constructor `Just`
   |
-1 | f x = match x
-  |       ^
+2 |   Just v => v
+  |   ^
   help: did you mean `Some`? (Haskell's `Just` is `Some` in Medaka)
-error: test/error_quality_fixtures/resolve/haskell_just.mdk:1:6: unknown constructor `Nothing`
+error: test/error_quality_fixtures/resolve/haskell_just.mdk:3:2: unknown constructor `Nothing`
   |
-1 | f x = match x
-  |       ^
+3 |   Nothing => 0
+  |   ^
   help: did you mean `None`? (Haskell's `Nothing` is `None` in Medaka)

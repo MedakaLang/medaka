@@ -1,5 +1,5 @@
 # META
-source_lines=1398
+source_lines=1399
 stages=DESUGAR,MARK
 # SOURCE
 -- An exact text codec for Core IR function bodies, for the bodies a per-module
@@ -351,6 +351,7 @@ wPat w (PRec name origin fields rest) =
   wOrigin w origin
   wList wRecField w fields
   wBool w rest
+wPat w (PLoc _ inner) = wPat w inner
 wPat w (PAnn inner ty) =
   wInt w 11
   wPat w inner
@@ -1496,6 +1497,7 @@ rImplSym r =
 (DFunDef false "wPat" ((PVar "w") (PCon "POr" (PVar "ps"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 8)))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wPat")) (EVar "w")) (EVar "ps")))))
 (DFunDef false "wPat" ((PVar "w") (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "inclusive"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 9)))) (DoExpr (EApp (EApp (EVar "wLit") (EVar "w")) (EVar "lo"))) (DoExpr (EApp (EApp (EVar "wLit") (EVar "w")) (EVar "hi"))) (DoExpr (EApp (EApp (EVar "wBool") (EVar "w")) (EVar "inclusive")))))
 (DFunDef false "wPat" ((PVar "w") (PCon "PRec" (PVar "name") (PVar "origin") (PVar "fields") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 10)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "wOrigin") (EVar "w")) (EVar "origin"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRecField")) (EVar "w")) (EVar "fields"))) (DoExpr (EApp (EApp (EVar "wBool") (EVar "w")) (EVar "rest")))))
+(DFunDef false "wPat" ((PVar "w") (PCon "PLoc" PWild (PVar "inner"))) (EApp (EApp (EVar "wPat") (EVar "w")) (EVar "inner")))
 (DFunDef false "wPat" ((PVar "w") (PCon "PAnn" (PVar "inner") (PVar "ty"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 11)))) (DoExpr (EApp (EApp (EVar "wPat") (EVar "w")) (EVar "inner"))) (DoExpr (EApp (EApp (EVar "wTy") (EVar "w")) (EVar "ty")))))
 (DTypeSig false "wRecField" (TyFun (TyCon "Writer") (TyFun (TyCon "RecPatField") (TyCon "Unit"))))
 (DFunDef false "wRecField" ((PVar "w") (PCon "RecPatField" (PVar "name") (PVar "loc") (PVar "bid") (PVar "sub"))) (EBlock (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "wLoc") (EVar "w")) (EVar "loc"))) (DoExpr (EApp (EApp (EVar "wBinderId") (EVar "w")) (EVar "bid"))) (DoExpr (EApp (EApp (EApp (EVar "wOpt") (EVar "wPat")) (EVar "w")) (EVar "sub")))))
@@ -1793,6 +1795,7 @@ rImplSym r =
 (DFunDef false "wPat" ((PVar "w") (PCon "POr" (PVar "ps"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 8)))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wPat")) (EVar "w")) (EVar "ps")))))
 (DFunDef false "wPat" ((PVar "w") (PCon "PRng" (PVar "lo") (PVar "hi") (PVar "inclusive"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 9)))) (DoExpr (EApp (EApp (EVar "wLit") (EVar "w")) (EVar "lo"))) (DoExpr (EApp (EApp (EVar "wLit") (EVar "w")) (EVar "hi"))) (DoExpr (EApp (EApp (EVar "wBool") (EVar "w")) (EVar "inclusive")))))
 (DFunDef false "wPat" ((PVar "w") (PCon "PRec" (PVar "name") (PVar "origin") (PVar "fields") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 10)))) (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "wOrigin") (EVar "w")) (EVar "origin"))) (DoExpr (EApp (EApp (EApp (EVar "wList") (EVar "wRecField")) (EVar "w")) (EVar "fields"))) (DoExpr (EApp (EApp (EVar "wBool") (EVar "w")) (EVar "rest")))))
+(DFunDef false "wPat" ((PVar "w") (PCon "PLoc" PWild (PVar "inner"))) (EApp (EApp (EVar "wPat") (EVar "w")) (EVar "inner")))
 (DFunDef false "wPat" ((PVar "w") (PCon "PAnn" (PVar "inner") (PVar "ty"))) (EBlock (DoExpr (EApp (EApp (EVar "wInt") (EVar "w")) (ELit (LInt 11)))) (DoExpr (EApp (EApp (EVar "wPat") (EVar "w")) (EVar "inner"))) (DoExpr (EApp (EApp (EVar "wTy") (EVar "w")) (EVar "ty")))))
 (DTypeSig false "wRecField" (TyFun (TyCon "Writer") (TyFun (TyCon "RecPatField") (TyCon "Unit"))))
 (DFunDef false "wRecField" ((PVar "w") (PCon "RecPatField" (PVar "name") (PVar "loc") (PVar "bid") (PVar "sub"))) (EBlock (DoExpr (EApp (EApp (EVar "wStr") (EVar "w")) (EVar "name"))) (DoExpr (EApp (EApp (EVar "wLoc") (EVar "w")) (EVar "loc"))) (DoExpr (EApp (EApp (EVar "wBinderId") (EVar "w")) (EVar "bid"))) (DoExpr (EApp (EApp (EApp (EVar "wOpt") (EVar "wPat")) (EVar "w")) (EMethodRef "sub")))))

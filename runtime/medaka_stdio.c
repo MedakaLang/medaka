@@ -35,9 +35,9 @@ static int is_byteblock(long long w) {
 static void drop_pins(void) {
   for (int i = 0; i < 2; ++i) if (pins[i] >= 0) { close(pins[i]); pins[i] = -1; }
 }
-static int put_flags(void) {
+static int set_flags(int extra) {
   int bad = 0;
-  for (int i = 0; i < 2; ++i) if (fcntl(pins[i], F_SETFL, saved_flags[i]) < 0) bad = errno;
+  for (int i = 0; i < 2; ++i) if (fcntl(pins[i], F_SETFL, saved_flags[i] | extra) < 0) bad = errno;
   return bad;
 }
 static int same_file(int a, int b) {
@@ -45,6 +45,7 @@ static int same_file(int a, int b) {
   return !fstat(a, &x) && !fstat(b, &y) && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
+static int restore(void);
 static void restore_at_exit(void);
 
 long long mdk_stdio_open(long long unit) {
@@ -52,11 +53,15 @@ long long mdk_stdio_open(long long unit) {
   (void)unit;
   mdk_session_withheld("hand over its standard streams", MDK_SESSION_BUILD_INSTEAD);
   if (live) return fail(MDK_STDIO_BUSY, 0, "stdio channel already open");
+  if (pins[1] >= 0) { /* an earlier open failed and could not put the descriptors back */
+    int stuck = restore();
+    if (stuck) return fail(MDK_STDIO_FAILED, stuck, "open stdio channel");
+  }
   if (generation == 0x3fffffffffffffffLL) return fail(MDK_STDIO_FAILED, EOVERFLOW, "stdio token space exhausted");
   if (mdk_stdin_legacy_read) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin was already read through legacy input");
   if (same_file(1, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdout and stderr are the same file");
   if (same_file(0, 2)) return fail(MDK_STDIO_UNSUPPORTED, 0, "stdin and stderr are the same file");
-  int stage = 0, err = 0, null_in = -1;
+  int moved = 0, err = 0, null_in = -1;
   pins[0] = fcntl(0, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);
   if (pins[0] < 0) { err = errno; goto unwind; }
   pins[1] = fcntl(1, F_DUPFD_CLOEXEC, STDIO_PIN_FLOOR);
@@ -67,15 +72,13 @@ long long mdk_stdio_open(long long unit) {
   }
   null_in = open("/dev/null", O_RDONLY | O_CLOEXEC);
   if (null_in < 0) { err = errno; goto unwind; }
-  stage = 1;
-  for (int i = 0; i < 2; ++i)
-    if (fcntl(pins[i], F_SETFL, saved_flags[i] | O_NONBLOCK) < 0) { err = errno; goto unwind; }
-  stage = 2;
+  if (!exit_hook_registered && atexit(restore_at_exit) == 0) exit_hook_registered = 1;
+  moved = 1;
+  err = set_flags(O_NONBLOCK);
+  if (err) goto unwind;
   if (dup2(null_in, 0) < 0) { err = errno; goto unwind; }
-  stage = 3;
   if (dup2(2, 1) < 0) { err = errno; goto unwind; }
   close(null_in);
-  if (!exit_hook_registered && atexit(restore_at_exit) == 0) exit_hook_registered = 1;
   /* Without the exit hook a signal held back could not be delivered, so none
      is. Nothing wakes a parked reader: `readUntil` parks for at most 10 ms at a
      time, so it sees the request on its next attempt. */
@@ -84,11 +87,9 @@ long long mdk_stdio_open(long long unit) {
   live = box_int(++generation);
   return mdk_ok(live);
 unwind:
-  if (stage >= 3) dup2(pins[1], 1);
-  if (stage >= 2) dup2(pins[0], 0);
-  if (stage >= 1) put_flags();
   if (null_in >= 0) close(null_in);
-  drop_pins();
+  /* Where the restore fails too, the pins stay for the next open or the exit hook. */
+  if (moved) restore(); else drop_pins();
   return fail(MDK_STDIO_FAILED, err, "open stdio channel");
 }
 
@@ -133,14 +134,15 @@ long long mdk_stdio_fd(long long token, long long direction_word) {
   return mdk_ok(box_int(pins[direction]));
 }
 
+/* All of it or none: on an error the pins are the only way back to the program's
+   descriptors, so they stay open, and an open channel stays usable. */
 static int restore(void) {
-  int err = 0;
-  mdk_signal_channel_close();
   mdk_flushstdout(0);
-  if (dup2(pins[0], 0) < 0) err = errno;
-  if (dup2(pins[1], 1) < 0) err = errno;
-  int flags = put_flags();
-  if (flags && !err) err = flags;
+  int err = set_flags(0);
+  if (!err && dup2(pins[1], 1) < 0) err = errno;
+  if (!err && dup2(pins[0], 0) < 0) { err = errno; dup2(2, 1); }
+  if (err) { if (live) set_flags(O_NONBLOCK); return err; }
+  mdk_signal_channel_close();
   mdk_stdout_fd = 1;
   drop_pins();
   live = 0;
@@ -148,11 +150,16 @@ static int restore(void) {
      real was consumed, so both are cleared for post-release legacy reads. */
   clearerr(stdin);
   mdk_stdin_legacy_read = 0;
-  return err;
+  return 0;
 }
 
 static void restore_at_exit(void) {
-  if (live) restore();
+  if (pins[1] >= 0 && restore()) { /* no later attempt: put back what can be */
+    set_flags(0);
+    dup2(pins[1], 1);
+    dup2(pins[0], 0);
+    mdk_signal_channel_close();
+  }
   int sig = mdk_signal_channel_asked();
   if (!sig) return;
   /* The program has finished; now the signal has the effect it was sent for,

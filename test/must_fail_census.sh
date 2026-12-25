@@ -62,7 +62,8 @@
 #
 # Mirrors nightly.yml's `fuzz-diff` job exactly. A finding here is news for a human, not a
 # broken build, so it never fails. But reading ZERO fixtures, or an unauthenticated `gh`,
-# is an INFRA failure and exits nonzero — a census that graded nothing must never look
+# is an INFRA failure and exits nonzero (zero fixtures passes only where
+# test/lib_must_fail.sh finds the corpus really empty) — a census that graded nothing must never look
 # like a clean one.
 #
 # Usage:
@@ -71,7 +72,7 @@
 #   MUST_FAIL_CENSUS_WINDOW_DAYS=14 sh test/must_fail_census.sh
 # Exit: 0 ran successfully — ALWAYS, whether it found something or not. Read the
 #       `census-status: findings|clean` marker line in the output for the actual signal
-#       (nightly.yml greps it into a `findings` step output); 2 INFRA: no fixtures, no gh,
+#       (nightly.yml greps it into a `findings` step output); 2 INFRA: fixtures it could not read, no gh,
 #       or the API refused — the only real failure. (#593: findings used to exit 1, which
 #       made this script a permanent false-red gate failure under `make preflight` — any
 #       caller that derives a gate set from a changed must_fail_fixtures/ path and treats
@@ -80,6 +81,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/test/lib_must_fail.sh"
 FIXDIR="$ROOT/test/must_fail_fixtures"
 LEDGER="$ROOT/test/MUST-FAIL-NOT-PINNABLE.txt"
 # ── THE WINDOW MUST MATCH THE NIGHTLY CADENCE. ────────────────────────────────
@@ -124,11 +126,10 @@ for d in "$FIXDIR"/*/; do
   printf '%s\t%s\n' "$n" "$(basename "$d")" >> "$TMP/pinned"
 done
 
-# A census that read ZERO fixtures is an infra failure, not an empty-and-clean corpus.
+# A census that read ZERO fixtures is an infra failure unless the corpus is proven
+# empty; the halves that read no fixture still run then.
 if [ ! -s "$TMP/pinned" ]; then
-  echo "INFRA: read ZERO fixtures from $FIXDIR — a census that graded nothing must never"
-  echo "       report clean. (Is the corpus really empty, or is this a harness bug?)"
-  exit 2
+  must_fail_corpus_is_empty "$FIXDIR" || { echo "INFRA: refusing to report a clean census."; exit 2; }
 fi
 
 echo "must-fail census — the corpus is the EVIDENCE; the tracker is the CLAIM."

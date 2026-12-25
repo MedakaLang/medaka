@@ -137,13 +137,15 @@
 # number: a fixture authored with a TODO placeholder in place of a real issue number
 # trips the malformed-corpus check on its very first run, costing a full extra pass.
 #
-# Usage:  sh test/diff_compiler_must_fail.sh
-# Exit:   0 every pinned bug still reproduces; 1 a bug DRAINED (go close the issue),
-#         a changed pin does not hold (SUSPECT), a control broke, or a claim is
+# Usage:  sh test/diff_compiler_must_fail.sh      (always the whole corpus; it takes no selection)
+# Exit:   0 every pinned bug still reproduces, or the corpus is empty
+#         (test/lib_must_fail.sh); 1 a bug DRAINED (go close the issue), a changed pin does not hold (SUSPECT), a control broke, or a claim is
 #         malformed; 2 the binary is missing or stale, or a tool is missing.
 set -u
 
+[ "$#" -eq 0 ] || { echo "takes no arguments (got: $*); it always grades the whole corpus"; exit 2; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/test/lib_must_fail.sh"
 MEDAKA="$ROOT/medaka"
 FIXDIR="$ROOT/test/must_fail_fixtures"
 # mcp-call spawns `medaka mcp`, which resolves its stdlib via MEDAKA_ROOT (default:
@@ -807,12 +809,11 @@ printf 'checked %d fixtures: %d still reproduce, %d DRAINED, %d SUSPECT, %d cont
   "$checked" "$repro" "$drained" "$suspect" "$broke" "$malformed"
 [ "$dup_fail" -eq 0 ] || echo "corpus is MALFORMED: see the one-fixture-per-issue findings above"
 
-# N == 0 must be a FAILURE, not a pass. A must-fail suite that graded nothing and
-# printed green would be the exact bug this whole suite exists to prevent.
+# A must-fail suite that graded nothing and printed green would be the exact bug this
+# whole suite exists to prevent, so N == 0 passes only when the corpus is proven empty.
 if [ "$checked" -eq 0 ]; then
   echo
-  echo "FAIL: no fixtures found in $FIXDIR — a suite that checked NOTHING must never report green."
-  exit 1
+  must_fail_corpus_is_empty "$FIXDIR" || exit 1
 fi
 
 if [ "$drained" -gt 0 ]; then

@@ -137,6 +137,7 @@ renderWitness : Pat -> String
 respelledWitness : Oracle -> Pat -> Pat
 rowSiblings : (TabKey, List String) -> List (String, List String)
 siblingsOfHeads : Oracle -> List String -> Option (List String)
+sitesAmong : (List Pat -> Pat) -> List Pat -> List OrSite
 specConRow : String -> Int -> List Pat -> Option (List Pat)
 specLitRow : Lit -> List Pat -> Option (List Pat)
 specializeCon : String -> Int -> List (List Pat) -> List (List Pat)
@@ -150,7 +151,7 @@ tupleArityOfName : String -> Option Int
 tupleCtorName : Int -> String
 underWhere : Expr -> Expr
 unitCtor : String
-unreachableAlts : Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> List DeadAlt
+unreachableAlts : Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> List (DeadAlt, Option Loc)
 unreachableClauseMsg : String -> String
 unreachableClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
 useful : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
