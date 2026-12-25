@@ -9501,7 +9501,7 @@ externArity e name = match omLookup name e.externFacts
 -- emit the captureless extern-eta forwarder `@mdk_etaN(i64 %clos, %arg…) {
 -- <inline applied-extern body over %arg0..%arg(N-1)>; ret }` into the side buffer
 -- (same swap discipline as emitEtaDefine).  The body is produced by calling
--- emitExternApplied with synthetic `__eta_argK__` CVars bound to the `%argK`
+-- emitExternApplied with synthetic `$eta_argK` CVars bound to the `%argK`
 -- regs — reuses the EXACT applied-form codegen, guaranteeing value/applied
 -- consistency across all families.
 emitExternEtaDefine : Emit -> String -> String -> Int -> Unit
@@ -9555,7 +9555,7 @@ emitFfiEtaDefine e lamName name arity =
   endDefine e scope
   bufRef e := saved
 
--- env binding `__eta_argK__ -> (%argK, LTInt)` for K in [i, arity) — so the
+-- env binding `$eta_argK -> (%argK, LTInt)` for K in [i, arity) — so the
 -- replayed applied-form emitter resolves each synthetic arg to its `%argK` reg.
 etaArgEnv : Int -> Int -> OrdMap (String, LTy)
 etaArgEnv n i =
@@ -9563,17 +9563,17 @@ etaArgEnv n i =
     omEmpty
   else
     omInsert
-      ("__eta_arg" ++ intToString i ++ "__")
+      (etaArgName i)
       ("%arg" ++ intToString i, LTInt)
       (etaArgEnv n (i + 1))
 
--- the synthetic argument exprs `CVar "__eta_argK__" AGlobal` for K in [i, arity).
+-- the synthetic argument exprs `CVar "$eta_argK" AGlobal` for K in [i, arity).
 etaArgVars : Int -> Int -> List CExpr
 etaArgVars n i =
-  if i >= n then
-    []
-  else
-    CVar ("__eta_arg" ++ intToString i ++ "__") AGlobal :: etaArgVars n (i + 1)
+  if i >= n then [] else CVar (etaArgName i) AGlobal :: etaArgVars n (i + 1)
+
+etaArgName : Int -> String
+etaArgName i = "$eta_arg" ++ intToString i
 
 -- the eta-define's `%arg0..%arg(n-1)` parameter OPERAND words (as raw register
 -- strings), for an eta body that consumes operands directly (emitMethodArgDispatch)
@@ -17181,9 +17181,11 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitFfiEtaDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "emitFfiEtaDefine" ((PVar "e") (PVar "lamName") (PVar "name") (PVar "arity")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "LiftedDefine")) (EVar "lamName")) (EApp (EVar "wordProto") (EApp (EVar "etaParamDecls") (EVar "arity"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "argEnv") (EApp (EApp (EVar "etaArgEnv") (EVar "arity")) (ELit (LInt 0)))) (DoLet false false (PVar "synArgs") (EApp (EApp (EVar "etaArgVars") (EVar "arity")) (ELit (LInt 0)))) (DoLet false false (PTuple (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "emitFfiCall") (EVar "e")) (EVar "argEnv")) (EVar "name")) (EVar "synArgs"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "r")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoLet false false (PVar "lamLines") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "lamsRef") (EVar "e"))) (EBinOp "++" (EVar "lamLines") (EFieldAccess (EApp (EVar "lamsRef") (EVar "e")) "value")))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved")))))
 (DTypeSig false "etaArgEnv" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))
-(DFunDef false "etaArgEnv" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "__eta_arg")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "__")))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "LTInt"))) (EApp (EApp (EVar "etaArgEnv") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DFunDef false "etaArgEnv" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "etaArgName") (EVar "i"))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "LTInt"))) (EApp (EApp (EVar "etaArgEnv") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
 (DTypeSig false "etaArgVars" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CExpr")))))
-(DFunDef false "etaArgVars" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EApp (EApp (EVar "CVar") (EBinOp "++" (EBinOp "++" (ELit (LString "__eta_arg")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "__")))) (EVar "AGlobal")) (EApp (EApp (EVar "etaArgVars") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DFunDef false "etaArgVars" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EApp (EApp (EVar "CVar") (EApp (EVar "etaArgName") (EVar "i"))) (EVar "AGlobal")) (EApp (EApp (EVar "etaArgVars") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DTypeSig false "etaArgName" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "etaArgName" ((PVar "i")) (EBinOp "++" (ELit (LString "$eta_arg")) (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig false "etaArgOps" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "etaArgOps" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EApp (EApp (EVar "etaArgOps") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
 (DTypeSig false "closureParamDecls" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "LlvmParam"))))
@@ -19785,9 +19787,11 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "emitFfiEtaDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "emitFfiEtaDefine" ((PVar "e") (PVar "lamName") (PVar "name") (PVar "arity")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoLet false false (PVar "scope") (EApp (EVar "beginDefine") (EVar "e"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "LiftedDefine")) (EVar "lamName")) (EApp (EVar "wordProto") (EApp (EVar "etaParamDecls") (EVar "arity"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "argEnv") (EApp (EApp (EVar "etaArgEnv") (EVar "arity")) (ELit (LInt 0)))) (DoLet false false (PVar "synArgs") (EApp (EApp (EVar "etaArgVars") (EVar "arity")) (ELit (LInt 0)))) (DoLet false false (PTuple (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "emitFfiCall") (EVar "e")) (EVar "argEnv")) (EVar "name")) (EVar "synArgs"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "r")))) (DoExpr (EApp (EVar "closeDefine") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "")))) (DoLet false false (PVar "lamLines") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "lamsRef") (EVar "e"))) (EBinOp "++" (EVar "lamLines") (EFieldAccess (EApp (EVar "lamsRef") (EVar "e")) "value")))) (DoExpr (EApp (EApp (EVar "endDefine") (EVar "e")) (EVar "scope"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved")))))
 (DTypeSig false "etaArgEnv" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))
-(DFunDef false "etaArgEnv" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "__eta_arg")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "__")))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "LTInt"))) (EApp (EApp (EVar "etaArgEnv") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DFunDef false "etaArgEnv" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "etaArgName") (EVar "i"))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "LTInt"))) (EApp (EApp (EVar "etaArgEnv") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
 (DTypeSig false "etaArgVars" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CExpr")))))
-(DFunDef false "etaArgVars" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EApp (EApp (EVar "CVar") (EBinOp "++" (EBinOp "++" (ELit (LString "__eta_arg")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "__")))) (EVar "AGlobal")) (EApp (EApp (EVar "etaArgVars") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DFunDef false "etaArgVars" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EApp (EApp (EVar "CVar") (EApp (EVar "etaArgName") (EVar "i"))) (EVar "AGlobal")) (EApp (EApp (EVar "etaArgVars") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
+(DTypeSig false "etaArgName" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "etaArgName" ((PVar "i")) (EBinOp "++" (ELit (LString "$eta_arg")) (EApp (EVar "intToString") (EVar "i"))))
 (DTypeSig false "etaArgOps" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "etaArgOps" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EApp (EApp (EVar "etaArgOps") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))
 (DTypeSig false "closureParamDecls" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "LlvmParam"))))

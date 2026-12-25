@@ -79,8 +79,8 @@ Do NOT follow the old advice in stale comments/docs that says otherwise.
 
 `medaka test` typechecks the WHOLE file (prelude + decls + every synthetic
 example) as one program. The harness synthesizes one binding per example —
-`__dt_N__ = debug (<your example expr>)` (`compiler/tools/doctest.mdk:250`, name
-from `synthName`, `:243`). If ONE example fails to typecheck, **every** example
+a unit function of `debug (<your example expr>)` (`compiler/tools/doctest.mdk`, named
+by `synthBinderName`). If ONE example fails to typecheck, **every** example
 falls back to broken dispatch and ERRORs with `intToString: expected Int`. To find
 the culprit fast: strip the `import` line, append `dN = debug (<example>)` per
 example, run `./medaka check` — it names the failing decl.

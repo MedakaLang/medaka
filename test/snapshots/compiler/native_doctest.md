@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 -- ── one build per FILE, not per example ─────────────────────────────────────
 -- `medaka build` is clang-bound (seconds), and `stdlib/string.mdk` alone has 64
 -- examples.  So the whole file becomes ONE program: the target's verbatim source
--- ++ every `__dt_i__` synth binding ++ a synthesized `main` that prints each
+-- ++ every example's binding (`probeBindingName`) ++ a synthesized `main` that prints each
 -- one, separated by sentinel lines the driver splits on.
 --
 -- VERBATIM source, not a printer round-trip: a round-trip would test the
@@ -527,13 +527,13 @@ doctestRendered backend nonce examples synthResults code out errOut =
 
 -- ── the probe program ───────────────────────────────────────────────────────
 -- target source (verbatim, its own `main` renamed by `renameUserMain`) ++ the
--- `__dt_i__` bindings ++ a synthesized `main`.
+-- examples' bindings ++ a synthesized `main`.
 --
 -- ⚠️ `main` MUST be a zero-arg VALUE.  `medaka run`/the runtime evaluate
 -- top-level bindings and never APPLY `main`, so `main () = …` is a silent no-op
 -- (exit 0, no output) — which here would present as every example aborting.
 --
--- Calling every `__dt_i__` from `main` is also what keeps `dceFilter` from
+-- Calling every binding from `main` is also what keeps `dceFilter` from
 -- dropping them: an unreferenced top-level binding is dead code, and a dropped
 -- binding is an example that never ran.
 probeSource : String -> Section -> String
@@ -623,7 +623,7 @@ doctestRegions nonce examples synthResults start = go 0 start examples synthResu
 -- value's sentinel follows a line break, so an example that left a line open
 -- does not take the sentinel onto it.
 --
--- An example WITH an expected block synthesizes `__dt_i__ () = debug (expr)`, whose call
+-- An example WITH an expected block synthesizes a unit function of `debug (expr)`, whose call
 -- is a String, printed directly.  A SMOKE example (no expected block) synthesizes the raw
 -- expression, whose type is arbitrary and need not be printable, so its call is only
 -- forced and contributes an empty value; `buildDetailsFrom` passes it as long as it
