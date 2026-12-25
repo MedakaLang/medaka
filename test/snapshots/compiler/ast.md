@@ -1,5 +1,5 @@
 # META
-source_lines=3368
+source_lines=3374
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1574,13 +1574,19 @@ firstTyLocList (t :: rest) = orElseLoc (firstTyLoc t) (firstTyLocList rest)
 -- head through stampOpRouteVal: Int, Float, String, Bool, Char, U64, or I64.
 -- Tagged fixed-width operands use Int; boxed64 operands retain their signedness.
 -- Operands that stay polymorphic retain the structural or dictionary path.
+-- A route is a graph: equal `RKey`s are one node with one `RouteId`, which
+-- `frontend/route.mdk` gives it.  Only that module builds an `RKey` or a `RouteId`,
+-- and a reader that descends into a route goes through it, since the graph read as a
+-- tree is exponential in its depth.
 public export data Route =
   | RNone
-  | RKey String (List Route) (List Route)
+  | RKey RouteId String (List Route) (List Route)
   | RDict String
   | RDictFwd String
   | RScalar String
   | RProj Route (List Int)
+
+public export data RouteId = RouteId Int
 
 -- The fixed-width integer heads (`docs/design/INTEGER-TYPES-DESIGN.md` §2).  Each
 -- shares `Int`'s tagged word and holds a value in `0 .. 2^n - 1`; the static type
@@ -3758,7 +3764,8 @@ unopMethod _ = None
 (DTypeSig true "firstTyLocList" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstTyLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstTyLocList" ((PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "firstTyLocList") (EVar "rest"))))
-(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "RouteId") (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DData Public "RouteId" () ((variant "RouteId" (ConPos (TyCon "Int")))) ())
 (DTypeSig true "fixedWidthMask" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LInt 255))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LInt 65535))))
@@ -4519,7 +4526,8 @@ unopMethod _ = None
 (DTypeSig true "firstTyLocList" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstTyLocList" ((PList)) (EVar "None"))
 (DFunDef false "firstTyLocList" ((PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EApp (EVar "firstTyLocList") (EVar "rest"))))
-(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DData Public "Route" () ((variant "RNone" (ConPos)) (variant "RKey" (ConPos (TyCon "RouteId") (TyCon "String") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))) (variant "RDict" (ConPos (TyCon "String"))) (variant "RDictFwd" (ConPos (TyCon "String"))) (variant "RScalar" (ConPos (TyCon "String"))) (variant "RProj" (ConPos (TyCon "Route") (TyApp (TyCon "List") (TyCon "Int"))))) ())
+(DData Public "RouteId" () ((variant "RouteId" (ConPos (TyCon "Int")))) ())
 (DTypeSig true "fixedWidthMask" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LInt 255))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LInt 65535))))
