@@ -70,7 +70,7 @@ static long long drain(long long p,int aborting) {
 static void finish(long long p) {
   for (int i=0;i<10000;++i) {
     long long r=mdk_process_poll_exit(p); CHECK(field(r,0)==MDK_TAG_OK);
-    if (!(field(r,1)&1)) { CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK); return; }
+    if (field(r,1)!=mdk_none()) { CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK); return; }
     usleep(1000);
   }
   CHECK(0);
@@ -220,7 +220,7 @@ static void lost_wait(void) {
   mdk_process_test_faults(EPERM,0,0);CHECK(code(mdk_process_abort_start(p))==5);
   gate_release(&g);int status;CHECK(waitpid(mdk_process_test_pid(p),&status,0)==mdk_process_test_pid(p));
   long long r=drain(p,1);CHECK(kind(r)==2);
-  long long e=field(field(field(r,1),3),1);CHECK((field(e,1)>>1)==5 && (field(e,2)>>1)==ECHILD);
+  long long e=field(field(r,1),3);CHECK((field(e,1)>>1)==5 && (field(e,2)>>1)==ECHILD);
   CHECK(kind(mdk_process_abort_start(p))==2);empty();mdk_process_test_faults(0,0,0);
   gate_close(&g);CHECK(fds()==baseline);puts("ECHILD invalidates authority without a fabricated reap passed");
 }
@@ -299,7 +299,7 @@ static void roots_and_env(void) {
   mdk_process_test_submit_hold(0,-1,-1);gate_release(&g);CHECK(kind(drain(p,0))==1);
   for (int i=0;i<10000;++i) {
     r=mdk_process_poll_exit(p);CHECK(field(r,0)==MDK_TAG_OK);
-    if (!(field(r,1)&1)) { CHECK(field(field(field(r,1),1),2)==1);break; }
+    if (field(r,1)!=mdk_none()) { CHECK(field(field(r,1),2)==1);break; }
     usleep(1000);CHECK(i<9999);
   }
   CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK);gate_close(&g);empty();puts("static owner/input roots survive collection and preserve env bytes passed");

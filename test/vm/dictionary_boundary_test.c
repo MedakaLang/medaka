@@ -41,7 +41,7 @@ static void function(object *o, const char *name, unsigned args, unsigned slots,
 #define OP(op, x) op, (x), 0, 0, 0
 #define LOAD(x) OP(MDK_BC_LOAD_SLOT, x)
 
-/* References: 0 the template's method, 1 the template, 2-3 core Option's Some, 4 the
+/* References: 0 the template's method, 1 the template, 2-3 core Result's Ok, 4 the
    template that shares the first one's header. */
 static object program_object(void) {
   object o = {{'M', 'D', 'K', 'B'}, 4};
@@ -51,8 +51,8 @@ static object program_object(void) {
   word(&o, 5);
   byte(&o, 0); word(&o, M);
   byte(&o, 9); text(&o, "test::Vm"); text(&o, VM); word(&o, 1); word(&o, 0); word(&o, 1); word(&o, 1);
-  byte(&o, 3); text(&o, "core"); text(&o, "Option");
-  byte(&o, 4); word(&o, 2); text(&o, "Some"); word(&o, 0); word(&o, 1);
+  byte(&o, 3); text(&o, "core"); text(&o, "Result");
+  byte(&o, 4); word(&o, 2); text(&o, "Ok"); word(&o, 0); word(&o, 1);
   byte(&o, 9); text(&o, "test::Vm2"); text(&o, VM2); word(&o, 1); word(&o, 0); word(&o, 0); word(&o, 0);
   word(&o, FUNCTIONS);
   /* m d md v = (super d, requires d, slot 0 of (super d) applied to v, md) */
@@ -265,7 +265,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(call(p, F3, args, 1, &out) == 0, "tuple field past its storage");
   args[0] = mdk_vm_make_cell(MDK_TAG_CONS, 2, fields);
   CHECK(call(p, F1, args, 1, &out) && out == tag(2), "cons tail");
-  args[0] = mdk_vm_make_cell(MDK_TAG_SOME, 1, fields);
+  args[0] = mdk_vm_make_cell(MDK_TAG_OK, 1, fields);
   CHECK(call(p, F0, args, 1, &out) && out == tag(1), "constructor field");
   CHECK(refused(p, F1, args[0], 0, "invalid field projection", "constructor past its arity"),
         "constructor arity");

@@ -10,5 +10,7 @@ int mdk_vm_constructor_test(mdk_vm_word, const mdk_vm_constructor *);
 const char *mdk_vm_constructor_registry(mdk_vm_program *);
 int mdk_vm_project_field(const mdk_vm_program *, mdk_vm_word, uint32_t, mdk_vm_word *);
 uint32_t mdk_vm_switch_target(const mdk_vm_switch *, mdk_vm_word);
+/* The payload of a `Some`; 0 for the `None` word, which has none. */
+int mdk_vm_some_payload(mdk_vm_word value, mdk_vm_word *result);
 
 #endif

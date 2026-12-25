@@ -85,9 +85,9 @@ static int native(const char *script, const char *marker) {
     r = mdk_process_check_start(ticket);
     if (!ok(r)) { usleep(1000); continue; }
     long long row = field(r,1); int kind = (int)(field(row,1)>>1);
-    if (kind == 1) { process = field(field(row,2),1); break; }
+    if (kind == 1) { process = field(row,2); break; }
     if (kind == 2) {
-      long long e = field(field(row,3),1);
+      long long e = field(row,3);
       report("native_launch_unavailable", (int)(field(e,1)>>1), (int)(field(e,2)>>1));
       return 77;
     }
@@ -96,7 +96,7 @@ static int native(const char *script, const char *marker) {
   assert(process);
   for (int i = 0; i < 10000; ++i) {
     r = mdk_process_poll_exit(process); assert(ok(r));
-    if (!(field(r,1) & 1)) {
+    if (field(r,1) != mdk_none()) {
       assert(ok(mdk_process_dispose(process))); report("native_reaped_disposed", 1, 0); return 0;
     }
     usleep(1000);

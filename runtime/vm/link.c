@@ -413,6 +413,12 @@ static int link_constants(reader *r, mdk_vm_program *p) {
     for (uint32_t j = 1; j < table->count; ++j)
       if (table->arms[j - 1].header == table->arms[j].header)
         return reject(r, "duplicate switch constructor");
+    uint32_t options = 0;
+    for (uint32_t j = 0; j < table->count; ++j)
+      options += table->arms[j].header == MDK_TAG_SOME || table->arms[j].header == MDK_TAG_NONE;
+    if (options && options != table->count)
+      return reject(r, "switch names an Option constructor beside another type's");
+    table->option = options != 0;
     qsort(table->targets, (size_t)table->count + 1, sizeof(*table->targets), compare_target);
     table->target_count = 1;
     for (size_t j = 1; j <= table->count; ++j)

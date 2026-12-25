@@ -187,7 +187,7 @@ static void release(long long t) { CHECK(is_ok(mdk_stdio_release(t))); }
 static int reads_end(long long t) {
   long long r = mdk_stdio_try_read(t, boxed(16));
   CHECK(is_ok(r));
-  return !(field(r, 1) & 1);
+  return field(r, 1) != mdk_none();
 }
 static void watch_around_channel(int sig) {
   long long w = watch(TERM), t = channel();

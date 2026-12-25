@@ -30,15 +30,30 @@ int mdk_vm_link_constructor(unsigned type, mdk_vm_constructor *constructor) {
   return 0;
 }
 
+/* `Some` and `None` have no cell and no header word: their constructor rows
+   keep MDK_TAG_SOME and MDK_TAG_NONE as identities, and the words are those of
+   mdk_some and mdk_none.  A word does not say whether it is an `Option`, so the
+   two tests below answer for a value the program's types say is one. */
 mdk_vm_word mdk_vm_construct(const mdk_vm_constructor *constructor, const mdk_vm_word *fields) {
-  return constructor->arity ? mdk_vm_make_cell(constructor->header, constructor->arity, fields) :
-         constructor->header * 2 + 1;
+  if (!constructor->arity)
+    return constructor->header == MDK_TAG_NONE ? mdk_none() : constructor->header * 2 + 1;
+  if (constructor->header == MDK_TAG_SOME) return mdk_some(fields[0]);
+  return mdk_vm_make_cell(constructor->header, constructor->arity, fields);
 }
 
 int mdk_vm_constructor_test(mdk_vm_word value, const mdk_vm_constructor *constructor) {
-  if (!constructor->arity) return value == constructor->header * 2 + 1;
+  if (!constructor->arity)
+    return value == (constructor->header == MDK_TAG_NONE ? MDK_NONE_WORD
+                                                         : constructor->header * 2 + 1);
+  if (constructor->header == MDK_TAG_SOME) return value != MDK_NONE_WORD;
   mdk_vm_word *cell = mdk_vm_cell(value, (size_t)constructor->arity + 1);
   return cell && cell[0] == constructor->header;
+}
+
+int mdk_vm_some_payload(mdk_vm_word value, mdk_vm_word *result) {
+  if (value == MDK_NONE_WORD) return 0;
+  *result = MDK_IS_OPTION_WORD(value) ? value - 8 : value;
+  return 1;
 }
 
 static int compare_name(const unsigned char *a, size_t an, const unsigned char *b, size_t bn) {
@@ -144,7 +159,8 @@ int mdk_vm_project_field(const mdk_vm_program *program, mdk_vm_word value,
 
 uint32_t mdk_vm_switch_target(const mdk_vm_switch *table, mdk_vm_word value) {
   mdk_vm_word header;
-  if (value & 1) header = (value - 1) / 2;
+  if (table->option) header = value == MDK_NONE_WORD ? MDK_TAG_NONE : MDK_TAG_SOME;
+  else if (value & 1) header = (value - 1) / 2;
   else {
     mdk_vm_word *cell = mdk_vm_cell(value, 1);
     if (!cell) return table->fallback;

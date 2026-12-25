@@ -37,7 +37,7 @@ static long long field(long long v, int i) { return ((long long *)v)[i]; }
 static long long str(const char *s) { return mdk_runtime_string(s); }
 static long long start(const char *program, long long args, const char *cwd, long long env, int in) {
   long long r=mdk_process_start(str(program), args, str(cwd), env, in ? 1 : 3, 3, 3);
-  if (field(r,0)==MDK_TAG_ERR) CHECK(field(field(r,1),4)==(MDK_TAG_NONE<<1|1));
+  if (field(r,0)==MDK_TAG_ERR) CHECK(field(field(r,1),4)==mdk_none());
   return r;
 }
 static long long must_start(const char *program, long long args, int in) {
@@ -47,7 +47,7 @@ static int error_code(long long r) { CHECK(field(r,0)==MDK_TAG_ERR); return (int
 static long long wait_exit(long long p) {
   for (int i=0;i<10000;++i) {
     long long r=mdk_process_poll_exit(p); CHECK(field(r,0)==MDK_TAG_OK);
-    long long o=field(r,1); if (!(o&1)) return field(o,1); usleep(1000);
+    long long o=field(r,1); if (o!=mdk_none()) return o; usleep(1000);
   }
   CHECK(0); return 0;
 }
@@ -64,8 +64,8 @@ static long long shell(const char *command, int in) { return must_start("/bin/sh
 extern void mdk_process_test_io_faults(int, int);
 static long long boxed(int n) { return (long long)n * 2 + 1; }
 static long long block(int n) { long long *p=mdk_alloc(16+n); p[0]=MDK_BYTEBLOCK_TAG; p[1]=n; memset((char *)p+16,'x',n); return (long long)p; }
-static int none(long long r) { CHECK(field(r,0)==MDK_TAG_OK); return field(r,1)==(MDK_TAG_NONE<<1|1); }
-static long long some(long long r) { CHECK(field(r,0)==MDK_TAG_OK); long long o=field(r,1); CHECK(!(o&1) && field(o,0)==MDK_TAG_SOME); return field(o,1); }
+static int none(long long r) { CHECK(field(r,0)==MDK_TAG_OK); return field(r,1)==mdk_none(); }
+static long long some(long long r) { CHECK(field(r,0)==MDK_TAG_OK); long long o=field(r,1); CHECK(o!=mdk_none()); return o; }
 static long long pipe_shell(const char *cmd) {
   long long args=cons(str("-c"),cons(str(cmd),nil()));
   long long r=mdk_process_start(str("/bin/sh"),args,str("/tmp"),nil(),1,1,1);

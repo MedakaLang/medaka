@@ -6,8 +6,8 @@ import backend.package_identity.{
   IdentityDefect, packSite
 }
 import backend.runtime_layout.{
-  abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
-  closureCaptureStart
+  abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot, optionNoneWord,
+  optionWordStep, closureCaptureStart
 }
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal
@@ -87,8 +87,10 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --            allocation — the Bool immediate (True→3/False→1) generalised to every
 --            nullary ctor.  A `match` head recovers the tag via `loadDiscriminant`
 --            (branch on the low bit: immediate ⇒ `ashr 1`, boxed ⇒ load header), so
---            a type mixing both (Option = None immediate + Some boxed) discriminates
+--            a type mixing both (List = Nil immediate + Cons boxed) discriminates
 --            without ever dereferencing an immediate.
+--   • Option — no cell and no tag: `None` and `Some x` are the words of
+--            `noneWord` and `emitSomeWord` (RUNTIME-DESIGN §8.8).
 --   • Closure — BOXED: word is a pointer to a heap cell
 --            [ i64 arity | i64 code_ptr | i64 vector_ptr | capt0 | capt1 … ] (RUNTIME-DESIGN.md
 --            §8.5).  The same cell shape as an ADT (header + fields), so it reuses
@@ -1843,6 +1845,8 @@ emitExpr e _ other = gapE e ("unsupported Core IR node " ++ ctag other)
 -- across scopes.  The address-compare fallbacks in `mdk_value_eq` and its
 -- relatives are reachable only by values whose type was lost.
 emitStaticData : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
+emitStaticData e env (CApp (CVar "Some" _) [x] _) =
+  (staticSomeWord (staticWord e env x), LTCon)
 emitStaticData e env (CApp (CVar c _) args _) =
   (emitConstDataCell e (cellTag e c) (staticWords e env args), LTCon)
 emitStaticData e env (CTuple es) =
@@ -1859,8 +1863,11 @@ emitStaticData e env (CRecord name fields) = (
 )
 emitStaticData e env leaf = emitExpr e env leaf
 
+staticWord : Emit -> OrdMap (String, LTy) -> CExpr -> String
+staticWord e env x = fst (emitStaticData e env x)
+
 staticWords : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
-staticWords e env xs = map (x => fst (emitStaticData e env x)) xs
+staticWords e env xs = map (staticWord e env) xs
 
 -- a variable occurrence: a bare constructor name is a NULLARY ADT value
 -- → allocate its heap cell; a bare KNOWN top-level FUNCTION name used as a VALUE
@@ -5592,7 +5599,7 @@ emitRefutableCsLet e env pat sv = match letElseHead pat
     emit e (rtLine e "" "void" "mdk_let_refute" [])
     emit e "  unreachable"
     emit e (ok ++ ":")
-    let fields = loadFields e sv a 0
+    let fields = ctorFieldWords e c sv a
     bindFieldList e env fieldPats fields
   None => bindPattern e env pat sv (CLit (LInt 0))
 
@@ -8102,7 +8109,14 @@ emitArgDispatchChain e tagReg xs0 argOps colliding slot endL = go xs0
 -- an i1 that is true when the loaded ctor tag equals ANY of a type's constructor
 -- tags (OR-chain of icmp eq against each hashName).
 emitTagMatch : Emit -> String -> List String -> String
-emitTagMatch e tagReg xs0 = go xs0
+emitTagMatch e tagReg xs0 =
+  -- an `Option` receiver has no tag for the chain to have loaded
+  if any isOptionCtor xs0 then
+    gapStr
+      e
+      "arg-tag dispatch on an impl of `Option`, whose values carry no tag"
+  else
+    go xs0
   where
     go [] =
       gapStr
@@ -9803,6 +9817,8 @@ ctorTypeId e name = match ctorTypeOf e name
 -- `match` recovers the tag via `loadDiscriminant` (low-bit branch), so construction
 -- and the match-head test agree on `cellTag` whether the value is immediate or boxed.
 emitCtorAlloc : Emit -> String -> List String -> (String, LTy)
+emitCtorAlloc _ "None" [] = (noneWord, LTCon)
+emitCtorAlloc e "Some" [x] = (emitSomeWord e x, LTCon)
 emitCtorAlloc e name [] = (intToString (cellTag e name * 2 + 1), LTCon)
 emitCtorAlloc e name fields =
   let arity = lengthS fields
@@ -9820,6 +9836,91 @@ emitCtorAlloc e name fields =
   let w = freshReg e
   emit e "  \{w} = ptrtoint ptr \{p} to i64"
   (w, LTCon)
+
+-- An `Option` has no cell: its words are those `optionNoneWord` in
+-- backend/runtime_layout.mdk describes, which `mdk_some`/`mdk_none`
+-- (runtime/medaka_rt.c) and the VM (runtime/vm/constructor.c) build too.
+-- compiler/RUNTIME-DESIGN.md §8.8 states the rule.  A word does not say whether
+-- it is an `Option`, so every test and read below is one the scrutinee's static
+-- type has already licensed.
+noneWord : String
+noneWord = intToString optionNoneWord
+
+-- an i1 register: is `w` the `None` word or a `Some` of one?
+emitIsOptionWord : Emit -> String -> String
+emitIsOptionWord e w =
+  let t = freshReg e
+  emit e "  \{t} = and i64 \{w}, \{intToString (optionWordStep - 1)}"
+  let c = freshReg e
+  emit e "  \{c} = icmp eq i64 \{t}, \{noneWord}"
+  c
+
+isOptionCtor : String -> Bool
+isOptionCtor name = name == "Some" || name == "None"
+
+-- `isOptionCtor` reads a name, so the names must mean `Option`.  Resolve reserves
+-- both in every program that has the prelude.  An emission without it can be
+-- handed a type that takes one for another shape, and such a program has no
+-- lowering.
+requireOptionNames : Emit -> Unit
+requireOptionNames e =
+  if all (optionNameHeld e) ["Some", "None"] then
+    ()
+  else
+    gapU
+      e
+      "a type other than `Option` declares the constructor `Some` or `None`"
+
+-- whether [name] is undeclared, or declared with the roster and arity of `Option`
+optionNameHeld : Emit -> String -> Bool
+optionNameHeld e name =
+  not (isCtor e name)
+    || isSome (unambiguousRoster e name) && isSome (ctorArityOf e name)
+
+emitSomeWord : Emit -> String -> String
+emitSomeWord e x = match stringToInt x
+  Some _ => staticSomeWord x
+  None => emitSomeWordOf e x
+
+emitSomeWordOf : Emit -> String -> String
+emitSomeWordOf e x =
+  let c = emitIsOptionWord e x
+  let y = freshReg e
+  emit e "  \{y} = add i64 \{x}, \{intToString optionWordStep}"
+  let r = freshReg e
+  emit e "  \{r} = select i1 \{c}, i64 \{y}, i64 \{x}"
+  r
+
+-- the payload of a word known to be a `Some`.
+emitSomePayload : Emit -> String -> String
+emitSomePayload e w =
+  let c = emitIsOptionWord e w
+  let y = freshReg e
+  emit e "  \{y} = add i64 \{w}, \{intToString (0 - optionWordStep)}"
+  let r = freshReg e
+  emit e "  \{r} = select i1 \{c}, i64 \{y}, i64 \{w}"
+  r
+
+-- `Some` of a word known when the program is compiled.
+staticSomeWord : String -> String
+staticSomeWord w = match stringToInt w
+  Some n =>
+    if n % optionWordStep == optionNoneWord then
+      intToString (n + optionWordStep)
+    else
+      w
+  None => w
+
+-- the fields of a value the test just proved to be constructor `c`.
+ctorFieldWords : Emit -> String -> String -> Int -> List String
+ctorFieldWords e "Some" w 1 = [emitSomePayload e w]
+ctorFieldWords e _ w a = loadFields e w a 0
+
+-- field [i] of a value of constructor [owner], "" for a tuple.  A `Some` has no
+-- cell to load from (compiler/RUNTIME-DESIGN.md §8.8).
+fieldWord : Emit -> String -> String -> Int -> String
+fieldWord e "Some" w _ = emitSomePayload e w
+fieldWord e _ w i = loadField e w i
 
 -- store each field at offset 8*(i+1) (field 0 follows the one-word header).
 storeFields : Emit -> String -> List String -> Int -> Unit
@@ -10572,13 +10673,13 @@ bindPattern e env0 p0 v body = go env0 p0
     go env PWild = env
     go env (PLit _) = env
     go env (PVar x _ bid) = bindVarTy e env x bid v
-    go env (PCon _ _ args) = bindFields e env args v body 0
-    go env (PTuple ps) = bindFields e env ps v body 0
+    go env (PCon c _ args) = bindFields e env c args v body 0
+    go env (PTuple ps) = bindFields e env "" ps v body 0
     -- built-in list patterns: a cons cell is a 2-field "Cons" constructor
     -- (head = field 0, tail = field 1); the empty-list pattern (a "Nil" cell) binds
     -- nothing.  The decision tree already proved the shape (HCons/HNil switch), so
     -- this only EXTRACTS — same as the PCon binding path, with [head, tail] fields.
-    go env (PCons h t) = bindFields e env [h, t] v body 0
+    go env (PCons h t) = bindFields e env "Cons" [h, t] v body 0
     go env (PList []) = env
     -- as-pattern `x@p`: bind `x` to the WHOLE value v (at its stamp, like PVar),
     -- then descend into `p` so its inner vars also bind.
@@ -10587,7 +10688,7 @@ bindPattern e env0 p0 v body = go env0 p0
       go env2 p
     -- non-empty list-literal pattern `[p::ps]`: v is a Cons cell (the switch proved
     -- it); bind the head element (field 0) to `p` and the tail (field 1) to `PList ps`.
-    go env (PList (p :: ps)) = bindFields e env [p, PList ps] v body 0
+    go env (PList (p :: ps)) = bindFields e env "Cons" [p, PList ps] v body 0
     go env p =
       gapEnv
         e
@@ -10604,18 +10705,20 @@ bindVarTy : Emit ->
   OrdMap (String, LTy)
 bindVarTy e env x bid v = omInsert x (v, binderLTy e bid) env
 
+-- [owner] is the constructor the fields belong to, "" for a tuple.
 bindFields : Emit ->
   OrdMap (String, LTy) ->
+  String ->
   List Pat ->
   String ->
   CExpr ->
   Int ->
   OrdMap (String, LTy)
-bindFields e env0 xs0 v body i0 = go env0 xs0 i0
+bindFields e env0 owner xs0 v body i0 = go env0 xs0 i0
   where
     go env [] _ = env
     go env (p :: rest) i =
-      let f = loadField e v i
+      let f = fieldWord e owner v i
       let env2 = bindPattern e env p f body
       go env2 rest (i + 1)
 
@@ -10650,7 +10753,7 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
       go env2 p
     -- a tuple is irrefutable in SHAPE (the type fixes the arity), but its element
     -- patterns can be refutable — recurse element-wise on the loaded fields.
-    go env (PTuple ps) = emitRefutFields e env ps v body failL 0
+    go env (PTuple ps) = emitRefutFields e env "" ps v body failL 0
     -- integer / char literal: compare the tagged immediate word directly (both are
     -- `n*2+1`); String literal via @mdk_string_eq (tagged Bool result); Bool literal
     -- compares the immediate (3/1).
@@ -10692,12 +10795,12 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
     go env (PCon c _ args) =
       let rep = discRepOfHead e c (lengthS args) [c]
       emitWordEqTest e (discReg e rep v) (discExpected e rep c) failL
-      emitRefutFields e env args v body failL 0
+      emitRefutFields e env c args v body failL 0
     -- list cons cell: test the discriminant is "Cons", then recurse on head/tail.
     go env (PCons h t) =
       let rep = discRepOfHead e "Cons" 2 ["Cons"]
       emitWordEqTest e (discReg e rep v) (discExpected e rep "Cons") failL
-      emitRefutFields e env [h, t] v body failL 0
+      emitRefutFields e env "Cons" [h, t] v body failL 0
     go env (PList []) =
       let rep = discRepOfHead e "Nil" 0 ["Nil"]
       emitWordEqTest e (discReg e rep v) (discExpected e rep "Nil") failL
@@ -10705,7 +10808,7 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
     go env (PList (p :: ps)) =
       let rep = discRepOfHead e "Cons" 2 ["Cons"]
       emitWordEqTest e (discReg e rep v) (discExpected e rep "Cons") failL
-      emitRefutFields e env [p, PList ps] v body failL 0
+      emitRefutFields e env "Cons" [p, PList ps] v body failL 0
     go env p =
       gapEnv
         e
@@ -10713,20 +10816,22 @@ emitRefutMatch e env0 p0 v body failL = go env0 p0
           ++ ptag p)
         env
 
--- recurse a refutable test over a cell's leading fields (loadField per index).
+-- recurse a refutable test over the leading fields of a value of constructor
+-- [owner] ("" for a tuple), one `fieldWord` an index.
 emitRefutFields : Emit ->
   OrdMap (String, LTy) ->
+  String ->
   List Pat ->
   String ->
   CExpr ->
   String ->
   Int ->
   OrdMap (String, LTy)
-emitRefutFields e env0 xs0 v body failL i0 = go env0 xs0 i0
+emitRefutFields e env0 owner xs0 v body failL i0 = go env0 xs0 i0
   where
     go env [] _ = env
     go env (p :: rest) i =
-      let f = loadField e v i
+      let f = fieldWord e owner v i
       let env2 = emitRefutMatch e env p f body failL
       go env2 rest (i + 1)
 
@@ -10903,6 +11008,10 @@ coveredCtorNames ((CTBranch h _) :: rest) = match conHeadInfo h
 --                 load answers the other — branchless, no blocks, no phi.
 --   RepMixed      unproven (≥3 ctors of both shapes, or a roster that cannot be
 --                 determined) ⇒ the generic `loadDiscriminant`, unchanged.
+--   RepOption     `Some`/`None`, which have no cell (see `noneWord`) ⇒ the
+--                 register is 1 for the `None` word and 0 for any other.  It
+--                 loads nothing, and unlike the cases above it is a premise: on
+--                 a word that is no `Option` it answers `Some`.
 -- Every case is derived POSITIVELY from the constructor table; anything not proved
 -- lands in RepMixed.  Each case is also TOTAL on an arbitrary word, which is what
 -- bounds the cost of getting one wrong: a rep that does not describe the actual
@@ -10910,7 +11019,7 @@ coveredCtorNames ((CTBranch h _) :: rest) = match conHeadInfo h
 -- the switch takes its default (the next clause, or the
 -- `@mdk_nonexhaustive_match` abort) instead of a wrong arm or a wild load.  The
 -- fast paths are therefore an optimisation only — never a soundness premise.
-data DiscRep = RepAllImm | RepAllBox | RepTwoSplit String | RepMixed
+data DiscRep = RepAllImm | RepAllBox | RepTwoSplit String | RepMixed | RepOption
 
 -- the declared arity of a reserved built-in constructor — the ones Core has
 -- no entry for (List/Option/Result/Ordering, mirroring `reservedTag`'s roster).
@@ -11028,6 +11137,9 @@ resolveRoster e (c :: rest) = match unambiguousRoster e c
 -- up from ONE name, so a branch naming a ctor outside that roster would mean the
 -- roster does not describe the scrutinee and no case may be claimed.
 discRepOfHead : Emit -> String -> Int -> List String -> DiscRep
+discRepOfHead e name _ covered
+  | any isOptionCtor (name :: covered) =
+    if all isOptionCtor (name :: covered) then RepOption else mixedOptionTest e
 discRepOfHead e name a covered = match resolveRoster e covered
   Some roster =>
     if coveredByRoster roster covered then
@@ -11047,6 +11159,15 @@ discRepOfHead e name a covered = match resolveRoster e covered
       RepAllImm
     else
       RepMixed
+
+-- No test tells a `Some` from a value of another type, so a chain naming both
+-- has no lowering.
+mixedOptionTest : Emit -> DiscRep
+mixedOptionTest e =
+  gapU
+    e
+    "a constructor test covers `Some` or `None` beside another type's constructor"
+  RepOption
 
 -- classify the scrutinee of a whole CTSwitch from its branch list.
 switchDiscRep : Emit -> List CTBranch -> DiscRep
@@ -11092,6 +11213,12 @@ discReg _ RepAllImm word = word
 discReg e RepAllBox word = loadTagGuarded e word
 discReg e (RepTwoSplit imm) word = twoSplitDisc e imm word
 discReg e RepMixed word = loadDiscriminant e word
+discReg e RepOption word =
+  let c = freshReg e
+  emit e "  \{c} = icmp eq i64 \{word}, \{noneWord}"
+  let d = freshReg e
+  emit e "  \{d} = zext i1 \{c} to i64"
+  d
 
 -- the constant a `discReg` register is compared against to test for ctor `c` —
 -- the composite `cellTag` the alloc site stamps, except under RepAllImm where the
@@ -11099,6 +11226,7 @@ discReg e RepMixed word = loadDiscriminant e word
 -- whole immediate encoding (the same `cellTag * 2 + 1` `emitCtorAlloc` emits).
 discExpected : Emit -> DiscRep -> String -> String
 discExpected e RepAllImm c = intToString (cellTag e c * 2 + 1)
+discExpected _ RepOption c = if c == "None" then "1" else "0"
 discExpected e _ c = intToString (cellTag e c)
 
 -- the constructor-switch test chain: compare the discriminant register `tagReg`
@@ -11146,7 +11274,7 @@ emitConChain e env roots arms foc rest tagReg rep ((CTBranch h sub) :: more) dft
       let next = "connext" ++ n
       emit e "  br i1 \{cmp}, label %\{yes}, label %\{next}"
       emit e (yes ++ ":")
-      let fields = loadFields e foc a 0
+      let fields = ctorFieldWords e c foc a
       emitTree e env roots arms (fields ++ rest) slot endL ftL rty sub
       emit e (next ++ ":")
       emitConChain
@@ -11755,6 +11883,8 @@ emitTrmcCtor : Emit ->
   String ->
   List String ->
   Unit
+emitTrmcCtor e _ "Some" _ _ _ _ _ _ =
+  gapU e "a tail call under `Some`, which has no cell for it to fill"
 emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
   let arity = lengthS leadFields + 1
   let leadVals = emitArgs e env leadFields
@@ -15248,6 +15378,7 @@ emitProgramProfile e = match e.input.programProfile
 
 emitPreamble : Emit -> Unit
 emitPreamble e =
+  requireOptionNames e
   registerL e (declareRuntime moduleOrigin runtimeDecls)
   emitLines e preambleLines
   emitDiscNoneCell e

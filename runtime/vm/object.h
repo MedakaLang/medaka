@@ -110,6 +110,8 @@ typedef struct {
 
 typedef struct {
   uint32_t count, fallback;
+  /* The arms are `Some` and `None`, whose values have no header to look up. */
+  int option;
   mdk_vm_switch_arm *arms;
   uint32_t *targets;
   size_t target_count;
