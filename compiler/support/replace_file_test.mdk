@@ -22,7 +22,7 @@ names dir = map sort (listDir dir)
 
 test "another hard link keeps the old text, and the rewritten name has the new" = withScratchDir
   (dir => prepared dir "ln x.mdk other" (_ => expectAll [
-    expectEqual (Ok ()) (rewriteSource "\{dir}/x.mdk" "new"),
+    expectEqual (Ok ()) (rewriteSource "\{dir}/x.mdk" "old" "new"),
     expectEqual (Ok "new") (readFile "\{dir}/x.mdk"),
     expectEqual (Ok "old") (readFile "\{dir}/other"),
     expectEqual (Ok ["other", "x.mdk"]) (names dir),
@@ -33,7 +33,7 @@ test "a symbolic link is followed: the file it names is replaced and the link st
     dir
     "mkdir real && mv x.mdk real/x.mdk && ln -s real/x.mdk link.mdk"
     (_ => expectAll [
-      expectEqual (Ok ()) (rewriteSource "\{dir}/link.mdk" "new"),
+      expectEqual (Ok ()) (rewriteSource "\{dir}/link.mdk" "old" "new"),
       expectEqual (Ok "new") (readFile "\{dir}/real/x.mdk"),
       expectTrue (match runCommand "test" ["-L", "\{dir}/link.mdk"]
         Ok (0, _, _) => True
@@ -47,17 +47,27 @@ test "the permission bits are the file's own" = withScratchDir
     dir
     "cp x.mdk y.mdk && chmod 666 x.mdk && chmod 751 y.mdk"
     (_ => expectAll [
-      expectEqual (Ok ()) (rewriteSource "\{dir}/x.mdk" "new"),
-      expectEqual (Ok ()) (rewriteSource "\{dir}/y.mdk" "new"),
+      expectEqual (Ok ()) (rewriteSource "\{dir}/x.mdk" "old" "new"),
+      expectEqual (Ok ()) (rewriteSource "\{dir}/y.mdk" "old" "new"),
       expectEqual (Ok 438) (fileMode "\{dir}/x.mdk"),
       expectEqual (Ok 489) (fileMode "\{dir}/y.mdk"),
     ]))
 
 test "a directory and a missing file are refused, and nothing is made" = withScratchDir
   (dir => prepared dir "mkdir d" (_ => expectAll [
-    expectTrue (isErr (rewriteSource "\{dir}/d" "new")),
+    expectTrue (isErr (rewriteSource "\{dir}/d" "old" "new")),
     expectTrue (isErr (replaceWith "\{dir}/none.mdk" "new" (_ => Ok ()))),
     expectEqual (Ok ["d", "x.mdk"]) (names dir),
+  ]))
+
+-- What another program wrote after the text was read stays.
+test "a file that changed since it was read is left as it is" = withScratchDir
+  (dir => prepared dir "printf edited > x.mdk" (_ => expectAll [
+    expectEqual
+      (Err "changed since it was read; nothing was written")
+      (rewriteSource "\{dir}/x.mdk" "old" "new"),
+    expectEqual (Ok "edited") (readFile "\{dir}/x.mdk"),
+    expectEqual (Ok ["x.mdk"]) (names dir),
   ]))
 
 test "a file that is not ready is left as it was, with no staged file beside it" = withScratchDir

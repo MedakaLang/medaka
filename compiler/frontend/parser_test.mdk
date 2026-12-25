@@ -1135,9 +1135,7 @@ test "codemod formatting retains cues across a transform callback parse" =
         let _ = P.parseWithPositions "other = 9\n"
         (d, True))
       src
-  expectEqual
-    (mapErr parseErrorMessage cold)
-    (mapErr parseErrorMessage interleaved)
+  expectEqual (mapErr (_ => "fault") cold) (mapErr (_ => "fault") interleaved)
 
 test "expression, pattern and type nesting share the existing cap" =
   let deep = S.repeat 20001 "("

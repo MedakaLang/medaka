@@ -251,10 +251,11 @@ concatToInterpHit idx facts ctx hit =
         (replaceSpan (bindingOf rewritten) hit.chBrackets hit.chSpan)
         rewritten))
 
--- A hole renders its value with `display`, which on an `Int`, a `Float` or a `Char` is
--- the prelude's `intToString`, `floatToString` or `charToStr`.  A hole holding one of
--- those, or `display`, applied to a value holds the value instead.  A call whose head
--- the file rebinds keeps its place.
+-- A hole renders its value with `display`, which on an `Int` or a `Char` is the
+-- prelude's `intToString` or `charToStr`.  A hole holding one of those, or `display`,
+-- applied to a value holds the value instead.  A call whose head the file rebinds
+-- keeps its place.  So does `floatToString`: it may be all that makes its argument a
+-- `Float`, as in `floatToString 1`, where the `1` alone is an `Int`.
 holeValues : StdlibIndex -> FileFacts -> Expr -> Expr
 holeValues idx facts (EStringInterp parts) =
   EStringInterp (map (holeValuePart idx facts) parts)
@@ -271,7 +272,7 @@ holeValue idx facts e = match unwrapLoc e
 
 isDisplayConversion : Expr -> Bool
 isDisplayConversion f = match unwrapLoc f
-  EVar n => contains n ["intToString", "floatToString", "charToStr", "display"]
+  EVar n => contains n ["intToString", "charToStr", "display"]
   _ => False
 
 concatToInterpFinding : Option Loc -> Expr -> Memo (Option Fix) -> Finding

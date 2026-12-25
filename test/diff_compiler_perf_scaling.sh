@@ -686,7 +686,7 @@ trap 'rm -rf "$WORK"' EXIT
 #   comments — the COMMENT side-channel + the FORMATTER. N functions each with a
 #              leading + two trailing comments, so comment count scales with N.
 #              The ONLY shape that exercises `fmt` (profile_main runs formatSource):
-#              lexer.collectComments/posLineColFrom and fmt.formatProgram. Both
+#              lexer.collectComments/posLineColFrom and fmt.formatParsed. Both
 #              historical quadratics here were pure scans (offset→line rescanned
 #              from 0 per comment; remaining-comment-tail rescanned per decl), so
 #              like #78/#115 they are graded on TIME — allocation is blind to them.
@@ -958,7 +958,7 @@ gen_comments() {
   # quadratic needs. It exercises `fmt` (profile_main runs `formatSource`):
   #   * lexer.collectComments/rawToComments/posLineColFrom — offset→(line,col) for
   #     every comment (was rescanned from offset 0 per comment → O(comments×bytes));
-  #   * fmt.formatProgram — the per-decl comment interleaving (was a full remaining-
+  #   * fmt.formatParsed — the per-decl comment interleaving (was a full remaining-
   #     tail rescan per decl → O(decls×comments)).
   # BOTH are pure scans that allocate ~nothing, so this shape is graded on fmt TIME
   # (the alloc verdict is blind to it — the issue #110 class). Sized (COMMENTS_N)
@@ -1802,9 +1802,9 @@ stage_times_min_modules() {
 # says never grade a sum.
 #
 # `fmt` is the comment-preserving format pass (profile_main runs `formatSource` on
-# the target: collectComments + parseWithPositions + formatProgram). It is a pure
+# the target: collectComments + parseWithPositions + formatParsed). It is a pure
 # scan — its two historical quadratics (lexer.posLineColFrom rescanned from offset
-# 0 per comment; formatProgram rescanned the whole remaining comment tail per decl)
+# 0 per comment; formatParsed rescanned the whole remaining comment tail per decl)
 # allocated almost NOTHING, so allocation was blind to them and only the `comments`
 # shape's TIME signal catches the class. On every OTHER shape fmt is under the
 # 200ms floor and SKIPs (loud, harmless); the `comments` shape is sized so its fmt

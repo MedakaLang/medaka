@@ -12,7 +12,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-bind-then-destructure`](#rule-bind-then-destructure) | universal | style | gated | fixable | file |
 | [`rule-lambda-section`](#rule-lambda-section) | universal | style | gated | fixable | file |
 | [`rule-if-max-min`](#rule-if-max-min) | universal | style | gated | fixable-unsafe | file |
-| [`rule-andthen-pure-map`](#rule-andthen-pure-map) | universal | style | gated | fixable | file |
+| [`rule-andthen-pure-map`](#rule-andthen-pure-map) | universal | style | gated | fixable-unsafe | file |
 | [`rule-destructure-in-param`](#rule-destructure-in-param) | universal | style | gated | fixable | file |
 | [`rule-missing-signature`](#rule-missing-signature) | universal | style | gated | not-fixable | file |
 | [`rule-not-eq`](#rule-not-eq) | universal | style | gated | fixable | file |
@@ -268,7 +268,7 @@ After:
 
 `if b then m else pure ()` / `if b then pure () else m`. Prefer `when b m` / `unless b m`
 
-An `if` with `pure ()` in one branch is `when` or `unless`.
+An `if` with `pure ()` in one branch is `when` or `unless`. Both are functions, which evaluate the action before the condition decides, so the fix is offered only where the action is a name or a literal.
 
 ```
 Before:

@@ -1286,7 +1286,7 @@ writeFixedSource target src newSrc n =
     Some refusal =>
       ePutStrLn refusal
       True
-    None => match rewriteSource target newSrc
+    None => match rewriteSource target src newSrc
       Err msg =>
         ePutStrLn "\{target}: \{hostTextAt target msg}"
         stageExit 1

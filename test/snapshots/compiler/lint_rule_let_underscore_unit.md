@@ -1,5 +1,5 @@
 # META
-source_lines=114
+source_lines=107
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-let-underscore-unit: `let _ = e` on a call whose declared result is Unit, in a plain block. Write the bare statement `e`.
@@ -33,7 +33,9 @@ import tools.lint_core.{
 }
 import tools.lint_index.{ProjectIndex}
 import tools.lint_scope.{FileScopes}
-import tools.lint_shared.{ruleNameLetUnderscoreUnit, unwrapLoc}
+import tools.lint_shared.{
+  earlier, outerStart, ruleNameLetUnderscoreUnit, unwrapLoc
+}
 
 export
 rule : Rule
@@ -107,15 +109,6 @@ headStart : Expr -> Option Loc
 headStart (EApp f _) = headStart f
 headStart (ELoc l _) = Some l
 headStart _ = None
-
-outerStart : Expr -> Option Loc
-outerStart (ELoc l _) = Some l
-outerStart _ = None
-
-earlier : Loc -> Loc -> Loc
-earlier a b = match (a, b)
-  (Loc _ al ac _ _, Loc _ bl bc _ _) =>
-    if al < bl || al == bl && ac <= bc then a else b
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
@@ -125,7 +118,7 @@ earlier a b = match (a, b)
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "fixLater" false) (mem "mkVisitorRule" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "ProjectIndex" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "FileScopes" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameLetUnderscoreUnit" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "earlier" false) (mem "outerStart" false) (mem "ruleNameLetUnderscoreUnit" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameLetUnderscoreUnit")) (fa "summary" (ELit (LString "`let _ = e` on a call that returns Unit, in a plain block. Write the bare statement `e`"))) (fa "doc" (ELit (LString "A call whose declared result is Unit has no value to bind, so `let _ =` in front of it says nothing. In a plain block the call is a statement on its own; `do` blocks keep `let _ =`. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name, a qualified name (`M.f x`), an unsigned function and a function whose result type the project declares itself under a prelude type's name are not reported.\n\nBefore:\n  let _ = writeLine out \"done\"\n  count xs\nAfter:\n  writeLine out \"done\"\n  count xs"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsProjectIndex")))))) (EVar "ruleLetUnderscoreUnit")) (EVar "None")))
 (DTypeSig false "ruleLetUnderscoreUnit" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
@@ -142,11 +135,6 @@ earlier a b = match (a, b)
 (DFunDef false "headStart" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "headStart") (EVar "f")))
 (DFunDef false "headStart" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "headStart" (PWild) (EVar "None"))
-(DTypeSig false "outerStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "outerStart" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "outerStart" (PWild) (EVar "None"))
-(DTypeSig false "earlier" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Loc"))))
-(DFunDef false "earlier" ((PVar "a") (PVar "b")) (EMatch (ETuple (EVar "a") (EVar "b")) (arm (PTuple (PCon "Loc" PWild (PVar "al") (PVar "ac") PWild PWild) (PCon "Loc" PWild (PVar "bl") (PVar "bc") PWild PWild)) () (EIf (EBinOp "||" (EBinOp "<" (EVar "al") (EVar "bl")) (EBinOp "&&" (EBinOp "==" (EVar "al") (EVar "bl")) (EBinOp "<=" (EVar "ac") (EVar "bc")))) (EVar "a") (EVar "b")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
@@ -156,7 +144,7 @@ earlier a b = match (a, b)
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "fixLater" false) (mem "mkVisitorRule" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "ProjectIndex" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "FileScopes" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameLetUnderscoreUnit" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "earlier" false) (mem "outerStart" false) (mem "ruleNameLetUnderscoreUnit" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameLetUnderscoreUnit")) (fa "summary" (ELit (LString "`let _ = e` on a call that returns Unit, in a plain block. Write the bare statement `e`"))) (fa "doc" (ELit (LString "A call whose declared result is Unit has no value to bind, so `let _ =` in front of it says nothing. In a plain block the call is a statement on its own; `do` blocks keep `let _ =`. Only a saturated call to a signed function is checked: the declared result decides, so a partial application, a method, a shadowed name, a qualified name (`M.f x`), an unsigned function and a function whose result type the project declares itself under a prelude type's name are not reported.\n\nBefore:\n  let _ = writeLine out \"done\"\n  count xs\nAfter:\n  writeLine out \"done\"\n  count xs"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsProjectIndex")))))) (EVar "ruleLetUnderscoreUnit")) (EVar "None")))
 (DTypeSig false "ruleLetUnderscoreUnit" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
@@ -173,8 +161,3 @@ earlier a b = match (a, b)
 (DFunDef false "headStart" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "headStart") (EVar "f")))
 (DFunDef false "headStart" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "headStart" (PWild) (EVar "None"))
-(DTypeSig false "outerStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "outerStart" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "outerStart" (PWild) (EVar "None"))
-(DTypeSig false "earlier" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Loc"))))
-(DFunDef false "earlier" ((PVar "a") (PVar "b")) (EMatch (ETuple (EVar "a") (EVar "b")) (arm (PTuple (PCon "Loc" PWild (PVar "al") (PVar "ac") PWild PWild) (PCon "Loc" PWild (PVar "bl") (PVar "bc") PWild PWild)) () (EIf (EBinOp "||" (EBinOp "<" (EVar "al") (EVar "bl")) (EBinOp "&&" (EBinOp "==" (EVar "al") (EVar "bl")) (EBinOp "<=" (EVar "ac") (EVar "bc")))) (EVar "a") (EVar "b")))))

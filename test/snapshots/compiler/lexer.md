@@ -172,7 +172,7 @@ advanceLine src target p0 line0 = go p0 line0
 -- comment carries its 1-based start line, 0-based start column, and full
 -- lexeme text (the `--…` / `{- … -}`, delimiters included).  Surfaced in
 -- SOURCE ORDER.
--- `formatProgram`/the comment-preserving printer consume this
+-- `formatParsed`/the comment-preserving printer consume this
 -- list keyed by position; the parser is unaffected (the layout pass skips
 -- comment markers — see `layoutWith`).
 export data Comment = Comment Int Int String

@@ -56,7 +56,7 @@ import tools.lint_index.{
 }
 import tools.lint_recursion.{spineOf}
 import tools.lint_shared.{
-  firstLoc, isCtorName, mentionsVar, ruleNameWalkerWildcard, unwrapLoc
+  firstLoc, isCtorName, isName, mentionsVar, ruleNameWalkerWildcard, unwrapLoc
 }
 
 export
@@ -270,12 +270,7 @@ clauseRecurses name k (FunClause ps body) = match get k ps
 
 forwards : String -> Expr -> Bool
 forwards name e = match spineOf e []
-  (hd, args) => isVar name hd && isNonEmptyL args && allList isAVar args
-
-isAVar : Expr -> Bool
-isAVar e = match unwrapLoc e
-  EVar _ => True
-  _ => False
+  (hd, args) => isVar name hd && isNonEmptyL args && allList isName args
 
 varsOfPats : List Pat -> List String
 varsOfPats pats = flatMap varOfPat pats

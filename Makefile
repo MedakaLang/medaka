@@ -462,7 +462,7 @@ inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
 
 inlang-tools-native-probe-printer-test:
-	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk
+	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk compiler/tools/fmt_faithful_test.mdk
 
 inlang-tools-native-probe-tco-test:
 	./medaka test compiler/tools/native_probe_tco_test.mdk

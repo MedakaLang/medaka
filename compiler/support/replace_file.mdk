@@ -8,15 +8,25 @@
 import support.path.{canonicalOrSelf, dirOf}
 import temp.{createFileIn}
 
--- Replace the source file [path] with [text], as `fmt --write`, `lint --fix` and
--- `codemod --write` do.  A file that may not be written is left as it is, though
--- its directory would let another take its place.
+-- Replace the source file [path], whose text [seen] was read, with [text], as
+-- `fmt --write`, `lint --fix` and `codemod --write` do.  A file that may not be
+-- written is left as it is, though its directory would let another take its place,
+-- and so is one that something else changed since it was read.
 export
-rewriteSource : String -> String -> <IO> Result String Unit
-rewriteSource path text = do
+rewriteSource : String -> String -> String -> <IO> Result String Unit
+rewriteSource path seen text = do
   let file = canonicalOrSelf path
   () <- appendFile file ""
-  replaceWith file text (_ => Ok ())
+  replaceWith file text (_ => unchanged file seen)
+
+-- Whether [file] still holds [seen].
+unchanged : String -> String -> <IO> Result String Unit
+unchanged file seen = do
+  now <- readFile file
+  if now == seen then
+    Ok ()
+  else
+    Err "changed since it was read; nothing was written"
 
 -- Replace [file] with [text], once [ready] agrees just before the rename.
 export

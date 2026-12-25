@@ -1,5 +1,5 @@
 # META
-source_lines=1388
+source_lines=1425
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -8,9 +8,9 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{
   Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
-  Pat(..), UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..),
-  Section(..), InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..),
-  FunClause(..), Ns(..), bareDecl, guardMissName
+  Pat(..), UseMember(..), Guard(..), Arm(..), patBoundNames, ImplMethod(..),
+  DoStmt(..), Section(..), InterpPart(..), GuardArm(..), FieldAssign(..),
+  LetBind(..), FunClause(..), Ns(..), bareDecl, guardMissName
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -20,7 +20,7 @@ import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
   joinNl, dedupBy, insertNames
 }
-import list.{last, reverse, findMap, partition}
+import list.{drop, last, reverse, findMap, partition, take}
 import array.{get as arrayGet}
 import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
@@ -554,6 +554,14 @@ patIsWild PWild = True
 patIsWild (PVar n _ _) = n == guardMissName
 patIsWild _ = False
 
+-- Does the arm's pattern, in the place of parameter `k`, bind a name that another
+-- parameter binds too?  The arm shadows it, and a parameter list may not.
+export
+armRebindsParam : List Pat -> Int -> Arm -> Bool
+armRebindsParam pats k (Arm pat _ _) =
+  let others = flatMap patBoundNames (take k pats ++ drop (k + 1) pats)
+  any (n => elem n others) (patBoundNames pat)
+
 -- position of the first bare-`PVar p` parameter
 paramIndex : String -> List Pat -> Option Int
 paramIndex p pats = paramIndexGo p pats 0
@@ -723,6 +731,21 @@ andThenEtaFn : String -> Expr -> Option Expr
 andThenEtaFn x arg = match unwrapLoc arg
   EApp f lastArg if isEVarNamed x lastArg && not (mentionsVar x f) => Some f
   _ => None
+
+-- The function a lambda `x => arg` can be replaced by without moving work out of its
+-- calls: `f` where `arg` is `f x`.  In `g y x` the call `g y` is made once for each
+-- element, and not at all for none; as the argument itself it would be made once.
+export
+etaNameFn : String -> Expr -> Option Expr
+etaNameFn x arg = do
+  f <- andThenEtaFn x arg
+  if isName f then Some f else None
+
+export
+isName : Expr -> Bool
+isName e = match unwrapLoc e
+  EVar _ => True
+  _ => False
 
 -- ══ local-expression rewrite rules (shared generic walk) ═══════════════════════
 -- A rule whose finding is one AST node replaced by an equivalent one supplies
@@ -1047,6 +1070,20 @@ strictKind BLambda = True
 strictKind BMatchArm = True
 strictKind BDoBind = True
 strictKind _ = False
+
+-- The span of the `ELoc` around `e`, which takes in the brackets of a
+-- parenthesised node.
+export
+outerStart : Expr -> Option Loc
+outerStart (ELoc l _) = Some l
+outerStart _ = None
+
+-- The location that starts first.
+export
+earlier : Loc -> Loc -> Loc
+earlier a b = match (a, b)
+  (Loc _ al ac _ _, Loc _ bl bc _ _) =>
+    if al < bl || al == bl && ac <= bc then a else b
 
 -- A finding message is one line; the printer wraps a long rewrite, so its line
 -- breaks are folded back into single spaces.
@@ -1392,11 +1429,11 @@ isCodeText : String -> Bool
 isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "patBoundNames" false) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false) (mem "take" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false) (mem "lines" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
@@ -1594,6 +1631,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "patIsWild" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "patIsWild" ((PCon "PVar" (PVar "n") PWild PWild)) (EBinOp "==" (EVar "n") (EVar "guardMissName")))
 (DFunDef false "patIsWild" (PWild) (EVar "False"))
+(DTypeSig true "armRebindsParam" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyFun (TyCon "Arm") (TyCon "Bool")))))
+(DFunDef false "armRebindsParam" ((PVar "pats") (PVar "k") (PCon "Arm" (PVar "pat") PWild PWild)) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "flatMap") (EVar "patBoundNames")) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "k")) (EVar "pats")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "pats"))))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EApp (EVar "elem") (EVar "n")) (EVar "others")))) (EApp (EVar "patBoundNames") (EVar "pat"))))))
 (DTypeSig false "paramIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "paramIndex" ((PVar "p") (PVar "pats")) (EApp (EApp (EApp (EVar "paramIndexGo") (EVar "p")) (EVar "pats")) (ELit (LInt 0))))
 (DTypeSig false "paramIndexGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
@@ -1660,6 +1699,10 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "implMethodBodySexp" ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "exprSexp") (EVar "body")))
 (DTypeSig true "andThenEtaFn" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
 (DFunDef false "andThenEtaFn" ((PVar "x") (PVar "arg")) (EMatch (EApp (EVar "unwrapLoc") (EVar "arg")) (arm (PCon "EApp" (PVar "f") (PVar "lastArg")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "lastArg")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "x")) (EVar "f")))))) (EApp (EVar "Some") (EVar "f"))) (arm PWild () (EVar "None"))))
+(DTypeSig true "etaNameFn" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
+(DFunDef false "etaNameFn" ((PVar "x") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "andThenEtaFn") (EVar "x")) (EVar "arg"))) (ELam ((PVar "f")) (EIf (EApp (EVar "isName") (EVar "f")) (EApp (EVar "Some") (EVar "f")) (EVar "None")))))
+(DTypeSig true "isName" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isName" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "rewriteExprBU" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "rewriteExprBU" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EApp (EVar "rewriteExprBU") (EVar "f"))) (EVar "e"))))
 (DTypeSig true "detApply" (TyFun (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -1735,6 +1778,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "strictKind" ((PCon "BMatchArm")) (EVar "True"))
 (DFunDef false "strictKind" ((PCon "BDoBind")) (EVar "True"))
 (DFunDef false "strictKind" (PWild) (EVar "False"))
+(DTypeSig true "outerStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "outerStart" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
+(DFunDef false "outerStart" (PWild) (EVar "None"))
+(DTypeSig true "earlier" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "earlier" ((PVar "a") (PVar "b")) (EMatch (ETuple (EVar "a") (EVar "b")) (arm (PTuple (PCon "Loc" PWild (PVar "al") (PVar "ac") PWild PWild) (PCon "Loc" PWild (PVar "bl") (PVar "bc") PWild PWild)) () (EIf (EBinOp "||" (EBinOp "<" (EVar "al") (EVar "bl")) (EBinOp "&&" (EBinOp "==" (EVar "al") (EVar "bl")) (EBinOp "<=" (EVar "ac") (EVar "bc")))) (EVar "a") (EVar "b")))))
 (DTypeSig true "oneLine" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "oneLine" ((PVar "t")) (EApp (EVar "unwords") (EApp (EVar "words") (EVar "t"))))
 (DTypeSig true "calledName" (TyFun (TyCon "Expr") (TyCon "String")))
@@ -1839,11 +1887,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isCodeText" ((PVar "l")) (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "l")) (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EApp (EVar "trim") (EVar "l"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "patBoundNames" false) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false) (mem "take" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false) (mem "lines" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
@@ -2041,6 +2089,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "patIsWild" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "patIsWild" ((PCon "PVar" (PVar "n") PWild PWild)) (EBinOp "==" (EVar "n") (EVar "guardMissName")))
 (DFunDef false "patIsWild" (PWild) (EVar "False"))
+(DTypeSig true "armRebindsParam" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyFun (TyCon "Arm") (TyCon "Bool")))))
+(DFunDef false "armRebindsParam" ((PVar "pats") (PVar "k") (PCon "Arm" (PVar "pat") PWild PWild)) (EBlock (DoLet false false (PVar "others") (EApp (EApp (EDictApp "flatMap") (EVar "patBoundNames")) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "k")) (EVar "pats")) (EApp (EApp (EVar "drop") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "pats"))))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "others")))) (EApp (EVar "patBoundNames") (EVar "pat"))))))
 (DTypeSig false "paramIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "paramIndex" ((PVar "p") (PVar "pats")) (EApp (EApp (EApp (EVar "paramIndexGo") (EVar "p")) (EVar "pats")) (ELit (LInt 0))))
 (DTypeSig false "paramIndexGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
@@ -2107,6 +2157,10 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "implMethodBodySexp" ((PCon "ImplMethod" PWild PWild (PVar "body"))) (EApp (EVar "exprSexp") (EVar "body")))
 (DTypeSig true "andThenEtaFn" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
 (DFunDef false "andThenEtaFn" ((PVar "x") (PVar "arg")) (EMatch (EApp (EVar "unwrapLoc") (EVar "arg")) (arm (PCon "EApp" (PVar "f") (PVar "lastArg")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "lastArg")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "x")) (EVar "f")))))) (EApp (EVar "Some") (EVar "f"))) (arm PWild () (EVar "None"))))
+(DTypeSig true "etaNameFn" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))
+(DFunDef false "etaNameFn" ((PVar "x") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "andThenEtaFn") (EVar "x")) (EVar "arg"))) (ELam ((PVar "f")) (EIf (EApp (EVar "isName") (EVar "f")) (EApp (EVar "Some") (EVar "f")) (EVar "None")))))
+(DTypeSig true "isName" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isName" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "rewriteExprBU" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "rewriteExprBU" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EApp (EVar "rewriteExprBU") (EVar "f"))) (EVar "e"))))
 (DTypeSig true "detApply" (TyFun (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -2182,6 +2236,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "strictKind" ((PCon "BMatchArm")) (EVar "True"))
 (DFunDef false "strictKind" ((PCon "BDoBind")) (EVar "True"))
 (DFunDef false "strictKind" (PWild) (EVar "False"))
+(DTypeSig true "outerStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "outerStart" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
+(DFunDef false "outerStart" (PWild) (EVar "None"))
+(DTypeSig true "earlier" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Loc"))))
+(DFunDef false "earlier" ((PVar "a") (PVar "b")) (EMatch (ETuple (EVar "a") (EVar "b")) (arm (PTuple (PCon "Loc" PWild (PVar "al") (PVar "ac") PWild PWild) (PCon "Loc" PWild (PVar "bl") (PVar "bc") PWild PWild)) () (EIf (EBinOp "||" (EBinOp "<" (EVar "al") (EVar "bl")) (EBinOp "&&" (EBinOp "==" (EVar "al") (EVar "bl")) (EBinOp "<=" (EVar "ac") (EVar "bc")))) (EVar "a") (EVar "b")))))
 (DTypeSig true "oneLine" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "oneLine" ((PVar "t")) (EApp (EVar "unwords") (EApp (EVar "words") (EVar "t"))))
 (DTypeSig true "calledName" (TyFun (TyCon "Expr") (TyCon "String")))

@@ -4,9 +4,9 @@
 
 import frontend.ast.{
   Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
-  Pat(..), UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..),
-  Section(..), InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..),
-  FunClause(..), Ns(..), bareDecl, guardMissName
+  Pat(..), UseMember(..), Guard(..), Arm(..), patBoundNames, ImplMethod(..),
+  DoStmt(..), Section(..), InterpPart(..), GuardArm(..), FieldAssign(..),
+  LetBind(..), FunClause(..), Ns(..), bareDecl, guardMissName
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -16,7 +16,7 @@ import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
   joinNl, dedupBy, insertNames
 }
-import list.{last, reverse, findMap, partition}
+import list.{drop, last, reverse, findMap, partition, take}
 import array.{get as arrayGet}
 import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
@@ -550,6 +550,14 @@ patIsWild PWild = True
 patIsWild (PVar n _ _) = n == guardMissName
 patIsWild _ = False
 
+-- Does the arm's pattern, in the place of parameter `k`, bind a name that another
+-- parameter binds too?  The arm shadows it, and a parameter list may not.
+export
+armRebindsParam : List Pat -> Int -> Arm -> Bool
+armRebindsParam pats k (Arm pat _ _) =
+  let others = flatMap patBoundNames (take k pats ++ drop (k + 1) pats)
+  any (n => elem n others) (patBoundNames pat)
+
 -- position of the first bare-`PVar p` parameter
 paramIndex : String -> List Pat -> Option Int
 paramIndex p pats = paramIndexGo p pats 0
@@ -719,6 +727,21 @@ andThenEtaFn : String -> Expr -> Option Expr
 andThenEtaFn x arg = match unwrapLoc arg
   EApp f lastArg if isEVarNamed x lastArg && not (mentionsVar x f) => Some f
   _ => None
+
+-- The function a lambda `x => arg` can be replaced by without moving work out of its
+-- calls: `f` where `arg` is `f x`.  In `g y x` the call `g y` is made once for each
+-- element, and not at all for none; as the argument itself it would be made once.
+export
+etaNameFn : String -> Expr -> Option Expr
+etaNameFn x arg = do
+  f <- andThenEtaFn x arg
+  if isName f then Some f else None
+
+export
+isName : Expr -> Bool
+isName e = match unwrapLoc e
+  EVar _ => True
+  _ => False
 
 -- ══ local-expression rewrite rules (shared generic walk) ═══════════════════════
 -- A rule whose finding is one AST node replaced by an equivalent one supplies
@@ -1043,6 +1066,20 @@ strictKind BLambda = True
 strictKind BMatchArm = True
 strictKind BDoBind = True
 strictKind _ = False
+
+-- The span of the `ELoc` around `e`, which takes in the brackets of a
+-- parenthesised node.
+export
+outerStart : Expr -> Option Loc
+outerStart (ELoc l _) = Some l
+outerStart _ = None
+
+-- The location that starts first.
+export
+earlier : Loc -> Loc -> Loc
+earlier a b = match (a, b)
+  (Loc _ al ac _ _, Loc _ bl bc _ _) =>
+    if al < bl || al == bl && ac <= bc then a else b
 
 -- A finding message is one line; the printer wraps a long rewrite, so its line
 -- breaks are folded back into single spaces.

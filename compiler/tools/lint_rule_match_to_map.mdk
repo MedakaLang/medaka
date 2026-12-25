@@ -30,7 +30,7 @@ import tools.lint_core.{
   mkVisitorRule,
 }
 import tools.lint_shared.{
-  andThenEtaFn,
+  etaNameFn,
   bindingOf,
   rebinds,
   exprRuleEditVisitors,
@@ -64,10 +64,10 @@ rule =
     ruleMatchToMap
     None
 
--- build the map function: eta-reduce `p => f p` to `f` (reusing `andThenEtaFn`),
+-- build the map function: eta-reduce `p => f p` to `f` (reusing `etaNameFn`),
 -- else a lambda over the (possibly non-simple) binder pattern.
 matchToMapFn : Pat -> Expr -> Expr
-matchToMapFn (PVar x l bid) expr = match andThenEtaFn x expr
+matchToMapFn (PVar x l bid) expr = match etaNameFn x expr
   Some f => f
   None => ELam [PVar x l bid] expr
 matchToMapFn binder expr = ELam [binder] expr

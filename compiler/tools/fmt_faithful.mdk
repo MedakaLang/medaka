@@ -1,0 +1,152 @@
+-- compiler/tools/fmt_faithful.mdk — whether formatted text still says what its source
+-- says: the same declarations, with every comment beside the code it was beside.
+
+import frontend.ast.{Decl}
+import frontend.lexer.{
+  Comment, Token(..), collectComments, commentCol, commentLine, commentText,
+  tokenToString, tokenizeWithOffsetPairs
+}
+import frontend.parser.{parseResultPairs}
+import char.{isSpace}
+import hash_map as HM
+import ir.sexp.{programToSexp}
+import list.{zip}
+import string.{trim}
+import support.source_index.{SourceIndex, indexSource, sourcePositionToOffset}
+
+-- Does [text] parse to the declarations [decls], places aside?
+export
+sameProgram : List Decl -> String -> Bool
+sameProgram decls text =
+  let (toks, pairs) = tokenizeWithOffsetPairs text
+  match parseResultPairs text toks pairs
+    Ok again => programToSexp again == programToSexp decls
+    Err _ => False
+
+-- Are two declarations one, places aside?
+export
+sameDecl : Decl -> Decl -> Bool
+sameDecl a b = programToSexp [a] == programToSexp [b]
+
+-- A code token as a comment's neighbour: the token, and how many equal to it come before
+-- it, so that one of two like tokens is told from the other.
+data Neighbour = Edge | Neighbour Token Int
+
+sameNeighbour : Neighbour -> Neighbour -> Bool
+sameNeighbour Edge Edge = True
+sameNeighbour (Neighbour a m) (Neighbour b n) = a == b && m == n
+sameNeighbour _ _ = False
+
+-- A comment between the code tokens [before] and [after].  [behind] is the token before
+-- [before]; [alone] says that the comment starts its line, and [opened] that it comes
+-- right after a `(`.
+data Placed = Placed {
+  text : String,
+  alone : Bool,
+  opened : Bool,
+  behind : Neighbour,
+  before : Neighbour,
+  after : Neighbour,
+}
+
+-- Do the comments of [source] stand beside the same code in [formatted]?  A comment that
+-- starts its line belongs to the code after it, and one that ends a line to the code
+-- before it.  Both texts are whole declarations.
+export
+commentsKept : String -> String -> Bool
+commentsKept source formatted =
+  let was = placedComments source
+  let now = placedComments formatted
+  length was == length now && all ((a, b) => keptBeside a b) (zip was now)
+
+keptBeside : Placed -> Placed -> Bool
+keptBeside was now
+  | was.text /= now.text = False
+  -- Alone below its declaration, it would be the next one's.
+  | now.alone && sameNeighbour now.after Edge = False
+  -- Before an argument is not inside it.
+  | now.opened && not was.opened = False
+  | was.alone = sameNeighbour was.after now.after
+  | otherwise =
+    sameNeighbour was.before now.before
+      || movedPastWhere was now
+      || whereDropped was now
+
+-- The `where` of a `match` arm is printed on the last line of the arm's body, ahead of
+-- the comment that ends that line.
+movedPastWhere : Placed -> Placed -> Bool
+movedPastWhere was now = match now.before
+  Neighbour TWhere _ => not now.alone && sameNeighbour was.before now.behind
+  _ => False
+
+-- The `where` of an `impl` without methods is not printed.
+whereDropped : Placed -> Placed -> Bool
+whereDropped was now = match was.before
+  Neighbour TWhere _ => sameNeighbour was.behind now.before
+  _ => False
+
+placedComments : String -> List Placed
+placedComments source =
+  let index = indexSource source
+  let (toks, pairs) = tokenizeWithOffsetPairs source
+  let isCode (tok, _) = not (isPunctuation tok)
+  let code = numbered (filter isCode (zip toks pairs))
+  placeAll source Edge Edge code (map (located index) (collectComments source))
+
+-- A comment with the offsets of its line and of its own start.
+located : SourceIndex -> Comment -> (Int, Int, String)
+located index c =
+  let offsetOf col =
+    optionOr 0 (sourcePositionToOffset index (commentLine c) col)
+  (offsetOf 0, offsetOf (commentCol c), commentText c)
+
+-- Tokens the formatter adds, drops and moves.
+isPunctuation : Token -> Bool
+isPunctuation (TNewline | TIndent | TDedent | TEof) = True
+isPunctuation (TLParen | TRParen | TComma | TPipe | TEqual) = True
+isPunctuation _ = False
+
+-- Each token with the offset it starts at and its number among those equal to it.
+numbered : List (Token, (Int, Int)) -> List (Neighbour, Int)
+numbered code =
+  let seen = HM.new ()
+  let number tok =
+    let key = tokenToString tok
+    let n = optionOr 0 (HM.get key seen)
+    HM.insertInPlace key (n + 1) seen
+    Neighbour tok n
+  map ((tok, (at, _)) => (number tok, at)) code
+
+-- The nearest character before offset [at] that is not white space.
+charBefore : Array Char -> Int -> Option Char
+charBefore chars at
+  | at <= 0 = None
+  | isSpace (arrayGetUnsafe (at - 1) chars) = charBefore chars (at - 1)
+  | otherwise = Some (arrayGetUnsafe (at - 1) chars)
+
+placeAll : String ->
+  Neighbour ->
+  Neighbour ->
+  List (Neighbour, Int) ->
+  List (Int, Int, String) ->
+  List Placed
+placeAll source behind0 before0 code0 comments0 = go behind0 before0 code0 comments0
+  where
+    chars = stringToChars source
+    go _ _ _ [] = []
+    go _ before ((tok, at) :: code) (comments@((_, start, _) :: _))
+      | at < start = go before tok code comments
+    go behind before code ((lineStart, start, text) :: comments) =
+      Placed {
+          text = text,
+          -- Bound: one slice per comment, of the start of its own line.
+          -- lint-disable-next-line rule-reslice-in-loop
+          alone = trim (stringSlice lineStart start source) == "",
+          opened = charBefore chars start == Some '(',
+          behind = behind,
+          before = before,
+          after = match code
+            (tok, _) :: _ => tok
+            [] => Edge,
+        }
+        :: go behind before code comments

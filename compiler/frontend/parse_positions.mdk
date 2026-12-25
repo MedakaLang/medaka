@@ -376,6 +376,15 @@ declChildSpansOf toks offs lineStarts span =
   map
     (idxOpt => map (idx => locOfSpanWith offs lineStarts idx (idx + 1)) idxOpt)
     (declChildNameIdxs toks span)
+
+-- The line a token ends on: a triple-quoted string spans several.
+tokenEndLine : Array Int -> Array (Int, Int) -> Int -> Int
+tokenEndLine lineStarts offs i
+  | i < 0 || i >= arrayLength offs = 1
+  | otherwise =
+    let (start, end) = arrayGetUnsafe i offs
+    fst (offsetToLineColFast lineStarts (max start (end - 1)))
+
 declPosOf : Array Token ->
   Array Int ->
   Array (Int, Int) ->
@@ -385,7 +394,7 @@ declPosOf : Array Token ->
 declPosOf toks lines offs lineStarts (d, s, e) =
   DeclPos
     (lineAt lines s)
-    (lineAt lines (lastContentIdx toks s (e - 1)))
+    (tokenEndLine lineStarts offs (lastContentIdx toks s (e - 1)))
     (declNameSpanOf toks offs lineStarts (d, s, e))
     (declChildSpansOf toks offs lineStarts (d, s, e))
 variantStartsIn : Array Token -> Array Int -> Int -> Int -> List Int

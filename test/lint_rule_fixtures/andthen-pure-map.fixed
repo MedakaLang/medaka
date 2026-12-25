@@ -8,10 +8,9 @@ etaCtor m = map Some m
 -- expect-next-line rule-andthen-pure-map
 etaFn m f = map f m
 
--- POSITIVE (eta): `f` may itself be a partial application, as long as it does
--- not mention the lambda param and the param is the sole final argument.
+-- POSITIVE (general): a partial application is a call, which the lambda keeps.
 -- expect-next-line rule-andthen-pure-map
-etaPartial m y = map (pair y) m
+etaPartial m y = map (x => pair y x) m
 
 -- POSITIVE (general): body is `pure <expr>` but not the bare `f x` shape, so the
 -- lambda is kept: `map (x => <expr>) m`.  (param used once, non-final position)
@@ -71,3 +70,8 @@ commentOutside m f =
 -- A directive that silences a finding silences its fix too.
 -- lint-disable-next-line rule-andthen-pure-map
 suppressed m = andThen m (x => pure (Some x))
+
+-- `mk 1` is a call: as the argument of `map` it would be made once, and also for an
+-- empty `m`, so the lambda stays around it.
+-- expect-next-line rule-andthen-pure-map
+partialCall m = map (x => mk 1 x) m

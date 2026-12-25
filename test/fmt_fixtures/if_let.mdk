@@ -1,0 +1,8 @@
+-- An `if let` is printed as one, not as the `match` it reads as.
+short o = if let Some x = o then x else 0
+
+pattern o = if let (Some 1 | Some 2) = o then "few" else "many"
+
+nested o = (if let Some x = o then x else 0) + 1
+
+long record = if let Some (first, second) = lookupTheEntryOf record then combine first second else defaultFor record

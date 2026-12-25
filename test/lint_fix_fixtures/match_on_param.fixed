@@ -5,3 +5,22 @@ greet "Bob" = "Hey Bob!"
 greet _ = "Hi there!"
 
 main = println (greet "Bob")
+
+-- An arm that binds the name of another parameter shadows it, which a parameter
+-- list may not: left as it is.
+shadowsParam x y = match x
+  Some y => y + y
+  None => y
+
+-- A value no arm takes fails here, and as clauses would reach the clause below: left
+-- as it is.
+partialThenMore x 0 = match x
+  Some 5 => 1
+  Some 6 => 2
+partialThenMore x n = 9
+
+-- The function ends where its last string does.
+stringLast (Some y) = y
+stringLast None = "b\n"
+
+afterString = 1
