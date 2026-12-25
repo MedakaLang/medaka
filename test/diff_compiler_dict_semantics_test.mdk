@@ -748,6 +748,18 @@ table = [
     codes = [Present "R-DUPLICATE-DEF"],
   },
   Row {
+    entry = "i7-operator-method-name-in-program.mdk",
+    label =
+      "§8 I7 at evidence: a program interface with the methods `eq`, `compare`, `lt`, `gte` and `append` changes no operator; each runs the prelude class`s instance at the operand, by a written impl, through a `requires`, and from a given",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned =
+      "[True, False, False, True]\n[True, False, True]\n[False, False, True, True]\n[102, 4005, 4006, 4007, 4008, 4009]\n[6, 7]\n",
+    codes = [],
+  },
+  Row {
     entry = "s-predicate-unknown-operator-control.mdk",
     label =
       "UNKNOWN-VECTOR CONTROL: an operator occurrence with no recoverable predicate vector retains the explicit Unknown route and exact result 5",
@@ -7123,7 +7135,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 634
+tableRows = 635
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
