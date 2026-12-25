@@ -1152,7 +1152,8 @@ newtype Age = Age Int deriving (Eq)
 Every type variable a `data`, `newtype` or `type` declaration uses is one of its
 parameters: `data T = T a` and `type Q = List a` are refused (`R-UNBOUND-TYPE-VAR`), and the
 only existential a constructor binds is an authority (`EFFECTS-SEMANTICS.md`). A parameter the declaration does not use
-(`data T a = T`) is allowed.
+(`data T a = T`) is allowed. The same holds for a variable that ends an effect row:
+`data Task = Task (Unit -> <e> Int)` is refused, and `data Task (e : Effect) = ...` declares it.
 
 ## Declared parameter kinds (`(p : Kind)` on a head)
 
