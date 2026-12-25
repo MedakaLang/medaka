@@ -1,0 +1,13 @@
+#!/bin/sh
+# copy_case.sh <bin> <label>: an exposed body gains a copy; who is lowered again?
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; W=/root/medaka/.claude/worktrees/silly-noodling-ullman; BIN=$1; D=$S/copy.$2; mkdir -p $D; find $D -mindepth 1 -delete; mkdir -p $D/w $D/rec $D/whole $D/d1 $D/d2 $D/d3
+printf '\nexport\nbumped : List Int -> List Int\nbumped xs = map (x => x + 1) xs\n\nexport\nheavy : Int -> Int\nheavy n = n * 2 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18 + 19 + 20 + 21 + 22 + 23 + 24 + 25 + 26 + 27 + 28 + 29 + 30 + 31 + 32 + 33 + 34 + 35 + 36 + 37 + 38 + 39 + 40\n' > $D/w/copies.mdk
+printf 'import copies.{bumped}\n\nexport\ncounted : List Int -> Int\ncounted xs = length (bumped xs) + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18 + 19 + 20 + 21 + 22 + 23 + 24 + 25 + 26 + 27 + 28 + 29 + 30 + 31 + 32 + 33 + 34 + 35 + 36 + 37 + 38 + 39 + 40\n' > $D/w/reader.mdk
+printf 'import copies.{heavy}\n\nexport\ntwice : Int -> Int\ntwice n = heavy n + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 + 17 + 18 + 19 + 20 + 21 + 22 + 23 + 24 + 25 + 26 + 27 + 28 + 29 + 30 + 31 + 32 + 33 + 34 + 35 + 36 + 37 + 38 + 39 + 40\n' > $D/w/bystander.mdk
+printf 'import reader.{counted}\nimport bystander.{twice}\n\nmain : <IO> Unit\nmain = println (intToString (counted [1, 2] + twice 1))\n' > $D/w/main.mdk
+run() { env -u MEDAKA_MODULE_STORE $3 MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/$2 MEDAKA_UNIT_STORE=$D/$1 $BIN $W/stdlib/runtime.mdk $W/stdlib/core.mdk $D/w/main.mdk $D/w $W/stdlib > $D/out.$2.ll 2> $D/err.$2; echo "[$2] rc=$? $(grep '^units:' $D/err.$2 | cut -c1-220 | tr '\n' '~')"; sed 's#.*/##' $D/$2/manifest | cut -c1-10 | tr '\n' ' '; echo; }
+run rec d1 X=1
+sed -i 's/bumped xs = map (x => x + 1) xs/bumped xs = map (x => x + 1) (map (x => x * 3) xs)/' $D/w/copies.mdk
+run rec d2 X=1
+run whole d3 MEDAKA_UNIT_PART=0
+cmp -s $D/d2/manifest.keys $D/d3/manifest.keys; sed 's#.*/##' $D/d2/manifest > $D/m2; sed 's#.*/##' $D/d3/manifest > $D/m3; cmp -s $D/m2 $D/m3 && echo "manifest same as from nothing" || echo "MANIFEST DIFFERS"; cmp -s $D/out.d2.ll $D/out.d3.ll && echo "entry same" || echo "ENTRY DIFFERS"

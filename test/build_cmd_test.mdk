@@ -1895,6 +1895,268 @@ test "unit emit: an emission of the whole over a record says why the record was 
           surface),
     ])
 
+-- A module whose one function is too big to be handed on.
+leafSrc : String
+leafSrc = """
+export
+leaf : Int -> Int
+leaf n = n * 2 + \{sumTerms ()}
+"""
+
+spareSrc : String
+spareSrc = """
+export
+spare : Int -> Int
+spare n = n + 7
+"""
+
+-- `leaf` with an import of `spare`, which its signed body calls.
+leafImporting : String
+leafImporting =
+  replaceAll
+    "leaf n = n * 2"
+    "leaf n = spare n * 2"
+    "import spare.{spare}\n\{leafSrc}"
+
+-- A module that imports [imports] and calls `leaf` from a body too big to be
+-- handed on.
+overLeaf : String -> String
+overLeaf imports =
+  """
+\{imports}
+
+export
+both : Int -> Int
+both n = leaf n + \{sumTerms ()}
+"""
+
+-- An entry that imports [imports] and calls `both`.
+bothMain : String -> String
+bothMain imports =
+  """
+\{imports}
+
+main : <IO> Unit
+main = println (intToString (both 1))
+"""
+
+-- The emission after the file [edited] of [tree] is written again, over a
+-- store that holds an emission of [tree], beside an emission of the same
+-- sources into an empty store.
+afterEdit : String ->
+  List (String, String) ->
+  (String, String) ->
+  <Exec, IO, FileRead, FileWrite> Result String (Emitted, Emitted)
+afterEdit work tree edited = do
+  _ <- writeTree work tree
+  _ <- emitOver work "\{work}/recorded" "base" []
+  _ <- writeTree work [edited]
+  part <- emitOver work "\{work}/recorded" "after" []
+  whole <- emitOver work "\{work}/whole" "after" ["MEDAKA_UNIT_PART=0"]
+  Ok (part, whole)
+
+-- The emission after `leaf.mdk` comes to import `spare`.
+afterImport : String ->
+  List (String, String) ->
+  <Exec, IO, FileRead, FileWrite> Result String (Emitted, Emitted)
+afterImport work tree = afterEdit work (("leaf.mdk", leafSrc)
+  :: ("spare.mdk", spareSrc)
+  :: tree) (
+  "leaf.mdk",
+  leafImporting,
+)
+
+sawSpare : List (String, String)
+sawSpare = [
+  ("mid.mdk", overLeaf "import spare.{spare}\nimport leaf.{leaf}"),
+  ("main.mdk", bothMain "import mid.{both}"),
+]
+
+-- The entry imports `spare` before `mid`, which does not.
+spareBeside : List (String, String)
+spareBeside = [
+  ("mid.mdk", overLeaf "import leaf.{leaf}"),
+  ("main.mdk", bothMain "import spare.{spare}\nimport mid.{both}"),
+]
+
+-- The entry imports `spare` after `mid`.
+spareAfter : List (String, String)
+spareAfter = [
+  ("mid.mdk", overLeaf "import leaf.{leaf}"),
+  ("main.mdk", bothMain "import mid.{both}\nimport spare.{spare}"),
+]
+
+-- `mid` saw `spare` before `leaf` imported it, so its key stands.
+test "unit emit: a module that comes to import one its importers saw is lowered alone" = withScratchDir
+  (work => match afterImport work sawSpare
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted wholeCode wholeOut _ wholeListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, wholeCode)),
+        labelFail
+          "how it came by its units"
+          (expectEqual FromPart (cameBy err)),
+        labelFail "the entry's IR" (expectEqual wholeOut out),
+        labelFail "the manifest" (expectEqual wholeListed listed),
+      ])
+
+-- `mid` sees one module more, which its key holds.
+test "unit emit: a module that comes to import one an importer did not see is not lowered alone" = withScratchDir
+  (work => match afterImport work spareBeside
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted wholeCode wholeOut _ wholeListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, wholeCode)),
+        labelFail
+          "what it says"
+          (expectTextContainsAll
+            [
+              "units: the whole program is emitted: leaf imports other modules, and mid see other modules for it",
+            ]
+            err),
+        labelFail "the entry's IR" (expectEqual wholeOut out),
+        labelFail "the manifest" (expectEqual wholeListed listed),
+      ])
+
+-- The loader hands the modules over in another order, and the entry runs
+-- their initialisers in it.
+test "unit emit: an import that moves a module before its new importer emits the whole program" = withScratchDir
+  (work => match afterImport work spareAfter
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted wholeCode wholeOut _ wholeListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, wholeCode)),
+        labelFail
+          "what it says"
+          (expectTextContainsAll
+            [
+              "units: the whole program is emitted: its modules are not in the order of the last emission",
+            ]
+            err),
+        labelFail "the entry's IR" (expectEqual wholeOut out),
+        labelFail "the manifest" (expectEqual wholeListed listed),
+      ])
+
+-- `leaf` imports `spare`, loses the import while `mid` changes too, and gains
+-- it again: the emission after each, over one store, and the last sources
+-- into an empty store.
+importLostAndBack : String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Emitted, Emitted, Emitted)
+importLostAndBack work =
+  let mid = overLeaf "import leaf.{leaf}"
+  do
+    _ <- writeTree
+      work
+      (("leaf.mdk", leafImporting) :: ("spare.mdk", spareSrc) :: spareBeside)
+    _ <- emitOver work "\{work}/recorded" "base" []
+    _ <- writeTree work [
+      ("leaf.mdk", leafSrc),
+      ("mid.mdk", replaceAll "leaf n +" "leaf n * 3 +" mid),
+    ]
+    lost <- emitOver work "\{work}/recorded" "lost" []
+    _ <- writeTree work [("leaf.mdk", leafImporting)]
+    back <- emitOver work "\{work}/recorded" "back" []
+    whole <- emitOver work "\{work}/whole" "back" ["MEDAKA_UNIT_PART=0"]
+    Ok (lost, back, whole)
+
+-- `mid` was lowered again while it saw one module fewer, and the record says
+-- what it saw then.
+test "unit emit: a unit lowered again beside a lost import is recorded with what it saw" = withScratchDir
+  (work => match importLostAndBack work
+    Err e => fail e
+    Ok (Emitted _ _ lostErr _, Emitted code out err listed, Emitted wholeCode wholeOut _ wholeListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, wholeCode)),
+        labelFail "the first edit" (expectEqual FromPart (cameBy lostErr)),
+        labelFail
+          "what the second says"
+          (expectTextContainsAll
+            [
+              "units: the whole program is emitted: leaf imports other modules, and mid see other modules for it",
+            ]
+            err),
+        labelFail "the entry's IR" (expectEqual wholeOut out),
+        labelFail "the manifest" (expectEqual wholeListed listed),
+      ])
+
+-- A module whose small function the optimiser makes a copy of `map` for, and
+-- whose other function is too big to be handed on.
+copiesSrc : String
+copiesSrc =
+  """
+export
+bumped : List Int -> List Int
+bumped xs = map (x => x + 1) xs
+
+export
+heavy : Int -> Int
+heavy n = n * 2 + \{sumTerms ()}
+"""
+
+copiesTree : List (String, String)
+copiesTree = [
+  ("copies.mdk", copiesSrc),
+  (
+    "reader.mdk",
+    """
+import copies.{bumped}
+
+export
+counted : List Int -> Int
+counted xs = length (bumped xs) + \{sumTerms ()}
+""",
+  ),
+  (
+    "bystander.mdk",
+    """
+import copies.{heavy}
+
+export
+twice : Int -> Int
+twice n = heavy n + \{sumTerms ()}
+""",
+  ),
+  (
+    "main.mdk",
+    """
+import reader.{counted}
+import bystander.{twice}
+
+main : <IO> Unit
+main = println (intToString (counted [1, 2] + twice 1))
+""",
+  ),
+]
+
+-- `copies.mdk` with `bumped` calling `map` twice.
+twoCopies : (String, String)
+twoCopies = (
+  "copies.mdk",
+  replaceAll
+    "map (x => x + 1) xs"
+    "map (x => x + 1) (map (x => x * 3) xs)"
+    copiesSrc,
+)
+
+-- The body `reader` reads comes to call a second copy.  The copy is told by
+-- its name, which `bystander` never read.
+test "unit emit: a copy an exposed body gains moves the units that read the body and no other" = withScratchDir
+  (work => match afterEdit work copiesTree twoCopies
+    Err e => fail e
+    Ok (Emitted code out err listed, Emitted wholeCode wholeOut _ wholeListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, wholeCode)),
+        labelFail
+          "what it says"
+          (expectTextContainsAll
+            [
+              "units: copies changed since the last emission; reader read what moved and are lowered again",
+            ]
+            err),
+        labelFail "the entry's IR" (expectEqual wholeOut out),
+        labelFail "the manifest" (expectEqual wholeListed listed),
+      ])
+
 -- A unit's key holds nothing of the modules it does not see, so two programs
 -- that differ in their entry alone share the units of the modules both import.
 test "unit emit: programs with different entries share the units both import" = withScratchDir

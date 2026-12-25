@@ -473,7 +473,7 @@ weakKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-9",
+                  "mdk-unit-10",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
@@ -528,8 +528,10 @@ functionRead name = "b:" ++ plainName name
 entryRead : String -> String
 entryRead key = "e:" ++ plainName key
 
+-- A Core name some module owns is read from its owner; any other name is a
+-- copy a pass made, which several units may hold under one name.
 rowRead : String -> String
-rowRead name = "r:" ++ plainName name
+rowRead name = (if isCopyName name then "c:" else "r:") ++ plainName name
 
 symbolRead : String -> String
 symbolRead symbol = "s:" ++ plainName symbol
@@ -541,11 +543,15 @@ headRead : String -> String
 headRead head = "h:" ++ plainName head
 
 -- Whether several of the units a unit sees may answer [read].  Two modules
--- may declare one name, forward to one head, and each define a copy of one
--- worker under one symbol; a Core name is one module's.
+-- may declare one name, forward to one head, each define a copy of one worker
+-- under one symbol, and each hold a copy a pass made under one name; a Core
+-- name is one module's.
 isShared : String -> Bool
 isShared read =
-  startsWith "s:" read || startsWith "t:" read || startsWith "h:" read
+  startsWith "s:" read
+    || startsWith "t:" read
+    || startsWith "h:" read
+    || startsWith "c:" read
 
 plainName : String -> String
 plainName text = if plainField text then text else "#" ++ sha256Hex text
@@ -684,10 +690,9 @@ noRows = UnitRows {
 
 -- Whether [name] is a Core name of module [mid]: the module's id encoded, then
 -- the name it declares.  No other module makes such a name, so a unit that
--- reads what is told of one reads its owner.  A row under any other name (a
--- copy a pass made, which several units may make) is told with the rest.
--- `core` tells nothing by name: lowering names its functions whatever the
--- program holds (`ir.core_ir_lower.siteTrapCalls`).
+-- reads what is told of one reads its owner.  `core` tells nothing by name:
+-- lowering names its functions whatever the program holds
+-- (`ir.core_ir_lower.siteTrapCalls`).
 ownedBy : String -> String -> Bool
 ownedBy mid =
   if mid == "core" then
@@ -695,6 +700,27 @@ ownedBy mid =
   else
     let prefix = encodePair mid ""
     name => startsWith prefix name
+
+-- Whether the unit of module [mid] tells what it holds under [name] by that
+-- name (`namedItems`): a Core name of the module, and the name of a copy a
+-- pass made (`isCopyName`).  A unit that names such a copy holds it in its own
+-- program, so it reads it as it reads any other name (`namesRead`); told with
+-- the rest, a copy an edited body gains or loses would hand every unit that
+-- sees the module something else.  A row under any other name is told with
+-- the rest, and so is all `core` tells.
+toldByName : String -> String -> Bool
+toldByName mid =
+  if mid == "core" then
+    _ => False
+  else
+    let own = ownedBy mid
+    name => own name || isCopyName name
+
+-- Whether [name] has the shape of the name of a copy a pass made: no source
+-- writes a `$`, and no module owns the name.  A local a pass named has the
+-- shape too, and no unit tells anything under it.
+isCopyName : String -> Bool
+isCopyName name = contains "$" name && not (isOwnedName name)
 
 -- Whether [name] has the shape of a Core name some module owns.
 isOwnedName : String -> Bool
@@ -725,8 +751,8 @@ restRows owned rows =
         rows.urUnfoldings,
   }
 
--- What a unit tells of each function and value [owned] holds, under
--- `rowRead`: its binding row, its unfolding and its emitter facts; and of each
+-- What a unit tells of each function and value [owned] holds
+-- (`toldByName`), under `rowRead`: its binding row, its unfolding and its emitter facts; and of each
 -- symbol it exports, under `symbolRead`: its prototype.  A unit is lowered
 -- against the row and the facts of a name where its program holds the name,
 -- and declares a symbol where its text names it.
@@ -1346,17 +1372,24 @@ emitFrom run n ((mid, decls) :: rest) state =
             (emitFrom run (n + 1) rest)
             ready
 
--- The modules the unit [mid] sees, itself last.  Their order is a function of
--- the closure alone (`UnitRun.runSorted`): the order the program loaded them
--- in would let an import added elsewhere reorder what a stored unit was
--- lowered from.  The entry takes the load order, which is the order the
--- initialisers run in.
+-- The modules the unit [mid] sees: the prelude, the others by id, then itself.
+-- The order is a function of which modules they are and of nothing else, so
+-- an import added to one of them, which a unit that already saw the module it
+-- names is not keyed on, leaves what the unit is lowered from as it was.  The
+-- entry takes the load order, which is the order the initialisers run in.
 visibleTo : UnitRun -> String -> List (String, List Decl)
 visibleTo run mid =
   let seen = optionOr omEmpty (omLookup mid run.runClosures)
-  filter
-    ((other, _) => omHasKey other seen)
-    (if mid == run.runEntry then run.runUnits else run.runSorted)
+  if mid == run.runEntry then
+    filter ((other, _) => omHasKey other seen) run.runUnits
+  else
+    let others =
+      filter
+        ((other, _) => other /= mid && other /= "core" && omHasKey other seen)
+        run.runSorted
+    filter ((other, _) => other == "core" && mid /= "core") run.runSorted
+      ++ sortOn fst others
+      ++ filter ((other, _) => other == mid) run.runSorted
 
 -- [state] with what each of the units [mids] hands on, read from the store
 -- where the run has not lowered or read it yet.
@@ -1634,8 +1667,8 @@ lowering run mid decls visible state imported =
               lwBinders = binders,
             }
 
--- The Core names of other modules that the lowering of a unit could have read
--- a row or an emitter fact of.  Every reader of those asks by a name its
+-- The Core names of other modules, and the names of copies a pass made, that
+-- the lowering of a unit could have read a row or an emitter fact of.  Every reader of those asks by a name its
 -- program holds, so they are the names the unit's program held before the
 -- passes, after the optimising ones and at the end ([programs]), those in the
 -- bodies of other units it read ([binds], [entries]), the binders the renaming
@@ -1672,7 +1705,7 @@ namesRead unfoldings programs binds entries binders =
   each ofEntry entries
   each (name => insertInPlace name () seen) binders
   forwarded unfoldings seen
-  sort (filter isOwnedName (hashKeys seen))
+  sort (filter (name => isOwnedName name || isCopyName name) (hashKeys seen))
 
 -- [seen] with the head of every unfolding of [unfoldings] whose target it
 -- holds: a top-level binding's name, an impl entry's method.
@@ -1748,7 +1781,7 @@ readAlone : OrdMap Unit ->
   (String, UnitOut) ->
   UnitOut
 readAlone names symbols binders (owner, out) =
-  let owned = ownedBy owner
+  let owned = toldByName owner
   let read = name => not (owned name) || omHasKey name names
   let rows = out.outRows
   UnitOut {
@@ -1841,7 +1874,7 @@ lowerOne run n (mid, decls) visible weak next state =
         let isStored = isSome key || isRoundTrip ()
         let rowsText = if isStored then encodeUnitRows (canonical rows) else ""
         let factsText = if isStored then encodeUnitFacts told else ""
-        let owned = ownedBy mid
+        let owned = toldByName mid
         let handed = Handed {
           handedDigest =
             restDigest
@@ -2020,7 +2053,10 @@ data UnitRecord = UnitRecord {
   recSource : String,
   recKey : String,
   recIface : String,
+  -- The digest of the modules the module's source imports (`importsDigest`).
   recImports : String,
+  -- The digest of the modules the unit sees (`seesDigest`).
+  recSees : String,
   recIdentity : String,
   -- The digest of the module's surface (`surfaceDigest`); empty for the
   -- prelude's unit, which the loader does not hand over.
@@ -2042,7 +2078,7 @@ data ProgramRecord = ProgramRecord {
 }
 
 recordMagic : String
-recordMagic = "mdk-prog-3"
+recordMagic = "mdk-prog-4"
 
 -- The record file and the entry's IR file of the program whose units are
 -- [mids], in order, under the configuration [keyConfig], whose entry the
@@ -2063,6 +2099,15 @@ recordFiles store keyConfig srcName files mids =
           ++ mids))
   ("\{store.storeDir}/prog-\{id}.rec", "\{store.storeDir}/prog-\{id}.ll")
 
+-- The file that names the modules, in order, of the last emission of the
+-- entry [srcName] under [keyConfig], whatever they were: what a run whose
+-- modules have no record says of them is read from it.
+lastPath : UnitStore -> String -> String -> String
+lastPath store keyConfig srcName =
+  let id =
+    sha256Hex (joinNl [recordMagic, store.storeCompiler, keyConfig, srcName])
+  "\{store.storeDir}/prog-last-\{id}.mids"
+
 -- The digest of what another module reads of the declarations [decls] of
 -- [mid] as the loader parsed them, without the signatures that stand alone
 -- (`frontend.observed_decls.observedParts`): every declaration but the body
@@ -2078,6 +2123,11 @@ surfaceDigest among mid decls =
 -- The digest of the modules [decls] imports.
 importsDigest : List Decl -> String
 importsDigest decls = sha256Hex (joinNl (useModuleIds decls))
+
+-- The digest of the modules [mid] sees among [closures] (`importClosures`).
+seesDigest : OrdMap (OrdMap Unit) -> String -> String
+seesDigest closures mid =
+  sha256Hex (joinNl (omKeys (optionOr omEmpty (omLookup mid closures))))
 
 -- The digest of the ids [identity] gives the types and the file of [mid], and
 -- of the type names [mid] adds to the names the identity is planned over.
@@ -2111,6 +2161,7 @@ encodeRecord record =
           u.recKey,
           u.recIface,
           u.recImports,
+          u.recSees,
           u.recIdentity,
           u.recSurface,
         ])
@@ -2147,13 +2198,14 @@ decodeRecord text = match map (split "\t") (filter (/= "") (lines text))
     let units =
       flatMap
         (row => match row
-          ["U", mid, src, key, iface, imports, identity, surface] => [
+          ["U", mid, src, key, iface, imports, sees, identity, surface] => [
             UnitRecord {
               recMid = mid,
               recSource = src,
               recKey = key,
               recIface = iface,
               recImports = imports,
+              recSees = sees,
               recIdentity = identity,
               recSurface = surface,
             },
@@ -2203,7 +2255,8 @@ saveRecord run state = match run.runStore
         last
     let parsed =
       fold (acc (mid, decls) => omInsert mid decls acc) omEmpty run.runParsed
-    let rows = filterMap (unitRecordOf run store state known parsed) others
+    let sees = importClosures run.runEntry run.runParsed
+    let rows = filterMap (unitRecordOf run store state known parsed sees) others
     match movedSince last rows
       Some said => ePutStrLn said
       None => ()
@@ -2264,9 +2317,10 @@ unitRecordOf : UnitRun ->
   UnitState ->
   OrdMap String ->
   OrdMap (List Decl) ->
+  OrdMap (OrdMap Unit) ->
   (String, List Decl) ->
   Option UnitRecord
-unitRecordOf run store state known parsed (mid, decls) = match (
+unitRecordOf run store state known parsed sees (mid, decls) = match (
   omLookup mid store.storeSources,
   omLookup mid state.stStored,
   omLookup mid state.stIfaces,
@@ -2276,7 +2330,8 @@ unitRecordOf run store state known parsed (mid, decls) = match (
     recSource = source,
     recKey = key,
     recIface = iface,
-    recImports = importsDigest decls,
+    recImports = importsDigest (optionOr decls (omLookup mid parsed)),
+    recSees = seesDigest sees mid,
     recIdentity = identityDigest run.runIdentity run.runFiles mid decls,
     recSurface = match (omLookup "\{mid}=\{source}" known, omLookup mid parsed)
       (Some surface, _) => surface
@@ -2294,13 +2349,10 @@ writeRecord : UnitStore ->
   Option String ->
   <IO> Unit
 writeRecord store keyConfig srcName record entryIr =
+  let mids =
+    map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry]
   let (recPath, llPath) =
-    recordFiles
-      store
-      keyConfig
-      srcName
-      record.prFiles
-      (map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry])
+    recordFiles store keyConfig srcName record.prFiles mids
   match encodeRecord record
     None => ()
     Some body =>
@@ -2309,7 +2361,10 @@ writeRecord store keyConfig srcName record entryIr =
           ((match entryIr
               Some text => [(llPath, text)]
               None => [])
-            ++ [(recPath, body)]))
+            ++ [
+              (recPath, body),
+              (lastPath store keyConfig srcName, joinNl mids ++ "\n"),
+            ]))
 
 -- What a run can emit from the record of an earlier emission of its modules:
 -- the store, the record, the entry's recorded IR, the configuration the record
@@ -2321,6 +2376,10 @@ export data PartPlan = PartPlan {
   ppKeyConfig : String,
   ppSource : String,
   ppChanged : List String,
+  -- When a changed module imports other modules than recorded, each changed
+  -- module with its `importsDigest` and `seesDigest` now: one that imports
+  -- what it did may see other modules through one that does not.
+  ppLinks : List (String, String, String),
 }
 
 -- Whether no unit of the program of [plan] changed since its record.
@@ -2397,7 +2456,27 @@ planIn store keyConfig srcName files mods =
   match (map decodeRecord (readFile recPath), readFile llPath)
     (Ok (Some record), Ok entryText) if record.prFiles == files =>
       planAgainst store keyConfig srcName mods mids record entryText
-    _ => None
+    _ =>
+      match readFile (lastPath store keyConfig srcName)
+        Ok text => wholeSaid (otherModules (fileLines text) mids)
+        Err _ => ()
+      None
+
+-- How the modules [now] differ from [last], those of the last emission of the
+-- same entry, when no record is of them.
+otherModules : List String -> List String -> String
+otherModules last now =
+  let before = omFromNames last omEmpty
+  let after = omFromNames now omEmpty
+  let new = filter (mid => not (omHasKey mid before)) now
+  let gone = filter (mid => not (omHasKey mid after)) last
+  if isEmpty new && isEmpty gone then
+    if last == now then
+      "the record of the last emission cannot be read, or is of other files"
+    else
+      "its modules are not in the order of the last emission"
+  else
+    "its modules are not those of the last emission; new: \{someOf new}; gone: \{someOf gone}"
 
 planAgainst : UnitStore ->
   String ->
@@ -2427,6 +2506,34 @@ planAgainst store keyConfig srcName mods mids record entryText =
           ((mid, _, decls) =>
             mid == u.recMid && surfaceDigest among mid decls == u.recSurface)
           mods
+  let written =
+    fold (acc (mid, _, decls) => omInsert mid decls acc) omEmpty mods
+  let relinked =
+    filter
+      ((u : UnitRecord) =>
+        any (== u.recMid) changed
+          && map importsDigest (omLookup u.recMid written) /= Some u.recImports)
+      record.prUnits
+  -- A module that imports another module than it did is seen by units that
+  -- may now see that module too, and each such unit's key holds the modules
+  -- it sees.
+  let closures =
+    if isEmpty relinked then
+      omEmpty
+    else
+      importClosures record.prEntry (map ((mid, _, decls) => (mid, decls)) mods)
+  let seeingMore =
+    if isEmpty relinked then
+      []
+    else
+      filterMap
+        ((u : UnitRecord) =>
+          if any (== u.recMid) changed
+            || seesDigest closures u.recMid == u.recSees then
+            None
+          else
+            Some u.recMid)
+        record.prUnits
   let unmet =
     if recorded ++ [record.prEntry] /= mids then
       Some "its modules are not those of the last emission"
@@ -2441,6 +2548,9 @@ planAgainst store keyConfig srcName mods mids record entryText =
     else if not (all sameSurface record.prUnits) then
       Some
         "\{someOf (map (u => (u : UnitRecord).recMid) (filter (u => not (sameSurface u)) record.prUnits))} changed in more than function bodies and signatures"
+    else if not (isEmpty seeingMore) then
+      Some
+        "\{someOf (map (u => (u : UnitRecord).recMid) relinked)} imports other modules, and \{someOf seeingMore} see other modules for it"
     else if sha256Hex entryText /= record.prEntryIr
       || not
         (all
@@ -2462,6 +2572,21 @@ planAgainst store keyConfig srcName mods mids record entryText =
       ppKeyConfig = keyConfig,
       ppSource = srcName,
       ppChanged = changed,
+      ppLinks =
+        if isEmpty relinked then
+          []
+        else
+          filterMap
+            ((u : UnitRecord) =>
+              if any (== u.recMid) changed then
+                Some (
+                  u.recMid,
+                  importsDigest (optionOr [] (omLookup u.recMid written)),
+                  seesDigest closures u.recMid,
+                )
+              else
+                None)
+            record.prUnits,
     }
 
 -- The text of an entry whose import closure is that of the units of [plan]
@@ -2709,9 +2834,8 @@ partFrom run plan pending start = go pending start []
         stageExit 1
     go ((mid, decls) :: rest) state0 asked =
       match find ((u : UnitRecord) => u.recMid == mid) plan.ppRecord.prUnits
-        Some recorded if importsDigest decls == recorded.recImports
-          && identityDigest run.runIdentity run.runFiles mid decls
-            == recorded.recIdentity =>
+        Some recorded if identityDigest run.runIdentity run.runFiles mid decls
+          == recorded.recIdentity =>
           let visible = visibleTo run mid
           -- The record gives a kept unit's key, and its file its bodies.
           let state =
@@ -2741,10 +2865,7 @@ partFrom run plan pending start = go pending start []
                   gaveUp run.runDir "the store does not hold what \{mid} sees"
                 Ok ready => lowerOne run 0 (mid, decls) visible weak next ready
             _ => gaveUp run.runDir "\{mid} is lowered under no key"
-        _ =>
-          gaveUp
-            run.runDir
-            "\{mid} imports other modules or declares other types than recorded"
+        _ => gaveUp run.runDir "\{mid} declares other types than recorded"
 
 -- The units the part does not lower that read a name the changed unit tells
 -- otherwise under the key [was] than under [now]: the key of every other such
@@ -2810,10 +2931,17 @@ finishPart run plan state =
         omLookup u.recMid plan.ppStore.storeSources,
         omLookup u.recMid state.stStored,
       )
-        (Some source, Some key) if any (== u.recMid) plan.ppChanged => { u |
-          recSource = source,
-          recKey = key,
-        }
+        (Some source, Some key) if any
+          (== u.recMid)
+          plan.ppChanged =>
+          match find ((mid, _, _) => mid == u.recMid) plan.ppLinks
+            Some (_, imports, sees) => { u |
+              recSource = source,
+              recKey = key,
+              recImports = imports,
+              recSees = sees,
+            }
+            None => { u | recSource = source, recKey = key }
         _ => u)
       record.prUnits
   match writePartManifest run.runDir plan state.stStored

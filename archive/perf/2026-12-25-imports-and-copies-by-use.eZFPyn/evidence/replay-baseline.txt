@@ -1,0 +1,189 @@
+== 408dda15f test: a file's one merged probe is built, not refused and rebuilt per arm
+  files: entries/entry_support.mdk tools/native_probe.mdk 
+  (parent:  408dda15f.parent rc=0 323.2 G)
+  408dda15f rc=0 31.5 G
+    units: entries.entry_support, tools.native_probe changed since the last emission, and no other unit is lowered again
+  units lowered: 2
+== d605e8ae5 inline: a binder an inlining leaves cannot capture a later read
+  files: ir/core_ir_lower.mdk ir/core_opt_inline.mdk 
+  (parent:  d605e8ae5.parent rc=0 268.3 G)
+  d605e8ae5 rc=0 102.1 G
+    units: the whole program is emitted: ir.core_opt_inline changed in more than function bodies and signatures
+    units: 53 of 461 have another key than at the last emission; another source: ir.core_opt_inline, ir.core_ir_lower; another interface digest: ir.core_opt_inline
+  units lowered: 53
+== 1d3731375 backend: native and wasm lower a Float literal pattern
+  files: backend/llvm_emit.mdk backend/wasm_emit.mdk 
+  (parent:  1d3731375.parent rc=0 4.2 G)
+  1d3731375 rc=0 29.0 G
+    units: backend.llvm_emit, backend.wasm_emit changed since the last emission, and no other unit is lowered again
+  units lowered: 2
+== fae5b05c0 perf(units): a unit's key holds what it read of each function
+  files: backend/llvm_emit.mdk frontend/observed_decls.mdk ir/core_ir.mdk ir/core_ir_lower.mdk ir/core_opt_unfold.mdk tools/emit_units.mdk 
+  (parent:  fae5b05c0.parent rc=0 118.8 G)
+  fae5b05c0 rc=0 134.8 G
+  units lowered: 120
+== 4cfefe5dc perf(units): the read check in the nightly unit gate, a test the mention answers decide, s
+  files: tools/emit_units.mdk 
+  (parent:  4cfefe5dc.parent rc=0 219.4 G)
+  4cfefe5dc rc=0 33.0 G
+    units: tools.emit_units changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== ad233f870 mcp: a compiler that starts reads the index the last one kept
+  files: tools/agent_symbols.mdk tools/index_entry.mdk tools/index_store.mdk tools/index_wire.mdk tools/mcp.mdk tools/packed_index.mdk tools/source_tokens.mdk 
+  (parent:  ad233f870.parent rc=0 119.6 G)
+  ad233f870 rc=0 68.7 G
+  units lowered: 21
+== ad04a3b07 externs: `medaka test --native` refuses an extern with no binding for this host, at its de
+  files: driver/build_cmd.mdk tools/probe_backend.mdk 
+  (parent:  ad04a3b07.parent rc=0 229.0 G)
+  ad04a3b07 rc=0 72.0 G
+    units: the whole program is emitted: driver.build_cmd, tools.probe_backend changed in more than function bodies and signatures
+    units: 24 of 461 have another key than at the last emission; another source: driver.build_cmd, tools.probe_backend; another interface digest: driver.build_cmd, tools.probe_backend
+  units lowered: 24
+== 20491405b types: one name written as an effect row and as a type in one signature is T-EFFECT-KIND-M
+  files: DIAGNOSTIC-CODES-DESIGN.md types/tc_decls.mdk types/tc_decls_types.mdk types/tc_diag_text.mdk types/tc_effects.mdk types/tc_global.mdk 
+  (parent:  20491405b.parent rc=0 4.2 G)
+  20491405b rc=0 176.9 G
+    units: the whole program is emitted: types.tc_diag_text hands every unit that sees it something else
+    units: 165 of 461 have another key than at the last emission; another source: types.tc_diag_text, types.tc_decls_types, types.tc_decls, types.tc_effects, types.tc_global; another interface digest: types.tc_diag_text, types.tc_decls_types, types.tc_decls, types.tc_global
+  units lowered: 165
+== 63133dba1 targets: a program that reaches `args` or `exit` is refused for a host that runs no proces
+  files: backend/extern_catalog.mdk tools/mcp_identity.mdk tools/target_check.mdk types/target_profile.mdk 
+  (parent:  63133dba1.parent rc=0 4.2 G)
+  63133dba1 rc=0 186.3 G
+    units: the whole program is emitted: types.target_profile, tools.target_check, tools.mcp_identity changed in more than function bodies and signatures
+    units: 196 of 461 have another key than at the last emission; another source: backend.extern_catalog, types.target_profile, tools.target_check, tools.mcp_identity; another interface digest: types.target_profile, tools.target_check, tools.mcp_identity
+  units lowered: 196
+== d2bcb624f fetch: the files of a cache entry are read-only
+  files: tools/fetch_cmd.mdk 
+  (parent:  d2bcb624f.parent rc=0 4.2 G)
+  d2bcb624f rc=0 11.4 G
+    units: tools.fetch_cmd changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== 1e7cec5a9 types: MEDAKA_TC_TRACE=1 names the pass and binding that recorded each type error
+  files: support/stage_count.mdk types/tc_diag.mdk types/tc_module.mdk 
+  (parent:  1e7cec5a9.parent rc=0 4.2 G)
+  1e7cec5a9 rc=0 225.5 G
+    units: the whole program is emitted: types.tc_diag, types.tc_module changed in more than function bodies and signatures
+    units: 241 of 461 have another key than at the last emission; another source: support.stage_count, types.tc_diag, types.tc_module; another interface digest: support.stage_count, types.tc_diag, types.tc_module
+  units lowered: 241
+== 2bd307872 writers: `fmt --write`, `lint --fix`, `codemod --write` and the MCP writers replace a file
+  files: driver/medaka_cli.mdk support/ARCHITECTURE.md support/pinned_paths.mdk support/replace_file.mdk tools/add_cmd.mdk tools/lint_cmd.mdk tools/mcp.mdk tools/mcp_edits.mdk 
+  (parent:  2bd307872.parent rc=0 4.2 G)
+  2bd307872 rc=0 63.4 G
+  units lowered: 12
+== a4758ee0a cli: under `--json`, a program that cannot be read, parsed or loaded is one JSON document 
+  files: driver/diagnostics.mdk driver/front_gate.mdk driver/medaka_cli.mdk tools/lint_walk.mdk tools/run_cmd.mdk tools/test_record.mdk 
+  (parent:  a4758ee0a.parent rc=0 4.2 G)
+  a4758ee0a rc=0 78.3 G
+    units: the whole program is emitted: the entry driver.medaka_cli changed
+    units: 14 of 462 have another key than at the last emission; another source: driver.diagnostics, driver.front_gate, tools.run_cmd, tools.test_record, tools.lint_walk; another interface digest: tools.test_record
+  units lowered: 14
+== 4ce4a78dc wasm: delete the untyped emission lane
+  files: backend/trmc_analysis.mdk entries/oracle_multicall.mdk entries/wasm_emit_main.mdk entries/wasm_emit_typed_main.mdk ir/core_ir_lower.mdk tools/gate_cmd.mdk 
+  (parent:  4ce4a78dc.parent rc=0 4.2 G)
+  4ce4a78dc rc=0 103.0 G
+    units: the whole program is emitted: ir.core_ir_lower changed in more than function bodies and signatures
+    units: 51 of 462 have another key than at the last emission; another source: backend.trmc_analysis, ir.core_ir_lower, tools.gate_cmd; another interface digest: ir.core_ir_lower
+  units lowered: 51
+== 2164e4618 perf(units): the record takes a signature that stands alone; an import lists what another 
+  files: frontend/observed_decls.mdk tools/emit_units.mdk 
+  (parent:  2164e4618.parent rc=0 4.2 G)
+  2164e4618 rc=0 85.3 G
+    units: the whole program is emitted: frontend.observed_decls changed in more than function bodies and signatures
+    units: 39 of 460 have another key than at the last emission; another source: frontend.observed_decls, tools.emit_units; another interface digest: frontend.observed_decls
+  units lowered: 39
+== 4df37247c run --policy: fixes from the second review of the wave
+  files: support/char.mdk tools/run_policy.mdk 
+  (parent:  4df37247c.parent rc=0 184.8 G)
+  4df37247c rc=0 83.1 G
+    units: the whole program is emitted: tools.run_policy changed in more than function bodies and signatures
+    units: 39 of 460 have another key than at the last emission; another source: support.char, tools.run_policy; another interface digest: tools.run_policy
+  units lowered: 39
+== d75f47aaf llvm: a match re-tests a unit literal pattern
+  files: backend/llvm_emit.mdk 
+  (parent:  d75f47aaf.parent rc=0 50.6 G)
+  d75f47aaf rc=0 22.4 G
+    units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== 290a5250e llvm: a clause parameter's name is one no program can write
+  files: backend/llvm_emit.mdk 
+  (parent:  290a5250e.parent rc=0 4.2 G)
+  290a5250e rc=0 22.4 G
+    units: backend.llvm_emit changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== 4aaabb4cd static args: a copy is keyed by its value's dictionaries and error sites
+  files: ir/core_ir_sexp.mdk ir/core_opt_static_args.mdk 
+  (parent:  4aaabb4cd.parent rc=0 4.2 G)
+  4aaabb4cd rc=0 99.6 G
+    units: the whole program is emitted: ir.core_opt_static_args changed in more than function bodies and signatures
+    units: 52 of 461 have another key than at the last emission; another source: ir.core_ir_sexp, ir.core_opt_static_args; another interface digest: ir.core_opt_static_args
+  units lowered: 52
+== 1b415ab30 wasm: a list builder under local values runs in constant stack
+  files: backend/wasm_emit.mdk 
+  (parent:  1b415ab30.parent rc=0 4.2 G)
+  1b415ab30 rc=0 19.9 G
+    units: backend.wasm_emit changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== 0cb3d7bcb units: the prelude's interface digest does not count the program's ids
+  files: tools/emit_units.mdk 
+  (parent:  0cb3d7bcb.parent rc=0 4.2 G)
+  0cb3d7bcb rc=0 52.1 G
+    units: the whole program is emitted: tools.emit_units changed in more than function bodies and signatures
+    units: 2 of 461 have another key than at the last emission; another source: tools.emit_units; another interface digest: tools.emit_units
+  units lowered: 2
+== d0bbd2b6a typecheck: an Async main's payload is judged where main is written
+  files: driver/main_autoprint.mdk tools/run_drive.mdk types/entry_outcome.mdk types/typecheck.mdk 
+  (parent:  d0bbd2b6a.parent rc=0 4.2 G)
+  d0bbd2b6a rc=0 140.5 G
+  units lowered: 141
+== ef982bcb6 check-policy: --allow reads a value as a manifest writes it
+  files: tools/check_policy.mdk 
+  (parent:  ef982bcb6.parent rc=0 4.2 G)
+  ef982bcb6 rc=0 83.6 G
+    units: the whole program is emitted: tools.check_policy changed in more than function bodies and signatures
+    units: 39 of 460 have another key than at the last emission; another source: tools.check_policy; another interface digest: tools.check_policy
+  units lowered: 39
+== ede51e895 mcp: a compiler built again reads the index when its index code is the same
+  files: driver/diagnostics.mdk driver/loader.mdk driver/medaka_cli.mdk driver/source_stamp.mdk frontend/ast.mdk tools/agent_symbols.mdk tools/index_maker.mdk tools/index_store.mdk tools/mcp_navigation.mdk tools/refindex.mdk types/tc_elab.mdk types/tc_module.mdk types/tc_occurrence.mdk 
+  (parent:  ede51e895.parent rc=0 113.7 G)
+  ede51e895 rc=0 184.2 G
+  units lowered: 151
+== efa028aca perf(units): the body of a constant is no part of what its importers are keyed on
+  files: frontend/observed_decls.mdk 
+  (parent:  efa028aca.parent rc=0 190.4 G)
+  efa028aca rc=0 83.7 G
+    units: the whole program is emitted: frontend.observed_decls changed in more than function bodies and signatures
+    units: 39 of 464 have another key than at the last emission; another source: frontend.observed_decls; another interface digest: frontend.observed_decls
+  units lowered: 39
+== 01be9927b check-policy: --allow reads a Product label's table of axes
+  files: tools/check_policy.mdk 
+  (parent:  01be9927b.parent rc=0 151.3 G)
+  01be9927b rc=0 24.5 G
+    units: tools.check_policy changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== d7b87d962 emit: a write barrier after setRef and arraySetUnsafe; the program announces it
+  files: backend/llvm_emit.mdk backend/llvm_preamble.mdk 
+  (parent:  d7b87d962.parent rc=0 172.2 G)
+  d7b87d962 rc=0 23.0 G
+    units: backend.llvm_preamble, backend.llvm_emit changed since the last emission, and no other unit is lowered again
+  units lowered: 2
+== 1ccbee1ea test: the TMC census compares source names, not inlining numbers; a wasm probe is not held
+  files: tools/probe_backend.mdk 
+  (parent:  1ccbee1ea.parent rc=0 235.2 G)
+  1ccbee1ea rc=0 29.3 G
+    units: tools.probe_backend changed since the last emission, and no other unit is lowered again
+  units lowered: 1
+== ebe7ca08e mcp: a file added or removed indexes the files it changes the reading of
+  files: tools/agent_symbols.mdk tools/index_entry.mdk tools/index_store.mdk tools/refindex.mdk 
+  (parent:  ebe7ca08e.parent rc=0 15.5 G)
+  ebe7ca08e rc=0 69.9 G
+    units: the whole program is emitted: tools.refindex, tools.index_entry, tools.agent_symbols changed in more than function bodies and signatures
+    units: 17 of 465 have another key than at the last emission; another source: tools.refindex, tools.index_entry, tools.index_store, tools.agent_symbols; another interface digest: tools.refindex, tools.index_entry, tools.agent_symbols
+  units lowered: 17
+== bfb920bab emit: the store barrier is one call, with no test in the IR
+  files: backend/llvm_emit.mdk backend/llvm_preamble.mdk 
+  (parent:  bfb920bab.parent rc=0 50.4 G)
+  bfb920bab rc=0 23.0 G
+    units: backend.llvm_preamble, backend.llvm_emit changed since the last emission, and no other unit is lowered again
+  units lowered: 2

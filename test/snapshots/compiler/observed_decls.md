@@ -1,5 +1,5 @@
 # META
-source_lines=281
+source_lines=307
 stages=DESUGAR,MARK
 # SOURCE
 -- What another module reads of a module's declarations, as text: the part of a
@@ -13,7 +13,8 @@ import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
 import frontend.marker.{declRefs}
 import frontend.visibility.{directIn, nsValues}
-import support.char.{isLower}
+import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
+import support.char.{isLower, isUpper}
 import support.ordmap.{
   OrdMap, omFromNames, omEmpty, omHasKey, omInsert, omKeys, omLookup
 }
@@ -35,8 +36,8 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- parameters, of a `test` and of a `prop`.  Of the names
 -- the module does not export it reads those a body it reads mentions
 -- (`readByImporters`), unless it is the module's test sibling, which reads
--- them all (`readWhole`).  Of the functions an import lists it reads those a
--- declaration it reads writes (`importsRead`).
+-- them all (`readWhole`).  Of the names an import lists one by one it reads
+-- those a declaration it reads writes (`importsRead`).
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
 observedDecls among mid decls =
@@ -56,57 +57,82 @@ readDecls among mid decls =
   else
     readByImporters observed)
 
--- [decls] with each import that is not re-exported listing, of its functions
--- and values, those another of [decls] writes.  A module's import says to
--- another module which modules it sees and how the names in the declarations
--- read of it resolve; a function it imports for the bodies nobody else reads
--- is neither.  A type, a constructor, an interface and an effect label stay
--- listed, written or not: what a member so spelled brings is decided by what
--- the imported module exports (`frontend.visibility.expandMemberNames`).
+-- [decls] with each import that is not re-exported listing, of the names it
+-- gives one by one, those another of [decls] writes, and without an import of
+-- names that is left with none.  A module's import says to another module how
+-- the names in the declarations read of it resolve; a function or a type it
+-- imports for the bodies nobody else reads says nothing.  Which modules it
+-- sees is no part of that: a reader is keyed on the modules it sees by their
+-- names (`driver.interface_files.observedFileKeys`,
+-- `tools.emit_units.weakKey`).  A member written `T(..)` stays listed, written
+-- or not: the constructors it brings are decided by what the imported module
+-- exports (`frontend.visibility.expandMemberNames`).  An import whose
+-- qualifier a declaration writes stays, with the members left.
 importsRead : List Decl -> List Decl
 importsRead decls =
-  let listed = flatMap listedFunctions decls
-  if isEmpty listed then
+  let asked = flatMap listedNames decls
+  if isEmpty asked then
     decls
   else
+    let others = filter (decl => not (isImport decl)) decls
     let written =
-      atomsAmong
-        (omFromNames listed omEmpty)
-        (declsSExp (filter (decl => isEmpty (listedFunctions decl)) decls))
-        omEmpty
-    map
+      atomsAmong (omFromNames asked omEmpty) (declsSExp others) omEmpty
+    let qualifiers = omFromNames (usedQualifiers decls) omEmpty
+    filterMap
       (decl => match decl
         DUse False (UseGroup path members) loc =>
-          DUse
-            False
-            (UseGroup
-              path
-              (filter
-                (member => match functionListed member
-                  Some name => omHasKey name written
-                  None => True)
-                members))
-            loc
-        _ => decl)
+          let read =
+            filter
+              (member => match nameListed member
+                Some name => omHasKey name written
+                None => True)
+              members
+          if isEmpty read
+            && not (isEmpty members)
+            && not (qualifierWritten qualifiers (UseGroup path members)) then
+            None
+          else
+            Some (DUse False (UseGroup path read) loc)
+        _ => Some decl)
       decls
 
--- The functions and values a private import of names lists, each under the
--- name the module writes it by.
-listedFunctions : Decl -> List String
-listedFunctions (DUse False (UseGroup _ members) _) =
-  filterMap functionListed members
-listedFunctions _ = []
+isImport : Decl -> Bool
+isImport decl = match bareDecl decl
+  DUse _ _ _ => True
+  _ => False
 
-functionListed : UseMember -> Option String
-functionListed (UseMember name False _ alias) =
+-- Whether [path] derives a qualifier among [qualifiers].
+qualifierWritten : OrdMap Unit -> UsePath -> Bool
+qualifierWritten qualifiers path = match derivedQualifier path
+  Some q => omHasKey q qualifiers
+  None => False
+
+-- The names a private import of names gives one by one, each as the module
+-- writes it: a function or a value, and a type, an interface or an effect
+-- label listed without `(..)`.
+listedNames : Decl -> List String
+listedNames (DUse False (UseGroup _ members) _) = filterMap nameListed members
+listedNames _ = []
+
+nameListed : UseMember -> Option String
+nameListed (UseMember name False _ alias) =
   let local = optionOr name alias
-  if isLowerInitial name && isLowerInitial local then Some local else None
-functionListed _ = None
+  if isLowerInitial name && isLowerInitial local
+    || isUpperInitial name && isUpperInitial local then
+    Some local
+  else
+    None
+nameListed _ = None
 
 isLowerInitial : String -> Bool
 isLowerInitial name =
   let chars = stringToChars name
   arrayLength chars > 0 && isLower (arrayGetUnsafe 0 chars)
+
+isUpperInitial : String -> Bool
+isUpperInitial name =
+  let chars = stringToChars name
+  arrayLength chars > 0 && isUpper (arrayGetUnsafe 0 chars)
 
 -- [found] with each atom of [tree] that [asked] holds.
 atomsAmong : OrdMap Unit -> SExp -> OrdMap Unit -> OrdMap Unit
@@ -290,7 +316,8 @@ isNumber text = isSome (stringToInt text)
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isLower" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isLower" false) (mem "isUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DTypeSig true "observedDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
@@ -298,15 +325,21 @@ isNumber text = isSome (stringToInt text)
 (DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "readDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "signedName")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "plainlySigned")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "observed") (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "observedDecl") (EVar "signed")) (EVar "plain"))) (EApp (EApp (EVar "zipDecls") (EVar "decls")) (EApp (EApp (EVar "declHeads") (ELam (PWild) (EVar "True"))) (EVar "decls"))))) (DoExpr (EApp (EVar "importsRead") (EIf (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid")) (EVar "observed") (EApp (EVar "readByImporters") (EVar "observed")))))))
 (DTypeSig false "importsRead" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "importsRead" ((PVar "decls")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EVar "flatMap") (EVar "listedFunctions")) (EVar "decls"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "listed")) (EVar "decls") (EBlock (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "listed")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "isEmpty") (EApp (EVar "listedFunctions") (EVar "decl"))))) (EVar "decls")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EApp (EApp (EVar "filter") (ELam ((PVar "member")) (EMatch (EApp (EVar "functionListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written"))) (arm (PCon "None") () (EVar "True"))))) (EVar "members")))) (EVar "loc"))) (arm PWild () (EVar "decl"))))) (EVar "decls"))))))))
-(DTypeSig false "listedFunctions" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "listedFunctions" ((PCon "DUse" (PCon "False") (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EVar "filterMap") (EVar "functionListed")) (EVar "members")))
-(DFunDef false "listedFunctions" (PWild) (EListLit))
-(DTypeSig false "functionListed" (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "functionListed" ((PCon "UseMember" (PVar "name") (PCon "False") PWild (PVar "alias"))) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isLowerInitial") (EVar "name")) (EApp (EVar "isLowerInitial") (EVar "local"))) (EApp (EVar "Some") (EVar "local")) (EVar "None")))))
-(DFunDef false "functionListed" (PWild) (EVar "None"))
+(DFunDef false "importsRead" ((PVar "decls")) (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EVar "flatMap") (EVar "listedNames")) (EVar "decls"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "asked")) (EVar "decls") (EBlock (DoLet false false (PVar "others") (EApp (EApp (EVar "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "decls"))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "asked")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EVar "others"))) (EVar "omEmpty"))) (DoLet false false (PVar "qualifiers") (EApp (EApp (EVar "omFromNames") (EApp (EVar "usedQualifiers") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EVar "filter") (ELam ((PVar "member")) (EMatch (EApp (EVar "nameListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written"))) (arm (PCon "None") () (EVar "True"))))) (EVar "members"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "read")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "members")))) (EApp (EVar "not") (EApp (EApp (EVar "qualifierWritten") (EVar "qualifiers")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "members"))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "read"))) (EVar "loc"))))))) (arm PWild () (EApp (EVar "Some") (EVar "decl")))))) (EVar "decls"))))))))
+(DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isImport" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DUse" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "qualifierWritten" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UsePath") (TyCon "Bool"))))
+(DFunDef false "qualifierWritten" ((PVar "qualifiers") (PVar "path")) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "omHasKey") (EVar "q")) (EVar "qualifiers"))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "listedNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "listedNames" ((PCon "DUse" (PCon "False") (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EVar "filterMap") (EVar "nameListed")) (EVar "members")))
+(DFunDef false "listedNames" (PWild) (EListLit))
+(DTypeSig false "nameListed" (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "nameListed" ((PCon "UseMember" (PVar "name") (PCon "False") PWild (PVar "alias"))) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (DoExpr (EIf (EBinOp "||" (EBinOp "&&" (EApp (EVar "isLowerInitial") (EVar "name")) (EApp (EVar "isLowerInitial") (EVar "local"))) (EBinOp "&&" (EApp (EVar "isUpperInitial") (EVar "name")) (EApp (EVar "isUpperInitial") (EVar "local")))) (EApp (EVar "Some") (EVar "local")) (EVar "None")))))
+(DFunDef false "nameListed" (PWild) (EVar "None"))
 (DTypeSig false "isLowerInitial" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isLowerInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
+(DTypeSig false "isUpperInitial" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUpperInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
 (DTypeSig false "atomsAmong" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SAtom" (PVar "text")) (PVar "found")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "text")) (EVar "asked")) (EApp (EApp (EApp (EVar "omInsert") (EVar "text")) (ELit LUnit)) (EVar "found")) (EVar "found")))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SList" (PVar "items")) (PVar "found")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "item")) (EApp (EApp (EApp (EVar "atomsAmong") (EVar "asked")) (EVar "item")) (EVar "acc")))) (EVar "found")) (EVar "items")))
@@ -351,7 +384,8 @@ isNumber text = isSome (stringToInt text)
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
-(DUse false (UseGroup ("support" "char") ((mem "isLower" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isLower" false) (mem "isUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DTypeSig true "observedDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
@@ -359,15 +393,21 @@ isNumber text = isSome (stringToInt text)
 (DTypeSig false "readDecls" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "readDecls" ((PVar "among") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "signedName")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "plain") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "plainlySigned")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "observed") (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "observedDecl") (EVar "signed")) (EVar "plain"))) (EApp (EApp (EVar "zipDecls") (EVar "decls")) (EApp (EApp (EVar "declHeads") (ELam (PWild) (EVar "True"))) (EVar "decls"))))) (DoExpr (EApp (EVar "importsRead") (EIf (EApp (EApp (EVar "readWhole") (EVar "among")) (EVar "mid")) (EVar "observed") (EApp (EVar "readByImporters") (EVar "observed")))))))
 (DTypeSig false "importsRead" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
-(DFunDef false "importsRead" ((PVar "decls")) (EBlock (DoLet false false (PVar "listed") (EApp (EApp (EDictApp "flatMap") (EVar "listedFunctions")) (EVar "decls"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "listed")) (EVar "decls") (EBlock (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "listed")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EMethodRef "isEmpty") (EApp (EVar "listedFunctions") (EVar "decl"))))) (EVar "decls")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "member")) (EMatch (EApp (EVar "functionListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written"))) (arm (PCon "None") () (EVar "True"))))) (EVar "members")))) (EVar "loc"))) (arm PWild () (EVar "decl"))))) (EVar "decls"))))))))
-(DTypeSig false "listedFunctions" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "listedFunctions" ((PCon "DUse" (PCon "False") (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EMethodRef "filterMap") (EVar "functionListed")) (EVar "members")))
-(DFunDef false "listedFunctions" (PWild) (EListLit))
-(DTypeSig false "functionListed" (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "functionListed" ((PCon "UseMember" (PVar "name") (PCon "False") PWild (PVar "alias"))) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isLowerInitial") (EVar "name")) (EApp (EVar "isLowerInitial") (EVar "local"))) (EApp (EVar "Some") (EVar "local")) (EVar "None")))))
-(DFunDef false "functionListed" (PWild) (EVar "None"))
+(DFunDef false "importsRead" ((PVar "decls")) (EBlock (DoLet false false (PVar "asked") (EApp (EApp (EDictApp "flatMap") (EVar "listedNames")) (EVar "decls"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "asked")) (EVar "decls") (EBlock (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "decl")) (EApp (EVar "not") (EApp (EVar "isImport") (EVar "decl"))))) (EVar "decls"))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "atomsAmong") (EApp (EApp (EVar "omFromNames") (EVar "asked")) (EVar "omEmpty"))) (EApp (EVar "declsSExp") (EVar "others"))) (EVar "omEmpty"))) (DoLet false false (PVar "qualifiers") (EApp (EApp (EVar "omFromNames") (EApp (EVar "usedQualifiers") (EVar "decls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "decl")) (EMatch (EVar "decl") (arm (PCon "DUse" (PCon "False") (PCon "UseGroup" (PVar "path") (PVar "members")) (PVar "loc")) () (EBlock (DoLet false false (PVar "read") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "member")) (EMatch (EApp (EVar "nameListed") (EVar "member")) (arm (PCon "Some" (PVar "name")) () (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "written"))) (arm (PCon "None") () (EVar "True"))))) (EVar "members"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "read")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "members")))) (EApp (EVar "not") (EApp (EApp (EVar "qualifierWritten") (EVar "qualifiers")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "members"))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EVar "read"))) (EVar "loc"))))))) (arm PWild () (EApp (EVar "Some") (EVar "decl")))))) (EVar "decls"))))))))
+(DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isImport" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DUse" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "qualifierWritten" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UsePath") (TyCon "Bool"))))
+(DFunDef false "qualifierWritten" ((PVar "qualifiers") (PVar "path")) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EApp (EApp (EVar "omHasKey") (EVar "q")) (EVar "qualifiers"))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "listedNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "listedNames" ((PCon "DUse" (PCon "False") (PCon "UseGroup" PWild (PVar "members")) PWild)) (EApp (EApp (EMethodRef "filterMap") (EVar "nameListed")) (EVar "members")))
+(DFunDef false "listedNames" (PWild) (EListLit))
+(DTypeSig false "nameListed" (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "nameListed" ((PCon "UseMember" (PVar "name") (PCon "False") PWild (PVar "alias"))) (EBlock (DoLet false false (PVar "local") (EApp (EApp (EVar "optionOr") (EVar "name")) (EVar "alias"))) (DoExpr (EIf (EBinOp "||" (EBinOp "&&" (EApp (EVar "isLowerInitial") (EVar "name")) (EApp (EVar "isLowerInitial") (EVar "local"))) (EBinOp "&&" (EApp (EVar "isUpperInitial") (EVar "name")) (EApp (EVar "isUpperInitial") (EVar "local")))) (EApp (EVar "Some") (EVar "local")) (EVar "None")))))
+(DFunDef false "nameListed" (PWild) (EVar "None"))
 (DTypeSig false "isLowerInitial" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isLowerInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isLower") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
+(DTypeSig false "isUpperInitial" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isUpperInitial" ((PVar "name")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "stringToChars") (EVar "name"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "chars")) (ELit (LInt 0))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "chars")))))))
 (DTypeSig false "atomsAmong" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SAtom" (PVar "text")) (PVar "found")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "text")) (EVar "asked")) (EApp (EApp (EApp (EVar "omInsert") (EVar "text")) (ELit LUnit)) (EVar "found")) (EVar "found")))
 (DFunDef false "atomsAmong" ((PVar "asked") (PCon "SList" (PVar "items")) (PVar "found")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "item")) (EApp (EApp (EApp (EVar "atomsAmong") (EVar "asked")) (EVar "item")) (EVar "acc")))) (EVar "found")) (EVar "items")))

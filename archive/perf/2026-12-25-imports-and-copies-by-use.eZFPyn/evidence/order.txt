@@ -1,0 +1,15 @@
+The compiler (466 units and the entry) emitted into empty stores, three unit jobs.
+
+ord_emit.sh cli.imp3 bysize   the order by closure size          rc=0 units=466
+ord_emit.sh cli.imp4 byname   the prelude, the others by id      rc=0 units=466
+  unit IR at each place of the two manifests, by bytes: same=466 differ=0; entry same
+
+ord_emit.sh cli.imp6 rc6 MEDAKA_UNIT_READ_CHECK=1   copies told by name, each unit lowered
+  again against only what it read by name             rc=0 units=466
+  unit IR against the byname emission, by bytes: same=466 differ=0
+  reads kept beside the units: 9,147,554 bytes before, 10,969,664 after;
+  lines of the interface files: 47,360 before, 49,545 after
+
+The first run of the read check (cli.imp5, before `namesRead` kept the names of copies):
+  rc=1; unbound variable '$static$f19d64f83a4a89ea$map',
+  '$static$a70598d2dfa4faac$m6172726179__findIndexGo', '$worker$m6a736f6e2e6465636f646572__field'

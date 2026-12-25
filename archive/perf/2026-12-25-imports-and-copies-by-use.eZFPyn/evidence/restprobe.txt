@@ -1,0 +1,29 @@
+  a rc=0
+  b rc=0
+  tools.run_policy.rows same
+  tools.run_policy.facts DIFFERS (2204 -> 2210 bytes)
+  tools.run_policy.observed same
+  tools.run_policy.identity same
+  tools.run_policy.mentioned same
+  support.char.rows same
+  support.char.facts same
+  support.char.observed same
+  support.char.identity same
+  support.char.mentioned same
+  a rc=0
+  b rc=0
+  support.stage_count.rows same
+  support.stage_count.facts DIFFERS (161 -> 209 bytes)
+  support.stage_count.observed same
+  support.stage_count.identity same
+  support.stage_count.mentioned same
+  types.tc_diag.rows same
+  types.tc_diag.facts same
+  types.tc_diag.observed same
+  types.tc_diag.identity same
+  types.tc_diag.mentioned same
+  types.tc_module.rows same
+  types.tc_module.facts same
+  types.tc_module.observed same
+  types.tc_module.identity same
+  types.tc_module.mentioned same
