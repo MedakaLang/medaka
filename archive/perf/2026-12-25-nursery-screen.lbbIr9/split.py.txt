@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""split.py PERF_REPORT_TEXT: group `perf report --sort dso,symbol --stdio` rows into collector parts."""
+import re, sys
+MARK = re.compile(r'^GC_(mark|push|header_cache_miss|find_header|add_to_black_list|is_black_listed|clear_hdr_marks|clear_marks|initiate_gc|stopped_mark|do_local_mark|mark_local|steal_mark|help_marker|return_mark_stack|mark_thread|block_was_dirty|page_was_dirty|set_mark|invalidate|noop)|^clear_marks_for_block|^GC_(with_callee_saves|push_current_stack|clear_stack|approx_sp|next_block|prev_block)')
+SWEEP = re.compile(r'^GC_(reclaim|start_reclaim|continue_reclaim|apply_to_all_blocks|freehblk|free_block|sweep|block_empty|block_nearly_full|finish_collection|set_fl_marks|clear_fl_marks|set_hdr_marks|n_set_marks|disclaim|remove_from_fl|add_to_fl|unmap|merge_unmapped|install_counts|remove_counts|remove_header)')
+ALLOC = re.compile(r'^(GC_(malloc|generic_malloc|allocobj|new_hblk|build_fl|allochblk|alloc|collect_or_expand|expand_hp|should_collect|try_to_collect|maybe_gc|collect_a_little|install_header|get_first_part|split_block|setup_header|adj_bytes|clear_roots|register|scratch|incr_bytes|free\b|gcollect|finish|notify|lock|unlock|size|base|is_heap|generic_or)|mdk_alloc)')
+LOCK = re.compile(r'pthread_mutex|__lll_|futex')
+rows = []
+for line in open(sys.argv[1]):
+    m = re.match(r'^\s*([\d.]+)%\s+(\S+)\s+\[(.)\]\s+(\S+)', line)
+    if m:
+        rows.append((float(m.group(1)), m.group(2), m.group(3), m.group(4)))
+tot = sum(r[0] for r in rows)
+g = {}
+other_gc = []
+for p, dso, k, sym in rows:
+    if k == 'k':
+        c = 'kernel'
+    elif MARK.match(sym):
+        c = 'mark'
+    elif SWEEP.match(sym):
+        c = 'sweep'
+    elif ALLOC.match(sym):
+        c = 'allocate'
+    elif LOCK.search(sym):
+        c = 'locks (libc mutex)'
+    elif sym.startswith('GC_'):
+        c = 'collector, other'
+        other_gc.append((p, sym))
+    elif sym.startswith('mdk.') or sym.startswith('mdk_program'):
+        c = 'compiled Medaka code'
+    elif sym.startswith('mdk_'):
+        c = 'runtime C'
+    else:
+        c = 'libc and other'
+    g[c] = g.get(c, 0) + p
+print('rows %d, total %.1f%%' % (len(rows), tot))
+for c, p in sorted(g.items(), key=lambda x: -x[1]):
+    print('  %-24s %5.1f%%' % (c, p))
+for p, s in sorted(other_gc, reverse=True)[:8]:
+    print('    other: %.2f%% %s' % (p, s))
+for cat, rx in (('mark', MARK), ('sweep', SWEEP), ('allocate', ALLOC)):
+    top = sorted(((p, s) for p, d, k, s in rows if k != 'k' and rx.match(s)), reverse=True)[:5]
+    print('  %s: %s' % (cat, ', '.join('%s %.2f' % (s, p) for p, s in top)))
+top = sorted(((p, s) for p, d, k, s in rows if k == 'k'), reverse=True)[:5]
+print('  kernel: %s' % ', '.join('%s %.2f' % (s, p) for p, s in top))

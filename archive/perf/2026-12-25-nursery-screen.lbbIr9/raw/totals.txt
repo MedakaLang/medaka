@@ -1,0 +1,16 @@
+check mode=off run 1: cycles:u 69.26 G  instructions:u 62.93 G  cpu 24.06 s  rss 2121 MB
+check mode=off run 2: cycles:u 68.81 G  instructions:u 62.93 G  cpu 24.31 s  rss 2120 MB
+check mode=off run 3: cycles:u 67.31 G  instructions:u 62.93 G  cpu 22.95 s  rss 2120 MB
+check mode=1 run 1: cycles:u 59.29 G  instructions:u 58.29 G  cpu 20.80 s  rss 1441 MB
+check mode=1 run 2: cycles:u 58.49 G  instructions:u 58.11 G  cpu 20.26 s  rss 1541 MB
+check mode=1 run 3: cycles:u 59.82 G  instructions:u 58.76 G  cpu 20.49 s  rss 1541 MB
+check mode=64 run 1: cycles:u 64.38 G  instructions:u 58.44 G  cpu 22.85 s  rss 1539 MB
+check mode=64 run 2: cycles:u 63.58 G  instructions:u 58.44 G  cpu 22.09 s  rss 1539 MB
+check mode=64 run 3: cycles:u 55.38 G  instructions:u 57.81 G  cpu 19.01 s  rss 1526 MB
+emitter mode=off run 1: cycles:u 208.79 G  instructions:u 175.78 G  cpu 70.94 s  rss 4317 MB
+emitter mode=off run 2: cycles:u 202.28 G  instructions:u 176.32 G  cpu 66.66 s  rss 4169 MB
+emitter mode=1 run 1: cycles:u 201.83 G  instructions:u 165.66 G  cpu 68.50 s  rss 3358 MB
+emitter mode=1 run 2: cycles:u 187.68 G  instructions:u 162.96 G  cpu 61.38 s  rss 4069 MB
+gen-stats: barrier calls 11369155, on old cells 1046458, collections 37, in the mode 36 (4 full); checks 0, ce
+gen-stats: barrier calls 10895420, on old cells 1079347, collections 27, in the mode 25 (1 full); checks 0, ce
+gen-stats: barrier calls 15251286, on old cells 3105926, collections 55, in the mode 54 (9 full); checks 0, ce

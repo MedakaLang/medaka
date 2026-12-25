@@ -1,0 +1,42 @@
+samples 371 over 23.50 GiB allocated
+live heap at a sample: mean 572.04 MiB, largest 1.61 GiB (15578177 cells on average)
+stack and registers scanned at a sample: mean 0.05 MiB, largest 3.73 MiB
+
+Survival: of the bytes (and cells) allocated in the window, the share the collection found live
+  window     allocated a sample   bytes live  cells live | with fields  pointer-free | bytes copied a GiB allocated
+  256 KiB              1.47 MiB    88.2%       27.2%    |    55.1%        98.2%    | 903.06 MiB
+  1 MiB                2.20 MiB    66.4%       23.6%    |    34.2%        92.0%    | 679.88 MiB
+  4 MiB                5.16 MiB    40.0%       20.3%    |    23.8%        73.8%    | 409.16 MiB
+  16 MiB              17.04 MiB    25.1%       18.6%    |    19.8%        47.3%    | 257.32 MiB
+  64 MiB              64.56 MiB    18.9%       17.1%    |    17.4%        27.2%    | 193.91 MiB
+
+The same for cells of at most 2 KiB (larger cells would not be allocated in a nursery)
+  window     allocated a sample   bytes live  cells live | bytes copied a GiB of such cells | large cells' share of all bytes allocated
+  256 KiB              0.24 MiB    27.0%       27.2%    | 276.05 MiB |  83.9%
+  1 MiB                0.95 MiB    23.1%       23.6%    | 236.54 MiB |  56.8%
+  4 MiB                3.80 MiB    20.0%       20.3%    | 204.75 MiB |  26.3%
+  16 MiB              15.26 MiB    18.3%       18.6%    | 187.80 MiB |  10.4%
+  64 MiB              61.33 MiB    16.9%       17.1%    | 173.47 MiB |   5.0%
+
+Survival by cell size (bytes live of bytes allocated), and that size's share of the bytes allocated
+  window             <=16          <=32          <=48          <=64         <=256        <=2048        larger
+  256 KiB   15.5% ( 1.1%) 33.5% ( 9.0%) 17.3% ( 4.6%) 25.4% ( 0.4%) 24.6% ( 0.8%) 29.6% ( 0.2%)100.0% (83.9%)
+  1 MiB     14.9% ( 2.9%) 29.1% (24.3%) 13.8% (12.2%) 22.5% ( 1.2%) 21.3% ( 2.1%) 16.3% ( 0.5%) 99.4% (56.8%)
+  4 MiB     13.1% ( 5.0%) 25.0% (41.3%) 11.4% (20.9%) 24.7% ( 2.1%) 21.2% ( 3.6%) 12.9% ( 0.9%) 95.8% (26.3%)
+  16 MiB    11.7% ( 6.2%) 23.1% (50.0%)  9.9% (25.7%) 23.6% ( 2.4%) 21.6% ( 4.3%) 13.3% ( 1.1%) 83.6% (10.4%)
+  64 MiB    11.3% ( 6.5%) 20.8% (53.2%)  9.6% (26.9%) 21.2% ( 2.6%) 22.1% ( 4.7%) 12.8% ( 1.2%) 56.8% ( 5.0%)
+
+Pinned: young cells a word of the stack or a register points at (they could not move)
+  window     cells a sample   bytes   share of live bytes | nursery kept whole if a pin holds its: 256 B line   4 KiB page   32 KiB block
+  256 KiB              31       1.23M    95.0%           |    84.0%    85.4%    89.5%
+  1 MiB                45       1.24M    84.6%           |    56.4%    58.1%    63.5%
+  4 MiB                80       1.27M    61.8%           |    24.9%    26.5%    31.5%
+  16 MiB              191       1.37M    32.1%           |     8.2%     9.4%    12.6%
+  64 MiB              414       1.40M    11.5%           |     2.3%     2.8%     4.2%
+
+Remembered: older cells that hold a pointer into the window (mean a sample), by kind of the older cell
+  256 KiB            7 cells,         11 words:  ref 5, cons 0, constructor 0, array 0, unknown 0
+  1 MiB             13 cells,         27 words:  ref 12, constructor 1, array 0, cons 0, unknown 0, closure 0
+  4 MiB             41 cells,         67 words:  ref 39, constructor 1, array 1, cons 0, unknown 0, closure 0
+  16 MiB           123 cells,        241 words:  ref 118, constructor 2, array 1, unknown 1, cons 0, closure 0
+  64 MiB           406 cells,        872 words:  ref 388, constructor 11, unknown 4, array 3, cons 0, closure 0, some 0

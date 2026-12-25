@@ -1,0 +1,270 @@
+diff --git a/runtime/medaka_shadow_rc.c b/runtime/medaka_shadow_rc.c
+index 81ef31f10..6d291ab0a 100644
+--- a/runtime/medaka_shadow_rc.c
++++ b/runtime/medaka_shadow_rc.c
+@@ -556,9 +556,237 @@ static void frm_report(FILE *f) {
+   }
+ }
+ 
++/* ---- Nursery census (MEDAKA_SRC_NURSERY=FILE) ------------------------------
++ *
++ * What would a copying nursery under conservative stack roots have to do?
++ * Every 64 MiB of allocation a full collection is forced, and with the
++ * collector's marks in hand the cells allocated in the last 256 KiB, 1, 4, 16
++ * and 64 MiB are counted: how many survive, how many a word on the stack or in
++ * a register points at (those could not move), and how many older cells hold a
++ * pointer to one (what a remembered set would have to hold).  The program is
++ * the plain one: no count operations, no frame hooks. */
++#define NUR_WINDOWS 5
++#define NUR_SIZES 7
++static const uint64_t nur_lim[NUR_WINDOWS] = {256u << 10, 1u << 20, 4u << 20, 16u << 20, 64u << 20};
++static const char *const nur_size_names[NUR_SIZES] = {"16", "32", "48", "64", "256", "2048", "larger"};
++static uint64_t nur_step = (uint64_t)64 << 20; /* MEDAKA_SRC_NURSERY_STEP, bytes */
++#define NUR_RING ((size_t)1 << 23)
++static int nur_on, nur_pending;
++static uint64_t nur_clock, nur_next, nur_pushes, nur_lo = ~(uint64_t)0, nur_hi;
++static uint64_t *nur_birth[SRC_REGIONS]; /* a granule: clock after the cell << 1 | atomic */
++static struct nur_ent { uint64_t addr, stamp, size; } *nur_ring;
++static uint64_t *nur_scan_from;
++static struct nur_pin { uint64_t start, size; } *nur_pins;
++static size_t nur_npins, nur_pin_cap;
++static struct {
++  uint64_t samples, stack_bytes, stack_max, live_bytes, live_max, live_cells, unknown_bytes;
++  uint64_t alloc[NUR_WINDOWS][NUR_SIZES][2][2], surv[NUR_WINDOWS][NUR_SIZES][2][2];
++  uint64_t pin[NUR_WINDOWS][5]; /* cells, bytes, 256-byte lines, 4 KiB pages, 32 KiB blocks */
++  uint64_t rem[NUR_WINDOWS][FK_KINDS][2]; /* older cells that point into the window; the words that do */
++  uint64_t rem_unknown[NUR_WINDOWS];
++} N;
++
++static inline uint64_t *nur_slot(uint64_t a) {
++  uint64_t r = a >> 32;
++  if (r >= SRC_REGIONS) abort();
++  if (!nur_birth[r]) nur_birth[r] = frm_map((size_t)1 << 31);
++  return nur_birth[r] + ((a & 0xffffffffu) >> 4);
++}
++
++static inline uint64_t nur_peek(uint64_t a) {
++  uint64_t r = a >> 32;
++  if (r >= SRC_REGIONS || !nur_birth[r]) return 0;
++  return nur_birth[r][(a & 0xffffffffu) >> 4];
++}
++
++static inline int nur_size_class(uint64_t size) {
++  return size <= 16 ? 0 : size <= 32 ? 1 : size <= 48 ? 2 : size <= 64 ? 3 : size <= 256 ? 4
++       : size <= 2048 ? 5 : 6;
++}
++
++/* the smallest window an age falls in, or NUR_WINDOWS */
++static inline int nur_window(uint64_t age) {
++  for (int w = 0; w < NUR_WINDOWS; w++)
++    if (age < nur_lim[w]) return w;
++  return NUR_WINDOWS;
++}
++
++static int nur_pin_cmp(const void *x, const void *y) {
++  uint64_t a = ((const struct nur_pin *)x)->start, b = ((const struct nur_pin *)y)->start;
++  return a < b ? -1 : a > b;
++}
++
++static void GC_CALLBACK nur_visit(void *obj, size_t bytes, void *unused) {
++  (void)unused;
++  uint64_t a = (uint64_t)obj, st = nur_peek(a);
++  N.live_bytes += bytes;
++  N.live_cells++;
++  uint64_t age = st ? nur_clock - (st >> 1) : ~(uint64_t)0;
++  int atomic = st ? (int)(st & 1) : 0;
++  if (!st) N.unknown_bytes += bytes;
++  int w = nur_window(age);
++  if (w < NUR_WINDOWS) {
++    uint64_t *c = N.surv[w][nur_size_class(bytes)][atomic];
++    c[0]++;
++    c[1] += bytes;
++  }
++  if (atomic || w == 0) return;
++  /* an older cell: which windows does it point into? */
++  const uint64_t *words = (const uint64_t *)a;
++  size_t n = bytes / 8;
++  uint64_t hits[NUR_WINDOWS] = {0};
++  int any = 0;
++  for (size_t i = 0; i < n; i++) {
++    uint64_t v = words[i];
++    if (!src_candidate(v) || v < nur_lo || v > nur_hi) continue;
++    uint64_t ts = nur_peek(v);
++    if (!ts) continue;
++    int tw = nur_window(nur_clock - (ts >> 1));
++    for (int k = tw; k < w && k < NUR_WINDOWS; k++) {
++      hits[k]++;
++      any = 1;
++    }
++  }
++  if (!any) return;
++  int kind = st ? frm_kind(a, 0, bytes) : -1;
++  for (int k = 0; k < NUR_WINDOWS; k++) {
++    if (!hits[k]) continue;
++    if (kind < 0) {
++      N.rem_unknown[k]++;
++    } else {
++      N.rem[k][kind][0]++;
++      N.rem[k][kind][1] += hits[k];
++    }
++  }
++}
++
++static void nur_sample(void) {
++  N.samples++;
++  /* what the stack and the registers hold */
++  struct GC_stack_base sb;
++  if (GC_get_stack_base(&sb) != GC_SUCCESS) abort();
++  const uint64_t *hi = (const uint64_t *)sb.mem_base;
++  uint64_t stack = (uint64_t)((const char *)hi - (const char *)nur_scan_from);
++  N.stack_bytes += stack;
++  if (stack > N.stack_max) N.stack_max = stack;
++  nur_npins = 0;
++  for (const uint64_t *w = nur_scan_from; w < hi; w++) {
++    uint64_t v = *w;
++    if (v < nur_lo || v > nur_hi + 4096) continue;
++    void *b = GC_base((void *)v);
++    if (!b) continue;
++    uint64_t st = nur_peek((uint64_t)b);
++    if (!st || nur_clock - (st >> 1) >= nur_lim[NUR_WINDOWS - 1]) continue;
++    if (nur_npins == nur_pin_cap) {
++      nur_pin_cap = nur_pin_cap ? 2 * nur_pin_cap : 1 << 16;
++      nur_pins = realloc(nur_pins, nur_pin_cap * sizeof *nur_pins);
++      if (!nur_pins) abort();
++    }
++    uint64_t size = GC_size(b);
++    nur_pins[nur_npins].start = (st >> 1) - size;
++    nur_pins[nur_npins++].size = size;
++  }
++  qsort(nur_pins, nur_npins, sizeof *nur_pins, nur_pin_cmp);
++  static const int shifts[3] = {8, 12, 15};
++  uint64_t last = ~(uint64_t)0, seen[3] = {~(uint64_t)0, ~(uint64_t)0, ~(uint64_t)0};
++  for (size_t i = 0; i < nur_npins; i++) {
++    uint64_t start = nur_pins[i].start, size = nur_pins[i].size;
++    if (start == last) continue;
++    last = start;
++    int w = nur_window(nur_clock - (start + size));
++    if (w >= NUR_WINDOWS) continue;
++    N.pin[w][0]++;
++    N.pin[w][1] += size;
++    for (int k = 0; k < 3; k++) {
++      uint64_t from = start >> shifts[k], to = (start + size - 1) >> shifts[k];
++      if (seen[k] != ~(uint64_t)0 && from <= seen[k]) from = seen[k] + 1;
++      if (to + 1 > from) N.pin[w][2 + k] += to + 1 - from;
++      if (seen[k] == ~(uint64_t)0 || to > seen[k]) seen[k] = to;
++    }
++  }
++  /* what was allocated in each window */
++  for (uint64_t i = nur_pushes; i > 0 && nur_pushes - i < NUR_RING; i--) {
++    const struct nur_ent *e = &nur_ring[(i - 1) & (NUR_RING - 1)];
++    int w = nur_window(nur_clock - (e->stamp >> 1));
++    if (w >= NUR_WINDOWS) break;
++    uint64_t *c = N.alloc[w][nur_size_class(e->size)][e->stamp & 1];
++    c[0]++;
++    c[1] += e->size;
++  }
++  /* what survives, and what older cells point at it */
++  uint64_t before = N.live_bytes;
++  GC_enumerate_reachable_objects_inner(nur_visit, NULL);
++  if (N.live_bytes - before > N.live_max) N.live_max = N.live_bytes - before;
++}
++
++static void nur_on_collection(GC_EventType event) {
++  if (event != GC_EVENT_RECLAIM_START || !nur_pending) return;
++  nur_pending = 0;
++  nur_sample();
++}
++
++__attribute__((noinline)) static void nur_collect(void) {
++  nur_scan_from = (uint64_t *)__builtin_frame_address(0);
++  GC_gcollect();
++}
++
++__attribute__((noinline)) static void nur_census(void) {
++  __builtin_unwind_init();
++  nur_pending = 1;
++  nur_collect();
++  nur_pending = 0;
++}
++
++static inline void nur_born(uint64_t a, int atomic) {
++  uint64_t size = GC_size((void *)a);
++  nur_clock += size;
++  uint64_t st = (nur_clock << 1) | (atomic != 0);
++  *nur_slot(a) = st;
++  if (a < nur_lo) nur_lo = a;
++  if (a > nur_hi) nur_hi = a;
++  struct nur_ent *e = &nur_ring[nur_pushes++ & (NUR_RING - 1)];
++  e->addr = a;
++  e->stamp = st;
++  e->size = size;
++  if (nur_clock >= nur_next) {
++    nur_next = nur_clock + nur_step;
++    nur_census();
++  }
++}
++
++static void nur_report(FILE *f) {
++  fprintf(f, "nursery.samples %llu\nnursery.allocated %llu\nnursery.stack_bytes %llu %llu\n"
++             "nursery.live_bytes %llu %llu\nnursery.live_cells %llu\nnursery.unknown_bytes %llu\n",
++          (unsigned long long)N.samples, (unsigned long long)nur_clock,
++          (unsigned long long)N.stack_bytes, (unsigned long long)N.stack_max,
++          (unsigned long long)N.live_bytes, (unsigned long long)N.live_max,
++          (unsigned long long)N.live_cells, (unsigned long long)N.unknown_bytes);
++  for (int w = 0; w < NUR_WINDOWS; w++) {
++    for (int c = 0; c < NUR_SIZES; c++)
++      for (int a = 0; a < 2; a++)
++        fprintf(f, "nursery.cells %llu %s %s %llu %llu %llu %llu\n", (unsigned long long)nur_lim[w],
++                nur_size_names[c], a ? "atomic" : "fields", (unsigned long long)N.alloc[w][c][a][0],
++                (unsigned long long)N.alloc[w][c][a][1], (unsigned long long)N.surv[w][c][a][0],
++                (unsigned long long)N.surv[w][c][a][1]);
++    fprintf(f, "nursery.pin %llu %llu %llu %llu %llu %llu\n", (unsigned long long)nur_lim[w],
++            (unsigned long long)N.pin[w][0], (unsigned long long)N.pin[w][1],
++            (unsigned long long)N.pin[w][2], (unsigned long long)N.pin[w][3],
++            (unsigned long long)N.pin[w][4]);
++    for (int k = 0; k < FK_KINDS; k++)
++      fprintf(f, "nursery.rem %llu %s %llu %llu\n", (unsigned long long)nur_lim[w], frm_kind_names[k],
++              (unsigned long long)N.rem[w][k][0], (unsigned long long)N.rem[w][k][1]);
++    fprintf(f, "nursery.rem %llu unknown %llu 0\n", (unsigned long long)nur_lim[w],
++            (unsigned long long)N.rem_unknown[w]);
++  }
++}
++
+ __attribute__((noinline)) void mdk_src_born(void *p, long long n, int atomic) {
+   uint64_t a = (uint64_t)p;
+   if (!p) return;
++  if (nur_on) {
++    nur_born(a, atomic);
++    return;
++  }
+   if (src_born_sites) {
+     struct src_born_site *b = src_born_slot(a);
+     b->addr = a;
+@@ -1269,6 +1497,11 @@ static void src_report(void) {
+     frm_report(f);
+     fclose(f);
+   }
++  const char *nursery = getenv("MEDAKA_SRC_NURSERY");
++  if (nur_on && (f = fopen(nursery, "w"))) {
++    nur_report(f);
++    fclose(f);
++  }
+   const char *sites = getenv("MEDAKA_SRC_SITES");
+   if (src_sites && sites && (f = fopen(sites, "w"))) {
+     for (size_t i = 0; i < SRC_SITES; i++)
+@@ -1290,6 +1523,15 @@ __attribute__((constructor)) static void src_init(void) {
+   if (a && *a && src_born_sites) src_history_file = fopen(a, "w");
+   a = getenv("MEDAKA_SRC_NOSCAN");
+   if (!(a && *a == '1')) GC_set_on_collection_event(src_on_collection);
++  a = getenv("MEDAKA_SRC_NURSERY");
++  if (a && *a) {
++    nur_on = 1;
++    const char *step = getenv("MEDAKA_SRC_NURSERY_STEP");
++    if (step && *step) nur_step = strtoull(step, NULL, 10);
++    nur_next = nur_step;
++    nur_ring = frm_map(NUR_RING * sizeof *nur_ring);
++    GC_set_on_collection_event(nur_on_collection);
++  }
+   frm_fns = calloc(FRM_FNS, sizeof *frm_fns);
+   atexit(src_report);
+ }

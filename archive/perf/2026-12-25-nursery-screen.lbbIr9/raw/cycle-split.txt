@@ -1,0 +1,104 @@
+== gen_off
+rows 2072, total 98.2%
+  compiled Medaka code      41.0%
+  mark                      25.7%
+  runtime C                  9.4%
+  allocate                   7.2%
+  kernel                     5.6%
+  sweep                      3.9%
+  libc and other             3.3%
+  locks (libc mutex)         2.1%
+  collector, other           0.1%
+    other: 0.06% GC_should_invoke_finalizers
+    other: 0.01% GC_promote_black_lists
+    other: 0.01% GC_add_map_entry
+    other: 0.00% GC_remove_protection
+  mark: GC_mark_from 19.40, GC_header_cache_miss 4.81, GC_clear_hdr_marks 0.55, GC_find_header 0.33, GC_clear_stack_inner 0.28
+  sweep: GC_reclaim_generic 3.26, GC_apply_to_all_blocks 0.35, GC_reclaim_block 0.21, GC_block_empty 0.03, GC_unmap_old 0.02
+  allocate: mdk_alloc_fields 4.43, GC_build_fl 1.18, GC_generic_malloc_many 0.61, mdk_alloc 0.33, mdk_alloc_atomic 0.29
+  kernel: __raw_callee_save___pv_queued_spin_unlock 0.53, __list_del_entry_valid_or_report 0.37, mas_walk 0.35, asm_sysvec_apic_timer_interrupt 0.28, clear_page_erms 0.25
+== gen_1
+rows 2128, total 97.9%
+  compiled Medaka code      48.0%
+  mark                      11.1%
+  runtime C                 10.7%
+  allocate                   8.5%
+  sweep                      6.1%
+  kernel                     5.2%
+  libc and other             4.4%
+  locks (libc mutex)         2.3%
+  collector, other           1.6%
+    other: 1.28% GC_dirty_inner
+    other: 0.18% GC_is_marked
+    other: 0.07% GC_remove_protection
+    other: 0.05% GC_should_invoke_finalizers
+    other: 0.01% GC_end_stubborn_change
+    other: 0.01% GC_add_map_entry
+  mark: GC_mark_from 7.28, GC_header_cache_miss 2.12, GC_find_header 0.54, GC_mark_some 0.53, GC_clear_stack_inner 0.36
+  sweep: GC_reclaim_generic 5.39, GC_reclaim_block 0.37, GC_apply_to_all_blocks 0.20, GC_unmap_old 0.04, GC_block_empty 0.04
+  allocate: mdk_alloc_fields 5.15, GC_build_fl 1.06, GC_generic_malloc_many 0.91, mdk_alloc 0.34, mdk_alloc_atomic 0.33
+  kernel: __raw_callee_save___pv_queued_spin_unlock 0.41, __list_del_entry_valid_or_report 0.33, asm_sysvec_apic_timer_interrupt 0.29, asm_sysvec_call_function 0.27, mas_walk 0.23
+== gen_64
+rows 2082, total 97.6%
+  compiled Medaka code      46.7%
+  mark                      11.7%
+  runtime C                 11.3%
+  allocate                   8.2%
+  sweep                      6.3%
+  kernel                     5.3%
+  libc and other             4.4%
+  locks (libc mutex)         2.2%
+  collector, other           1.4%
+    other: 1.09% GC_dirty_inner
+    other: 0.18% GC_is_marked
+    other: 0.05% GC_should_invoke_finalizers
+    other: 0.04% GC_remove_protection
+    other: 0.01% GC_end_stubborn_change
+    other: 0.01% GC_add_map_entry
+    other: 0.00% GC_suspend_handler
+  mark: GC_mark_from 7.69, GC_header_cache_miss 2.35, GC_find_header 0.51, GC_mark_some 0.44, GC_clear_stack_inner 0.34
+  sweep: GC_reclaim_generic 5.60, GC_reclaim_block 0.36, GC_apply_to_all_blocks 0.20, GC_block_empty 0.06, GC_unmap_old 0.04
+  allocate: mdk_alloc_fields 5.07, GC_build_fl 0.98, GC_generic_malloc_many 0.81, mdk_alloc_atomic 0.37, mdk_alloc 0.36
+  kernel: asm_sysvec_call_function 0.39, __raw_callee_save___pv_queued_spin_unlock 0.37, mas_walk 0.34, __list_del_entry_valid_or_report 0.29, asm_sysvec_apic_timer_interrupt 0.25
+== egen_off
+rows 2481, total 97.8%
+  compiled Medaka code      39.9%
+  mark                      25.2%
+  runtime C                 12.0%
+  allocate                   6.2%
+  libc and other             5.1%
+  sweep                      3.7%
+  kernel                     3.6%
+  locks (libc mutex)         1.8%
+  collector, other           0.1%
+    other: 0.04% GC_should_invoke_finalizers
+    other: 0.02% GC_remove_protection
+    other: 0.01% GC_promote_black_lists
+    other: 0.01% GC_add_map_entry
+    other: 0.00% GC_end_stubborn_change
+  mark: GC_mark_from 17.82, GC_header_cache_miss 5.72, GC_clear_hdr_marks 0.54, GC_mark_some 0.40, GC_find_header 0.38
+  sweep: GC_reclaim_generic 2.89, GC_apply_to_all_blocks 0.44, GC_reclaim_block 0.22, GC_unmap_old 0.07, GC_block_empty 0.05
+  allocate: mdk_alloc_fields 3.83, GC_build_fl 0.80, GC_generic_malloc_many 0.58, mdk_alloc_atomic 0.44, mdk_alloc 0.24
+  kernel: asm_sysvec_apic_timer_interrupt 0.47, __raw_callee_save___pv_queued_spin_unlock 0.25, asm_sysvec_call_function 0.22, mas_walk 0.21, clear_page_erms 0.18
+== egen_1
+rows 2441, total 97.9%
+  compiled Medaka code      43.8%
+  mark                      16.0%
+  runtime C                 13.0%
+  allocate                   6.4%
+  libc and other             6.1%
+  sweep                      6.0%
+  kernel                     3.1%
+  locks (libc mutex)         2.2%
+  collector, other           1.3%
+    other: 1.10% GC_dirty_inner
+    other: 0.10% GC_is_marked
+    other: 0.05% GC_should_invoke_finalizers
+    other: 0.02% GC_add_map_entry
+    other: 0.01% GC_remove_protection
+    other: 0.00% GC_promote_black_lists
+    other: 0.00% GC_never_stop_func
+  mark: GC_mark_from 10.50, GC_header_cache_miss 3.69, GC_mark_some 0.58, GC_find_header 0.57, GC_clear_stack_inner 0.25
+  sweep: GC_reclaim_generic 4.50, GC_reclaim_block 0.37, GC_finish_collection 0.37, GC_apply_to_all_blocks 0.34, GC_unmap_old 0.11
+  allocate: mdk_alloc_fields 3.88, GC_generic_malloc_many 0.70, GC_build_fl 0.67, mdk_alloc_atomic 0.41, GC_finish_collection 0.37
+  kernel: asm_sysvec_apic_timer_interrupt 0.36, __raw_callee_save___pv_queued_spin_unlock 0.25, mas_walk 0.19, __list_del_entry_valid_or_report 0.17, clear_page_erms 0.14

@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Tabulate a nursery census (MEDAKA_SRC_NURSERY).
+
+  nurtab.py CENSUS
+
+Each sample is a forced full collection.  A window is the cells allocated in
+the last N bytes before it: what a nursery of N bytes would hold if it were
+collected there.
+"""
+
+import sys
+
+SIZES = ['16', '32', '48', '64', '256', '2048', 'larger']
+
+
+def mib(b):
+    return '%.2f MiB' % (b / 1048576.0) if b < 1 << 30 else '%.2f GiB' % (b / 1073741824.0)
+
+
+def name(n):
+    return '%d KiB' % (n >> 10) if n < 1 << 20 else '%d MiB' % (n >> 20)
+
+
+def pct(a, b):
+    return '%5.1f%%' % (100.0 * a / b) if b else '    -'
+
+
+def main(argv):
+    tot = {}
+    cells = {}
+    pin = {}
+    rem = {}
+    lims = []
+    for line in open(argv[1]):
+        p = line.split()
+        if p[0] == 'nursery.cells':
+            n = int(p[1])
+            if n not in lims:
+                lims.append(n)
+            cells[(n, p[2], p[3])] = [int(x) for x in p[4:]]
+        elif p[0] == 'nursery.pin':
+            pin[int(p[1])] = [int(x) for x in p[2:]]
+        elif p[0] == 'nursery.rem':
+            rem[(int(p[1]), p[2])] = [int(x) for x in p[3:]]
+        else:
+            tot[p[0]] = [int(x) for x in p[1:]]
+    samples = tot['nursery.samples'][0]
+    print('samples %d over %s allocated' % (samples, mib(tot['nursery.allocated'][0])))
+    print('live heap at a sample: mean %s, largest %s (%d cells on average)' % (
+        mib(tot['nursery.live_bytes'][0] / samples), mib(tot['nursery.live_bytes'][1]),
+        tot['nursery.live_cells'][0] / samples))
+    print('stack and registers scanned at a sample: mean %s, largest %s' % (
+        mib(tot['nursery.stack_bytes'][0] / samples), mib(tot['nursery.stack_bytes'][1])))
+    print()
+
+    def cum(n, kinds=('fields', 'atomic'), sizes=SIZES):
+        out = [0, 0, 0, 0]
+        for m in lims:
+            if m > n:
+                break
+            for s in sizes:
+                for k in kinds:
+                    v = cells[(m, s, k)]
+                    for i in range(4):
+                        out[i] += v[i]
+        return out
+
+    print('Survival: of the bytes (and cells) allocated in the window, the share the collection found live')
+    print('  window     allocated a sample   bytes live  cells live | with fields  pointer-free | bytes copied a GiB allocated')
+    for n in lims:
+        a = cum(n)
+        f = cum(n, ('fields',))
+        at = cum(n, ('atomic',))
+        print('  %-8s   %18s   %s      %s    |   %s       %s    | %s' % (
+            name(n), mib(a[1] / samples), pct(a[3], a[1]), pct(a[2], a[0]), pct(f[3], f[1]), pct(at[3], at[1]),
+            mib(a[3] / a[1] * (1 << 30)) if a[1] else '-'))
+    print()
+    print('The same for cells of at most 2 KiB (larger cells would not be allocated in a nursery)')
+    print('  window     allocated a sample   bytes live  cells live | bytes copied a GiB of such cells | large cells\' share of all bytes allocated')
+    small = SIZES[:-1]
+    grand = cum(lims[-1])[1]
+    for n in lims:
+        a = cum(n, sizes=small)
+        big = cum(n, sizes=('larger',))
+        print('  %-8s   %18s   %s      %s    | %s | %s' % (
+            name(n), mib(a[1] / samples), pct(a[3], a[1]), pct(a[2], a[0]),
+            mib(a[3] / a[1] * (1 << 30)) if a[1] else '-', pct(big[1], big[1] + a[1])))
+    print()
+    print('Survival by cell size (bytes live of bytes allocated), and that size\'s share of the bytes allocated')
+    print('  window   ' + ''.join('%14s' % ('<=' + s if s != 'larger' else s) for s in SIZES))
+    for n in lims:
+        row = []
+        whole = cum(n)[1]
+        for s in SIZES:
+            v = cum(n, sizes=(s,))
+            row.append('%s (%4.1f%%)' % (pct(v[3], v[1]).strip().rjust(5), 100.0 * v[1] / whole if whole else 0))
+        print('  %-8s ' % name(n) + ''.join('%14s' % r for r in row))
+    print()
+    print('Pinned: young cells a word of the stack or a register points at (they could not move)')
+    print('  window     cells a sample   bytes   share of live bytes | nursery kept whole if a pin holds its: 256 B line   4 KiB page   32 KiB block')
+    for n in lims:
+        p = [0, 0, 0, 0, 0]
+        for m in lims:
+            if m > n:
+                break
+            for i in range(5):
+                p[i] += pin[m][i]
+        a = cum(n)
+        print('  %-8s   %12.0f   %9s   %s           |   %s   %s   %s' % (
+            name(n), p[0] / samples, mib(p[1] / samples).replace(' MiB', 'M'), pct(p[1], a[3]),
+            pct(p[2] * 256, a[1]), pct(p[3] * 4096, a[1]), pct(p[4] * 32768, a[1])))
+    print()
+    print('Remembered: older cells that hold a pointer into the window (mean a sample), by kind of the older cell')
+    kinds = sorted(set(k for (_, k) in rem))
+    for n in lims:
+        total = sum(rem[(n, k)][0] for k in kinds)
+        words = sum(rem[(n, k)][1] for k in kinds)
+        parts = sorted(((rem[(n, k)][0], k) for k in kinds), reverse=True)
+        print('  %-8s  %10.0f cells, %10.0f words:  %s' % (
+            name(n), total / samples, words / samples,
+            ', '.join('%s %.0f' % (k, c / samples) for c, k in parts if c)))
+
+
+if __name__ == '__main__':
+    main(sys.argv)
