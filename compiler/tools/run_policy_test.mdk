@@ -4,6 +4,7 @@ import tools.run_policy.{
   absoluteIn, manifestRemarks, loadedRemarks, machineRemarks, testRemarks
 }
 import frontend.ast.{Decl(..), TyConOrigin(..), effParamSurface}
+import frontend.parser.{parse}
 import types.effect_domain.{Param(..)}
 import string.{contains, split, startsWith}
 import list.{drop, mapWithIndex, take, unique}
@@ -62,9 +63,10 @@ test "a policy file that opens a table twice is refused" = expectAll [
 ]
 
 test "a key that is no label of the host's or the program's is remarked" =
-  let declares name = DEffect True name None [] OriginUnresolved None
-  let program =
-    [("main", [declares "Audit"]), ("log.store", [declares "Store"])]
+  let program = [
+    ("main", parse "export effect Audit\n"),
+    ("log.store", parse "export effect Store\n"),
+  ]
   let remarked keys =
     map
       (r => take 1 (drop 1 (split "`" r)))
