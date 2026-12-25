@@ -1,0 +1,60 @@
+-- An impl method that takes fewer parameters than its interface declares does
+-- its work once for each partial application.  A scan names its container, so
+-- `any p` runs none of it; a function that forwards a method runs it when it is
+-- itself partially applied.
+scans : Ref Int
+scans = Ref 0
+
+data Counted a = Counted (List a)
+
+impl Foldable Counted where
+  foldUntil f z =
+    scans := !scans + 1
+    ((Counted xs) => foldUntil f z xs)
+  fold f z =
+    scans := !scans + 1
+    ((Counted xs) => fold f z xs)
+  foldRight f z (Counted xs) = foldRight f z xs
+  toList (Counted xs) = xs
+
+walk : Foldable t => (a -> <e> Bool) -> t a -> <e> Bool
+walk p = foldUntil (_ x => if p x then Break True else Continue False) False
+
+interface Step a where
+  step : a -> Int -> Int
+
+data Plain = Plain
+data Summing = Summing
+
+impl Step Plain where
+  step _ n = n + 1
+
+impl Step Summing where
+  step _ =
+    let total = Ref 0
+    (n =>
+      total := !total + n
+      !total)
+
+forward : Step a => a -> Int -> Int
+forward x = step x
+
+twice : (Int -> Int) -> (Int, Int)
+twice f =
+  let first = f 1
+  (first, f 1)
+
+main =
+  let hit = any (x => x > 2)
+  println !scans
+  println (hit (Counted [1, 2]), hit (Counted [1, 3]))
+  println !scans
+  let tally = count (x => x == 1)
+  println (tally (Counted [1, 1]) + tally (Counted [2]))
+  println !scans
+  let walked = walk (x => x > 2)
+  println (walked (Counted [1, 2]), walked (Counted [3]))
+  println !scans
+  println (twice (forward Plain))
+  println (twice (forward Summing))
+  println (twice (forward Summing))

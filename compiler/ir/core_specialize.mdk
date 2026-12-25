@@ -1,5 +1,5 @@
 import frontend.ast.{Pat(..), Route(..)}
-import list.{reverse}
+import list.{drop, findMap, reverse, take, zip}
 import ir.core_specialize_report.{
   SpecializeDecision(..), renderSpecializeReport
 }
@@ -17,7 +17,10 @@ import ir.core_ir.{
   originModule,
 }
 import ir.core_opt_inline.{isSited, raisesUnsited}
-import ir.core_walk.{bindName, bindPats, foldExpr, isLambda, rewriteExprScoped}
+import ir.core_opt_local_functions.{closedKey}
+import ir.core_walk.{
+  bindName, bindPats, foldExpr, isLambda, patBinders, rewriteExprScoped
+}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
@@ -40,25 +43,30 @@ export
 defaultSpecializeBudget : SpecializeBudget
 defaultSpecializeBudget = SpecializeBudget {
   maxBodyExpressions = 96,
-  maxWorkers = 64,
-  maxWorkersPerFunction = 6,
+  maxWorkers = 128,
+  maxWorkersPerFunction = 12,
   maxAddedExpressions = 4096,
 }
 
 -- [recursive] says the body calls itself with its given.  A call site in the
 -- program's own bindings selects a recursive candidate, one that [raises] when
--- the call has a source location, or any candidate when
+-- the call has a source location, one that [steps], or any candidate when
 -- the call passes a lambda: the worker reads no dictionary, so the inliner can
--- carry the lambda into its body (P7) and on to a loop the body calls.  A site
--- inside a worker, whose given is then a constant, selects any.  [raises] says
--- the body can abort at a place that names no source location: the worker reads
--- no dictionary, so the inliner can give the abort the call's location (P8).
+-- carry the lambda into its body (P7) and on to a loop the body calls.  [steps]
+-- says the body hands a lambda, or a method of a given, to a method of a given,
+-- as `elem` hands `foldUntil` its step and `sum` hands `fold` its `+`: at a
+-- known instance that method is a loop the static-argument pass copies for the
+-- step.  A site inside a worker, whose given is then a constant, selects any.
+-- [raises] says the body can abort at a place that names no source location:
+-- the worker reads no dictionary, so the inliner can give the abort the call's
+-- location (P8).
 data Candidate = Candidate {
   source : CBind,
   valueArity : Int,
   expressions : Int,
   recursive : Bool,
   raises : Bool,
+  steps : Bool,
 }
 
 data Selection = Selection {
@@ -207,13 +215,15 @@ assessCandidate budget denied (b@(CBind name clauses _ _)) =
   if omHasKey name denied then
     Err "noinline"
   else match clauses
-    (CClause pats _) :: _ if leadingDictParams pats == 1 && length pats > 1 =>
-      let arity = length pats - 1
+    (CClause pats _) :: _ if leadingDictParams pats > 0
+      && length pats > leadingDictParams pats =>
+      let count = leadingDictParams pats
+      let arity = length pats - count
       let expressions =
         fold (n (CClause _ body) => foldExpr (k _ => k + 1) n body) 0 clauses
       if expressions > budget.maxBodyExpressions then
         Err "body-limit"
-      else if not (all (eligibleClause arity) clauses) then
+      else if not (all (eligibleClause count arity) clauses) then
         Err "clause-arity"
       else
         let opportunities = map (clauseOpportunities name) clauses
@@ -227,50 +237,70 @@ assessCandidate budget denied (b@(CBind name clauses _ _)) =
             expressions = expressions,
             recursive = recursive,
             raises = any (c => raisesUnsited (clauseBody c)) clauses,
+            steps = any (stepsClause count) clauses,
           }
     _ => Err "dictionary-parameters"
 
 clauseBody : CClause -> CExpr
 clauseBody (CClause _ body) = body
 
-eligibleClause : Int -> CClause -> Bool
-eligibleClause arity (CClause pats _) =
-  leadingDictParams pats == 1 && length pats == arity + 1
+eligibleClause : Int -> Int -> CClause -> Bool
+eligibleClause count arity (CClause pats _) =
+  leadingDictParams pats == count && length pats == arity + count
 
--- Whether the clause calls [name] again with its given, and whether it uses the
--- given otherwise: a method dispatched through it, or the given passed on to
+-- The names of a clause's dictionary parameters.
+givens : List Pat -> List String
+givens pats = flatMap patBinders (take (leadingDictParams pats) pats)
+
+-- The clause passes a lambda to a method of one of its givens.
+stepsClause : Int -> CClause -> Bool
+stepsClause count (CClause pats body) =
+  foldExpr
+    (acc e => acc || stepsHere (flatMap patBinders (take count pats)) e)
+    False
+    body
+
+stepsHere : List String -> CExpr -> Bool
+stepsHere dicts (CApp (CMethod _ ev) args _) =
+  any (isStep dicts) args && any (d => given d ev.meDispatch) dicts
+stepsHere _ _ = False
+
+-- A lambda, or a method of one of the givens [dicts] passed as a function.
+isStep : List String -> CExpr -> Bool
+isStep dicts (CMethod _ ev) =
+  ev.meArity > 0 && any (d => given d ev.meDispatch) dicts
+isStep _ e = isLambda e
+
+-- Whether the clause calls [name] again with its givens, and whether it uses a
+-- given otherwise: a method dispatched through it, or a given passed on to
 -- another function, which in a worker then receives the selected instance.
 clauseOpportunities : String -> CClause -> (Bool, Bool)
-clauseOpportunities name (CClause ((PVar dict _ _) :: values) body) =
+clauseOpportunities name (CClause pats body) =
+  let dicts = givens pats
   let found = Ref (False, False)
   let _ =
     rewriteExprScoped
       (scope e =>
         match e
           CMethod _ ev =>
-            if visibleGiven dict scope ev.meDispatch then
+            if any (d => visibleGiven d scope ev.meDispatch) dicts then
               found := (fst !found, True)
-          CApp (CDict target [actual]) _ _ =>
-            if recursiveGiven name dict scope target actual then
+          CApp (CDict target actuals) _ _ =>
+            if recursiveGivens name dicts scope target actuals then
               found := (True, snd !found)
-          CDict target [actual] =>
-            if forwardedGiven name dict scope target actual then
+          CDict target actuals =>
+            if target /= name
+              && any (r => any (d => visibleGiven d scope r) dicts) actuals then
               found := (fst !found, True)
           _ => ()
         e)
-      (bindPats values omEmpty)
+      (bindPats (drop (length dicts) pats) omEmpty)
       body
   !found
-clauseOpportunities _ _ = (False, False)
 
--- Only fully closed, prerequisite-free dictionaries are admitted. Superclass
--- evidence is retained in full; projections inside the worker stay generic.
-closedKey : Route -> Option String
-closedKey (RKey word [] supers) = do
-  keys <- traverse closedKey supers
-  Some (lenKey word ++ joinWith "" (map lenKey keys))
-closedKey _ = None
-
+-- Only fully closed, prerequisite-free dictionaries are admitted (`closedKey`).
+-- Superclass evidence is retained in full; projections inside the worker stay
+-- generic.
 rewriteCaller : SpecializeBudget ->
   OrdMap (Result String Candidate) ->
   OrdMap Unit ->
@@ -347,54 +377,60 @@ selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict na
     Some (Err reason) => skip reason
     Some (Ok candidate) if kind == OriginalSite
       && not candidate.recursive
+      && not candidate.steps
       && not (candidate.raises && isSited site)
       && not (any isLambda args) => skip "not-self-recursive"
-    Some (Ok candidate) => match routes
-      [route] => match closedKey route
-        None => skip "open-or-required-dictionary"
-        Some key =>
-          if length args /= candidate.valueArity then
-            skip "unsaturated-call"
-          else
-            let identity = lenKey name ++ key
-            match omLookup identity (!state).names
-              Some worker =>
-                noteDecision state caller name routes "reused" worker 0
-                CApp (CDict worker [route]) args site
-              None =>
-                let worker = "$specialize$\{identity}\{(!state).tag}"
-                match budgetRejection budget candidate name !state
-                  Some reason => skip reason
-                  None =>
-                    if omHasKey worker occupied then
-                      skip "worker-name-collision"
-                    else
-                      let clone = specializeWorker worker route candidate.source
-                      let old = !state
-                      state := { old |
-                        workers = clone :: old.workers,
-                        names = omInsert identity worker old.names,
-                        sources = omInsert worker name old.sources,
-                        counts =
-                          omInsert
-                            name
-                            (1 + optionOr 0 (omLookup name old.counts))
-                            old.counts,
-                        usedWorkers = old.usedWorkers + 1,
-                        usedExpressions =
-                          old.usedExpressions + candidate.expressions,
-                      }
-                      noteDecision
-                        state
-                        caller
-                        name
-                        routes
-                        "selected"
-                        worker
-                        candidate.expressions
-                      CApp (CDict worker [route]) args site
-      _ => skip "dictionary-arguments"
+    Some (Ok candidate) => match traverse closedKey routes
+      None => skip "open-or-required-dictionary"
+      Some keys =>
+        if length args /= candidate.valueArity
+          || length keys /= givenCount candidate then
+          skip "unsaturated-call"
+        else
+          let identity = lenKey name ++ joinWith "" keys
+          match omLookup identity (!state).names
+            Some worker =>
+              noteDecision state caller name routes "reused" worker 0
+              CApp (CDict worker routes) args site
+            None =>
+              let worker = "$specialize$\{identity}\{(!state).tag}"
+              match budgetRejection budget candidate name !state
+                Some reason => skip reason
+                None =>
+                  if omHasKey worker occupied then
+                    skip "worker-name-collision"
+                  else
+                    let clone = specializeWorker worker routes candidate.source
+                    let old = !state
+                    state := { old |
+                      workers = clone :: old.workers,
+                      names = omInsert identity worker old.names,
+                      sources = omInsert worker name old.sources,
+                      counts =
+                        omInsert
+                          name
+                          (1 + optionOr 0 (omLookup name old.counts))
+                          old.counts,
+                      usedWorkers = old.usedWorkers + 1,
+                      usedExpressions =
+                        old.usedExpressions + candidate.expressions,
+                    }
+                    noteDecision
+                      state
+                      caller
+                      name
+                      routes
+                      "selected"
+                      worker
+                      candidate.expressions
+                    CApp (CDict worker routes) args site
 selectSite _ _ _ _ _ _ _ e = e
+
+-- How many dictionaries [candidate] takes.
+givenCount : Candidate -> Int
+givenCount candidate = match candidate.source
+  CBind _ ((CClause pats _) :: _) _ _ => leadingDictParams pats
+  _ => 0
 
 budgetRejection : SpecializeBudget ->
   Candidate ->
@@ -439,21 +475,21 @@ noteDecision state caller target routes reason worker added =
           :: old.decisions,
     }
 
-specializeWorker : String -> Route -> CBind -> CBind
-specializeWorker worker route (CBind name clauses site bid) =
-  CBind worker (map (workerClause name worker route) clauses) site bid
+specializeWorker : String -> List Route -> CBind -> CBind
+specializeWorker worker routes (CBind name clauses site bid) =
+  CBind worker (map (workerClause name worker routes) clauses) site bid
 
-workerClause : String -> String -> Route -> CClause -> CClause
-workerClause name worker route (CClause (pats@((PVar dict _ _) :: values)) body) =
-  -- The witness parameter is in scope, not shadowed. The scoped walk adds only
-  -- inner binders, which must inhibit substitution when they reuse its name.
+workerClause : String -> String -> List Route -> CClause -> CClause
+workerClause name worker routes (CClause pats body) =
+  -- The witness parameters are in scope, not shadowed. The scoped walk adds only
+  -- inner binders, which must inhibit substitution when they reuse a name.
+  let dicts = givens pats
   CClause
     pats
     (rewriteExprScoped
-      (workerSite name worker dict route)
-      (bindPats values omEmpty)
+      (workerSite name worker (zip dicts routes))
+      (bindPats (drop (length dicts) pats) omEmpty)
       body)
-workerClause _ _ _ clause = clause
 
 given : String -> Route -> Bool
 given dict (RDict name) = dict == name
@@ -463,37 +499,47 @@ given _ _ = False
 visibleGiven : String -> OrdMap Unit -> Route -> Bool
 visibleGiven dict scope route = not (omHasKey dict scope) && given dict route
 
-recursiveGiven : String -> String -> OrdMap Unit -> String -> Route -> Bool
-recursiveGiven name dict scope target actual =
-  target == name && not (omHasKey name scope) && visibleGiven dict scope actual
+-- A call of [name] with exactly the clause's givens, in order.
+recursiveGivens : String ->
+  List String ->
+  OrdMap Unit ->
+  String ->
+  List Route ->
+  Bool
+recursiveGivens name dicts scope target actuals =
+  target == name
+    && not (omHasKey name scope)
+    && length actuals == length dicts
+    && all ((d, r) => visibleGiven d scope r) (zip dicts actuals)
 
--- The given passed on as the one dictionary of another function's occurrence.
-forwardedGiven : String -> String -> OrdMap Unit -> String -> Route -> Bool
-forwardedGiven name dict scope target actual =
-  target /= name && visibleGiven dict scope actual
+-- The instance selected for the given a route reads, if it reads one.
+selectedFor : List (String, Route) -> OrdMap Unit -> Route -> Option Route
+selectedFor chosen scope route =
+  findMap
+    ((d, selected) =>
+      if visibleGiven d scope route then Some selected else None)
+    chosen
 
 workerSite : String ->
   String ->
-  String ->
-  Route ->
+  List (String, Route) ->
   OrdMap Unit ->
   CExpr ->
   CExpr
-workerSite _ _ dict route scope (e@(CMethod method ev)) =
-  if visibleGiven dict scope ev.meDispatch then
-    CMethod method { ev | meDispatch = route, mePrereqs = [] }
-  else
-    e
-workerSite name worker dict _ scope (e@(CApp (CDict target [actual]) args site)) =
-  if recursiveGiven name dict scope target actual then
-    CApp (CDict worker [actual]) args site
+workerSite _ _ chosen scope (e@(CMethod method ev)) =
+  match selectedFor chosen scope ev.meDispatch
+    Some route => CMethod method { ev | meDispatch = route, mePrereqs = [] }
+    None => e
+workerSite name worker chosen scope (e@(CApp (CDict target actuals) args site)) =
+  if recursiveGivens name (map fst chosen) scope target actuals then
+    CApp (CDict worker actuals) args site
   else
     e
 -- The rewrite is bottom-up, so a recursive call's own occurrence is left for
--- the case above: only another function's occurrence takes the selected route.
-workerSite name _ dict route scope (e@(CDict target [actual])) =
-  if forwardedGiven name dict scope target actual then
-    CDict target [route]
-  else
+-- the case above: only another function's occurrence takes the selected routes.
+workerSite name _ chosen scope (e@(CDict target actuals)) =
+  if target == name then
     e
-workerSite _ _ _ _ _ e = e
+  else
+    CDict target (map (r => optionOr r (selectedFor chosen scope r)) actuals)
+workerSite _ _ _ _ e = e

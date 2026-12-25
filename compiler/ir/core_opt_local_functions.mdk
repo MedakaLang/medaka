@@ -1,0 +1,374 @@
+import frontend.ast.{Addr(..), Pat(..), Route(..)}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CProgram,
+  MethodEvidence(..),
+  givenNames,
+  isGivenRooted,
+  leadingDictParams,
+}
+import ir.core_opt_inline.{skipOtherwise}
+import ir.core_opt_simplify.{placeOnce, simpleComponent}
+import ir.core_walk.{
+  bindPats,
+  foldExpr,
+  freeNames,
+  readsFallthrough,
+  rewriteExprScoped,
+  rewriteProgram,
+}
+import list.{get, indexed}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+  omSize,
+  restrictedPairs,
+}
+import support.util.{joinWith, lenKey}
+-- Core IR rewrites of a local function that every use of it decides.  Neither
+-- copies code.
+--
+-- A dictionary parameter that every use fills alike is dropped.  The typechecker
+-- generalises a local function by itself, so `go` in
+-- `f k = go k 0 where go n acc = ... go (n - 1) (acc + 1)` takes a `Num`
+-- dictionary though `f` calls it at `Int` alone.  Each parameter of a local
+-- function that is a dictionary is solved over the occurrences of the function
+-- in its group and in the group's body: a recursive occurrence that passes the
+-- parameter on says nothing, and any other says which dictionary it passes.  When
+-- they all pass one, a constant instance with no prerequisites or a dictionary
+-- the enclosing function was given, the parameter goes and its reads name that
+-- dictionary.  A function used at two instances keeps its parameter, and so does
+-- a group one of whose reads cannot name the dictionary that would stand for it.
+--
+-- A local function with no value parameter is a value computed from its
+-- dictionaries at each occurrence, so it keeps them: without them it would be
+-- computed once, where it is bound.
+--
+-- A function that does not call itself, has one clause of variables and is read
+-- once, as an argument or a result outside every lambda, becomes the lambda it
+-- is, written at that read.  A pass that carries a lambda into a loop then
+-- carries it (`core_specialize`, `core_opt_static_args`).  A function that is
+-- called where it is read stays, since the lift pass makes it a top-level one.
+
+-- Every local function group of [prog] rewritten, an inner group before the one
+-- that holds it.
+export
+settleLocalFunctions : CProgram -> CProgram
+settleLocalFunctions prog = rewriteProgram settleGroup prog
+
+settleGroup : CExpr -> CExpr
+settleGroup (e@(CLetGroup binds _)) =
+  asLambda (if any bindTakesDicts binds then pinGroup e else e)
+settleGroup e = e
+
+bindTakesDicts : CBind -> Bool
+bindTakesDicts (CBind _ ((CClause pats _) :: _) _ _) =
+  leadingDictParams pats > 0
+bindTakesDicts _ = False
+
+-- ── dictionaries every use agrees on ──────────────────────────────────────
+
+-- What the occurrences seen so far pass for a parameter: one dictionary, with a
+-- key that tells it from every other, or more than one.
+data Given = Same String Route | Differ
+
+-- One occurrence's argument for the parameter whose slot comes first: a
+-- dictionary, `Differ` when nothing outside the occurrence can name it, or the
+-- parameter of the group whose slot comes second.
+data Flow = FromRoute String Given | FromSlot String String
+
+-- A member's dictionary parameter, by the member's name and its position.
+slotKey : String -> Int -> String
+slotKey name i = "\{intToString i}:\{name}"
+
+pinGroup : CExpr -> CExpr
+pinGroup (e@(CLetGroup binds body)) =
+  let counts = fold memberCount omEmpty binds
+  let flows = Ref []
+  let _ = map (memberFlows counts flows) binds
+  let _ = rewriteExprScoped (noteOccurrence counts omEmpty flows) omEmpty body
+  let pins = pinned (solve !flows)
+  if omSize pins > 0 then
+    let failed = Ref False
+    let binds2 = map (pinBind counts pins failed) binds
+    let body2 =
+      rewriteExprScoped (pinSite counts pins omEmpty failed) omEmpty body
+    if !failed then e else CLetGroup binds2 body2
+  else
+    e
+pinGroup e = e
+
+-- The dictionary count of a member that takes dictionaries and a value.
+memberCount : OrdMap Int -> CBind -> OrdMap Int
+memberCount acc (CBind name clauses _ _) = match clauses
+  (CClause pats _) :: _ =>
+    let count = leadingDictParams pats
+    if count > 0 && all (takesMore count) clauses then
+      omInsert name count acc
+    else
+      acc
+  [] => acc
+
+takesMore : Int -> CClause -> Bool
+takesMore count (CClause pats _) =
+  leadingDictParams pats == count && length pats > count
+
+-- The dictionary parameters of a clause of member [name], each with its slot.
+clauseSlots : OrdMap Int -> String -> List Pat -> OrdMap String
+clauseSlots counts name pats =
+  let count = optionOr 0 (omLookup name counts)
+  fold
+    (acc (i, pat) => match pat
+      PVar d _ _ if i < count => omInsert d (slotKey name i) acc
+      _ => acc)
+    omEmpty
+    (indexed pats)
+
+memberFlows : OrdMap Int -> Ref (List Flow) -> CBind -> Unit
+memberFlows counts flows (CBind name clauses _ _) =
+  each
+    ((CClause pats body) =>
+      let own = clauseSlots counts name pats
+      let scope = bindPats (filter (p => not (bindsSlot own p)) pats) omEmpty
+      let _ = rewriteExprScoped (noteOccurrence counts own flows) scope body
+      ())
+    clauses
+
+bindsSlot : OrdMap String -> Pat -> Bool
+bindsSlot own (PVar d _ _) = omHasKey d own
+bindsSlot _ _ = False
+
+-- Notes what an occurrence of a member passes.  [own] maps the dictionary
+-- parameters of the clause walked to their slots; [scope] holds every other
+-- binder between the group and the occurrence.
+noteOccurrence : OrdMap Int ->
+  OrdMap String ->
+  Ref (List Flow) ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+noteOccurrence counts own flows scope e =
+  match e
+    CDict name routes => noteRoutes name routes
+    CVar name _ => noteRoutes name []
+    _ => ()
+  e
+  where
+    noteRoutes name routes = match omLookup name counts
+      Some count if not (omHasKey name scope) =>
+        if length routes == count then
+          each
+            ((i, r) => flows := flowOf own scope (slotKey name i) r :: !flows)
+            (indexed routes)
+        else
+          each
+            (i => flows := FromRoute (slotKey name i) Differ :: !flows)
+            [0..count]
+      _ => ()
+
+flowOf : OrdMap String -> OrdMap Unit -> String -> Route -> Flow
+flowOf own scope slot route = match givenOf route
+  Some d if omHasKey d scope => FromRoute slot Differ
+  Some d => match omLookup d own
+    Some from => FromSlot slot from
+    None => FromRoute slot (Same "given \{d}" (RDict d))
+  None => match closedKey route
+    Some key => FromRoute slot (Same "instance \{key}" route)
+    None => FromRoute slot Differ
+
+givenOf : Route -> Option String
+givenOf (RDict d) = Some d
+givenOf (RDictFwd d) = Some d
+givenOf _ = None
+
+-- What every occurrence passes for each parameter.  An answer that changes is
+-- handed on to the parameters its own is passed for; it changes at most twice,
+-- so each flow is followed at most twice.
+solve : List Flow -> OrdMap Given
+solve flows = go (flatMap stated flows) omEmpty
+  where
+    onward = fold passedOn omEmpty flows
+    go [] known = known
+    go ((slot, given) :: rest) known = match meet (omLookup slot known) given
+      None => go rest known
+      Some out =>
+        let next = map (to => (to, out)) (optionOr [] (omLookup slot onward))
+        go (next ++ rest) (omInsert slot out known)
+
+stated : Flow -> List (String, Given)
+stated (FromRoute slot given) = [(slot, given)]
+stated (FromSlot _ _) = []
+
+-- The parameters each parameter is passed for.
+passedOn : OrdMap (List String) -> Flow -> OrdMap (List String)
+passedOn acc (FromSlot slot from) =
+  omInsert from (slot :: optionOr [] (omLookup from acc)) acc
+passedOn acc (FromRoute _ _) = acc
+
+-- The answer [given] changes [known] to, or `None` where it leaves it as it is.
+meet : Option Given -> Given -> Option Given
+meet None given = Some given
+meet (Some Differ) _ = None
+meet (Some (Same a _)) (Same b _)
+  | a == b = None
+meet _ _ = Some Differ
+
+-- The dictionary of each parameter that has one.
+pinned : OrdMap Given -> OrdMap Route
+pinned known =
+  fold
+    (acc (slot, given) => match given
+      Same _ route => omInsert slot route acc
+      Differ => acc)
+    omEmpty
+    (restrictedPairs (omKeys known) known)
+
+-- A member without the dictionary parameters [pins] answers for, its reads of
+-- them naming what [pins] does.
+pinBind : OrdMap Int -> OrdMap Route -> Ref Bool -> CBind -> CBind
+pinBind counts pins failed (CBind name clauses site bid) =
+  let clause (CClause pats body) =
+    let slots = clauseSlots counts name pats
+    let dropped pat = isSome (pinOf pins slots pat)
+    let kept = filter (pat => not (dropped pat)) pats
+    let own =
+      fold
+        (acc pat => match pinOf pins slots pat
+          Some (d, route) => omInsert d route acc
+          None => acc)
+        omEmpty
+        pats
+    CClause
+      kept
+      (rewriteExprScoped
+        (pinSite counts pins own failed)
+        (bindPats kept omEmpty)
+        body)
+  CBind name (map clause clauses) site bid
+
+-- The name of a dictionary parameter that goes, and what stands for it.
+pinOf : OrdMap Route -> OrdMap String -> Pat -> Option (String, Route)
+pinOf pins slots (PVar d _ _) = do
+  slot <- omLookup d slots
+  route <- omLookup slot pins
+  Some (d, route)
+pinOf _ _ _ = None
+
+-- One node of the group with the dropped parameters gone: an occurrence of a
+-- member passes the others, and a route that reads one of [own] reads what
+-- stands for it.  [failed] is set where nothing can.
+pinSite : OrdMap Int ->
+  OrdMap Route ->
+  OrdMap Route ->
+  Ref Bool ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+pinSite counts pins own failed scope e = match e
+  CDict name routes =>
+    let kept = map standing (keptRoutes name routes)
+    if isEmpty kept then CVar name AGlobal else CDict name kept
+  CMethod name ev =>
+    let dispatch = standing ev.meDispatch
+    let settled = isGivenRooted ev.meDispatch && not (isGivenRooted dispatch)
+    CMethod name { ev |
+      meDispatch = dispatch,
+      mePrereqs = if settled then [] else map standing ev.mePrereqs,
+      meContext = map standing ev.meContext,
+    }
+  CVar x _ if omHasKey x own && not (omHasKey x scope) =>
+    failed := True
+    e
+  _ => e
+  where
+    keptRoutes name routes =
+      if omHasKey name counts && not (omHasKey name scope) then
+        flatMap
+          ((i, r) => if omHasKey (slotKey name i) pins then [] else [r])
+          (indexed routes)
+      else
+        routes
+    standing route = match substituteRoute visible route
+      Some out => out
+      None =>
+        failed := True
+        route
+    -- What stands for [d] here; a binder between the group and this node may
+    -- have taken the name of the dictionary that would.
+    visible d = match omLookup d own
+      Some out if not (omHasKey d scope) =>
+        if any (n => omHasKey n scope) (givenNames out) then failed := True
+        Some out
+      _ => None
+
+-- [route] with each dictionary parameter [stands] answers for replaced.  `None`
+-- when a projection of one names a dictionary its instance does not list.
+export
+substituteRoute : (String -> Option Route) -> Route -> Option Route
+substituteRoute stands route = go route
+  where
+    go (RDict d) = Some (optionOr (RDict d) (stands d))
+    go (RDictFwd d) = match stands d
+      Some (RDict outer) => Some (RDictFwd outer)
+      Some out => Some out
+      None => Some (RDictFwd d)
+    go (RKey word reqs supers) = do
+      reqs2 <- traverse go reqs
+      supers2 <- traverse go supers
+      Some (RKey word reqs2 supers2)
+    go (RProj root path) = do
+      root2 <- go root
+      projected root2 path
+    go r = Some r
+
+-- The dictionary [path] leads to from [route]: a constant instance lists its
+-- supers and then its prerequisites.
+projected : Route -> List Int -> Option Route
+projected route [] = Some route
+projected (RKey _ reqs supers) (i :: path) = do
+  next <- get i (supers ++ reqs)
+  projected next path
+projected route path = Some (RProj route path)
+
+-- A constant instance that takes no prerequisites, nor do its supers, as a key.
+export
+closedKey : Route -> Option String
+closedKey (RKey word [] supers) = do
+  keys <- traverse closedKey supers
+  Some (lenKey word ++ joinWith "" (map lenKey keys))
+closedKey _ = None
+
+-- ── a function read once ──────────────────────────────────────────────────
+
+-- [e] with its one function written as a lambda at its one read.
+asLambda : CExpr -> CExpr
+asLambda (e@(CLetGroup [CBind name [CClause pats guarded] _ _] rest)) =
+  let body = skipOtherwise guarded
+  if all simpleComponent pats
+    && leadingDictParams pats == 0
+    && not (isEmpty pats)
+    && not (isCalled name rest)
+    && not (elem name (freeNames [] body))
+    && not (readsFallthrough body) then
+    optionOr e (placeOnce name (CLam pats body) rest)
+  else
+    e
+asLambda e = e
+
+-- Some application in [e] is headed by [name].
+isCalled : String -> CExpr -> Bool
+isCalled name e =
+  foldExpr
+    (acc n =>
+      acc
+        || (match n
+          CApp (CVar x _) _ _ => x == name
+          _ => False))
+    False
+    e

@@ -1,5 +1,5 @@
 # META
-source_lines=154
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat(..), Route(..)}
@@ -22,7 +22,7 @@ import ir.core_ir.{
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{anyList}
-import types.route_key.{numFloatWord}
+import types.route_key.{numFloatWord, numIntWord}
 -- Whether evaluating an occurrence of a method or a constrained function runs
 -- code.  A definition with a value parameter is a function: naming it runs
 -- nothing.  A definition with none is a function of its dictionaries alone
@@ -133,14 +133,9 @@ bodyRuns _ _ _ = True
 -- [scope] is the local binders, each with its parameter count where it is a known
 -- function.  A method or constrained function whose definition takes no value
 -- parameter runs its body where it is named, so it is not one.  A
--- literal's `fromInt` is one only through the prelude's `Num` at `Float`, whose
--- conversion cannot fail: any other impl may panic (a range check), and delaying it
--- would move or drop the panic.  `Num Int`'s `fromInt` is not atomic here.  In
--- `emitPasses` both are already unfolded by `inline-trivial-calls` (`Num Int`'s
--- to its argument, `Num Float`'s to `intToFloat`), which runs before
--- `eta-saturate` reads this; `interpPasses` does not inline, so there a partial
--- application with such an argument stays unsaturated (a partial call) instead
--- of being eta-expanded.
+-- literal's `fromInt` is one only through the prelude's `Num` at `Int` and at
+-- `Float`, whose conversions cannot fail: any other impl may panic (a range
+-- check), and delaying it would move or drop the panic.
 export
 isAtomicArg : OccurrenceWork -> OrdMap (Option Int) -> CExpr -> Bool
 isAtomicArg work scope arg = go arg
@@ -154,14 +149,14 @@ isAtomicArg work scope arg = go arg
       Some arity => optionOr 0 arity > length routes
       None => not (occurrenceRuns work e)
     go (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey key _ _) _ _)) [CLit _] _) =
-      key == numFloatWord
+      key == numFloatWord || key == numIntWord
     go _ = False
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "numFloatWord" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "numFloatWord" false) (mem "numIntWord" false))))
 (DData Abstract "OccurrenceWork" () ((variant "OccurrenceWork" (ConNamed (field "owEntries" (TyApp (TyCon "OrdMap") (TyCon "CExpr"))) (field "owMethods" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CExpr")))) (field "owBinds" (TyApp (TyCon "OrdMap") (TyCon "CExpr"))) (field "owLinked" (TyCon "LinkedTables")) (field "owOpen" (TyCon "Bool"))))) ())
 (DTypeSig true "occurrenceWork" (TyFun (TyCon "CProgram") (TyCon "OccurrenceWork")))
 (DFunDef false "occurrenceWork" ((PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EVar "flatMap") (EVar "bareEntry")) (EVar "impls"))) (DoExpr (ERecordCreate "OccurrenceWork" ((fa "owEntries" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "method") (PVar "key") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "entryArityKey") (EVar "method")) (EVar "key"))) (EVar "body")) (EVar "acc")))) (EVar "omEmpty")) (EVar "bare"))) (fa "owMethods" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "method") PWild (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "method")) (EBinOp "::" (EVar "body") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EVar "bare"))) (fa "owBinds" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "body")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EApp (EVar "flatMap") (EVar "bareBind")) (EVar "binds")))) (fa "owLinked" (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedTables")) (fa "owOpen" (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedUnit"))))))))
@@ -188,13 +183,13 @@ isAtomicArg work scope arg = go arg
 (DFunDef false "bodyRuns" ((PVar "fuel") (PVar "work") (PAs "e" (POr (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild)))) (EApp (EApp (EApp (EVar "runsWithin") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "work")) (EVar "e")))
 (DFunDef false "bodyRuns" (PWild PWild PWild) (EVar "True"))
 (DTypeSig true "isAtomicArg" (TyFun (TyCon "OccurrenceWork") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
-(DFunDef false "isAtomicArg" ((PVar "work") (PVar "scope") (PVar "arg")) (ELetGroup ((lgb "go" (clause ((PCon "CVar" PWild PWild)) (EVar "True")) (clause ((PCon "CLit" PWild)) (EVar "True")) (clause ((PCon "CLam" PWild PWild)) (EVar "True")) (clause ((PCon "CStatic" (PVar "e"))) (EApp (EVar "go") (EVar "e"))) (clause ((PAs "e" (PCon "CMethod" PWild PWild))) (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))) (clause ((PAs "e" (PCon "CDict" (PVar "name") (PVar "routes")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "scope")) (arm (PCon "Some" (PVar "arity")) () (EBinOp ">" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "arity")) (EApp (EVar "length") (EVar "routes")))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))))) (clause ((PCon "CApp" (PCon "CMethod" (PLit (LString "fromInt")) (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "key") PWild PWild) PWild PWild)) (PList (PCon "CLit" PWild)) PWild)) (EBinOp "==" (EVar "key") (EVar "numFloatWord"))) (clause (PWild) (EVar "False")))) (EApp (EVar "go") (EVar "arg"))))
+(DFunDef false "isAtomicArg" ((PVar "work") (PVar "scope") (PVar "arg")) (ELetGroup ((lgb "go" (clause ((PCon "CVar" PWild PWild)) (EVar "True")) (clause ((PCon "CLit" PWild)) (EVar "True")) (clause ((PCon "CLam" PWild PWild)) (EVar "True")) (clause ((PCon "CStatic" (PVar "e"))) (EApp (EVar "go") (EVar "e"))) (clause ((PAs "e" (PCon "CMethod" PWild PWild))) (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))) (clause ((PAs "e" (PCon "CDict" (PVar "name") (PVar "routes")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "scope")) (arm (PCon "Some" (PVar "arity")) () (EBinOp ">" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "arity")) (EApp (EVar "length") (EVar "routes")))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))))) (clause ((PCon "CApp" (PCon "CMethod" (PLit (LString "fromInt")) (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "key") PWild PWild) PWild PWild)) (PList (PCon "CLit" PWild)) PWild)) (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "numFloatWord")) (EBinOp "==" (EVar "key") (EVar "numIntWord")))) (clause (PWild) (EVar "False")))) (EApp (EVar "go") (EVar "arg"))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "isGivenRooted" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "numFloatWord" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "numFloatWord" false) (mem "numIntWord" false))))
 (DData Abstract "OccurrenceWork" () ((variant "OccurrenceWork" (ConNamed (field "owEntries" (TyApp (TyCon "OrdMap") (TyCon "CExpr"))) (field "owMethods" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CExpr")))) (field "owBinds" (TyApp (TyCon "OrdMap") (TyCon "CExpr"))) (field "owLinked" (TyCon "LinkedTables")) (field "owOpen" (TyCon "Bool"))))) ())
 (DTypeSig true "occurrenceWork" (TyFun (TyCon "CProgram") (TyCon "OccurrenceWork")))
 (DFunDef false "occurrenceWork" ((PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts"))) (EBlock (DoLet false false (PVar "bare") (EApp (EApp (EDictApp "flatMap") (EVar "bareEntry")) (EVar "impls"))) (DoExpr (ERecordCreate "OccurrenceWork" ((fa "owEntries" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "method") (PVar "key") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "entryArityKey") (EVar "method")) (EVar "key"))) (EVar "body")) (EVar "acc")))) (EVar "omEmpty")) (EVar "bare"))) (fa "owMethods" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "method") PWild (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "method")) (EBinOp "::" (EVar "body") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EVar "bare"))) (fa "owBinds" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "body")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EApp (EDictApp "flatMap") (EVar "bareBind")) (EVar "binds")))) (fa "owLinked" (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedTables")) (fa "owOpen" (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedUnit"))))))))
@@ -221,4 +216,4 @@ isAtomicArg work scope arg = go arg
 (DFunDef false "bodyRuns" ((PVar "fuel") (PVar "work") (PAs "e" (POr (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild)))) (EApp (EApp (EApp (EVar "runsWithin") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "work")) (EVar "e")))
 (DFunDef false "bodyRuns" (PWild PWild PWild) (EVar "True"))
 (DTypeSig true "isAtomicArg" (TyFun (TyCon "OccurrenceWork") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Int"))) (TyFun (TyCon "CExpr") (TyCon "Bool")))))
-(DFunDef false "isAtomicArg" ((PVar "work") (PVar "scope") (PVar "arg")) (ELetGroup ((lgb "go" (clause ((PCon "CVar" PWild PWild)) (EVar "True")) (clause ((PCon "CLit" PWild)) (EVar "True")) (clause ((PCon "CLam" PWild PWild)) (EVar "True")) (clause ((PCon "CStatic" (PVar "e"))) (EApp (EVar "go") (EVar "e"))) (clause ((PAs "e" (PCon "CMethod" PWild PWild))) (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))) (clause ((PAs "e" (PCon "CDict" (PVar "name") (PVar "routes")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "scope")) (arm (PCon "Some" (PVar "arity")) () (EBinOp ">" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "arity")) (EApp (EMethodRef "length") (EVar "routes")))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))))) (clause ((PCon "CApp" (PCon "CMethod" (PLit (LString "fromInt")) (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "key") PWild PWild) PWild PWild)) (PList (PCon "CLit" PWild)) PWild)) (EBinOp "==" (EVar "key") (EVar "numFloatWord"))) (clause (PWild) (EVar "False")))) (EApp (EVar "go") (EVar "arg"))))
+(DFunDef false "isAtomicArg" ((PVar "work") (PVar "scope") (PVar "arg")) (ELetGroup ((lgb "go" (clause ((PCon "CVar" PWild PWild)) (EVar "True")) (clause ((PCon "CLit" PWild)) (EVar "True")) (clause ((PCon "CLam" PWild PWild)) (EVar "True")) (clause ((PCon "CStatic" (PVar "e"))) (EApp (EVar "go") (EVar "e"))) (clause ((PAs "e" (PCon "CMethod" PWild PWild))) (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))) (clause ((PAs "e" (PCon "CDict" (PVar "name") (PVar "routes")))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "scope")) (arm (PCon "Some" (PVar "arity")) () (EBinOp ">" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "arity")) (EApp (EMethodRef "length") (EVar "routes")))) (arm (PCon "None") () (EApp (EVar "not") (EApp (EApp (EVar "occurrenceRuns") (EVar "work")) (EVar "e")))))) (clause ((PCon "CApp" (PCon "CMethod" (PLit (LString "fromInt")) (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "key") PWild PWild) PWild PWild)) (PList (PCon "CLit" PWild)) PWild)) (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "numFloatWord")) (EBinOp "==" (EVar "key") (EVar "numIntWord")))) (clause (PWild) (EVar "False")))) (EApp (EVar "go") (EVar "arg"))))

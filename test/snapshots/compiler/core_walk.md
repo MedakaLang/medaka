@@ -1,5 +1,5 @@
 # META
-source_lines=569
+source_lines=572
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -79,11 +79,6 @@ foldExpr f acc e = foldChildren f (f acc e) e
 export
 nodeCount : CExpr -> Int
 nodeCount e = foldExpr (n _ => n + 1) 0 e
-
-export
-isLambda : CExpr -> Bool
-isLambda (CLam _ _) = True
-isLambda _ = False
 
 -- Every name a pattern binds, in source order: `PRec` puns included, an or-pattern
 -- by its first alternative.  Total over `Pat`: `ast.patBindings` names every
@@ -571,6 +566,14 @@ readsFallthrough body = foldExpr (acc e => acc || isFallthrough e) False body
 isFallthrough : CExpr -> Bool
 isFallthrough (CVar x _) = x == fallthroughName
 isFallthrough _ = False
+
+-- The head of nested applications, with the arguments of all of them in order.
+export
+spineOf : CExpr -> (CExpr, List CExpr)
+spineOf (CApp f args _) =
+  let (hd, inner) = spineOf f
+  (hd, inner ++ args)
+spineOf e = (e, [])
 # DESUGAR
 (DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
@@ -593,9 +596,6 @@ isFallthrough _ = False
 (DFunDef false "foldExpr" ((PVar "f") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldChildren") (EVar "f")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e")))
 (DTypeSig true "nodeCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "nodeCount" ((PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "n") PWild) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "e")))
-(DTypeSig true "isLambda" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isLambda" ((PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "isLambda" (PWild) (EVar "False"))
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
 (DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
@@ -834,6 +834,9 @@ isFallthrough _ = False
 (DTypeSig false "isFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
 (DFunDef false "isFallthrough" (PWild) (EVar "False"))
+(DTypeSig true "spineOf" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))
+(DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
+(DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))
 # MARK
 (DUse false (UseAlias ("frontend" "ast") "A"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
@@ -856,9 +859,6 @@ isFallthrough _ = False
 (DFunDef false "foldExpr" ((PVar "f") (PVar "acc") (PVar "e")) (EApp (EApp (EApp (EVar "foldChildren") (EVar "f")) (EApp (EApp (EVar "f") (EVar "acc")) (EVar "e"))) (EVar "e")))
 (DTypeSig true "nodeCount" (TyFun (TyCon "CExpr") (TyCon "Int")))
 (DFunDef false "nodeCount" ((PVar "e")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "n") PWild) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (ELit (LInt 0))) (EVar "e")))
-(DTypeSig true "isLambda" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isLambda" ((PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "isLambda" (PWild) (EVar "False"))
 (DTypeSig true "patBinders" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patBinders" ((PVar "p")) (EApp (EVar "patBindings") (EVar "p")))
 (DTypeSig true "patBinderIds" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId")))))
@@ -1097,3 +1097,6 @@ isFallthrough _ = False
 (DTypeSig false "isFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
 (DFunDef false "isFallthrough" (PWild) (EVar "False"))
+(DTypeSig true "spineOf" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))
+(DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
+(DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))
