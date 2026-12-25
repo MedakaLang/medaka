@@ -152,14 +152,29 @@ withGrant label [] value grants = do
       Err
         "`\{label}` has two lines under `[agent.capabilities]`; write one, with an array for several values"
 withGrant label [axis] value grants = do
+  _ <- readableAxis label axis
   elements <- axisElements label axis value
   withAxis label axis elements grants
 withGrant label [index, axis] value grants
   | isIndex index = do
+    _ <- readableAxis label axis
     elements <- axisElements label axis value
     withTableAxis label index axis elements grants
   | otherwise = Err (tableInside label)
 withGrant label _ _ _ = Err (tableInside label)
+
+-- An axis is named as a declaration names one.  A key that is no name is an
+-- axis of no label, and written out beside the label it would read as more
+-- grants than it is.
+readableAxis : String -> String -> Result String Unit
+readableAxis label axis
+  | axis /= "" && all axisChar (chars axis) = Ok ()
+  | otherwise =
+    Err
+      "`\{tomlQuoted axis}` under `\{label}` is no axis a label declares: an axis is named with letters, digits and `_`"
+
+axisChar : Char -> Bool
+axisChar c = charIsAlpha c || isDigit c || c == '_'
 
 tableInside : String -> String
 tableInside label =

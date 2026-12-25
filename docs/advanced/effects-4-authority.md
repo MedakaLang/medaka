@@ -104,9 +104,11 @@ Each entry is read as the line of a policy file it says, so a key or a value
 that file would refuse is refused here. A label granted whole is its bare name: the manifest's
 `Exec = true` is `--allow Exec`, and `--allow Exec=true` grants the program
 named `true`. An entry that opens with a double quote, or holds a line break,
-is text of a policy file as written, where `Exec = true` is the whole label:
-lines of its `[agent.capabilities]`, or the file whole when a line opens a
-table. A `#` comment and a single-quoted key are refused in `--allow`.
+is lines of a policy file's `[agent.capabilities]` as written, where
+`Exec = true` is the whole label. A `#` comment and a single-quoted key are
+refused in such a list. A text in which a line opens a table is no list of
+entries: it is a policy file whole (`--allow "$(cat policy.toml)"`), read as
+`medaka run --policy` reads it, commas and comments included.
 Entries for one label grant what any of them grants, two tables of a Product
 label included: `Http=Host=a.com,Http=Method={GET}` grants `a.com` under any
 method and `GET` at any host, and `Http=Host=a.com;Method={GET}` grants the two

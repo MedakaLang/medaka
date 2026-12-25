@@ -665,6 +665,17 @@ main = stored ()
   ),
 ]
 
+putUser : String
+putUser =
+  """
+effect Http Product (Host : Prefix, Method : Set)
+
+act : Unit -> <Http Host="a.com" Method={"PUT"}, Stdout> Unit
+act () = println "ran"
+
+main = act ()
+"""
+
 gitUser : String
 gitUser =
   """
@@ -984,6 +995,33 @@ test "diff_compiler_check_policy: --allow's own forms are read as a policy file'
         "[agent.capabilities]\nStdout = true\nExec = \"git\""
         0
         ["accepted."],
+    ),
+    (
+      "a comma after a line of a pasted table cuts no grant from it",
+      verdictOf
+        "put_user"
+        putUser
+        "[agent.capabilities]\nStdout = true\n[agent.capabilities.Http]\nHost = \"a.com\",\nMethod = [\"GET\"]"
+        1
+        ["rejected.", "trailing content after value for key 'Host'"],
+    ),
+    (
+      "the table as a policy file writes it refuses the other method",
+      verdictOf
+        "put_user"
+        putUser
+        "[agent.capabilities]\nStdout = true\n[agent.capabilities.Http]\nHost = \"a.com\"\nMethod = [\"GET\"]"
+        1
+        ["rejected.", "Http Host=\"a.com\" Method={\"GET\"}"],
+    ),
+    (
+      "a table that follows a comma is refused",
+      verdictOf
+        "put_user"
+        putUser
+        "Stdout,[agent.capabilities.Http]\nHost = \"a.com\",\nMethod = [\"GET\"]"
+        1
+        ["rejected.", "opens a table"],
     ),
     (
       "a manifest pasted whole is refused with the run's reason",

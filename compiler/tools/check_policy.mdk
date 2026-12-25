@@ -137,9 +137,25 @@ opensValue cs start i0 = go (i0 - 1)
   where
     go i
       | i < start = False
-      | arrayGetUnsafe i cs /= '\n' && charIsSpace (arrayGetUnsafe i cs) =
-        go (i - 1)
+      | isBlank (arrayGetUnsafe i cs) = go (i - 1)
       | otherwise = arrayGetUnsafe i cs == '='
+
+isBlank : Char -> Bool
+isBlank c = c == ' ' || c == '\t'
+
+-- [s] without the spaces and tabs at its ends: the blanks the file's reader
+-- skips around a key, `=` and a value, where `trim` and `trimAscii` take more.
+unpadded : String -> String
+unpadded s = sliceStr cs (from 0) (upTo n)
+  where
+    cs = stringToChars s
+    n = arrayLength cs
+    from i
+      | i < n && isBlank (arrayGetUnsafe i cs) = from (i + 1)
+      | otherwise = i
+    upTo j
+      | j > 0 && isBlank (arrayGetUnsafe (j - 1) cs) = upTo (j - 1)
+      | otherwise = j
 
 sliceStr : Array Char -> Int -> Int -> String
 sliceStr cs a b = stringFromChars (arrayFromList (sliceGo cs a b))
@@ -164,38 +180,40 @@ sliceGo cs a0 b = go a0
 -- granted by several entries is granted what any of them grants, as a row's
 -- atoms of one label are.
 --
--- Blanks are those the reader trims (`trimAscii`): any other space is a
--- character of the key or the value it stands in.
+-- A text with a line that opens a table is no list of entries: it is a policy
+-- file whole, read by the file's reader and by nothing here.  A comma in it
+-- is the file's, so a line cut from its table can never become a grant of
+-- its own.
+--
+-- Blanks are the reader's: it trims a line with `trimAscii`, and skips spaces
+-- and tabs around a key, `=` and a value (`unpadded`).  Any other space is
+-- a character of the key or the value it stands in.
 parsePolicy : String -> Result String RunPolicy
-parsePolicy s = do
-  entries <- allOk
-    (map parsePolicyTok (filter (tok => trimAscii tok /= "") (splitComma s)))
-  grants <- joinedGrants (flatMap entryGrants entries)
-  Ok RunPolicy {
-    file = "--allow",
-    grants = grants,
-    declared = unique (flatMap entryDeclared entries),
-  }
+parsePolicy s
+  | any opensTable (lines s) = match readPolicy "" s
+    Err why =>
+      Err
+        "the `--allow` text opens a table, so it is read whole as a policy file\{why}"
+    Ok policy => Ok ({ policy | file = "--allow" })
+  | otherwise = do
+    entries <- allOk
+      (map parsePolicyTok (filter (tok => trimAscii tok /= "") (splitComma s)))
+    grants <- joinedGrants (flatMap identity entries)
+    Ok RunPolicy { file = "--allow", grants = grants, declared = [] }
 
-entryGrants : RunPolicy -> List (String, Grant)
-entryGrants entry = entry.grants
-
-entryDeclared : RunPolicy -> List String
-entryDeclared entry = entry.declared
-
-parsePolicyTok : String -> Result String RunPolicy
+parsePolicyTok : String -> Result String (List (String, Grant))
 parsePolicyTok spelled =
   let tok = trimAscii spelled
   let read =
     if hasText "\n" tok then
-      writtenPolicy tok
-    else match andThen (entryLine tok) writtenPolicy
+      grantLines tok
+    else match andThen (entryLine tok) grantLines
       -- An entry of one line has no line to number.
       Err why => Err (optionOr why (stripPrefix "line 1: " why))
-      policy => policy
+      grants => grants
   match read
     Err why => Err "policy entry '\{tok}': \{why}"
-    policy => policy
+    grants => grants
 
 -- The line of a policy file that the one-line entry [tok] says.  One that
 -- opens with a double quote is a line of that file already, as a manifest
@@ -210,8 +228,8 @@ entryLine tok =
     None => map (key => "\{key} = true") (keyText tok)
     Some _ if isQuoted tok => Ok tok
     Some i => do
-      key <- keyText (trimAscii (sliceStr cs 0 i))
-      value <- valueText (trimAscii (sliceStr cs (i + 1) n))
+      key <- keyText (unpadded (sliceStr cs 0 i))
+      value <- valueText (unpadded (sliceStr cs (i + 1) n))
       Ok "\{key} = \{value}"
 
 -- A bare key as a policy file writes it: a label or `module.label`, quoted so
@@ -240,7 +258,7 @@ valueText rhs
     map
       (axes => "{ \{joinWith ", " axes} }")
       (allOk
-        (map axisText (filter (part => trimAscii part /= "") (splitSemi rhs))))
+        (map axisText (filter (part => unpadded part /= "") (splitSemi rhs))))
   | otherwise = bareText rhs
 
 -- Text with no quotes around it, as the string holding it.  A quote or a
@@ -260,14 +278,14 @@ isBraced rhs = stringStartsWith "{" rhs && stringEndsWith "}" rhs
 membersText : String -> Result String String
 membersText braced =
   let inner = stringSlice 1 (stringLength braced - 1) braced
-  if trimAscii inner == "" then
+  if unpadded inner == "" then
     Ok "[]"
   else
     map
       (members => "[\{joinWith ", " members}]")
       (allOk
         (map
-          (written => memberText braced (trimAscii written))
+          (written => memberText braced (unpadded written))
           (splitAt ',' inner)))
 
 memberText : String -> String -> Result String String
@@ -285,10 +303,10 @@ axisText spec =
   match splitOnFirstEq cs n 0
     None =>
       Err
-        "axis '\{trimAscii spec}' has no value; write `\{trimAscii spec}=…`, or leave the axis out for its whole domain"
+        "axis '\{unpadded spec}' has no value; write `\{unpadded spec}=…`, or leave the axis out for its whole domain"
     Some i =>
-      let axis = trimAscii (sliceStr cs 0 i)
-      let value = trimAscii (sliceStr cs (i + 1) n)
+      let axis = unpadded (sliceStr cs 0 i)
+      let value = unpadded (sliceStr cs (i + 1) n)
       if axis == "" || not (all labelChar (chars axis)) || hasText "." axis then
         Err "`\{axis}` is no axis name"
       else if value == "" then
@@ -353,35 +371,36 @@ tablesOf _ = None
 isQuoted : String -> Bool
 isQuoted key = stringStartsWith "\"" key
 
--- The policy the text of a policy file states here: the file whole when a
--- line of it opens a table, else lines of its `[agent.capabilities]`.  The
--- split at commas reads double quotes alone, and the file's reader also reads
--- a `#` comment and a single-quoted key, either of which would end or hold a
--- quote for one of the two and not for the other: `L = "a" # ", M` would
--- grant `M`.  So both are refused outside double quotes.
-writtenPolicy : String -> Result String RunPolicy
-writtenPolicy text = do
+-- What lines of a policy file's `[agent.capabilities]` grant.  The split at
+-- commas reads double quotes alone, and the file's reader also reads a `#`
+-- comment and a single-quoted key, either of which would end or hold a quote
+-- for one of the two and not for the other: `L = "a" # ", M` would grant `M`.
+-- So both are refused outside double quotes.  A line that opens a table can
+-- stand here only after a comma, which has cut it from the lines before it.
+grantLines : String -> Result String (List (String, Grant))
+grantLines text = do
   _ <- allOk (map readableLine (lines text))
-  if any opensTable (lines text) then match readPolicy "" text
-    Err why => Err (optionOr why (stripPrefix ": " why))
-    policy => policy
-  else
-    readGrantLines text
+  policy <- readGrantLines text
+  Ok policy.grants
 
 opensTable : String -> Bool
 opensTable line = stringStartsWith "[" (trimAscii line)
 
 readableLine : String -> Result String Unit
-readableLine line =
-  let cs = stringToChars line
-  match markOutsideQuotes cs (arrayLength cs) 0
-    Some '#' =>
-      Err
-        "a `#` comment is not read in `--allow`; take it out, or put the `#` in double quotes if it is part of a key or a value"
-    Some _ =>
-      Err
-        "a single-quoted key or string is not read in `--allow`; write it in double quotes"
-    None => Ok ()
+readableLine line
+  | opensTable line =
+    Err
+      "`\{trimAscii line}` opens a table, which is read where the whole `--allow` text is a policy file: there a line begins with it, and here a comma stands before it"
+  | otherwise =
+    let cs = stringToChars line
+    match markOutsideQuotes cs (arrayLength cs) 0
+      Some '#' =>
+        Err
+          "a `#` comment is not read in `--allow`; take it out, or put the `#` in double quotes if it is part of a key or a value"
+      Some _ =>
+        Err
+          "a single-quoted key or string is not read in `--allow`; write it in double quotes"
+      None => Ok ()
 
 -- Split [s] at each [sep] outside quotes: a product rhs at `;`, the axis
 -- separator, and a set's members at `,`.

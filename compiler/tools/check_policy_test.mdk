@@ -321,10 +321,33 @@ test "--allow and the policy file's reader agree on what is quoted, blank and a 
       (map
         (policy => policy.declared)
         (parsePolicy "[package.capabilities]\nExec = \"git\"\nStdout = true")),
-    -- Two entries that each open the table of one label grant what either
-    -- grants, as two entries of any other form do.
-    expectEqual
-      (Ok ["Web Host=\"a.com\"", "Web Method={\"GET\"}"])
+    -- A text that opens a table is one policy file, so a comma in it is the
+    -- file's: a line cut from its table would be a grant of its own, with the
+    -- table's other lines gone from it.
+    expectErrContains
+      "trailing content after value for key 'Host'"
       (allowed
-        "[agent.capabilities.Web]\nHost = \"a.com\",[agent.capabilities.Web]\nMethod = [\"GET\"]"),
+        "[agent.capabilities.Web]\nHost = \"a.com\",\nMethod = [\"GET\"]"),
+    expectErrContains
+      "opens a table"
+      (allowed "Stdout,[agent.capabilities.Web]\nHost = \"a.com\""),
+    expectErrContains
+      "is opened twice"
+      (allowed
+        "[agent.capabilities.Web]\nHost = \"a.com\"\n[agent.capabilities.Web]\nMethod = [\"GET\"]"),
+    expectErrContains
+      "opens a table"
+      (allowed "Stdout = true,[Web]\nHost = \"a.com\""),
+    -- A whole file keeps its comments: no comma is read around them.
+    expectEqual
+      (Ok ["Store \"a/1\""])
+      (allowed
+        "# a policy\n[agent.capabilities]\nStore = \"a/1\" # note, Exec"),
+    -- Around `=` the reader skips spaces and tabs, and no other blank.
+    expectErrContains "is no value" (allowed "Exec=\r\"git\""),
+    expectErrContains "is no label" (allowed "Exec\r=\"git\""),
+    -- An axis is a name: a key that is none would print as a second grant.
+    expectErrContains
+      "is no axis a label declares"
+      (allowed "Foo={\"a, Exec\"=true}"),
   ]
