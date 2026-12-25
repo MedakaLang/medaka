@@ -178,6 +178,7 @@ refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
 refusedVar : ModuleCtx -> Mono
 reportAuthorityFailure : ModuleCtx -> Option Loc -> Option String -> Authority -> Authority -> Unit
 reportIndexFailure : ModuleCtx -> Bool -> Option Loc -> Authority -> Authority -> Unit
+resolveClosedJoins : DynCtx -> List Int
 resolvePendingJoin : DynCtx -> PendingJoin -> Unit
 resolvePendingJoins : DynCtx -> Int -> Unit
 resolveShapedJoins : DynCtx -> Unit

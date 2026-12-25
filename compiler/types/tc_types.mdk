@@ -540,6 +540,15 @@ public export data DataEnv = DataEnv {
   deAliases : List (TabKey, AliasDecl),  -- A-3.2b residual (#1512): LIVE — the sole cross-module alias source, read by `aliasUniverseAt`
 }
 
+-- The aliases a module's types are read through, each with its parameters and
+-- right-hand side.  [atRows] are in table order and [atByName] holds the same rows by
+-- bare name (`tabNameIndex`), so a lookup at a type constructor does not walk them all.
+-- Built by `aliasTable`.
+public export data AliasTable = AliasTable {
+  atRows : List (TabKey, (List String, Ty)),
+  atByName : OrdMap (List (TabKey, (List String, Ty))),
+}
+
 -- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger
 -- records the gap verbatim — a per-prefix key numbering restarts at 0 per
 -- module, so two distinct impls in different modules share an index.  Minted in
@@ -2201,6 +2210,9 @@ public export data ModuleCells = ModuleCells {
   -- joins of alternatives that had no shape yet, newest first, decided when
   -- the binding scope they were recorded in closes (`resolvePendingJoins`)
   pendingJoinsRef : Ref (List PendingJoin),
+  -- the root id of each unshaped result in `pendingJoinsRef`, and perhaps of
+  -- joins since decided; `bindVar` moves an id with its root (`takeJoinsShapedBy`)
+  pendingJoinRoots : Ref (Map Int Unit),
   fileValueFlows : Windowed (Option Loc, Mono, Mono),
   -- the effect scopes now open, innermost first
   openEffectScopes : Ref (List OpenEffectScope),
@@ -2259,7 +2271,7 @@ public export data ModuleCells = ModuleCells {
   dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- dataParamPolarityRef's entries by bare type name, in table order; written only through the polarity table writers in types/invocation_basis.mdk
   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Written ONLY through the polarity table writers in types/invocation_basis.mdk; read through `paramPolaritiesOf` (which seeds the two write channels).
   dataParamRowAtomsRef : Ref (OrdMap (List (TabKey, List (Option (List Atom))))),  -- #2110: the atom-guarantee twin of the two above: per KRow parameter, the atoms this declaration charges at every occurrence of that parameter a value performs, `None` when it performs it nowhere.  Bucketed by `tabKeyName`, each bucket newest first (`tabNameIndexOnto`).  Read ONLY through `paramRowAtomsOf`.
-  aliasTableRef : Ref (List (TabKey, (List String, Ty))),
+  aliasTableRef : Ref AliasTable,
   numLitFromIntAnchorRef : Ref (Option MethodSchemeRow),  -- Identity-selected PRELUDE `Num.fromInt` descriptor.  Scheme, predicate identity/vector source, and method slots come from this one row.
   bodyImplEnvRef : Ref ImplEnv,
   malformedHeadsRef : Ref (Option (List (IfaceRef, List Ty))),  -- the opened heads (`openedHead`) of the impls in scope whose own check rejects them, found at the first goal that asks (`malformedHeads`)

@@ -11,7 +11,9 @@
 -- `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import support.ordmap.{omEmpty, omHasKey, omInsert}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
+}
 import types.tc_types.{
   DynCtx,
   dynFor,
@@ -95,7 +97,8 @@ import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
 import types.tc_diag_text.{mismatchSides}
 import types.publish.{TcDiag(..)}
 import support.util.{
-  allList, anyList, i64HalvesLiteral, listLen, lookupAssoc, u64HalvesHex, zipL
+  allList, anyList, filterList, i64HalvesLiteral, listLen, lookupAssoc,
+  reverseL, u64HalvesHex, zipL
 }
 import list.{filterMap, findMap}
 import types.effect_rows.{Effvar}
@@ -511,6 +514,11 @@ inferRecPatFields : TcEnv ->
   List (String, Scheme)
 inferRecPatFields env rname fieldTypes xs0 = go omEmpty xs0
   where
+    written = omFromNames (map ((RecPatField f _ _ _) => f) xs0) omEmpty
+    types =
+      omFromPairs
+        (reverseL (filterList (ft => omHasKey (fst ft) written) fieldTypes))
+        omEmpty
     go _ [] = []
     go seen ((field@(RecPatField fname loc _ _)) :: rest) =
       if omHasKey fname seen then
@@ -519,16 +527,15 @@ inferRecPatFields env rname fieldTypes xs0 = go omEmpty xs0
           TRepeatedField
           (orElseLoc (writtenLoc loc) env.teDyn.dcModule.mcLoc)
           (repeatedPatFieldMsg fname rname)
-      inferRecPatField env rname fieldTypes field
-        ++ go (omInsert fname () seen) rest
+      inferRecPatField env rname types field ++ go (omInsert fname () seen) rest
 
 inferRecPatField : TcEnv ->
   String ->
-  List (String, Mono) ->
+  OrdMap Mono ->
   RecPatField ->
   List (String, Scheme)
 inferRecPatField env rname fieldTypes (RecPatField fname loc bid mp) =
-  match lookupAssoc fname fieldTypes
+  match omLookup fname fieldTypes
     None =>
       pushTypeErrorAt
         env.teDyn.dcModule

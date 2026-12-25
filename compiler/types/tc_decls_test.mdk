@@ -42,6 +42,7 @@ import types.tc_types.{
   ExportBinding(..),
 }
 import types.tc_env.{
+  aliasTable,
   declEnvKindEntries,
   declEnvModule,
   emptyDeclEnvAcc,
@@ -160,7 +161,7 @@ schemeOf : String -> Option (String, List String)
 schemeOf src =
   let ds = parse src
   let m = fresh ()
-  m.mcCells.aliasTableRef := flatMap graphAliasRow ds
+  m.mcCells.aliasTableRef := aliasTable (flatMap graphAliasRow ds)
   withDeclParamKinds m ds [] (_ => do
     t <- firstSig src
     let rendered = ppScheme (sigToScheme m t)
@@ -344,7 +345,7 @@ test "registerAllData of a type alias adds it to the alias table" =
   let _ = registerAllData (envFor m) (parse "type Name = String\n")
   expectEqual
     ["Name"]
-    (map (a => tabKeyName (fst a)) m.mcCells.aliasTableRef.value)
+    (map (a => tabKeyName (fst a)) m.mcCells.aliasTableRef.value.atRows)
 
 test "addFieldOwners adds the key under each field and keeps earlier owners" =
   let m = addFieldOwners "Q" ["x", "z"] (addFieldOwners "P" ["x"] omEmpty)
@@ -394,10 +395,10 @@ test "rejectCyclicAliases reports a cycle of aliases and accepts a chain" =
     type B = Int
     """
   let m1 = fresh ()
-  m1.mcCells.aliasTableRef := flatMap graphAliasRow cyc
+  m1.mcCells.aliasTableRef := aliasTable (flatMap graphAliasRow cyc)
   rejectCyclicAliases m1 cyc
   let m2 = fresh ()
-  m2.mcCells.aliasTableRef := flatMap graphAliasRow chain
+  m2.mcCells.aliasTableRef := aliasTable (flatMap graphAliasRow chain)
   rejectCyclicAliases m2 chain
   expectAll [
     expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m1)),
@@ -415,7 +416,7 @@ test "rejectCyclicAliases reports every member of two cycles that share a member
     type Beside = T4
     """
   let m = fresh ()
-  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  m.mcCells.aliasTableRef := aliasTable (flatMap graphAliasRow decls)
   rejectCyclicAliases m decls
   expectAll [
     expectEqual
@@ -426,7 +427,7 @@ test "rejectCyclicAliases reports every member of two cycles that share a member
       (codesOf m),
     expectEqual
       ["Beside"]
-      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value),
+      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value.atRows),
   ]
 
 test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cycle's" =
@@ -440,13 +441,13 @@ test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cy
     type Self = List Self
     """
   let m = fresh ()
-  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  m.mcCells.aliasTableRef := aliasTable (flatMap graphAliasRow decls)
   rejectCyclicAliases m decls
   expectAll [
     expectEqual ["T-RECURSIVE-ALIAS"] (unique (codesOf m)),
     expectEqual
       ["Before", "Uses"]
-      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value),
+      (map (e => tabKeyName (fst e)) m.mcCells.aliasTableRef.value.atRows),
   ]
 
 -- ── signatures to schemes ─────────────────────────────────────────────────
@@ -1485,7 +1486,7 @@ aliasWalkAllocation : Int -> <IO> Float
 aliasWalkAllocation n =
   let decls = aliasChain n
   let m = fresh ()
-  m.mcCells.aliasTableRef := flatMap graphAliasRow decls
+  m.mcCells.aliasTableRef := aliasTable (flatMap graphAliasRow decls)
   let before = allocBytes ()
   rejectCyclicAliases m decls
   let bytes = allocBytes () - before

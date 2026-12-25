@@ -179,8 +179,7 @@ ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
 ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> List ResError
 implArityErrors : List ImplMethod -> List ResError
-implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
-implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
+implClauseArities : List ImplMethod -> Map String (List (Int, Option Loc))
 importChoices : String -> List String -> Option String
 importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
 importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)

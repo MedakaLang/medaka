@@ -133,6 +133,7 @@ import types.tc_unify.{
   instantiateMethodTracked,
   monoUnboundVarLevels,
   predicateSlotArgs,
+  resolveClosedJoins,
   resolveShapedJoins,
   settleFieldReads,
   settleReadyReads,
@@ -1483,7 +1484,7 @@ settleDeterminedReads dyn sigIds unownedIds goals = go ()
         let before = held ()
         let window = goals ()
         improveByUniqueImpl dyn (sigIds ()) window
-        determineSettlingReads mctx unownedIds window
+        determineSettlingReads dyn unownedIds window
         if held () == before then
           determineByUniqueInstance mctx (unownedIds ()) window
         resolveShapedJoins dyn
@@ -1491,19 +1492,27 @@ settleDeterminedReads dyn sigIds unownedIds goals = go ()
         if held () < before then go ()
 
 -- One sweep of determination over [newestFirst], the oldest goal first, each read a
--- commit gives a receiver resolved before the next goal.  A read binds variables of
--- other goals: those are taken next, the window is filed again, and the variables
--- the boundary does not own are read again when it could bind one of those.  A goal a
--- read poses is in no window yet, and could refute a later commit, so it ends the sweep.
+-- commit gives a receiver resolved before the next goal, and each join it closes
+-- decided.  Both bind variables of other goals: those are taken next, the window is
+-- filed again, and the variables the boundary does not own are read again when it could
+-- bind one of those.  A goal a read poses is in no window yet, and could refute a later
+-- commit, so it ends the sweep.
 -- PERF: a chain of N reads (`rows[0].next[0].next`), whose every step poses the goal of
--- the next, then takes one round of `settleDeterminedReads` in place of N, each over
--- every goal of the boundary.
-determineSettlingReads : ModuleCtx ->
+-- the next, or of N joins of such reads, then takes one round of `settleDeterminedReads`
+-- in place of N, each over every goal of the boundary.
+determineSettlingReads : DynCtx ->
   (Unit -> OrdMap Unit) ->
   List UObligation ->
   Unit
-determineSettlingReads mctx unownedIds newestFirst = go (unownedIds ()) (reverseL window.gwGoals)
+determineSettlingReads dyn unownedIds newestFirst = go (unownedIds ()) (reverseL window.gwGoals)
   where
+    mctx = dyn.dcModule
+    -- The variables the reads and joins a commit made ready could bind.
+    settleReady acc =
+      let reads = settleReadyReads mctx
+      match resolveClosedJoins dyn
+        [] => reads ++ acc
+        joins => settleReady (joins ++ reads ++ acc)
     window = goalWindowOf mctx.mcGraph newestFirst
     posed _ = wMark mctx.mcCells.implObls + wMark mctx.mcCells.obls
     posedAtStart = posed ()
@@ -1512,7 +1521,7 @@ determineSettlingReads mctx unownedIds newestFirst = go (unownedIds ()) (reverse
       let args = map normalize (uOblArgs mctx.mcGraph o)
       let held = HeldVars { hvConstant = unowned, hvRigid = unowned }
       if determineGoal mctx held window o args then
-        let reached = settleReadyReads mctx
+        let reached = settleReady []
         let woken =
           filterMap
             (i => map (g => (i, g)) (IdMap.get i window.gwByIndex))

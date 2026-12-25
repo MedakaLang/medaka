@@ -7,7 +7,8 @@
    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
 
 import frontend.ast.{
-  Decl(..), Loc(..), TyConOrigin(..), Lit(..), Pat(..), TabKey, tabKeyName
+  Decl(..), Loc(..), TyConOrigin(..), Lit(..), Pat(..), RecPatField(..), TabKey,
+  noBinderId, noDeclLoc, tabKeyName
 }
 import frontend.exhaust.{
   DeadAlt(..),
@@ -500,6 +501,31 @@ test "two modules' constructors of one name are two constructors to the oracle" 
     expectNone (missing [PCon "T" ma [], PCon "U" ma [PWild, PWild]]),
     expectEqual (Some ["V"]) (missing [PCon "U" mb [], PCon "T" mb [PWild]]),
   ]
+
+test "a record pattern stands for its constructor's fields in declared order" =
+  let oracle = buildOracle (parse "data P = P { a : Bool, b : Bool, c : Bool }")
+  let field name pat = RecPatField name noDeclLoc noBinderId pat
+  let row fields =
+    renderWitness (desugarPat oracle (PRec "P" OriginUnresolved fields True))
+  expectAll
+    [
+      expectEqual
+        "P False _ True"
+        (row
+          [
+            field "c" (Some (PLit (LBool True))),
+            field "a" (Some (PLit (LBool False))),
+          ]),
+      -- A pun binds and matches anything; a field written twice is read once.
+      expectEqual
+        "P _ True _"
+        (row [
+          field "a" None,
+          field "b" (Some (PLit (LBool True))),
+          field "b" (Some (PLit (LBool False))),
+        ]),
+      expectEqual "P _ _ _" (row []),
+    ]
 
 declaredIn : TyConOrigin -> Decl -> Decl
 declaredIn origin (d@(DData { dataOrigin = _ })) =
