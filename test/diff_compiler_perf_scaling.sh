@@ -358,6 +358,10 @@ CONLOCAL_N="${PERF_CONLOCAL_N:-400}"
 # 800). Both rows are band-specific, so re-derive them if this knob moves.
 WRAPCHAIN_N="${PERF_WRAPCHAIN_N:-200}"
 
+# `onevar` samples at 100/200/400: re-filing every goal on a variable at each commit was
+# cubic there, and this band already read it far over the ceiling.
+ONEVAR_N="${PERF_ONEVAR_N:-100}"
+
 # `guardwild` (issues #2333, #2125) samples at 100/200/400, NOT the default
 # 250/500/1000, and the band is FORCED from BOTH sides. It is the only shape here
 # whose PROGRAM SIZE is linear in N while its lowered decision TREE is quadratic in
@@ -734,6 +738,8 @@ trap 'rm -rf "$WORK"' EXIT
 #              quadratic (#154/#150); see KNOWN_SUPERLINEAR / KNOWN_SLOW_TIME.
 #   wrapchain — N data types declared TOP-DOWN, each wrapping the next (issue #3514).
 #              Pins the variance fixpoint's dependency-order step; see gen_wrapchain.
+#   onevar   — N local bindings whose goals all mention one variable, each settled by an
+#              instance.  Pins the goal window of determination; see gen_onevar.
 gen_bindings() {
   n=$1; f=$2; : > "$f"
   i=0; while [ "$i" -lt "$n" ]; do
@@ -1297,6 +1303,27 @@ gen_wrapchain() {
   done >> "$f"
   printf 'data W%s x = W%s x\n' "$n" "$n" >> "$f"
   printf 'main = println 1\n' >> "$f"
+}
+
+# gen_onevar — ONE VARIABLE, MANY GOALS. N bindings of one body, each of which indexes an
+# array of the parameter:
+#
+#     f z =
+#       let v0 = [|z|][0] + 1
+#       ...
+#
+# Each binding poses `Index (Array z) k v`, which determination settles, and each commit
+# is weighed against the goals that share a variable it binds. Every goal here shares
+# `z`, which no commit binds, so a commit that visits the goals on `z` costs N each.
+# 0-DIAGNOSTIC: `./medaka check` must print "N declaration(s) checked, 0 errors".
+gen_onevar() {
+  n=$1; f=$2; : > "$f"
+  printf 'f z =\n' >> "$f"
+  i=0; while [ "$i" -lt "$n" ]; do
+    printf '  let v%s = [|z|][0] + 1\n' "$i"
+    i=$((i+1))
+  done >> "$f"
+  printf '  v0\nmain = println (f 1)\n' >> "$f"
 }
 
 # gen_modules — the only multi-module generator that declares any DATA TYPE (issue #153).
@@ -3054,7 +3081,7 @@ unset _cc_t _cc_c
 # CONLOCAL_N): a linear guard for `typecheck` and `mark`, whose old quadratics there
 # (#2030, #2143) no other arm saw at an affordable band. It runs here because the
 # callgrind Ir gate needs 415 s for the verdict this arm gives in ~13 s.
-SHAPES="bindings match listlit nesting xref comments marksweep manyifaces widerecords typos consfam conlocal guardwild wrapchain"
+SHAPES="bindings match listlit nesting xref comments marksweep manyifaces widerecords typos consfam conlocal guardwild wrapchain onevar"
 if [ "$PERF_DEEP" = "1" ]; then
   SHAPES="$SHAPES manydefs nestedparens"
 else
@@ -3080,6 +3107,7 @@ for shape in $SHAPES; do
     conlocal)   base_n="$CONLOCAL_N" ;;
     guardwild)  base_n="$GUARDWILD_N" ;;
     wrapchain)  base_n="$WRAPCHAIN_N" ;;
+    onevar)     base_n="$ONEVAR_N" ;;
     nestedparens) base_n="$NESTEDPARENS_N" ;;
     *)          base_n="$N" ;;
   esac

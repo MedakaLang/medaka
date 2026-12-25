@@ -1,0 +1,38 @@
+-- §3: a predicate in scope that a local's goal can still become keeps the one instance
+-- from answering it, at improvement as at determination.  `Pk Int b` is given and
+-- `Pk a a` is the only instance; taking it would fix `b = Int`.
+-- Hand-derived: ACCEPT on all three verbs, 5 three times, then 6.
+interface Pk a b where
+  pk : a -> b
+
+impl Pk a a where
+  pk x = x
+
+
+two : a -> a -> a
+two x y = x
+
+
+byValue : Pk Int b => b -> b
+byValue z =
+  let v = pk 5
+  two v z
+
+byFunction : Pk Int b => b -> b
+byFunction z =
+  let v u = pk 5
+  two (v ()) z
+
+inPlace : Pk Int b => b -> b
+inPlace z = two (pk 5) z
+
+captured : Pk a b => a -> b -> b
+captured a z =
+  let v u = pk a
+  two (v ()) z
+
+main =
+  println (byValue 1)
+  println (byFunction 1)
+  println (inPlace 1)
+  println (captured 6 8)

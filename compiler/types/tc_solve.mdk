@@ -73,8 +73,8 @@ import types.tc_mono.{
   cohApply,
   cohOverlap,
   cohOverlapGo,
+  containsI,
   dedupI,
-  groupArgUnboundIds,
   headTyconNameMono,
   headsUnifier,
   matchEqMono,
@@ -240,7 +240,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{get, indexed, reverse, zip}
+import list.{filterMap, get, indexed, reverse, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -811,21 +811,23 @@ enclosingVarIds (Some level) args =
 
 -- A local boundary's goals are improved and determined before it generalizes, as a
 -- top-level group's are (DICT-SEMANTICS §3 "When"), so its scheme is built from the
--- settled type.  [members] are the types it binds, whose argument variables are its
--- uses' to choose.  A variable below the just-exited level is an enclosing binder's to
--- settle: it takes part in improvement as a constant, and a goal that mentions one is
--- not determined here, since what it becomes can still tell two instances apart.
+-- settled type.  Determination binds none of [chosenByUses], the variables of the types
+-- the boundary binds that what follows it still chooses.  A variable below the
+-- just-exited level is an enclosing binder's to settle: it takes part in improvement
+-- as a constant, and a goal that mentions one is not determined here, since what it
+-- becomes can still tell two instances apart.  Neither kind is rigid: an instance or a
+-- predicate in scope that answers a goal at some choice of them is counted.
 export
-settleLocalGoals : DynCtx -> List Mono -> List UObligation -> Unit
+settleLocalGoals : DynCtx -> OrdMap Unit -> List UObligation -> Unit
 settleLocalGoals _ _ [] = ()
-settleLocalGoals dyn members goals =
+settleLocalGoals dyn chosenByUses goals =
   let gctx = dyn.dcModule.mcGraph
   let outerBelow = Some (dyn.dcModule.mcCells.currentLevel.value + 1)
   let outer = outerRigidIds outerBelow (flatMap (uOblArgs gctx) goals) omEmpty
-  improveByUniqueImpl dyn outer goals
-  determineByUniqueInstance
+  improveHolding dyn outer omEmpty goals
+  determineHolding
     dyn.dcModule
-    (omFromNames (map intToString (groupArgUnboundIds members)) omEmpty)
+    HeldVars { hvConstant = chosenByUses, hvRigid = omEmpty }
     (filterList
       (o => isEmptyL (enclosingVarIds outerBelow (uOblArgs gctx o)))
       goals)
@@ -842,7 +844,7 @@ improveAnnotatedGoals dyn declared goals =
       (Some dyn.dcModule.mcCells.currentLevel.value)
       (flatMap (uOblArgs dyn.dcModule.mcGraph) goals)
       declared
-  improveByUniqueImpl dyn outer goals
+  improveHolding dyn outer declared goals
 
 -- methods whose interface type param appears ONLY in the result (no argument
 -- mentions it) — pure/empty/minBound/maxBound/fromInt/… — are return-position
@@ -1387,7 +1389,8 @@ methodReturnPrerequisitesMatch _ _ = False
 -- the binding is committed, so selection sees the goal the instance determined.
 -- `Pick (List t) (List Int) (List Int)` against the only instance `impl Pick a a a`
 -- fixes `t = Int`.  A second instance that unifies with the goal (an overlap,
--- including one a later binding of a goal variable would make match) or none
+-- including one a later binding of a goal variable would make match), none, or a
+-- predicate in scope that is another type the goal could have (`givenRulesOut`)
 -- leaves the goal as it is.
 --
 -- It runs at a top-level binding group's close (`processSCC`) and at a method
@@ -1403,14 +1406,25 @@ methodReturnPrerequisitesMatch _ _ = False
 -- need one bound is left as it is, for `checkSigsTooGeneral` has already run.
 export
 improveByUniqueImpl : DynCtx -> OrdMap Unit -> List UObligation -> Unit
-improveByUniqueImpl dyn sigIds xs0 = go xs0
+improveByUniqueImpl dyn sigIds goals = improveHolding dyn sigIds sigIds goals
+
+-- [constantIds] are the variables a commit binds none of, [rigidIds] those of them that
+-- no type will ever replace.  An enclosing binder's variable is the first at a local
+-- boundary and not the second: it can still become what a given is stated at.
+improveHolding : DynCtx ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  List UObligation ->
+  Unit
+improveHolding dyn constantIds rigidIds xs0 = go xs0
   where
     go [] = ()
     go (o :: rest) =
       improveGoal
         dyn
-        sigIds
-        o.pred.iface
+        constantIds
+        rigidIds
+        o
         (map normalize (uOblArgs dyn.dcModule.mcGraph o))
       go rest
 
@@ -1434,41 +1448,49 @@ improveByUniqueImpl dyn sigIds xs0 = go xs0
 export
 determineByUniqueInstance : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
 determineByUniqueInstance mctx rigidIds obls =
+  determineHolding
+    mctx
+    HeldVars { hvConstant = rigidIds, hvRigid = rigidIds }
+    obls
+
+-- The variables a determination binds none of, and those of them it matches as rigid.
+-- One that is held and not rigid can still take another type later, so an instance that
+-- needs it to is a candidate, and the goal is left as it is when that one is the only
+-- one.
+data HeldVars = HeldVars { hvConstant : OrdMap Unit, hvRigid : OrdMap Unit }
+
+determineHolding : ModuleCtx -> HeldVars -> List UObligation -> Unit
+determineHolding mctx held obls =
   if isNonEmptyL obls then
     determineSweeps
       mctx
-      rigidIds
+      held
       (goalWindowOf mctx.mcGraph obls)
       (listLen obls + 1)
 
 -- The fuel only bounds the loop: every sweep but the last changes some goal's
 -- shape.
-determineSweeps : ModuleCtx -> OrdMap Unit -> GoalWindow -> Int -> Unit
+determineSweeps : ModuleCtx -> HeldVars -> GoalWindow -> Int -> Unit
 -- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
-determineSweeps mctx rigidIds window fuel =
+determineSweeps mctx held window fuel =
   if fuel > 0
-    && determineByUniqueInstanceGo
-      mctx
-      rigidIds
-      window
-      False
-      window.gwGoals then
-    determineSweeps mctx rigidIds window (fuel - 1)
+    && determineByUniqueInstanceGo mctx held window False window.gwGoals then
+    determineSweeps mctx held window (fuel - 1)
 
 -- One sweep over the window; True when some goal took its instance's shape.
 determineByUniqueInstanceGo : ModuleCtx ->
-  OrdMap Unit ->
+  HeldVars ->
   GoalWindow ->
   Bool ->
   List (Int, UObligation) ->
   Bool
-determineByUniqueInstanceGo mctx rigidIds window changed0 xs0 = go changed0 xs0
+determineByUniqueInstanceGo mctx held window changed0 xs0 = go changed0 xs0
   where
     go changed [] = changed
     go changed ((_, o) :: rest) =
       let args = map normalize (uOblArgs mctx.mcGraph o)
-      let now = determineGoal mctx rigidIds window o args
+      let now = determineGoal mctx held window o args
       go (now || changed) rest
 
 -- True when the commit changed the goal's shape.  A commit that only renames the
@@ -1476,14 +1498,21 @@ determineByUniqueInstanceGo mctx rigidIds window changed0 xs0 = go changed0 xs0
 -- count of distinct variables as they were; the window is re-filed either way,
 -- since the goal's variables are no longer the ones it was filed under.
 determineGoal : ModuleCtx ->
-  OrdMap Unit ->
+  HeldVars ->
   GoalWindow ->
   UObligation ->
   List Mono ->
   Bool
-determineGoal mctx rigidIds0 window o args =
-  let rigidIds = withDeclaredVars mctx rigidIds0 args
-  determineHeldGoal mctx rigidIds window o args
+determineGoal mctx held window o args =
+  determineHeldGoal
+    mctx
+    HeldVars {
+      hvConstant = withDeclaredVars mctx held.hvConstant args,
+      hvRigid = withDeclaredVars mctx held.hvRigid args,
+    }
+    window
+    o
+    args
 
 -- [rigidIds] plus each variable of [args] a closed binder declared: determination
 -- commits a binding, and a declared variable is rigid in every matcher that does.
@@ -1497,23 +1526,23 @@ withDeclaredVars mctx rigidIds args =
     rigidIds
 
 determineHeldGoal : ModuleCtx ->
-  OrdMap Unit ->
+  HeldVars ->
   GoalWindow ->
   UObligation ->
   List Mono ->
   Bool
-determineHeldGoal mctx rigidIds window o args
-  | monoVectorClosed args || goalVarsAllHeld rigidIds args = False
+determineHeldGoal mctx (HeldVars { hvConstant, hvRigid }) window o args
+  | monoVectorClosed args || goalVarsAllHeld hvConstant args = False
   | otherwise =
     let rows = goalRows mctx o.pred.iface args
     let unifying =
       if goalIsProjection args rows then
         []
       else
-        goalCandidates mctx rigidIds args rows
+        goalCandidates mctx hvRigid args rows
     match determinationCandidates mctx window args unifying
-      [(row, _)] if not
-        (givenRulesOut mctx rigidIds o.pred.iface args o.uoScope row) =>
+      [(row, _)] if rowBindsNone mctx hvConstant args row
+        && not (givenRulesOut mctx hvRigid o.pred.iface args o.uoScope row) =>
         let oldIds = dedupI (flatMap monoUnboundIds args)
         let sizeBefore = monoSizes args
         -- Minted inside the boundary's level: a goal variable unified with one
@@ -1521,12 +1550,20 @@ determineHeldGoal mctx rigidIds window o args
         enterLevel mctx ()
         let heads = freshRowHeads mctx row
         exitLevel mctx ()
-        commitImprovement (dynFor mctx) rigidIds (zip args heads)
+        -- The head comes first, so its variables are bound to the goal's and a goal
+        -- variable the head only names stays the one its siblings are filed under.
+        commitImprovement (dynFor mctx) hvConstant (zip heads args)
         fileDeterminedRow mctx row args
-        refileGoals mctx.mcGraph window oldIds
-        monoSizes args /= sizeBefore
-          || listLen (dedupI (flatMap monoUnboundIds args)) /= listLen oldIds
+        let nowIds = dedupI (flatMap monoUnboundIds args)
+        let boundIds = filterList (id => not (containsI id nowIds)) oldIds
+        refileGoals mctx.mcGraph window boundIds
+        monoSizes args /= sizeBefore || listLen nowIds /= listLen oldIds
       _ => False
+
+-- Whether [args] take [row]'s head with every variable in [constantIds] left as it is.
+rowBindsNone : ModuleCtx -> OrdMap Unit -> List Mono -> ImplRow -> Bool
+rowBindsNone mctx constantIds args row =
+  isSome (headsUnifier mctx.mcGraph constantIds args (freshRowHeads mctx row))
 
 -- Whether a predicate in scope is another type the goal could have beside [row]'s: one
 -- of its interface that the goal can be instantiated to, and cannot once it takes
@@ -1541,12 +1578,13 @@ givenRulesOut : ModuleCtx ->
   Bool
 givenRulesOut mctx rigidIds iface args scope row =
   let outside vector =
-    vectorUnifies mctx rigidIds args vector (Ref [])
+    let held = withVarsOf vector rigidIds
+    vectorUnifies mctx held args vector (Ref [])
       && not
         (option
           True
-          (vectorUnifies mctx rigidIds args vector)
-          (headsUnifier mctx.mcGraph rigidIds args (freshRowHeads mctx row)))
+          (vectorUnifies mctx held args vector)
+          (headsUnifier mctx.mcGraph held args (freshRowHeads mctx row)))
   anyList outside (ifaceVectorsAt mctx iface args scope)
 
 -- Whether the goal can still be instantiated to a predicate in scope.
@@ -1559,19 +1597,25 @@ givenReachable : ModuleCtx ->
   Bool
 givenReachable mctx rigidIds iface args scope =
   anyList
-    (vector => vectorUnifies mctx rigidIds args vector (Ref []))
+    (vector =>
+      vectorUnifies mctx (withVarsOf vector rigidIds) args vector (Ref []))
     (ifaceVectorsAt mctx iface args scope)
 
+-- [rigidIds] plus every variable of [vector], a predicate in scope: a given's variables
+-- are its binder's, whether or not that binder has closed.
+withVarsOf : List Mono -> OrdMap Unit -> OrdMap Unit
+withVarsOf vector rigidIds =
+  omFromNames (map intToString (flatMap monoUnboundIds vector)) rigidIds
+
 -- Whether [args] and the vector of a predicate in scope unify under [scratch], the
--- variables in [rigidIds] and the declared ones of the vector held rigid.
+-- variables in [held] rigid.
 vectorUnifies : ModuleCtx ->
   OrdMap Unit ->
   List Mono ->
   List Mono ->
   Ref (List (Int, Mono)) ->
   Bool
-vectorUnifies mctx rigidIds args vector scratch =
-  let held = withDeclaredVars mctx rigidIds vector
+vectorUnifies mctx held args vector scratch =
   listLen vector == listLen args
     && cohOverlapGo scratch (rigidSigPairs mctx.mcGraph held (zip args vector))
 
@@ -1713,39 +1757,47 @@ posing o args posed = go posed
 fileGoal : GraphCtx ->
   Int ->
   UObligation ->
-  Map Int (List Int) ->
-  Map Int (List Int)
+  Map Int (Map Int Unit) ->
+  Map Int (Map Int Unit)
 fileGoal gctx i o byVar =
   fold
-    (m id => IdMap.insert id (i :: optionOr [] (IdMap.get id m)) m)
+    (m id =>
+      IdMap.insert
+        id
+        (IdMap.insert i () (optionOr IdMap.empty (IdMap.get id m)))
+        m)
     byVar
     (dedupI (flatMap monoUnboundIds (uOblArgs gctx o)))
 
 export
 goalsOnVar : GoalWindow -> Int -> List Int
-goalsOnVar window id = optionOr [] (IdMap.get id window.gwByVar.value)
+goalsOnVar window id = goalsFiledUnder window.gwByVar.value id
 
 -- A commit binds only variables of the committed goal and of the instance's fresh
--- head, so the goals whose variables it can change are the ones filed under the
--- committed goal's variables.
+-- head, so the goals whose variables it can change are the ones filed under
+-- [boundIds], those of the committed goal's variables it bound.
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit
-refileGoals gctx window oldIds =
-  refileIn gctx window oldIds window.gwByVar
-  refileIn gctx window oldIds window.gwPredsByVar
+refileGoals _ _ [] = ()
+refileGoals gctx window boundIds =
+  refileIn gctx window boundIds window.gwByVar
+  refileIn gctx window boundIds window.gwPredsByVar
 
 refileIn : GraphCtx ->
   GoalWindow ->
   List Int ->
-  Ref (Map Int (List Int)) ->
+  Ref (Map Int (Map Int Unit)) ->
   Unit
-refileIn gctx window oldIds table =
+refileIn gctx window boundIds table =
   table :=
     fold
       (acc i => match IdMap.get i window.gwByIndex
         Some g => fileGoal gctx i g acc
         None => acc)
       table.value
-      (dedupI (flatMap (id => optionOr [] (IdMap.get id table.value)) oldIds))
+      (dedupI (flatMap (goalsFiledUnder table.value) boundIds))
+
+goalsFiledUnder : Map Int (Map Int Unit) -> Int -> List Int
+goalsFiledUnder byVar id = option [] IdMap.keys (IdMap.get id byVar)
 
 -- [row]'s head, freshened, unified with [args] in a scratch substitution with
 -- every variable in [rigidIds] held rigid; the substitution, or None.
@@ -1767,16 +1819,19 @@ rowHeadSubstRigid mctx rigidIds args row =
 
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
 siblingsStaySatisfiable mctx window subst =
-  let bound = map fst subst
   let scratch = Ref subst
+  -- A sibling the commit closes has each variable bound to a closed type, and one it
+  -- leaves open refutes nothing.
+  let bound =
+    filterMap
+      ((id, m) =>
+        if monoVectorClosed [cohApply scratch m] then Some id else None)
+      subst
   allList
     (i => match IdMap.get i window.gwByIndex
       Some s => siblingStaysSatisfiable mctx scratch bound s
       None => True)
-    (dedupI
-      (flatMap
-        (id => optionOr [] (IdMap.get id window.gwPredsByVar.value))
-        bound))
+    (dedupI (flatMap (goalsFiledUnder window.gwPredsByVar.value) bound))
 
 -- A sibling the commit leaves open stays satisfiable, and a closed one needs an
 -- instance whose head matches it.  A sibling with fewer arguments than some
@@ -1811,19 +1866,31 @@ posedByLocalUses gctx ids =
   let quantified = gctx.graphRun.localAbs.lasQuantified.value
   anyList (i => omHasKey (intToString i) quantified) ids
 
-improveGoal : DynCtx -> OrdMap Unit -> IfaceRef -> List Mono -> Unit
-improveGoal dyn sigIds iface args
+improveGoal : DynCtx ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  UObligation ->
+  List Mono ->
+  Unit
+improveGoal dyn constantIds rigidIds o args
   | isEmptyL args || monoVectorClosed args = ()
   | posedByLocalUses dyn.dcModule.mcGraph (flatMap monoUnboundIds args) = ()
   | otherwise =
-    let rows = improvementPool dyn.dcModule iface args
+    let rows = improvementPool dyn.dcModule o.pred.iface args
     match filterList (rowHeadMatchesByBinding dyn.dcModule args) rows
       [row] => match repeatedGoalPairs (ieRowTys row) args
         [] => ()
         pairs =>
-          if listLen (filterList (rowHeadUnifies dyn.dcModule args) rows)
-            == 1 then
-            commitImprovement dyn sigIds pairs
+          if listLen (filterList (rowHeadUnifies dyn.dcModule args) rows) == 1
+            && not
+              (givenRulesOut
+                dyn.dcModule
+                rigidIds
+                o.pred.iface
+                args
+                o.uoScope
+                row) then
+            commitImprovement dyn constantIds pairs
       _ => ()
 
 -- Solve [pairs] in a scratch substitution with every signature variable held

@@ -1,0 +1,22 @@
+-- §6.3 D3: a numeral a `where` component consumes without naming its type is handed to
+-- the enclosing boundary, also when it reaches the component as the `Num` of a
+-- constrained sibling's use.  `drop1` calls `one` and discards the answer, so the type
+-- is in no member's.  The enclosing boundary is a method body, which defaults only the
+-- variables it owns.  Hand-derived: ACCEPT on all three verbs, 5 then 6.
+interface Q b where
+  viaWhere : b -> b
+  viaDefault : b -> b
+  viaDefault y = keep y
+    where
+      one p = 7
+      keep q = (w => y) (one q)
+
+impl Q Int where
+  viaWhere y = drop1 y
+    where
+      one p = 7
+      drop1 q = (w => y) (one q)
+
+main =
+  println (viaWhere 5)
+  println (viaDefault 6)

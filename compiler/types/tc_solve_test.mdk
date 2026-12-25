@@ -732,7 +732,7 @@ test "a goal window tells predicates over one variable apart" =
     { oblOver eq [array a] | uoScope = ScopeId 1 },
   ]
   let window = goalWindowOf m.mcGraph goals
-  let onVar = table => sort (flatMap (g => g) (IdMap.values table))
+  let onVar = table => sort (flatMap IdMap.keys (IdMap.values table))
   expectAll [
     expectEqual [0, 1, 2, 3, 4, 5] (onVar window.gwByVar.value),
     expectEqual [0, 1, 2, 3, 4] (onVar window.gwPredsByVar.value),

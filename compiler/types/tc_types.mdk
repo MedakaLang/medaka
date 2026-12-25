@@ -3243,8 +3243,8 @@ public export data HeldVerdict =
 public export data GoalWindow = GoalWindow {
   gwGoals : List (Int, UObligation),
   gwByIndex : Map Int UObligation,
-  gwByVar : Ref (Map Int (List Int)),
-  gwPredsByVar : Ref (Map Int (List Int)),
+  gwByVar : Ref (Map Int (Map Int Unit)),
+  gwPredsByVar : Ref (Map Int (Map Int Unit)),
 }
 
 -- Who wrote a context: a member's signature, a method's (with the words that name its
