@@ -1,5 +1,5 @@
 # META
-source_lines=67
+source_lines=65
 stages=DESUGAR,MARK
 # SOURCE
 import driver.diagnostics.{
@@ -23,13 +23,11 @@ public export data VmReport = VmReport {
   clean : String,
 }
 
--- The message is a word every report prints as it is, and its key tells the
--- member from any other text: the serializer escapes a control character.
 entryTemplate : String -> Option Loc -> String
 entryTemplate file location =
-  render (cjFileEntry file "" [mkDiag SevError EPanic "slot" location])
+  render (cjFileEntry file "" [mkDiag SevError EPanic "\u{02}" location])
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
-    |> replaceAll "\"message\":\"slot\"" "\"message\":\"\u{02}\""
+    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
 
 -- Ask the diagnostic serializer for the field order and coordinate convention.
 -- The four distinct numbers occur only in this fixed template.
@@ -78,7 +76,7 @@ prepareVmReport spec =
 (DData Public "VmReportSpec" () ((variant "VmReportSpec" (ConNamed (field "target" (TyCon "String")) (field "warnings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
 (DData Public "VmReport" () ((variant "VmReport" (ConNamed (field "entries" (TyApp (TyCon "Array") (TyCon "String"))) (field "fallback" (TyCon "String")) (field "envelope" (TyCon "String")) (field "clean" (TyCon "String"))))) ())
 (DTypeSig false "entryTemplate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
-(DFunDef false "entryTemplate" ((PVar "file") (PVar "location")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (ELit (LString ""))) (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "slot"))) (EVar "location"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"slot\""))) (ELit (LString "\"message\":\"\u{02}\"")))))
+(DFunDef false "entryTemplate" ((PVar "file") (PVar "location")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (ELit (LString ""))) (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "location"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))
 (DTypeSig false "locatedTemplate" (TyCon "String"))
 (DFunDef false "locatedTemplate" () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryTemplate") (ELit (LString "\u{04}"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 10001))) (ELit (LInt 20000))) (ELit (LInt 30001))) (ELit (LInt 40000))))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\\u0004"))) (ELit (LString "\u{04}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "10000"))) (ELit (LString "\u{05}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "20000"))) (ELit (LString "\u{06}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "30000"))) (ELit (LString "\u{07}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "40000"))) (ELit (LString "\u{08}")))))
 (DTypeSig true "prepareVmReport" (TyFun (TyCon "VmReportSpec") (TyCon "VmReport")))
@@ -92,7 +90,7 @@ prepareVmReport spec =
 (DData Public "VmReportSpec" () ((variant "VmReportSpec" (ConNamed (field "target" (TyCon "String")) (field "warnings" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
 (DData Public "VmReport" () ((variant "VmReport" (ConNamed (field "entries" (TyApp (TyCon "Array") (TyCon "String"))) (field "fallback" (TyCon "String")) (field "envelope" (TyCon "String")) (field "clean" (TyCon "String"))))) ())
 (DTypeSig false "entryTemplate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
-(DFunDef false "entryTemplate" ((PVar "file") (PVar "location")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (ELit (LString ""))) (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "slot"))) (EVar "location"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"slot\""))) (ELit (LString "\"message\":\"\u{02}\"")))))
+(DFunDef false "entryTemplate" ((PVar "file") (PVar "location")) (EBinOp "|>" (EBinOp "|>" (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (ELit (LString ""))) (EListLit (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "EPanic")) (ELit (LString "\u{02}"))) (EVar "location"))))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"code\":\"E-PANIC\""))) (ELit (LString "\"code\":\"\u{01}\"")))) (EApp (EApp (EVar "replaceAll") (ELit (LString "\"message\":\"\\u0002\""))) (ELit (LString "\"message\":\"\u{02}\"")))))
 (DTypeSig false "locatedTemplate" (TyCon "String"))
 (DFunDef false "locatedTemplate" () (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "entryTemplate") (ELit (LString "\u{04}"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 10001))) (ELit (LInt 20000))) (ELit (LInt 30001))) (ELit (LInt 40000))))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\\u0004"))) (ELit (LString "\u{04}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "10000"))) (ELit (LString "\u{05}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "20000"))) (ELit (LString "\u{06}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "30000"))) (ELit (LString "\u{07}")))) (EApp (EApp (EVar "replaceFirst") (ELit (LString "40000"))) (ELit (LString "\u{08}")))))
 (DTypeSig true "prepareVmReport" (TyFun (TyCon "VmReportSpec") (TyCon "VmReport")))

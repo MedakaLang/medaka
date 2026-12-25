@@ -1,5 +1,5 @@
 # META
-source_lines=549
+source_lines=545
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..), Route(..)}
@@ -23,7 +23,7 @@ import ir.core_ir.{
 import ir.core_opt_inline.{isSited, raisesUnsited}
 import ir.core_opt_local_functions.{closedKey}
 import ir.core_walk.{
-  bindName, bindPats, foldExpr, patBinders, rewriteExprScoped
+  bindName, bindPats, foldExpr, isLambda, patBinders, rewriteExprScoped
 }
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
@@ -436,10 +436,6 @@ givenCount candidate = match candidate.source
   CBind _ ((CClause pats _) :: _) _ _ => leadingDictParams pats
   _ => 0
 
-isLambda : CExpr -> Bool
-isLambda (CLam _ _) = True
-isLambda _ = False
-
 budgetRejection : SpecializeBudget ->
   Candidate ->
   String ->
@@ -559,7 +555,7 @@ workerSite _ _ _ _ e = e
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "originModule" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "isSited" false) (mem "raisesUnsited" false))))
 (DUse false (UseGroup ("ir" "core_opt_local_functions") ((mem "closedKey" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "isLambda" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "preludeModuleId" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
@@ -618,9 +614,6 @@ workerSite _ _ _ _ e = e
 (DFunDef false "selectSite" (PWild PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "givenCount" (TyFun (TyCon "Candidate") (TyCon "Int")))
 (DFunDef false "givenCount" ((PVar "candidate")) (EMatch (EFieldAccess (EVar "candidate") "source") (arm (PCon "CBind" PWild (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild) () (EApp (EVar "leadingDictParams") (EVar "pats"))) (arm PWild () (ELit (LInt 0)))))
-(DTypeSig false "isLambda" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isLambda" ((PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "isLambda" (PWild) (EVar "False"))
 (DTypeSig false "budgetRejection" (TyFun (TyCon "SpecializeBudget") (TyFun (TyCon "Candidate") (TyFun (TyCon "String") (TyFun (TyCon "Selection") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "budgetRejection" ((PVar "budget") (PVar "candidate") (PVar "name") (PVar "state")) (EIf (EBinOp ">=" (EFieldAccess (EVar "state") "usedWorkers") (EFieldAccess (EVar "budget") "maxWorkers")) (EApp (EVar "Some") (ELit (LString "worker-limit"))) (EIf (EBinOp ">=" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "counts"))) (EFieldAccess (EVar "budget") "maxWorkersPerFunction")) (EApp (EVar "Some") (ELit (LString "per-function-limit"))) (EIf (EBinOp ">" (EBinOp "+" (EFieldAccess (EVar "state") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions")) (EFieldAccess (EVar "budget") "maxAddedExpressions")) (EApp (EVar "Some") (ELit (LString "added-expression-limit"))) (EVar "None")))))
 (DTypeSig false "noteDecision" (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit")))))))))
@@ -652,7 +645,7 @@ workerSite _ _ _ _ e = e
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "originModule" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "isSited" false) (mem "raisesUnsited" false))))
 (DUse false (UseGroup ("ir" "core_opt_local_functions") ((mem "closedKey" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "isLambda" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "preludeModuleId" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
@@ -711,9 +704,6 @@ workerSite _ _ _ _ e = e
 (DFunDef false "selectSite" (PWild PWild PWild PWild PWild PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "givenCount" (TyFun (TyCon "Candidate") (TyCon "Int")))
 (DFunDef false "givenCount" ((PVar "candidate")) (EMatch (EFieldAccess (EVar "candidate") "source") (arm (PCon "CBind" PWild (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild) () (EApp (EVar "leadingDictParams") (EVar "pats"))) (arm PWild () (ELit (LInt 0)))))
-(DTypeSig false "isLambda" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isLambda" ((PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "isLambda" (PWild) (EVar "False"))
 (DTypeSig false "budgetRejection" (TyFun (TyCon "SpecializeBudget") (TyFun (TyCon "Candidate") (TyFun (TyCon "String") (TyFun (TyCon "Selection") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "budgetRejection" ((PVar "budget") (PVar "candidate") (PVar "name") (PVar "state")) (EIf (EBinOp ">=" (EFieldAccess (EVar "state") "usedWorkers") (EFieldAccess (EVar "budget") "maxWorkers")) (EApp (EVar "Some") (ELit (LString "worker-limit"))) (EIf (EBinOp ">=" (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "counts"))) (EFieldAccess (EVar "budget") "maxWorkersPerFunction")) (EApp (EVar "Some") (ELit (LString "per-function-limit"))) (EIf (EBinOp ">" (EBinOp "+" (EFieldAccess (EVar "state") "usedExpressions") (EFieldAccess (EVar "candidate") "expressions")) (EFieldAccess (EVar "budget") "maxAddedExpressions")) (EApp (EVar "Some") (ELit (LString "added-expression-limit"))) (EVar "None")))))
 (DTypeSig false "noteDecision" (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit")))))))))
