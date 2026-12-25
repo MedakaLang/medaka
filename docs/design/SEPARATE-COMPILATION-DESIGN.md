@@ -403,6 +403,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
 | `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
+| `MEDAKA_UNIT_BASE=<dir>` | Where an emission with no record of its own looks for the pair another tree's emission left (§7.1). `make medaka` names `.medaka/base-record` unless it is set; empty names none. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
 | `MEDAKA_UNIT_READ_CHECK=1` | Every unit lowered is lowered again against only what it read by name, and must come out the same (§2.6). Twice the lowering. |
 
@@ -527,6 +528,45 @@ took 2.6 s against 10.3 s after an edit to a body, and `make medaka` 13 to 18 s 
 
 Only an emitter with no front-end gate before it asks for a record (the compiler's
 build); `medaka build` with units does not.
+
+### 7.1 The record of a tree that has emitted nothing
+
+A record is filed under its entry's path, so a new worktree has none. Its binary comes
+from the build cache, and its first build after an edit emitted the whole program: 28 s
+of a 40 s build where a tree with a record takes 2 to 6 s
+(`archive/perf/2026-12-25-record-for-fresh-trees.BNyeKX/REPORT.md`).
+
+Nothing in a record or in the entry's IR names the tree it was made in: the trap-site
+files are written from the project's `site-root`. So every emission that leaves a record
+also leaves it, with the entry's IR, in its unit directory under a name that holds the
+compiler, the configuration and the program's modules and files, and no path
+(`base-<id>.rec`, `base-<id>.ll`; `writeBase`). `test/build_native_medaka.sh` keeps that
+pair in the build cache beside the binary the emission made (`record_store`), and a build
+that restores the binary puts the pair in `.medaka/base-record` (`record_restore`), which
+every emission of the tree is given as `MEDAKA_UNIT_BASE`.
+
+An emission that finds no record of its own reads the pair (`baseRecord`) and plans from
+it as from its own. The pair is held to what its own record is held to and to two things
+more: its modules are the program's, in order, and the entry's IR is the text whose
+digest the record holds, because the two files are copied one at a time. The plan then
+compares every module's source with the recorded one, as it always does, so a pair of
+other sources costs what its difference costs and a pair of sources too far away emits
+the whole program. The first emission from a pair files the entry's IR with the tree's
+own record, and the pair is not read again.
+
+A pair is of one compiler: the tree's builder must be the binary, or one of the same
+emitter sources, that made the cached binary's units. A tree whose builder is another
+finds no pair under its name and emits the whole program as before.
+
+A record is also lost when a tree's builder is replaced by the box's (`builder_take`),
+because it is filed under the compiler that emitted: the tree has its sources' record
+under the old builder's name and none under the new one's. So the builder's archive in
+the build cache holds the pair of the emission that made the builder (`builder_put`),
+and a tree that takes the builder takes the pair. The pair is of the main commit the
+builder was built from, and the tree's sources are compared with it module by module as
+with any record: a branch a few modules away from that commit emits those modules, 2 s
+where the whole program took 35
+(`archive/perf/2026-12-25-record-with-builder.6peJt9/REPORT.md`).
 
 
 ## 8. What a unit may not decide for its program

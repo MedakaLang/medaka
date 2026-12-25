@@ -1,18 +1,18 @@
 cmd: medaka check
 exit: 1
 ---
-error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:3:12: unknown constructor `Less`
+error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:4:2: unknown constructor `Less`
   |
-3 | order a b = match compare a b
-  |             ^
+4 |   Less => "less"
+  |   ^
   help: did you mean `Lt`? (Rust's `Ordering::Less` is the `Ordering` constructor `Lt` in Medaka)
-error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:3:12: unknown constructor `Equal`
+error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:5:2: unknown constructor `Equal`
   |
-3 | order a b = match compare a b
-  |             ^
+5 |   Equal => "equal"
+  |   ^
   help: did you mean `Eq`? (Rust's `Ordering::Equal` is the `Ordering` constructor `Eq` in Medaka)
-error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:3:12: unknown constructor `Greater`
+error: test/error_quality_fixtures/resolve/foreign_constructor_names.mdk:6:2: unknown constructor `Greater`
   |
-3 | order a b = match compare a b
-  |             ^
+6 |   Greater => "greater"
+  |   ^
   help: did you mean `Gt`? (Rust's `Ordering::Greater` is the `Ordering` constructor `Gt` in Medaka)

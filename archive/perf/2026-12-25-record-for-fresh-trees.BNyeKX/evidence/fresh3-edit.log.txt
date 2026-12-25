@@ -1,0 +1,27 @@
+   0.1 make: Entering directory '<scratch>/fresh3'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.5   build cache: no entry for emitter-ddac4d4d0138199a49e8eeeabbfe71a716fc85fc3b7618904c9f4993e3d85793--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.5 stage A: emitter source or toolchain changed since this emitter was built — rebuilding emitter from current source ...
+  32.3 stage A: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/fresh3/medaka_emitt
+  37.1   codegen: partition 2s; compile 1s (506 of 507 partitions from the partition cache); ThinLTO link 2s.
+  37.1 stage A: link done (thinlto-mod-auto-hot, 507 partitions, 5s).
+  37.2 stage A: rebuilt <scratch>/fresh3/medaka_emitter from current source (thinlto-mod-auto-hot, 36s
+  37.2   build cache: stored emitter-ddac4d4d0138199a49e8eeeabbfe71a716fc85fc3b7618904c9f4993e3d85793--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4dff
+  37.3   build cache: evicted medaka-094322d494388d5c2b9bdac40dec31434ce0251dbdd8b7e75d83cc9bfbb23a91-e923d3aa35905ae795dfd00ecc911870ee138894086e6b5d9ff4cc6
+  37.3   build cache: no entry for medaka-3bea9b71efa4f3ce49725d8fa82810409aeb2fb5861f998ecac55f95eae4fb23-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+  37.3 stage B: package: emitting the stdlib package beside the CLI emit ...
+  37.3 stage B: medaka_emitter -> medaka_cli.ll ...
+  90.8 stage B: package: hit (20899667 bytes of IR; emit 6s, hit 0s).
+  90.8 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/fresh3/medaka ...
+  95.6   codegen: 468 units and the entry; 468 lowered, 1 compiled, the entry hit, in 2s; ThinLTO link 3s.
+  95.6 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 5s).
+  95.7 stage B: built <scratch>/fresh3/medaka (thinlto-mod-auto-hot, 58s for emit + link).
+  95.7   build cache: stored medaka-3bea9b71efa4f3ce49725d8fa82810409aeb2fb5861f998ecac55f95eae4fb23-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a80b0ac
+  95.8   build cache: evicted emitter-f44cf8d95ea1278f702559b5b7ac5520b6cc06995f66f52fb714d60e32959ebb--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78fb4df
+ 105.5 stdlib interface files: written by <scratch>/fresh3/medaka.
+ 105.6 builder: <scratch>/fresh3/medaka is kept as the builder of the one-stage builds after this one.
+ 106.0 
+ 106.0 BUILT <scratch>/fresh3/medaka
+ 106.1 make: Leaving directory '<scratch>/fresh3'
+ 106.1 exit 0

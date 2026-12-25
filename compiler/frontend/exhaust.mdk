@@ -16,6 +16,8 @@ import support.stage_count.{stageBump}
 import map as Map
 import frontend.ast.{
   patHasOr,
+  patLoc,
+  orElseLoc,
   variantName,
   variantArity,
   fieldName,
@@ -483,7 +485,7 @@ desugarPat oracle (PList (h :: rest)) = PCon listConsCtor OriginBuiltin [
   desugarPat oracle (PList rest),
 ]
 desugarPat oracle (PAs _ _ _ p) = desugarPat oracle p
-desugarPat oracle (PAnn p _) = desugarPat oracle p
+desugarPat oracle (PAnn p _ | PLoc _ p) = desugarPat oracle p
 desugarPat oracle (PRec name org fields _) =
   desugarRecPat oracle (patCtorKey oracle org name) org fields
 desugarPat _ (PRng lo hi incl) = PRng lo hi incl
@@ -788,16 +790,16 @@ headKey (PLit (LByte n)) = Some "byte \{intToString n}"
 headKey (PLit (LChar c)) = Some "char \{c}"
 headKey (PLit (LString s)) = Some "string \{s}"
 headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
-headKey (PVar _ _ _ | PWild | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _ | POr _) =
+headKey (PVar _ _ _ | PWild | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _ | POr _ | PLoc _ _) =
   None
 
 -- An alternative of an or-pattern no value reaches: its position, counted from 1, and
 -- whether the or-pattern stands inside a larger pattern.
 public export data DeadAlt = DeadAlt Bool Int deriving (Eq, Debug)
 
--- The alternatives of the reachable arm [qpat] that the rows of [precMatrix], or (in
+-- The alternatives of the reachable arm pattern [pat] that the rows of [precMatrix], or (in
 -- an unguarded arm only) the alternatives before them in the same or-pattern, already
--- cover.  A guarded arm re-tries later alternatives when the guard fails, so an
+-- cover, each with its place.  A guarded arm re-tries later alternatives when the guard fails, so an
 -- earlier alternative never covers a later one there.
 export
 unreachableAlts : Oracle ->
@@ -805,19 +807,24 @@ unreachableAlts : Oracle ->
   List (List Pat) ->
   Bool ->
   Pat ->
-  List DeadAlt
-unreachableAlts oracle col0 precMatrix unguarded qpat
-  | oracle.scanOr = flatMap deadAt (orSites qpat)
+  List (DeadAlt, Option Loc)
+unreachableAlts oracle col0 precMatrix unguarded pat
+  | oracle.scanOr = flatMap deadAt (orSites pat)
   | otherwise = []
   where
     deadAt (OrSite nested place alts) =
-      map (DeadAlt nested) (deadFrom place 1 precMatrix alts)
+      map
+        ((k, loc) => (DeadAlt nested k, loc))
+        (deadFrom place 1 precMatrix alts)
     deadFrom _ _ _ [] = []
     deadFrom place k covered (a :: rest) =
-      let q = place a
+      let q = desugarPat oracle (place a)
       let covered2 = if unguarded then [q] :: covered else covered
       let later = deadFrom place (k + 1) covered2 rest
-      if patUnreachable oracle col0 covered q then k :: later else later
+      if patUnreachable oracle col0 covered q then
+        (k, patLoc a) :: later
+      else
+        later
 
 -- One or-pattern of an arm: whether it stands inside a larger pattern, the arm's
 -- pattern with a given pattern in its place, and its alternatives.
@@ -826,12 +833,29 @@ data OrSite = OrSite Bool (Pat -> Pat) (List Pat)
 orSites : Pat -> List OrSite
 orSites (POr alts) =
   OrSite False identity alts :: flatMap (nestedSites identity) alts
-orSites (PCon c org args) =
+orSites (PCon c org args) = sitesAmong (PCon c org) args
+orSites (PTuple args) = sitesAmong PTuple args
+orSites (PList args) = sitesAmong PList args
+orSites (PCons h t) =
+  nestedSites (q => PCons q t) h ++ nestedSites (q => PCons h q) t
+orSites (PRec c org fields rest) =
   flatMap
-    ((i, arg) => nestedSites (q => PCon c org (updateAt i q args)) arg)
+    ((i, RecPatField n l bid sub) => match sub
+      Some p =>
+        let within q =
+          let field = RecPatField n l bid (Some q)
+          PRec c org (updateAt i field fields) rest
+        nestedSites within p
+      None => [])
+    (indexed fields)
+orSites (PLoc _ p | PAs _ _ _ p | PAnn p _) = orSites p
+orSites (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+
+sitesAmong : (List Pat -> Pat) -> List Pat -> List OrSite
+sitesAmong build args =
+  flatMap
+    ((i, arg) => nestedSites (q => build (updateAt i q args)) arg)
     (indexed args)
-orSites (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
-  []
 
 nestedSites : (Pat -> Pat) -> Pat -> List OrSite
 nestedSites outer p =
@@ -854,7 +878,7 @@ patHasRange (PList ps) = anyList patHasRange ps
 patHasRange (PAs _ _ _ p) = patHasRange p
 patHasRange (POr ps) = anyList patHasRange ps
 patHasRange (PRec _ _ fields _) = anyList recFieldHasRange fields
-patHasRange (PAnn p _) = patHasRange p
+patHasRange (PAnn p _ | PLoc _ p) = patHasRange p
 patHasRange (PVar _ _ _ | PWild | PLit _) = False
 
 recFieldHasRange : RecPatField -> Bool
@@ -1003,7 +1027,7 @@ isIrrefutablePat (PTuple ps) = allList isIrrefutablePat ps
 isIrrefutablePat (PAs _ _ _ p) = isIrrefutablePat p
 isIrrefutablePat (POr ps) = anyList isIrrefutablePat ps
 isIrrefutablePat (PRec _ _ fields _) = allList recFieldIrrefutable fields
-isIrrefutablePat (PAnn p _) = isIrrefutablePat p
+isIrrefutablePat (PAnn p _ | PLoc _ p) = isIrrefutablePat p
 isIrrefutablePat (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PRng _ _ _) =
   False
 
@@ -1066,6 +1090,7 @@ plainCatchAll (pats, body) = match underWhere body
 plainParameter : Pat -> Bool
 plainParameter (PVar _ _ _) = True
 plainParameter PWild = True
+plainParameter (PLoc _ p) = plainParameter p
 plainParameter _ = False
 
 -- Each warning carries an optional per-group source location (recovered from the
@@ -1133,7 +1158,7 @@ unreachableClauses oracle name clauses
         (
             WUnreachableClause,
             unreachableClauseMsg name,
-            leftmostLoc (underWhere body),
+            orElseLoc (findMap patLoc pats) (leftmostLoc (underWhere body)),
           )
           :: later
 
@@ -1161,7 +1186,7 @@ patRecCtors (PTuple ps) = flatMap patRecCtors ps
 patRecCtors (PList ps) = flatMap patRecCtors ps
 patRecCtors (POr ps) = flatMap patRecCtors ps
 patRecCtors (PAs _ _ _ p) = patRecCtors p
-patRecCtors (PAnn p _) = patRecCtors p
+patRecCtors (PAnn p _ | PLoc _ p) = patRecCtors p
 patRecCtors (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
 
 recFieldCtors : RecPatField -> List (TyConOrigin, String)
@@ -1320,7 +1345,7 @@ holdsRejectedCtor oracle (PTuple ps) = anyList (holdsRejectedCtor oracle) ps
 holdsRejectedCtor oracle (PList ps) = anyList (holdsRejectedCtor oracle) ps
 holdsRejectedCtor oracle (POr ps) = anyList (holdsRejectedCtor oracle) ps
 holdsRejectedCtor oracle (PAs _ _ _ p) = holdsRejectedCtor oracle p
-holdsRejectedCtor oracle (PAnn p _) = holdsRejectedCtor oracle p
+holdsRejectedCtor oracle (PAnn p _ | PLoc _ p) = holdsRejectedCtor oracle p
 holdsRejectedCtor _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
 recFieldHoldsRejected : Oracle -> RecPatField -> Bool

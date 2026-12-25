@@ -1,0 +1,28 @@
+-- Each error is at the part of the pattern it is about, and the misspelled
+-- constructor's edit replaces its name alone.
+data Shape = Circle Int | Square Int
+data Point = Point { px : Int, py : Int }
+
+inMatch s = match s
+  Circel r => r
+  Square s => s
+
+inClause (Circel r) = r
+
+inGuard o
+  | Some (Circel r) <- o = r
+  | otherwise = 0
+
+inLambda = (Circel r) => r
+
+inIfLet o = if let Circel r = o then r else 0
+
+inField p = match p
+  Point { px, pz = 1 } => px
+
+twice (a, a) = a
+
+sides o = match o
+  Circle x | Square _ => 1
+
+main = println 1

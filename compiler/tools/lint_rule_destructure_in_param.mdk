@@ -147,7 +147,7 @@ patIrrefutable orc (PCon c _ ps) =
   ctorIsSingle orc c && allList (patIrrefutable orc) ps
 patIrrefutable orc (PRec c _ fs _) =
   ctorIsSingle orc c && allList (recPatFieldIrrefutable orc) fs
-patIrrefutable orc (PAs _ _ _ p) = patIrrefutable orc p
+patIrrefutable orc (PAs _ _ _ p | PLoc _ p) = patIrrefutable orc p
 patIrrefutable _ (PLit _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) =
   False
 

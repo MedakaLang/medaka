@@ -1,0 +1,23 @@
+   0.1 make: Entering directory '<scratch>/emu2Z'
+   0.1 sh test/build_native_medaka.sh
+   0.2 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.3   build cache: no entry for emitter-caa78a7d44772729c8e85e6c93c7dfe7e8fe89191b77dc3089c68ce3ccf360f8--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   1.5 builder: taken from the build cache (builder-g5-4b2c12c69458406039d56eb15143f92ee74b94e0bcfd95fc54e7ecba6b0e3d5e--O2-thinlto-mod-auto-hot-gcstatic3349
+   1.5 stage A: not taken — <scratch>/emu2Z/.medaka/builder/medaka_emitter compiles this tree (one sta
+   1.5   build cache: no entry for medaka-a52e4dfd46b7dad51fe6189e8841dac262e3550ac9a5505b250b33d1fcaf8f22-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   1.5   build cache: no entry for medaka-a52e4dfd46b7dad51fe6189e8841dac262e3550ac9a5505b250b33d1fcaf8f22-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   1.5 stage B: builder -> medaka_cli.ll ...
+  36.5 stage B: package: linking the last build's; the new binary emits this tree's below.
+  36.5 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emu2Z/medaka ...
+  39.3   codegen: 470 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 2s.
+  39.4 stage B: link done (thinlto-mod-auto-hot, 470 partitions, 3s).
+  45.6 stage B: package: hit (20901834 bytes of IR; emit 6s, hit 0s).
+  45.6 stage B: package: the same object as the one linked.
+  45.6 stage B: built <scratch>/emu2Z/medaka (thinlto-mod-auto-hot, 44s for emit + link).
+  45.7   build cache: stored medaka-a52e4dfd46b7dad51fe6189e8841dac262e3550ac9a5505b250b33d1fcaf8f22-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de66122
+  45.7 stage B: <scratch>/emu2Z/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/
+  45.7 stdlib interface files: written by <scratch>/emu2Z/medaka.
+  46.1 
+  46.1 BUILT <scratch>/emu2Z/medaka
+  46.2 make: Leaving directory '<scratch>/emu2Z'
+  46.2 exit 0

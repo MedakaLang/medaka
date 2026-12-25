@@ -71,7 +71,7 @@ test "empty and malformed parameters retain label-specific diagnostics" = expect
         [
           "label `IO` is atomic and takes no parameter; declare it `effect IO Prefix` to parameterize it",
         ]
-        (effectParamProblems "IO" PUnit (EPLit "x")),
+        (effectParamProblems (builtinLabel "IO") PUnit (EPLit "x")),
     ),
     (
       "unknown atomic label",
@@ -79,7 +79,7 @@ test "empty and malformed parameters retain label-specific diagnostics" = expect
         [
           "label `Other` is atomic and takes no parameter; declare it `effect Other Prefix` to parameterize it",
         ]
-        (effectParamProblems "Other" PUnit (EPName "k")),
+        (effectParamProblems (builtinLabel "Other") PUnit (EPName "k")),
     ),
   ]
 
@@ -200,7 +200,10 @@ test "product diagnostics accumulate duplicates first then axis problems in sour
           "axis `Host` takes a prefix pattern, not a set",
           "unknown product axis `Missing`; declared axes: Host, Method",
         ]
-        (effectParamProblems "Http" (PProduct schema) malformedAxes),
+        (effectParamProblems
+          (builtinLabel "Http")
+          (PProduct schema)
+          malformedAxes),
     ),
     (
       "decoder returns only the first",
@@ -217,14 +220,14 @@ test "product diagnostics accumulate duplicates first then axis problems in sour
         [
           "Host pattern is empty; name the element, or write the bare label for the whole domain",
         ]
-        (effectParamProblems "Http" (PProduct schema) (EPLit "")),
+        (effectParamProblems (builtinLabel "Http") (PProduct schema) (EPLit "")),
     ),
     (
       "named axes retain their domain",
       expectEqual
         []
         (effectParamProblems
-          "Http"
+          (builtinLabel "Http")
           (PProduct schema)
           (EPProduct [("Host", EPName "h"), ("Method", EPName "m")])),
     ),
@@ -234,7 +237,7 @@ test "product diagnostics accumulate duplicates first then axis problems in sour
         [
           "label `Http` takes named axes such as `Host=... Method=...`, not a bare set",
         ]
-        (effectParamProblems "Http" (PProduct schema) (EPSet [])),
+        (effectParamProblems (builtinLabel "Http") (PProduct schema) (EPSet [])),
     ),
   ]
 
@@ -306,7 +309,12 @@ test "a star inside an element is a problem of source, not of a policy" =
     ),
     (
       "a policy",
-      expectEqual [] (effectParamProblems "FileRead" (PPath None) (EPLit "a*b")),
+      expectEqual
+        []
+        (effectParamProblems
+          (builtinLabel "FileRead")
+          (PPath None)
+          (EPLit "a*b")),
     ),
   ]
 
@@ -354,6 +362,8 @@ test "pure adapters retain tops and unchecked written-value behavior" = expectEa
       "atomic message",
       expectEqual
         "invalid effect parameter on <IO>: label `IO` is atomic and takes no parameter; declare it `effect IO Prefix` to parameterize it"
-        (effectParamMsg "IO" (atomicLabelParamText "IO")),
+        (effectParamMsg
+          (builtinLabel "IO")
+          (atomicLabelParamText (builtinLabel "IO"))),
     ),
   ]

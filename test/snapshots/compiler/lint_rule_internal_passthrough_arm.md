@@ -1,5 +1,5 @@
 # META
-source_lines=432
+source_lines=433
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-passthrough-arm: a two-arm `match` over an Option/Result with a verbatim `None => None` / `Err e => Err e` arm. Bind in a `do` block instead.
@@ -410,6 +410,7 @@ patShapeOk : Pat -> Bool
 patShapeOk (PVar _ _ _) = True
 patShapeOk PWild = True
 patShapeOk (PTuple ps) = allList patShapeOk ps
+patShapeOk (PLoc _ p) = patShapeOk p
 patShapeOk (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | PAs _ _ _ _ | POr _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
   False
 
@@ -541,6 +542,7 @@ deleteLines facts path (lo, hi) =
 (DFunDef false "patShapeOk" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patShapeOk" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "patShapeOk" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "patShapeOk")) (EVar "ps")))
+(DFunDef false "patShapeOk" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "patShapeOk") (EVar "p")))
 (DFunDef false "patShapeOk" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "PAs" PWild PWild PWild PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "False"))
 (DTypeSig false "runs" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "runs" ((PList)) (EListLit))
@@ -657,6 +659,7 @@ deleteLines facts path (lo, hi) =
 (DFunDef false "patShapeOk" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patShapeOk" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "patShapeOk" ((PCon "PTuple" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "patShapeOk")) (EVar "ps")))
+(DFunDef false "patShapeOk" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "patShapeOk") (EVar "p")))
 (DFunDef false "patShapeOk" ((POr (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PList" PWild) (PCon "PAs" PWild PWild PWild PWild) (PCon "POr" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EVar "False"))
 (DTypeSig false "runs" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "runs" ((PList)) (EListLit))

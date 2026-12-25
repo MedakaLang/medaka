@@ -2,6 +2,7 @@ import support.util.{
   dedup,
   dedupBy,
   lenKey,
+  lenKey4,
   editDistance,
   splitNl,
   joinNl,
@@ -47,6 +48,9 @@ prop "dedup is idempotent and duplicate concatenation changes nothing" (names : 
 
 prop "length-prefixed composite keys are injective" (a : String) (b : String) (c : String) (d : String) =
   lenKey a ++ lenKey b == lenKey c ++ lenKey d == (a == c && b == d)
+
+prop "a four-field key is the four length-prefixed fields in order" (a : String) (b : String) (c : String) (d : String) =
+  lenKey4 a b c d == lenKey a ++ lenKey b ++ lenKey c ++ lenKey d
 
 prop "composite keys distinguish equivalent raw concatenations split at different boundaries" (a : String) (b : String) (c : String) =
   let middle = "|" ++ b

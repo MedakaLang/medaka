@@ -1,7 +1,7 @@
 cmd: medaka check
 exit: 0
 ---
-warning: test/error_quality_fixtures/exhaust/redundant_arm.mdk:4:7: unreachable match arm; an earlier arm already covers this pattern
+warning: test/error_quality_fixtures/exhaust/redundant_arm.mdk:4:2: unreachable match arm; an earlier arm already covers this pattern
   |
 4 |   0 => "zero"
-  |        ^
+  |   ^

@@ -2059,7 +2059,7 @@ patNamed name (PRec n _ fields _) =
         Some p => patNamed name p
         None => ())
     fields
-patNamed name (PAnn p _) = patNamed name p
+patNamed name (PAnn p _ | PLoc _ p) = patNamed name p
 patNamed _ (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = ()
 
 -- Lower and emit the unit [mid], which sees [visible], and go on with [next]
@@ -2329,6 +2329,92 @@ lastPath store keyConfig srcName =
     sha256Hex (joinNl [recordMagic, store.storeCompiler, keyConfig, srcName])
   "\{store.storeDir}/prog-last-\{id}.mids"
 
+-- A record is filed under the path of its entry, so the first emission of a
+-- tree finds none and emits the whole program, though its sources may be,
+-- but for an edit, those another tree emitted.  So every emission that leaves
+-- a record also leaves it, with the entry's IR, in its unit directory, under
+-- a name that says the compiler, the configuration and the modules and holds
+-- no path.  A build keeps the pair with the binary it made, and hands the pair
+-- of the binary a tree was given to that tree's emissions
+-- (`MEDAKA_UNIT_BASE`, a directory), which plan against it when the store
+-- holds no record of their own.
+
+-- The record file and the entry's IR file of such a pair in [dir].
+baseFiles : String ->
+  UnitStore ->
+  String ->
+  List (String, String) ->
+  List String ->
+  (String, String)
+baseFiles dir store keyConfig files mids =
+  let id =
+    sha256Hex
+      (joinNl
+        ([recordMagic, "base", store.storeCompiler, keyConfig]
+          ++ map ((mid, file) => "\{mid}=\{file}") files
+          ++ mids))
+  ("\{dir}/base-\{id}.rec", "\{dir}/base-\{id}.ll")
+
+-- The modules of [record], in order, entry last.
+recordMids : ProgramRecord -> List String
+recordMids record =
+  map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry]
+
+-- Leave [record] and the entry's IR [entryIr] in the unit directory [dir] for
+-- another tree.  It is a shortcut, as the record is: nothing here fails the
+-- emission.
+writeBase : String ->
+  UnitStore ->
+  String ->
+  ProgramRecord ->
+  String ->
+  <IO> Unit
+writeBase dir store keyConfig record entryIr = match encodeRecord record
+  None => ()
+  Some body =>
+    let (recPath, llPath) =
+      baseFiles dir store keyConfig record.prFiles (recordMids record)
+    attempted (writeAllAtomically [(llPath, entryIr), (recPath, body)])
+
+-- The record and entry IR at [paths], when both read and the record is of the
+-- trap-site [files].
+recordAt : (String, String) ->
+  List (String, String) ->
+  <IO> Option (ProgramRecord, String)
+recordAt (recPath, llPath) files = match (
+  map decodeRecord (readFile recPath),
+  readFile llPath,
+)
+  (Ok (Some record), Ok entryText) if record.prFiles == files =>
+    Some (record, entryText)
+  _ => None
+
+-- The pair the tree was handed for the modules [mids], when it holds one whose
+-- entry IR is the text the record says: the two files were copied one by one.
+baseRecord : UnitStore ->
+  String ->
+  List (String, String) ->
+  List String ->
+  <IO> Option (ProgramRecord, String)
+baseRecord store keyConfig files mids =
+  let dir = optionOr "" (getEnv "MEDAKA_UNIT_BASE")
+  let handed =
+    if dir == "" then
+      None
+    else
+      recordAt (baseFiles dir store keyConfig files mids) files
+  match handed
+    Some (record, entryText) if wholePair mids record entryText =>
+      ePutStrLn
+        "units: this tree has no record of an emission, and plans from the one handed to it"
+      handed
+    _ => None
+
+-- Whether [record] is of the modules [mids] and [entryText] the IR it names.
+wholePair : List String -> ProgramRecord -> String -> Bool
+wholePair mids record entryText =
+  recordMids record == mids && sha256Hex entryText == record.prEntryIr
+
 -- The digest of what another module reads of the declarations [decls] of
 -- [mid] as the loader parsed them, without the signatures and the
 -- constructors that stand alone (`frontend.observed_decls.observedParts`):
@@ -2485,20 +2571,22 @@ saveRecord run state = match run.runStore
       None => ()
     match omLookup run.runEntry store.storeSources
       Some source if state.stEntry /= "" && length rows == length others =>
+        let record = ProgramRecord {
+          prTypes = run.runTypeNames,
+          prFiles = run.runFileList,
+          prUnits = rows,
+          prEntry = run.runEntry,
+          prEntrySource = source,
+          prEntryIr = sha256Hex state.stEntry,
+          prEntryReads = state.stEntryReads,
+        }
         writeRecord
           store
           run.runKeyConfig
           run.runSource
-          ProgramRecord {
-            prTypes = run.runTypeNames,
-            prFiles = run.runFileList,
-            prUnits = rows,
-            prEntry = run.runEntry,
-            prEntrySource = source,
-            prEntryIr = sha256Hex state.stEntry,
-            prEntryReads = state.stEntryReads,
-          }
+          record
           (Some state.stEntry)
+        writeBase run.runDir store run.runKeyConfig record state.stEntry
       _ => ()
 
 -- What an emission of the whole program says of its units [rows] against
@@ -2573,8 +2661,7 @@ writeRecord : UnitStore ->
   Option String ->
   <IO> Unit
 writeRecord store keyConfig srcName record entryIr =
-  let mids =
-    map (u => (u : UnitRecord).recMid) record.prUnits ++ [record.prEntry]
+  let mids = recordMids record
   let (recPath, llPath) =
     recordFiles store keyConfig srcName record.prFiles mids
   match encodeRecord record
@@ -2684,11 +2771,14 @@ planIn : UnitStore ->
   <IO> Option PartPlan
 planIn store keyConfig srcName files mods =
   let mids = "core" :: map ((mid, _, _) => mid) mods
-  let (recPath, llPath) = recordFiles store keyConfig srcName files mids
-  match (map decodeRecord (readFile recPath), readFile llPath)
-    (Ok (Some record), Ok entryText) if record.prFiles == files =>
+  let found =
+    match recordAt (recordFiles store keyConfig srcName files mids) files
+      Some own => Some own
+      None => baseRecord store keyConfig files mids
+  match found
+    Some (record, entryText) =>
       planAgainst store keyConfig srcName mods mids record entryText
-    _ =>
+    None =>
       match readFile (lastPath store keyConfig srcName)
         Ok text => wholeSaid (otherModules (fileLines text) mids)
         Err _ => ()
@@ -2849,6 +2939,9 @@ emitRecorded dir plan = match writePartManifest dir plan omEmpty
   Err why => refuse "units: no manifest written: \{why}"
   Ok _ =>
     ePutStrLn "units: no module changed since the last emission"
+    -- The binary this build links may be the first of its name in the build
+    -- cache (a new commit, a new day), and takes the pair with it.
+    writeBase dir plan.ppStore plan.ppKeyConfig plan.ppRecord plan.ppEntryText
     putStr plan.ppEntryText
 
 -- The manifest of [plan] with the units of [keys] under their new keys.
@@ -3202,10 +3295,14 @@ finishPart run plan state =
   match writePartManifest run.runDir plan state.stStored
     Err _ => stageExit 1
     Ok _ =>
+      -- The entry's IR is written with the record: the plan may be from a
+      -- pair the tree was handed, and the store then holds no file of it.
+      let now = { record | prUnits = units }
       writeRecord
         plan.ppStore
         plan.ppKeyConfig
         plan.ppSource
-        { record | prUnits = units }
-        None
+        now
+        (Some plan.ppEntryText)
+      writeBase run.runDir plan.ppStore plan.ppKeyConfig now plan.ppEntryText
       stageExit 0

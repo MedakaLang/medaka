@@ -543,6 +543,9 @@ test/lib_scratch               shell library, not a script: sourced by run_gates
                                preflight to point TMPDIR off the RAM-backed /tmp tmpfs (and to warn
                                when /tmp fills). Defines functions + sets a var; running it does
                                nothing observable, so there is nothing for a CI shard to assert.
+test/lib_must_fail             shell library, not a script (#5965): whether an empty must-fail corpus is
+                               really empty; sourced by diff_compiler_must_fail and
+                               must_fail_census.  Never executed on its own.
 test/lib_stale_warning         shell library, not a script (#482): sourced by the five gates that
                                capture the CLI's combined output (check_json, check_policy,
                                eval_json, internal_extern, snapshot_eval_errors) so a captured

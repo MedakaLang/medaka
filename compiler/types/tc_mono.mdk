@@ -491,6 +491,23 @@ spineHeadsClash a b = match (concreteSpineHead a, concreteSpineHead b)
   (Some x, Some y) => rigidOrConName x /= rigidOrConName y
   _ => False
 
+-- `spineHeadsClash`, or a function type against any other concrete one.
+export
+headsClash : Mono -> Mono -> Bool
+headsClash a b = match (peelQual a, peelQual b)
+  (TFun _ _ _, TFun _ _ _) => False
+  (TFun _ _ _, other) | (other, TFun _ _ _) => isSome (concreteSpineHead other)
+  _ => spineHeadsClash a b
+
+-- The arguments a type's head is applied to, in order.
+export
+spineArgs : Mono -> List Mono
+spineArgs t = go t []
+  where
+    go m acc = match peelQual m
+      TApp f a => go f (a :: acc)
+      _ => acc
+
 concreteSpineHead : Mono -> Option Mono
 concreteSpineHead m = match peelQual m
   TApp f _ => concreteSpineHead f

@@ -1,0 +1,25 @@
+   0.0 make: Entering directory '<scratch>/emu2Y'
+   0.1 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.8   build cache: no entry for emitter-9d615615707d6518cf55a45d9733e50c4f9577a06be284f2aeb45fbc330537d9--O2-thinlto-mod-auto-hot-gcstatic3349172981-fca78
+   2.0 builder: taken from the build cache (builder-g5-4b2c12c69458406039d56eb15143f92ee74b94e0bcfd95fc54e7ecba6b0e3d5e--O2-thinlto-mod-auto-hot-gcstatic3349
+   2.1 stage A: not taken — <scratch>/emu2Y/.medaka/builder/medaka_emitter compiles this tree (one sta
+   2.1   build cache: no entry for medaka-7bb38827d76eb01434e7fac5e7dfac4068808eb89da63892247bf94ca29dc55b-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   2.1   build cache: no entry for medaka-7bb38827d76eb01434e7fac5e7dfac4068808eb89da63892247bf94ca29dc55b-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580d
+   2.1 stage B: builder -> medaka_cli.ll ...
+   4.0 units: this tree has no record of an emission, and plans from the one handed to it
+   4.0 units: frontend.exhaust changed since the last emission, and no other unit is lowered again
+   4.6 stage B: package: linking the last build's; the new binary emits this tree's below.
+   4.6 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/emu2Y/medaka ...
+   7.2   codegen: 470 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 2s.
+   7.2 stage B: link done (thinlto-mod-auto-hot, 470 partitions, 3s).
+  12.0 stage B: package: hit (20901834 bytes of IR; emit 5s, hit 0s).
+  12.0 stage B: package: the same object as the one linked.
+  12.0 stage B: built <scratch>/emu2Y/medaka (thinlto-mod-auto-hot, 10s for emit + link).
+  12.1   build cache: stored medaka-7bb38827d76eb01434e7fac5e7dfac4068808eb89da63892247bf94ca29dc55b-d48bdce15289b9e5b3ffb1c52d7d217cbece8d9fbfa77f580de66122
+  12.1 stage B: <scratch>/emu2Y/medaka_emitter is now /var/tmp/medaka-scratch/claude-0/s/008116583886/
+  12.2 stdlib interface files: written by <scratch>/emu2Y/medaka.
+  12.6 
+  12.6 BUILT <scratch>/emu2Y/medaka
+  12.6 make: Leaving directory '<scratch>/emu2Y'
+  12.6 exit 0

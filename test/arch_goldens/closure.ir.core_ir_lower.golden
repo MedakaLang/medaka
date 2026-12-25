@@ -11,6 +11,7 @@ ir.core_ir
 ir.core_ir_sexp
 ir.core_lint
 ir.core_opt_devirt
+ir.core_opt_held
 ir.core_opt_inline
 ir.core_opt_lift
 ir.core_opt_local_functions

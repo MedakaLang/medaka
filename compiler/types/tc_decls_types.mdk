@@ -47,11 +47,11 @@ import types.tc_diag_text.{
   orphanImplMsg,
   aliasArityMsg,
   authorityAsTypeMsg,
-  authorityAtomicLabelMsg,
   authorityParamAsRowMsg,
   authorityParamAsTypeMsg,
   authorityTermAsTypeMsg,
   binderDomainMsg,
+  hostLabelHiddenHelp,
   binderOrderMsg,
   binderDomainTypeMsg,
   binderNoDomainMsg,
@@ -121,6 +121,7 @@ import types.tc_diag.{
   pushTypeErrorAt,
   pushTypeErrorOnce,
   pushTypeErrorOnceAt,
+  pushTypeErrorHelpOncePerSite,
   pushTypeErrorOncePerSite,
   typeErrorsArmed,
 }
@@ -217,7 +218,11 @@ import list.{drop, filterMap, findMap, get, mapWithIndex, zipWith}
 import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
+  authorityAtomicLabelMsg,
+  effectParamFault,
   effectParamMsg,
+  hostNamesakeClause,
+  standsForHostLabel,
   effectParamProblems,
   repeatedNames,
   writtenAxis,
@@ -279,7 +284,7 @@ checkDomainAxes mctx loc l (Some "Product") [] =
     mctx
     TEffectParam
     loc
-    (effectParamMsg
+    (effectParamFault
       l
       "a Product label declares its axes; write `effect \{l} Product (Host : Prefix, Method : Set)`")
 checkDomainAxes mctx loc l (Some "Product") axes =
@@ -289,7 +294,7 @@ checkDomainAxes mctx loc l (Some "Product") axes =
         mctx
         TEffectParam
         loc
-        (effectParamMsg l "axis `\{name}` of `\{l}` is declared twice"))
+        (effectParamFault l "axis `\{name}` of `\{l}` is declared twice"))
     ()
     (repeatedNames (map fst axes) [])
   fold
@@ -301,7 +306,7 @@ checkDomainAxes mctx loc l (Some "Product") axes =
           mctx
           TEffectParam
           loc
-          (effectParamMsg
+          (effectParamFault
             l
             "axis `\{fst a}` of `\{l}` names the domain `\{other}`; an axis is `Prefix` or `Set`"))
     ()
@@ -312,7 +317,7 @@ checkDomainAxes mctx loc l _ _ =
     mctx
     TEffectParam
     loc
-    (effectParamMsg l "only a `Product` label declares axes")
+    (effectParamFault l "only a `Product` label declares axes")
 
 -- the ⊤-param a declared label carries: atomic ⇒ PUnit; Prefix ⇒ PPrefix None.
 domainParam : Option String -> Param
@@ -702,7 +707,7 @@ checkAuthorityKindLabel mctx (KindAuthority l o pat loc) =
         mctx
         TAuthorityKind
         loc
-        (authorityAtomicLabelMsg l)
+        (authorityAtomicLabelMsg (EffLabel l o))
     top =>
       if pat && not (domainHasPatterns top) then
         pushTypeErrorOncePerSite
@@ -1192,7 +1197,7 @@ checkEachEffectAtom mctx (a :: rest) =
       let l = EffLabel a.eatLabel a.eatOrigin
       checkOneEffectParam
         (mctxAtIfSome a.eatLoc mctx)
-        a.eatLabel
+        l
         (dtopFor mctx.mcGraph l)
         p
   checkEachEffectAtom mctx rest
@@ -1211,12 +1216,7 @@ checkWrittenElementCap mctx (a :: rest) =
   let others = filterList (b => not (onLabel b)) rest
   let top = dtopFor mctx.mcGraph l
   match writtenSetProblem (flatMap (writtenElement top) (a :: same))
-    Some why =>
-      pushTypeErrorOncePerSite
-        mctx
-        TEffectParam
-        a.eatLoc
-        (effectParamMsg a.eatLabel why)
+    Some why => pushEffectParamError mctx a.eatLoc l why
     None => ()
   checkWrittenElementCap mctx others
 
@@ -1235,13 +1235,26 @@ writtenElement top a = match a.eatParam
 -- set or a single member, a Product label takes its axes or a bare host
 -- pattern, and an atomic label takes nothing.  A named authority is checked at its binder.
 -- The rule is `effectParamProblems`; this reports each problem at the atom.
-checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
+checkOneEffectParam : ModuleCtx -> EffLabel -> Param -> EffParamTy -> Unit
 checkOneEffectParam mctx l top p =
   fold
-    (_ m =>
-      pushTypeErrorOncePerSite mctx TEffectParam None (effectParamMsg l m))
+    (_ why => pushEffectParamError mctx None l why)
     ()
     (effectParamProblems l top p ++ wildcardProblems top p)
+
+pushEffectParamError : ModuleCtx -> Option Loc -> EffLabel -> String -> Unit
+pushEffectParamError mctx loc label why =
+  let help =
+    if standsForHostLabel label then
+      hostLabelHiddenHelp (effLabelName label)
+    else
+      ""
+  pushTypeErrorHelpOncePerSite
+    mctx
+    TEffectParam
+    loc
+    (effectParamMsg label why)
+    help
 
 -- A binder an effect atom names must have a type the domain can abstract
 -- (a `String`, in this increment), and every label naming it must draw
@@ -1262,13 +1275,13 @@ checkBinderDomain : ModuleCtx -> String -> Ty -> Option EffAtomTy -> Unit
 checkBinderDomain _mctx _ _ None = ()
 checkBinderDomain outer n a (Some l) =
   let mctx = mctxAtIfSome l.eatLoc outer
-  if isStringTy
-    a then match dtopFor mctx.mcGraph (EffLabel l.eatLabel l.eatOrigin)
+  let label = EffLabel l.eatLabel l.eatOrigin
+  if isStringTy a then match dtopFor mctx.mcGraph label
     PUnit =>
       pushTypeError
         mctx
         TEffectParam
-        (effectParamMsg l.eatLabel (atomicLabelParamText l.eatLabel))
+        (effectParamMsg label (atomicLabelParamText label))
     top =>
       if l.eatPattern && not (domainHasPatterns top) then
         pushTypeError
@@ -1809,7 +1822,8 @@ qualifyByTerms mctx etbl ps loc t =
 qualifierTermProblems : List String -> Param -> List EffParamTy -> List String
 qualifierTermProblems (n :: _) top lits
   | anyList (wrongShape top) lits = [qualifierShapeMsg n (shapeOf top)]
-qualifierTermProblems _ top lits = writtenTermProblems "qualifier" top lits
+qualifierTermProblems _ top lits =
+  writtenTermProblems (EffLabel "qualifier" OriginUnresolved) top lits
 
 wrongShape : Param -> EffParamTy -> Bool
 wrongShape (PProduct _) lit = isEPSet lit
@@ -1892,12 +1906,15 @@ labelledTops gctx lits =
 -- A labelled literal is read as its label's atom parameter is, and a
 -- qualifier's terms are of one domain, [top].
 labelledProblems : GraphCtx -> Param -> EffParamTy -> List String
-labelledProblems gctx top (EPIn l o s) = match dtopFor gctx (EffLabel l o)
-  PUnit => [atomicLabelParamText l]
-  own => match effectParamProblems l own (EPLit s)
-    [] =>
-      if sameDomainTop own top then [] else [qualifierLabelOrderMsg l own top]
-    problems => problems
+labelledProblems gctx top (EPIn l o s) =
+  let label = EffLabel l o
+  let whose = map (++ hostNamesakeClause label)
+  match dtopFor gctx label
+    PUnit => whose [atomicLabelParamText label]
+    own => match effectParamProblems label own (EPLit s)
+      [] =>
+        if sameDomainTop own top then [] else [qualifierLabelOrderMsg l own top]
+      problems => whose problems
 labelledProblems _ _ _ = []
 
 -- The domain a qualifier that names no binder is written in, read from its
@@ -1915,7 +1932,7 @@ isEPSet _ = False
 -- domain whose top is [top]: each literal as an atom's parameter is checked,
 -- and all of them together as a bound (`writtenSetProblem`). A term with a
 -- problem must never be read as the whole domain.
-writtenTermProblems : String -> Param -> List EffParamTy -> List String
+writtenTermProblems : EffLabel -> Param -> List EffParamTy -> List String
 writtenTermProblems l top lits =
   let each =
     flatMap (p => effectParamProblems l top p ++ wildcardProblems top p) lits
@@ -2268,16 +2285,8 @@ authArgOf mctx etbl tvs l pat (TyVar n) = match lookupAssoc n etbl.svAuths
 authArgOf mctx etbl tvs l pat (TyAuth ps loc) =
   let top = dtopFor mctx.mcGraph l
   let lits = filterList (p => not (isEPName p)) ps
-  let problems = writtenTermProblems (effLabelName l) top lits
-  fold
-    (_ why =>
-      pushTypeErrorOncePerSite
-        mctx
-        TEffectParam
-        loc
-        (effectParamMsg (effLabelName l) why))
-    ()
-    problems
+  let problems = writtenTermProblems l top lits
+  fold (_ why => pushEffectParamError mctx loc l why) () problems
   if pat && isEmptyL problems then
     fold
       (_ lit =>

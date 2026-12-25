@@ -1,4 +1,4 @@
-import test.{expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{Addr(..), Decl, Lit(..), Pat(..), noBinderId, noDeclLoc}
 import types.program_facts.{ProgramFacts}
 import string.{contains}
@@ -421,3 +421,37 @@ f : Int -> Int -> Int
 f a b = 0
 main = f 1 2
 """)
+
+threeLocals : String
+threeLocals =
+  """
+f : Int -> Int -> Int
+f n m = up 0 + down 10 + applyTo stay 1
+  where
+    up i = if i >= n then i else up (i + 1)
+    down i = if i <= m then i else down (i - 1)
+    stay i = i + n + m
+main = f 3 5
+"""
+
+-- `up` and `down` are each lifted with its own capture, and `stay`, which is
+-- passed as a value, keeps its place: 3 + 5 + (1 + 3 + 5).
+test "the runs of one group are judged each by its own calls" =
+  let (_, after, was, is) = liftCase "f" threeLocals
+  expectAll [
+    expectEqual "17" was,
+    expectEqual "17" is,
+    expectTrue
+      (contains
+        "(PVar \"i\") (PVar \"n\"))"
+        (liftedBind "up$passcase$f$0$lb" threeLocals)),
+    expectTrue
+      (contains
+        "(PVar \"i\") (PVar \"m\"))"
+        (liftedBind "down$passcase$f$1$lb" threeLocals)),
+    expectTrue
+      (contains
+        "(CBind \"stay$passcase$f$2$lb\" (CClause ((PVar \"i\"))"
+        after),
+    expectFalse (contains "(CBind \"up$" after),
+  ]

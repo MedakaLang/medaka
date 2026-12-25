@@ -28,6 +28,7 @@ pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelpFixAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Option (Loc, String) -> Unit
 pushTypeErrorHelpOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Unit
+pushTypeErrorHelpOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Unit
 pushTypeErrorOnce : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorOncePerExpr : ModuleCtx -> TcDiag -> Unit

@@ -495,6 +495,7 @@ relocPat : BinderHooks -> Pat -> Pat
 relocPat h (PVar n l bid) = PVar n l (h.bhSite bid)
 relocPat h (PAs n l bid p) = PAs n l (h.bhSite bid) (relocPat h p)
 relocPat h (PAnn p t) = PAnn (relocPat h p) t
+relocPat h (PLoc l p) = PLoc l (relocPat h p)
 relocPat h (PCon c org ps) = PCon c org (map (relocPat h) ps)
 relocPat h (PCons hd tl) = PCons (relocPat h hd) (relocPat h tl)
 relocPat h (PTuple ps) = PTuple (map (relocPat h) ps)

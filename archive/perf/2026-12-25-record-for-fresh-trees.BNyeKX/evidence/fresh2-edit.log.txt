@@ -1,0 +1,20 @@
+   0.0 make: Entering directory '<scratch>/fresh2'
+   0.0 sh test/build_native_medaka.sh
+   0.1 build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcd
+   1.4 stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild.
+   1.4   build cache: no entry for medaka-59dc97cd1ebb65728b409f1bc92f24564d7dcd91fedf1ed59c2798906e8f3a3d-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a
+   1.4 stage B: package: emitting the stdlib package beside the CLI emit ...
+   1.4 stage B: medaka_emitter -> medaka_cli.ll ...
+  16.4 stage B: package: hit (emit skipped; 8259400 bytes of object; 0s).
+  16.4 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <scratch>/fresh2/medaka ...
+  18.4   codegen: 468 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  18.4 stage B: link done (thinlto-mod-auto-hot, 468 partitions, 2s).
+  18.5 stage B: built <scratch>/fresh2/medaka (thinlto-mod-auto-hot, 17s for emit + link).
+  18.6   build cache: stored medaka-59dc97cd1ebb65728b409f1bc92f24564d7dcd91fedf1ed59c2798906e8f3a3d-185cece37913735c6fd56fbb816f1abfcca3332ca38d1f2b8a80b0ac
+  18.6   build cache: evicted medaka-76b13881e86860a91a4fe93fc907a0146f5325286b10909d2d292e4a8f43028d-676ac039608a6ed95a353719ca91b83a8c02f02312c6156a4c92906
+  27.8 stdlib interface files: written by <scratch>/fresh2/medaka.
+  27.9 builder: <scratch>/fresh2/medaka is kept as the builder of the one-stage builds after this one.
+  28.4 
+  28.4 BUILT <scratch>/fresh2/medaka
+  28.4 make: Leaving directory '<scratch>/fresh2'
+  28.4 exit 0

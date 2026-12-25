@@ -20,6 +20,7 @@ bindVar : DynCtx -> Ref Tyvar -> Mono -> Unit
 binderIn : Ref (Map Int Unit) -> Authority -> Bool
 binderLabel : ModuleCtx -> String -> String -> Option String -> Option String
 binderLabelIn : ModuleCtx -> String -> Ty -> Option String
+blamedDyn : DynCtx -> Mono -> Mono -> DynCtx
 boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> Option Authority -> String
 builtinPolarities : TabKey -> Option (List Polarity)
 calleeArrow : DynCtx -> Mono -> (Mono, EffRow, Mono)
@@ -232,12 +233,11 @@ unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
 unifyJoinRows : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyN : DynCtx -> Mono -> Mono -> Unit
 unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
-unifyParamsExpected : DynCtx -> List Mono -> List Mono -> Unit
 unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
 unifyRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
-unifySourceDomains : DynCtx -> Int -> Mono -> Mono -> Unit
+unifySourceDomains : DynCtx -> List (Mono -> DynCtx) -> Int -> Mono -> Mono -> Unit
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
 valueJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)
 varDeeperThan : Int -> Mono -> Bool
@@ -253,5 +253,4 @@ widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
 withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)
 withoutVar : Ref Authvar -> Authority -> List Authority
 xmodVecObl : CSlot -> List Mono -> VecObl
-zipBindFrom : DynCtx -> List Mono -> List Mono -> Unit
 zipSlotVecs : List CSlot -> List (List Mono) -> List (CSlot, List Mono)

@@ -17,10 +17,12 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Pat,
+  dropPatPlaces,
   bareDecl,
 }
 import frontend.import_qualifier.{importedModule}
 import frontend.ast_walk.{
+  mapDeclPats,
   BodyOwner(..),
   DeclBody(..),
   ExprKind(..),
@@ -1199,9 +1201,17 @@ indexKeyWith : (StdlibIndex -> String) -> List Rule -> StdlibIndex -> String
 indexKeyWith fingerprintOf roster idx =
   if rosterNeeds roster then fingerprintOf idx else ""
 
+-- The rules test patterns by shape and place a finding by its declaration or an
+-- expression, so they are given the patterns without their places.
 export
 lintParseSource : String -> Result ParseError (List Decl, Positions)
 lintParseSource src =
+  map
+    ((decls, pos) => (map (mapDeclPats dropPatPlaces) decls, pos))
+    (parsePlaced src)
+
+parsePlaced : String -> Result ParseError (List Decl, Positions)
+parsePlaced src =
   let (tokens, offsets) = tokenizeWithOffsetPairs src
   match prescanErrorPairs src tokens offsets
     Some e => Err e

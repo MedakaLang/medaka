@@ -823,6 +823,13 @@ record no usable def for a compiler-synthetic binder, as today).
   hazard §4 already rejected a `DLoc` wrapper for). AST-A's ~210 breaks are all loud; for a
   "bulletproof foundation" loud beats small-but-silent. AST-B remains the sanctioned fallback if
   the sweep proves too costly against the concurrent typecheck arc.
+  The rejection is for *binders*, which keep their own `Loc` (`PVar`, `PAs`, `RecPatField`) and
+  are never wrapped. Every other pattern does have a place now, in a `PLoc Loc Pat` wrapper that
+  is the twin of `ELoc`: a constructor's or record's written name, or the whole text of a
+  literal, tuple, list, cons, or-pattern or wildcard. The silent failure mode is bounded by where
+  the wrapper lives: `lint` strips it when it parses (`lintParseSource`), exhaustiveness reads
+  canonical patterns (`desugarPat`), and lowering strips it where patterns enter Core
+  (`eraseBytePat`), so only parser, desugar, resolve, typecheck and the raw-AST tools see one.
 - **Channel** — §9.2.
 
 ### 9.4 Consumer delta — `refindex.mdk` (~11 sites, the actual fix)

@@ -52,6 +52,7 @@ import frontend.ast.{
   IfaceMethod(..),
   Lit(..),
   Pat(..),
+  RecPatField(..),
   TyConOrigin(..),
   noDeclLoc,
   noBinderId,
@@ -105,6 +106,36 @@ test "a match in the function position keeps its own trap site" =
           (file, [line, col, endLine, endCol])
       _ => fail "expected a non-exhaustive match trap"
     _ => fail "expected the match as the callee"
+
+test "a pattern's place does not reach Core" =
+  let at = PLoc (Loc "entry.mdk" 2 2 2 6)
+  let some p = at (PCon "Some" OriginBuiltin [p])
+  let place =
+    PRec
+      "P"
+      OriginBuiltin
+      [RecPatField "x" noDeclLoc noBinderId (Some (at PWild))]
+      False
+  let pats = [
+    some (at (PLit (LInt 1))),
+    at (PTuple [at PWild, at (PList [at PWild])]),
+    at (PCons (at PWild) (some PWild)),
+    PAs "a" noDeclLoc noBinderId (at (POr [some PWild, at PWild])),
+    at place,
+  ]
+  let lowered p = match lower emptyFacts (ELam [p] (EVar "x"))
+    CLam ps _ => not (any holdsPLoc ps)
+    _ => False
+  expectEqual [True, True, True, True, True] (map lowered pats)
+
+holdsPLoc : Pat -> Bool
+holdsPLoc (PLoc _ _) = True
+holdsPLoc (PCon _ _ ps | PTuple ps | PList ps | POr ps) = any holdsPLoc ps
+holdsPLoc (PCons h t) = holdsPLoc h || holdsPLoc t
+holdsPLoc (PAs _ _ _ p | PAnn p _) = holdsPLoc p
+holdsPLoc (PRec _ _ fields _) =
+  any ((RecPatField _ _ _ sub) => any holdsPLoc (toList sub)) fields
+holdsPLoc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = False
 
 clockManifest : CapabilityManifest
 clockManifest = CapabilityManifest {
