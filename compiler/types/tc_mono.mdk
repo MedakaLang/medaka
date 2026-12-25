@@ -1160,6 +1160,17 @@ resultAfterArrows n t
     TFun _ _ b => resultAfterArrows (n - 1) b
     _ => None
 
+-- The part of [expected] that stands where [built] has the variable [v]:
+-- `String @"a/*"` for the `a` of `Option a` against `Option (String @"a/*")`.
+export
+slotFor : Int -> Mono -> Mono -> Option Mono
+slotFor v built expected = match (normalize built, normalize expected)
+  (TVar cell, slot) => if tyvarId cell == v then Some slot else None
+  (TApp f a, TApp g b) => match slotFor v a b
+    Some slot => Some slot
+    None => slotFor v f g
+  _ => None
+
 -- does [t] contain a type-constructor application whose head records a
 -- non-covariant polarity at some applied slot?  The only shapes on which the
 -- variance gate can fire, and so the only ones for which the inference order

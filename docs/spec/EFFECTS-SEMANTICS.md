@@ -866,6 +866,22 @@ extends is held to all it shows. The reading of such a part is bounded (20,000
 expressions); past the bound it is taken to show a `..` and a `/`. What the
 checker does not see stays the runtime's to judge.
 
+**A new value meets the bound declared for its parts.** A list (`[a, b]`,
+`a :: rest`), a tuple and a constructor application build a value nothing else
+holds yet, so the type it is written against gives each part its slot, and a
+part that is text with no type of its own (a literal, an append, a plain
+`String`) is held to its slot as an argument is held to a parameter: under
+`List (String @"cfg/*")`, `["cfg/a", "cfg/" ++ name]` is judged part by part,
+each by the text it shows. A part that has a type already (`one` for
+`one : String @"cfg/*"`), or none yet (a parameter no annotation types, a
+method's result), keeps it, and the value's type then meets the declared one as
+any value's does. The type a new value is written against is a signature's
+result, an annotation, a field's type, the parameter it is passed to, and the
+type of the `if`, `match`, `let` or block it ends. A value that exists already
+is judged by the type it has: `let xs = ["cfg/a"]` followed by `takes xs`
+passes a `List String`, and a function's result (`singleton "cfg/a"`,
+`xs ++ ["cfg/a"]`) is the function's, so each is the whole domain at a bound.
+
 **The ⊤-fallback *is* the no-exfiltration guarantee.** A URL/path that is computed
 (a function result, a runtime input, an un-analyzable expression) abstracts to
 `⊤`, and `<L·⊤> ≰ <L·"pinned/*">` by §2.4 — so a module pinned to a specific host

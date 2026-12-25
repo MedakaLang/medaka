@@ -59,6 +59,7 @@ import types.tc_mono.{
   qualifierDebtHolds,
   qualifierDebtsOf,
   resultAfterArrows,
+  slotFor,
   selectionArgKey,
   stripArrows,
   substMono,
@@ -341,6 +342,19 @@ test "tupleMono builds the saturated tuple spine that tupleSpine reads back" =
       (Some ["Int", "Bool", "List"])
       (map (map ppMono) (tupleSpine spine)),
     expectNotEqual (Some "__tuple2__") (headTyconNameMono spine),
+  ]
+
+test "slotFor reads the type a variable of the built type stands at" =
+  let a = TVar (Ref (Unbound 1 0))
+  let b = TVar (Ref (Unbound 2 0))
+  let int = tconBuiltin "Int"
+  let result = tupleMono [a, TApp (tconBuiltin "List") b]
+  let declared = tupleMono [int, TApp (tconBuiltin "List") (tconBuiltin "Bool")]
+  expectAll [
+    expectEqual (Some "Int") (map ppMono (slotFor 1 result declared)),
+    expectEqual (Some "Bool") (map ppMono (slotFor 2 result declared)),
+    expectTrue (isNone (slotFor 3 result declared)),
+    expectTrue (isNone (slotFor 1 result int)),
   ]
 
 test "resultAfterArrows is None past the arrow spine and the rest within it" =
