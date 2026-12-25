@@ -16,7 +16,7 @@
 import types.effect_domain.{Param(..)}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), authvarBinder, authvarId,
-  authvarName, authNorm, authIsTop, authSub, renderAuthorityWith,
+  authvarName, authNorm, authIsTop, authHolds, renderAuthorityWith,
   renderQualifierWith
 }
 import types.effect_rows.{
@@ -360,7 +360,7 @@ ppScheme (Forall _ _ _ residual force t) = match openResiduals residual
 -- the empty authority) constrains no use, and is not printed.
 openResiduals : List AuthResidual -> List AuthResidual
 openResiduals residual =
-  filterList (r => not (authSub r.arLower r.arUpper)) residual
+  filterList (r => not (authHolds r.arLower r.arUpper)) residual
 
 -- A scheme's context: one class constraint alone reads bare (`Num a =>`); a
 -- residual, or several entries, are parenthesised (`(p <= d) =>`,

@@ -122,8 +122,20 @@ linkAuthvar : Ref Authvar -> Authority -> Unit
 linkAuthvar cell a =
   let top = authvarDomain cell
   let own = if hasOrder top then authInOrder top a else a
-  let target = if authvarIsPattern cell then authPatternClose own else own
+  let target = if authvarIsPattern cell then patternAbove top own else own
   cell := ALink (authvarId cell) top target (closedNorm target)
+
+-- The least pattern above [own] in every order a value of it is read in.  A
+-- text with a `..` lies within the pattern it begins as text and not as a
+-- path (`pathReadingUnmet`), so the least pattern that holds it in both is
+-- the domain's top.  A path's own closure is kept whether or not it holds the
+-- path, which is the refusal that names the `..` (`pathRefusalText`).
+patternAbove : Param -> Authority -> Authority
+patternAbove top own =
+  let closed = authPatternClose own
+  match pathReadingUnmet (authNorm own) (authNorm closed)
+    Some _ => authTop top
+    None => closed
 
 -- Whether [top] is the top of a Prefix domain, whose elements compare in one
 -- of three orders (`orderKey`).
@@ -498,13 +510,17 @@ authPathBeyond lo hi =
 -- paths (`pathReadingUnmet`).
 export
 authEqual : Authority -> Authority -> Bool
-authEqual p q =
-  let a = authNorm p
-  let b = authNorm q
-  authSubN a b
-    && authSubN b a
-    && isNone (pathReadingUnmet a b)
-    && isNone (pathReadingUnmet b a)
+authEqual p q = authHolds p q && authHolds q p
+
+-- `lo ⊑ hi` for a value, proven now: within the bound in its own order, and
+-- as a path where the bound holds text.  A row's atom is compared by
+-- `authSub` alone, since a row of a text label is text (§2.3).
+export
+authHolds : Authority -> Authority -> Bool
+authHolds lo hi =
+  let a = authNorm lo
+  let b = authNorm hi
+  authSubN a b && isNone (pathReadingUnmet a b)
 
 operandsOf : Authority -> List Authority
 operandsOf (AJoin ms) = ms

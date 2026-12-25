@@ -1,5 +1,5 @@
 # META
-source_lines=2240
+source_lines=2254
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -269,13 +269,27 @@ recordAuthorityFrom : SummarySolver c ->
   Authority ->
   Unit
 recordAuthorityFrom solver origin exact context lower upper =
+  recordAuthorityAt solver None origin exact context lower upper
+
+-- [label]: the row label the two authorities are atoms of, when the
+-- obligation is between two index rows' atoms and so compares as a row does.
+export
+recordAuthorityAt : SummarySolver c ->
+  Option String ->
+  Option String ->
+  Bool ->
+  c ->
+  Authority ->
+  Authority ->
+  Unit
+recordAuthorityAt solver label origin exact context lower upper =
   let scope = currentScope solver
   scope.essAuthorities :=
     AuthWanted {
         awLower = lower,
         awUpper = upper,
         awContext = context,
-        awLabel = None,
+        awLabel = label,
         awExact = exact,
         awResidualOf = origin,
       }
@@ -2290,7 +2304,9 @@ relationProven escape rel =
 (DTypeSig true "recordAuthority" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
 (DFunDef false "recordAuthority" ((PVar "solver") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordAuthorityFrom") (EVar "solver")) (EVar "None")) (EVar "exact")) (EVar "context")) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "recordAuthorityFrom" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
-(DFunDef false "recordAuthorityFrom" ((PVar "solver") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "currentScope") (EVar "solver"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "scope") "essAuthorities")) (EBinOp "::" (ERecordCreate "AuthWanted" ((fa "awLower" (EVar "lower")) (fa "awUpper" (EVar "upper")) (fa "awContext" (EVar "context")) (fa "awLabel" (EVar "None")) (fa "awExact" (EVar "exact")) (fa "awResidualOf" (EVar "origin")))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
+(DFunDef false "recordAuthorityFrom" ((PVar "solver") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordAuthorityAt") (EVar "solver")) (EVar "None")) (EVar "origin")) (EVar "exact")) (EVar "context")) (EVar "lower")) (EVar "upper")))
+(DTypeSig true "recordAuthorityAt" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))))
+(DFunDef false "recordAuthorityAt" ((PVar "solver") (PVar "label") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "currentScope") (EVar "solver"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "scope") "essAuthorities")) (EBinOp "::" (ERecordCreate "AuthWanted" ((fa "awLower" (EVar "lower")) (fa "awUpper" (EVar "upper")) (fa "awContext" (EVar "context")) (fa "awLabel" (EVar "label")) (fa "awExact" (EVar "exact")) (fa "awResidualOf" (EVar "origin")))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
 (DTypeSig true "authorityLowers" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))))
 (DFunDef false "authorityLowers" ((PVar "solver") (PVar "cell")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "w")) (EFieldAccess (EVar "w") "awLower"))) (EApp (EApp (EVar "filter") (ELam ((PVar "w")) (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value")))) (arm (PList) () (EListLit))))
 (DTypeSig true "coversAnotherRow" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
@@ -2578,7 +2594,9 @@ relationProven escape rel =
 (DTypeSig true "recordAuthority" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))
 (DFunDef false "recordAuthority" ((PVar "solver") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordAuthorityFrom") (EVar "solver")) (EVar "None")) (EVar "exact")) (EVar "context")) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "recordAuthorityFrom" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
-(DFunDef false "recordAuthorityFrom" ((PVar "solver") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "currentScope") (EVar "solver"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "scope") "essAuthorities")) (EBinOp "::" (ERecordCreate "AuthWanted" ((fa "awLower" (EVar "lower")) (fa "awUpper" (EVar "upper")) (fa "awContext" (EVar "context")) (fa "awLabel" (EVar "None")) (fa "awExact" (EVar "exact")) (fa "awResidualOf" (EVar "origin")))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
+(DFunDef false "recordAuthorityFrom" ((PVar "solver") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordAuthorityAt") (EVar "solver")) (EVar "None")) (EVar "origin")) (EVar "exact")) (EVar "context")) (EVar "lower")) (EVar "upper")))
+(DTypeSig true "recordAuthorityAt" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))))))
+(DFunDef false "recordAuthorityAt" ((PVar "solver") (PVar "label") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "currentScope") (EVar "solver"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "scope") "essAuthorities")) (EBinOp "::" (ERecordCreate "AuthWanted" ((fa "awLower" (EVar "lower")) (fa "awUpper" (EVar "upper")) (fa "awContext" (EVar "context")) (fa "awLabel" (EVar "label")) (fa "awExact" (EVar "exact")) (fa "awResidualOf" (EVar "origin")))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
 (DTypeSig true "authorityLowers" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))))
 (DFunDef false "authorityLowers" ((PVar "solver") (PVar "cell")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "w")) (EFieldAccess (EVar "w") "awLower"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "w")) (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value")))) (arm (PList) () (EListLit))))
 (DTypeSig true "coversAnotherRow" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))

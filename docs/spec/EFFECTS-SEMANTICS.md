@@ -896,8 +896,13 @@ one a variable was solved to, one that holds a variable beside its text
 a text label's type (`Db "a/*"` for
 `data Db (p : Authority Store) = Db (String @p)` does not hold `Db "a/../x"`,
 and is not the index `Db ("a/*" | "a/../x")`, for the checker and for the
-match of an instance head or a given alike). A row of a text label is not a value and compares text alone
-(§2.3). A label before the literal
+match of an instance head or a given alike). A pattern-ranging variable
+(`d : String @Store*`) is solved to the least pattern that holds its values in
+both orders, which for `"k/../x"` is the whole label. A row of a text label is
+not a value and compares text alone (§2.3), wherever two rows are compared:
+in a function type, under an instance's repeated variable or a given, and as
+an index (`Act <Store "a/*", Store "a/../x">` is `Act <Store "a/*">`). A label
+before the literal
 reads it in that label's domain, as the label's own atom would:
 `String @FileRead "cfg/*"` is bounded by the path authority `<FileRead "cfg/*">`
 names, and `String @Exec "git"` by the program name. The label must take a

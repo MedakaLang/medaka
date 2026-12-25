@@ -265,13 +265,27 @@ recordAuthorityFrom : SummarySolver c ->
   Authority ->
   Unit
 recordAuthorityFrom solver origin exact context lower upper =
+  recordAuthorityAt solver None origin exact context lower upper
+
+-- [label]: the row label the two authorities are atoms of, when the
+-- obligation is between two index rows' atoms and so compares as a row does.
+export
+recordAuthorityAt : SummarySolver c ->
+  Option String ->
+  Option String ->
+  Bool ->
+  c ->
+  Authority ->
+  Authority ->
+  Unit
+recordAuthorityAt solver label origin exact context lower upper =
   let scope = currentScope solver
   scope.essAuthorities :=
     AuthWanted {
         awLower = lower,
         awUpper = upper,
         awContext = context,
-        awLabel = None,
+        awLabel = label,
         awExact = exact,
         awResidualOf = origin,
       }

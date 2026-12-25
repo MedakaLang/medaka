@@ -114,4 +114,35 @@ owes d = take2 d "a/../x"
 pays : Db "a/../x" -> Unit
 pays d = owes d
 
+-- A row of a text label is text wherever two rows are compared: under an
+-- instance's repeated variable, a given, and as an index.
+interface Conv s t where
+  conv : s -> t
+
+impl Conv a a where
+  conv x = x
+
+type Wide = Unit -> <Store "a/*", Store "a/../x"> Unit
+
+type Narrow = Unit -> <Store "a/*"> Unit
+
+sameRows : Ref Wide -> Ref Narrow
+sameRows r = conv r
+
+givenRows : Conv a Wide => a -> Narrow
+givenRows x = conv x
+
+data Act (e : Effect) = Act (Unit -> <e> Unit)
+
+rowIndex : Act <Store "a/*", Store "a/../x"> -> Act <Store "a/*">
+rowIndex a = a
+
+-- A pattern binder takes a text with a `..`: its least pattern in both
+-- orders is the whole label.
+under : (d : String @Store*) -> <Store d> Unit
+under d = put (d ++ "-1")
+
+wholeLabel : Unit -> <Store> Unit
+wholeLabel _ = under "k/../x"
+
 main = println atPath
