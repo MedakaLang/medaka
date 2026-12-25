@@ -1788,10 +1788,18 @@ at `Rank a (Unit -> <> Int)`, `a` the binder's own variable, is answered by
 is made where the binder stands and no use of the binder poses the goal
 again. Such a goal is held as a ground one is: to the head's rows, to the
 head's absence of authority, and through the instance's `requires` and its
-supers'. A goal a given answers selects nothing and is not held, and a goal
-over bare variables alone is the binder's to carry. This holds for a signed
-function, an unsigned one, a method body of an instance, and a goal reached
-through another function's context.
+supers'. The instance held is the one dispatch selects, the most specific
+that matches with the binder's variables rigid, and not the first declared. A
+goal a given of its own scope answers selects nothing and is not held: a
+context on the binder, an instance's `requires`, a context an annotation
+inside the body writes, the goal a local definition keeps for its uses. A
+goal over bare variables alone is the binder's to carry. A goal with a
+variable no binder has quantified selects nothing, yet a route is made for it
+when one instance alone unifies with it or those that do have a least one;
+that instance's head is held. This holds for a
+signed function, an unsigned one, a method body of an instance whatever makes
+the instance parametric (a type, a row or an authority variable), and a goal
+reached through another function's context.
 
 An instance head states no authority. A type it writes is unqualified, which is
 the type at its domain's top (§4.1: an unqualified type forgets authority), and

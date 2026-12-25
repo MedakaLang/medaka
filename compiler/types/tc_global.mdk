@@ -234,7 +234,7 @@ import types.tc_solve_check.{
   finalizeNumBoundary,
   gateRefutes,
   goalResiduals,
-  holdReducedGoal,
+  holdDeferredGoals,
   withKnownSupers,
   numConstrainedIds,
   oblPredOf,
@@ -1923,19 +1923,24 @@ inferUserImplBodies env allProg ce cur decls =
     ce
     cur
     (filterList (i => implHeadParametric (snd i)) impls)
-  let keptImpl =
-    filterList
-      (uOblIsDecidableNow env.teDyn.dcModule.mcGraph)
+  let decidable = uOblIsDecidableNow env.teDyn.dcModule.mcGraph
+  let (keptImpl, openImpl) =
+    partition
+      decidable
       (wWindow env.teDyn.dcModule.mcCells.implObls (snd implOblsSnap))
-  let keptCall =
-    filterList
-      (uOblIsDecidableNow env.teDyn.dcModule.mcGraph)
-      (wWindow env.teDyn.dcModule.mcCells.obls (snd callSnap))
+  let (keptCall, openCall) =
+    partition decidable (wWindow env.teDyn.dcModule.mcCells.obls (snd callSnap))
   wRestore env.teDyn.dcModule.mcCells.implObls implOblsSnap
   wRestore env.teDyn.dcModule.mcCells.obls callSnap
   wPushAll env.teDyn.dcModule.mcCells.implObls (reverseL keptImpl)
   wPushAll env.teDyn.dcModule.mcCells.obls (reverseL keptCall)
-  ()
+  -- The undecided goals leave the list, and with it the undetermined-goal
+  -- verdict; the instance that reduces one is still held to it, now that
+  -- every body is checked and the heads' and methods' variables are declared.
+  holdDeferredGoals
+    env.teDyn.dcModule
+    env.teDyn.dcModule.mcCells.residualUnivRef.value
+    (reverseL openImpl ++ reverseL openCall)
 
 -- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
 -- in the head has its own report, and says nothing of the type its writer meant, so the
@@ -3078,14 +3083,7 @@ checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallO
           ++ flatMap callPredOf addedCallObls
       fold
         (_ g =>
-          checkImplHeadGoal
-            (siteFor mctx)
-            subject
-            roots
-            methodIds
-            givens
-            site.ibScope
-            g)
+          checkImplHeadGoal (siteFor mctx) subject roots methodIds givens g)
         ()
         goals
 
@@ -3094,26 +3092,11 @@ checkImplHeadGoal : SiteCtx ->
   List (String, Int) ->
   OrdMap Unit ->
   List PredicateSlot ->
-  ScopeId ->
   (IfaceRef, List Mono, Option Loc) ->
   Unit
-checkImplHeadGoal sx subject roots methodIds givens scope (iface, ds, loc) =
+checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
   let args = map normalize ds
   let rootIds = map snd roots
-  -- The instance that reduces a goal of the body is held to its rows and
-  -- qualifiers here, whichever variable keeps the goal open: a parametric
-  -- impl's undecided goals leave the module's obligations with its bodies
-  -- (`inferUserImplBodies`), so no later reader selects for them.
-  if not
-    (allConcreteHeads args || anyList (givenAnswers iface args) givens) then
-    holdReducedGoal
-      { sx | sxSite = loc }
-      sx.sxModule.mcCells.residualUnivRef.value
-      (reqWalkStart ())
-      iface
-      args
-      loc
-      scope
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then
     let headIds = omFromNames (map (r => intToString (snd r)) roots) omEmpty
     let leaves =

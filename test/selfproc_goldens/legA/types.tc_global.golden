@@ -9,7 +9,7 @@ checkGradedImplTys : ModuleCtx -> ClassEnv -> Int -> TyConOrigin -> String -> In
 checkHeadIndexSlots : ModuleCtx -> TyConOrigin -> String -> List Ty -> Unit
 checkHeadVarsEscaped : ModuleCtx -> IfaceRef -> List (String, Mono) -> SigVars -> Unit
 checkImplCompletenessMap : ModuleCtx -> ClassEnv -> Int -> List Decl -> Unit
-checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> ScopeId -> (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit

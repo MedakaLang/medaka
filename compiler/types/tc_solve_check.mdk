@@ -197,6 +197,7 @@ import types.tc_solve_entail.{
   rowCountsFor,
   rowHeadMatchesByBinding,
   findMatchingImplReqsU,
+  selectableHead,
   headScopeAt,
   reportGivenQualifiers,
   reportHeadQualifiers,
@@ -1354,21 +1355,22 @@ reportSelectedHeadRows : SiteCtx ->
   Unit
 reportSelectedHeadRows _sx _ _ None = ()
 reportSelectedHeadRows sx loc wanted (Some row) =
-  let args = map normalize wanted.predicateArguments
+  holdRowHead
+    sx
+    loc
+    wanted.predicateInterface
+    (map normalize wanted.predicateArguments)
+    row
+
+-- The head of [row], the instance selected for the goal [iface args], held to
+-- the goal's rows and qualifiers.
+holdRowHead : SiteCtx -> Option Loc -> IfaceRef -> List Mono -> ImplRow -> Unit
+holdRowHead sx loc iface args row =
   match headScopeAt sx.sxModule (ieRowTys row) args
     HeadRowsDiffer =>
-      reportHeadRowsDiffer
-        { sx | sxSite = loc }
-        wanted.predicateInterface
-        (ieRowTys row)
-        args
+      reportHeadRowsDiffer { sx | sxSite = loc } iface (ieRowTys row) args
     HeadHolds subst =>
-      reportHeadQualifiers
-        { sx | sxSite = loc }
-        wanted.predicateInterface
-        (ieRowTys row)
-        subst
-        args
+      reportHeadQualifiers { sx | sxSite = loc } iface (ieRowTys row) subst args
     HeadShapeDiffers => ()
 
 -- A given in scope that answers the goal holds it to the given's own vector
@@ -2599,11 +2601,63 @@ holdReducedGoal : SiteCtx ->
   Option Loc ->
   ScopeId ->
   Unit
-holdReducedGoal sx univ walk iface args loc scope
-  | allList isBareTyvarMono args = ()
-  | otherwise = match findMatchingImplReqsU ReadsHead sx univ iface args
-    Some _ => checkNestedReqs sx univ walk iface args loc scope
-    None => ()
+holdReducedGoal sx univ walk iface args loc scope =
+  match selectableHead sx.sxModule args
+    Some _ => match findMatchingImplReqsU ReadsHead sx univ iface args
+      Some _ => checkNestedReqs sx univ walk iface args loc scope
+      None => ()
+    None if allList isBareTyvarMono args => ()
+    None => holdDeterminedGoal sx iface args loc scope
+
+-- A goal with a variable no binder has quantified selects nothing
+-- (`selectableHead`), and the first instance that matches it would be an
+-- answer by declaration order.  Its verdict reaches one instance all the same
+-- when one alone unifies with it, or when those that do have a stable minimum
+-- (`verdictReach`), and that is the instance its route is minted for: so that
+-- one's head is held.
+holdDeterminedGoal : SiteCtx ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+holdDeterminedGoal sx iface args loc scope =
+  let mctx = sx.sxModule
+  let rigidIds = mctx.mcCells.declaredSigVarIds.value
+  match goalCandidates mctx rigidIds args (goalRows mctx iface args)
+    [] => ()
+    unifying =>
+      match (verdictReach
+        mctx
+        rigidIds
+        (goalWindowOf mctx.mcGraph [])
+        iface
+        args
+        scope
+        unifying)
+        ReachOne row => holdRowHead sx loc iface args row
+        ReachNone | ReachMany => ()
+
+-- The goals a parametric impl's bodies leave undecided, which leave the
+-- module's obligations with the bodies (`inferUserImplBodies`): each is judged
+-- as a deferred goal of the module is, in its own scope, once the impl's head
+-- and its methods' variables are declared.  A given of that scope answers it
+-- first, an instance that reduces it is held, and a goal neither answers is
+-- the impl's to require (`checkImplHeadPrerequisites`).
+export
+holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
+holdDeferredGoals mctx univ obls =
+  each
+    (o =>
+      checkOneCallObligation
+        mctx
+        True
+        univ
+        o.pred.iface
+        (uOblArgs mctx.mcGraph o)
+        o.loc
+        o.uoScope)
+    obls
 
 -- [checkReqOne] for a goal no given answers.
 checkUngivenReq : SiteCtx ->

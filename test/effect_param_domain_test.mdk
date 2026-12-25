@@ -299,6 +299,18 @@ test "An instance selected for a goal with a type variable is held to its head" 
         "open_goal_super_context_reject.mdk:39:17: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`, and an instance holds only at the effect rows its head writes",
       ],
     ),
+    (
+      "a parametric impl's body: a head with a row variable alone, the instance dispatch selects",
+      expectCheckReject (fixture "open_goal_impl_body_reject.mdk") [
+        "open_goal_impl_body_reject.mdk:33:15: `impl Rank a (Unit -> <Stdout> Int)` is the instance for `Rank b (Unit -> Int)`",
+        "open_goal_impl_body_reject.mdk:36:19: `impl Pick a (Unit -> <Stdout> Int)` is the instance for `Pick b (Unit -> Int)`",
+        "open_goal_impl_body_reject.mdk:48:14: `impl Names a (List String)` is the instance for `Names b (List (String @FileRead \"a/*\"))`",
+      ],
+    ),
+    (
+      "a parametric impl's body: a goal a local keeps, an annotation gives, the more specific instance answers",
+      expectCheckAccept (fixture "open_goal_impl_body_accept.mdk"),
+    ),
   ]
 
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes

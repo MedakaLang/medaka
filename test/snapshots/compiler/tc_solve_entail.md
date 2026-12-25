@@ -1,5 +1,5 @@
 # META
-source_lines=2515
+source_lines=2516
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -967,6 +967,7 @@ ieSelectRowByIface sx env iface goals = do
 -- binder has quantified: such a variable is rigid in the matcher (DICT-SEMANTICS §3
 -- W3-inst, §6.1 points 2-3).  A goal over variables alone is its own residual, and a goal
 -- with a variable still open waits for it.
+export
 selectableHead : ModuleCtx -> List Mono -> Option (Option HeadKey)
 selectableHead mctx goals = match goalHeadCon goals
   Some hk => Some (Some hk)
@@ -2632,7 +2633,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DFunDef false "entryCovers" ((PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "candTys") PWild PWild) (PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "otherTys") PWild PWild)) (EBinOp "||" (EApp (EApp (EVar "tyHeadEqV") (EVar "candTys")) (EVar "otherTys")) (EApp (EApp (EVar "tyStrictlyMoreSpecificV") (EVar "candTys")) (EVar "otherTys"))))
 (DTypeSig true "ieSelectRowByIface" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "ImplRow")))))))
 (DFunDef false "ieSelectRowByIface" ((PVar "sx") (PVar "env") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectableHead") (EFieldAccess (EVar "sx") "sxModule")) (EVar "goals"))) (ELam ((PVar "head")) (EApp (EApp (EVar "ieRowOfEntry") (EVar "env")) (EApp (EApp (EApp (EApp (EApp (EVar "pickMostSpecificEntry") (EVar "sx")) (EVar "env")) (EApp (EVar "Some") (EVar "iface"))) (EVar "goals")) (EApp (EApp (EApp (EApp (EVar "ieCandidatesForIface") (EVar "env")) (EVar "head")) (EVar "iface")) (EVar "goals")))))))
-(DTypeSig false "selectableHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "HeadKey"))))))
+(DTypeSig true "selectableHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "HeadKey"))))))
 (DFunDef false "selectableHead" ((PVar "mctx") (PVar "goals")) (EMatch (EApp (EVar "goalHeadCon") (EVar "goals")) (arm (PCon "Some" (PVar "hk")) () (EApp (EVar "Some") (EApp (EVar "Some") (EVar "hk")))) (arm (PCon "None") ((GBool (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "allList") (EVar "isBareTyvarMono")) (EVar "goals"))) (EApp (EApp (EVar "allVarsQuantified") (EVar "mctx")) (EVar "goals"))))) (EApp (EVar "Some") (EVar "None"))) (arm (PCon "None") () (EVar "None"))))
 (DTypeSig false "allVarsQuantified" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "allVarsQuantified" ((PVar "mctx") (PVar "goals")) (EApp (EApp (EVar "allList") (ELam ((PVar "i")) (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value"))))) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "goals"))))
@@ -2958,7 +2959,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 (DFunDef false "entryCovers" ((PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "candTys") PWild PWild) (PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "otherTys") PWild PWild)) (EBinOp "||" (EApp (EApp (EVar "tyHeadEqV") (EVar "candTys")) (EVar "otherTys")) (EApp (EApp (EVar "tyStrictlyMoreSpecificV") (EVar "candTys")) (EVar "otherTys"))))
 (DTypeSig true "ieSelectRowByIface" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "ImplRow")))))))
 (DFunDef false "ieSelectRowByIface" ((PVar "sx") (PVar "env") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "selectableHead") (EFieldAccess (EVar "sx") "sxModule")) (EVar "goals"))) (ELam ((PVar "head")) (EApp (EApp (EVar "ieRowOfEntry") (EVar "env")) (EApp (EApp (EApp (EApp (EApp (EVar "pickMostSpecificEntry") (EVar "sx")) (EVar "env")) (EApp (EVar "Some") (EVar "iface"))) (EVar "goals")) (EApp (EApp (EApp (EApp (EVar "ieCandidatesForIface") (EVar "env")) (EVar "head")) (EVar "iface")) (EVar "goals")))))))
-(DTypeSig false "selectableHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "HeadKey"))))))
+(DTypeSig true "selectableHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "HeadKey"))))))
 (DFunDef false "selectableHead" ((PVar "mctx") (PVar "goals")) (EMatch (EApp (EVar "goalHeadCon") (EVar "goals")) (arm (PCon "Some" (PVar "hk")) () (EApp (EVar "Some") (EApp (EVar "Some") (EVar "hk")))) (arm (PCon "None") ((GBool (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "allList") (EVar "isBareTyvarMono")) (EVar "goals"))) (EApp (EApp (EVar "allVarsQuantified") (EVar "mctx")) (EVar "goals"))))) (EApp (EVar "Some") (EVar "None"))) (arm (PCon "None") () (EVar "None"))))
 (DTypeSig false "allVarsQuantified" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "allVarsQuantified" ((PVar "mctx") (PVar "goals")) (EApp (EApp (EVar "allList") (ELam ((PVar "i")) (EBinOp "||" (EApp (EApp (EVar "IdMap.has") (EVar "i")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EVar "i"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value"))))) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "goals"))))

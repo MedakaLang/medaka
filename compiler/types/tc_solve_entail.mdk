@@ -963,6 +963,7 @@ ieSelectRowByIface sx env iface goals = do
 -- binder has quantified: such a variable is rigid in the matcher (DICT-SEMANTICS §3
 -- W3-inst, §6.1 points 2-3).  A goal over variables alone is its own residual, and a goal
 -- with a variable still open waits for it.
+export
 selectableHead : ModuleCtx -> List Mono -> Option (Option HeadKey)
 selectableHead mctx goals = match goalHeadCon goals
   Some hk => Some (Some hk)
