@@ -1,0 +1,41 @@
+#!/bin/sh
+# arms.sh <verb: check|emit> [RUNS]: one binary, the collector settings differ by environment only.
+S=/var/tmp/medaka-scratch/claude-0/s/494135885529/scratchpad
+W=/root/medaka/.claude/worktrees/bubbly-wibbling-pizza
+V="$1"; N="${2:-2}"
+O="$S/cr/$V"; mkdir -p "$O"
+cd "$W" || exit 2
+export MEDAKA_NO_CHECK_STORE=1 GC_MARKERS=1 GC_PRINT_STATS=1
+if [ "$V" = check ]; then
+  CMD="$W/medaka check compiler/driver/medaka_cli.mdk"; CAP=8G
+else
+  export MEDAKA_CORE_LINT=0
+  CMD="$W/medaka_emitter stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib"; CAP=12G
+fi
+arm_env() {
+  case "$1" in
+    default) echo "X_NONE=1" ;;
+    gen1) echo "MEDAKA_GC_GENERATIONAL=1" ;;
+    gen64) echo "MEDAKA_GC_GENERATIONAL=64" ;;
+    gen64nofull) echo "MEDAKA_GC_GENERATIONAL=64 GC_FULL_FREQUENCY=1000000" ;;
+    gen1nofull) echo "MEDAKA_GC_GENERATIONAL=1 GC_FULL_FREQUENCY=1000000" ;;
+  esac
+}
+ARMS="default gen64 gen64nofull gen1 gen1nofull"
+i=1
+while [ "$i" -le "$N" ]; do
+  for arm in $ARMS; do
+    env $(arm_env "$arm") systemd-run --quiet --scope -p MemoryMax=$CAP -p MemorySwapMax=0 timeout 900 perf stat -x, -e cycles:u,instructions:u,task-clock -o "$O/${arm}_$i.txt" /usr/bin/time -f "maxrss_kb %M" -o "$O/${arm}_$i.rss" $CMD > "$O/${arm}_$i.out" 2> "$O/${arm}_$i.err"
+    printf "%s %s run %s exit=%s out=%s %s " "$V" "$arm" "$i" "$?" "$(sha256sum < "$O/${arm}_$i.out" | cut -c1-10)" "$(cat "$O/${arm}_$i.rss")"
+    awk -F, '/cycles/ {printf "cycles %.2f G  ", $1/1e9} /instructions/ {printf "instructions %.2f G  ", $1/1e9} /task-clock/ {printf "cpu %.2f s\n", $1/1000}' "$O/${arm}_$i.txt"
+    env -u GC_PRINT_STATS "$W/medaka" run --policy "$W/scripts/agent/read.toml" "$S/cr/gcsum.mdk" "  gc" "$O/${arm}_$i.err"
+    rm -f "$O/${arm}_$i.out"
+  done
+  i=$((i + 1))
+done
+for arm in $ARMS; do
+  env -u GC_PRINT_STATS $(arm_env "$arm") systemd-run --quiet --scope -p MemoryMax=$CAP -p MemorySwapMax=0 timeout 900 perf record -q -e instructions:u -F 1000 -o "$O/${arm}.perf" $CMD > /dev/null 2> "$O/${arm}_rec.err"
+  echo "record $V $arm exit=$?"
+  perf report -i "$O/${arm}.perf" --stdio --sort symbol 2>/dev/null | grep -v "^#" | grep -v "^$" > "$O/${arm}.sym"
+  rm -f "$O/${arm}.perf"
+done
