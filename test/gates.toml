@@ -4595,7 +4595,7 @@ run = "test/diff_compiler_partition_edits.sh"
 oracles = []
 sources = ["compiler/backend/llvm_emit.mdk", "compiler/ir/*", "compiler/types/symbol_origins.mdk", "test/lib/pcg_partition.sh", "test/diff_compiler_partition_edits.sh", "compiler/backend/llvm_*.mdk", "compiler/backend/emit_*.mdk"]
 corpus = ["test/partition_edit_fixtures"]
-toolchain = []
+toolchain = ["clang"]
 prepare = []
 link = "production"
 

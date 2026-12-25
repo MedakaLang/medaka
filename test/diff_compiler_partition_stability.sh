@@ -52,12 +52,20 @@
 #      partition objects is keyed by a partition's bytes); every other preamble
 #      line, and a declaration another preamble line refers to, is in each.
 #
+#   4. WHAT A LINK WOULD IMPORT, as text (test/diff_compiler_partition_edits.sh
+#      asks lld): a global of a marked scope is defined as hidden `@g.o` with
+#      `@g` an alias of it, and other partitions declare `@g`; an always-inline
+#      function of `program` is written to a partition of its own, which an edit
+#      to the rest of `program` leaves byte-identical.
+#
 # Usage: sh test/diff_compiler_partition_stability.sh
 # Exit:  0 if every case and every invariant holds, else 1.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/test/lib/pcg_partition.sh"
+# The alias rule is off on macOS; the cases below are about the rule, wherever run.
+PCG_GLOBAL_ALIAS=1
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -313,12 +321,11 @@ for sym in leaf_fn midgraph_fn consumer_fn mdk_program_main shared_const; do
   defcount=0
   for p in "$inv1_out"/p*; do
     [ -f "$p" ] || continue
-    # A global's DEFINITION carries its initializer; pcg_partition promotes
-    # private/internal linkage to `hidden` on the way out, so the definition
-    # form in a partition is `= [hidden ](constant|global) `. The declaration
-    # form (`= external hidden constant`) must not match, or every partition
+    # A global's DEFINITION carries its initializer; pcg_partition writes it as
+    # hidden `@<sym>.o`, with `@<sym>` an alias of it. The declaration form
+    # (`@<sym> = external hidden constant`) must not match, or every partition
     # that merely references the symbol would count as defining it.
-    if grep -Eq "^define [^{]*@${sym}\\(|^@${sym} = (hidden )?(constant|global) " "$p"; then
+    if grep -Eq "^define [^{]*@${sym}\\(|^@${sym}\\.o = hidden (constant|global) |^@${sym} = (hidden )?alias " "$p"; then
       defcount=$((defcount + 1))
     fi
   done
@@ -327,7 +334,10 @@ for sym in leaf_fn midgraph_fn consumer_fn mdk_program_main shared_const; do
     dup=1
   fi
 done
-if [ "$dup" -eq 0 ]; then
+if ! grep -q '^@shared_const\.o = hidden constant ' "$inv1_out/p1"; then
+  printf 'FAIL %-16s the partition of midgraph_module does not define @shared_const.o\n' inv2_no_dup_def
+  fail=$((fail + 1))
+elif [ "$dup" -eq 0 ]; then
   printf 'ok   %-16s no symbol defined in more than one partition\n' inv2_no_dup_def
 else
   fail=$((fail + 1))
@@ -387,6 +397,126 @@ else
   printf 'ok   %-16s internal define promoted to hidden, declared plainly across partitions (%s)\n' inv5_internal_promote "$inv5_info"
 fi
 
+# ---- a global is reached through an alias ------------------------------------
+
+cat > "$WORK/alias.ll" <<'IR'
+@pre_cell = external constant i64
+; mdk-module a
+@cell = private unnamed_addr constant { i64, i64 } { i64 1, i64 2 }
+@counter = global i64 0
+define i64 @own() {
+  %v = load i64, ptr @cell
+  ret i64 %v
+}
+; mdk-module b
+define i64 @other() {
+  %v = load i64, ptr @cell
+  %w = load i64, ptr @counter
+  %x = load i64, ptr @pre_cell
+  ret i64 %v
+}
+; mdk-module program
+@llvm.global_ctors = appending global [0 x { i32, ptr, ptr }] zeroinitializer
+define i32 @mdk_program_main() {
+  ret i32 0
+}
+IR
+alias_out="$WORK/alias.out"; mkdir -p "$alias_out"
+alias_miss=""
+if ! pcg_partition "$WORK/alias.ll" "$alias_out" "" > /dev/null 2> "$WORK/alias.err"; then
+  alias_miss="the fixture failed to partition: $(cat "$WORK/alias.err")"
+else
+  for want in \
+    'p0:@cell.o = hidden unnamed_addr constant { i64, i64 } { i64 1, i64 2 }' \
+    'p0:@cell = hidden unnamed_addr alias { i64, i64 }, ptr @cell.o' \
+    'p0:@counter.o = hidden global i64 0' \
+    'p0:@counter = alias i64, ptr @counter.o' \
+    'p0:@pre_cell = external constant i64' \
+    'p1:@cell = external hidden unnamed_addr constant { i64, i64 }' \
+    'p1:@counter = external global i64' \
+    'p1:@pre_cell = external constant i64' \
+    'p2:@llvm.global_ctors = appending global [0 x { i32, ptr, ptr }] zeroinitializer'; do
+    grep -qxF -- "${want#*:}" "$alias_out/${want%%:*}" || alias_miss="$alias_miss [${want%%:*} lacks: ${want#*:}]"
+  done
+  if grep -q '\.o' "$alias_out/p1" "$alias_out/p2"; then
+    alias_miss="$alias_miss [a partition that does not define a global names its .o]"
+  fi
+fi
+mkdir -p "$alias_out.off"
+if ! (PCG_GLOBAL_ALIAS=0; pcg_partition "$WORK/alias.ll" "$alias_out.off" "" > /dev/null 2>> "$WORK/alias.err") \
+    || ! grep -qxF '@cell = hidden unnamed_addr constant { i64, i64 } { i64 1, i64 2 }' "$alias_out.off/p0" \
+    || ! grep -qxF '@counter = global i64 0' "$alias_out.off/p0" \
+    || grep -q ' alias ' "$alias_out.off/p0"; then
+  alias_miss="$alias_miss [with PCG_GLOBAL_ALIAS=0 a global is not left under its own name]"
+fi
+if [ -n "$alias_miss" ]; then
+  printf 'FAIL %-16s %s\n' global_alias "$alias_miss"
+  fail=$((fail + 1))
+else
+  printf 'ok   %-16s a global is defined as hidden .o behind an alias; others declare the alias\n' global_alias
+fi
+
+# ---- an always-inline function of `program` has a partition of its own -------
+
+inline_ir() {
+  cat <<EOF
+; mdk-module a
+define i64 @fa(i64 %x) {
+  %r = call fastcc i64 @helper(i64 %x)
+  ret i64 %r
+}
+; mdk-module program
+define internal fastcc i64 @helper(i64 %x) alwaysinline {
+  ret i64 %x
+}
+@table = private constant [1 x i64] [i64 $1]
+define i32 @mdk_program_main() {
+  %r = call fastcc i64 @helper(i64 0)
+  ret i32 0
+}
+EOF
+}
+inline_a="$WORK/inline.a"; inline_b="$WORK/inline.b"; mkdir -p "$inline_a" "$inline_b"
+inline_ir 1 > "$WORK/inline.a.ll"
+inline_ir 2 > "$WORK/inline.b.ll"
+inline_info="$(pcg_partition "$WORK/inline.a.ll" "$inline_a" "" 2> "$WORK/inline.err")"
+inline_rc=$?
+pcg_partition "$WORK/inline.b.ll" "$inline_b" "" > /dev/null 2>> "$WORK/inline.err" || inline_rc=1
+if [ "$inline_rc" -ne 0 ] || [ "${inline_info%% *}" != 3 ]; then
+  printf 'FAIL %-16s expected three partitions, got: %s %s\n' inline_apart "$inline_info" "$(cat "$WORK/inline.err")"
+  fail=$((fail + 1))
+elif ! grep -qx 'define hidden fastcc i64 @helper(i64 %x) alwaysinline {' "$inline_a/p1" \
+    || [ "$(grep -c '^define \|^@' "$inline_a/p1")" != 1 ]; then
+  printf 'FAIL %-16s p1 is not the helper alone:\n%s\n' inline_apart "$(cat "$inline_a/p1")"
+  fail=$((fail + 1))
+elif grep -q '^define [^{]*@helper(' "$inline_a/p0" "$inline_a/p2" \
+    || ! grep -qx 'declare fastcc i64 @helper(i64 %x) alwaysinline' "$inline_a/p0" \
+    || ! grep -qx 'declare fastcc i64 @helper(i64 %x) alwaysinline' "$inline_a/p2"; then
+  printf 'FAIL %-16s the callers do not declare the helper, or one defines it\n' inline_apart
+  fail=$((fail + 1))
+elif ! cmp -s "$inline_a/p0" "$inline_b/p0" || ! cmp -s "$inline_a/p1" "$inline_b/p1" || cmp -s "$inline_a/p2" "$inline_b/p2"; then
+  printf 'FAIL %-16s an edit to a table of program changed more or less than the program partition\n' inline_apart
+  fail=$((fail + 1))
+else
+  printf 'ok   %-16s an always-inline function of program is apart from what program changes with\n' inline_apart
+fi
+
+# A function defined before the first marker is preamble, and so is what follows
+# it: the second pass must not read the first pass's last scope there.
+printf '%s\n' 'define linkonce_odr i64 @pre_fn() alwaysinline {' '  ret i64 1' '}' '%T = type { i64 }' \
+  '; mdk-module a' 'define i64 @fa() {' '  ret i64 0' '}' \
+  '; mdk-module program' 'define i32 @mdk_program_main() {' '  ret i32 0' '}' > "$WORK/predef.ll"
+mkdir "$WORK/predef"
+predef_info="$(pcg_partition "$WORK/predef.ll" "$WORK/predef" "" 2> "$WORK/predef.err")"
+if [ "$predef_info" = "2 mod" ] \
+    && grep -qx '%T = type { i64 }' "$WORK/predef/p0" && grep -qx '%T = type { i64 }' "$WORK/predef/p1" \
+    && grep -q '^define linkonce_odr i64 @pre_fn() alwaysinline {' "$WORK/predef/p0" \
+    && grep -q '^define linkonce_odr i64 @pre_fn() alwaysinline {' "$WORK/predef/p1"; then
+  printf 'ok   %-16s a function of the preamble, and the lines after it, are in every partition\n' preamble_define
+else
+  printf 'FAIL %-16s a preamble function or the line after it is missing from a partition (%s %s)\n' preamble_define "$predef_info" "$(cat "$WORK/predef.err")"
+  fail=$((fail + 1))
+fi
 
 # A single initializer can mention many globals. Their first-use order is
 # part of the partition cache key, including when a name occurs twice.
