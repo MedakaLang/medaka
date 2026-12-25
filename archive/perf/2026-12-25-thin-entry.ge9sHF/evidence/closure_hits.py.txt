@@ -1,0 +1,40 @@
+# closure_hits.py <root>: of the last 400 commits of main that touch compiler/ or stdlib/ sources,
+# how many touch no module in the import closure of a given module.
+import os, re, subprocess, sys
+root = sys.argv[1]
+mods = {}
+for base in ('compiler', 'stdlib'):
+    for d, _, fs in os.walk(os.path.join(root, base)):
+        for f in fs:
+            if f.endswith('.mdk') and not f.endswith('_test.mdk'):
+                p = os.path.join(d, f); rel = os.path.relpath(p, os.path.join(root, base))
+                mods[rel[:-4].replace('/', '.')] = (p, os.path.relpath(p, root))
+imports = {}
+for mid, (p, _) in mods.items():
+    deps = set()
+    for line in open(p, encoding='utf-8', errors='replace'):
+        m = re.match(r'^(?:export\s+)?import\s+([a-z_0-9.]+)', line)
+        if m:
+            name = m.group(1)
+            if name in mods: deps.add(name)
+            elif '.' in name and name.rsplit('.', 1)[0] in mods: deps.add(name.rsplit('.', 1)[0])
+    imports[mid] = deps
+def closure(start):
+    seen = set(); todo = [start]
+    while todo:
+        m = todo.pop()
+        if m in seen: continue
+        seen.add(m); todo.extend(imports.get(m, ()))
+    return seen
+relToMid = {rel: mid for mid, (_, rel) in mods.items()}
+log = subprocess.run(['git', '-C', root, 'log', '--no-merges', '-400', '--name-only', '--format=@%h', 'origin/main', '--', 'compiler', 'stdlib'], capture_output=True, text=True).stdout
+commits = []; cur = None
+for line in log.splitlines():
+    if line.startswith('@'): cur = []; commits.append(cur)
+    elif line.endswith('.mdk') and not line.endswith('_test.mdk') and cur is not None: cur.append(line)
+commits = [c for c in commits if c]
+print('commits with a source edit:', len(commits), ' modules:', len(mods))
+for start in sys.argv[2:]:
+    cl = closure(start)
+    miss = sum(1 for c in commits if not any(relToMid.get(f) in cl or f.startswith('stdlib/') for f in c))
+    print(f'{start}: closure {len(cl)} modules; commits that touch none of it (and no stdlib): {miss} of {len(commits)}')

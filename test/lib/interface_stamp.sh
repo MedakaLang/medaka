@@ -2,38 +2,44 @@
 #
 # Every build ends by writing the .mdki, .mdke and .mdkd file of each stdlib module
 # (`medaka interface write --stdlib`), which checks the whole stdlib. The files are a
-# function of the binary that writes them and of the sources, so the write is skipped
-# in one state only: the same binary wrote them from the same sources and nothing
-# below the stdlib directory changed since. The stamp records the first two and the
-# number of files; its own time decides the third. A missing, emptied or added file
-# changes the count, and a rewritten one is newer than the stamp.
+# function of what made the binary that writes them and of the sources, so the write
+# is skipped in one state only: a binary so made wrote them from the same sources and
+# nothing below the stdlib directory changed since. The stamp records the first two
+# and the number of files; its own time decides the third. A missing, emptied or
+# added file changes the count, and a rewritten one is newer than the stamp.
 #
-# The same fact lets a set of files be kept: what one binary writes from given
-# sources names no path, so it is good in any tree that holds that binary and those
+# The maker is a line the caller gives: everything the binary's behaviour comes from
+# beside those sources. It is not the binary's bytes, which also hold the commit and
+# the date of the link, and no interface file holds either: a tree linked again after
+# a commit has another binary and the same files.
+#
+# The same fact lets a set of files be kept: what a binary so made writes from given
+# sources names no path, so it is good in any tree that holds such a binary and those
 # sources. The second half of this file keeps such sets in the build cache.
 #
 # Sourced, never run, after test/lib/emitter_fingerprint.sh (HASH_KIND, hash_stream).
 # Tested by test/diff_compiler_preflight_base.sh.
 
-# iface_identity STDLIB BINARY SOURCES: the line a stamp holds. SOURCES is the digest
-# of the sources BINARY was built from.
+# iface_identity STDLIB MAKER SOURCES: the line a stamp holds. SOURCES is the digest
+# of the sources the binary was built from, and MAKER is one word.
 iface_identity() {
-  printf '%s %s %s\n' "$3" "$(hash_stream < "$2" | cut -d' ' -f1)" \
+  printf '%s %s %s\n' "$3" "$2" \
     "$(find "$1" -type f \( -name '*.mdki' -o -name '*.mdke' -o -name '*.mdkd' \) 2>/dev/null | wc -l | tr -d ' ')"
 }
 
-# iface_fresh STAMP STDLIB BINARY SOURCES: true when the write would change nothing.
-# Never true under the cksum floor, which is too weak to tell two binaries apart, or
-# with no SOURCES, which is a binary whose sources moved while it was built.
+# iface_fresh STAMP STDLIB MAKER SOURCES: true when the write would change nothing.
+# Never true under the cksum floor, which is too weak to tell two binaries apart,
+# with no SOURCES, which is a binary whose sources moved while it was built, or with
+# no MAKER.
 iface_fresh() {
-  [ "$HASH_KIND" != cksum ] && [ -n "$4" ] && [ -s "$1" ] && [ -f "$3" ] || return 1
+  [ "$HASH_KIND" != cksum ] && [ -n "$4" ] && [ -n "$3" ] && [ -s "$1" ] || return 1
   [ "$(cat "$1")" = "$(iface_identity "$2" "$3" "$4")" ] || return 1
   [ -z "$(find "$2" -newer "$1" 2>/dev/null | head -n 1)" ]
 }
 
-# iface_stamp STAMP STDLIB BINARY SOURCES: record a write that just succeeded.
+# iface_stamp STAMP STDLIB MAKER SOURCES: record a write that just succeeded.
 iface_stamp() {
-  [ -n "$4" ] || return 0
+  [ -n "$4" ] && [ -n "$3" ] || return 0
   iface_identity "$2" "$3" "$4" > "$1.new.$$" && mv "$1.new.$$" "$1"
 }
 
@@ -42,14 +48,12 @@ iface_stamp() {
 # An entry is <key>.tgz and <key>.tgz.sha, the digest of exactly those bytes, which
 # is published after them and checked before they are unpacked.
 
-# iface_key CACHE BINARY SOURCES: the name of the set BINARY writes from SOURCES.
-# Prints nothing when no set may be kept or taken: no CACHE, the cksum floor, or no
-# SOURCES.
+# iface_key CACHE MAKER SOURCES: the name of the set a binary of MAKER writes from
+# SOURCES. Prints nothing when no set may be kept or taken: no CACHE, the cksum
+# floor, no MAKER or no SOURCES.
 iface_key() {
-  [ -n "$1" ] && [ -n "$3" ] && [ "$HASH_KIND" != cksum ] || return 0
-  _ik="$(hash_stream < "$2" 2>/dev/null | cut -d' ' -f1)"
-  [ -n "$_ik" ] || return 0
-  printf 'iface-%s\n' "$(printf '%s %s\n' "$3" "$_ik" | hash_stream | cut -d' ' -f1)"
+  [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] && [ "$HASH_KIND" != cksum ] || return 0
+  printf 'iface-%s\n' "$(printf '%s %s\n' "$3" "$2" | hash_stream | cut -d' ' -f1)"
 }
 
 # iface_restore CACHE KEY STDLIB: unpack the kept set over STDLIB's interface files,

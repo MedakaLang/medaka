@@ -1,0 +1,13 @@
+#!/bin/sh
+# floor_prof.sh: a comment added to the entry module of the scratch copy, emitted over the
+# snapshot stores under perf record: where the floor of the whole path goes.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; T=$S/fetree; BIN=${BIN:-$S/cli.imp7}
+E=$T/compiler/driver/medaka_cli.mdk; cp $E $S/medaka_cli.mdk.keep; sed -i '1i -- a note that changes nothing' $E
+rm -rf $S/bu.inc.m $S/bu.inc.u; cp -a $S/bu.snap/m $S/bu.inc.m; cp -a $S/bu.snap/u $S/bu.inc.u
+D=$S/prof.floor; rm -rf $S/prof.floor; mkdir -p $D/units; cd $T
+env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$D/units MEDAKA_UNIT_STORE=$S/bu.inc.u MEDAKA_UNIT_COMPILER=ab-compare \
+  MEDAKA_MODULE_STORE=$S/bu.inc.m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=1 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+  nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+  perf record -q -F 299 --call-graph dwarf,32768 -o $D/perf.data $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $D/out.ll 2> $D/err
+echo "rc=$? $(grep '^units:' $D/err | cut -c1-160)"
+cp $S/medaka_cli.mdk.keep $E

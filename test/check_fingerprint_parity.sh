@@ -216,7 +216,7 @@ mkdir "$WORK/key-tree/runtime" "$WORK/key-tree/test"
 cp "$ROOT/runtime/medaka_rt.c" "$ROOT/runtime/medaka_abi.h" "$ROOT/runtime/medaka_runtime.h" "$ROOT/runtime/medaka_process.h" "$ROOT/runtime/medaka_process.c" "$ROOT/runtime/medaka_stdio.h" "$ROOT/runtime/medaka_stdio.c" "$WORK/key-tree/runtime/"
 cp "$ROOT/test/emitter_source_set.awk" "$WORK/key-tree/test/"
 KEY_SCRIPT="$WORK/key-functions.sh"
-sed -n '/^hash_stream() {/,/^}/p; /^fp_full_file_list() {/,/^}/p; /^src_fingerprint_full() {/,/^}/p; /^src_fingerprint_runtime() {/,/^}/p; /^cache_tag() /p; /^emitter_key_for() {/,/^}/p; /^cli_key_for() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p; /^stamp_toolchain() {/,/^}/p; /^promote_binary() {/,/^}/p; /^cache_get() {/,/^}/p; /^reseed_emitter() {/,/^}/p' "$ROOT/test/lib/emitter_fingerprint.sh" "$ROOT/test/build_native_medaka.sh" > "$KEY_SCRIPT"
+sed -n '/^hash_stream() {/,/^}/p; /^fp_full_file_list() {/,/^}/p; /^src_fingerprint_full() {/,/^}/p; /^src_fingerprint_runtime() {/,/^}/p; /^cache_tag() /p; /^emitter_key_for() {/,/^}/p; /^cli_recipe_for() {/,/^}/p; /^cli_key_for() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p; /^stamp_toolchain() {/,/^}/p; /^promote_binary() {/,/^}/p; /^cache_get() {/,/^}/p; /^reseed_emitter() {/,/^}/p' "$ROOT/test/lib/emitter_fingerprint.sh" "$ROOT/test/build_native_medaka.sh" > "$KEY_SCRIPT"
 # shellcheck disable=SC1090
 . "$KEY_SCRIPT"
 KEY_TREE="$WORK/key-tree"
