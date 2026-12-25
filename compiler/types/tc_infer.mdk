@@ -119,8 +119,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  extendLocalLet, extendLocalVar, extendLocalVars, funClausePair, lookupLocalFlag,
-  lookupHeadRecord, lookupMethodRow, lookupVar
+  extendLocalLet, extendLocalVar, extendLocalVars, funClausePair,
+  lookupLocalFlag, lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
@@ -834,7 +834,7 @@ blockRecLet env x xloc bid e =
     lscope
     sch
     (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  extendLocalLet env x sch e  -- WS-2: α scope-seed
+  seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
 
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockLet env (PVar x xloc bid) e =
@@ -2468,7 +2468,7 @@ inferRecLet outer want x xloc bid e1 e2 =
   inferTails
     (envAt
       outer.teDyn.dcModule.mcLoc
-      (extendLocalLet env x sch e1))
+      (seedAlphaLets (extendLocalVar env x sch) x e1))
     want
     e2  -- WS-2: α scope-seed
 
@@ -2660,10 +2660,7 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 
     lscope
     sch
     (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  inferTails
-    (envAt bodyLoc (extendLocalLet env x sch e1))
-    want
-    e2  -- WS-2: α scope-seed
+  inferTails (envAt bodyLoc (extendLocalLet env x sch e1)) want e2  -- WS-2: α scope-seed
 inferLetBody env want bodyLoc pat t1 _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat

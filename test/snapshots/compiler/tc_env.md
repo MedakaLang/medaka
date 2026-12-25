@@ -1,5 +1,5 @@
 # META
-source_lines=4587
+source_lines=4588
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -1933,7 +1933,8 @@ withCtors mctx cs = TcEnv {
 
 -- [n], already bound in [env], read by the abstraction as [rhs].  The entry
 -- sits over the binding's own, so [rhs] does not read an outer definition of
--- the name: this is for a member of a recursive group.
+-- the name: this is for a binding whose right-hand side sees itself, a
+-- recursive `let` or a member of a group.
 export
 seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
 seedAlphaLets env n rhs =

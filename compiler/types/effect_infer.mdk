@@ -58,6 +58,8 @@ alphaOf top env lets e ty =
     olLets = lets,
     olCount = listLen lets,
     olVarType = env.aeVarType,
+    olAllLets = lets,
+    olAllTypes = env.aeVarType,
     olRead = Ref IdMap.empty,
     olNested = Ref IdMap.empty,
   }
@@ -86,6 +88,10 @@ export data OuterLets = OuterLets {
   olLets : List (String, AlphaBinder),
   olCount : Int,
   olVarType : String -> Option Mono,
+  -- The scope and the types the argument stands under, kept as they are while
+  -- a definition is read in the part of the scope below it.
+  olAllLets : List (String, AlphaBinder),
+  olAllTypes : String -> Option Mono,
   olRead : Ref (Map Int (Option Shown)),
   olNested : Ref (Map Int (Option Shown)),
 }
@@ -96,6 +102,8 @@ noOuterLets = OuterLets {
   olLets = [],
   olCount = 0,
   olVarType = _ => None,
+  olAllLets = [],
+  olAllTypes = _ => None,
   olRead = Ref IdMap.empty,
   olNested = Ref IdMap.empty,
 }
@@ -758,7 +766,8 @@ varAuthority top env lets x = match letInScope x lets
     Some q => Some q
     None => typedAuthority top env x
   Some (AOpaque, _) => None
-  Some (AParam, _) => typedAuthority top env x
+  Some (AParam, _) =>
+    mapOption notSeen (typeQualifier top env (scopeType env lets x))
   None => typedAuthority top env x
 
 -- What the definition [rhs] of [x] comes to, in the scope [older] it was bound in.
@@ -844,7 +853,26 @@ nameType env lets x = match (env.aeVarType x, letInScope x lets)
   (_, Some (AOpaque, _)) => None
   (None, Some (ALet rhs, older)) =>
     receiverType (untyped (map fst (boundSince x lets)) env) older rhs
+  (None, Some (AParam, _)) => scopeType env lets x
   (ty, _) => ty
+
+-- The checked type of [x] as the scope [lets] binds it.  [env] hides the type
+-- of a name the reading has bound again.  Where [lets] resolves [x] to the
+-- binder that is its innermost where the argument stands, that binder's type
+-- is the name's, whatever the reading bound over it on the way.
+scopeType : AlphaEnv -> List (String, AlphaBinder) -> String -> Option Mono
+scopeType env lets x = match env.aeVarType x
+  Some ty => Some ty
+  None =>
+    let outer = env.aeOuter
+    match (entryDepth x lets, entryDepth x outer.olAllLets)
+      (Some here, Some there) if here == there && here < outer.olCount =>
+        outer.olAllTypes x
+      _ => None
+
+-- How many entries of [lets] are older than the one that binds [x].
+entryDepth : String -> List (String, AlphaBinder) -> Option Int
+entryDepth x lets = mapOption (found => listLen (snd found)) (letInScope x lets)
 
 -- The entries of [lets] from the innermost through the one that binds [x].
 boundSince : String -> List (String, AlphaBinder) -> List (String, AlphaBinder)

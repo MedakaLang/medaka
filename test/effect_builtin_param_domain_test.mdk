@@ -1274,6 +1274,7 @@ test "a text element is held to a path or a program bound wherever the two meet"
         "order_append_seen_whole_reject.mdk:69:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
         "order_append_seen_whole_reject.mdk:80:5: `rebound` reaches the whole domain where only d is admitted",
         "order_append_seen_whole_reject.mdk:86:13: `reboundArm` reaches the whole domain where only d is admitted",
+        "order_append_seen_whole_reject.mdk:95:5: performs <FileRead> where only <FileRead \"a/*\", Stdout> is allowed",
       ],
     ),
     (

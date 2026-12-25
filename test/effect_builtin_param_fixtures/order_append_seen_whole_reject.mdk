@@ -85,6 +85,15 @@ reboundArm d n =
   match up ++ "/q"
     up => rf (d ++ up)
 
+-- A name an arm binds over a typed parameter is the arm's: the parameter's
+-- type is not its type.
+armOverTyped : (up : String @FileRead "a/*") -> String -> <FileRead "a/*", Stdout> Unit
+armOverTyped up n =
+  let y = (match n
+    up => (let z = up ++ "/x" in z))
+  let up = "a/z"
+  rf y
+
 main : <FileRead "a/*", Exec "git*", Stdout> Unit
 main =
   nestedKey False "../z"
@@ -97,3 +106,4 @@ main =
   armAfterLet "../z"
   rebound "a/v" "n"
   reboundArm "a/v" "n"
+  armOverTyped "a/t" "../z"

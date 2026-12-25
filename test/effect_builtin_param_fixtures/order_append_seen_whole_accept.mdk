@@ -60,6 +60,14 @@ twoArms c d =
   rf (if c then (let z = d ++ "/." in z ++ "x") else (match d ++ "/v"
     y => y ++ "./z"))
 
+-- A typed parameter keeps its type where an arm that names it again reads it.
+typedUnder : (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+typedUnder d =
+  let root = match d
+    "" => d
+    d => d ++ "/"
+  rf (root ++ "x")
+
 main : <FileRead "a/*", FileRead "../*", FileRead "cfg/sub/../*", Exec "git*", Stdout> Unit
 main =
   marked "n"
@@ -72,3 +80,4 @@ main =
   nestedTwice False "n"
   rebound "n"
   twoArms False "a/k"
+  typedUnder "a/k"
