@@ -156,7 +156,7 @@ import support.ordmap.{
   omInsert,
   omLookup,
 }
-import support.util.{lenKey, listLen, joinWith, filterList, contains}
+import support.util.{lenKey, lenKey4, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
 import map.{Map, entries, get, insert, has, delete, size, mapWithKey}
 
@@ -191,10 +191,7 @@ originModuleOf origin = identOriginFold "" (m => m) origin
 export
 identKey : Ident -> String
 identKey (Ident ns origin name) =
-  lenKey (nsTag ns)
-    ++ lenKey (originTag origin)
-    ++ lenKey (originModuleOf origin)
-    ++ lenKey name
+  lenKey4 (nsTag ns) (originTag origin) (originModuleOf origin) name
 
 -- The `TabKey` renderer — `TkIdent` is `identKey` verbatim, so an
 -- identity-bearing key renders exactly as it did before A-2.4 widened
@@ -220,8 +217,7 @@ identKey (Ident ns origin name) =
 -- module id, forbidden or otherwise.
 tabKeyRender : TabKey -> String
 tabKeyRender (TkIdent ident) = identKey ident
-tabKeyRender (TkBare ns name) =
-  lenKey (nsTag ns) ++ lenKey "bare" ++ lenKey "" ++ lenKey name
+tabKeyRender (TkBare ns name) = lenKey4 (nsTag ns) "bare" "" name
 
 -- A tuple of keys, rendered by plain concatenation, and the one `regKeyRender`
 -- calls.  Injective on its own: each element contributes exactly four

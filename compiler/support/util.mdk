@@ -233,6 +233,13 @@ export
 lenKey : String -> String
 lenKey s = "\{intToString (stringLength s)}:\{s}"
 
+-- `lenKey a ++ lenKey b ++ lenKey c ++ lenKey d`, built without the four
+-- strings in between: about half the bytes for each key.
+export
+lenKey4 : String -> String -> String -> String -> String
+lenKey4 a b c d =
+  "\{intToString (stringLength a)}:\{a}\{intToString (stringLength b)}:\{b}\{intToString (stringLength c)}:\{c}\{intToString (stringLength d)}:\{d}"
+
 -- Split a list into its leading prefix and final element: Some (init, last),
 -- or None for the empty list.  (Was duplicated byte-identically across ~10
 -- entry mains.)

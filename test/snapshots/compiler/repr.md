@@ -1,5 +1,5 @@
 # META
-source_lines=917
+source_lines=919
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -38,7 +38,7 @@ import frontend.ast.{
   Ty(..), Constraint(..), TyConOrigin(..), EffAtomTy(..), effAtomSurface,
   binderDomainSurface, qualifierSource, authTermsSurface, sameTyConHead
 }
-import string.{stripPrefix}
+import string.{startsWith, stripPrefix}
 import map as IdMap
 import map.{Map}
 import support.util.{
@@ -815,9 +815,11 @@ tupleSpine t = match spineParts t
 
 -- arity a `__tupleN__` tag string names (else None) — bounded probe so a bare
 -- or PARTIAL tuple ctor never leaks the raw `__tupleN__` tag into a message.
+-- The prefix test comes first because the probe builds one tag string for each
+-- arity it tries, and nearly every name asked about is no tuple tag.
 export
 tupleTagArity : String -> Option Int
-tupleTagArity n = tupleTagArityGo n 2
+tupleTagArity n = if startsWith "__tuple" n then tupleTagArityGo n 2 else None
 
 export
 tupleTagArityGo : String -> Int -> Option Int
@@ -925,7 +927,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authvarBinder" false) (mem "authvarId" false) (mem "authvarName" false) (mem "authNorm" false) (mem "authIsTop" false) (mem "authHolds" false) (mem "renderAuthorityWith" false) (mem "renderQualifierWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "renderAtoms" false) (mem "renderAtomsWith" false) (mem "Atom" true) (mem "effrowNorm" false) (mem "rowFlat" false) (mem "effvarId" false) (mem "isJoinCell" false) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "qualifierSource" false) (mem "authTermsSurface" false) (mem "sameTyConHead" false))))
-(DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "stripPrefix" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "listLen" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "escStr" false))))
@@ -1043,7 +1045,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "tupleSpine" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "tupleSpine" ((PVar "t")) (EMatch (EApp (EVar "spineParts") (EVar "t")) (arm (PTuple (PCon "TCon" (PVar "n") PWild) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm (PTuple (PCon "TRigid" (PVar "n")) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleTagArity" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "tupleTagArity" ((PVar "n")) (EApp (EApp (EVar "tupleTagArityGo") (EVar "n")) (ELit (LInt 2))))
+(DFunDef false "tupleTagArity" ((PVar "n")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "__tuple"))) (EVar "n")) (EApp (EApp (EVar "tupleTagArityGo") (EVar "n")) (ELit (LInt 2))) (EVar "None")))
 (DTypeSig true "tupleTagArityGo" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "tupleTagArityGo" ((PVar "n") (PVar "k")) (EIf (EBinOp ">" (EVar "k") (ELit (LInt 32))) (EVar "None") (EIf (EBinOp "==" (EApp (EVar "tupleHeadTagTc") (EVar "k")) (EVar "n")) (EApp (EVar "Some") (EVar "k")) (EIf (EVar "otherwise") (EApp (EApp (EVar "tupleTagArityGo") (EVar "n")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "commaStr" (TyFun (TyCon "Int") (TyCon "String")))
@@ -1090,7 +1092,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "authvarBinder" false) (mem "authvarId" false) (mem "authvarName" false) (mem "authNorm" false) (mem "authIsTop" false) (mem "authHolds" false) (mem "renderAuthorityWith" false) (mem "renderQualifierWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "renderAtoms" false) (mem "renderAtomsWith" false) (mem "Atom" true) (mem "effrowNorm" false) (mem "rowFlat" false) (mem "effvarId" false) (mem "isJoinCell" false) (mem "EffRow" true) (mem "Effvar" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "Constraint" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "qualifierSource" false) (mem "authTermsSurface" false) (mem "sameTyConHead" false))))
-(DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "stripPrefix" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "listLen" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "escStr" false))))
@@ -1208,7 +1210,7 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig true "tupleSpine" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "tupleSpine" ((PVar "t")) (EMatch (EApp (EVar "spineParts") (EVar "t")) (arm (PTuple (PCon "TCon" (PVar "n") PWild) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm (PTuple (PCon "TRigid" (PVar "n")) (PVar "args")) () (EIf (EBinOp "&&" (EBinOp ">=" (EApp (EVar "listLen") (EVar "args")) (ELit (LInt 2))) (EBinOp "==" (EVar "n") (EApp (EVar "tupleHeadTagTc") (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "Some") (EVar "args")) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleTagArity" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "tupleTagArity" ((PVar "n")) (EApp (EApp (EVar "tupleTagArityGo") (EVar "n")) (ELit (LInt 2))))
+(DFunDef false "tupleTagArity" ((PVar "n")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "__tuple"))) (EVar "n")) (EApp (EApp (EVar "tupleTagArityGo") (EVar "n")) (ELit (LInt 2))) (EVar "None")))
 (DTypeSig true "tupleTagArityGo" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "tupleTagArityGo" ((PVar "n") (PVar "k")) (EIf (EBinOp ">" (EVar "k") (ELit (LInt 32))) (EVar "None") (EIf (EBinOp "==" (EApp (EVar "tupleHeadTagTc") (EVar "k")) (EVar "n")) (EApp (EVar "Some") (EVar "k")) (EIf (EVar "otherwise") (EApp (EApp (EVar "tupleTagArityGo") (EVar "n")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "commaStr" (TyFun (TyCon "Int") (TyCon "String")))

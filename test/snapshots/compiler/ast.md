@@ -1,5 +1,5 @@
 # META
-source_lines=3311
+source_lines=3315
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -688,13 +688,17 @@ sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 sameTyConHead n1 o1 n2 o2 = n1 == n2 && not (tyConIdsConflict o1 o2)
 
 -- True iff BOTH origins are identities and they name DIFFERENT declarations.
--- The `_ => False` arm is absence-makes-no-claim, derived above; it is written
--- as an explicit pair match rather than a guard so that a reader sees the two
--- absent cases collapse into one answer on purpose.
+-- The last clause is absence-makes-no-claim, derived above: an origin
+-- `identOriginOf` refuses (`OriginUnresolved`, `OriginModule ""`) conflicts with
+-- nothing.  The clauses read the origins directly: this runs on every
+-- comparison of two type heads, and comparing two `identOriginOf` results
+-- builds four cells a call.
 tyConIdsConflict : TyConOrigin -> TyConOrigin -> Bool
-tyConIdsConflict o1 o2 = match (identOriginOf o1, identOriginOf o2)
-  (Some i1, Some i2) => i1 /= i2
-  _ => False
+tyConIdsConflict OriginBuiltin (OriginModule mid) = mid /= ""
+tyConIdsConflict (OriginModule mid) OriginBuiltin = mid /= ""
+tyConIdsConflict (OriginModule m1) (OriginModule m2) =
+  m1 /= "" && m2 /= "" && m1 /= m2
+tyConIdsConflict _ _ = False
 
 public export data Ty =
   -- `tyConOrigin` is the #1110 identity carrier described above; it is stripped
@@ -3397,7 +3401,10 @@ unopMethod _ = None
 (DTypeSig true "sameTyConHead" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))))
 (DFunDef false "sameTyConHead" ((PVar "n1") (PVar "o1") (PVar "n2") (PVar "o2")) (EBinOp "&&" (EBinOp "==" (EVar "n1") (EVar "n2")) (EApp (EVar "not") (EApp (EApp (EVar "tyConIdsConflict") (EVar "o1")) (EVar "o2")))))
 (DTypeSig false "tyConIdsConflict" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))
-(DFunDef false "tyConIdsConflict" ((PVar "o1") (PVar "o2")) (EMatch (ETuple (EApp (EVar "identOriginOf") (EVar "o1")) (EApp (EVar "identOriginOf") (EVar "o2"))) (arm (PTuple (PCon "Some" (PVar "i1")) (PCon "Some" (PVar "i2"))) () (EBinOp "/=" (EVar "i1") (EVar "i2"))) (arm PWild () (EVar "False"))))
+(DFunDef false "tyConIdsConflict" ((PCon "OriginBuiltin") (PCon "OriginModule" (PVar "mid"))) (EBinOp "/=" (EVar "mid") (ELit (LString ""))))
+(DFunDef false "tyConIdsConflict" ((PCon "OriginModule" (PVar "mid")) (PCon "OriginBuiltin")) (EBinOp "/=" (EVar "mid") (ELit (LString ""))))
+(DFunDef false "tyConIdsConflict" ((PCon "OriginModule" (PVar "m1")) (PCon "OriginModule" (PVar "m2"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "m1") (ELit (LString ""))) (EBinOp "/=" (EVar "m2") (ELit (LString "")))) (EBinOp "/=" (EVar "m1") (EVar "m2"))))
+(DFunDef false "tyConIdsConflict" (PWild PWild) (EVar "False"))
 (DData Public "Ty" () ((variant "TyCon" (ConNamed (field "tyConName" (TyCon "String")) (field "tyConLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "tyConOrigin" (TyCon "TyConOrigin")))) (variant "TyVar" (ConPos (TyCon "String"))) (variant "TyApp" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyFun" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyTuple" (ConPos (TyApp (TyCon "List") (TyCon "Ty")))) (variant "TyEffect" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))) (variant "TyConstrained" (ConPos (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Ty"))) (variant "TyNamed" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "EffAtomTy")))) (variant "TyQual" (ConPos (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyRow" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyAuth" (ConPos (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "EffAtomTy" () ((variant "EffAtomTy" (ConNamed (field "eatLabel" (TyCon "String")) (field "eatOrigin" (TyCon "TyConOrigin")) (field "eatParam" (TyCon "EffParamTy")) (field "eatLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "eatPattern" (TyCon "Bool"))))) ())
 (DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String")))) ())
@@ -4131,7 +4138,10 @@ unopMethod _ = None
 (DTypeSig true "sameTyConHead" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))))
 (DFunDef false "sameTyConHead" ((PVar "n1") (PVar "o1") (PVar "n2") (PVar "o2")) (EBinOp "&&" (EBinOp "==" (EVar "n1") (EVar "n2")) (EApp (EVar "not") (EApp (EApp (EVar "tyConIdsConflict") (EVar "o1")) (EVar "o2")))))
 (DTypeSig false "tyConIdsConflict" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))
-(DFunDef false "tyConIdsConflict" ((PVar "o1") (PVar "o2")) (EMatch (ETuple (EApp (EVar "identOriginOf") (EVar "o1")) (EApp (EVar "identOriginOf") (EVar "o2"))) (arm (PTuple (PCon "Some" (PVar "i1")) (PCon "Some" (PVar "i2"))) () (EBinOp "/=" (EVar "i1") (EVar "i2"))) (arm PWild () (EVar "False"))))
+(DFunDef false "tyConIdsConflict" ((PCon "OriginBuiltin") (PCon "OriginModule" (PVar "mid"))) (EBinOp "/=" (EVar "mid") (ELit (LString ""))))
+(DFunDef false "tyConIdsConflict" ((PCon "OriginModule" (PVar "mid")) (PCon "OriginBuiltin")) (EBinOp "/=" (EVar "mid") (ELit (LString ""))))
+(DFunDef false "tyConIdsConflict" ((PCon "OriginModule" (PVar "m1")) (PCon "OriginModule" (PVar "m2"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "m1") (ELit (LString ""))) (EBinOp "/=" (EVar "m2") (ELit (LString "")))) (EBinOp "/=" (EVar "m1") (EVar "m2"))))
+(DFunDef false "tyConIdsConflict" (PWild PWild) (EVar "False"))
 (DData Public "Ty" () ((variant "TyCon" (ConNamed (field "tyConName" (TyCon "String")) (field "tyConLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "tyConOrigin" (TyCon "TyConOrigin")))) (variant "TyVar" (ConPos (TyCon "String"))) (variant "TyApp" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyFun" (ConPos (TyCon "Ty") (TyCon "Ty"))) (variant "TyTuple" (ConPos (TyApp (TyCon "List") (TyCon "Ty")))) (variant "TyEffect" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))) (variant "TyConstrained" (ConPos (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Ty"))) (variant "TyNamed" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "EffAtomTy")))) (variant "TyQual" (ConPos (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyRow" (ConPos (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "TyAuth" (ConPos (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "EffAtomTy" () ((variant "EffAtomTy" (ConNamed (field "eatLabel" (TyCon "String")) (field "eatOrigin" (TyCon "TyConOrigin")) (field "eatParam" (TyCon "EffParamTy")) (field "eatLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "eatPattern" (TyCon "Bool"))))) ())
 (DData Public "EffParamTy" () ((variant "EPTop" (ConPos)) (variant "EPLit" (ConPos (TyCon "String"))) (variant "EPName" (ConPos (TyCon "String"))) (variant "EPSet" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "EPProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))) (variant "EPIn" (ConPos (TyCon "String") (TyCon "TyConOrigin") (TyCon "String")))) ())
