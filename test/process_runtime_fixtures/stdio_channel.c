@@ -2,6 +2,7 @@
 #include "medaka_stdio.h"
 #include "medaka_runtime.h"
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -15,6 +16,16 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <unistd.h>
 
 long long mdk_read_line_opt(long long);
+
+/* This definition stands before libc's for the runtime linked here. A dup2 onto
+   descriptor n fails while deny_dup2[n] is above zero, once per count. */
+static int deny_dup2[2];
+int dup2(int from, int to) {
+  static int (*real)(int, int);
+  if (!real) real = (int (*)(int, int))dlsym(RTLD_NEXT, "dup2");
+  if ((to == 0 || to == 1) && deny_dup2[to] > 0) { --deny_dup2[to]; errno = EBUSY; return -1; }
+  return real(from, to);
+}
 
 static int checks, log_fd;
 #define CHECK(x) do { ++checks; if (!(x)) { dprintf(log_fd, "FAIL line %d: %s\n", __LINE__, #x); _exit(1); } } while (0)
@@ -419,11 +430,78 @@ static void scenario_failed_open(void) {
   close(in[0]); close(in[1]); close(out[0]); close(out[1]);
 }
 
+/* Whichever dup2 a release cannot do, the channel stays open and usable, and
+   the next release puts both descriptors back. */
+static void scenario_failed_release(int denied) {
+  int in[2], out[2], err[2];
+  CHECK(!pipe(in) && !pipe(out) && !pipe(err));
+  CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1 && dup2(err[1], 2) == 2);
+  int flags0 = fcntl(0, F_GETFL), flags1 = fcntl(1, F_GETFL);
+  int before = fd_count();
+  long long t = ok_value(mdk_stdio_open(1));
+  deny_dup2[denied] = 1;
+  long long r = mdk_stdio_release(t);
+  CHECK(err_kind(r) == MDK_STDIO_FAILED && err_errno(r) == EBUSY && deny_dup2[denied] == 0);
+  CHECK(fd_count() == before + 2 && same_file(1, 2) && !same_file(0, in[0]));
+  CHECK(err_kind(mdk_stdio_open(1)) == MDK_STDIO_BUSY);
+  CHECK(is_none(mdk_stdio_try_read(t, boxed(4))));
+  CHECK((some_value(mdk_stdio_try_write(t, block("held", 4), boxed(0), boxed(4))) >> 1) == 4);
+  CHECK(is_ok(mdk_stdio_release(t)));
+  CHECK(fd_count() == before && same_file(0, in[0]) && same_file(1, out[1]));
+  CHECK(fcntl(0, F_GETFL) == flags0 && fcntl(1, F_GETFL) == flags1);
+  CHECK(err_kind(mdk_stdio_release(t)) == MDK_STDIO_CLOSED);
+  char text[16];
+  drain(out[0], text, sizeof text);
+  expect_text(text, "held");
+  restore_std();
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]); close(err[0]); close(err[1]);
+}
+
+/* An open that fails after it moved stdin, and cannot move it back either: the
+   next open does, and so does the exit hook. */
+static void scenario_failed_unwind(void) {
+  int in[2], out[2];
+  CHECK(!pipe(in) && !pipe(out));
+  int flags0 = fcntl(in[0], F_GETFL);
+  fflush(stdout);
+  pid_t pid = fork();
+  CHECK(pid >= 0);
+  if (pid == 0) {
+    CHECK(dup2(in[0], 0) == 0 && dup2(out[1], 1) == 1);
+    int before = fd_count();
+    for (int again = 0; again < 2; ++again) {
+      deny_dup2[1] = 2;
+      long long r = mdk_stdio_open(1);
+      CHECK(err_kind(r) == MDK_STDIO_FAILED && err_errno(r) == EBUSY && deny_dup2[1] == 0);
+      CHECK(fd_count() == before + 2 && !same_file(0, in[0]) && same_file(1, out[1]));
+      if (again) exit(0);
+      CHECK(is_ok(mdk_stdio_release(ok_value(mdk_stdio_open(1)))));
+      CHECK(fd_count() == before && same_file(0, in[0]) && same_file(1, out[1]));
+    }
+  }
+  int status = 0;
+  CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  CHECK(fcntl(in[0], F_GETFL) == flags0);
+  close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+}
+
+/* The exit hook has no caller to try again, so it puts back what it can.  Runs
+   before any other open, so that its own handler is the older and runs last. */
+static void write_last_line(void) { CHECK(write(1, "LAST", 4) == 4); }
+static void end_denied_stdin(int sig) {
+  (void)sig;
+  CHECK(!atexit(write_last_line));
+  CHECK(is_ok(mdk_stdio_open(1)));
+  deny_dup2[0] = 100;
+  exit(0);
+}
+
 int mdk_program_main(int argc, char **argv) {
   (void)argc; (void)argv; alarm(30);
   setvbuf(stdout, NULL, _IOFBF, BUFSIZ);
   log_fd = fcntl(2, F_DUPFD_CLOEXEC, 100);
   save_std();
+  expect_ending(end_denied_stdin, SIGTERM, 0, "LAST");
   scenario_pipes();
   scenario_sockets(0);
   scenario_sockets(1);
@@ -432,6 +510,9 @@ int mdk_program_main(int argc, char **argv) {
   scenario_epipe();
   scenario_validation();
   scenario_failed_open();
+  scenario_failed_release(0);
+  scenario_failed_release(1);
+  scenario_failed_unwind();
   scenario_exit_restores();
   scenario_ending();
   scenario_sticky_eof();
