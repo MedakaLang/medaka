@@ -84,25 +84,9 @@ SEED_TOLERANT="${SEED_TOLERANT:-1}"
 command -v "$CC" >/dev/null 2>&1 || { echo "no C compiler ($CC) on PATH — skipping (opt-in)"; exit 2; }
 command -v gunzip >/dev/null 2>&1 || { echo "gunzip not found (needed to expand the seed)"; exit 1; }
 
-# GC_PREFIX, then the vendored libgc (runtime/bdwgc), then the installed one: the
-# order of test/build_native_medaka.sh. The vendored prefix holds only libgc.a, so
-# `-lgc` links the archive.
-if [ -n "${GC_PREFIX:-}" ] && [ -f "$GC_PREFIX/include/gc.h" ]; then
-  GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"
-elif GC_VENDORED="$(sh "$ROOT/runtime/bdwgc/build.sh")"; then
-  GC_CFLAGS="-I$GC_VENDORED/include"; GC_LIBS="-L$GC_VENDORED/lib -lgc"
-elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
-  GC_CFLAGS="$(pkg-config --cflags bdw-gc)"; GC_LIBS="$(pkg-config --libs bdw-gc)"
-elif GC_PREFIX="$(brew --prefix bdw-gc 2>/dev/null)" && [ -n "$GC_PREFIX" ] && [ -f "$GC_PREFIX/include/gc.h" ]; then
-  GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"
-elif printf '#include <gc.h>\nint main(void){return 0;}\n' | "$CC" -x c - -lgc -o /dev/null 2>/dev/null; then
-  GC_CFLAGS=""; GC_LIBS="-lgc"
-else
-  echo "libgc (bdw-gc) not found — skipping (opt-in; install bdw-gc or set GC_PREFIX)"; exit 2
-fi
-
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+SEED_CC=""
+trap '[ -z "$SEED_CC" ] || kill "$SEED_CC" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 ABI_VERSION="$(awk '
   /^[[:space:]]*#[[:space:]]*define[[:space:]]+MDK_ABI_VERSION([[:space:]]|$)/ {
@@ -127,6 +111,30 @@ if ! gunzip -c "$SEED_GZ" > "$SEED" 2>"$WORK/gz.err"; then
 fi
 abi_matches "$SEED" || exit 1
 
+# The seed is compiled while libgc is found, which on a checkout without a built
+# prefix means built: the compile needs no header of it, and the two are the
+# longest steps ahead of the first emit (12 s and 10 s on a four-core CI runner).
+SEED_OBJ="$WORK/seed.o"
+"$CC" -c "$SEED" -o "$SEED_OBJ" 2>"$WORK/cc1.err" &
+SEED_CC=$!
+
+# GC_PREFIX, then the vendored libgc (runtime/bdwgc), then the installed one: the
+# order of test/build_native_medaka.sh. The vendored prefix holds only libgc.a, so
+# `-lgc` links the archive.
+if [ -n "${GC_PREFIX:-}" ] && [ -f "$GC_PREFIX/include/gc.h" ]; then
+  GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"
+elif GC_VENDORED="$(sh "$ROOT/runtime/bdwgc/build.sh")"; then
+  GC_CFLAGS="-I$GC_VENDORED/include"; GC_LIBS="-L$GC_VENDORED/lib -lgc"
+elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists bdw-gc 2>/dev/null; then
+  GC_CFLAGS="$(pkg-config --cflags bdw-gc)"; GC_LIBS="$(pkg-config --libs bdw-gc)"
+elif GC_PREFIX="$(brew --prefix bdw-gc 2>/dev/null)" && [ -n "$GC_PREFIX" ] && [ -f "$GC_PREFIX/include/gc.h" ]; then
+  GC_CFLAGS="-I$GC_PREFIX/include"; GC_LIBS="-L$GC_PREFIX/lib -lgc"
+elif printf '#include <gc.h>\nint main(void){return 0;}\n' | "$CC" -x c - -lgc -o /dev/null 2>/dev/null; then
+  GC_CFLAGS=""; GC_LIBS="-lgc"
+else
+  echo "libgc (bdw-gc) not found — skipping (opt-in; install bdw-gc or set GC_PREFIX)"; exit 2
+fi
+
 trim_unit() {
   f="$1"
   if [ "$(tail -c 3 "$f" | od -An -tx1 | tr -d ' \n')" = "28290a" ]; then
@@ -137,7 +145,12 @@ trim_unit() {
 # ---- STEP 1: clang the SEED into a native emitter ---------------------------
 SEED_EMITTER="$WORK/seed_emitter"
 echo "step 1: clang(seed) -> seed_emitter (stack $STACK_SIZE) ..."
-if ! "$CC" -pthread $GC_CFLAGS "$SEED" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS -lm -o "$SEED_EMITTER" 2>"$WORK/cc1.err"; then
+if ! wait "$SEED_CC"; then
+  SEED_CC=""
+  echo "FAIL (clang seed): $(cat "$WORK/cc1.err")"; exit 1
+fi
+SEED_CC=""
+if ! "$CC" -pthread $GC_CFLAGS "$SEED_OBJ" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS -lm -o "$SEED_EMITTER" 2>"$WORK/cc1.err"; then
   echo "FAIL (clang seed): $(cat "$WORK/cc1.err")"; exit 1
 fi
 
