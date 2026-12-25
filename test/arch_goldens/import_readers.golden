@@ -30,8 +30,8 @@ tools.lsp DUse	2
 tools.printer DUse	1
 tools.printer UseMember	3
 tools.prop_helpers DUse	1
-tools.refindex DUse	7
-tools.refindex UseMember	8
+tools.refindex DUse	6
+tools.refindex UseMember	7
 tools.repl DUse	1
 tools.repl_session DUse	18
 tools.repl_session UseMember	14

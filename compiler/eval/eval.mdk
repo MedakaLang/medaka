@@ -113,6 +113,7 @@ import frontend.visibility.{
   ExportView(..),
   directUnder,
   carriedPaths,
+  carriedRows,
   nsValues,
   nsIfaceMethods,
   nsTypeCtors,
@@ -4896,10 +4897,15 @@ moduleExports view coreExports exportsMap globalFrame localCells decls =
   let methodNames =
     omFromNames (flatMap snd (directUnder view nsIfaceMethods decls)) omEmpty
   let visible = c => omHasKey (fst c) valueNames || omHasKey (fst c) ctorNames
+  let carriedCells = reexport coreExports exportsMap
   ModExports
     (filterList visible localCells
       ++ methodCellsOf (frameCells globalFrame) methodNames decls
-      ++ flatMap (reexport coreExports exportsMap) (carriedPaths view decls))
+      ++ carriedRows
+        fst
+        (map fst << carriedCells)
+        carriedCells
+        (carriedPaths view decls))
     ctorsByType
 
 -- The exports map the module [mid] imports against: its subject's full view

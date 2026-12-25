@@ -1,0 +1,5 @@
+public export data Mark = Mark Int
+
+export
+size : Int -> Int
+size n = n + 200

@@ -11,7 +11,7 @@
 
 import test.{
   expectSatisfies, Expectation, expectAll, expectEach, expectEqual, expectFalse,
-  expectNone
+  expectNone, expectTrue
 }
 import frontend.ast.{
   Decl(..),
@@ -55,7 +55,7 @@ import frontend.visibility.{
   valueOriginRows,
   viewOf,
 }
-import list.{drop, sort, take, unique, zipWith}
+import list.{drop, replicate, sort, take, unique, zipWith}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 
 declsOf : String -> List Decl
@@ -722,6 +722,62 @@ prop "a public type, constructor, record, interface or label a hub declares is t
       all (== expected i) (declarersAt exp)
         && all (c => elem c exp.expCtors) (["Only_pa", "Only_pb"] ++ ownCtor i)
   all holds [1..=hops]
+
+test "a hub that names what its source exports from two modules carries both, in every namespace" =
+  let known = chainKnown [
+    ("pa", namespaceSrc "pa" True ++ valueSrc),
+    ("pb", namespaceSrc "pb" True ++ ifaceSrc),
+    ("h", "export import pa.*\nexport import pb.*\n"),
+    ("h2", "export import h.{T(..), R(..), I, E, foo}\n"),
+  ]
+  expectAll [
+    expectEqual
+      (Some (replicate 5 ["pa", "pb"]))
+      (map declarersAt (omLookup "h2" known)),
+    expectTrue (sameSet (fooRowsAt known "h2") fooDecls),
+  ]
+
+-- `h` re-exports the shared names of `pa` by a list and `pb` by wildcard, and `h2` the
+-- whole of `h`.
+explicitHubSources : Bool -> List (String, String)
+explicitHubSources listFirst =
+  let listed = "export import pa.{T(..), R(..), I, E, foo}\n"
+  let wild = "export import pb.*\n"
+  [
+    ("pa", namespaceSrc "pa" True ++ valueSrc),
+    ("pb", namespaceSrc "pb" True ++ ifaceSrc),
+    ("h", if listFirst then listed ++ wild else wild ++ listed),
+    ("h2", "export import h.*\n"),
+  ]
+
+prop "a name a hub's list re-exports is that module's in every namespace, over a wildcard on either side, and the wildcard's other names stay" (listFirst : Bool) =
+  let known = chainKnown (explicitHubSources listFirst)
+  let holds mid = match omLookup mid known
+    None => False
+    Some exp =>
+      all (== ["pa"]) (declarersAt exp)
+        && sameSet (fooRowsAt known mid) (take 1 fooDecls)
+        && all (c => elem c exp.expCtors) ["Only_pa", "Only_pb"]
+        && typeCtorsOf "T" exp == Some ["C", "Only_pa"]
+        && fieldsOf "R" exp == ["field_pa"]
+        && elem "meth_pb" exp.expValues
+  all holds ["h", "h2"]
+
+-- The fields [exp] gives constructor [c].
+fieldsOf : String -> ModuleExports -> List String
+fieldsOf c exp = map fst (filter (r => snd r == c) exp.expFieldOwners)
+
+test "a plain re-export of a type keeps the constructors the wildcard of its own module carries, and loses another module's" =
+  let hubOf wild = chainKnown [
+    ("pa", namespaceSrc "pa" True),
+    ("pb", namespaceSrc "pb" True),
+    ("h", "export import pa.{T}\nexport import \{wild}.*\n"),
+  ]
+  let ctorsAt known = andThen (omLookup "h" known) (typeCtorsOf "T")
+  expectAll [
+    expectEqual (Some ["C", "Only_pa"]) (ctorsAt (hubOf "pa")),
+    expectEqual None (ctorsAt (hubOf "pb")),
+  ]
 
 -- `h` declares the value `foo` and carries `pb`'s method; `h2` names the interface.
 test "a hop naming an interface carries no method its source's own value hides" =

@@ -1,0 +1,23 @@
+import hub.*
+
+data Box = Box Int
+
+impl Weigh Box where
+  weigh (Box n) = n + 10
+
+twice : Weigh a => a -> Int
+twice x = weigh x + weigh x
+
+pass : (Int -> <Audit> Int) -> Int -> <Audit> Int
+pass f x = runA f x
+
+name : T -> Int
+name t = ofT t
+
+main =
+  println (name (Shared 0))
+  println (pick 0)
+  println (twice (Box 1))
+  println (R { fa = 7 }).fa
+  println (bOfT (TB 0))
+  println (heft 0)

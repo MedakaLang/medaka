@@ -129,6 +129,7 @@ dupValGo : Option String -> Bool -> List Decl -> List ResError
 dupValueBindingErrors : List Decl -> List ResError
 duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
 duplicateErrors : List Decl -> List Decl -> List ResError
+duplicateReexport : ReexportClash -> ResError
 dvbName : ResError -> String
 emptyAdds : ImportAdds
 emptyScope : Scope

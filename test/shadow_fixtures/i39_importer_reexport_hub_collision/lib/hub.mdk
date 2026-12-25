@@ -1,2 +1,2 @@
-export import lib.pa.{IA, mth}
-export import lib.pb.{IB, mth}
+export import lib.pa.*
+export import lib.pb.*

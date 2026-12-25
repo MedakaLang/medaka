@@ -121,8 +121,7 @@ preludePreambleOf : GraphCtx -> List Decl -> DeclEnvModule -> PreludePreamble
 preludePreambleStore : GraphCtx -> (Int, Int) -> List Decl -> DeclEnvModule -> PreludePreamble
 preludeReturnPosDictNames : List Decl -> List Decl -> List String
 publishOwn : ModuleCtx -> List (String, Scheme) -> List (String, PubScheme)
-reexportSeed : GraphCtx -> List (String, a) -> List Decl -> List (String, List (String, a)) -> (List Decl -> List UsePath) -> List (String, a)
-reexportSeedOf : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
+reexportSeed : GraphCtx -> List (String, a) -> List (String, List (String, a)) -> UsePath -> List (String, a)
 renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 resolveAliasMethodSpellings : GraphCtx -> (String, List Decl) -> (String, List Decl)
 schemesPreamble : DriveInputs -> ResolvedProgram -> (List (String, List Decl), GraphPreamble)

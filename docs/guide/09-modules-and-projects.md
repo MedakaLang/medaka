@@ -250,6 +250,10 @@ constructors, and `export import account.{Point}` re-exports it abstractly. Ther
 no separate spelling for the first: `public` applies to `data` declarations, never
 to an import.
 
+A name you write in an `export import` list wins over the same name brought by an
+`export import m.*` line, in any order. Two lists that write one name for two different
+declarations are an error.
+
 ## `medaka.toml` and project layout
 
 A directory becomes a project by containing a `medaka.toml`. Import paths resolve

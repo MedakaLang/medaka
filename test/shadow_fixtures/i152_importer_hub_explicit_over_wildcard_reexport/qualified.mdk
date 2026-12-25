@@ -1,0 +1,13 @@
+import hub as H
+
+name : H.T -> Int
+name t = H.ofT t
+
+twice : H.Weigh a => a -> Int
+twice x = H.pick 0
+
+main =
+  println (name (H.Shared 0))
+  println (H.pick 0)
+  println (twice 1)
+  println (H.R { fa = 7 }).fa

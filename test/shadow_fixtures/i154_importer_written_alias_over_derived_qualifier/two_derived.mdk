@@ -1,0 +1,6 @@
+import thing.{only}
+import deep.thing.{size as deepSize}
+
+main =
+  println (Thing.only 0)
+  println (Thing.size 0)

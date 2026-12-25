@@ -1,5 +1,5 @@
 # META
-source_lines=3038
+source_lines=3039
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -256,8 +256,8 @@ import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
-  ExportView(..), useModId, carriedPaths, directUnder, nsIfaceMethods, nsValues,
-  subjectOf, valueNamesUnder, viewFor
+  ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
+  directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor
 }
 import frontend.resolve.{stampGraphTyOrigins}
 import map.{Map}
@@ -2850,7 +2850,8 @@ moduleDefinersUnder view before mid decls =
 reexportDefiners : OrdMap (List (String, (String, String))) ->
   List UsePath ->
   List (String, (String, String))
-reexportDefiners before paths = flatMap (reexportDefinersOf before) paths
+reexportDefiners before =
+  carriedRows fst namesWritten (reexportDefinersOf before)
 
 -- What importer [importer] reads of [depId]'s export table: `graphPubDefiners`, or,
 -- when [importer] is [depId]'s test sibling, the rows of [depId]'s full view, so a
@@ -3063,7 +3064,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "filterMap" false) (mem "head" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "spInsert" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "useModId" false) (mem "carriedPaths" false) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "subjectOf" false) (mem "valueNamesUnder" false) (mem "viewFor" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "useModId" false) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "namesWritten" false) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "subjectOf" false) (mem "valueNamesUnder" false) (mem "viewFor" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampGraphTyOrigins" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -3506,7 +3507,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "moduleDefinersUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "moduleDefinersUnder" ((PVar "view") (PVar "before") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "decls")))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "topValueNamesUnder") (EVar "view")) (EVar "decls"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "row"))) (EVar "methods"))))) (EApp (EApp (EVar "reexportDefiners") (EVar "before")) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls"))))))))
 (DTypeSig false "reexportDefiners" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "reexportDefiners" ((PVar "before") (PVar "paths")) (EApp (EApp (EVar "flatMap") (EApp (EVar "reexportDefinersOf") (EVar "before"))) (EVar "paths")))
+(DFunDef false "reexportDefiners" ((PVar "before")) (EApp (EApp (EApp (EVar "carriedRows") (EVar "fst")) (EVar "namesWritten")) (EApp (EVar "reexportDefinersOf") (EVar "before"))))
 (DTypeSig true "importerDefiners" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "importerDefiners" ((PVar "gctx") (PVar "importer") (PVar "depId")) (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EVar "importer")) (EVar "depId")) (arm (PCon "ExportedView") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId"))) (arm (PCon "FullView") () (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoExpr (EMatch (EApp (EVar "head") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "demId") (EVar "depId")))) (EFieldAccess (EVar "envs") "deModules"))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EVar "moduleDefinersUnder") (EVar "FullView")) (EFieldAccess (EVar "envs") "deDefiners")) (EVar "depId")) (EFieldAccess (EVar "m") "demDecls")))) (arm (PCon "None") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId")))))))))
 (DTypeSig false "reexportDefinersOf" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
@@ -3554,7 +3555,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DUse false (UseGroup ("list") ((mem "elemIndex" false) (mem "filterMap" false) (mem "head" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "spInsert" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "useModId" false) (mem "carriedPaths" false) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "subjectOf" false) (mem "valueNamesUnder" false) (mem "viewFor" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "useModId" false) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "namesWritten" false) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "subjectOf" false) (mem "valueNamesUnder" false) (mem "viewFor" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampGraphTyOrigins" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -3997,7 +3998,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "moduleDefinersUnder" (TyFun (TyCon "ExportView") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))))
 (DFunDef false "moduleDefinersUnder" ((PVar "view") (PVar "before") (PVar "mid") (PVar "decls")) (EBlock (DoLet false false (PVar "methods") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EApp (EVar "directUnder") (EVar "view")) (EVar "nsIfaceMethods")) (EVar "decls")))) (EVar "omEmpty"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (ETuple (EVar "mid") (EVar "n"))))) (EApp (EApp (EVar "topValueNamesUnder") (EVar "view")) (EVar "decls"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EVar "row"))) (EVar "methods"))))) (EApp (EApp (EVar "reexportDefiners") (EVar "before")) (EApp (EApp (EVar "carriedPaths") (EVar "view")) (EVar "decls"))))))))
 (DTypeSig false "reexportDefiners" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "reexportDefiners" ((PVar "before") (PVar "paths")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "reexportDefinersOf") (EVar "before"))) (EVar "paths")))
+(DFunDef false "reexportDefiners" ((PVar "before")) (EApp (EApp (EApp (EVar "carriedRows") (EVar "fst")) (EVar "namesWritten")) (EApp (EVar "reexportDefinersOf") (EVar "before"))))
 (DTypeSig true "importerDefiners" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))))))
 (DFunDef false "importerDefiners" ((PVar "gctx") (PVar "importer") (PVar "depId")) (EMatch (EApp (EApp (EApp (EVar "viewFor") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcSibling")) (EVar "importer")) (EVar "depId")) (arm (PCon "ExportedView") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId"))) (arm (PCon "FullView") () (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoExpr (EMatch (EApp (EVar "head") (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "demId") (EVar "depId")))) (EFieldAccess (EVar "envs") "deModules"))) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "firstRowPerName") (EVar "omEmpty")) (EApp (EApp (EApp (EApp (EVar "moduleDefinersUnder") (EVar "FullView")) (EFieldAccess (EVar "envs") "deDefiners")) (EVar "depId")) (EFieldAccess (EVar "m") "demDecls")))) (arm (PCon "None") () (EApp (EApp (EVar "graphPubDefiners") (EVar "gctx")) (EVar "depId")))))))))
 (DTypeSig false "reexportDefinersOf" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))

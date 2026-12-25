@@ -1,5 +1,5 @@
 # META
-source_lines=381
+source_lines=395
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -17,7 +17,9 @@ stages=DESUGAR,MARK
 --
 -- Two imports may derive one qualifier (`path` and `support.path`): both
 -- aliases are bound, and resolve reports a name both modules export as
--- ambiguous at its use, as it does for two `as` imports of one alias.
+-- ambiguous at its use, as it does for two `as` imports of one alias.  A
+-- qualifier an `as` of the file writes is that module's alone: no import derives
+-- it (docs/spec/SHADOW-SEMANTICS.md, L10(b)).
 import frontend.ast.{
   Arm(..),
   Constraint(..),
@@ -49,6 +51,7 @@ import frontend.ast.{
   stripLocE,
 }
 import frontend.ast_walk.{childExprs}
+import frontend.visibility.{importPathOf}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omSize
 }
@@ -117,15 +120,26 @@ qualifierImport : List String -> Loc -> Decl
 qualifierImport ns site =
   DUse False (UseAlias ns (moduleQualifier (joinDot ns))) site
 
--- The qualifiers the top-level imports of [prog] derive.
+-- The qualifier an import among [paths] binds by derivation: none under a spelling
+-- that an `as` among them writes.
+export
+boundQualifier : List UsePath -> UsePath -> Option String
+boundQualifier paths =
+  let written = omFromNames (filterMap aliasOf paths) omEmpty
+  path => match derivedQualifier path
+    Some q if not (omHasKey q written) => Some q
+    _ => None
+
+aliasOf : UsePath -> Option String
+aliasOf (UseAlias _ a) = Some a
+aliasOf _ = None
+
+-- The qualifiers the top-level imports of [prog] derive and bind.
 export
 derivedQualifiers : List Decl -> List String
-derivedQualifiers [] = []
-derivedQualifiers ((DUse _ path _) :: rest) = match derivedQualifier path
-  Some q => q :: derivedQualifiers rest
-  None => derivedQualifiers rest
-derivedQualifiers ((DAttrib _ d) :: rest) = derivedQualifiers (d :: rest)
-derivedQualifiers (_ :: rest) = derivedQualifiers rest
+derivedQualifiers prog =
+  let paths = filterMap importPathOf prog
+  filterMap (boundQualifier paths) paths
 
 -- [prog] with `import m as Q` after each import whose derived qualifier `Q`
 -- the declarations of [prog] write.
@@ -387,6 +401,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "importPathOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "stripMdk" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -410,11 +425,13 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "derivedQualifier" ((PVar "path")) (EMatch (EApp (EVar "importedModule") (EVar "path")) (arm (PList) () (EVar "None")) (arm (PVar "ns") () (EApp (EVar "Some") (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns")))))))
 (DTypeSig true "qualifierImport" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Loc") (TyCon "Decl"))))
 (DFunDef false "qualifierImport" ((PVar "ns") (PVar "site")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns"))))) (EVar "site")))
+(DTypeSig true "boundQualifier" (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "boundQualifier" ((PVar "paths")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterMap") (EVar "aliasOf")) (EVar "paths"))) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "path")) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "q")) (EVar "written"))))) (EApp (EVar "Some") (EVar "q"))) (arm PWild () (EVar "None")))))))
+(DTypeSig false "aliasOf" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "aliasOf" ((PCon "UseAlias" PWild (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
+(DFunDef false "aliasOf" (PWild) (EVar "None"))
 (DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "derivedQualifiers" ((PList)) (EListLit))
-(DFunDef false "derivedQualifiers" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "derivedQualifiers") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "derivedQualifiers") (EVar "rest")))))
-(DFunDef false "derivedQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "derivedQualifiers" ((PCons PWild (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EVar "rest")))
+(DFunDef false "derivedQualifiers" ((PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "filterMap") (EVar "importPathOf")) (EVar "prog"))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EVar "boundQualifier") (EVar "paths"))) (EVar "paths")))))
 (DTypeSig true "bindUsedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "bindUsedQualifiers" ((PVar "prog")) (EApp (EApp (EVar "bindQualifiersUsedBy") (EVar "prog")) (EVar "prog")))
 (DTypeSig true "qualifierAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -528,6 +545,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "importPathOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "stripMdk" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false) (mem "startsWith" false))))
@@ -551,11 +569,13 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "derivedQualifier" ((PVar "path")) (EMatch (EApp (EVar "importedModule") (EVar "path")) (arm (PList) () (EVar "None")) (arm (PVar "ns") () (EApp (EVar "Some") (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns")))))))
 (DTypeSig true "qualifierImport" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Loc") (TyCon "Decl"))))
 (DFunDef false "qualifierImport" ((PVar "ns") (PVar "site")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns"))))) (EVar "site")))
+(DTypeSig true "boundQualifier" (TyFun (TyApp (TyCon "List") (TyCon "UsePath")) (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "boundQualifier" ((PVar "paths")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filterMap") (EVar "aliasOf")) (EVar "paths"))) (EVar "omEmpty"))) (DoExpr (ELam ((PVar "path")) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "q")) (EVar "written"))))) (EApp (EVar "Some") (EVar "q"))) (arm PWild () (EVar "None")))))))
+(DTypeSig false "aliasOf" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "aliasOf" ((PCon "UseAlias" PWild (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
+(DFunDef false "aliasOf" (PWild) (EVar "None"))
 (DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "derivedQualifiers" ((PList)) (EListLit))
-(DFunDef false "derivedQualifiers" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "derivedQualifiers") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "derivedQualifiers") (EVar "rest")))))
-(DFunDef false "derivedQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "derivedQualifiers" ((PCons PWild (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EVar "rest")))
+(DFunDef false "derivedQualifiers" ((PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EMethodRef "filterMap") (EVar "importPathOf")) (EVar "prog"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "boundQualifier") (EVar "paths"))) (EVar "paths")))))
 (DTypeSig true "bindUsedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "bindUsedQualifiers" ((PVar "prog")) (EApp (EApp (EVar "bindQualifiersUsedBy") (EVar "prog")) (EVar "prog")))
 (DTypeSig true "qualifierAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))

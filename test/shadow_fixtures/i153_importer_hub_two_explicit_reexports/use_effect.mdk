@@ -1,0 +1,3 @@
+import hub_effect
+
+main = println 1

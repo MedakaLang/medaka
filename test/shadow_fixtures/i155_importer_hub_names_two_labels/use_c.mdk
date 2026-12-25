@@ -1,0 +1,7 @@
+import hub
+import c.{run_c}
+
+pass : (Int -> <E> Int) -> Int -> <E> Int
+pass f x = run_c f x
+
+main = println 1

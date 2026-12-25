@@ -13,7 +13,9 @@
 --
 -- Two imports may derive one qualifier (`path` and `support.path`): both
 -- aliases are bound, and resolve reports a name both modules export as
--- ambiguous at its use, as it does for two `as` imports of one alias.
+-- ambiguous at its use, as it does for two `as` imports of one alias.  A
+-- qualifier an `as` of the file writes is that module's alone: no import derives
+-- it (docs/spec/SHADOW-SEMANTICS.md, L10(b)).
 import frontend.ast.{
   Arm(..),
   Constraint(..),
@@ -45,6 +47,7 @@ import frontend.ast.{
   stripLocE,
 }
 import frontend.ast_walk.{childExprs}
+import frontend.visibility.{importPathOf}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omSize
 }
@@ -113,15 +116,26 @@ qualifierImport : List String -> Loc -> Decl
 qualifierImport ns site =
   DUse False (UseAlias ns (moduleQualifier (joinDot ns))) site
 
--- The qualifiers the top-level imports of [prog] derive.
+-- The qualifier an import among [paths] binds by derivation: none under a spelling
+-- that an `as` among them writes.
+export
+boundQualifier : List UsePath -> UsePath -> Option String
+boundQualifier paths =
+  let written = omFromNames (filterMap aliasOf paths) omEmpty
+  path => match derivedQualifier path
+    Some q if not (omHasKey q written) => Some q
+    _ => None
+
+aliasOf : UsePath -> Option String
+aliasOf (UseAlias _ a) = Some a
+aliasOf _ = None
+
+-- The qualifiers the top-level imports of [prog] derive and bind.
 export
 derivedQualifiers : List Decl -> List String
-derivedQualifiers [] = []
-derivedQualifiers ((DUse _ path _) :: rest) = match derivedQualifier path
-  Some q => q :: derivedQualifiers rest
-  None => derivedQualifiers rest
-derivedQualifiers ((DAttrib _ d) :: rest) = derivedQualifiers (d :: rest)
-derivedQualifiers (_ :: rest) = derivedQualifiers rest
+derivedQualifiers prog =
+  let paths = filterMap importPathOf prog
+  filterMap (boundQualifier paths) paths
 
 -- [prog] with `import m as Q` after each import whose derived qualifier `Q`
 -- the declarations of [prog] write.

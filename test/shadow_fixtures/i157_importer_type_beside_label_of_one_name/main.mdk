@@ -1,0 +1,6 @@
+import hub.{T(..)}
+
+name : T -> Int
+name (A n) = n
+
+main = println (name (A 4))

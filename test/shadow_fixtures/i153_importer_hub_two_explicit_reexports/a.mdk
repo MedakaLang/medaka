@@ -1,0 +1,10 @@
+public export data T = C Int
+
+export interface I a where
+  m : a -> Int
+
+export effect E
+
+export
+f : Int -> Int
+f n = n + 100

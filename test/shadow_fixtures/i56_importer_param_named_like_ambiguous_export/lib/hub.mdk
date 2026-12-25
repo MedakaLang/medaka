@@ -1,2 +1,2 @@
-export import lib.pa.{g}
-export import lib.pb.{g}
+export import lib.pa.*
+export import lib.pb.*

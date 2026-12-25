@@ -1,0 +1,3 @@
+import plain_hub.{T(..), ofT}
+
+main = println (ofT (TA 0))

@@ -1,0 +1,13 @@
+public export data T = A Int
+
+export interface I a where
+  weigh : a -> Int
+
+export impl I Int where
+  weigh x = x + 100
+
+export effect E
+
+export
+runA : (Int -> <E> Int) -> Int -> <E> Int
+runA f x = f x
