@@ -6,10 +6,12 @@ import ir.core_pass.{asJitted}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.core_opt_unfold.{renameCapturingLocals}
-import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import ir.core_opt_unfold_test.{
+  expectCase, expectKept, loweredWith, passCaseWith
+}
 import ir.core_walk.{bindName, rewriteProgram}
 import list.{indexed}
-import string.{contains, drop, startsWith}
+import string.{contains, drop, startsWith, takeWhile}
 import support.ordmap.{omEmpty, omFromPairs, omLookup}
 import test.{expectAll, expectEqual, expectFalse, expectTrue, labelFail}
 -- Sibling test module for `compiler/ir/core_opt_static_args.mdk`
@@ -382,6 +384,47 @@ test "a copy calls its function's closed local function, moved to the top level 
     "(CLetGroup ((CBind \"go$passcase$mapRev$0$lb$c3e92410d4544fc2\" (CClause ((PList) (PVar \"acc\")) (CVar \"acc\" AGlobal)) (CClause ((PCons (PVar \"y\") (PVar \"ys\")) (PVar \"acc\")) (CApp (CVar \"go$passcase$mapRev$0$lb$c3e92410d4544fc2\" AGlobal) ((CVar \"ys\" AGlobal) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CVar \"acc\" AGlobal))) CallExact true)))) (CApp (CVar \"rev$passcase$mapRev$1$lb$fca45d942\" AGlobal) ((CApp (CVar \"go$passcase$mapRev$0$lb$c3e92410d4544fc2\" AGlobal) ((CVar \"xs\" AGlobal) (CList)) CallExact false) (CList)) CallExact true))"
     "9"
     (passCase "$static$0$mapRev" floatSrc)
+
+-- `seen` and `ones` read no local either, but a value is computed at each call:
+-- what builds it may allocate a cell, log or stop the program.  A constant one
+-- stays as well, since the initialisation order has no place for a value the pass
+-- makes.
+valueSrc : String
+valueSrc =
+  """
+data Cell = Cell Int
+
+mapVia : (Int -> Int) -> List Int -> List Int
+mapVia f xs = go xs (keep ones [])
+  where
+    seen = Cell 0
+    ones = [1]
+    go [] acc = acc
+    go (y :: ys) acc = next seen y ys acc
+    next (Cell n) y ys acc = go ys (f (y + n) :: acc)
+    keep [] acc = acc
+    keep (_ :: ys) acc = keep ys acc
+
+total : List Int -> Int
+total [] = 0
+total (x :: xs) = x + total xs
+
+bump : Int -> List Int -> List Int
+bump n xs = mapVia (x => x + n) xs
+
+main = total (bump 3 [1, 2])
+"""
+
+-- The top-level names of [src] specialized that spell a local function moved out.
+movedOut : String -> List String
+movedOut src =
+  let prog = loweredWith "" src
+  match specializeStaticArgs [] prog
+    CProgram binds _ _ _ _ _ =>
+      filter (contains "$f") (map bindName binds) |> map (takeWhile (/= '$'))
+
+test "a local value stays in its function when a local function moves out" =
+  expectEqual ["keep"] (movedOut valueSrc)
 
 -- The body of `twice` after the whole emitting lowering of `mapSrc`, with the
 -- lowering jitted when [jitted] holds.

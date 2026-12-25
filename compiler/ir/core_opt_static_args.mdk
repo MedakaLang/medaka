@@ -34,6 +34,7 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cexprSexp, faithfulSexpMode}
 import ir.core_opt_inline.{abortingExterns, entryClause, isSited}
+import ir.core_opt_static.{isFunctionBind}
 import ir.occurrence_work.{OccurrenceWork, occurrenceWork, occurrenceRuns}
 import ir.core_walk.{
   bindName,
@@ -93,7 +94,8 @@ import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- A local function of a copied function that reads no local but its own
 -- parameters becomes one top-level function with a name of its own, which every
 -- copy calls, as GHC floats a closed binding out: copies differ only in what
--- reads the value.
+-- reads the value.  A local value stays, closed or not, since a call makes its
+-- own (`core_opt_static.isFunctionBind`).
 --
 -- Identical values reuse one copy.  The copies are bounded by `maxCopyBody`
 -- nodes of the function's body and `maxCopiedNodes` nodes in all, and are never
@@ -344,15 +346,16 @@ floatGroup _ _ _ e = e
 -- A local function that reads no name [scope] binds and no sibling but itself,
 -- and no dictionary but its own parameters.
 closedMember : OrdMap Unit -> List String -> CBind -> Bool
-closedMember scope siblings (CBind name clauses _ _) =
-  all
-    ((CClause pats body) =>
-      let params = flatMap patBinders pats
-      all
-          (x => x == name || not (omHasKey x scope || elem x siblings))
-          (freeNames params body)
-        && not (readsDictionaryBesides params body))
-    clauses
+closedMember scope siblings (b@(CBind name clauses _ _)) =
+  isFunctionBind b
+    && all
+      ((CClause pats body) =>
+        let params = flatMap patBinders pats
+        all
+            (x => x == name || not (omHasKey x scope || elem x siblings))
+            (freeNames params body)
+          && not (readsDictionaryBesides params body))
+      clauses
 
 readsDictionaryBesides : List String -> CExpr -> Bool
 readsDictionaryBesides params body =

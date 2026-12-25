@@ -1,5 +1,5 @@
 # META
-source_lines=1023
+source_lines=1026
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -38,6 +38,7 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cexprSexp, faithfulSexpMode}
 import ir.core_opt_inline.{abortingExterns, entryClause, isSited}
+import ir.core_opt_static.{isFunctionBind}
 import ir.occurrence_work.{OccurrenceWork, occurrenceWork, occurrenceRuns}
 import ir.core_walk.{
   bindName,
@@ -97,7 +98,8 @@ import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- A local function of a copied function that reads no local but its own
 -- parameters becomes one top-level function with a name of its own, which every
 -- copy calls, as GHC floats a closed binding out: copies differ only in what
--- reads the value.
+-- reads the value.  A local value stays, closed or not, since a call makes its
+-- own (`core_opt_static.isFunctionBind`).
 --
 -- Identical values reuse one copy.  The copies are bounded by `maxCopyBody`
 -- nodes of the function's body and `maxCopiedNodes` nodes in all, and are never
@@ -348,15 +350,16 @@ floatGroup _ _ _ e = e
 -- A local function that reads no name [scope] binds and no sibling but itself,
 -- and no dictionary but its own parameters.
 closedMember : OrdMap Unit -> List String -> CBind -> Bool
-closedMember scope siblings (CBind name clauses _ _) =
-  all
-    ((CClause pats body) =>
-      let params = flatMap patBinders pats
-      all
-          (x => x == name || not (omHasKey x scope || elem x siblings))
-          (freeNames params body)
-        && not (readsDictionaryBesides params body))
-    clauses
+closedMember scope siblings (b@(CBind name clauses _ _)) =
+  isFunctionBind b
+    && all
+      ((CClause pats body) =>
+        let params = flatMap patBinders pats
+        all
+            (x => x == name || not (omHasKey x scope || elem x siblings))
+            (freeNames params body)
+          && not (readsDictionaryBesides params body))
+      clauses
 
 readsDictionaryBesides : List String -> CExpr -> Bool
 readsDictionaryBesides params body =
@@ -1032,6 +1035,7 @@ applied f args site = CApp f args site
 (DUse false (UseGroup ("ir" "core_ir") ((mem "isGivenRooted" false) (mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "FailSite" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "faithfulSexpMode" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "abortingExterns" false) (mem "entryClause" false) (mem "isSited" false))))
+(DUse false (UseGroup ("ir" "core_opt_static") ((mem "isFunctionBind" false))))
 (DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "occurrenceWork" false) (mem "occurrenceRuns" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "renameBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "removeAt" false) (mem "reverse" false) (mem "take" false))))
@@ -1070,7 +1074,7 @@ applied f args site = CApp f args site
 (DFunDef false "floatGroup" ((PVar "tag") (PVar "floated") (PVar "scope") (PAs "e" (PCon "CLetGroup" (PVar "binds") PWild))) (EBlock (DoLet false false (PVar "siblings") (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds"))) (DoLet false false (PVar "moving") (EApp (EApp (EVar "map") (EVar "bindName")) (EApp (EApp (EVar "filter") (EApp (EApp (EVar "closedMember") (EVar "scope")) (EVar "siblings"))) (EVar "binds")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "moving")) (EVar "e") (EBlock (DoLet false true (PVar "floatName") (ELam ((PVar "x")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$f"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))) (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "floatName")) (EVar "moving"))) (DoExpr (EMatch (EApp (EApp (EVar "renameBinders") (ELam ((PVar "x")) (EIf (EApp (EApp (EVar "elem") (EVar "x")) (EVar "moving")) (EApp (EVar "Some") (EApp (EVar "floatName") (EVar "x"))) (EVar "None")))) (EVar "e")) (arm (PCon "CLetGroup" (PVar "binds2") (PVar "body2")) () (EBlock (DoLet false false (PTuple (PVar "out") (PVar "stay")) (EApp (EApp (EVar "partition") (ELam ((PVar "b")) (EApp (EApp (EVar "elem") (EApp (EVar "bindName") (EVar "b"))) (EVar "names")))) (EVar "binds2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "floated")) (EBinOp "++" (EApp (EVar "reverse") (EVar "out")) (EUnOp "!" (EVar "floated"))))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "stay")) (EVar "body2") (EApp (EApp (EVar "CLetGroup") (EVar "stay")) (EVar "body2")))))) (arm (PVar "other") () (EVar "other")))))))))
 (DFunDef false "floatGroup" (PWild PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "closedMember" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CBind") (TyCon "Bool")))))
-(DFunDef false "closedMember" ((PVar "scope") (PVar "siblings") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "all") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "params") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EApp (EVar "elem") (EVar "x")) (EVar "siblings"))))))) (EApp (EApp (EVar "freeNames") (EVar "params")) (EVar "body"))) (EApp (EVar "not") (EApp (EApp (EVar "readsDictionaryBesides") (EVar "params")) (EVar "body")))))))) (EVar "clauses")))
+(DFunDef false "closedMember" ((PVar "scope") (PVar "siblings") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EBinOp "&&" (EApp (EVar "isFunctionBind") (EVar "b")) (EApp (EApp (EVar "all") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "params") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EApp (EVar "elem") (EVar "x")) (EVar "siblings"))))))) (EApp (EApp (EVar "freeNames") (EVar "params")) (EVar "body"))) (EApp (EVar "not") (EApp (EApp (EVar "readsDictionaryBesides") (EVar "params")) (EVar "body")))))))) (EVar "clauses"))))
 (DTypeSig false "readsDictionaryBesides" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "readsDictionaryBesides" ((PVar "params") (PVar "body")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "||" (EVar "acc") (EMatch (EVar "e") (arm (PCon "CMethod" PWild (PVar "ev")) () (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EVar "params"))))) (EApp (EVar "givenNames") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))) (arm (PCon "CDict" PWild (PVar "routes")) () (EApp (EApp (EVar "any") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EVar "params"))))) (EApp (EVar "givenNames") (EVar "routes")))) (arm PWild () (EVar "False")))))) (EVar "False")) (EVar "body")))
 (DTypeSig false "dictClause" (TyFun (TyCon "CClause") (TyCon "Bool")))
@@ -1232,6 +1236,7 @@ applied f args site = CApp f args site
 (DUse false (UseGroup ("ir" "core_ir") ((mem "isGivenRooted" false) (mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "FailSite" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "faithfulSexpMode" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "abortingExterns" false) (mem "entryClause" false) (mem "isSited" false))))
+(DUse false (UseGroup ("ir" "core_opt_static") ((mem "isFunctionBind" false))))
 (DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "occurrenceWork" false) (mem "occurrenceRuns" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "renameBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "removeAt" false) (mem "reverse" false) (mem "take" false))))
@@ -1270,7 +1275,7 @@ applied f args site = CApp f args site
 (DFunDef false "floatGroup" ((PVar "tag") (PVar "floated") (PVar "scope") (PAs "e" (PCon "CLetGroup" (PVar "binds") PWild))) (EBlock (DoLet false false (PVar "siblings") (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds"))) (DoLet false false (PVar "moving") (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EApp (EApp (EMethodRef "filter") (EApp (EApp (EVar "closedMember") (EVar "scope")) (EVar "siblings"))) (EVar "binds")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "moving")) (EVar "e") (EBlock (DoLet false true (PVar "floatName") (ELam ((PVar "x")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$f"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString ""))))) (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "floatName")) (EVar "moving"))) (DoExpr (EMatch (EApp (EApp (EVar "renameBinders") (ELam ((PVar "x")) (EIf (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "moving")) (EApp (EVar "Some") (EApp (EVar "floatName") (EVar "x"))) (EVar "None")))) (EVar "e")) (arm (PCon "CLetGroup" (PVar "binds2") (PVar "body2")) () (EBlock (DoLet false false (PTuple (PVar "out") (PVar "stay")) (EApp (EApp (EVar "partition") (ELam ((PVar "b")) (EApp (EApp (EDictApp "elem") (EApp (EVar "bindName") (EVar "b"))) (EVar "names")))) (EVar "binds2"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "floated")) (EBinOp "++" (EApp (EVar "reverse") (EVar "out")) (EUnOp "!" (EVar "floated"))))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "stay")) (EVar "body2") (EApp (EApp (EVar "CLetGroup") (EVar "stay")) (EVar "body2")))))) (arm (PVar "other") () (EVar "other")))))))))
 (DFunDef false "floatGroup" (PWild PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "closedMember" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CBind") (TyCon "Bool")))))
-(DFunDef false "closedMember" ((PVar "scope") (PVar "siblings") (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "all") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "params") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "siblings"))))))) (EApp (EApp (EVar "freeNames") (EVar "params")) (EVar "body"))) (EApp (EVar "not") (EApp (EApp (EVar "readsDictionaryBesides") (EVar "params")) (EVar "body")))))))) (EVar "clauses")))
+(DFunDef false "closedMember" ((PVar "scope") (PVar "siblings") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild))) (EBinOp "&&" (EApp (EVar "isFunctionBind") (EVar "b")) (EApp (EApp (EDictApp "all") (ELam ((PCon "CClause" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PVar "params") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "x")) (EBinOp "||" (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "scope")) (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "siblings"))))))) (EApp (EApp (EVar "freeNames") (EVar "params")) (EVar "body"))) (EApp (EVar "not") (EApp (EApp (EVar "readsDictionaryBesides") (EVar "params")) (EVar "body")))))))) (EVar "clauses"))))
 (DTypeSig false "readsDictionaryBesides" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "readsDictionaryBesides" ((PVar "params") (PVar "body")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "||" (EVar "acc") (EMatch (EVar "e") (arm (PCon "CMethod" PWild (PVar "ev")) () (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "params"))))) (EApp (EVar "givenNames") (EBinOp "::" (EFieldAccess (EVar "ev") "meDispatch") (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))) (arm (PCon "CDict" PWild (PVar "routes")) () (EApp (EApp (EDictApp "any") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "params"))))) (EApp (EVar "givenNames") (EVar "routes")))) (arm PWild () (EVar "False")))))) (EVar "False")) (EVar "body")))
 (DTypeSig false "dictClause" (TyFun (TyCon "CClause") (TyCon "Bool")))

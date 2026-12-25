@@ -1,0 +1,94 @@
+-- A local value of a function specialised on its callback is made at every call,
+-- as each function is written: a cell, an array or a hash map belongs to one call,
+-- and a value that logs or stops the program does so when its call reaches it.
+import hash_map.{HashMap}
+import hash_map as HashMap
+
+log : Ref (List String)
+log = Ref []
+
+note : String -> Int -> Int
+note word n =
+  log := word :: !log
+  n
+
+-- f applied to the number of steps `build` took: n.
+count : (Int -> Int) -> Int -> Int
+count f n = go n
+  where
+    memo = Ref 0
+    go k = build k
+    build 0 = f !memo
+    build k =
+      memo := !memo + 1
+      go (k - 1)
+
+-- n steps, each adding 1 to one slot of the array and of the map.
+tally : (Int -> Int) -> Int -> Int
+tally f n = go n
+  where
+    slots = [|0, 0|]
+    seen = HashMap.new ()
+    go k = step k
+    step 0 = f slots[1] * 100 + HashMap.getOr 0 1 seen
+    step k =
+      slots[1] := slots[1] + 1
+      HashMap.insertInPlace 1 (HashMap.getOr 0 1 seen + 1) seen
+      go (k - 1)
+
+-- `base` is computed once a call, before the loop starts.
+logged : (Int -> Int) -> Int -> Int
+logged f n = go n
+  where
+    base = note "base" 10
+    go k = step k
+    step 0 = f base
+    step k = go (k - 1)
+
+-- `unit` stops the program if it is computed before `logged` has run.
+guarded : (Int -> Int) -> Int -> Int
+guarded f n = go n
+  where
+    unit = 7 / length !log
+    go k = step k
+    step 0 = f unit
+    step k = go (k - 1)
+
+-- A constant list and a function kept as a value, beside the same loop.
+plain : (Int -> Int) -> Int -> Int
+plain f n = go n
+  where
+    pair = [1, 2]
+    down = k => k - 1
+    go k = step k
+    step 0 = f (length pair)
+    step k = go (down k)
+
+-- A counter with a cell of its own, and a call that uses it between two others.
+counter : (Int -> Int) -> Int -> Int -> Int
+counter f start = tick
+  where
+    tick by = add by
+    add by =
+      cell := f (!cell + by)
+      !cell
+    cell = Ref start
+
+main =
+  println (count (+ 1) 3)
+  println (count (+ 1) 3)
+  println (tally (+ 0) 2)
+  println (tally (+ 0) 3)
+  println (length !log)
+  println (logged (+ 1) 2)
+  println (logged (+ 1) 0)
+  println (length !log)
+  println (plain (* 3) 4)
+  let a = counter (+ 0) 0
+  let b = counter (+ 0) 100
+  println (a 1)
+  println (b 1)
+  println (a 1)
+  println (count (n => n * a n) 2)
+  println (a 1)
+  println (guarded (+ 1) 1)
