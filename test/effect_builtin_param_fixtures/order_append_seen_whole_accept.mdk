@@ -47,6 +47,19 @@ nestedTwice c n =
     if c then x1 else x2
   rf (let u = p in let v = "a/v" in if c then u else v)
 
+-- A name bound again keeps what the binding it hides was.
+rebound : String -> <FileRead "a/*", Stdout> Unit
+rebound n =
+  let p = "a/" ++ n
+  let p = p ++ "/z"
+  rf p
+
+-- Two name arms at one depth, each its own scrutinee.
+twoArms : Bool -> (d : String @FileRead*) -> <FileRead d, Stdout> Unit
+twoArms c d =
+  rf (if c then (let z = d ++ "/." in z ++ "x") else (match d ++ "/v"
+    y => y ++ "./z"))
+
 main : <FileRead "a/*", FileRead "../*", FileRead "cfg/sub/../*", Exec "git*", Stdout> Unit
 main =
   marked "n"
@@ -57,3 +70,5 @@ main =
   leading "/x"
   exactDots "n"
   nestedTwice False "n"
+  rebound "n"
+  twoArms False "a/k"

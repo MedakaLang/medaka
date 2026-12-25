@@ -62,6 +62,29 @@ nestedArms c n =
       y
   rf v
 
+-- A name arm is its scrutinee: not a definition an earlier arm bound at the
+-- arm's depth.
+armAfterLet : String -> <FileRead "a/*", Stdout> Unit
+armAfterLet n =
+  rf (match n
+    "main" =>
+      let dir = "a/main"
+      dir
+    other => other)
+
+-- A name bound again is read through the binding it hides.
+rebound : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+rebound d n =
+  let up = "/" ++ n ++ "/../../z"
+  let up = up ++ "/q"
+  rf (d ++ up)
+
+reboundArm : (d : String @FileRead*) -> String -> <FileRead d, Stdout> Unit
+reboundArm d n =
+  let up = "/" ++ n ++ "/../../z"
+  match up ++ "/q"
+    up => rf (d ++ up)
+
 main : <FileRead "a/*", Exec "git*", Stdout> Unit
 main =
   nestedKey False "../z"
@@ -71,3 +94,6 @@ main =
   absorbed True "n"
   starred ()
   nestedArms False "../z"
+  armAfterLet "../z"
+  rebound "a/v" "n"
+  reboundArm "a/v" "n"

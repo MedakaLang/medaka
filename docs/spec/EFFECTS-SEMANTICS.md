@@ -833,7 +833,9 @@ value through: a parenthesis, an annotation, an interpolated part, another
 append, a `let` or a `where` of the same body, a block, and each branch of an
 `if` or a `match`. Anything else (a parameter, a function's result, a field, a
 name bound outside the body) is a part of unknown text between the texts it
-does see. With the authority of a value it keeps where the component its text
+does see. A name is read through the binding that is in scope where it is
+written: `let up = up ++ "/q"` reads the `up` it hides, and an arm that only
+names its scrutinee reads the scrutinee. With the authority of a value it keeps where the component its text
 stops in stands: at an edge, on a `.`, on a `..`, or in a name. A text
 appended next is read from there, so a `..` component takes a pattern to the
 whole domain whichever operands its halves stand in and whatever is between

@@ -255,11 +255,11 @@ armAuthority : Param ->
   Arm ->
   Option Shown
 armAuthority top env lets scrut (Arm (PVar x _ _) guards rhs) =
-  alphaUnder
+  inScope
     top
     (untyped [x] env)
-    ((x, ALet scrut) :: lets)
-    (flatMap guardBoundNames guards)
+    lets
+    (shadowed (flatMap guardBoundNames guards) ((x, ALet scrut) :: lets))
     rhs
 armAuthority top env lets _ (Arm pat guards rhs) =
   alphaUnder
