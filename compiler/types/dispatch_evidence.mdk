@@ -106,10 +106,13 @@ public export data Evidence =
 -- chosen one among them, in declaration order: heads alone decide the choice.  It is
 -- absent where the goal was met without comparing impls.  [insRequires] is the evidence
 -- of the impl's `requires` clause and [insSupers] that of the interface's direct
--- superinterfaces, each in declaration order.
+-- superinterfaces, each in declaration order.  [insShown]: the evidence of one use has
+-- shown this dictionary for this goal before, reading each `requires` before the
+-- superinterfaces, and does not repeat its premises: both lists are empty.
 public export data InstanceFacts = InstanceFacts {
   insImpl : ImplFacts,
   insCandidates : Option (List ImplFacts),
+  insShown : Bool,
   insRequires : List Premise,
   insSupers : List Premise,
 } deriving (Eq)

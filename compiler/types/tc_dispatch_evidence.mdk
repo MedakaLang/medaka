@@ -9,7 +9,9 @@
 -- Closure rule: no module of the typechecker imports this one; a drive reaches it only
 -- through the sink its caller built.
 
-import frontend.route.{instanceRoute}
+import frontend.route.{
+  instanceRoute, noteRoute, RouteMemo, routeAnswer, routeMemo
+}
 import frontend.ast.{
   EvId(..), ImplSource(..), Loc, Require(..), Route(..), Ty, TyConOrigin(..),
   preludeQualified
@@ -90,6 +92,8 @@ data Reader = Reader {
   rdRecorder : Recorder,
   rdScope : ScopeId,
   rdNames : VarNames,
+  -- the goals the site's evidence has shown each dictionary for
+  rdShown : RouteMemo (List Goal),
 }
 
 -- A predicate as the solver holds it, before its arguments are rendered.
@@ -231,7 +235,12 @@ siteOf rc o use =
     Scopes.visibleChain (currentScopeStore rc.rcModule.mcGraph ()) o.oScope
   let notes = filterMap (scope => IntMap.get scope rc.rcDeclarations) chain
   let names = declaredNames rc chain notes
-  let rd = Reader { rdRecorder = rc, rdScope = o.oScope, rdNames = names }
+  let rd = Reader {
+    rdRecorder = rc,
+    rdScope = o.oScope,
+    rdNames = names,
+    rdShown = routeMemo (),
+  }
   let goal = map (renderGoal names) use.suGoal
   let evidence = evidenceAt rd use
   DispatchSite {
@@ -520,13 +529,28 @@ routeEvidence rd goal RNone = NoEvidence (missingReason rd goal)
 routeEvidence _ _ (RScalar head) = BuiltIn head
 routeEvidence rd _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
   givenEvidence rd route
-routeEvidence rd goal (RKey _ word reqs sups) = match (
+routeEvidence rd goal (route@(RKey _ word reqs sups)) = match (
   omLookup word rd.rdRecorder.rcRows,
   ambiguity rd goal,
 )
   (_, Some candidates) => NoEvidence (AmbiguousInstances candidates)
   (None, None) => NoEvidence Unexplained
-  (Some row, None) => FromInstance (instanceFacts rd goal row reqs sups)
+  (Some row, None) =>
+    let shown = shownBefore rd goal route
+    FromInstance (instanceFacts rd goal row shown reqs sups)
+
+-- Whether the site's evidence has shown [route]'s dictionary for [goal], which it is now
+-- taken to have.  A dictionary is named along as many paths as its type has, so evidence
+-- that followed each would be exponential in the depth of the type.
+shownBefore : Reader -> PosedGoal -> Route -> Bool
+shownBefore rd goal route =
+  let shown = renderGoal rd.rdNames goal
+  let before = optionOr [] (routeAnswer rd.rdShown route)
+  if elem shown before then
+    True
+  else
+    noteRoute rd.rdShown route (shown :: before)
+    False
 
 missingReason : Reader -> PosedGoal -> NoEvidenceReason
 missingReason rd goal = match ambiguity rd goal
@@ -548,17 +572,21 @@ ambiguity rd goal = match selectionFor rd.rdRecorder goal
 instanceFacts : Reader ->
   PosedGoal ->
   ImplRow ->
+  Bool ->
   List Route ->
   List Route ->
   InstanceFacts
-instanceFacts rd (goal@(PosedGoal _ args)) row reqs sups =
+instanceFacts rd (goal@(PosedGoal _ args)) row shown reqs sups =
   let mctx = rd.rdRecorder.rcModule
   let (ImplRow _ _ iface _ _ _ _) = row
   InstanceFacts {
     insImpl = implFacts row,
     insCandidates = candidatesOf rd goal row,
-    insRequires = premises rd (requiredGoals mctx args row) reqs,
-    insSupers = premises rd (superGoals mctx iface args) sups,
+    insShown = shown,
+    insRequires =
+      if shown then [] else premises rd (requiredGoals mctx args row) reqs,
+    insSupers =
+      if shown then [] else premises rd (superGoals mctx iface args) sups,
   }
 
 -- The impls the selection of [row] for [goal] compared: absent where the goal's recorded

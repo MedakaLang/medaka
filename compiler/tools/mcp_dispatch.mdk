@@ -657,7 +657,9 @@ rangeText range =
 evidenceText : Sources -> Evidence -> String
 evidenceText sources (FromInstance ins) =
   let chosen = implText sources ins.insImpl
-  match ins.insCandidates
+  if ins.insShown then
+    "\{chosen}, as above"
+  else match ins.insCandidates
     None => chosen
     Some [_] => "\{chosen}, the only impl whose head matches"
     Some several =>
@@ -832,6 +834,7 @@ evidenceFields sources (FromInstance ins) =
       Some (several@(_ :: _ :: _)) =>
         [("mostSpecificOf", jArray (map (implJson sources) several))]
       _ => [])
+    ++ (if ins.insShown then [("shownAbove", JBool True)] else [])
     ++ listField "requires" (map (premiseJson sources) ins.insRequires)
     ++ listField "superinterfaces" (map (premiseJson sources) ins.insSupers)
 evidenceFields sources (FromGiven given path) = [
