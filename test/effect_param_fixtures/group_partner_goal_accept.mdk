@@ -1,0 +1,54 @@
+-- The twins of `group_partner_goal_reject.mdk` at the instance's own rows and authority.
+quietly : Unit -> <> Int
+quietly () = 7
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+via : Conv k a b => List k -> a -> b
+via ks x = conv ks x
+
+unp : (j, Unit -> <> Int) -> Int
+unp (_, f) = f ()
+
+ev n ks j = if n == 0 then unp (via ks (j, quietly)) else od (n - 1) j
+od n j = ev n [] j
+
+once () = println (od 3 True)
+
+-- A signed third member changes neither use.
+ev2 n ks j = if n == 0 then unp (via ks (j, quietly)) else od2 (n - 1) j
+od2 n j = if n > 50 then sg n j else ev2 n [] j
+
+sg : Int -> j -> Int
+sg n j = od2 n j
+
+-- The same group under a `where`.
+inWhere : Int -> Int
+inWhere m = odL m 'c'
+  where
+    evL n ks j = if n == 0 then unp (via ks (j, quietly)) else odL (n - 1) j
+    odL n j = evL n [] j
+
+-- An authority in place of an effect row.
+narrow : (j, List (String @FileRead "a/*")) -> Int
+narrow (_, names) = lengthOf names
+
+lengthOf : List a -> Int
+lengthOf [] = 0
+lengthOf (_ :: rest) = 1 + lengthOf rest
+
+wide : List (String @FileRead "a/*")
+wide = ["a/b"]
+
+ev3 n ks j = if n == 0 then narrow (via ks (j, wide)) else od3 (n - 1) j
+od3 n j = ev3 n [] j
+
+main =
+  once ()
+  println (sg 3 'c')
+  println (inWhere 3)
+  println (od3 3 'c')
