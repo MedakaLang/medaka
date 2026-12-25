@@ -34,7 +34,7 @@ import frontend.ast.{
   Ty(..), Constraint(..), TyConOrigin(..), EffAtomTy(..), effAtomSurface,
   binderDomainSurface, qualifierSource, authTermsSurface, sameTyConHead
 }
-import string.{stripPrefix}
+import string.{startsWith, stripPrefix}
 import map as IdMap
 import map.{Map}
 import support.util.{
@@ -811,9 +811,11 @@ tupleSpine t = match spineParts t
 
 -- arity a `__tupleN__` tag string names (else None) — bounded probe so a bare
 -- or PARTIAL tuple ctor never leaks the raw `__tupleN__` tag into a message.
+-- The prefix test comes first because the probe builds one tag string for each
+-- arity it tries, and nearly every name asked about is no tuple tag.
 export
 tupleTagArity : String -> Option Int
-tupleTagArity n = tupleTagArityGo n 2
+tupleTagArity n = if startsWith "__tuple" n then tupleTagArityGo n 2 else None
 
 export
 tupleTagArityGo : String -> Int -> Option Int

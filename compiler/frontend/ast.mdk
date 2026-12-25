@@ -684,13 +684,17 @@ sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 sameTyConHead n1 o1 n2 o2 = n1 == n2 && not (tyConIdsConflict o1 o2)
 
 -- True iff BOTH origins are identities and they name DIFFERENT declarations.
--- The `_ => False` arm is absence-makes-no-claim, derived above; it is written
--- as an explicit pair match rather than a guard so that a reader sees the two
--- absent cases collapse into one answer on purpose.
+-- The last clause is absence-makes-no-claim, derived above: an origin
+-- `identOriginOf` refuses (`OriginUnresolved`, `OriginModule ""`) conflicts with
+-- nothing.  The clauses read the origins directly: this runs on every
+-- comparison of two type heads, and comparing two `identOriginOf` results
+-- builds four cells a call.
 tyConIdsConflict : TyConOrigin -> TyConOrigin -> Bool
-tyConIdsConflict o1 o2 = match (identOriginOf o1, identOriginOf o2)
-  (Some i1, Some i2) => i1 /= i2
-  _ => False
+tyConIdsConflict OriginBuiltin (OriginModule mid) = mid /= ""
+tyConIdsConflict (OriginModule mid) OriginBuiltin = mid /= ""
+tyConIdsConflict (OriginModule m1) (OriginModule m2) =
+  m1 /= "" && m2 /= "" && m1 /= m2
+tyConIdsConflict _ _ = False
 
 public export data Ty =
   -- `tyConOrigin` is the #1110 identity carrier described above; it is stripped

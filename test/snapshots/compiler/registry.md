@@ -1,5 +1,5 @@
 # META
-source_lines=1560
+source_lines=1556
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -160,7 +160,7 @@ import support.ordmap.{
   omInsert,
   omLookup,
 }
-import support.util.{lenKey, listLen, joinWith, filterList, contains}
+import support.util.{lenKey, lenKey4, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
 import map.{Map, entries, get, insert, has, delete, size, mapWithKey}
 
@@ -195,10 +195,7 @@ originModuleOf origin = identOriginFold "" (m => m) origin
 export
 identKey : Ident -> String
 identKey (Ident ns origin name) =
-  lenKey (nsTag ns)
-    ++ lenKey (originTag origin)
-    ++ lenKey (originModuleOf origin)
-    ++ lenKey name
+  lenKey4 (nsTag ns) (originTag origin) (originModuleOf origin) name
 
 -- The `TabKey` renderer — `TkIdent` is `identKey` verbatim, so an
 -- identity-bearing key renders exactly as it did before A-2.4 widened
@@ -224,8 +221,7 @@ identKey (Ident ns origin name) =
 -- module id, forbidden or otherwise.
 tabKeyRender : TabKey -> String
 tabKeyRender (TkIdent ident) = identKey ident
-tabKeyRender (TkBare ns name) =
-  lenKey (nsTag ns) ++ lenKey "bare" ++ lenKey "" ++ lenKey name
+tabKeyRender (TkBare ns name) = lenKey4 (nsTag ns) "bare" "" name
 
 -- A tuple of keys, rendered by plain concatenation, and the one `regKeyRender`
 -- calls.  Injective on its own: each element contributes exactly four
@@ -1566,7 +1562,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "Ident" true) (mem "IdentOrigin" false) (mem "TyConOrigin" true) (mem "identOriginOf" false) (mem "identOriginFold" false) (mem "identOriginBuiltin" false) (mem "mkIdent" false) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "tabKeyEq" false) (mem "lookupTab" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lenKey4" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1583,10 +1579,10 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "originModuleOf" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
 (DFunDef false "originModuleOf" ((PVar "origin")) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString ""))) (ELam ((PVar "m")) (EVar "m"))) (EVar "origin")))
 (DTypeSig true "identKey" (TyFun (TyCon "Ident") (TyCon "String")))
-(DFunDef false "identKey" ((PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EApp (EVar "nsTag") (EVar "ns"))) (EApp (EVar "lenKey") (EApp (EVar "originTag") (EVar "origin")))) (EApp (EVar "lenKey") (EApp (EVar "originModuleOf") (EVar "origin")))) (EApp (EVar "lenKey") (EVar "name"))))
+(DFunDef false "identKey" ((PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name"))) (EApp (EApp (EApp (EApp (EVar "lenKey4") (EApp (EVar "nsTag") (EVar "ns"))) (EApp (EVar "originTag") (EVar "origin"))) (EApp (EVar "originModuleOf") (EVar "origin"))) (EVar "name")))
 (DTypeSig false "tabKeyRender" (TyFun (TyCon "TabKey") (TyCon "String")))
 (DFunDef false "tabKeyRender" ((PCon "TkIdent" (PVar "ident"))) (EApp (EVar "identKey") (EVar "ident")))
-(DFunDef false "tabKeyRender" ((PCon "TkBare" (PVar "ns") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EApp (EVar "nsTag") (EVar "ns"))) (EApp (EVar "lenKey") (ELit (LString "bare")))) (EApp (EVar "lenKey") (ELit (LString "")))) (EApp (EVar "lenKey") (EVar "name"))))
+(DFunDef false "tabKeyRender" ((PCon "TkBare" (PVar "ns") (PVar "name"))) (EApp (EApp (EApp (EApp (EVar "lenKey4") (EApp (EVar "nsTag") (EVar "ns"))) (ELit (LString "bare"))) (ELit (LString ""))) (EVar "name")))
 (DTypeSig true "tabKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyCon "String")))
 (DFunDef false "tabKeys" ((PVar "keys")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "tabKeyRender")) (EVar "keys"))))
 (DTypeSig false "ordKey" (TyFun (TyCon "Int") (TyCon "String")))
@@ -1843,7 +1839,7 @@ headU = HkDecl (TkBare NsType "Box")
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "Ident" true) (mem "IdentOrigin" false) (mem "TyConOrigin" true) (mem "identOriginOf" false) (mem "identOriginFold" false) (mem "identOriginBuiltin" false) (mem "mkIdent" false) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "tabKeyEq" false) (mem "lookupTab" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lenKey4" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "get" false) (mem "insert" false) (mem "has" false) (mem "delete" false) (mem "size" false) (mem "mapWithKey" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1860,10 +1856,10 @@ headU = HkDecl (TkBare NsType "Box")
 (DTypeSig false "originModuleOf" (TyFun (TyCon "IdentOrigin") (TyCon "String")))
 (DFunDef false "originModuleOf" ((PVar "origin")) (EApp (EApp (EApp (EVar "identOriginFold") (ELit (LString ""))) (ELam ((PVar "m")) (EVar "m"))) (EVar "origin")))
 (DTypeSig true "identKey" (TyFun (TyCon "Ident") (TyCon "String")))
-(DFunDef false "identKey" ((PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EApp (EVar "nsTag") (EVar "ns"))) (EApp (EVar "lenKey") (EApp (EVar "originTag") (EVar "origin")))) (EApp (EVar "lenKey") (EApp (EVar "originModuleOf") (EVar "origin")))) (EApp (EVar "lenKey") (EVar "name"))))
+(DFunDef false "identKey" ((PCon "Ident" (PVar "ns") (PVar "origin") (PVar "name"))) (EApp (EApp (EApp (EApp (EVar "lenKey4") (EApp (EVar "nsTag") (EVar "ns"))) (EApp (EVar "originTag") (EVar "origin"))) (EApp (EVar "originModuleOf") (EVar "origin"))) (EVar "name")))
 (DTypeSig false "tabKeyRender" (TyFun (TyCon "TabKey") (TyCon "String")))
 (DFunDef false "tabKeyRender" ((PCon "TkIdent" (PVar "ident"))) (EApp (EVar "identKey") (EVar "ident")))
-(DFunDef false "tabKeyRender" ((PCon "TkBare" (PVar "ns") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EApp (EVar "nsTag") (EVar "ns"))) (EApp (EVar "lenKey") (ELit (LString "bare")))) (EApp (EVar "lenKey") (ELit (LString "")))) (EApp (EVar "lenKey") (EVar "name"))))
+(DFunDef false "tabKeyRender" ((PCon "TkBare" (PVar "ns") (PVar "name"))) (EApp (EApp (EApp (EApp (EVar "lenKey4") (EApp (EVar "nsTag") (EVar "ns"))) (ELit (LString "bare"))) (ELit (LString ""))) (EVar "name")))
 (DTypeSig true "tabKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyCon "String")))
 (DFunDef false "tabKeys" ((PVar "keys")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "tabKeyRender")) (EVar "keys"))))
 (DTypeSig false "ordKey" (TyFun (TyCon "Int") (TyCon "String")))

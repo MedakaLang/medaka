@@ -1,9 +1,11 @@
 import test.{
-  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectAtMost
+  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectAtMost,
+  expectTrue, expectFalse
 }
 import frontend.ast.{
   TyConOrigin(..), Pat(..), RecPatField(..), Ty(..), Lit(..), noDeclLoc,
-  noBinderId, patBoundNames, patBindings, recFieldBindings
+  noBinderId, patBoundNames, patBindings, recFieldBindings, identOriginOf,
+  tyConIdsConflict
 }
 
 name : String -> Pat
@@ -76,3 +78,43 @@ test "pattern names keep empty and single-variable allocation small" =
     expectAtMost 4096.0 emptyBytes,
     expectAtMost 8192.0 leafBytes,
   ]
+
+conflictByIdentity : TyConOrigin -> TyConOrigin -> Bool
+conflictByIdentity a b = match (identOriginOf a, identOriginOf b)
+  (Some i1, Some i2) => i1 /= i2
+  _ => False
+
+originPairs : List (TyConOrigin, TyConOrigin)
+originPairs =
+  let origins = [
+    OriginUnresolved,
+    OriginBuiltin,
+    OriginModule "",
+    OriginModule "a",
+    OriginModule "b",
+  ]
+  fold (acc a => fold (acc2 b => (a, b) :: acc2) acc origins) [] origins
+
+test "two type head origins conflict exactly when both are identities and differ" = expectAll
+  [
+    expectEqual
+      (map ((a, b) => conflictByIdentity a b) originPairs)
+      (map ((a, b) => tyConIdsConflict a b) originPairs),
+    expectTrue (tyConIdsConflict OriginBuiltin (OriginModule "a")),
+    expectTrue (tyConIdsConflict (OriginModule "a") (OriginModule "b")),
+    expectFalse (tyConIdsConflict (OriginModule "a") (OriginModule "a")),
+    expectFalse (tyConIdsConflict (OriginModule "") (OriginModule "a")),
+    expectFalse (tyConIdsConflict OriginUnresolved OriginBuiltin),
+  ]
+
+countConflicts : TyConOrigin -> TyConOrigin -> Int -> Int
+countConflicts a b n = go n 0
+  where
+    go 0 count = count
+    go k count = go (k - 1) (if tyConIdsConflict a b then count + 1 else count)
+
+test "comparing two type head origins builds no identities" =
+  let before = allocBytes ()
+  let conflicts = countConflicts (OriginModule "a") (OriginModule "b") 4096
+  let bytes = allocBytes () - before
+  expectAll [expectEqual 4096 conflicts, expectAtMost 4096.0 bytes]
