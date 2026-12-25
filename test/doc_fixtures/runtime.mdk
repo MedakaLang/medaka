@@ -1,12 +1,10 @@
--- runtime.mdk — S-doc-surface-truth hole (c) probe.  NOT `stdlib/runtime.mdk`;
--- it lives here to prove `preludeOnlyModule` keys on the DERIVED module name
--- ("runtime"), not on the stdlib path — the same name-keyed shape as
--- `excludedLibraryModule`.
+-- runtime.mdk: a project's module named as the stdlib's catalog of host externs is.
+-- The name alone makes it no catalog: its page has no banner, and an unexported
+-- `extern` stays off it, as off any module's page.
 
--- | A bare (unexported) extern.  Documented anyway: in a prelude-only module
---   `export` status is meaningless, because nothing can import the module.
+-- | Unexported here, so this must NOT appear on the page.
 extern probeUnexported : Int -> Int
 
--- | An exported extern.  Documented in every module, exception or not.
+-- | An exported extern.  Documented in every module.
 export
 extern probeExported : Int -> Int
