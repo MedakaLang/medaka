@@ -1,5 +1,5 @@
 # META
-source_lines=1391
+source_lines=1389
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -562,22 +562,22 @@ fieldOwnerNames mctx fname =
     mctx
     (sortUniqS (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value)))
 
--- #1597, and it fails open twice over — deliberately, because the owner half of
--- the seed is the LOUD one (zero owners ⇒ `undeclaredFieldMsg`, exit 1), so a filter
--- that could empty a non-empty owner set would convert a silent-wrongness family into
--- a false-reject one.
---   1. An owner key the index does not know is KEPT.  Locally minted keys (mangled
---      re-registrations, `where`-scoped records, the flat/single-file driver where
---      `buildDeclEnvs` never ran) have no `deOwnerModules` row and therefore no vote
---      to lose.
---   2. If the filter would remove EVERY owner, the UNFILTERED list is returned.
--- So this predicate can only ever collapse a spurious AMBIGUITY down towards the
--- reader's own candidates; no program that resolved before can stop resolving here.
+-- #1597: an owner the reading module has no import path to has no vote, for a
+-- field or against one.  It can give a receiver no value of its type, and a
+-- module's check may not turn on what else the program loads: a vote of an
+-- unreached owner made a module with an unsigned `r.f` pass or fail by the
+-- modules checked before it.  Two things are kept:
+--   1. An owner key the index does not know.  Locally minted keys (mangled
+--      re-registrations, `where`-scoped records) have no `deOwnerModules` row.
+--   2. Every owner, when the module has no reach row at all (`deReach` misses:
+--      the flat driver, where `buildDeclEnvs` never ran).  Nothing is known
+--      there, so nothing is filtered.
 fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachFilter mctx owners =
-  match filterList (fieldOwnerReachable mctx) owners
-    [] => owners
-    kept => kept
+  if omSize mctx.mcCells.fieldOwnerReachRef.value == 0 then
+    owners
+  else
+    filterList (fieldOwnerReachable mctx) owners
 
 fieldOwnerReachable : ModuleCtx -> String -> Bool
 fieldOwnerReachable mctx key =
@@ -914,15 +914,13 @@ declsKeyed mctx k = match spCandsOf k mctx.mcCells.recordPopRef.value
   [] => toList (pairRecordByName mctx k)
   cands => map (c => (k, recordCandInfo c)) cands
 
--- Same fail-open shape as `fieldOwnerReachFilter`: a declaration whose module is
--- unknown is kept, and a filter that would remove every candidate removes none.
+-- `fieldOwnerReachFilter` over declarations: one whose module is unknown is
+-- kept, and so is every one when the module has no reach row
+-- (`fieldDeclReachable`).
 fieldDeclReachFilter : ModuleCtx ->
   List (String, RecordInfo) ->
   List (String, RecordInfo)
-fieldDeclReachFilter mctx cands =
-  match filterList (fieldDeclReachable mctx) cands
-    [] => cands
-    kept => kept
+fieldDeclReachFilter mctx cands = filterList (fieldDeclReachable mctx) cands
 
 fieldDeclReachable : ModuleCtx -> (String, RecordInfo) -> Bool
 fieldDeclReachable mctx (_, ri) = match recordOwnerModule ri
@@ -1480,7 +1478,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "fieldOwnerNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value"))))))
 (DTypeSig false "fieldOwnerReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners")) (arm (PList) () (EVar "owners")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (ELit (LInt 0))) (EVar "owners") (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners"))))
 (DTypeSig false "fieldOwnerReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "fieldOwnerReachable" ((PVar "mctx") (PVar "key")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerModulesRef") "value")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mids")) () (EApp (EApp (EVar "fieldOwnerAnyReachable") (EVar "mctx")) (EVar "mids")))))
 (DTypeSig false "fieldOwnerAnyReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
@@ -1532,7 +1530,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "declsKeyed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
 (DFunDef false "declsKeyed" ((PVar "mctx") (PVar "k")) (EMatch (EApp (EApp (EVar "spCandsOf") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")) (arm (PList) () (EApp (EVar "toList") (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "k")))) (arm (PVar "cands") () (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "k") (EApp (EVar "recordCandInfo") (EVar "c"))))) (EVar "cands")))))
 (DTypeSig false "fieldDeclReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
-(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")) (arm (PList) () (EVar "cands")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")))
 (DTypeSig false "fieldDeclReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))
 (DFunDef false "fieldDeclReachable" ((PVar "mctx") (PTuple PWild (PVar "ri"))) (EMatch (EApp (EVar "recordOwnerModule") (EVar "ri")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mid")) () (EBlock (DoLet false false (PVar "reach") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "omSize") (EVar "reach")) (ELit (LInt 0))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "reach"))))))))
 (DTypeSig false "fieldDeclTypeKey" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
@@ -1688,7 +1686,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "fieldOwnerNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value"))))))
 (DTypeSig false "fieldOwnerReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners")) (arm (PList) () (EVar "owners")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (ELit (LInt 0))) (EVar "owners") (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners"))))
 (DTypeSig false "fieldOwnerReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "fieldOwnerReachable" ((PVar "mctx") (PVar "key")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerModulesRef") "value")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mids")) () (EApp (EApp (EVar "fieldOwnerAnyReachable") (EVar "mctx")) (EVar "mids")))))
 (DTypeSig false "fieldOwnerAnyReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
@@ -1740,7 +1738,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "declsKeyed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
 (DFunDef false "declsKeyed" ((PVar "mctx") (PVar "k")) (EMatch (EApp (EApp (EVar "spCandsOf") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")) (arm (PList) () (EApp (EMethodRef "toList") (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "k")))) (arm (PVar "cands") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "k") (EApp (EVar "recordCandInfo") (EVar "c"))))) (EVar "cands")))))
 (DTypeSig false "fieldDeclReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
-(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")) (arm (PList) () (EVar "cands")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")))
 (DTypeSig false "fieldDeclReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))
 (DFunDef false "fieldDeclReachable" ((PVar "mctx") (PTuple PWild (PVar "ri"))) (EMatch (EApp (EVar "recordOwnerModule") (EVar "ri")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mid")) () (EBlock (DoLet false false (PVar "reach") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "omSize") (EVar "reach")) (ELit (LInt 0))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "reach"))))))))
 (DTypeSig false "fieldDeclTypeKey" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))

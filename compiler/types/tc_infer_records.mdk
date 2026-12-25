@@ -558,22 +558,22 @@ fieldOwnerNames mctx fname =
     mctx
     (sortUniqS (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value)))
 
--- #1597, and it fails open twice over — deliberately, because the owner half of
--- the seed is the LOUD one (zero owners ⇒ `undeclaredFieldMsg`, exit 1), so a filter
--- that could empty a non-empty owner set would convert a silent-wrongness family into
--- a false-reject one.
---   1. An owner key the index does not know is KEPT.  Locally minted keys (mangled
---      re-registrations, `where`-scoped records, the flat/single-file driver where
---      `buildDeclEnvs` never ran) have no `deOwnerModules` row and therefore no vote
---      to lose.
---   2. If the filter would remove EVERY owner, the UNFILTERED list is returned.
--- So this predicate can only ever collapse a spurious AMBIGUITY down towards the
--- reader's own candidates; no program that resolved before can stop resolving here.
+-- #1597: an owner the reading module has no import path to has no vote, for a
+-- field or against one.  It can give a receiver no value of its type, and a
+-- module's check may not turn on what else the program loads: a vote of an
+-- unreached owner made a module with an unsigned `r.f` pass or fail by the
+-- modules checked before it.  Two things are kept:
+--   1. An owner key the index does not know.  Locally minted keys (mangled
+--      re-registrations, `where`-scoped records) have no `deOwnerModules` row.
+--   2. Every owner, when the module has no reach row at all (`deReach` misses:
+--      the flat driver, where `buildDeclEnvs` never ran).  Nothing is known
+--      there, so nothing is filtered.
 fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachFilter mctx owners =
-  match filterList (fieldOwnerReachable mctx) owners
-    [] => owners
-    kept => kept
+  if omSize mctx.mcCells.fieldOwnerReachRef.value == 0 then
+    owners
+  else
+    filterList (fieldOwnerReachable mctx) owners
 
 fieldOwnerReachable : ModuleCtx -> String -> Bool
 fieldOwnerReachable mctx key =
@@ -910,15 +910,13 @@ declsKeyed mctx k = match spCandsOf k mctx.mcCells.recordPopRef.value
   [] => toList (pairRecordByName mctx k)
   cands => map (c => (k, recordCandInfo c)) cands
 
--- Same fail-open shape as `fieldOwnerReachFilter`: a declaration whose module is
--- unknown is kept, and a filter that would remove every candidate removes none.
+-- `fieldOwnerReachFilter` over declarations: one whose module is unknown is
+-- kept, and so is every one when the module has no reach row
+-- (`fieldDeclReachable`).
 fieldDeclReachFilter : ModuleCtx ->
   List (String, RecordInfo) ->
   List (String, RecordInfo)
-fieldDeclReachFilter mctx cands =
-  match filterList (fieldDeclReachable mctx) cands
-    [] => cands
-    kept => kept
+fieldDeclReachFilter mctx cands = filterList (fieldDeclReachable mctx) cands
 
 fieldDeclReachable : ModuleCtx -> (String, RecordInfo) -> Bool
 fieldDeclReachable mctx (_, ri) = match recordOwnerModule ri
