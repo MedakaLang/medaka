@@ -79,6 +79,7 @@ import support.ordmap.{
   OrdMap, omLookup, omEmpty, omHasKey, omInsert, omKeys, omSize, omFromNames,
   omFromPairs
 }
+import backend.emit_support.{eagerReachMap}
 import backend.emit_plan.{
   EmitPlan(..),
   ReachUnits(..),
@@ -121,8 +122,8 @@ program binds =
 planOf : List CBind -> EmitPlan
 planOf binds = buildEmitPlan LlvmBackend PreludeFreeRuntime (program binds)
 
-reachOf : String -> EmitPlan -> List String
-reachOf n plan = match omLookup n plan.eagerReach
+reachOf : String -> List CBind -> List String
+reachOf n binds = match omLookup n (eagerReachMap binds)
   Some rs => rs
   None => ["<no entry>"]
 
@@ -139,8 +140,8 @@ mixed = [
 ]
 
 test "a global's eager reach lists the value globals it reads" = expectAll [
-  labelFail "a reaches nothing" (expectEqual [] (reachOf "a" (planOf mixed))),
-  labelFail "b reaches a" (expectEqual ["a"] (reachOf "b" (planOf mixed))),
+  labelFail "a reaches nothing" (expectEqual [] (reachOf "a" mixed)),
+  labelFail "b reaches a" (expectEqual ["a"] (reachOf "b" mixed)),
 ]
 
 test "the plan carries the source-order module order, and refuses an untyped value cycle" =
@@ -163,10 +164,8 @@ test "the plan carries the source-order module order, and refuses an untyped val
   ]
 
 test "a cycle's members share one reach set" = expectAll [
-  labelFail
-    "x reaches y and x"
-    (hasAll ["x", "y"] (reachOf "x" (planOf mixed))),
-  labelFail "y reaches y and x" (hasAll ["x", "y"] (reachOf "y" (planOf mixed))),
+  labelFail "x reaches y and x" (hasAll ["x", "y"] (reachOf "x" mixed)),
+  labelFail "y reaches y and x" (hasAll ["x", "y"] (reachOf "y" mixed)),
 ]
 
 test "the plan carries the target it was built with" = expectAll [
@@ -879,22 +878,11 @@ test "wasm reach keeps a dispatch-only impl and its value global, drops the rest
     labelFail
       "reached Core validates"
       (expectEqual [] (validateGlobalInit reached plan.globalInit)),
-    labelFail
-      "dead has no eagerReach entry"
-      (expectEqual ["<no entry>"] (reachOf "dead" plan)),
-    labelFail
-      "g has an eagerReach entry"
-      (expectNotEqual (reachOf "g" plan) ["<no entry>"]),
   ]
 
 test "an unreached plan reports no reach and keeps every unit" =
   let plan = buildEmitPlan WasmBackend PreludeFreeRuntime reachProgram
-  expectAll [
-    labelFail "no wasmOnlyReach" (expectTrue (isNone plan.wasmOnlyReach)),
-    labelFail
-      "dead keeps its eagerReach entry"
-      (expectNotEqual (reachOf "dead" plan) ["<no entry>"]),
-  ]
+  expectTrue (isNone plan.wasmOnlyReach)
 
 -- ── TRMC verdict and dispatch groups ────────────────────────────────────────
 

@@ -27,6 +27,7 @@ backend.extern_catalog
 backend.extern_requirements
 backend.global_plan
 backend.impl_groups
+backend.let_group_uses
 backend.llvm_emit
 backend.llvm_preamble
 backend.llvm_symbol_names

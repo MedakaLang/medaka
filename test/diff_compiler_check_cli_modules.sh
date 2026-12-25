@@ -1881,7 +1881,7 @@ fi
 # `Same` with a method spelled `sizeOf`, both with an impl at the SAME head
 # tycon (`Int`) but different bodies (+1 vs +100). The runtime-dict dispatcher
 # the emitter builds for `sizeOf` was shared by both interfaces' call sites, and
-# `implsOf`/`filterTagged` (compiler/backend/llvm_emit.mdk) filtered candidate
+# `siteImpls` (compiler/backend/llvm_emit.mdk) filtered candidate
 # impls by method name alone, dropping the `iface` field — so whichever impl's
 # arm was emitted first (import-order-dependent) won regardless of which
 # interface the call site's dict actually denoted. It has since drained

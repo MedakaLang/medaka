@@ -254,7 +254,7 @@ build_one matchtuple && check_probe matchtuple matchtuple 2000000
 
 # DIRECT-CALL ESCAPES (#2241 end-of-sprint review finding): a where-bound
 # saturated-only-LOOKING local function that escapes via one of the four
-# non-saturated occurrences satOnlyUses must reject — passed as an argument,
+# non-saturated occurrences closureUses must note — passed as an argument,
 # returned, partially applied, over-applied — so each must still route
 # through the historical indirect path, never #2241's direct-call
 # optimization.

@@ -17,6 +17,8 @@ import backend.llvm_emit.{
   mergedUnitFacts,
   encodeUnitFacts,
   decodeUnitFacts,
+  MethodImpls(..),
+  methodImplsOf,
 }
 
 -- [facts] through the codec, or `None` when decoding fails or the decoded value
@@ -265,4 +267,28 @@ test "merged facts take the later unit's row for a name two units hold" =
     expectEqual
       (encodeUnitFacts noUnitFacts)
       (encodeUnitFacts (mergedUnitFacts [])),
+  ]
+
+test "a method's impl entries drop an earlier duplicate, in both readings" =
+  let entry key mark =
+    CImplEntry
+      "size"
+      mark
+      1
+      (CImplTagged
+        "Int"
+        key
+        "Sized"
+        (ImplSym "Int" "" "")
+        []
+        [PWild]
+        (CLit (LInt mark)))
+  let mark (CImplEntry _ n _ _) = n
+  let impls = methodImplsOf [entry "k1" 3, entry "k2" 2, entry "k1" 1]
+  let atKey key = map (map mark) (omLookup key impls.byKey)
+  expectAll [
+    expectEqual [2, 3] (map mark impls.inOrder),
+    expectEqual (Some [3]) (atKey "k1"),
+    expectEqual (Some [2]) (atKey "k2"),
+    expectEqual None (atKey "k3"),
   ]
