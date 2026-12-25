@@ -1,0 +1,13 @@
+-- The same head with a name in the slot covers every index, and the method's
+-- result keeps the index of what it was given.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+interface First t where
+  first : t -> String
+
+impl First (List (Dir p Int)) where
+  first xs = match xs
+    (Dir s _) :: _ => s
+    [] => "none"
+
+main = println (first [Dir "a/x" 1])

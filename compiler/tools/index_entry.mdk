@@ -28,7 +28,7 @@ import tools.index_wire.{
   getNatural,
   getOption,
   getText,
-  newReader,
+  newReaderBelow,
   newWriter,
   putBool,
   putInt,
@@ -37,7 +37,7 @@ import tools.index_wire.{
   putOption,
   putText,
   refuse,
-  written,
+  writtenBelow,
 }
 import tools.packed_index.{FilePack, getPack, putPack}
 import tools.refindex.{
@@ -100,10 +100,13 @@ endMark = 7
 -- # An entry
 
 -- The entry of the file [path] for the scope [scope], or None when one of its
--- texts cannot be written: a path or a name with a line break in it.
+-- texts cannot be written: a path or a name with a line break in it.  With a
+-- directory [top] the paths below it are written for any checkout to read as its
+-- own (`tools/index_wire.mdk`, `writtenBelow`); with an empty one they are as they
+-- are.
 export
-encodeEntry : String -> String -> Held -> Extra -> Option Bytes.Bytes
-encodeEntry scope path held extra =
+encodeEntry : String -> String -> String -> Held -> Extra -> Option Bytes.Bytes
+encodeEntry top scope path held extra =
   let w = newWriter ()
   putNatural formatMark w
   putText scope w
@@ -113,19 +116,25 @@ encodeEntry scope path held extra =
   putIndexed held.hdIndexed w
   putExtra extra w
   putNatural endMark w
-  map (body => Bytes.concat [body, Sha256Fast.digest body]) (written w)
+  map (body => Bytes.concat [body, Sha256Fast.digest body]) (writtenBelow top w)
 
 -- The bytes of a SHA-256.
 sealSize : Int
 sealSize = 32
 
--- What `encodeEntry scope path` wrote of a text whose digest is [text], from
--- [bytes]; None for any other bytes.
+-- What `encodeEntry` wrote for the scope [scope] of a text whose digest is [text],
+-- in the file that is [path] below this reader's [top], from [bytes]; None for any
+-- other bytes.
 export
-decodeEntry : String -> String -> String -> Bytes.Bytes -> Option (Held, Extra)
-decodeEntry scope path text bytes =
+decodeEntry : String ->
+  String ->
+  String ->
+  String ->
+  Bytes.Bytes ->
+  Option (Held, Extra)
+decodeEntry top scope path text bytes =
   let (body, seal) = Bytes.splitAt (Bytes.length bytes - sealSize) bytes
-  let r = newReader body
+  let r = newReaderBelow top body
   if Bytes.length bytes < sealSize
     || Sha256Fast.digest body /= seal
     || getNatural r /= formatMark

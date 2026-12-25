@@ -217,6 +217,60 @@ test "a row at a row-kinded argument position is kept" =
     expectEqual ["Box <Stdout> Int"] (rendered src),
   ]
 
+partialRow : String
+partialRow =
+  """
+    data Box (e : Effect) a = Mk (Unit -> <e> a)
+    data Wr f a = Wr (f a)
+    x : Wr (Box <Stdout>) Int
+    """
+
+-- A data type applied to fewer arguments than it has parameters is a type of
+-- higher kind; each argument it does take is read at its parameter's kind.
+test "a partial application keeps a row and an authority at their parameters' kinds" = expectEach
+  [
+    ("a row", expectEqual [] (srcCodes partialRow)),
+    (
+      "a row as it is read",
+      expectEqual ["Wr (Box <Stdout>) Int"] (rendered partialRow),
+    ),
+    (
+      "an authority",
+      expectEqual
+        []
+        (srcCodes
+          """
+        data Dir (p : Authority FileRead) a = Dir (String @p) a
+        data Wr f a = Wr (f a)
+        x : Wr (Dir "a/*") Int
+        x = Wr (Dir "a/x" 3)
+        """),
+    ),
+    (
+      "an ordinary type at the row parameter",
+      expectEqual
+        ["T-EFFECT-KIND-MISMATCH"]
+        (srcCodes
+          """
+        data Box (e : Effect) a = Mk (Unit -> <e> a)
+        data Wr f a = Wr (f a)
+        x : Wr (Box String) Int
+        """),
+    ),
+  ]
+
+test "an impl head may be a partial application with a written row" =
+  expectEqual
+    []
+    (srcCodes
+      """
+    data Box (e : Effect) a = Mk (Unit -> <e> a)
+    interface Run f where
+      run : f a -> <Stdout> a
+    impl Run (Box <Stdout>) where
+      run (Mk t) = t ()
+    """)
+
 -- ── aliases and their arguments ───────────────────────────────────────────
 
 test "a nullary alias expands to its right-hand side, through alias chains" = expectEach

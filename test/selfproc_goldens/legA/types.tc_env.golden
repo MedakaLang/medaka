@@ -9,6 +9,7 @@ anyArgMentions : List String -> List Ty -> Bool
 anyKRow : List Kind -> Bool
 anyMisfit : (TyConOrigin -> String -> Option (List Kind)) -> List (Option Kind) -> List Mono -> Bool
 anySlotIsRow : Int -> List (List Ty, List String) -> Bool
+appliedKinds : Map String (List (TabKey, List Kind)) -> TabKey -> List a -> Option (List Kind)
 argHeadVar : Ty -> List String
 argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
 bindingDeclared : TcEnv -> String -> Option CDeclared

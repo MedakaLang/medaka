@@ -113,8 +113,8 @@ emitFirst texts mods part =
     Some found if nothingChanged found =>
       emitRecorded dir found
       True
-    Some found =>
-      attemptPart found (_ => part (partEntryText found) (partTail dir found))
+    Some found => attemptPart dir found (wider =>
+      part (partEntryText wider) (partTail dir wider))
 
 -- The emit tail of the part of [plan]: its changed units, lowered against the
 -- record.

@@ -750,8 +750,16 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
 A compiler that starts in a project indexes every file of it before it can answer
 about a name: about 10 seconds in `compiler/`. That is paid by the first call of a
 session and by the first call after an idle stop. So a compiler keeps what it made of
-each file in the project, under `.medaka/mcp-index/`, and the next one to start there
-reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
+each file, and the next one to start reads it and indexes only what changed: about 2
+seconds in `compiler/`.
+
+- **A repository has one store for all its checkouts**, in the directory they share:
+  `.git/medaka-mcp-index/` of the main checkout. An entry names its files below the
+  checkout, whatever directory that is, so a worktree made a moment ago reads what
+  the others wrote of every file whose text it shares, and indexes the files it
+  changed. A file two checkouts have different texts of is kept as the one that
+  wrote it last has it, so each indexes that file when it starts. A project in no
+  repository keeps its store in its own directory, under `.medaka/mcp-index/`.
 
 - **An answer from the store is the answer a compiler that reads no store gives.** An
   entry is used again under the rule a running compiler uses for what it holds in
@@ -783,8 +791,11 @@ reads it and indexes only what changed: about 1.5 seconds in `compiler/`.
   store.
 - A project with fewer than 32 files of its own has no store: indexing it takes less
   than a second.
-- The store of `compiler/` is about 40 MB. `.medaka/` is in `.gitignore`, and the
-  directory can be removed at any time.
+- The store of `compiler/` is about 40 MB for one compiler. A repository's store
+  keeps, for each project, what the six compilers that used it last wrote, where
+  compilers differ when their index code does; the rest is removed by the next to
+  start. Git does not read the directory, and it can be removed at any time, as
+  `.medaka/` can.
 
 | Setting | Meaning |
 | --- | --- |

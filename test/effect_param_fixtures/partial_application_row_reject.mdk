@@ -1,0 +1,27 @@
+-- The row and the authority of a partial application are held as those of a
+-- saturated one are.
+data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+data Wr f a = Wr (f a)
+
+force : Wr (Lz e) a -> <e> a
+force (Wr (Lz t)) = t ()
+
+w : Wr (Lz <Stdout>) Int
+w = Wr (Lz (_ => let _ = putStrLn "forced" in 3))
+
+quiet : Unit -> <> Int
+quiet () = force w
+
+d : Wr (Dir "a/*") Int
+d = Wr (Dir "b/x" 4)
+
+interface Run f where
+  run : f a -> <Stdout> a
+
+impl Run (Lz e) where
+  run (Lz t) = t ()
+
+main = println 1

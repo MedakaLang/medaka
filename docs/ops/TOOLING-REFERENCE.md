@@ -37,7 +37,14 @@ bodies, to constants, or to signatures and import lists that no other module's
 source names,
 the builder lowers the edited modules from a check of what they import, against
 the record its last emission left in the unit store, and says so in a `units:`
-line; `MEDAKA_UNIT_PART=0` makes it check the whole program again. A tree with
+line; a module that read what an edited one tells otherwise is lowered with it
+and named in that line. `MEDAKA_UNIT_PART=0` makes it check the whole program
+again. An emission of the whole program over a store that holds a record of it
+says why the record was not enough (`units: the whole program is emitted: ...`),
+how many units have another key than at the last emission, and which modules
+have another source or another interface digest; each emission also leaves
+those lines, its seconds and its tree in `$MEDAKA_SCRATCH/medaka-build-notes`,
+which is where to look for what real builds lower and why. A tree with
 no builder takes one from the build cache when a build of `main`'s sources
 stored it. How fast a one-stage build is depends on its builder, so a change
 that makes the compiler build faster raises `BUILDER_GENERATION` in

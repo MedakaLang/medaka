@@ -1,0 +1,37 @@
+warm/warm rc=0 | 
+nochange/stat rc=0 3.86 G 1.1 s | units: no module changed since the last emission
+== e3 body of a small function many units call (maxI)
+e3/stat rc=0 23.71 G 7.0 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 5
+e3.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read what moved and are lowered again, and no other unit is
+== e7 a small function grows past the limit (maxI)
+e7/stat rc=0 23.75 G 7.3 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 5
+e7.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read what moved and are lowered again, and no other unit is
+== e8 a small exported function comes to call a private one
+e8/stat rc=0 37.56 G 10.6 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+  units lowered: 5
+e8.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read what moved and are lowered again, and no other unit is
+== v2 the body of an exported value five modules name (testFileSuffix)
+v2/stat rc=0 48.38 G 14.9 s | 
+  units lowered: 5
+v2.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== v4 a value's body stops being a value (a call)
+v4/stat rc=0 48.38 G 13.2 s | 
+  units lowered: 5
+v4.full/full rc=0 | 
+  same as from nothing: 460 units and the entry
+== s1 back and forth: e3, then the base again, over the same stores
+s1a/stat rc=0 23.71 G 6.4 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read what moved and are lowered again, and no other unit is
+s1b/cont rc=0 17.59 G 4.5 s | units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, typ
+units: support.util changed since the last emission; backend.wasm_emit, frontend.resolve, tools.gate_pack, types.invocation_basis read what moved and are lowered again, and no other unit is
+  back at the base keys
+ 14:27:47 up 68 days, 14:16,  7 users,  load average: 21.81, 24.41, 19.81

@@ -1,0 +1,31 @@
+-- An impl head writes an authority index nowhere: not at its top, and not
+-- under a list, a tuple, an arrow, another data type or a type applied in
+-- part.  The instance is chosen with every index erased, so a written index
+-- would bound nothing.
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+data Ev (k : Authority Env) = Ev (String @k)
+
+data Wr a = Wr a
+
+data Ap f a = Ap (f a)
+
+interface Sz t where
+  sz : t -> Int
+
+impl Sz (List (Dir "a/*" Int)) where
+  sz _ = 1
+
+impl Sz (Dir "b/*" Int, Int) where
+  sz _ = 2
+
+impl Sz (Int -> Dir "c/*" Int) where
+  sz _ = 3
+
+impl Sz (Wr (Wr (Ev {"HOME"}))) where
+  sz _ = 4
+
+impl Sz (Ap (Dir "d/*") Int) where
+  sz _ = 5
+
+main = println 1

@@ -1,0 +1,23 @@
+-- A data type applied to fewer arguments than it has parameters keeps the
+-- row and the authority it was given: each argument is read at its
+-- parameter's kind, as in the saturated application.
+data Lz (e : Effect) a = Lz (Unit -> <e> a)
+
+data Dir (p : Authority FileRead) a = Dir (String @p) a
+
+data Wr f a = Wr (f a)
+
+force : Wr (Lz e) a -> <e> a
+force (Wr (Lz t)) = t ()
+
+w : Wr (Lz <Stdout>) Int
+w = Wr (Lz (_ => let _ = putStrLn "forced" in 3))
+
+d : Wr (Dir "a/*") Int
+d = Wr (Dir "a/x" 4)
+
+held : Wr (Dir p) Int -> Int
+held (Wr (Dir _ n)) = n
+
+main : <Stdout> Unit
+main = println (force w + held d)

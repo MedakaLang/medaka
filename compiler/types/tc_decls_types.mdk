@@ -92,6 +92,7 @@ import types.tc_env.{
   ieRowsOwnedBy,
   kindClashes,
   openedHead,
+  appliedKinds,
   tabNameLookup,
   KindReads(..),
   ceParamKindsAt,
@@ -937,7 +938,7 @@ tyVarTypeOcc mctx scope p x0 = go x0
       (hd, args) => go hd || occursIn None args
     go (TyCon {} | TyAuth _ _) = False
     occursIn kinds args = match kinds
-      Some ks if listLen ks == listLen args =>
+      Some ks if listLen args <= listLen ks =>
         tyVarTypeOccSlots mctx scope p ks args
       _ => anyList (tyVarTypeOcc mctx scope p) args
 
@@ -2034,9 +2035,8 @@ fromAstTypeApp mctx etbl tvs o n args =
         TAliasArity
         (aliasArityMsg n (listLen params) (listLen args))
       appFallback mctx etbl tvs o n args
-    _ => match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key
-      Some kinds if listLen kinds == listLen args =>
-        foldAppKinds mctx etbl tvs (tconFrom o n) kinds args
+    _ => match appliedKinds mctx.mcCells.dataParamNameIndexRef.value key args
+      Some kinds => foldAppKinds mctx etbl tvs (tconFrom o n) kinds args
       _ => appFallback mctx etbl tvs o n args
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
@@ -2475,8 +2475,11 @@ rowArgNamesApp : ModuleCtx ->
   List Ty ->
   Option (List String)
 rowArgNamesApp mctx scope o n args =
-  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
-    Some kinds if listLen kinds == listLen args =>
+  match (appliedKinds
+    mctx.mcCells.dataParamNameIndexRef.value
+    (tyTabKey o n)
+    args)
+    Some kinds =>
       Some
         (krowArgVarNames kinds args ++ flatMap (rowArgNamesIn mctx scope) args)
     _ => None
@@ -2487,7 +2490,7 @@ rowArgNamesVarApp : ModuleCtx ->
   List Ty ->
   Option (List String)
 rowArgNamesVarApp mctx scope h args = match lookupAssoc h scope
-  Some kinds if listLen kinds == listLen args =>
+  Some kinds if listLen args <= listLen kinds =>
     Some (krowArgVarNames kinds args ++ flatMap (rowArgNamesIn mctx scope) args)
   _ => None
 
