@@ -56,6 +56,7 @@ guardsDefaulting : GraphCtx -> UObligation -> Bool
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
+holdAnsweredGoal : SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdDeferredGoals : ModuleCtx -> ImplUniverse -> List UObligation -> Unit
 holdDeterminedGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdOpenGoal : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit

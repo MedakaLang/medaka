@@ -1804,7 +1804,11 @@ authority, its `requires`, its supers'. A head that writes one variable twice
 and authority included; an instance converts neither. This holds for a
 signed function, an unsigned one, a method body of an instance whatever makes
 the instance parametric (a type, a row or an authority variable), and a goal
-reached through another function's context.
+reached through another function's context. It holds also where no call
+poses the goal: a member of an unsigned recursive group that calls its
+partner owes the partner's goals, and one on a variable its own type does not
+mention (`od n = ev n []`, where `ev`'s goal is on the element type of its
+list) is the member's to answer from the instance that reaches it.
 
 An instance head states no authority. A type it writes is unqualified, which is
 the type at its domain's top (§4.1: an unqualified type forgets authority), and
