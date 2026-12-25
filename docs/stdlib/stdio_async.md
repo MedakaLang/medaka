@@ -86,6 +86,9 @@ release : Stdio -> <Stdin, Stdout> Result StdioError Unit
 Closes the channel and gives the program its standard input and
 output back. `open` can then be called again.
 
+On `Err (StdioFailed _ _)` the channel is still open, and `release` can
+be called again.
+
 ## `readUntil`
 
 ```

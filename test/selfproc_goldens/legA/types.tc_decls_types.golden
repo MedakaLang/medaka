@@ -54,7 +54,7 @@ checkHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> 
 checkHeadKindsGo : ModuleCtx -> String -> List String -> List Ty -> List String -> List (Option KindAnn) -> Unit
 checkIfaceHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List IfaceMethod -> Unit
 checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
-checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
+checkOneEffectParam : ModuleCtx -> EffLabel -> Param -> EffParamTy -> Unit
 checkPhantomAuthorityExport : ModuleCtx -> DataVis -> String -> List String -> List (Variant, Option Loc) -> Unit
 checkSuperKinds : ModuleCtx -> KindScope -> List Decl -> String -> List (String, Kind) -> List IfaceMethod -> List Super -> Unit
 checkWrittenElementCap : ModuleCtx -> List EffAtomTy -> Unit
@@ -126,6 +126,7 @@ payloadWithTypes : List Ty -> ConPayload -> ConPayload
 populateEffectDomainsGraph : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
 populateGo : GraphCtx -> List Decl -> Unit
 populateUnitsGo : GraphCtx -> List (String, List Decl) -> Unit
+pushEffectParamError : ModuleCtx -> Option Loc -> EffLabel -> String -> Unit
 qualifiedArgumentKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List (List Kind) -> List Ty -> List (String, List Kind)
 qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -> List Constraint -> List (String, List Kind)
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)
@@ -197,7 +198,7 @@ writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Optio
 writtenElement : Param -> EffAtomTy -> List Param
 writtenQualifiers : Ty -> List (List EffParamTy, Option Loc)
 writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
-writtenTermProblems : String -> Param -> List EffParamTy -> List String
+writtenTermProblems : EffLabel -> Param -> List EffParamTy -> List String
 writtenTypeRecovers : ModuleCtx -> Ty -> Bool
 writtenTypeSpan : Option Loc -> Ty -> Option Loc
 wrongShape : Param -> EffParamTy -> Bool

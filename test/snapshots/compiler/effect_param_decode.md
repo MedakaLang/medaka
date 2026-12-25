@@ -1,14 +1,15 @@
 # META
-source_lines=277
+source_lines=323
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
-import frontend.ast.{EffParamTy(..)}
+import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{
   Param(..), canonParam, subTopOf, lookupAxis, productPrimaryLift, productOver
 }
 import types.effect_rows.{
-  EffLabel, Atom, labelKey, builtinLabel, atomWith, effLabelName
+  EffLabel(..), Atom, labelKey, builtinLabel, atomWith, effLabelName,
+  effLabelOrigin, hostLabels, originPhrase
 }
 import support.util.{
   sortUniqS, filterList, contains, escStr, initList, joinWith
@@ -139,8 +140,33 @@ lastPart (_ :: rest) = lastPart rest
 
 -- v2 Stage 2a: diagnostic for a rejected written effect param.
 export
-effectParamMsg : String -> String -> String
-effectParamMsg label why = "invalid effect parameter on <\{label}>: \{why}"
+effectParamFault : String -> String -> String
+effectParamFault name why = "invalid effect parameter on <\{name}>: \{why}"
+
+-- `effectParamFault` at a use of [label], which says whose the label is when the
+-- language has one of that spelling too.
+export
+effectParamMsg : EffLabel -> String -> String
+effectParamMsg label why =
+  effectParamFault (effLabelName label) why ++ hostNamesakeClause label
+
+-- Whose [label] is, to end a report that names it, when the language has one of
+-- that spelling too.
+export
+hostNamesakeClause : EffLabel -> String
+hostNamesakeClause label =
+  let name = effLabelName label
+  if standsForHostLabel label then
+    "; this `\{name}` comes from \{originPhrase (effLabelOrigin label)} and is not the language's own `\{name}`"
+  else
+    ""
+
+-- Whether [label] is a module's own under the spelling of one of the language's.
+export
+standsForHostLabel : EffLabel -> Bool
+standsForHostLabel (EffLabel name (OriginModule _)) =
+  name == "FFI" || contains name hostLabels
+standsForHostLabel _ = False
 
 -- The refusal for an empty Prefix element, parameterized by the noun (`pattern`
 -- for a top-level Prefix param, `<axis> pattern` for a product axis).
@@ -155,13 +181,16 @@ prefixPatternErrMsg noun =
 -- source atom is.  A `*` inside an element is refused in source alone
 -- (`wildcardProblems`).
 export
-effectParamProblems : String -> Param -> EffParamTy -> List String
+effectParamProblems : EffLabel -> Param -> EffParamTy -> List String
 effectParamProblems l PUnit (EPName _) = [atomicLabelParamText l]
 effectParamProblems _ _ (EPName _) = []
 effectParamProblems _ _ EPTop = []
-effectParamProblems l (PPrefix None) (EPLit pat) = prefixLiteralProblems l pat
-effectParamProblems l (PPath None) (EPLit pat) = prefixLiteralProblems l pat
-effectParamProblems l (PProgram None) (EPLit pat) = prefixLiteralProblems l pat
+effectParamProblems l (PPrefix None) (EPLit pat) =
+  prefixLiteralProblems (effLabelName l) pat
+effectParamProblems l (PPath None) (EPLit pat) =
+  prefixLiteralProblems (effLabelName l) pat
+effectParamProblems l (PProgram None) (EPLit pat) =
+  prefixLiteralProblems (effLabelName l) pat
 effectParamProblems _ (PSet None) (EPLit _) = []
 -- A bare literal on a Product label lifts into the first axis as the
 -- domain does (`productPrimaryLift`): a prefix pattern for a Prefix axis, a
@@ -174,13 +203,13 @@ effectParamProblems l _ (EPLit _) = [atomicLabelParamText l]
 -- other elements its label writes.
 effectParamProblems _ (PSet None) (EPSet _) = []
 effectParamProblems l (PPrefix None) (EPSet _) =
-  ["label `\{l}` takes a prefix pattern, not a set"]
+  ["label `\{effLabelName l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PPath None) (EPSet _) =
-  ["label `\{l}` takes a prefix pattern, not a set"]
+  ["label `\{effLabelName l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PProgram None) (EPSet _) =
-  ["label `\{l}` takes a prefix pattern, not a set"]
+  ["label `\{effLabelName l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PProduct _) (EPSet _) = [
-  "label `\{l}` takes named axes such as `Host=... Method=...`, not a bare set",
+  "label `\{effLabelName l}` takes named axes such as `Host=... Method=...`, not a bare set",
 ]
 effectParamProblems l _ (EPSet _) = [atomicLabelParamText l]
 effectParamProblems _ (PProduct schema) (EPProduct axes) =
@@ -188,11 +217,11 @@ effectParamProblems _ (PProduct schema) (EPProduct axes) =
     ++ productAxesProblems schema (PProduct (map (checkedAxis schema) axes))
 effectParamProblems l PUnit (EPProduct _) = [atomicLabelParamText l]
 effectParamProblems l _ (EPProduct _) =
-  ["label `\{l}` is not a product domain and takes no axes"]
+  ["label `\{effLabelName l}` is not a product domain and takes no axes"]
 -- A qualifier's labelled literal is read as its label's own parameter
 -- (`unlabelledTerm`), so none reaches an atom.
 effectParamProblems l _ (EPIn other _ _) =
-  ["label `\{l}` takes no literal under another label, `\{other}`"]
+  ["label `\{effLabelName l}` takes no literal under another label, `\{other}`"]
 
 -- A written parameter as an element of [label]'s declared domain, or the
 -- first problem that keeps it from being one (`effectParamMsg`'s wording).
@@ -205,9 +234,9 @@ decodeWrittenParam : List (String, Param) ->
   Result String Param
 decodeWrittenParam domains label p =
   let top = dtopIn domains label
-  match effectParamProblems (effLabelName label) top p
+  match effectParamProblems label top p
     [] => Ok (writtenParam top p)
-    m :: _ => Err (effectParamMsg (effLabelName label) m)
+    m :: _ => Err (effectParamMsg label m)
 
 -- An FFI parameter names a LIBRARY, not a host or path.  `<FFI "libcurl">`
 -- read as a prefix is what the author meant, and `prefixConcrete` strips a
@@ -226,9 +255,26 @@ prefixLiteralProblems l pat =
     [prefixPatternErrMsg "pattern"]
 
 export
-atomicLabelParamText : String -> String
-atomicLabelParamText l =
-  "label `\{l}` is atomic and takes no parameter; declare it `effect \{l} Prefix` to parameterize it"
+authorityAtomicLabelMsg : EffLabel -> String
+authorityAtomicLabelMsg label =
+  let name = effLabelName label
+  let end =
+    if standsForHostLabel label then
+      hostNamesakeClause label
+    else
+      "; declare it `effect \{name} Prefix`"
+  "`Authority \{name}` needs a domain, but `\{name}` is an atomic label and declares none\{end}"
+
+export
+atomicLabelParamText : EffLabel -> String
+atomicLabelParamText label =
+  let name = effLabelName label
+  let advice =
+    if standsForHostLabel label then
+      ""
+    else
+      "; declare it `effect \{name} Prefix` to parameterize it"
+  "label `\{name}` is atomic and takes no parameter\{advice}"
 
 -- A bare literal is checked as the first axis's value BEFORE it is lifted:
 -- the lift canonicalises it, and an empty pattern canonicalises to the top.
@@ -281,9 +327,9 @@ axisProblems schema name p = match lookupAxis name schema
   Some _ => []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" false) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhrase" false))))
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DTypeSig false "lookupDomain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
@@ -332,36 +378,45 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "lastPart" ((PList)) (EListLit))
 (DFunDef false "lastPart" ((PList (PVar "part"))) (EListLit (EVar "part")))
 (DFunDef false "lastPart" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastPart") (EVar "rest")))
-(DTypeSig true "effectParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "effectParamMsg" ((PVar "label") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid effect parameter on <")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ">: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
+(DTypeSig true "effectParamFault" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "effectParamFault" ((PVar "name") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid effect parameter on <")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ">: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
+(DTypeSig true "effectParamMsg" (TyFun (TyCon "EffLabel") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "effectParamMsg" ((PVar "label") (PVar "why")) (EBinOp "++" (EApp (EApp (EVar "effectParamFault") (EApp (EVar "effLabelName") (EVar "label"))) (EVar "why")) (EApp (EVar "hostNamesakeClause") (EVar "label"))))
+(DTypeSig true "hostNamesakeClause" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "hostNamesakeClause" ((PVar "label")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "effLabelName") (EVar "label"))) (DoExpr (EIf (EApp (EVar "standsForHostLabel") (EVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; this `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EApp (EVar "effLabelOrigin") (EVar "label"))))) (ELit (LString " and is not the language's own `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))) (ELit (LString ""))))))
+(DTypeSig true "standsForHostLabel" (TyFun (TyCon "EffLabel") (TyCon "Bool")))
+(DFunDef false "standsForHostLabel" ((PCon "EffLabel" (PVar "name") (PCon "OriginModule" PWild))) (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "FFI"))) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "hostLabels"))))
+(DFunDef false "standsForHostLabel" (PWild) (EVar "False"))
 (DTypeSig false "prefixPatternErrMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "prefixPatternErrMsg" ((PVar "noun")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString " is empty; name the element, or write the bare label for the whole domain"))))
-(DTypeSig true "effectParamProblems" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "effectParamProblems" (TyFun (TyCon "EffLabel") (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPName" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPName" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPTop")) (EListLit))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPLit" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "_l") (PCon "PProduct" (PVar "schema")) (PCon "EPLit" (PVar "pat"))) (EBinOp "++" (EApp (EApp (EVar "primaryLiteralProblems") (EVar "schema")) (EVar "pat")) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "pat")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPLit" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPSet" PWild)) (EListLit))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProduct" PWild) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes named axes such as `Host=... Method=...`, not a bare set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProduct" PWild) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes named axes such as `Host=... Method=...`, not a bare set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPSet" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "repeatedAxisText")) (EApp (EApp (EVar "repeatedNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "axes"))) (EListLit))) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EVar "PProduct") (EApp (EApp (EVar "map") (EApp (EVar "checkedAxis") (EVar "schema"))) (EVar "axes"))))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPProduct" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
-(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPProduct" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is not a product domain and takes no axes")))))
-(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPIn" (PVar "other") PWild PWild)) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes no literal under another label, `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`")))))
+(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPProduct" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` is not a product domain and takes no axes")))))
+(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPIn" (PVar "other") PWild PWild)) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes no literal under another label, `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`")))))
 (DTypeSig true "decodeWrittenParam" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyFun (TyCon "EffParamTy") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Param"))))))
-(DFunDef false "decodeWrittenParam" ((PVar "domains") (PVar "label") (PVar "p")) (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EVar "label"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "effectParamProblems") (EApp (EVar "effLabelName") (EVar "label"))) (EVar "top")) (EVar "p")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p")))) (arm (PCons (PVar "m") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "effectParamMsg") (EApp (EVar "effLabelName") (EVar "label"))) (EVar "m"))))))))
+(DFunDef false "decodeWrittenParam" ((PVar "domains") (PVar "label") (PVar "p")) (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EVar "label"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "effectParamProblems") (EVar "label")) (EVar "top")) (EVar "p")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p")))) (arm (PCons (PVar "m") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "effectParamMsg") (EVar "label")) (EVar "m"))))))))
 (DTypeSig false "prefixLiteralProblems" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "prefixLiteralProblems" ((PVar "l") (PVar "pat")) (EIf (EBinOp "==" (EVar "l") (ELit (LString "FFI"))) (EIf (EBinOp ">" (EApp (EVar "stringLength") (EVar "pat")) (ELit (LInt 0))) (EListLit) (EListLit (ELit (LString "the library pattern is empty; name the library, `<FFI \"curl\">`")))) (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (ELit (LString "pattern")))))))
-(DTypeSig true "atomicLabelParamText" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "atomicLabelParamText" ((PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is atomic and takes no parameter; declare it `effect "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " Prefix` to parameterize it"))))
+(DTypeSig true "authorityAtomicLabelMsg" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "authorityAtomicLabelMsg" ((PVar "label")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "effLabelName") (EVar "label"))) (DoLet false false (PVar "end") (EIf (EApp (EVar "standsForHostLabel") (EVar "label")) (EApp (EVar "hostNamesakeClause") (EVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "; declare it `effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " Prefix`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Authority ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` needs a domain, but `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is an atomic label and declares none"))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString ""))))))
+(DTypeSig true "atomicLabelParamText" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "atomicLabelParamText" ((PVar "label")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "effLabelName") (EVar "label"))) (DoLet false false (PVar "advice") (EIf (EApp (EVar "standsForHostLabel") (EVar "label")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "; declare it `effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " Prefix` to parameterize it"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is atomic and takes no parameter"))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString ""))))))
 (DTypeSig false "primaryLiteralProblems" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "primaryLiteralProblems" ((PCons (PTuple (PVar "name") (PCon "PPrefix" PWild)) PWild) (PVar "pat")) (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " pattern")))))))
 (DFunDef false "primaryLiteralProblems" (PWild PWild) (EListLit))
@@ -377,9 +432,9 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "axisProblems" ((PVar "schema") (PVar "name") (PVar "p")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "schema")) (arm (PCon "None") () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown product axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; declared axes: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "schema"))))) (ELit (LString ""))))) (arm (PCon "Some" (PCon "PPrefix" PWild)) () (EMatch (EVar "p") (arm (PCon "PPrefix" (PCon "Some" (PVar "pat"))) () (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " pattern"))))))) (arm (PCon "PPrefix" (PCon "None")) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes a prefix pattern, not a set"))))))) (arm (PCon "Some" (PCon "PSet" PWild)) () (EMatch (EVar "p") (arm (PCon "PSet" PWild) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "axis `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes a set, not a pattern"))))))) (arm (PCon "Some" PWild) () (EListLit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "subTopOf" false) (mem "lookupAxis" false) (mem "productPrimaryLift" false) (mem "productOver" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" false) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "Atom" false) (mem "labelKey" false) (mem "builtinLabel" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "effLabelOrigin" false) (mem "hostLabels" false) (mem "originPhrase" false))))
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "filterList" false) (mem "contains" false) (mem "escStr" false) (mem "initList" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DTypeSig false "lookupDomain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
@@ -428,36 +483,45 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "lastPart" ((PList)) (EListLit))
 (DFunDef false "lastPart" ((PList (PVar "part"))) (EListLit (EVar "part")))
 (DFunDef false "lastPart" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastPart") (EVar "rest")))
-(DTypeSig true "effectParamMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "effectParamMsg" ((PVar "label") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid effect parameter on <")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ">: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
+(DTypeSig true "effectParamFault" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "effectParamFault" ((PVar "name") (PVar "why")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "invalid effect parameter on <")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ">: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))
+(DTypeSig true "effectParamMsg" (TyFun (TyCon "EffLabel") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "effectParamMsg" ((PVar "label") (PVar "why")) (EBinOp "++" (EApp (EApp (EVar "effectParamFault") (EApp (EVar "effLabelName") (EVar "label"))) (EVar "why")) (EApp (EVar "hostNamesakeClause") (EVar "label"))))
+(DTypeSig true "hostNamesakeClause" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "hostNamesakeClause" ((PVar "label")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "effLabelName") (EVar "label"))) (DoExpr (EIf (EApp (EVar "standsForHostLabel") (EVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; this `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EApp (EVar "effLabelOrigin") (EVar "label"))))) (ELit (LString " and is not the language's own `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`"))) (ELit (LString ""))))))
+(DTypeSig true "standsForHostLabel" (TyFun (TyCon "EffLabel") (TyCon "Bool")))
+(DFunDef false "standsForHostLabel" ((PCon "EffLabel" (PVar "name") (PCon "OriginModule" PWild))) (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "FFI"))) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "hostLabels"))))
+(DFunDef false "standsForHostLabel" (PWild) (EVar "False"))
 (DTypeSig false "prefixPatternErrMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "prefixPatternErrMsg" ((PVar "noun")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString " is empty; name the element, or write the bare label for the whole domain"))))
-(DTypeSig true "effectParamProblems" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig true "effectParamProblems" (TyFun (TyCon "EffLabel") (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPName" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPName" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPTop")) (EListLit))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EApp (EVar "effLabelName") (EVar "l"))) (EVar "pat")))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPLit" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "_l") (PCon "PProduct" (PVar "schema")) (PCon "EPLit" (PVar "pat"))) (EBinOp "++" (EApp (EApp (EVar "primaryLiteralProblems") (EVar "schema")) (EVar "pat")) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "pat")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPLit" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPSet" PWild)) (EListLit))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
-(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProduct" PWild) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes named axes such as `Host=... Method=...`, not a bare set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProduct" PWild) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes named axes such as `Host=... Method=...`, not a bare set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPSet" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "repeatedAxisText")) (EApp (EApp (EVar "repeatedNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "axes"))) (EListLit))) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EVar "PProduct") (EApp (EApp (EMethodRef "map") (EApp (EVar "checkedAxis") (EVar "schema"))) (EVar "axes"))))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PUnit") (PCon "EPProduct" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
-(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPProduct" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is not a product domain and takes no axes")))))
-(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPIn" (PVar "other") PWild PWild)) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes no literal under another label, `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`")))))
+(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPProduct" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` is not a product domain and takes no axes")))))
+(DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPIn" (PVar "other") PWild PWild)) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EApp (EVar "effLabelName") (EVar "l")))) (ELit (LString "` takes no literal under another label, `"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "`")))))
 (DTypeSig true "decodeWrittenParam" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyFun (TyCon "EffParamTy") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Param"))))))
-(DFunDef false "decodeWrittenParam" ((PVar "domains") (PVar "label") (PVar "p")) (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EVar "label"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "effectParamProblems") (EApp (EVar "effLabelName") (EVar "label"))) (EVar "top")) (EVar "p")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p")))) (arm (PCons (PVar "m") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "effectParamMsg") (EApp (EVar "effLabelName") (EVar "label"))) (EVar "m"))))))))
+(DFunDef false "decodeWrittenParam" ((PVar "domains") (PVar "label") (PVar "p")) (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EVar "label"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "effectParamProblems") (EVar "label")) (EVar "top")) (EVar "p")) (arm (PList) () (EApp (EVar "Ok") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EVar "p")))) (arm (PCons (PVar "m") PWild) () (EApp (EVar "Err") (EApp (EApp (EVar "effectParamMsg") (EVar "label")) (EVar "m"))))))))
 (DTypeSig false "prefixLiteralProblems" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "prefixLiteralProblems" ((PVar "l") (PVar "pat")) (EIf (EBinOp "==" (EVar "l") (ELit (LString "FFI"))) (EIf (EBinOp ">" (EApp (EVar "stringLength") (EVar "pat")) (ELit (LInt 0))) (EListLit) (EListLit (ELit (LString "the library pattern is empty; name the library, `<FFI \"curl\">`")))) (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (ELit (LString "pattern")))))))
-(DTypeSig true "atomicLabelParamText" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "atomicLabelParamText" ((PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is atomic and takes no parameter; declare it `effect "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " Prefix` to parameterize it"))))
+(DTypeSig true "authorityAtomicLabelMsg" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "authorityAtomicLabelMsg" ((PVar "label")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "effLabelName") (EVar "label"))) (DoLet false false (PVar "end") (EIf (EApp (EVar "standsForHostLabel") (EVar "label")) (EApp (EVar "hostNamesakeClause") (EVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "; declare it `effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " Prefix`"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Authority ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` needs a domain, but `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is an atomic label and declares none"))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString ""))))))
+(DTypeSig true "atomicLabelParamText" (TyFun (TyCon "EffLabel") (TyCon "String")))
+(DFunDef false "atomicLabelParamText" ((PVar "label")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "effLabelName") (EVar "label"))) (DoLet false false (PVar "advice") (EIf (EApp (EVar "standsForHostLabel") (EVar "label")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "; declare it `effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " Prefix` to parameterize it"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is atomic and takes no parameter"))) (EApp (EVar "$core.display") (EVar "advice"))) (ELit (LString ""))))))
 (DTypeSig false "primaryLiteralProblems" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "primaryLiteralProblems" ((PCons (PTuple (PVar "name") (PCon "PPrefix" PWild)) PWild) (PVar "pat")) (EIf (EApp (EVar "prefixPatternOk") (EVar "pat")) (EListLit) (EListLit (EApp (EVar "prefixPatternErrMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " pattern")))))))
 (DFunDef false "primaryLiteralProblems" (PWild PWild) (EListLit))

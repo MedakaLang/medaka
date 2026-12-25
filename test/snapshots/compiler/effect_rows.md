@@ -1,5 +1,5 @@
 # META
-source_lines=513
+source_lines=522
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -35,6 +35,15 @@ effLabelName (EffLabel n _) = n
 export
 effLabelOrigin : EffLabel -> TyConOrigin
 effLabelOrigin (EffLabel _ o) = o
+
+-- User vocabulary, never a constructor spelling (ERROR-QUALITY.md §1).
+export
+originPhrase : TyConOrigin -> String
+originPhrase (OriginModule "core") = "the prelude"
+originPhrase (OriginModule "__user__") = "this program"
+originPhrase (OriginModule m) = "module `\{m}`"
+originPhrase OriginBuiltin = "the language itself"
+originPhrase OriginUnresolved = "an unknown module"
 
 export
 labelKey : EffLabel -> String
@@ -531,6 +540,12 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "effLabelName" ((PCon "EffLabel" (PVar "n") PWild)) (EVar "n"))
 (DTypeSig true "effLabelOrigin" (TyFun (TyCon "EffLabel") (TyCon "TyConOrigin")))
 (DFunDef false "effLabelOrigin" ((PCon "EffLabel" PWild (PVar "o"))) (EVar "o"))
+(DTypeSig true "originPhrase" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
+(DFunDef false "originPhrase" ((PCon "OriginModule" (PLit (LString "core")))) (ELit (LString "the prelude")))
+(DFunDef false "originPhrase" ((PCon "OriginModule" (PLit (LString "__user__")))) (ELit (LString "this program")))
+(DFunDef false "originPhrase" ((PCon "OriginModule" (PVar "m"))) (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
+(DFunDef false "originPhrase" ((PCon "OriginBuiltin")) (ELit (LString "the language itself")))
+(DFunDef false "originPhrase" ((PCon "OriginUnresolved")) (ELit (LString "an unknown module")))
 (DTypeSig true "labelKey" (TyFun (TyCon "EffLabel") (TyCon "String")))
 (DFunDef false "labelKey" ((PCon "EffLabel" (PVar "n") (PVar "o"))) (EMatch (EVar "o") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))) (arm PWild () (EVar "n"))))
 (DTypeSig true "builtinLabel" (TyFun (TyCon "String") (TyCon "EffLabel")))
@@ -700,6 +715,12 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "effLabelName" ((PCon "EffLabel" (PVar "n") PWild)) (EVar "n"))
 (DTypeSig true "effLabelOrigin" (TyFun (TyCon "EffLabel") (TyCon "TyConOrigin")))
 (DFunDef false "effLabelOrigin" ((PCon "EffLabel" PWild (PVar "o"))) (EVar "o"))
+(DTypeSig true "originPhrase" (TyFun (TyCon "TyConOrigin") (TyCon "String")))
+(DFunDef false "originPhrase" ((PCon "OriginModule" (PLit (LString "core")))) (ELit (LString "the prelude")))
+(DFunDef false "originPhrase" ((PCon "OriginModule" (PLit (LString "__user__")))) (ELit (LString "this program")))
+(DFunDef false "originPhrase" ((PCon "OriginModule" (PVar "m"))) (EBinOp "++" (EBinOp "++" (ELit (LString "module `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`"))))
+(DFunDef false "originPhrase" ((PCon "OriginBuiltin")) (ELit (LString "the language itself")))
+(DFunDef false "originPhrase" ((PCon "OriginUnresolved")) (ELit (LString "an unknown module")))
 (DTypeSig true "labelKey" (TyFun (TyCon "EffLabel") (TyCon "String")))
 (DFunDef false "labelKey" ((PCon "EffLabel" (PVar "n") (PVar "o"))) (EMatch (EVar "o") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))) (arm PWild () (EVar "n"))))
 (DTypeSig true "builtinLabel" (TyFun (TyCon "String") (TyCon "EffLabel")))
