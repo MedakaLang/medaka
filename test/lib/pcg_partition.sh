@@ -71,6 +71,15 @@
 # Both halves of that promise depend on every entity carrying a marker: an entity
 # that reached the preamble instead would be BROADCAST, i.e. defined n times over.
 # That is why an unreadable marker is refused rather than skipped.
+#
+# The preamble (everything ahead of the first marker: the type definitions and a
+# `declare` for each runtime function) is every partition's, with one exception: a
+# partition gets only the declarations of the functions it refers to. The emitter
+# declares the whole runtime, some 300 functions of which a partition calls a
+# handful, and a runtime function added or removed would otherwise change the bytes
+# of every partition, and with them every key of the partition cache and of the
+# ThinLTO cache, for a function most of them never name. A declaration that another
+# preamble line refers to, or whose name this cannot read, goes to every partition.
 # Any awk gives the same partitions; mawk gives them in half gawk's time. The C
 # locale is part of that (gawk decodes UTF-8 otherwise) and makes a scope name's
 # bytes, not its characters, what the file name is made from.
@@ -168,7 +177,17 @@ pcg_partition() {
   function emit(l,   names, count, i, sym) {
     # The preamble belongs to every partition. Buffered rather than broadcast, so
     # it costs one append per partition at END instead of NPARTS open files here.
-    if (tp < 0) { pre[++npre] = l; return }
+    if (tp < 0) {
+      pre[++npre] = l
+      count = split(l, names, "@")
+      if (substr(l, 1, 8) == "declare ") {
+        if (count >= 2 && match(names[2], /^[-a-zA-Z$._0-9]+/)) presym[npre] = "@" substr(names[2], 1, RLENGTH)
+      } else {
+        for (i = 2; i <= count; i++)
+          if (match(names[i], /^[-a-zA-Z$._0-9]+/)) prekeep["@" substr(names[i], 1, RLENGTH)] = 1
+      }
+      return
+    }
     put(OF[tp], l)
     if (index(l, "@")) {
       # The static cell table can name every global on one line. Copying its
@@ -250,12 +269,15 @@ pcg_partition() {
     if (bad) exit 1
     if (curf != "") { close(curf); curf = "" }
     if (DEG) { print "1 nomark"; exit 0 }
-    # One pass per partition, each opening its file once: the preamble it shares with
-    # every other partition, then a declaration for each symbol it references but does
-    # not define, in first-reference order.
+    # One pass per partition, each opening its file once: the preamble, less the
+    # declarations of functions it does not refer to, then a declaration for each
+    # symbol it references but does not define, in first-reference order.
     for (q = 0; q < NPARTS; q++) {
       if (!(OF[q] in opened)) { printf "" > OF[q]; opened[OF[q]] = 1 }
-      for (i = 1; i <= npre; i++) print pre[i] >> OF[q]
+      for (i = 1; i <= npre; i++) {
+        if ((i in presym) && !((q, presym[i]) in ref) && !(presym[i] in prekeep)) continue
+        print pre[i] >> OF[q]
+      }
       for (i = 1; i <= rn[q]; i++) {
         sym = rlist[q, i]
         if (!(sym in owner)) continue

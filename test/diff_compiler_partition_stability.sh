@@ -46,6 +46,12 @@
 #        - an `internal` define is promoted to `hidden`, and a partition that
 #          calls it gets a plain `declare`.
 #
+#   3. THE PREAMBLE'S DECLARATIONS: a partition carries the declarations of the
+#      runtime functions it refers to and no other, so a runtime function added to
+#      the preamble changes no partition that does not call it (the cache of
+#      partition objects is keyed by a partition's bytes); every other preamble
+#      line, and a declaration another preamble line refers to, is in each.
+#
 # Usage: sh test/diff_compiler_partition_stability.sh
 # Exit:  0 if every case and every invariant holds, else 1.
 set -u
@@ -193,6 +199,92 @@ run_case() {
 run_case leaf_edit       edit_leaf_ir       1
 run_case midgraph_edit   edit_midgraph_ir   1
 run_case topbinding_edit edit_topbinding_ir 2
+
+# ---- the preamble's declarations -------------------------------------------
+
+# A preamble as the emitter writes one: a comment, a type, a declaration per
+# runtime function, then the marked scopes. $1 is spliced in after the
+# declarations (a runtime function added), $2 into leaf_module's function.
+pre_ir() {
+  cat <<EOF
+; mdk-abi-version 5
+%mdk.cell = type { i64, i64 }
+declare void @mdk_panic_at(i64, i64) noreturn
+declare i64 @mdk_alloc(i64) "alloc-family"="mdk_gc"
+declare i64 @mdk_unused(i64)
+declare i64 @mdk_table_fn(i64)
+@mdk_table = external global [1 x ptr]
+@mdk_table_user = global ptr @mdk_table_fn
+$1
+; mdk-module leaf_module
+define void @leaf_fn(i64 %x) {
+  %y = call i64 @mdk_alloc(i64 %x)
+$2
+  ret void
+}
+
+; mdk-module other_module
+define i64 @other_fn() {
+  call void @mdk_panic_at(i64 1, i64 2)
+  ret i64 0
+}
+
+; mdk-module program
+define void @mdk_program_main() {
+  call void @leaf_fn(i64 0)
+  ret void
+}
+EOF
+}
+
+# pre_case NAME PREAMBLE_LINE LEAF_LINE EXPECT: how many partitions differ from
+# those of the fixture with a comment in each of the two places.
+pre_case() {
+  pc_name="$1"; pc_expect="$4"
+  mkdir -p "$WORK/$pc_name.a" "$WORK/$pc_name.b"
+  pre_ir '; no function added' '  ; no call added' > "$WORK/$pc_name.a.ll"
+  pre_ir "$2" "$3" > "$WORK/$pc_name.b.ll"
+  pc_a="$(pcg_partition "$WORK/$pc_name.a.ll" "$WORK/$pc_name.a" "" 2>&1)" \
+    && pc_b="$(pcg_partition "$WORK/$pc_name.b.ll" "$WORK/$pc_name.b" "" 2>&1)" \
+    || { printf 'FAIL %-16s partitioning failed: %s\n' "$pc_name" "$pc_a ${pc_b:-}"; fail=$((fail + 1)); return; }
+  pc_got="$(count_diff "$WORK/$pc_name.a" "$WORK/$pc_name.b" "$(nparts_of "$pc_a")")"
+  if [ "$pc_got" = "$pc_expect" ] && [ "$pc_a" = "$pc_b" ]; then
+    printf 'ok   %-16s %s differing partition(s) of %s\n' "$pc_name" "$pc_got" "$(nparts_of "$pc_a")"
+  else
+    printf 'FAIL %-16s expected %s differing partition(s), got %s (%s, %s)\n' "$pc_name" "$pc_expect" "$pc_got" "$pc_a" "$pc_b"
+    fail=$((fail + 1))
+  fi
+}
+
+# A runtime function nothing calls yet, then one that one module starts to call.
+pre_case decl_added  'declare i64 @mdk_new(i64)' '  ; no call added' 0
+pre_case decl_called 'declare i64 @mdk_new(i64)' '  %z = call i64 @mdk_new(i64 %y)' 1
+
+pre_out="$WORK/decl_added.a"
+# p0 leaf_module, p1 other_module, p2 program.
+pre_decls() { grep '^declare ' "$pre_out/$1" | sed 's/^declare [^@]*@//; s/(.*//' | tr '\n' ' '; }
+if [ "$(pre_decls p0)" != "mdk_alloc mdk_table_fn " ] || [ "$(pre_decls p1)" != "mdk_panic_at mdk_table_fn " ] \
+   || [ "$(pre_decls p2)" != "mdk_table_fn leaf_fn " ]; then
+  printf 'FAIL %-16s a partition does not declare exactly what it refers to: [%s] [%s] [%s]\n' decl_own \
+    "$(pre_decls p0)" "$(pre_decls p1)" "$(pre_decls p2)"
+  fail=$((fail + 1))
+elif ! grep -qx 'declare i64 @mdk_alloc(i64) "alloc-family"="mdk_gc"' "$pre_out/p0"; then
+  printf 'FAIL %-16s a declaration lost its attributes\n' decl_own
+  fail=$((fail + 1))
+else
+  printf 'ok   %-16s each partition declares the runtime functions it refers to, and one a preamble line refers to\n' decl_own
+fi
+pre_missing=0
+for pre_p in p0 p1 p2; do
+  grep -qx '%mdk.cell = type { i64, i64 }' "$pre_out/$pre_p" && grep -qx '@mdk_table = external global \[1 x ptr\]' "$pre_out/$pre_p" \
+    && grep -qx '@mdk_table_user = global ptr @mdk_table_fn' "$pre_out/$pre_p" || pre_missing=$((pre_missing + 1))
+done
+if [ "$pre_missing" != 0 ]; then
+  printf 'FAIL %-16s %s partition(s) lack a preamble line that is not a declaration\n' decl_rest "$pre_missing"
+  fail=$((fail + 1))
+else
+  printf 'ok   %-16s the rest of the preamble is in every partition\n' decl_rest
+fi
 
 # ---- invariant 1: a fully-marked fixture lands every entity in ITS OWN
 # partition, none leaking into a neighbor. -----------------------------------
