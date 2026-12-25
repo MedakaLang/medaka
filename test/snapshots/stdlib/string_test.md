@@ -1,5 +1,5 @@
 # META
-source_lines=1925
+source_lines=2119
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -22,6 +22,10 @@ import string.{
   indent,
   repeat,
   replaceOnce,
+  replaceEach,
+  replaceExactly,
+  insertAfter,
+  insertBefore,
   indexOf,
   indexOfFrom,
   indicesOf,
@@ -1295,6 +1299,196 @@ test "replaceOnce quotes an empty needle with no ellipsis" =
 test "replaceOnce counts non-overlapping occurrences" =
   expectEqual (Ok "baa") (replaceOnce "aaa" "b" "aaaaa")
 
+-- # Where a text that is not there once is
+
+test "an occurrence message gives no line for a string of one line" =
+  expectEqual
+    (Err "expected 1 occurrence of `l`, found 2")
+    (replaceOnce "l" "L" "hello")
+
+test "an occurrence message lists one line, two, three, and the first five of more" =
+  expectEqual
+    [
+      Err "expected 2 occurrences of `a`, found 1, on line 2",
+      Err "expected 1 occurrence of `a`, found 2, on lines 1 and 3",
+      Err "expected 1 occurrence of `a`, found 3, on lines 1, 2 and 3",
+      Err
+        "expected 1 occurrence of `a`, found 7, the first on lines 1, 2, 3, 4 and 5",
+    ]
+    [
+      replaceExactly 2 "a" "b" "x\na\n",
+      replaceOnce "a" "b" "a\nx\na",
+      replaceOnce "a" "b" "a\na\na",
+      replaceOnce "a" "b" (repeat 7 "a\n"),
+    ]
+
+test "an occurrence message names a line once, however often the text is on it" =
+  expectEqual
+    (Err "expected 1 occurrence of `a`, found 3, on lines 1 and 2")
+    (replaceOnce "a" "b" "a a\na\n")
+
+test "a text that is nowhere is placed by the lines it begins with" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `  let x = 1…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 11:\n  wanted: \"  println y\"\n  found:  \"  println x\"")
+    (replaceOnce
+      "  let x = 1\n  let y = 2\n  println y\n"
+      ""
+      "main =\n  let x = 1\n  let y = 2\n  println x\n")
+
+test "a text whose last line stops short is placed by the lines before it" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `b…`, found 0; its first line is at line 2, and its line 2 differs at column 2:\n  wanted: \"cd\"\n  found:  \"ce\"")
+    (replaceOnce "b\ncd" "" "a\nb\nce\n")
+
+test "a text whose first line only ends a line of the string is not placed by it" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `= 1…`, found 0; the nearest is line 1: \"x = 1\"",
+      Err
+        "expected 1 occurrence of `x = 1…`, found 0; the nearest is line 1: \"max = 1\"",
+    ]
+    [
+      replaceOnce "= 1\nz" "" "x = 1\ny = 2\n",
+      replaceOnce "x = 1\ny = 2" "" "max = 1\nz",
+    ]
+
+test "a blank first line is placed only by a blank line of the string" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `…`, found 0; the nearest is line 2: \"foo\"",
+      Err
+        "expected 1 occurrence of `…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 3:\n  wanted: \"bar\"\n  found:  \"baz\"",
+    ]
+    [
+      replaceOnce "\nfoo\nbar" "" "a\nfoo\nbaz",
+      replaceOnce "\nfoo\nbar" "" "a\n\nfoo\nbaz",
+    ]
+
+test "a text that wants a blank line where the string ends is told so" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `foo…`, found 0; its first line is at line 1, where the string ends",
+      Err
+        "expected 1 occurrence of `foo…`, found 0; its first line is at line 2, where the string ends",
+    ]
+    [replaceOnce "foo\n\n" "" "foo\n", replaceOnce "foo\n\nbar" "" "x\nfoo\n"]
+
+test "lines that end the string with no line feed are found there, past an earlier and shorter match" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 4, where the string ends with no line feed")
+    (replaceOnce "a\nb\nc" "" "a\nx\nq\na\nb")
+
+test "a difference far along a line is quoted from 40 characters before it" =
+  let long = repeat 250 "a"
+  expectEqual
+    (Err
+      "expected 1 occurrence of `h…`, found 0; its first line is at line 1, and its line 2 differs at column 251:\n  wanted: \"…\{repeat 40 "a"}X\"\n  found:  \"…\{repeat 40 "a"}Y\"")
+    (replaceOnce "h\n\{long}X\n" "" "h\n\{long}Y\n")
+
+test "occurrences on one line of several are one line in the message" =
+  expectEqual
+    (Err "expected 1 occurrence of `ab`, found 3, on line 2")
+    (replaceOnce "ab" "" "x\nab ab ab\n")
+
+test "an old text of several lines that occurs twice gives the line each begins on" =
+  expectEqual
+    (Err "expected 1 occurrence of `a…`, found 2, on lines 1 and 3")
+    (replaceOnce "a\nb" "" "a\nb\na\nb\n")
+
+test "a text whose first line differs only in the space around it gets that line, tabs shown" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `  done`, found 0; the nearest is line 2: \"\\tdone\"")
+    (replaceOnce "  done" "" "start\n\tdone\n")
+
+test "a text that runs past the end of the string is placed where the string ends" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 1, where the string ends with no line feed")
+    (replaceOnce "a\nb\nc" "" "a\nb")
+
+test "a text whose first line is nowhere gets the line that begins with most of it" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `port = 8080`, found 0; the nearest is line 3: \"  port = 9090\"")
+    (replaceOnce "port = 8080" "" "[server]\npo = 1\n  port = 9090\nport = 7\n")
+
+test "a line that begins with less than half of the text is not near it" =
+  expectEqual
+    (Err "expected 1 occurrence of `port = 8080`, found 0")
+    (replaceOnce "port = 8080" "" "[server]\nporch = 1\n")
+
+test "a text written with line feeds is shown the carriage return it did not match" =
+  expectEqual
+    [
+      Err
+        "expected 1 occurrence of `a…`, found 0; the nearest is line 1: \"a\\r\"",
+      Err
+        "expected 1 occurrence of `a…`, found 0; its first line is at line 1, and its line 2 differs at column 2:\n  wanted: \"b\"\n  found:  \"b\\r\"",
+    ]
+    [
+      replaceOnce "a\nb\n" "" "a\r\nb\r\n",
+      replaceOnce "a\r\nb\n" "" "a\r\nb\r\n",
+    ]
+
+test "a text with nothing near it gets the counts alone" =
+  expectEqual
+    (Err "expected 1 occurrence of `nowhere…`, found 0")
+    (replaceOnce "nowhere\nat all" "" "a\nb\n")
+
+test "the nearest line of a text that begins with blank lines is its first written one" =
+  expectEqual
+    (Err
+      "expected 1 occurrence of `…`, found 0; the nearest is line 1: \"x = 1\"")
+    (replaceOnce "\n\n  x = 1  \n" "" "x = 1\n")
+
+-- # replaceExactly, replaceEach, insertAfter and insertBefore
+
+test "replaceExactly replaces every occurrence when the count is right" =
+  expectEqual (Ok "b b b") (replaceExactly 3 "a" "b" "a a a")
+
+test "replaceExactly counts an empty text as occurring nowhere" =
+  expectEqual
+    [Ok "abc", Err "expected 1 occurrence of ``, found 0"]
+    [replaceExactly 0 "" "x" "abc", replaceExactly 1 "" "x" "abc"]
+
+test "replaceEach gives the first pair that fails by its place in the list" =
+  expectEqual
+    (Err "replacement 3: expected 1 occurrence of `c`, found 2")
+    (replaceEach [("a", "b"), ("b", "c"), ("c", "d")] "a c")
+
+test "replaceEach reads each pair against what the pairs before it left" =
+  expectEqual
+    [Ok "c", Err "replacement 2: expected 1 occurrence of `a`, found 0"]
+    [
+      replaceEach [("a", "b"), ("b", "c")] "a",
+      replaceEach [("a", "b"), ("a", "c")] "a",
+    ]
+
+prop "replaceEach answers Ok as replaceOnce does, one pair after another" (pairs : List (String, String)) (s : String) =
+  let folded =
+    fold
+      (acc (old, new) => andThen acc (t => toOption (replaceOnce old new t)))
+      (Some s)
+      pairs
+  toOption (replaceEach pairs s) == folded
+
+test "insertAfter and insertBefore keep the anchor and put the text beside it" =
+  expectEqual
+    [Ok "[x]", Ok "x[]", Ok "[]x", Err "expected 1 occurrence of `[]`, found 0"]
+    [
+      replaceOnce "[]" "[x]" "[]",
+      insertBefore "[]" "x" "[]",
+      insertAfter "[]" "x" "[]",
+      insertAfter "[]" "x" "()",
+    ]
+
 test "cutBetween counts codepoints, not bytes" =
   expectEqual (Ok ("é", "ü", "ö")) (cutBetween "<" ">" "é<ü>ö")
 
@@ -1929,7 +2123,7 @@ test "a suffix walk and a count ask every character once, from the first" = expe
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toLower" false) (mem "toUpper" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "replaceEach" false) (mem "replaceExactly" false) (mem "insertAfter" false) (mem "insertBefore" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toLower" false) (mem "toUpper" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("char") ((mem "isSpace" false))))
@@ -2210,6 +2404,31 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "replaceOnce quotes the first line of a multi-line needle with an ellipsis" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `first…`, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "first\nsecond"))) (ELit (LString "x"))) (ELit (LString "nothing")))))
 (DTest false "replaceOnce quotes an empty needle with no ellipsis" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of ``, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hello")))))
 (DTest false "replaceOnce counts non-overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "baa")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "aaa"))) (ELit (LString "b"))) (ELit (LString "aaaaa")))))
+(DTest false "an occurrence message gives no line for a string of one line" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `l`, found 2")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "l"))) (ELit (LString "L"))) (ELit (LString "hello")))))
+(DTest false "an occurrence message lists one line, two, three, and the first five of more" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 2 occurrences of `a`, found 1, on line 2"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 2, on lines 1 and 3"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 3, on lines 1, 2 and 3"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 7, the first on lines 1, 2, 3, 4 and 5"))))) (EListLit (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 2))) (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "x\na\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a\nx\na"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a\na\na"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (EApp (EApp (EVar "repeat") (ELit (LInt 7))) (ELit (LString "a\n")))))))
+(DTest false "an occurrence message names a line once, however often the text is on it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 3, on lines 1 and 2")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a a\na\n")))))
+(DTest false "a text that is nowhere is placed by the lines it begins with" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `  let x = 1…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 11:\n  wanted: \"  println y\"\n  found:  \"  println x\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "  let x = 1\n  let y = 2\n  println y\n"))) (ELit (LString ""))) (ELit (LString "main =\n  let x = 1\n  let y = 2\n  println x\n")))))
+(DTest false "a text whose last line stops short is placed by the lines before it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `b…`, found 0; its first line is at line 2, and its line 2 differs at column 2:\n  wanted: \"cd\"\n  found:  \"ce\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "b\ncd"))) (ELit (LString ""))) (ELit (LString "a\nb\nce\n")))))
+(DTest false "a text whose first line only ends a line of the string is not placed by it" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `= 1…`, found 0; the nearest is line 1: \"x = 1\""))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `x = 1…`, found 0; the nearest is line 1: \"max = 1\""))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "= 1\nz"))) (ELit (LString ""))) (ELit (LString "x = 1\ny = 2\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "x = 1\ny = 2"))) (ELit (LString ""))) (ELit (LString "max = 1\nz"))))))
+(DTest false "a blank first line is placed only by a blank line of the string" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `…`, found 0; the nearest is line 2: \"foo\""))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 3:\n  wanted: \"bar\"\n  found:  \"baz\""))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "\nfoo\nbar"))) (ELit (LString ""))) (ELit (LString "a\nfoo\nbaz"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "\nfoo\nbar"))) (ELit (LString ""))) (ELit (LString "a\n\nfoo\nbaz"))))))
+(DTest false "a text that wants a blank line where the string ends is told so" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `foo…`, found 0; its first line is at line 1, where the string ends"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `foo…`, found 0; its first line is at line 2, where the string ends"))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "foo\n\n"))) (ELit (LString ""))) (ELit (LString "foo\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "foo\n\nbar"))) (ELit (LString ""))) (ELit (LString "x\nfoo\n"))))))
+(DTest false "lines that end the string with no line feed are found there, past an earlier and shorter match" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 4, where the string ends with no line feed")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb\nc"))) (ELit (LString ""))) (ELit (LString "a\nx\nq\na\nb")))))
+(DTest false "a difference far along a line is quoted from 40 characters before it" (EBlock (DoLet false false (PVar "long") (EApp (EApp (EVar "repeat") (ELit (LInt 250))) (ELit (LString "a")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected 1 occurrence of `h…`, found 0; its first line is at line 1, and its line 2 differs at column 251:\n  wanted: \"…")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (ELit (LString "X\"\n  found:  \"…"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (ELit (LString "Y\""))))) (EApp (EApp (EApp (EVar "replaceOnce") (EBinOp "++" (EBinOp "++" (ELit (LString "h\n")) (EApp (EVar "$core.display") (EVar "long"))) (ELit (LString "X\n")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "h\n")) (EApp (EVar "$core.display") (EVar "long"))) (ELit (LString "Y\n"))))))))
+(DTest false "occurrences on one line of several are one line in the message" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `ab`, found 3, on line 2")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "ab"))) (ELit (LString ""))) (ELit (LString "x\nab ab ab\n")))))
+(DTest false "an old text of several lines that occurs twice gives the line each begins on" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 2, on lines 1 and 3")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb"))) (ELit (LString ""))) (ELit (LString "a\nb\na\nb\n")))))
+(DTest false "a text whose first line differs only in the space around it gets that line, tabs shown" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `  done`, found 0; the nearest is line 2: \"\\tdone\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "  done"))) (ELit (LString ""))) (ELit (LString "start\n\tdone\n")))))
+(DTest false "a text that runs past the end of the string is placed where the string ends" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 1, where the string ends with no line feed")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb\nc"))) (ELit (LString ""))) (ELit (LString "a\nb")))))
+(DTest false "a text whose first line is nowhere gets the line that begins with most of it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `port = 8080`, found 0; the nearest is line 3: \"  port = 9090\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "port = 8080"))) (ELit (LString ""))) (ELit (LString "[server]\npo = 1\n  port = 9090\nport = 7\n")))))
+(DTest false "a line that begins with less than half of the text is not near it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `port = 8080`, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "port = 8080"))) (ELit (LString ""))) (ELit (LString "[server]\nporch = 1\n")))))
+(DTest false "a text written with line feeds is shown the carriage return it did not match" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; the nearest is line 1: \"a\\r\""))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; its first line is at line 1, and its line 2 differs at column 2:\n  wanted: \"b\"\n  found:  \"b\\r\""))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb\n"))) (ELit (LString ""))) (ELit (LString "a\r\nb\r\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\r\nb\n"))) (ELit (LString ""))) (ELit (LString "a\r\nb\r\n"))))))
+(DTest false "a text with nothing near it gets the counts alone" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `nowhere…`, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "nowhere\nat all"))) (ELit (LString ""))) (ELit (LString "a\nb\n")))))
+(DTest false "the nearest line of a text that begins with blank lines is its first written one" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `…`, found 0; the nearest is line 1: \"x = 1\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "\n\n  x = 1  \n"))) (ELit (LString ""))) (ELit (LString "x = 1\n")))))
+(DTest false "replaceExactly replaces every occurrence when the count is right" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "b b b")))) (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 3))) (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a a a")))))
+(DTest false "replaceExactly counts an empty text as occurring nowhere" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "abc"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of ``, found 0"))))) (EListLit (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "abc"))) (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 1))) (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "abc"))))))
+(DTest false "replaceEach gives the first pair that fails by its place in the list" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "replacement 3: expected 1 occurrence of `c`, found 2")))) (EApp (EApp (EVar "replaceEach") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "b"))) (ETuple (ELit (LString "b")) (ELit (LString "c"))) (ETuple (ELit (LString "c")) (ELit (LString "d"))))) (ELit (LString "a c")))))
+(DTest false "replaceEach reads each pair against what the pairs before it left" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "c"))) (EApp (EVar "Err") (ELit (LString "replacement 2: expected 1 occurrence of `a`, found 0"))))) (EListLit (EApp (EApp (EVar "replaceEach") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "b"))) (ETuple (ELit (LString "b")) (ELit (LString "c"))))) (ELit (LString "a"))) (EApp (EApp (EVar "replaceEach") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "b"))) (ETuple (ELit (LString "a")) (ELit (LString "c"))))) (ELit (LString "a"))))))
+(DProp false "replaceEach answers Ok as replaceOnce does, one pair after another" ((pp "pairs" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (pp "s" (TyCon "String"))) (EBlock (DoLet false false (PVar "folded") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "old") (PVar "new"))) (EApp (EApp (EVar "andThen") (EVar "acc")) (ELam ((PVar "t")) (EApp (EVar "toOption") (EApp (EApp (EApp (EVar "replaceOnce") (EVar "old")) (EVar "new")) (EVar "t"))))))) (EApp (EVar "Some") (EVar "s"))) (EVar "pairs"))) (DoExpr (EBinOp "==" (EApp (EVar "toOption") (EApp (EApp (EVar "replaceEach") (EVar "pairs")) (EVar "s"))) (EVar "folded")))))
+(DTest false "insertAfter and insertBefore keep the anchor and put the text beside it" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "[x]"))) (EApp (EVar "Ok") (ELit (LString "x[]"))) (EApp (EVar "Ok") (ELit (LString "[]x"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `[]`, found 0"))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "[]"))) (ELit (LString "[x]"))) (ELit (LString "[]"))) (EApp (EApp (EApp (EVar "insertBefore") (ELit (LString "[]"))) (ELit (LString "x"))) (ELit (LString "[]"))) (EApp (EApp (EApp (EVar "insertAfter") (ELit (LString "[]"))) (ELit (LString "x"))) (ELit (LString "[]"))) (EApp (EApp (EApp (EVar "insertAfter") (ELit (LString "[]"))) (ELit (LString "x"))) (ELit (LString "()"))))))
 (DTest false "cutBetween counts codepoints, not bytes" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LString "é")) (ELit (LString "ü")) (ELit (LString "ö"))))) (EApp (EApp (EApp (EVar "cutBetween") (ELit (LString "<"))) (ELit (LString ">"))) (ELit (LString "é<ü>ö")))))
 (DTest false "dedent reads a raw block indented under its opening quotes" (EBlock (DoLet false false (PVar "block") (ELit (LString "\n        foo = 1\n        bar = 2\n        "))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "foo = 1\nbar = 2\n"))) (EApp (EVar "dedent") (EVar "block"))))))
 (DTest false "dedent drops one leading newline and no more" (EApp (EApp (EVar "expectEqual") (ELit (LString "\nx"))) (EApp (EVar "dedent") (ELit (LString "\n\nx")))))
@@ -2332,7 +2551,7 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "a suffix walk and a count ask every character once, from the first" (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "takeWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "a")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.takeWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "dropWhileEnd")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LString "ab")) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.dropWhileEnd") (EVar "p")) (ELit (LString "aba"))))))) (ETuple (ELit (LString "countWhere")) (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 2)) (EListLit (ELit (LChar "a")) (ELit (LChar "b")) (ELit (LChar "a"))))) (EApp (EVar "askedBy") (ELam ((PVar "p")) (EApp (EApp (EVar "S.countWhere") (EVar "p")) (ELit (LString "aba"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toLower" false) (mem "toUpper" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "capitalize" false))))
+(DUse false (UseGroup ("string") ((mem "StrCursor" false) (mem "caseChunk" false) (mem "toChars" false) (mem "byteLength" false) (mem "center" false) (mem "countOccurrences" false) (mem "cutBetween" false) (mem "dedent" false) (mem "drop" false) (mem "endsWith" false) (mem "fromChars" false) (mem "indent" false) (mem "repeat" false) (mem "replaceOnce" false) (mem "replaceEach" false) (mem "replaceExactly" false) (mem "insertAfter" false) (mem "insertBefore" false) (mem "indexOf" false) (mem "indexOfFrom" false) (mem "indicesOf" false) (mem "join" false) (mem "lastIndexOf" false) (mem "lines" false) (mem "padLeft" false) (mem "padRight" false) (mem "replaceFirst" false) (mem "replaceAll" false) (mem "reverse" false) (mem "nextChar" false) (mem "sliceBetween" false) (mem "startCursor" false) (mem "split" false) (mem "splitAt" false) (mem "splitOnce" false) (mem "toSeq" false) (mem "startsWith" false) (mem "stripCR" false) (mem "stripPrefix" false) (mem "stripSuffix" false) (mem "take" false) (mem "toLower" false) (mem "toUpper" false) (mem "toLowerAscii" false) (mem "toUpperAscii" false) (mem "trim" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "trimRight" false) (mem "unlines" false) (mem "unwords" false) (mem "words" false) (mem "equalsIgnoreCaseAscii" false) (mem "capitalize" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("list") "L"))
 (DUse false (UseGroup ("char") ((mem "isSpace" false))))
@@ -2613,6 +2832,31 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTest false "replaceOnce quotes the first line of a multi-line needle with an ellipsis" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `first…`, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "first\nsecond"))) (ELit (LString "x"))) (ELit (LString "nothing")))))
 (DTest false "replaceOnce quotes an empty needle with no ellipsis" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of ``, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "hello")))))
 (DTest false "replaceOnce counts non-overlapping occurrences" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "baa")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "aaa"))) (ELit (LString "b"))) (ELit (LString "aaaaa")))))
+(DTest false "an occurrence message gives no line for a string of one line" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `l`, found 2")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "l"))) (ELit (LString "L"))) (ELit (LString "hello")))))
+(DTest false "an occurrence message lists one line, two, three, and the first five of more" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 2 occurrences of `a`, found 1, on line 2"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 2, on lines 1 and 3"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 3, on lines 1, 2 and 3"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 7, the first on lines 1, 2, 3, 4 and 5"))))) (EListLit (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 2))) (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "x\na\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a\nx\na"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a\na\na"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (EApp (EApp (EVar "repeat") (ELit (LInt 7))) (ELit (LString "a\n")))))))
+(DTest false "an occurrence message names a line once, however often the text is on it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a`, found 3, on lines 1 and 2")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a a\na\n")))))
+(DTest false "a text that is nowhere is placed by the lines it begins with" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `  let x = 1…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 11:\n  wanted: \"  println y\"\n  found:  \"  println x\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "  let x = 1\n  let y = 2\n  println y\n"))) (ELit (LString ""))) (ELit (LString "main =\n  let x = 1\n  let y = 2\n  println x\n")))))
+(DTest false "a text whose last line stops short is placed by the lines before it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `b…`, found 0; its first line is at line 2, and its line 2 differs at column 2:\n  wanted: \"cd\"\n  found:  \"ce\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "b\ncd"))) (ELit (LString ""))) (ELit (LString "a\nb\nce\n")))))
+(DTest false "a text whose first line only ends a line of the string is not placed by it" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `= 1…`, found 0; the nearest is line 1: \"x = 1\""))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `x = 1…`, found 0; the nearest is line 1: \"max = 1\""))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "= 1\nz"))) (ELit (LString ""))) (ELit (LString "x = 1\ny = 2\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "x = 1\ny = 2"))) (ELit (LString ""))) (ELit (LString "max = 1\nz"))))))
+(DTest false "a blank first line is placed only by a blank line of the string" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `…`, found 0; the nearest is line 2: \"foo\""))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `…`, found 0; its first 2 lines are at line 2, and its line 3 differs at column 3:\n  wanted: \"bar\"\n  found:  \"baz\""))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "\nfoo\nbar"))) (ELit (LString ""))) (ELit (LString "a\nfoo\nbaz"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "\nfoo\nbar"))) (ELit (LString ""))) (ELit (LString "a\n\nfoo\nbaz"))))))
+(DTest false "a text that wants a blank line where the string ends is told so" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `foo…`, found 0; its first line is at line 1, where the string ends"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `foo…`, found 0; its first line is at line 2, where the string ends"))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "foo\n\n"))) (ELit (LString ""))) (ELit (LString "foo\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "foo\n\nbar"))) (ELit (LString ""))) (ELit (LString "x\nfoo\n"))))))
+(DTest false "lines that end the string with no line feed are found there, past an earlier and shorter match" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 4, where the string ends with no line feed")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb\nc"))) (ELit (LString ""))) (ELit (LString "a\nx\nq\na\nb")))))
+(DTest false "a difference far along a line is quoted from 40 characters before it" (EBlock (DoLet false false (PVar "long") (EApp (EApp (EVar "repeat") (ELit (LInt 250))) (ELit (LString "a")))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "expected 1 occurrence of `h…`, found 0; its first line is at line 1, and its line 2 differs at column 251:\n  wanted: \"…")) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (ELit (LString "X\"\n  found:  \"…"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "repeat") (ELit (LInt 40))) (ELit (LString "a"))))) (ELit (LString "Y\""))))) (EApp (EApp (EApp (EVar "replaceOnce") (EBinOp "++" (EBinOp "++" (ELit (LString "h\n")) (EApp (EVar "$core.display") (EVar "long"))) (ELit (LString "X\n")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "h\n")) (EApp (EVar "$core.display") (EVar "long"))) (ELit (LString "Y\n"))))))))
+(DTest false "occurrences on one line of several are one line in the message" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `ab`, found 3, on line 2")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "ab"))) (ELit (LString ""))) (ELit (LString "x\nab ab ab\n")))))
+(DTest false "an old text of several lines that occurs twice gives the line each begins on" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 2, on lines 1 and 3")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb"))) (ELit (LString ""))) (ELit (LString "a\nb\na\nb\n")))))
+(DTest false "a text whose first line differs only in the space around it gets that line, tabs shown" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `  done`, found 0; the nearest is line 2: \"\\tdone\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "  done"))) (ELit (LString ""))) (ELit (LString "start\n\tdone\n")))))
+(DTest false "a text that runs past the end of the string is placed where the string ends" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; its first 2 lines are at line 1, where the string ends with no line feed")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb\nc"))) (ELit (LString ""))) (ELit (LString "a\nb")))))
+(DTest false "a text whose first line is nowhere gets the line that begins with most of it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `port = 8080`, found 0; the nearest is line 3: \"  port = 9090\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "port = 8080"))) (ELit (LString ""))) (ELit (LString "[server]\npo = 1\n  port = 9090\nport = 7\n")))))
+(DTest false "a line that begins with less than half of the text is not near it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `port = 8080`, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "port = 8080"))) (ELit (LString ""))) (ELit (LString "[server]\nporch = 1\n")))))
+(DTest false "a text written with line feeds is shown the carriage return it did not match" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; the nearest is line 1: \"a\\r\""))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `a…`, found 0; its first line is at line 1, and its line 2 differs at column 2:\n  wanted: \"b\"\n  found:  \"b\\r\""))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\nb\n"))) (ELit (LString ""))) (ELit (LString "a\r\nb\r\n"))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "a\r\nb\n"))) (ELit (LString ""))) (ELit (LString "a\r\nb\r\n"))))))
+(DTest false "a text with nothing near it gets the counts alone" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `nowhere…`, found 0")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "nowhere\nat all"))) (ELit (LString ""))) (ELit (LString "a\nb\n")))))
+(DTest false "the nearest line of a text that begins with blank lines is its first written one" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `…`, found 0; the nearest is line 1: \"x = 1\"")))) (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "\n\n  x = 1  \n"))) (ELit (LString ""))) (ELit (LString "x = 1\n")))))
+(DTest false "replaceExactly replaces every occurrence when the count is right" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LString "b b b")))) (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 3))) (ELit (LString "a"))) (ELit (LString "b"))) (ELit (LString "a a a")))))
+(DTest false "replaceExactly counts an empty text as occurring nowhere" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "abc"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of ``, found 0"))))) (EListLit (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 0))) (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "abc"))) (EApp (EApp (EApp (EApp (EVar "replaceExactly") (ELit (LInt 1))) (ELit (LString ""))) (ELit (LString "x"))) (ELit (LString "abc"))))))
+(DTest false "replaceEach gives the first pair that fails by its place in the list" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "replacement 3: expected 1 occurrence of `c`, found 2")))) (EApp (EApp (EVar "replaceEach") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "b"))) (ETuple (ELit (LString "b")) (ELit (LString "c"))) (ETuple (ELit (LString "c")) (ELit (LString "d"))))) (ELit (LString "a c")))))
+(DTest false "replaceEach reads each pair against what the pairs before it left" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "c"))) (EApp (EVar "Err") (ELit (LString "replacement 2: expected 1 occurrence of `a`, found 0"))))) (EListLit (EApp (EApp (EVar "replaceEach") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "b"))) (ETuple (ELit (LString "b")) (ELit (LString "c"))))) (ELit (LString "a"))) (EApp (EApp (EVar "replaceEach") (EListLit (ETuple (ELit (LString "a")) (ELit (LString "b"))) (ETuple (ELit (LString "a")) (ELit (LString "c"))))) (ELit (LString "a"))))))
+(DProp false "replaceEach answers Ok as replaceOnce does, one pair after another" ((pp "pairs" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (pp "s" (TyCon "String"))) (EBlock (DoLet false false (PVar "folded") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "old") (PVar "new"))) (EApp (EApp (EMethodRef "andThen") (EVar "acc")) (ELam ((PVar "t")) (EApp (EVar "toOption") (EApp (EApp (EApp (EVar "replaceOnce") (EVar "old")) (EVar "new")) (EVar "t"))))))) (EApp (EVar "Some") (EVar "s"))) (EVar "pairs"))) (DoExpr (EBinOp "==" (EApp (EVar "toOption") (EApp (EApp (EVar "replaceEach") (EVar "pairs")) (EVar "s"))) (EVar "folded")))))
+(DTest false "insertAfter and insertBefore keep the anchor and put the text beside it" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Ok") (ELit (LString "[x]"))) (EApp (EVar "Ok") (ELit (LString "x[]"))) (EApp (EVar "Ok") (ELit (LString "[]x"))) (EApp (EVar "Err") (ELit (LString "expected 1 occurrence of `[]`, found 0"))))) (EListLit (EApp (EApp (EApp (EVar "replaceOnce") (ELit (LString "[]"))) (ELit (LString "[x]"))) (ELit (LString "[]"))) (EApp (EApp (EApp (EVar "insertBefore") (ELit (LString "[]"))) (ELit (LString "x"))) (ELit (LString "[]"))) (EApp (EApp (EApp (EVar "insertAfter") (ELit (LString "[]"))) (ELit (LString "x"))) (ELit (LString "[]"))) (EApp (EApp (EApp (EVar "insertAfter") (ELit (LString "[]"))) (ELit (LString "x"))) (ELit (LString "()"))))))
 (DTest false "cutBetween counts codepoints, not bytes" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (ELit (LString "é")) (ELit (LString "ü")) (ELit (LString "ö"))))) (EApp (EApp (EApp (EVar "cutBetween") (ELit (LString "<"))) (ELit (LString ">"))) (ELit (LString "é<ü>ö")))))
 (DTest false "dedent reads a raw block indented under its opening quotes" (EBlock (DoLet false false (PVar "block") (ELit (LString "\n        foo = 1\n        bar = 2\n        "))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LString "foo = 1\nbar = 2\n"))) (EApp (EVar "dedent") (EVar "block"))))))
 (DTest false "dedent drops one leading newline and no more" (EApp (EApp (EVar "expectEqual") (ELit (LString "\nx"))) (EApp (EVar "dedent") (ELit (LString "\n\nx")))))
