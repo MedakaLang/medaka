@@ -1,5 +1,5 @@
 # META
-source_lines=3039
+source_lines=3016
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -166,10 +166,7 @@ import types.publish.{
   tcLoc,
   TcReport(..),
   PartialAnalysis,
-  EntryTables(..),
-  noEntryTables,
   partialAnalysis,
-  freezePub,
   freezeRows,
   freezeModDiags,
   graphReportWithOutcome,
@@ -356,7 +353,6 @@ import types.tc_env.{
   ordOfIndex,
   publicDataDecls,
 }
-import types.tc_diag.{typeScopeIn}
 import types.tc_diag_text.{
   prependConflict,
   prependIncomparable,
@@ -439,7 +435,7 @@ import types.tc_module.{
   checkModuleFull,
   checkModuleFullDiags,
   externSchemesGo,
-  seedRows,
+  captureEntryTables,
   settleClosedBody,
 }
 import types.tc_stamp.{
@@ -611,26 +607,6 @@ coreOwnContexts mctx =
   omFromPairs
     (map (kv => (fst (fst kv), snd kv)) mctx.mcCells.schemeObligationsRef.value)
     omEmpty
-
--- The last module of [modules], checked in [mctx]: its locals and its import seed,
--- frozen with their contexts.  [coreContexts] is `graphPreamble`'s snapshot of the
--- prelude's.
-captureEntryTables : ModuleCtx ->
-  OrdMap (List VecObl) ->
-  List (String, List Decl) ->
-  EntryTables
-captureEntryTables mctx coreContexts modules = match last modules
-  None => noEntryTables
-  Some (mid, _) => EntryTables {
-    etModule = mid,
-    etLocals =
-      map
-        ((n, p, loc) => (n, freezePub p.psScheme p.psContext, loc))
-        mctx.mcCells.localSchemesOut.value,
-    etSeed = freezeRows (seedRows mctx coreContexts),
-    etImported = mctx.mcCells.seedOut.value.msImportedNames,
-    etTypeScope = typeScopeIn mctx.mcGraph mid,
-  }
 
 -- How many grants a top-level binding with this scheme takes ahead of its value
 -- arguments.
@@ -2032,10 +2008,11 @@ freezeFrom n rows = take n rows ++ map freezeModDiags (drop n rows)
 -- every method of its interface's `CeRow`, exactly one row: `Supplied` when the
 -- impl names the method, `InheritedDefault` when it does not and the method is
 -- not in `ceRowRequired` (a required method with no default and no override is
--- rejected upstream, M1 — never reaches this walk at all).
+-- rejected upstream, M1 — never reaches this walk at all).  A program resolve rejected can
+-- write a method twice, and nothing lowers it: it has no row.
 buildDispositions : GraphCtx -> DeclEnvs -> DispositionTable
 buildDispositions gctx envs =
-  let impls = ieRowsAll envs.deImpls
+  let impls = if isEmpty gctx.graphRejected then ieRowsAll envs.deImpls else []
   let table =
     buildDispositionTableWithShapes
       (dispositionRowsOfImpls envs.deImpls impls envs.deIfaces)
@@ -3057,7 +3034,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse true (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false) (mem "ModDiags" false) (mem "pubSchemes" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "tcLoc" false) (mem "TcReport" true) (mem "PartialAnalysis" false) (mem "EntryTables" true) (mem "noEntryTables" false) (mem "partialAnalysis" false) (mem "freezePub" false) (mem "freezeRows" false) (mem "freezeModDiags" false) (mem "graphReportWithOutcome" false) (mem "publishSelected" false) (mem "publishCore" false) (mem "publishWithContexts" false) (mem "publishedCore" false) (mem "publishedEntrySchemes" false) (mem "schemeLines" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "tcLoc" false) (mem "TcReport" true) (mem "PartialAnalysis" false) (mem "partialAnalysis" false) (mem "freezeRows" false) (mem "freezeModDiags" false) (mem "graphReportWithOutcome" false) (mem "publishSelected" false) (mem "publishCore" false) (mem "publishWithContexts" false) (mem "publishedCore" false) (mem "publishedEntrySchemes" false) (mem "schemeLines" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "anyScope" false))))
 (DUse false (UseGroup ("types" "entry_outcome") ((mem "printlnIface" false) (mem "mainBodySpan" false) (mem "driveOutputsNow" false) (mem "entryOutcomeNow" false) (mem "mainIsAsyncNow" false) (mem "asyncPayloadDiags" false) (mem "mainIsUnitNow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false))))
@@ -3080,7 +3057,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
@@ -3096,7 +3072,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
 (DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
-(DUse false (UseGroup ("types" "tc_module") ((mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "seedRows" false) (mem "settleClosedBody" false))))
+(DUse false (UseGroup ("types" "tc_module") ((mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "captureEntryTables" false) (mem "settleClosedBody" false))))
 (DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "l")) (EApp (EApp (EVar "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
@@ -3122,8 +3098,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "publishOwn" ((PVar "mctx")) (EApp (EVar "publishWithContexts") (EApp (EVar "ownContext") (EVar "mctx"))))
 (DTypeSig false "coreOwnContexts" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl")))))
 (DFunDef false "coreOwnContexts" ((PVar "mctx")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "fst") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "snd") (EVar "kv"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (EVar "omEmpty")))
-(DTypeSig false "captureEntryTables" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "EntryTables")))))
-(DFunDef false "captureEntryTables" ((PVar "mctx") (PVar "coreContexts") (PVar "modules")) (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "None") () (EVar "noEntryTables")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (ERecordCreate "EntryTables" ((fa "etModule" (EVar "mid")) (fa "etLocals" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "p") (PVar "loc"))) (ETuple (EVar "n") (EApp (EApp (EVar "freezePub") (EFieldAccess (EVar "p") "psScheme")) (EFieldAccess (EVar "p") "psContext")) (EVar "loc")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localSchemesOut") "value"))) (fa "etSeed" (EApp (EVar "freezeRows") (EApp (EApp (EVar "seedRows") (EVar "mctx")) (EVar "coreContexts")))) (fa "etImported" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "seedOut") "value") "msImportedNames")) (fa "etTypeScope" (EApp (EApp (EVar "typeScopeIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))))))))
 (DTypeSig true "bindingGrantArity" (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Int")))))
 (DFunDef false "bindingGrantArity" ((PVar "o") PWild (PVar "sch")) (EIf (EFieldAccess (EVar "o") "doGrantsEnabled") (EApp (EVar "listLen") (EApp (EVar "grantOrder") (EVar "sch"))) (ELit (LInt 0))))
 (DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -3294,7 +3268,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "freezeFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "freezeFrom" ((PVar "n") (PVar "rows")) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "n")) (EVar "rows")) (EApp (EApp (EVar "map") (EVar "freezeModDiags")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "rows")))))
 (DTypeSig false "buildDispositions" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "DeclEnvs") (TyCon "DispositionTable"))))
-(DFunDef false "buildDispositions" ((PVar "gctx") (PVar "envs")) (EBlock (DoLet false false (PVar "impls") (EApp (EVar "ieRowsAll") (EFieldAccess (EVar "envs") "deImpls"))) (DoLet false false (PVar "table") (EApp (EApp (EVar "buildDispositionTableWithShapes") (EApp (EApp (EApp (EVar "dispositionRowsOfImpls") (EFieldAccess (EVar "envs") "deImpls")) (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceSuperCountOfRow") (EVar "gctx"))) (EVar "impls")))) (DoExpr (EApp (EApp (EVar "validateDispositionTable") (EApp (EApp (EVar "dispositionSlotsOfImpls") (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EVar "table"))) (DoExpr (EVar "table"))))
+(DFunDef false "buildDispositions" ((PVar "gctx") (PVar "envs")) (EBlock (DoLet false false (PVar "impls") (EIf (EApp (EVar "isEmpty") (EFieldAccess (EVar "gctx") "graphRejected")) (EApp (EVar "ieRowsAll") (EFieldAccess (EVar "envs") "deImpls")) (EListLit))) (DoLet false false (PVar "table") (EApp (EApp (EVar "buildDispositionTableWithShapes") (EApp (EApp (EApp (EVar "dispositionRowsOfImpls") (EFieldAccess (EVar "envs") "deImpls")) (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceSuperCountOfRow") (EVar "gctx"))) (EVar "impls")))) (DoExpr (EApp (EApp (EVar "validateDispositionTable") (EApp (EApp (EVar "dispositionSlotsOfImpls") (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EVar "table"))) (DoExpr (EVar "table"))))
 (DTypeSig false "dispositionSlotsOfImpls" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ClassEnv") (TyApp (TyCon "List") (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String"))))))
 (DFunDef false "dispositionSlotsOfImpls" ((PList) PWild) (EListLit))
 (DFunDef false "dispositionSlotsOfImpls" ((PCons (PVar "r") (PVar "rest")) (PVar "ce")) (EBlock (DoLet false false (PTuple (PVar "iface") PWild PWild) (EApp (EVar "ieRowTriple") (EVar "r"))) (DoLet false false (PVar "inst") (EApp (EApp (EVar "InstId") (EApp (EVar "instRefMid") (EApp (EVar "ieRowInst") (EVar "r")))) (EApp (EVar "instRefSeq") (EApp (EVar "ieRowInst") (EVar "r"))))) (DoLet false false (PVar "supplied") (EApp (EVar "ieRowMethodNames") (EVar "r"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EApp (EVar "ceLookupAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EApp (EVar "ieRowOrd") (EVar "r"))) (EVar "ce")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ceRow")) () (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EVar "inst") (EVar "iface") (EVar "m")))) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "m")) (EVar "supplied")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "m")) (EApp (EVar "ceRowRequired") (EVar "ceRow"))))))) (EApp (EVar "ceRowMethodNames") (EVar "ceRow"))))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "dispositionSlotsOfImpls") (EVar "rest")) (EVar "ce"))))))
@@ -3422,7 +3396,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse true (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false) (mem "ModDiags" false) (mem "pubSchemes" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "tcLoc" false) (mem "TcReport" true) (mem "PartialAnalysis" false) (mem "EntryTables" true) (mem "noEntryTables" false) (mem "partialAnalysis" false) (mem "freezePub" false) (mem "freezeRows" false) (mem "freezeModDiags" false) (mem "graphReportWithOutcome" false) (mem "publishSelected" false) (mem "publishCore" false) (mem "publishWithContexts" false) (mem "publishedCore" false) (mem "publishedEntrySchemes" false) (mem "schemeLines" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "tcLoc" false) (mem "TcReport" true) (mem "PartialAnalysis" false) (mem "partialAnalysis" false) (mem "freezeRows" false) (mem "freezeModDiags" false) (mem "graphReportWithOutcome" false) (mem "publishSelected" false) (mem "publishCore" false) (mem "publishWithContexts" false) (mem "publishedCore" false) (mem "publishedEntrySchemes" false) (mem "schemeLines" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "anyScope" false))))
 (DUse false (UseGroup ("types" "entry_outcome") ((mem "printlnIface" false) (mem "mainBodySpan" false) (mem "driveOutputsNow" false) (mem "entryOutcomeNow" false) (mem "mainIsAsyncNow" false) (mem "asyncPayloadDiags" false) (mem "mainIsUnitNow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false))))
@@ -3445,7 +3419,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "typeScopeIn" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
@@ -3461,7 +3434,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
 (DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
-(DUse false (UseGroup ("types" "tc_module") ((mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "seedRows" false) (mem "settleClosedBody" false))))
+(DUse false (UseGroup ("types" "tc_module") ((mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "captureEntryTables" false) (mem "settleClosedBody" false))))
 (DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "l")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
@@ -3487,8 +3460,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "publishOwn" ((PVar "mctx")) (EApp (EVar "publishWithContexts") (EApp (EVar "ownContext") (EVar "mctx"))))
 (DTypeSig false "coreOwnContexts" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl")))))
 (DFunDef false "coreOwnContexts" ((PVar "mctx")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "fst") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "snd") (EVar "kv"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (EVar "omEmpty")))
-(DTypeSig false "captureEntryTables" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "EntryTables")))))
-(DFunDef false "captureEntryTables" ((PVar "mctx") (PVar "coreContexts") (PVar "modules")) (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "None") () (EVar "noEntryTables")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (ERecordCreate "EntryTables" ((fa "etModule" (EVar "mid")) (fa "etLocals" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "p") (PVar "loc"))) (ETuple (EVar "n") (EApp (EApp (EVar "freezePub") (EFieldAccess (EVar "p") "psScheme")) (EFieldAccess (EVar "p") "psContext")) (EVar "loc")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "localSchemesOut") "value"))) (fa "etSeed" (EApp (EVar "freezeRows") (EApp (EApp (EVar "seedRows") (EVar "mctx")) (EVar "coreContexts")))) (fa "etImported" (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "seedOut") "value") "msImportedNames")) (fa "etTypeScope" (EApp (EApp (EVar "typeScopeIn") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid"))))))))
 (DTypeSig true "bindingGrantArity" (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Int")))))
 (DFunDef false "bindingGrantArity" ((PVar "o") PWild (PVar "sch")) (EIf (EFieldAccess (EVar "o") "doGrantsEnabled") (EApp (EVar "listLen") (EApp (EVar "grantOrder") (EVar "sch"))) (ELit (LInt 0))))
 (DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -3659,7 +3630,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DTypeSig false "freezeFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "freezeFrom" ((PVar "n") (PVar "rows")) (EBinOp "++" (EApp (EApp (EVar "take") (EVar "n")) (EVar "rows")) (EApp (EApp (EMethodRef "map") (EVar "freezeModDiags")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "rows")))))
 (DTypeSig false "buildDispositions" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "DeclEnvs") (TyCon "DispositionTable"))))
-(DFunDef false "buildDispositions" ((PVar "gctx") (PVar "envs")) (EBlock (DoLet false false (PVar "impls") (EApp (EVar "ieRowsAll") (EFieldAccess (EVar "envs") "deImpls"))) (DoLet false false (PVar "table") (EApp (EApp (EVar "buildDispositionTableWithShapes") (EApp (EApp (EApp (EVar "dispositionRowsOfImpls") (EFieldAccess (EVar "envs") "deImpls")) (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceSuperCountOfRow") (EVar "gctx"))) (EVar "impls")))) (DoExpr (EApp (EApp (EVar "validateDispositionTable") (EApp (EApp (EVar "dispositionSlotsOfImpls") (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EVar "table"))) (DoExpr (EVar "table"))))
+(DFunDef false "buildDispositions" ((PVar "gctx") (PVar "envs")) (EBlock (DoLet false false (PVar "impls") (EIf (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "gctx") "graphRejected")) (EApp (EVar "ieRowsAll") (EFieldAccess (EVar "envs") "deImpls")) (EListLit))) (DoLet false false (PVar "table") (EApp (EApp (EVar "buildDispositionTableWithShapes") (EApp (EApp (EApp (EVar "dispositionRowsOfImpls") (EFieldAccess (EVar "envs") "deImpls")) (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceSuperCountOfRow") (EVar "gctx"))) (EVar "impls")))) (DoExpr (EApp (EApp (EVar "validateDispositionTable") (EApp (EApp (EVar "dispositionSlotsOfImpls") (EVar "impls")) (EFieldAccess (EVar "envs") "deIfaces"))) (EVar "table"))) (DoExpr (EVar "table"))))
 (DTypeSig false "dispositionSlotsOfImpls" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ClassEnv") (TyApp (TyCon "List") (TyTuple (TyCon "InstId") (TyCon "IfaceRef") (TyCon "String"))))))
 (DFunDef false "dispositionSlotsOfImpls" ((PList) PWild) (EListLit))
 (DFunDef false "dispositionSlotsOfImpls" ((PCons (PVar "r") (PVar "rest")) (PVar "ce")) (EBlock (DoLet false false (PTuple (PVar "iface") PWild PWild) (EApp (EVar "ieRowTriple") (EVar "r"))) (DoLet false false (PVar "inst") (EApp (EApp (EVar "InstId") (EApp (EVar "instRefMid") (EApp (EVar "ieRowInst") (EVar "r")))) (EApp (EVar "instRefSeq") (EApp (EVar "ieRowInst") (EVar "r"))))) (DoLet false false (PVar "supplied") (EApp (EVar "ieRowMethodNames") (EVar "r"))) (DoLet false false (PVar "here") (EMatch (EApp (EApp (EApp (EVar "ceLookupAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EApp (EVar "ieRowOrd") (EVar "r"))) (EVar "ce")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "ceRow")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EVar "inst") (EVar "iface") (EVar "m")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "m")) (EVar "supplied")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "m")) (EApp (EVar "ceRowRequired") (EVar "ceRow"))))))) (EApp (EVar "ceRowMethodNames") (EVar "ceRow"))))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "dispositionSlotsOfImpls") (EVar "rest")) (EVar "ce"))))))

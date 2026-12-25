@@ -1,5 +1,5 @@
 # META
-source_lines=2579
+source_lines=2593
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1178,6 +1178,20 @@ slotFor v built expected = match (normalize built, normalize expected)
     Some slot => Some slot
     None => slotFor v f g
   _ => None
+
+-- [t] with each variable of [built] in it replaced by the part of [expected]
+-- that stands where [built] has it: `List (String @"a/*")` for the field type
+-- `List a` of a constructor that builds `D a`, against `D (String @"a/*")`.
+-- Only the arguments of a type constructor are entered: an arrow or a row
+-- keeps the variables it was declared with.
+export
+atSlots : Mono -> Mono -> Mono -> Mono
+atSlots built expected = go
+  where
+    go t = match normalize t
+      TVar cell => optionOr t (slotFor (tyvarId cell) built expected)
+      TApp f a => TApp (go f) (go a)
+      TCon _ _ | TRigid _ | TFun _ _ _ | TEff _ | TQual _ _ | TAuth _ => t
 
 -- does [t] contain a type-constructor application whose head records a
 -- non-covariant polarity at some applied slot?  The only shapes on which the
@@ -2892,6 +2906,8 @@ implDeclWithReqs _ = []
 (DFunDef false "resultAfterArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "t")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild (PVar "b")) () (EApp (EApp (EVar "resultAfterArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b"))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "slotFor" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
 (DFunDef false "slotFor" ((PVar "v") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "built")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TVar" (PVar "cell")) (PVar "slot")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "v")) (EApp (EVar "Some") (EVar "slot")) (EVar "None"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "a")) (PCon "TApp" (PVar "g") (PVar "b"))) () (EMatch (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Some") (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "f")) (EVar "g"))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "atSlots" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))
+(DFunDef false "atSlots" ((PVar "built") (PVar "expected")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EApp (EVar "slotFor") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "built")) (EVar "expected")))) (arm (PCon "TApp" (PVar "f") (PVar "a")) () (EApp (EApp (EVar "TApp") (EApp (EVar "go") (EVar "f"))) (EApp (EVar "go") (EVar "a")))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TFun" PWild PWild PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "t")))))) (EVar "go")))
 (DTypeSig true "monoHasArrowInSlot" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrowInSlot" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasArrowInSlot") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrowInSlot") (EVar "a")) (EApp (EVar "monoHasArrowInSlot") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig true "monoHasPackedArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
@@ -3565,6 +3581,8 @@ implDeclWithReqs _ = []
 (DFunDef false "resultAfterArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "t")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild (PVar "b")) () (EApp (EApp (EVar "resultAfterArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b"))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "slotFor" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))))
 (DFunDef false "slotFor" ((PVar "v") (PVar "built") (PVar "expected")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "built")) (EApp (EVar "normalize") (EVar "expected"))) (arm (PTuple (PCon "TVar" (PVar "cell")) (PVar "slot")) () (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "v")) (EApp (EVar "Some") (EVar "slot")) (EVar "None"))) (arm (PTuple (PCon "TApp" (PVar "f") (PVar "a")) (PCon "TApp" (PVar "g") (PVar "b"))) () (EMatch (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "a")) (EVar "b")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "Some") (EVar "slot"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "slotFor") (EVar "v")) (EVar "f")) (EVar "g"))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "atSlots" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono")))))
+(DFunDef false "atSlots" ((PVar "built") (PVar "expected")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "optionOr") (EVar "t")) (EApp (EApp (EApp (EVar "slotFor") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "built")) (EVar "expected")))) (arm (PCon "TApp" (PVar "f") (PVar "a")) () (EApp (EApp (EVar "TApp") (EApp (EVar "go") (EVar "f"))) (EApp (EVar "go") (EVar "a")))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TFun" PWild PWild PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "t")))))) (EVar "go")))
 (DTypeSig true "monoHasArrowInSlot" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrowInSlot" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasArrowInSlot") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrowInSlot") (EVar "a")) (EApp (EVar "monoHasArrowInSlot") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig true "monoHasPackedArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
