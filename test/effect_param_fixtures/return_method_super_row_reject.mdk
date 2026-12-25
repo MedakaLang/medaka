@@ -1,0 +1,39 @@
+-- A method selected by its result type builds a dictionary that carries its
+-- supers' too.  `mk 1 : K Int` selects `impl Named (K a)`, whose super goal
+-- `Base (K Int)` selects the more specific `impl Base (K Int)`, and that one
+-- requires `Rank Int (Unit -> <> Int)`, which the only instance holds at
+-- `<Stdout>`.  Accepted, `quiet` would print under a pure type.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Rank a b where
+  rank : a -> b
+
+impl Rank Int (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+data K a = K (List (Unit -> <> Int)) (List a)
+
+interface Base t where
+  fill : Int -> t
+
+impl Base (K a) where
+  fill _ = K [] []
+
+impl Base (K Int) requires Rank Int (Unit -> <> Int) where
+  fill n = K [rank n] [n]
+
+interface Named t requires Base t where
+  mk : Int -> t
+  mk n = fill n
+
+impl Named (K a)
+
+quiet : Unit -> <> Int
+quiet () = match (mk 1 : K Int)
+  K (f :: _) _ => f ()
+  _ => 0
+
+main = println (quiet ())

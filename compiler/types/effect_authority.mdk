@@ -11,7 +11,8 @@
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   dantichain, dresidue, dsubAny, djoinN, setCardCap, productNorm, renderAxisVal,
-  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping
+  lookupAxis, domainKey, orderKey, orderLabel, retagParam, joinsInAnyGrouping,
+  patternKeepsSuffix
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
@@ -121,8 +122,20 @@ linkAuthvar : Ref Authvar -> Authority -> Unit
 linkAuthvar cell a =
   let top = authvarDomain cell
   let own = if hasOrder top then authInOrder top a else a
-  let target = if authvarIsPattern cell then authPatternClose own else own
+  let target = if authvarIsPattern cell then patternAbove top own else own
   cell := ALink (authvarId cell) top target (closedNorm target)
+
+-- The least pattern above [own] in every order a value of it is read in.  A
+-- text with a `..` lies within the pattern it begins as text and not as a
+-- path (`pathReadingUnmet`), so the least pattern that holds it in both is
+-- the domain's top.  A path's own closure is kept whether or not it holds the
+-- path, which is the refusal that names the `..` (`pathRefusalText`).
+patternAbove : Param -> Authority -> Authority
+patternAbove top own =
+  let closed = authPatternClose own
+  match pathReadingUnmet (authNorm own) (authNorm closed)
+    Some _ => authTop top
+    None => closed
 
 -- Whether [top] is the top of a Prefix domain, whose elements compare in one
 -- of three orders (`orderKey`).
@@ -175,7 +188,7 @@ authOrder a =
 -- element.
 export
 authPatternClose : Authority -> Authority
-authPatternClose a = mapConstants extendParam a
+authPatternClose a = mapConstants extendParam (_ => True) a
 
 -- Whether [a] lies in the pattern range: every constant a pattern (a fixed
 -- point of `extendParam`, on a Product's primary axis) and every variable
@@ -204,26 +217,39 @@ authTop top = AConst (subTopOf top)
 -- element has no extension inside itself, so no narrower bound is sound. A
 -- pattern-ranging variable is the exception: whatever it stands for is a
 -- pattern, which admits every extension of a value within it, so it extends
--- to itself.
+-- to itself.  A known suffix that no pattern admits (`patternKeepsSuffix`)
+-- takes it to the top as well.
 export
 authExtend : Authority -> Authority
-authExtend a = mapConstants extendParam a
+authExtend a = mapConstants extendParam (_ => True) a
 
 export
 authAppend : String -> Authority -> Authority
-authAppend suffix a = mapConstants (appendParam suffix) a
+authAppend suffix a =
+  mapConstants
+    (appendParam suffix)
+    (cell => patternKeepsSuffix (authvarDomain cell) suffix)
+    a
 
 -- A Product tuple extends on its primary axis only, as a constant does
--- (`extendParam`).
-mapConstants : (Param -> Param) -> Authority -> Authority
-mapConstants f a = match authNorm a
-  AConst p => AConst (f p)
-  AJoin ms => authJoinAll (map (mapConstants f) ms)
-  AProduct ((name, t) :: rest) =>
-    authNorm (AProduct ((name, mapConstants f t) :: rest))
-  AVar cell =>
-    if authvarIsPattern cell then AVar cell else authTop (authvarDomain cell)
-  v => v
+-- (`extendParam`).  [keeps] is whether a pattern-ranging variable still holds
+-- the extended value.
+mapConstants : (Param -> Param) ->
+  (Ref Authvar -> Bool) ->
+  Authority ->
+  Authority
+mapConstants f keeps a = go a
+  where
+    go term = match authNorm term
+      AConst p => AConst (f p)
+      AJoin ms => authJoinAll (map go ms)
+      AProduct ((name, t) :: rest) => authNorm (AProduct ((name, go t) :: rest))
+      AVar cell =>
+        if authvarIsPattern cell && keeps cell then
+          AVar cell
+        else
+          authTop (authvarDomain cell)
+      v => v
 
 -- The domain's top for a term: from a constant's shape, or a variable's
 -- declared domain. An empty join (the empty authority, a variable's least
@@ -453,6 +479,56 @@ authHasVars a = match authVars a
 export
 authSub : Authority -> Authority -> Bool
 authSub lo hi = authSubN (authNorm lo) (authNorm hi)
+
+-- The bound [hi] as a path label reads it, when [lo] is within it as text and
+-- not as a path (both in canonical form): a value in a text bound may be read
+-- where a path is taken, so it lies within the bound only when it does in both
+-- orders (EFFECTS-SEMANTICS §4.1).  A variable of the bound covers what it
+-- covers in the text order, itself, so a bound that also holds one is read
+-- the same way.  None for a bound with no text element, and for one that
+-- holds [lo] either way.
+export
+pathReadingUnmet : Authority -> Authority -> Option Authority
+pathReadingUnmet lo hi =
+  if anyList isTextElement (constantsOf (operandsOf hi)) then
+    let asPath = authRetag (PPath None) hi
+    if authSubN lo hi && not (authSubN lo asPath) then Some asPath else None
+  else
+    None
+
+-- The operands of [lo] that [hi] holds as text and not as a path: what a
+-- variable of [hi] is left to cover, beyond what `authBeyond` finds in the text
+-- order.
+export
+authPathBeyond : Authority -> Authority -> List Authority
+authPathBeyond lo hi =
+  let bound = authNorm hi
+  filterList (m => isSome (pathReadingUnmet m bound)) (operandsOf (authNorm lo))
+
+-- Equal as far as can be proven now: each within the other, as text and as
+-- paths.  Two text sets can cover each other and differ in what they hold as
+-- paths (`pathReadingUnmet`).
+export
+authEqual : Authority -> Authority -> Bool
+authEqual p q = authHolds p q && authHolds q p
+
+-- `lo ⊑ hi` for a value, proven now: within the bound in its own order, and
+-- as a path where the bound holds text.  A row's atom is compared by
+-- `authSub` alone, since a row of a text label is text (§2.3).
+export
+authHolds : Authority -> Authority -> Bool
+authHolds lo hi =
+  let a = authNorm lo
+  let b = authNorm hi
+  authSubN a b && isNone (pathReadingUnmet a b)
+
+operandsOf : Authority -> List Authority
+operandsOf (AJoin ms) = ms
+operandsOf m = [m]
+
+isTextElement : Param -> Bool
+isTextElement (PPrefix (Some _)) = True
+isTextElement _ = False
 
 -- `authSub` of two terms already in canonical form.
 export

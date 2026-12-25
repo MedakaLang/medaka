@@ -161,6 +161,8 @@ missingImplMethodMsg : String -> List Ty -> String -> String
 mixedVariableMsg : String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
+namePatternRefusal : Authority -> Authority -> Option Param
+namePatternRefusalMsg : String -> String -> Param -> String
 namedParameters : Option (List String) -> String
 narrowsImplHeadMsg : String -> List String -> String -> String
 nestedBinderMsg : String -> String

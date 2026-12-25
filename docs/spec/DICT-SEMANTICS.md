@@ -717,7 +717,12 @@ kept as a goal. Otherwise only a strictly more specific super instance adds one.
 beside the goal on the W2 walk that reached it, as the route walk enters it, so a
 cycle or a runaway chain through a super instance's context is rejected at the
 goal's site. Enforced by `superGoalsEntered`, called from `residualPredsOf`,
-`goalResiduals` and `checkNestedReqs` (`compiler/types/tc_solve_check.mdk`).
+`goalResiduals` and `checkSuperGoalReqs` (`compiler/types/tc_solve_check.mdk`);
+the last serves every ground goal, one a method's result type selects
+(`checkSelectedReqs`) as one reached through an argument (`checkNestedReqs`), so
+`(mk 1 : K Int)` is rejected when the instance `Base (K Int)` its dictionary
+carries needs an instance at another effect row or authority
+(`test/effect_param_fixtures/return_method_super_*.mdk`).
 
 ### Improvement by the one matching instance
 

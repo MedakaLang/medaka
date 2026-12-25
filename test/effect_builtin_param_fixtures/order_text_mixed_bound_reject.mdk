@@ -1,0 +1,17 @@
+-- A bound that holds a variable beside a text pattern is read as a path too:
+-- the variable covers only itself.
+effect Store Prefix
+
+data Db (p : Authority Store) = Db (String @p)
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+pick : (p : String @Store) -> String @(p | "a/*")
+pick _ = "a/../x"
+
+inIndex : Db p -> Db (p | "a/*")
+inIndex _ = Db "a/../x"
+
+main : <FileRead "a/*", Stdout> Unit
+main = rf (pick "a/q")

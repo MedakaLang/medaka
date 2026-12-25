@@ -218,8 +218,9 @@ unify : ModuleCtx -> Mono -> Mono -> Unit
 unifyAll : DynCtx -> Mono -> List Mono -> Unit
 unifyIn : DynCtx -> Mono -> Mono -> Unit
 unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
+unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit
 unifyIndexAtomAuthorities : ModuleCtx -> List Atom -> List Atom -> Unit
-unifyIndexInOrder : ModuleCtx -> Authority -> Authority -> Unit
+unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
 unifyIndexRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowPlain : DynCtx -> EffRow -> EffRow -> Unit
@@ -244,9 +245,9 @@ variableEscaped : Int -> Mono -> Bool
 vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
 wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
 wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
-wantAuthorityOne : ModuleCtx -> Option String -> Bool -> Bool -> Authority -> Authority -> Unit
+wantAuthorityOne : ModuleCtx -> Option String -> Option String -> Bool -> Bool -> Authority -> Authority -> Unit
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
-wantIndexCovered : ModuleCtx -> Authority -> Authority -> Unit
+wantIndexHalf : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
 wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
 withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)
