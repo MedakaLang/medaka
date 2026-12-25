@@ -1,0 +1,23 @@
+type C = String @FileRead "cfg/*"
+
+one : C
+one = "cfg/a"
+
+other : String @FileRead "etc/*"
+other = "etc/x"
+
+interface Q a where
+  pl : a -> List C
+  ql : a -> Option C
+  dl : a -> List C
+  dl x = if isSome (ql x) then [other] else []
+
+impl Q Bool where
+  pl b = if b then [other] else []
+  ql b = if b then Some other else None
+
+impl Q Int where
+  pl n = if n > 0 then [one, other] else []
+  ql n = if n > 0 then Some "cfg/../etc/x" else None
+
+main = println (debug (pl True, ql 1))

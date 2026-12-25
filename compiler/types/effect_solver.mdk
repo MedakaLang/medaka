@@ -100,7 +100,7 @@ public export data SummaryFailure c = SummaryFailure {
 -- once the group closes, and later uses there bound them.  An owned variable
 -- in no member's type is internal to the scope; one nothing bounds below
 -- takes the empty authority.  [rlTyped] is `None` for a scope that names no
--- member types, which defaults nothing.
+-- types, which defaults nothing.
 public export data ScopeRoles = ScopeRoles {
   -- each authority with the members, by index, whose schemes quantify it, read
   -- when asked as [rlMemberAuths] is
@@ -111,6 +111,10 @@ public export data ScopeRoles = ScopeRoles {
   -- member (`transferOutwardChoices`)
   rlOutwardRows : Map Int Unit,
   rlTyped : Option (Map Int Unit),
+  -- whether [rlTyped] is the types of a binding group's members, whose
+  -- variables are the group's binders (`binderAuth`); any other scope binds
+  -- its universals alone
+  rlBindsMembers : Bool,
   -- each member's authorities in group order, read when asked: a solve links
   -- one member's variable to another's, and membership must follow the link
   rlMemberAuths : Unit -> List (Map Int Unit),
@@ -123,8 +127,17 @@ noScopeRoles = ScopeRoles {
   rlOutward = M.empty,
   rlOutwardRows = M.empty,
   rlTyped = None,
+  rlBindsMembers = False,
   rlMemberAuths = _ => [],
 }
+
+-- The roles of a scope that closes no binding and whose value has the type
+-- mentioning [typed], a contract's body: an owned variable outside that type
+-- is internal, and its binders are its universals as in a scope that names no
+-- types.
+export
+valueScopeRoles : Map Int Unit -> ScopeRoles
+valueScopeRoles typed = { noScopeRoles | rlTyped = Some typed }
 
 -- Whether an unbound owned variable of this scope may take the empty
 -- authority: it is in no member's type.
@@ -968,8 +981,8 @@ localRigidAuth _ rigid cell = match !cell
 -- own universals (minted at its level, not an enclosing function's) or an
 -- owned variable the group's schemes generalize.  Either means nothing
 -- outside the group, so an obligation naming one is kept as a residual or
--- decided here.  A scope that names no member types treats every universal
--- as its own, as before.
+-- decided here.  A scope that closes no binding group treats every universal
+-- as its own.
 binderAuth : SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
@@ -977,14 +990,14 @@ binderAuth : SummaryScope c ->
   Ref Authvar ->
   Bool
 binderAuth scope rigid outward roles cell = match roles.rlTyped
-  Some typed => match !cell
+  Some typed if roles.rlBindsMembers => match !cell
     AUnbound id level _ _ _ =>
       M.has id typed
         && not (M.has id outward)
         && (M.has id rigid && level >= scope.essLevel
           || ownedFlexibleAuth scope rigid cell)
     ALink _ _ _ _ => False
-  None => localRigidAuth scope rigid cell
+  _ => localRigidAuth scope rigid cell
 
 -- The solve in which every owned flexible variable takes the join of its lower bounds,
 -- its least solution.  Variables bounded by each other collapse to one
