@@ -1,5 +1,5 @@
 # META
-source_lines=3252
+source_lines=3260
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -1892,15 +1892,23 @@ slotTypeMax : Int
 slotTypeMax = 64
 
 -- The distinct slot arities of the program's interface methods, ascending, for
--- a program with impls (only an impl gives a dictionary a table).
+-- a program that fills a slot, which only an impl does, or calls one: a function
+-- that takes a dictionary can outlive every impl.
 slotTypeArities : CProgram -> List Int
-slotTypeArities (CProgram _ _ _ impls mctx facts) =
-  if isEmptyL impls then
+slotTypeArities (CProgram binds _ _ impls mctx facts) =
+  if isEmptyL impls && not (any bindCallsMethod binds) then
     []
   else
     let contexts = omFromPairs mctx omEmpty
     let arities = map (slotArityOfFact contexts) facts.factMethodResults
     filterList (n => anyList (== n) arities) [1..=slotTypeMax]
+
+bindCallsMethod : CBind -> Bool
+bindCallsMethod = CW.foldBindBodies (seen e => seen || isMethodRef e) False
+
+isMethodRef : CExpr -> Bool
+isMethodRef (CMethod _ _) = True
+isMethodRef _ = False
 
 slotArityOfFact : OrdMap Int -> MethodResultFact -> Int
 slotArityOfFact contexts row =
@@ -3724,7 +3732,12 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig true "slotTypeMax" (TyCon "Int"))
 (DFunDef false "slotTypeMax" () (ELit (LInt 64)))
 (DTypeSig false "slotTypeArities" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "slotTypeArities" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts"))) (EIf (EApp (EVar "isEmptyL") (EVar "impls")) (EListLit) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "arities") (EApp (EApp (EVar "map") (EApp (EVar "slotArityOfFact") (EVar "contexts"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "arities")))) (ERangeList (ELit (LInt 1)) (EVar "slotTypeMax") true))))))
+(DFunDef false "slotTypeArities" ((PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts"))) (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "impls")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "bindCallsMethod")) (EVar "binds")))) (EListLit) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "arities") (EApp (EApp (EVar "map") (EApp (EVar "slotArityOfFact") (EVar "contexts"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "arities")))) (ERangeList (ELit (LInt 1)) (EVar "slotTypeMax") true))))))
+(DTypeSig false "bindCallsMethod" (TyFun (TyCon "CBind") (TyCon "Bool")))
+(DFunDef false "bindCallsMethod" () (EApp (EApp (EVar "CW.foldBindBodies") (ELam ((PVar "seen") (PVar "e")) (EBinOp "||" (EVar "seen") (EApp (EVar "isMethodRef") (EVar "e"))))) (EVar "False")))
+(DTypeSig false "isMethodRef" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isMethodRef" ((PCon "CMethod" PWild PWild)) (EVar "True"))
+(DFunDef false "isMethodRef" (PWild) (EVar "False"))
 (DTypeSig false "slotArityOfFact" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "MethodResultFact") (TyCon "Int"))))
 (DFunDef false "slotArityOfFact" ((PVar "contexts") (PVar "row")) (EBinOp "+" (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "ifaceMethodArityKey") (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method"))) (EVar "contexts")))) (EFieldAccess (EVar "row") "valueArity")))
 (DTypeSig false "addUse" (TyFun (TyApp (TyCon "List") (TyCon "WasmUse")) (TyFun (TyCon "WasmUse") (TyApp (TyCon "List") (TyCon "WasmUse")))))
@@ -4728,7 +4741,12 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DTypeSig true "slotTypeMax" (TyCon "Int"))
 (DFunDef false "slotTypeMax" () (ELit (LInt 64)))
 (DTypeSig false "slotTypeArities" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "slotTypeArities" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts"))) (EIf (EApp (EVar "isEmptyL") (EVar "impls")) (EListLit) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "arities") (EApp (EApp (EMethodRef "map") (EApp (EVar "slotArityOfFact") (EVar "contexts"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "arities")))) (ERangeList (ELit (LInt 1)) (EVar "slotTypeMax") true))))))
+(DFunDef false "slotTypeArities" ((PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts"))) (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "impls")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "bindCallsMethod")) (EVar "binds")))) (EListLit) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "arities") (EApp (EApp (EMethodRef "map") (EApp (EVar "slotArityOfFact") (EVar "contexts"))) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EVar "arities")))) (ERangeList (ELit (LInt 1)) (EVar "slotTypeMax") true))))))
+(DTypeSig false "bindCallsMethod" (TyFun (TyCon "CBind") (TyCon "Bool")))
+(DFunDef false "bindCallsMethod" () (EApp (EApp (EVar "CW.foldBindBodies") (ELam ((PVar "seen") (PVar "e")) (EBinOp "||" (EVar "seen") (EApp (EVar "isMethodRef") (EVar "e"))))) (EVar "False")))
+(DTypeSig false "isMethodRef" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isMethodRef" ((PCon "CMethod" PWild PWild)) (EVar "True"))
+(DFunDef false "isMethodRef" (PWild) (EVar "False"))
 (DTypeSig false "slotArityOfFact" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "MethodResultFact") (TyCon "Int"))))
 (DFunDef false "slotArityOfFact" ((PVar "contexts") (PVar "row")) (EBinOp "+" (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "ifaceMethodArityKey") (EFieldAccess (EVar "row") "iface")) (EFieldAccess (EVar "row") "method"))) (EVar "contexts")))) (EFieldAccess (EVar "row") "valueArity")))
 (DTypeSig false "addUse" (TyFun (TyApp (TyCon "List") (TyCon "WasmUse")) (TyFun (TyCon "WasmUse") (TyApp (TyCon "List") (TyCon "WasmUse")))))

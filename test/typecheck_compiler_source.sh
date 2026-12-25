@@ -1062,7 +1062,8 @@ slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
       && monoVecSameGiven slotArgs args
   PSArgsUnknown => False
 givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
-    filterList (g => slotStates iface args g.geSlot) (givensOnChain gctx scope)
+      (g => slotStates iface args g.geSlot)
+      (givensOfIface gctx iface scope)
 givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
     (Scopes.visibleChain (currentScopeStore gctx ()) scope)
 goalGivenAt gctx iface args scope = isSome (givenFor gctx iface args scope)
@@ -1126,7 +1127,7 @@ data GivenEntry = GivenEntry {
 data GivenProvenance =
   | DirectGiven
   | ProjectedGiven EvidenceBinderId (List Int)
-gGiven : Ref (Map Int (List GivenEntry)),
+gGiven : Ref (Map Int ScopeGivens),
 funPredicateSlotsRef : Ref (List (String, List PredicateSlot))
 methodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot))
 crossModuleFunPredicateSlotsRef : Ref FunSlotTable

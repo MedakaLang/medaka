@@ -223,6 +223,8 @@ foldExprs f acc0 es0 = go acc0 es0
     go acc [] = acc
     go acc (e :: es) = go (foldExpr f acc e) es
 
+-- `foldExpr` over the body of each clause of a binding.
+export
 foldBindBodies : (a -> CExpr -> a) -> a -> CBind -> a
 foldBindBodies f acc (CBind _ clauses _ _) =
   fold (acc' clause => foldExpr f acc' (clauseBody clause)) acc clauses
