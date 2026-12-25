@@ -43,8 +43,18 @@ import support.sexp_value.{SExp(..), renderSExp}
 -- those a declaration it reads writes (`importsRead`).
 export
 observedDecls : OrdMap Unit -> String -> List Decl -> String
-observedDecls among mid decls =
-  renderSExp (unplaced mid (declsSExp (readDecls omEmpty among mid decls)))
+observedDecls among mid decls = observedText mid (observedRead among mid decls)
+
+-- The declarations `observedDecls` writes.
+export
+observedRead : OrdMap Unit -> String -> List Decl -> List Decl
+observedRead among mid decls = readDecls omEmpty among mid decls
+
+-- `observedDecls`' text of [read], what `observedRead` gave of module [mid] or
+-- that with its ids replaced.
+export
+observedText : String -> List Decl -> String
+observedText mid read = renderSExp (unplaced mid (declsSExp read))
 
 -- The declarations `observedDecls` writes, when [brought] says what the
 -- `T(..)` members of its imports bring (`broughtNames`).

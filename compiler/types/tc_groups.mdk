@@ -88,6 +88,7 @@ import types.tc_env.{
   ceRowOrd,
   envAlphaLets,
   extendLocalVar,
+  foldFunClauses,
   funClausePair,
   ieRowIface,
   ieRowInst,
@@ -613,24 +614,13 @@ identIsValue mctx seen (i@(Ident NsValue _ name)) =
         && clausesDenoteValue mctx (omInsert key () seen) m.demId clauses
 identIsValue _mctx _ _ = False
 
--- The clauses [decls] give [name], in declaration order: `funDefs`' entries
--- for that name, read without the entries for every other.  The arms are
--- `funDefs`' arms (`tc_env.mdk`) and must stay that set.
+-- The clauses [decls] give [name], in declaration order.
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
-clausesNamed _ [] = []
-clausesNamed name ((DFunDef _ n pats body _ _) :: rest) =
-  if n == name then
-    (pats, body) :: clausesNamed name rest
-  else
-    clausesNamed name rest
-clausesNamed name ((DLetGroup _ binds) :: rest) =
-  flatMap (letClausesNamed name) binds ++ clausesNamed name rest
-clausesNamed name ((DAttrib _ d) :: rest) = clausesNamed name (d :: rest)
-clausesNamed name (_ :: rest) = clausesNamed name rest
-
-letClausesNamed : String -> LetBind -> List (List Pat, Expr)
-letClausesNamed name (LetBind n clauses _ _) =
-  if n == name then map funClausePair clauses else []
+clausesNamed name decls =
+  foldFunClauses
+    (n pats body rest => if n == name then (pats, body) :: rest else rest)
+    []
+    decls
 
 declaresUnconstrained : String -> Decl -> Bool
 declaresUnconstrained name (DTypeSig _ n ty _) =

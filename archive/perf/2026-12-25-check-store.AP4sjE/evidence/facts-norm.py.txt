@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Over the stores facts_fixed.py left: compare each module's facts file between
+stores with variable ids renamed by first appearance and body digests dropped.
+usage: facts_norm.py <out-dir>"""
+import os, re, sys, collections
+out = sys.argv[1]
+tok = re.compile(r'[()]|"(?:[^"\\]|\\.)*"|[^\s()]+')
+def norm(path):
+    ids = {}; res = []; prev = ''
+    hexd = re.compile(r'^[0-9a-f]{64}$')
+    toks = tok.findall(open(path, errors='replace').read())
+    for i, t in enumerate(toks):
+        nxt = toks[i + 1] if i + 1 < len(toks) else ''
+        if t.isdigit() and hexd.match(nxt):
+            t = '_'
+        elif hexd.match(t) and i > 0 and toks[i - 1].isdigit():
+            t = '_'
+        elif prev in ('digest', 'high'):
+            t = '_'
+        elif t.isdigit() and int(t) >= 1000:
+            t = f'#{ids.setdefault(t, len(ids))}'
+        res.append(t); prev = t if t not in '()' else prev
+    return res
+seen = collections.defaultdict(list)
+for store in sorted(os.listdir(out)):
+    base = os.path.join(out, store, 'checked')
+    if not os.path.isdir(base): continue
+    for d in os.listdir(base):
+        f = os.path.join(base, d, 'm.mdki')
+        if os.path.exists(f): seen[d].append(f)
+shared = bad = 0
+for d, files in sorted(seen.items()):
+    if len(files) < 2: continue
+    shared += 1
+    first = norm(files[0])
+    for f in files[1:]:
+        other = norm(f)
+        if other != first:
+            bad += 1
+            at = next((i for i, (a, b) in enumerate(zip(first, other)) if a != b), min(len(first), len(other)))
+            print(f'DIFFERS {d}: token {at}: {" ".join(first[max(0,at-12):at+6])[:300]}')
+            print(f'     vs: {" ".join(other[max(0,at-12):at+6])[:300]}')
+            print(f'     {files[0]}\n     {f}')
+            break
+print(f'{shared} modules held by two stores or more, {bad} differ after renaming ids')

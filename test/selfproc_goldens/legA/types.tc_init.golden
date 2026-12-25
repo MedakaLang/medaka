@@ -54,7 +54,7 @@ madeAt : EvId -> InitMention -> Bool
 mayReach : InitGraph -> MayReach
 mayReachOver : Map String (List String) -> List InitNode -> MayReach
 mention : String -> InitEdgeKind -> InitPosition -> InitMention
-methodIfacesOf : MethodEnv -> Map String (List String)
+methodIfacesOf : DeclEnvs -> String -> Map String (List String)
 methodKeys : InitWalk -> String -> Option (List String)
 methodRef : InitWalk -> WalkCtx -> Map String Unit -> String -> Option EvId -> List InitMention -> List InitMention
 namePos : WalkCtx -> InitPosition

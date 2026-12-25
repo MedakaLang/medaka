@@ -1,0 +1,14 @@
+# evidence/scenarios.sh.txt over the candidate, 2026-12-25, load average 14.6-16.4 (shared box).
+# Columns: exit code, wall, user CPU, peak resident set, digest of stdout, digest of stderr
+# without the stale-binary line, module versions the store then holds.
+plain: rc=0 16.20 s wall 19.38 user 2208768 KB | out c630a85b diag d41d8cd9 entries 0
+cold: rc=0 21.54 s wall 22.85 user 2432500 KB | out c630a85b diag d41d8cd9 entries 433
+warm: rc=0 6.54 s wall 6.20 user 1415420 KB | out c630a85b diag d41d8cd9 entries 433
+self: rc=0 3.37 s wall 3.21 user 1069776 KB | out 4f7820c9 diag d41d8cd9 entries 433
+selfplain: rc=0 9.05 s wall 9.73 user 1553304 KB | out 4f7820c9 diag d41d8cd9 entries 433
+hubbody: rc=0 5.62 s wall 5.72 user 1422000 KB | out c630a85b diag d41d8cd9 entries 434
+hubbody2: rc=0 5.28 s wall 5.64 user 1447964 KB | out c630a85b diag d41d8cd9 entries 434
+hubplain: rc=0 14.16 s wall 17.26 user 2209184 KB | out c630a85b diag d41d8cd9 entries 434
+err: rc=1 13.98 s wall 15.38 user 2004980 KB | out d41d8cd9 diag 601d313f entries 434
+errplain: rc=1 16.09 s wall 19.31 user 2193096 KB | out d41d8cd9 diag 601d313f entries 434
+back: rc=0 5.74 s wall 6.08 user 1421824 KB | out c630a85b diag d41d8cd9 entries 434

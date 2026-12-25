@@ -268,20 +268,23 @@ interfaceNode (ModuleInterface _key _keyText _serial _content row exports _priva
   ]
 
 -- What an importer's check observes of [mi], as text: its interface without
--- the binder rows and the diagnostics, which no importer reads, with every
--- variable id renamed by first appearance (`interface_ids.canonicalIds`) and
--- a sticky diagnostic without its location.  Two checks of a module give one
--- text exactly when they leave its importers the same interface.
+-- the binder rows, the diagnostics and the diagnostics row's schemes, which no
+-- importer reads (a check's row holds the scheme of every binding of the
+-- module, the ones it does not export among them, for the report of a module
+-- checked as an entry), with every variable id renamed by first appearance
+-- (`interface_ids.canonicalIds`) and a sticky diagnostic without its location.
+-- Two checks of a module give one text exactly when they leave its importers
+-- the same interface.
 export
 observedInterfaceText : ModuleInterface -> String
 observedInterfaceText mi =
-  let (mid, (schemes, _, _)) = mi.miRow
+  let (mid, _) = mi.miRow
   let effIds = ids => tagged effIdsTag [listSExp intNode ids]
   renderSExp
     (canonicalIds
       (tagged "observed" [
         interfaceNode { mi |
-          miRow = (mid, (schemes, [], [])),
+          miRow = (mid, ([], [], [])),
           miBinders = [],
           miExistentials = [],
           miPatternAuth = [],

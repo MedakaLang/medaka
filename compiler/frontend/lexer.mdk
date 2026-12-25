@@ -14,7 +14,8 @@ import frontend.lex_literal.{copyCharRange}
 
 export import frontend.lex_layout.{BracketFrame(..)}
 import frontend.lex_layout.{
-  applyLayoutTokens, applyLayoutStarts, applyLayoutRanges
+  applyLayoutTokens, applyLayoutStarts, applyLayoutRanges, joinsLineAbove,
+  layoutRangesUnjoined
 }
 
 layoutWithOffsets : Array Char -> Int -> List (Token, Int)
@@ -91,9 +92,10 @@ public export data LexedSource = LexedSource {
 export
 lexSource : String -> LexedSource
 lexSource s =
+  stageBump "lex.pairs"
   let src = stringToChars s
-  let triples = layoutWithOffsetPairs src (arrayLength src)
-  let n = length triples
+  let triples = layoutRangesUnjoined (scanRawChars src)
+  let n = keptCount triples 0
   let toks = arrayMake n TEof
   let starts = arrayMake n 0
   let spans = arrayMake n (0, 0)
@@ -114,10 +116,25 @@ fillLexed toks starts spans triples0 = go 0 triples0
   where
     go _ [] = ()
     go i ((t, s, e) :: rest) =
-      arraySetUnsafe i t toks
-      arraySetUnsafe i s starts
-      arraySetUnsafe i (s, e) spans
-      go (i + 1) rest
+      if newlineJoined t rest then
+        go i rest
+      else
+        arraySetUnsafe i t toks
+        arraySetUnsafe i s starts
+        arraySetUnsafe i (s, e) spans
+        go (i + 1) rest
+
+-- Whether [t] is a newline the layout drops before what follows it in [rest]:
+-- the rule `applyLayoutRanges` applies to the list, read here in passing.
+newlineJoined : Token -> List (Token, Int, Int) -> Bool
+newlineJoined TNewline ((next, _, _) :: _) = joinsLineAbove next
+newlineJoined _ _ = False
+
+-- How many of [triples] `fillLexed` writes.
+keptCount : List (Token, Int, Int) -> Int -> Int
+keptCount [] n = n
+keptCount ((t, _, _) :: rest) n =
+  if newlineJoined t rest then keptCount rest n else keptCount rest (n + 1)
 
 -- Convert a 0-based char offset into `s` to a (1-based line, 0-based column)
 -- pair, mirroring the OCaml pos_lnum / pos_cnum - pos_bol reported by the

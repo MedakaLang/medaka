@@ -1,5 +1,5 @@
 # META
-source_lines=2172
+source_lines=2167
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1107,11 +1107,6 @@ repeatedPatFieldMsg fname rname =
 export
 missingFieldMsg : String -> String -> String
 missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
-
-export
-ambiguousFieldMsg : String -> List String -> String
-ambiguousFieldMsg fname owners =
-  ambiguousFieldExampleMsg fname owners (headL owners)
 
 ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldExampleMsg fname owners example =
@@ -2473,8 +2468,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "repeatedPatFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` is matched twice; keep one of them"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "missing field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
-(DTypeSig true "ambiguousFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "ambiguousFieldMsg" ((PVar "fname") (PVar "owners")) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EVar "headL") (EVar "owners"))))
 (DTypeSig false "ambiguousFieldExampleMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ambiguousFieldExampleMsg" ((PVar "fname") (PVar "owners") (PVar "example")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "owners"))))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))
 (DTypeSig true "unknownRecordMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -3125,8 +3118,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "repeatedPatFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` is matched twice; keep one of them"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "missing field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
-(DTypeSig true "ambiguousFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "ambiguousFieldMsg" ((PVar "fname") (PVar "owners")) (EApp (EApp (EApp (EVar "ambiguousFieldExampleMsg") (EVar "fname")) (EVar "owners")) (EApp (EVar "headL") (EVar "owners"))))
 (DTypeSig false "ambiguousFieldExampleMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "ambiguousFieldExampleMsg" ((PVar "fname") (PVar "owners") (PVar "example")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous field `.")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`: it is declared by "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "owners"))))) (ELit (LString " and the record type is undetermined; annotate the record, as in `(r : "))) (EApp (EVar "$core.display") (EVar "example"))) (ELit (LString ")."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`"))))
 (DTypeSig true "unknownRecordMsg" (TyFun (TyCon "String") (TyCon "String")))

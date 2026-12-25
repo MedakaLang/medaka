@@ -474,9 +474,11 @@ system:
   controls these.
 
 - **Medaka's own files.** The compiler binary, the standard library's source
-  and the run cache (`~/.cache/medaka`, or `MEDAKA_CACHE_DIR`) decide what a
-  later run does, of any program and under any policy: a kept program in the
-  cache is run as it is found, and a build links the runtime kept there. A
+  and the cache directory (`~/.cache/medaka`, or `MEDAKA_CACHE_DIR`) decide what
+  a later run does, of any program and under any policy: a kept program in the
+  cache is run as it is found, and a build links the runtime kept there. They
+  decide what a later `medaka check` says too: it takes what the directory
+  holds of a module it has checked before as that module's types and rows. A
   program that is granted `FileWrite` over any of them can change that, as a
   program that may write a shell script can. Its manifest shows the grant,
   and `run --policy` warns when a write element admits one of them. A grant

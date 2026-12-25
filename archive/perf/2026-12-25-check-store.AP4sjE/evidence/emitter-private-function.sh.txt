@@ -1,0 +1,21 @@
+#!/bin/sh
+# priv_emit.sh <tree> <label>: the tree's emitter over private stores: fill, then a new private
+# signed function in a hub; the modules each emission typechecked.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+T=$1; L=$2; P=$S/chk/priv-$L; BIN=$T/medaka
+mkdir -p $P/m $P/u
+run() { # <name>
+  _d=$P/$1; mkdir -p "$_d/units"; cd $T
+  t0=$(date +%s%N)
+  env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR=$_d/units MEDAKA_UNIT_STORE=$P/u MEDAKA_UNIT_COMPILER=priv-$L \
+    MEDAKA_MODULE_STORE=$P/m MEDAKA_STORE_CUTOFF=1 MEDAKA_UNIT_JOBS=2 MEDAKA_CORE_LINT=0 MEDAKA_EMIT_AUDIT=0 MEDAKA_EMITTER_MODE=1 \
+    MEDAKA_STAGE_COUNTS=1 \
+    nice -n 5 systemd-run --user --scope -q -p MemoryMax=14G -p MemorySwapMax=0 \
+    /usr/bin/time -f "cpu %U+%S s" $BIN $T/stdlib/runtime.mdk $T/stdlib/core.mdk $T/compiler/driver/medaka_cli.mdk $T/compiler $T/stdlib > $_d/out.ll 2> $_d/err
+  echo "$L $1: rc=$? $(( ($(date +%s%N) - t0) / 1000000 )) ms; $(grep '^cpu' $_d/err); $(grep 'typecheck.module\|modstore.write' $_d/err | tr '\t' ' ' | tr '\n' ';'); $(grep '^units:' $_d/err | head -1 | cut -c1-150)"
+}
+python3 -I $S/chk/priv_edit.py "$T" undo
+run fill
+python3 -I $S/chk/priv_edit.py "$T" add
+run private
+python3 -I $S/chk/priv_edit.py "$T" undo

@@ -936,8 +936,16 @@ export
 checkDriveReport : String ->
   FrontDriveIn ->
   (CheckDrive, TcReport, DriveOutputs)
-checkDriveReport chainKey d =
-  let (r, outputs) = checkReportOf NoSteps chainKey d
+checkDriveReport chainKey d = checkDriveReportWith NoSteps chainKey d
+
+-- `checkDriveReport` whose drive serves and records as [steps] says.
+export
+checkDriveReportWith : ChainSteps ->
+  String ->
+  FrontDriveIn ->
+  (CheckDrive, TcReport, DriveOutputs)
+checkDriveReportWith steps chainKey d =
+  let (r, outputs) = checkReportOf steps chainKey d
   (
     checkDriveOf
       (omKeys d.fdInputs.diStdlibOwned)
@@ -988,8 +996,18 @@ checkFrontDrive : String ->
   List String ->
   FrontDriveIn ->
   (CheckDump, TcReport, DriveOutputs)
-checkFrontDrive target roots d =
-  let (drive, r, outputs) = checkDriveReport (chainKeyOf target roots) d
+checkFrontDrive target roots d = checkFrontDriveWith NoSteps target roots d
+
+-- `checkFrontDrive` whose drive serves and records as [steps] says.
+export
+checkFrontDriveWith : ChainSteps ->
+  String ->
+  List String ->
+  FrontDriveIn ->
+  (CheckDump, TcReport, DriveOutputs)
+checkFrontDriveWith steps target roots d =
+  let (drive, r, outputs) =
+    checkDriveReportWith steps (chainKeyOf target roots) d
   let lines = match (d.fdMods, resolvedModules d.fdResolved)
     ([], [_]) =>
       let (_, schemes, _, tcWarns) = entrySplit r
@@ -1238,9 +1256,14 @@ public export data ServedFront = ServedFront {
 -- (`types/module_interface.mdk`).  A session (the LSP, the playground) analyzes the
 -- graph again and serves from them; a process that checks a graph once would only
 -- pay a drain and a frozen interface per module for interfaces nothing reads.
+-- `StoreSteps seeded content`: a `check` with a store
+-- (`driver/module_store.seedCheckStore`): it serves the modules [seeded] names by
+-- the identity given there, checks and records the rest, each under the digest
+-- [content] gives of what importers read of it.
 public export data ChainSteps =
   | RecordSteps
   | RecordFiles (OrdMap String)
+  | StoreSteps (OrdMap String) (OrdMap String)
   | NoSteps
 
 -- `fiInputs` is what every drive of the run is given: the verb's profile and the
@@ -2448,6 +2471,7 @@ typecheckPassReport steps inputs carried chainKey mods resolved buckets =
   let seeded = match steps
     RecordSteps => Some omEmpty
     RecordFiles files => Some files
+    StoreSteps _ _ => None
     NoSteps => None
   let keyedApart =
     anyList
@@ -2534,6 +2558,8 @@ stepKeysFor : ChainSteps ->
 stepKeysFor RecordSteps _ mods = Recording (map moduleStepKey mods)
 stepKeysFor (RecordFiles files) _ mods =
   RecordingWithFiles (map moduleStepKey mods) files
+stepKeysFor (StoreSteps seeded content) _ mods =
+  RecordingForFiles (map moduleStepKey mods) seeded content
 stepKeysFor NoSteps owned mods = ReadOnly (fileStepKeys owned mods)
 
 fileStepKeys : OrdMap Unit ->
@@ -2666,6 +2692,7 @@ data RawPasses = RawPasses {
 -- per-module diagnostics: a session's (`RecordSteps`) with a keyed prelude.
 foldServeKey : ChainSteps -> Option (Int, Int) -> String -> Option String
 foldServeKey NoSteps _ _ = None
+foldServeKey (StoreSteps _ _) _ _ = None
 foldServeKey _ (Some (rk, ck)) chainKey = Some (chainFullKey rk ck chainKey)
 foldServeKey _ _ _ = None
 

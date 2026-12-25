@@ -28,6 +28,8 @@ frameHasLive : List BracketFrame -> Bool
 hasBindLine : List RawTok -> Bool
 isOpener : Token -> Bool
 isTrailingContinuationOp : Token -> Bool
+joinsLineAbove : Token -> Bool
+layoutRangesUnjoined : List RawTok -> List (Token, Int, Int)
 layoutWith : (Token -> Int -> Int -> a) -> List RawTok -> List Int -> List BracketFrame -> Token -> Bool -> List a
 popDedentsPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> List a
 resolveContPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> Token -> Bool -> List a

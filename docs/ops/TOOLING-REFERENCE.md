@@ -174,6 +174,46 @@ again by the runs that reuse its bytecode.
 - Every cache failure is fail-open: the run prepares its program as it would
   with no cache.
 
+## The check store
+
+`medaka check <file.mdk>` keeps what it found of each module that checked
+clean, and the next check, of that file or of any other program that holds the
+module, does not check it again. The store lives in `check/` under the same
+directory as the run cache, as two files per version of a module. A version is
+found by a hash of:
+
+- the sources the `medaka` binary was built from;
+- the module's own text;
+- what the module can read of each module it imports: signatures, types,
+  interfaces and instances, and the body of a definition that has no signature.
+  The body of a signed function, a comment or a private helper is no part of
+  it, so an edit there checks the edited module again and none of its
+  importers;
+- the prelude and the settings its project gives the checker.
+
+The check still loads, parses and resolves every module, so it reports every
+unreadable or malformed file as it did. Warnings a module's first check
+printed are printed again by the checks served from the store, at the path the
+module has in the program being checked.
+
+- A module with an error is never stored, nor is a module that imports one,
+  however far: those are checked again each time.
+- `MEDAKA_NO_CHECK_STORE=1` turns it off, and so does `MEDAKA_NO_INTERFACE=1`.
+  `make` and `test/run_gates.sh` set the first, so a test or gate that grades
+  `check` always checks.
+- `MEDAKA_CHECK_STORE=<dir>` names another directory; `MEDAKA_CACHE_DIR=<dir>`
+  relocates it with the other caches.
+- `check --json`, a check under a target profile (`--target`, or `[target]` in
+  `medaka.toml`) and a check of a program whose modules are all the standard
+  library's neither read nor write it. Nor does a check with `MEDAKA_PERF` or
+  `MEDAKA_STAGE_COUNTS` set, unless `MEDAKA_CHECK_STORE` names its store: a
+  measurement is of a check. Timing `check` some other way (`perf`,
+  `valgrind`)? Set `MEDAKA_NO_CHECK_STORE=1`. `check <dir>` and `check --changed`
+  check each file in a process of its own, which does.
+- The directory keeps at most 16,384 module versions; past that the oldest
+  half is removed. It is safe to delete at any time.
+- A store that cannot be read or written leaves the check as it is with none.
+
 ## The performed log
 
 `MEDAKA_PERFORMED_LOG=<file>` makes a run append one line to `<file>` for each

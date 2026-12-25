@@ -307,6 +307,9 @@ Reinstall: `cp .githooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/pre
   corroboration.
 - ⚠️ **[D-GATE-OVERRIDE]** Some gates hardcode their binary, so a two-arm run reports
   "identical". Derive which ones take an override (`debug-pipeline`).
+- ⚠️ **[D-CHECK-STORE]** `medaka check <file>` serves modules an earlier check found clean
+  (`~/.cache/medaka/check`). Timing or profiling `check`: `MEDAKA_NO_CHECK_STORE=1`
+  (`docs/ops/TOOLING-REFERENCE.md` § The check store).
 - 🚨 **[D-BUILD-PIPE]** `medaka build`'s exit code doesn't survive a pipe. Redirect to a file,
   read `$?`, then read the file.
 - 🚨 **[D-TWO-ARM-STDLIB]** A binary resolves stdlib from `exeDir`, not cwd. For a `stdlib/*`

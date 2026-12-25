@@ -344,14 +344,24 @@ test "owners the module cannot reach are dropped before the field is judged ambi
 omOwners : OrdMap (List String)
 omOwners = omInsert "R" ["m2"] (omInsert "L" ["m1"] omEmpty)
 
-test "when no owner is reachable all of them stay candidates" =
+test "when no owner is reachable the field has none" =
   let m = scoped ()
   let _ = declareData "m1" m (envFor m) "data L = L { shared : Int }"
   let _ = declareData "m2" m (envFor m) "data R = R { shared : Bool }"
   m.mcCells.fieldOwnerModulesRef := omOwners
   m.mcCells.fieldOwnerReachRef := omFromNames ["m3"] omEmpty
   expectEqual
-    (None, ["T-AMBIGUOUS-FIELD"])
+    (None, ["T-UNKNOWN-FIELD"])
+    (pickedName m (varM 4) "shared", codesOf m)
+
+test "a reachable record of an owner's spelling that lacks the field is no owner" =
+  let m = scoped ()
+  let _ = declareData "m1" m (envFor m) "data L = L { other : Int }"
+  let _ = declareData "m2" m (envFor m) "data L = L { shared : Bool }"
+  m.mcCells.fieldOwnerModulesRef := omInsert "L" ["m1", "m2"] omEmpty
+  m.mcCells.fieldOwnerReachRef := omFromNames ["m1"] omEmpty
+  expectEqual
+    (None, ["T-UNKNOWN-FIELD"])
     (pickedName m (varM 4) "shared", codesOf m)
 
 -- ── existential authorities of an update ──────────────────────────────────
@@ -540,10 +550,10 @@ test "an ambiguous field names the module of each record when they share a name"
     )
     (found, messagesOf m)
 
-test "owners whose records are not visible are named by their keys" =
+test "an owner key with no record that declares the field is no owner" =
   let m = scoped ()
   m.mcCells.fieldOwnersRef := omInsert "shared" ["B", "A"] omEmpty
-  expectEqual (None, ["T-AMBIGUOUS-FIELD"]) (sharedAt m (varM 4), codesOf m)
+  expectEqual (None, ["T-UNKNOWN-FIELD"]) (sharedAt m (varM 4), codesOf m)
 
 test "an owner the module cannot reach is dropped before its record is looked at" =
   let m = scoped ()

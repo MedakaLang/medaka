@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""`medaka check` with no store, over an empty store and over the filled one:
+exit code, output and error output must agree for every target.
+usage: sweep.py <tree> <out-dir> <jobs> [stride]"""
+import os, subprocess, sys, hashlib, concurrent.futures, shutil
+tree, out, jobs = sys.argv[1], sys.argv[2], int(sys.argv[3])
+stride = int(sys.argv[4]) if len(sys.argv) > 4 else 7
+medaka = os.path.join(tree, 'medaka')
+files = subprocess.run(['git', '-C', tree, 'ls-files', '*.mdk'], capture_output=True, text=True).stdout.split()
+def pick(prefix, every):
+    rows = sorted(f for f in files if f.startswith(prefix))
+    return rows[::every]
+targets = pick('test/', stride) + pick('compiler/', 9) + pick('stdlib/', 5) + pick('examples/', 3) + pick('pds/', 6) + pick('agent-service/', 2)
+os.makedirs(out, exist_ok=True)
+store = os.path.join(out, 'store')
+def clean(err):
+    return '\n'.join(l for l in err.split('\n') if not l.startswith('warning: this ./medaka') and 'rebuild with `make medaka`' not in l)
+def run(target, env_store):
+    env = dict(os.environ)
+    env.pop('MEDAKA_CHECK_STORE', None)
+    env.pop('MEDAKA_NO_CHECK_STORE', None)
+    if env_store: env['MEDAKA_CHECK_STORE'] = env_store
+    else: env['MEDAKA_NO_CHECK_STORE'] = '1'
+    try:
+        r = subprocess.run(['systemd-run', '--user', '--scope', '-q', '-p', 'MemoryMax=6G', medaka, 'check', target] if False else [medaka, 'check', target],
+                           cwd=tree, env=env, capture_output=True, text=True, timeout=300)
+        return (r.returncode, r.stdout, clean(r.stderr))
+    except subprocess.TimeoutExpired:
+        return (-9, '', 'timeout')
+def one(target):
+    plain = run(target, None)
+    cold = run(target, store)
+    warm = run(target, store)
+    return target, plain, cold, warm
+bad = 0; n = 0
+with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
+    for target, plain, cold, warm in ex.map(one, targets):
+        n += 1
+        if not (plain == cold == warm):
+            bad += 1
+            tag = hashlib.md5(target.encode()).hexdigest()[:8]
+            for name, r in (('plain', plain), ('cold', cold), ('warm', warm)):
+                open(os.path.join(out, f'{tag}.{name}'), 'w').write(f'rc={r[0]}\n--out--\n{r[1]}\n--err--\n{r[2]}\n')
+            print(f'DIFFERS {target} ({tag}) rc {plain[0]}/{cold[0]}/{warm[0]}', flush=True)
+entries = len(os.listdir(os.path.join(store, 'checked'))) if os.path.isdir(os.path.join(store, 'checked')) else 0
+print(f'{n} targets, {bad} differ; the store holds {entries} module versions')

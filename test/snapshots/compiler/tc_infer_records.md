@@ -1,5 +1,5 @@
 # META
-source_lines=1391
+source_lines=1397
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -41,7 +41,6 @@ import types.tc_mono.{
 import types.tc_diag_text.{
   abstractFieldMsg,
   ambiguousFieldDeclsMsg,
-  ambiguousFieldMsg,
   existentialFieldReadMsg,
   fieldFixFrom,
   fieldNotInAllCtorsMsg,
@@ -550,34 +549,46 @@ recordUpdateWellTyped mctx bt rname ri fn = match headTyconMono bt
 -- named-field variant it's the constructor name, whose
 -- field_owners maps to the record's type name and the variant's con_name.
 -- The field→owners multimap (fieldOwnersRef) already holds exactly this set of
--- keys, maintained at registration; `sortUniqS` canonicalizes it so the rendered
--- owner-list order (ambiguousFieldMsg / head) is byte-identical to the old walk.
+-- keys, maintained at registration; `sortUniqS` fixes the order a diagnostic
+-- lists them in.
 --
--- #1597: the owner list is then REACHABILITY-FILTERED — see `fieldOwnerReachFilter`.
--- This is the one reader of the field→owners multimap that decides ACCEPTANCE, and it
--- is the only one this filter touches.
+-- #1597: the list is then cut to the module's reach, by spelling
+-- (`fieldOwnerReachFilter`) and then by declaration (`fieldOwnerDeclares`).  This
+-- is the one reader of the field→owners multimap that decides acceptance.
 fieldOwnerNames : ModuleCtx -> String -> List String
 fieldOwnerNames mctx fname =
-  fieldOwnerReachFilter
-    mctx
-    (sortUniqS (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value)))
+  filterList
+    (fieldOwnerDeclares mctx fname)
+    (fieldOwnerReachFilter
+      mctx
+      (sortUniqS
+        (optionOr [] (omLookup fname mctx.mcCells.fieldOwnersRef.value))))
 
--- #1597, and it fails open twice over — deliberately, because the owner half of
--- the seed is the LOUD one (zero owners ⇒ `undeclaredFieldMsg`, exit 1), so a filter
--- that could empty a non-empty owner set would convert a silent-wrongness family into
--- a false-reject one.
---   1. An owner key the index does not know is KEPT.  Locally minted keys (mangled
---      re-registrations, `where`-scoped records, the flat/single-file driver where
---      `buildDeclEnvs` never ran) have no `deOwnerModules` row and therefore no vote
---      to lose.
---   2. If the filter would remove EVERY owner, the UNFILTERED list is returned.
--- So this predicate can only ever collapse a spurious AMBIGUITY down towards the
--- reader's own candidates; no program that resolved before can stop resolving here.
+-- An owner key is a spelling, and `fieldOwnerReachFilter` knows the modules of a
+-- spelling, not of a field: a key passes it when the module reaches a type of
+-- that spelling, though the declaration with the field be one it has no import
+-- path to.  The key is an owner here only by a declaration in reach that declares
+-- the field.
+fieldOwnerDeclares : ModuleCtx -> String -> String -> Bool
+fieldOwnerDeclares mctx fname k =
+  any (fieldDeclReachable mctx) (keyFieldDecls mctx fname k)
+
+-- #1597: an owner the reading module has no import path to has no vote, for a
+-- field or against one.  It can give a receiver no value of its type, and a
+-- module's check may not turn on what else the program loads: a vote of an
+-- unreached owner made a module with an unsigned `r.f` pass or fail by the
+-- modules checked before it.  Two things are kept:
+--   1. An owner key the index does not know.  Locally minted keys (mangled
+--      re-registrations, `where`-scoped records) have no `deOwnerModules` row.
+--   2. Every owner, when the module has no reach row at all (`deReach` misses:
+--      the flat driver, where `buildDeclEnvs` never ran).  Nothing is known
+--      there, so nothing is filtered.
 fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachFilter mctx owners =
-  match filterList (fieldOwnerReachable mctx) owners
-    [] => owners
-    kept => kept
+  if omSize mctx.mcCells.fieldOwnerReachRef.value == 0 then
+    owners
+  else
+    filterList (fieldOwnerReachable mctx) owners
 
 fieldOwnerReachable : ModuleCtx -> String -> Bool
 fieldOwnerReachable mctx key =
@@ -868,7 +879,8 @@ receiverDeclaresField mctx te fname = match fieldOwnerNames mctx fname
 -- The constructors of one type count once: the selection is a TYPE question, and
 -- `fieldSelectionWellTyped` decides afterwards whether that type's constructors
 -- agree about the field's slot.  Two types left is an ambiguity, reported at the
--- access.  No candidate at all keeps the owner-list answer.
+-- access.  Every owner key has a candidate (`fieldOwnerDeclares`), so none at all
+-- is no owner.
 resolveFieldUnknownReceiver : ModuleCtx ->
   String ->
   List String ->
@@ -876,11 +888,7 @@ resolveFieldUnknownReceiver : ModuleCtx ->
 resolveFieldUnknownReceiver mctx fname owners =
   match visibleFieldDecls mctx fname owners
     [pair] => Some pair
-    [] => match owners
-      [r] => pairRecordByName mctx r
-      _ =>
-        pushTypeError mctx TAmbiguousField (ambiguousFieldMsg fname owners)
-        None
+    [] => refuseUnknownField mctx (undeclaredFieldMsg fname None)
     cands =>
       pushTypeError
         mctx
@@ -914,15 +922,13 @@ declsKeyed mctx k = match spCandsOf k mctx.mcCells.recordPopRef.value
   [] => toList (pairRecordByName mctx k)
   cands => map (c => (k, recordCandInfo c)) cands
 
--- Same fail-open shape as `fieldOwnerReachFilter`: a declaration whose module is
--- unknown is kept, and a filter that would remove every candidate removes none.
+-- `fieldOwnerReachFilter` over declarations: one whose module is unknown is
+-- kept, and so is every one when the module has no reach row
+-- (`fieldDeclReachable`).
 fieldDeclReachFilter : ModuleCtx ->
   List (String, RecordInfo) ->
   List (String, RecordInfo)
-fieldDeclReachFilter mctx cands =
-  match filterList (fieldDeclReachable mctx) cands
-    [] => cands
-    kept => kept
+fieldDeclReachFilter mctx cands = filterList (fieldDeclReachable mctx) cands
 
 fieldDeclReachable : ModuleCtx -> (String, RecordInfo) -> Bool
 fieldDeclReachable mctx (_, ri) = match recordOwnerModule ri
@@ -1072,7 +1078,7 @@ resolveFieldOwnersNarrowed mctx te fname owners =
         Some pair => Some pair
         None =>
           refuseUnknownField mctx (unknownFieldMsg fname (ppTypeHere mctx te))
-      _ => pairRecordByName mctx (optionOr "" (head owners))
+      _ => head (fieldDeclReachFilter mctx declaring)
 
 -- Whether the record's type is another type of [te]'s spelling.  Selecting it
 -- leaves the refusal to the mismatch, which names the module of each; "no field"
@@ -1398,7 +1404,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
@@ -1478,9 +1484,11 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig true "recordUpdateWellTyped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "recordUpdateWellTyped" ((PVar "mctx") (PVar "bt") (PVar "rname") (PVar "ri") (PVar "fn")) (EMatch (EApp (EVar "headTyconMono") (EVar "bt")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "hk")) () (EIf (EBinOp "==" (EApp (EVar "Some") (EVar "hk")) (EApp (EVar "headTyconMono") (EApp (EVar "recordResultMono") (EVar "ri")))) (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUpdateMultiCtor")) (EApp (EApp (EApp (EApp (EApp (EVar "updateMultiCtorMsg") (EVar "fn")) (EApp (EApp (EVar "optionOr") (EVar "rname")) (EApp (EVar "headTyconNameMono") (EVar "bt")))) (EVar "rname")) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "fn")))) (EApp (EVar "recordFieldNames") (EVar "ri")))) (EVar "ctors")))) (arm PWild () (ELit LUnit))) (ELit LUnit)))))
 (DTypeSig false "fieldOwnerNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value"))))))
+(DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "fieldOwnerDeclares") (EVar "mctx")) (EVar "fname"))) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value")))))))
+(DTypeSig false "fieldOwnerDeclares" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "fieldOwnerDeclares" ((PVar "mctx") (PVar "fname") (PVar "k")) (EApp (EApp (EVar "any") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EApp (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "k"))))
 (DTypeSig false "fieldOwnerReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners")) (arm (PList) () (EVar "owners")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (ELit (LInt 0))) (EVar "owners") (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners"))))
 (DTypeSig false "fieldOwnerReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "fieldOwnerReachable" ((PVar "mctx") (PVar "key")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerModulesRef") "value")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mids")) () (EApp (EApp (EVar "fieldOwnerAnyReachable") (EVar "mctx")) (EVar "mids")))))
 (DTypeSig false "fieldOwnerAnyReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
@@ -1524,7 +1532,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig true "receiverDeclaresField" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "receiverDeclaresField" ((PVar "mctx") (PVar "te") (PVar "fname")) (EMatch (EApp (EApp (EVar "fieldOwnerNames") (EVar "mctx")) (EVar "fname")) (arm (PList) () (EVar "False")) (arm (PVar "owners") () (EMatch (EApp (EVar "headTyconMono") (EVar "te")) (arm (PCon "None") () (EVar "False")) (arm (PVar "rk") () (EApp (EApp (EVar "any") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EApp (EApp (EApp (EVar "visibleFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "owners"))))))))
 (DTypeSig false "resolveFieldUnknownReceiver" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
-(DFunDef false "resolveFieldUnknownReceiver" ((PVar "mctx") (PVar "fname") (PVar "owners")) (EMatch (EApp (EApp (EApp (EVar "visibleFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "owners")) (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PList) () (EMatch (EVar "owners") (arm (PList (PVar "r")) () (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "r"))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAmbiguousField")) (EApp (EApp (EVar "ambiguousFieldMsg") (EVar "fname")) (EVar "owners")))) (DoExpr (EVar "None")))))) (arm (PVar "cands") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAmbiguousField")) (EApp (EApp (EApp (EApp (EVar "ambiguousFieldDeclsMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "fname")) (EVar "owners")) (EVar "cands")))) (DoExpr (EVar "None"))))))
+(DFunDef false "resolveFieldUnknownReceiver" ((PVar "mctx") (PVar "fname") (PVar "owners")) (EMatch (EApp (EApp (EApp (EVar "visibleFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "owners")) (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PList) () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "undeclaredFieldMsg") (EVar "fname")) (EVar "None")))) (arm (PVar "cands") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAmbiguousField")) (EApp (EApp (EApp (EApp (EVar "ambiguousFieldDeclsMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "fname")) (EVar "owners")) (EVar "cands")))) (DoExpr (EVar "None"))))))
 (DTypeSig false "visibleFieldDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
 (DFunDef false "visibleFieldDecls" ((PVar "mctx") (PVar "fname") (PVar "owners")) (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "fieldDeclReachFilter") (EVar "mctx")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname"))) (EVar "owners")))))
 (DTypeSig false "keyFieldDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
@@ -1532,7 +1540,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "declsKeyed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
 (DFunDef false "declsKeyed" ((PVar "mctx") (PVar "k")) (EMatch (EApp (EApp (EVar "spCandsOf") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")) (arm (PList) () (EApp (EVar "toList") (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "k")))) (arm (PVar "cands") () (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EVar "k") (EApp (EVar "recordCandInfo") (EVar "c"))))) (EVar "cands")))))
 (DTypeSig false "fieldDeclReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
-(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")) (arm (PList) () (EVar "cands")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")))
 (DTypeSig false "fieldDeclReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))
 (DFunDef false "fieldDeclReachable" ((PVar "mctx") (PTuple PWild (PVar "ri"))) (EMatch (EApp (EVar "recordOwnerModule") (EVar "ri")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mid")) () (EBlock (DoLet false false (PVar "reach") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "omSize") (EVar "reach")) (ELit (LInt 0))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "reach"))))))))
 (DTypeSig false "fieldDeclTypeKey" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
@@ -1543,7 +1551,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "ownerDeclMatches" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
 (DFunDef false "ownerDeclMatches" ((PVar "mctx") (PVar "ident") (PVar "owners")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "k") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EApp (EVar "spRows") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EApp (EVar "recordCandForType") (EVar "ident")) (EVar "cs")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "ri")) () (EBinOp "::" (ETuple (EVar "k") (EVar "ri")) (EApp (EVar "go") (EVar "rest")))))))))) (EApp (EVar "go") (EVar "owners"))))
 (DTypeSig false "resolveFieldOwnersNarrowed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))))
-(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoLet false false (PVar "declaring") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname"))) (EVar "owners"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EVar "declaring")))) (DoExpr (EMatch (EVar "own") (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm PWild () (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "fieldOfFunctionMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))) (arm PWild ((GBool (EApp (EVar "isSome") (EVar "rk")))) (EMatch (EApp (EApp (EVar "find") (EApp (EVar "sameSpelledRecord") (EVar "te"))) (EVar "declaring")) (arm (PCon "Some" (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PCon "None") () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))))) (arm PWild () (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EVar "owners")))))))))))
+(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoLet false false (PVar "declaring") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname"))) (EVar "owners"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EVar "declaring")))) (DoExpr (EMatch (EVar "own") (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm PWild () (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "fieldOfFunctionMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))) (arm PWild ((GBool (EApp (EVar "isSome") (EVar "rk")))) (EMatch (EApp (EApp (EVar "find") (EApp (EVar "sameSpelledRecord") (EVar "te"))) (EVar "declaring")) (arm (PCon "Some" (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PCon "None") () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))))) (arm PWild () (EApp (EVar "head") (EApp (EApp (EVar "fieldDeclReachFilter") (EVar "mctx")) (EVar "declaring"))))))))))
 (DTypeSig false "sameSpelledRecord" (TyFun (TyCon "Mono") (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))
 (DFunDef false "sameSpelledRecord" ((PVar "te") (PTuple PWild (PVar "ri"))) (EBinOp "==" (EApp (EVar "headTyconNameMono") (EVar "te")) (EApp (EVar "headTyconNameMono") (EApp (EVar "recordResultMono") (EVar "ri")))))
 (DTypeSig false "refuseUnknownField" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
@@ -1606,7 +1614,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
@@ -1686,9 +1694,11 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig true "recordUpdateWellTyped" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "String") (TyCon "Unit")))))))
 (DFunDef false "recordUpdateWellTyped" ((PVar "mctx") (PVar "bt") (PVar "rname") (PVar "ri") (PVar "fn")) (EMatch (EApp (EVar "headTyconMono") (EVar "bt")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "hk")) () (EIf (EBinOp "==" (EApp (EVar "Some") (EVar "hk")) (EApp (EVar "headTyconMono") (EApp (EVar "recordResultMono") (EVar "ri")))) (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TUpdateMultiCtor")) (EApp (EApp (EApp (EApp (EApp (EVar "updateMultiCtorMsg") (EVar "fn")) (EApp (EApp (EVar "optionOr") (EVar "rname")) (EApp (EVar "headTyconNameMono") (EVar "bt")))) (EVar "rname")) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "fn")))) (EApp (EVar "recordFieldNames") (EVar "ri")))) (EVar "ctors")))) (arm PWild () (ELit LUnit))) (ELit LUnit)))))
 (DTypeSig false "fieldOwnerNames" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value"))))))
+(DFunDef false "fieldOwnerNames" ((PVar "mctx") (PVar "fname")) (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "fieldOwnerDeclares") (EVar "mctx")) (EVar "fname"))) (EApp (EApp (EVar "fieldOwnerReachFilter") (EVar "mctx")) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "fname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnersRef") "value")))))))
+(DTypeSig false "fieldOwnerDeclares" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "fieldOwnerDeclares" ((PVar "mctx") (PVar "fname") (PVar "k")) (EApp (EApp (EDictApp "any") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EApp (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "k"))))
 (DTypeSig false "fieldOwnerReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners")) (arm (PList) () (EVar "owners")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldOwnerReachFilter" ((PVar "mctx") (PVar "owners")) (EIf (EBinOp "==" (EApp (EVar "omSize") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (ELit (LInt 0))) (EVar "owners") (EApp (EApp (EVar "filterList") (EApp (EVar "fieldOwnerReachable") (EVar "mctx"))) (EVar "owners"))))
 (DTypeSig false "fieldOwnerReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "fieldOwnerReachable" ((PVar "mctx") (PVar "key")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerModulesRef") "value")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mids")) () (EApp (EApp (EVar "fieldOwnerAnyReachable") (EVar "mctx")) (EVar "mids")))))
 (DTypeSig false "fieldOwnerAnyReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
@@ -1732,7 +1742,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig true "receiverDeclaresField" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "receiverDeclaresField" ((PVar "mctx") (PVar "te") (PVar "fname")) (EMatch (EApp (EApp (EVar "fieldOwnerNames") (EVar "mctx")) (EVar "fname")) (arm (PList) () (EVar "False")) (arm (PVar "owners") () (EMatch (EApp (EVar "headTyconMono") (EVar "te")) (arm (PCon "None") () (EVar "False")) (arm (PVar "rk") () (EApp (EApp (EDictApp "any") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EApp (EApp (EApp (EVar "visibleFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "owners"))))))))
 (DTypeSig false "resolveFieldUnknownReceiver" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
-(DFunDef false "resolveFieldUnknownReceiver" ((PVar "mctx") (PVar "fname") (PVar "owners")) (EMatch (EApp (EApp (EApp (EVar "visibleFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "owners")) (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PList) () (EMatch (EVar "owners") (arm (PList (PVar "r")) () (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "r"))) (arm PWild () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAmbiguousField")) (EApp (EApp (EVar "ambiguousFieldMsg") (EVar "fname")) (EVar "owners")))) (DoExpr (EVar "None")))))) (arm (PVar "cands") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAmbiguousField")) (EApp (EApp (EApp (EApp (EVar "ambiguousFieldDeclsMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "fname")) (EVar "owners")) (EVar "cands")))) (DoExpr (EVar "None"))))))
+(DFunDef false "resolveFieldUnknownReceiver" ((PVar "mctx") (PVar "fname") (PVar "owners")) (EMatch (EApp (EApp (EApp (EVar "visibleFieldDecls") (EVar "mctx")) (EVar "fname")) (EVar "owners")) (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PList) () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "undeclaredFieldMsg") (EVar "fname")) (EVar "None")))) (arm (PVar "cands") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAmbiguousField")) (EApp (EApp (EApp (EApp (EVar "ambiguousFieldDeclsMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "fname")) (EVar "owners")) (EVar "cands")))) (DoExpr (EVar "None"))))))
 (DTypeSig false "visibleFieldDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
 (DFunDef false "visibleFieldDecls" ((PVar "mctx") (PVar "fname") (PVar "owners")) (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "fieldDeclReachFilter") (EVar "mctx")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname"))) (EVar "owners")))))
 (DTypeSig false "keyFieldDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
@@ -1740,7 +1750,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "declsKeyed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
 (DFunDef false "declsKeyed" ((PVar "mctx") (PVar "k")) (EMatch (EApp (EApp (EVar "spCandsOf") (EVar "k")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")) (arm (PList) () (EApp (EMethodRef "toList") (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EVar "k")))) (arm (PVar "cands") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EVar "k") (EApp (EVar "recordCandInfo") (EVar "c"))))) (EVar "cands")))))
 (DTypeSig false "fieldDeclReachFilter" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
-(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EMatch (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")) (arm (PList) () (EVar "cands")) (arm (PVar "kept") () (EVar "kept"))))
+(DFunDef false "fieldDeclReachFilter" ((PVar "mctx") (PVar "cands")) (EApp (EApp (EVar "filterList") (EApp (EVar "fieldDeclReachable") (EVar "mctx"))) (EVar "cands")))
 (DTypeSig false "fieldDeclReachable" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))
 (DFunDef false "fieldDeclReachable" ((PVar "mctx") (PTuple PWild (PVar "ri"))) (EMatch (EApp (EVar "recordOwnerModule") (EVar "ri")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "mid")) () (EBlock (DoLet false false (PVar "reach") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fieldOwnerReachRef") "value")) (DoExpr (EBinOp "||" (EBinOp "==" (EApp (EVar "omSize") (EVar "reach")) (ELit (LInt 0))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "reach"))))))))
 (DTypeSig false "fieldDeclTypeKey" (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "String")))
@@ -1751,7 +1761,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig false "ownerDeclMatches" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "RecordInfo")))))))
 (DFunDef false "ownerDeclMatches" ((PVar "mctx") (PVar "ident") (PVar "owners")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "k") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EApp (EVar "spRows") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EApp (EVar "recordCandForType") (EVar "ident")) (EVar "cs")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "ri")) () (EBinOp "::" (ETuple (EVar "k") (EVar "ri")) (EApp (EVar "go") (EVar "rest")))))))))) (EApp (EVar "go") (EVar "owners"))))
 (DTypeSig false "resolveFieldOwnersNarrowed" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))))
-(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoLet false false (PVar "declaring") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname"))) (EVar "owners"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EVar "declaring")))) (DoExpr (EMatch (EVar "own") (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm PWild () (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "fieldOfFunctionMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))) (arm PWild ((GBool (EApp (EVar "isSome") (EVar "rk")))) (EMatch (EApp (EApp (EDictApp "find") (EApp (EVar "sameSpelledRecord") (EVar "te"))) (EVar "declaring")) (arm (PCon "Some" (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PCon "None") () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))))) (arm PWild () (EApp (EApp (EVar "pairRecordByName") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "head") (EVar "owners")))))))))))
+(DFunDef false "resolveFieldOwnersNarrowed" ((PVar "mctx") (PVar "te") (PVar "fname") (PVar "owners")) (EBlock (DoLet false false (PVar "rk") (EApp (EVar "headTyconMono") (EVar "te"))) (DoLet false false (PVar "declaring") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "keyFieldDecls") (EVar "mctx")) (EVar "fname"))) (EVar "owners"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "dedupBy") (EVar "fieldDeclTypeKey")) (EApp (EApp (EVar "filterList") (EApp (EVar "recordCandIsReceiverDecl") (EVar "rk"))) (EVar "declaring")))) (DoExpr (EMatch (EVar "own") (arm (PList (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm PWild () (EMatch (EVar "te") (arm (PCon "TFun" PWild PWild PWild) () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "fieldOfFunctionMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))) (arm PWild ((GBool (EApp (EVar "isSome") (EVar "rk")))) (EMatch (EApp (EApp (EDictApp "find") (EApp (EVar "sameSpelledRecord") (EVar "te"))) (EVar "declaring")) (arm (PCon "Some" (PVar "pair")) () (EApp (EVar "Some") (EVar "pair"))) (arm (PCon "None") () (EApp (EApp (EVar "refuseUnknownField") (EVar "mctx")) (EApp (EApp (EVar "unknownFieldMsg") (EVar "fname")) (EApp (EApp (EVar "ppTypeHere") (EVar "mctx")) (EVar "te"))))))) (arm PWild () (EApp (EVar "head") (EApp (EApp (EVar "fieldDeclReachFilter") (EVar "mctx")) (EVar "declaring"))))))))))
 (DTypeSig false "sameSpelledRecord" (TyFun (TyCon "Mono") (TyFun (TyTuple (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))
 (DFunDef false "sameSpelledRecord" ((PVar "te") (PTuple PWild (PVar "ri"))) (EBinOp "==" (EApp (EVar "headTyconNameMono") (EVar "te")) (EApp (EVar "headTyconNameMono") (EApp (EVar "recordResultMono") (EVar "ri")))))
 (DTypeSig false "refuseUnknownField" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RecordInfo"))))))
