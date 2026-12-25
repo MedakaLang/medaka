@@ -1,5 +1,5 @@
 # META
-source_lines=392
+source_lines=397
 stages=DESUGAR,MARK
 # SOURCE
 {- | Unicode extended grapheme clusters.
@@ -176,7 +176,8 @@ length text =
    character or a cluster that starts with a combining mark, and one
    otherwise. A cluster holding the emoji variation selector U+FE0F, or a
    pair of regional indicators (a flag), takes two. Ambiguous characters
-   take one. A tab is a control character, so expand tabs first where
+   take one, and so does the soft hyphen U+00AD, which a terminal draws as
+   a hyphen. A tab is a control character, so expand tabs first where
    they matter.
 
    > width "abc"
@@ -185,6 +186,8 @@ length text =
    4
    > width "e\u{0301}"
    1
+   > width "co\u{AD}op"
+   5
    > width "🇺🇸 ❤\u{FE0F}"
    5 -}
 export
@@ -209,7 +212,9 @@ clusterWidth part =
   let chars = toChars part
   let first = charCode chars[0]
   let property = propertyOf first % 16
-  if isControl property then
+  if first == 0xAD then
+    1
+  else if isControl property then
     0
   else if isSome (stringIndexOf "\u{FE0F}" part) || eastAsianWide first then
     2
@@ -426,7 +431,7 @@ toSeq text = Seq.unfold step 0
 (DTypeSig false "asciiWidth" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "asciiWidth" ((PVar "chars") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "chars"))) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "code") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoExpr (EApp (EApp (EApp (EVar "asciiWidth") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "<" (EVar "code") (ELit (LInt 32))) (EBinOp "==" (EVar "code") (ELit (LInt 127)))) (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "clusterWidth" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "clusterWidth" ((PVar "part")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "part"))) (DoLet false false (PVar "first") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "property") (EBinOp "%" (EApp (EVar "propertyOf") (EVar "first")) (ELit (LInt 16)))) (DoExpr (EIf (EApp (EVar "isControl") (EVar "property")) (ELit (LInt 0)) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "️"))) (EVar "part"))) (EApp (EVar "eastAsianWide") (EVar "first"))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "property") (ELit (LInt 5))) (EApp (EApp (EVar "min") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "chars"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "property") (ELit (LInt 4))) (EBinOp "==" (EVar "property") (ELit (LInt 13)))) (ELit (LInt 0)) (ELit (LInt 1)))))))))
+(DFunDef false "clusterWidth" ((PVar "part")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "part"))) (DoLet false false (PVar "first") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "property") (EBinOp "%" (EApp (EVar "propertyOf") (EVar "first")) (ELit (LInt 16)))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LInt 173))) (ELit (LInt 1)) (EIf (EApp (EVar "isControl") (EVar "property")) (ELit (LInt 0)) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "️"))) (EVar "part"))) (EApp (EVar "eastAsianWide") (EVar "first"))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "property") (ELit (LInt 5))) (EApp (EApp (EVar "min") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "chars"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "property") (ELit (LInt 4))) (EBinOp "==" (EVar "property") (ELit (LInt 13)))) (ELit (LInt 0)) (ELit (LInt 1))))))))))
 (DTypeSig true "padLeft" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "padLeft" ((PVar "n") (PVar "c") (PVar "text")) (EBinOp "++" (EApp (EApp (EApp (EVar "padding") (EVar "n")) (EVar "c")) (EVar "text")) (EVar "text")))
 (DTypeSig true "padRight" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
@@ -483,7 +488,7 @@ toSeq text = Seq.unfold step 0
 (DTypeSig false "asciiWidth" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "asciiWidth" ((PVar "chars") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "chars"))) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "code") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (EVar "i")))) (DoExpr (EApp (EApp (EApp (EVar "asciiWidth") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "<" (EVar "code") (ELit (LInt 32))) (EBinOp "==" (EVar "code") (ELit (LInt 127)))) (EVar "n") (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "clusterWidth" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "clusterWidth" ((PVar "part")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "part"))) (DoLet false false (PVar "first") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "property") (EBinOp "%" (EApp (EVar "propertyOf") (EVar "first")) (ELit (LInt 16)))) (DoExpr (EIf (EApp (EVar "isControl") (EVar "property")) (ELit (LInt 0)) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "️"))) (EVar "part"))) (EApp (EVar "eastAsianWide") (EVar "first"))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "property") (ELit (LInt 5))) (EApp (EApp (EMethodRef "min") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "chars"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "property") (ELit (LInt 4))) (EBinOp "==" (EVar "property") (ELit (LInt 13)))) (ELit (LInt 0)) (ELit (LInt 1)))))))))
+(DFunDef false "clusterWidth" ((PVar "part")) (EBlock (DoLet false false (PVar "chars") (EApp (EVar "toChars") (EVar "part"))) (DoLet false false (PVar "first") (EApp (EVar "charCode") (EApp (EApp (EVar "$core.index") (EVar "chars")) (ELit (LInt 0))))) (DoLet false false (PVar "property") (EBinOp "%" (EApp (EVar "propertyOf") (EVar "first")) (ELit (LInt 16)))) (DoExpr (EIf (EBinOp "==" (EVar "first") (ELit (LInt 173))) (ELit (LInt 1)) (EIf (EApp (EVar "isControl") (EVar "property")) (ELit (LInt 0)) (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "️"))) (EVar "part"))) (EApp (EVar "eastAsianWide") (EVar "first"))) (ELit (LInt 2)) (EIf (EBinOp "==" (EVar "property") (ELit (LInt 5))) (EApp (EApp (EMethodRef "min") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "chars"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "property") (ELit (LInt 4))) (EBinOp "==" (EVar "property") (ELit (LInt 13)))) (ELit (LInt 0)) (ELit (LInt 1))))))))))
 (DTypeSig true "padLeft" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "padLeft" ((PVar "n") (PVar "c") (PVar "text")) (EBinOp "++" (EApp (EApp (EApp (EVar "padding") (EVar "n")) (EVar "c")) (EVar "text")) (EVar "text")))
 (DTypeSig true "padRight" (TyFun (TyCon "Int") (TyFun (TyCon "Char") (TyFun (TyCon "String") (TyCon "String")))))

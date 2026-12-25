@@ -1,0 +1,70 @@
+---
+name: medaka-script
+description: Write a throwaway script in Medaka instead of a Python or shell heredoc - a census over files, an edit across many files, a report from JSON or `git`. Load before writing any one-off script in this repository.
+---
+
+# A throwaway script in Medaka
+
+A script an agent writes to count, search, rewrite or report is a `.mdk` file in the
+scratchpad, run by the checkout's own `./medaka`:
+
+```sh
+./medaka run --policy scripts/agent/read.toml <abs path>.mdk [arguments]
+```
+
+`scripts/agent/read.toml` lets the script read any file, print, and start `git`. It
+grants no `FileWrite` and no `Net`: a script that would write a file or reach the
+network is refused before its first step, with the line to add. On Linux the kernel
+holds `git` to the same, so `git log` and `git diff` work and `git commit` does not.
+
+Start from `scripts/agent/template.mdk`, which runs under that policy: it walks a
+directory, reads lines, matches a regular expression, tallies in a `Map`, asks `git`,
+and exits non-zero on failure.
+
+## When the script needs more
+
+Copy `scripts/agent/read.toml` to the scratchpad, add the lines the refusal names
+(`FileWrite = ["out/*"]`, `Exec = ["git", "gh"]`, `Net = true`), and run under the
+copy. A policy that grants `FileWrite` over the script, the policy or `./medaka`
+prints a warning for each: keep written paths apart from them.
+
+Stay with shell for one command, and for a pipeline of two or three. Stay with
+Python when the job needs a library Medaka has no module for; say which one in the
+PR or report, since that is a stdlib gap worth an issue.
+
+## What goes wrong on the first try
+
+| You wrote | Write |
+|---|---|
+| `a != b` | `a /= b`. `not x` negates; a leading `!` reads a `Ref`. |
+| `acc ++ [x]` in a loop | `x :: acc`, then `reverse` from `list`; or `map`, `filter`, `fold`. Appending is quadratic: 20,000 appends take 3 s. |
+| `length text` | `import string as Str`, then `Str.length text`. `length` counts a list. |
+| `lines text` for a file's lines | `fs.readLines path`, or `splitLines text` from `string`. `lines "a\nb\n"` is `["a", "b", ""]`. |
+| `head`, `take`, `reverse`, `sortBy` bare | `import list.{head, take}`. The error for an unbound name gives the import. |
+| a signature with the effects guessed | No signature; `./medaka check <file>` prints the one each function has. |
+| `P.run "/usr/bin/git"`, or `fs.findProgram` first | `P.run "git" options`. The policy can then name the program: `Exec = ["git"]`. |
+| `runOptions` for a command that reads the repo | `P.inheritOptions ()`, which keeps the current directory and environment. `runOptions` starts in `/` with neither. |
+| `./medaka run - <<'EOF'` in a loop | A file. A program on standard input is compiled every run (150 ms); a file's second run takes 20 to 60 ms. |
+| a result dropped on a line of its own | `match` it, or `resultOrPanic "what" (...)`. A `Result` is a value. |
+
+`runCommand "git" ["status"]` answers `Ok (exitCode, stdout, stderr)` and is enough
+when the command needs no options. `exit 2` ends the run with that code, and
+`eprintln` from `io` writes to standard error.
+
+## Finding a function
+
+- [`docs/stdlib/index.md`](../../../docs/stdlib/index.md): every exported name, by
+  module. `fs` (walk, glob, read, write, rename), `regex`, `json`, `toml`, `csv`,
+  `map`, `set`, `string`, `path`, `process`, `args`, `diff`, `time`.
+- [`docs/guide/11-writing-scripts.md`](../../../docs/guide/11-writing-scripts.md):
+  worked scripts (edit a file, count a repository, run a command with a time limit,
+  JSON to a report), and § "Python and shell idioms in Medaka", a table from each
+  idiom to its Medaka form.
+
+## Speed
+
+Measured 2026-12-25 against `python3`, same output: a 180 KB edit takes 35 ms (Python
+17 ms), three regular expressions over 2 MB take 400 ms (Python 150 ms), and a loop of
+integer arithmetic runs in 0.8 of Python's time. Each import adds to the first run
+of a file (a script with four imports: 180 ms first, 60 ms after). For an input of
+hundreds of megabytes, `./medaka build <file> -o <binary>`.

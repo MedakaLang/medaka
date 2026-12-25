@@ -12,10 +12,10 @@ A primitive of the same name is in scope without an import and returns
 module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
 `statFile` and `isSymlink` are primitives only. This module also has a
 `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
-what an entry is, and the composed operations `copyFile`, `editFile`,
-`replaceDurably`,
-`replaceDurablyBytes`, `makeDirAll`, `makeDirAllDurably`, `walkDir`,
-`walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
+what an entry is, and the composed operations `createNew`, `copyFile`,
+`editFile`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
+`makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
+`walkFilesLenient`,
 `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
 `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
 helpers for tests that walk a directory of fixtures: `fixtureFiles`
@@ -93,7 +93,8 @@ readLines path
 The lines of a file, or `Err` when the file cannot be read.
 
 Lines are split on `\n`, with a `\r` before it removed. A trailing
-newline does not produce a final empty line.
+newline does not produce a final empty line. `string.splitLines` reads
+text already in hand, such as `readAll ()`, the same way.
 
 ```medaka
 > mapErr (e => e.kind) (readLines "stdlib/no-such-entry-doctest")
@@ -444,6 +445,22 @@ On most hosts `findProgram "sh"` is `Some "/usr/bin/sh"` or `Some
 "/bin/sh"`.
 
 ## Operations
+
+### `createNew`
+
+```
+createNew : (path : String) -> <FileWrite path> Result IoError Bool
+createNew path
+```
+
+Creates an empty file at `path` only if nothing is there yet: `Ok True`
+when this call created it, `Ok False` when the path already existed, file
+or not. Of several programs creating the same path at once, exactly one
+gets `Ok True`, so the file can serve as a lock or as the claim on a job.
+The new file is readable and writable by its owner only (`0600`).
+
+`Err` is a failure other than an existing path, such as a missing parent
+directory.
 
 ### `copyFile`
 

@@ -1,0 +1,12 @@
+import process.{RunResult(..), run, runOptions}
+import string.{trim}
+
+-- A name the program is handed when it runs, so no bound is in force.  `run`
+-- starts the file its own `PATH` gives from its own directory, though the
+-- child starts in another one that holds a file of the same relative path.
+
+main = match args ()
+  [name, dir] => match run name { runOptions | workDir = dir }
+    Ok r => println (trim r.out)
+    Err e => println (display e)
+  _ => println "usage: name dir"

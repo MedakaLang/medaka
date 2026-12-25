@@ -1,5 +1,5 @@
 # META
-source_lines=787
+source_lines=877
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -36,6 +36,7 @@ import process.{
   runAttached,
   inheritOptions,
   runOptions,
+  spawnOptions,
 }
 import string.{contains, repeat, trim}
 import int as Int
@@ -333,6 +334,31 @@ test "runStreaming hands on what each stream wrote and answers how the run ended
     expectEqual
       (Ok (Ended (Exited 0)), "", "")
       (streamed "/bin/sh" (sh "exit 0")),
+  ]
+
+-- A child that writes to its two streams in turn, with no pause between.
+alternating : RunOptions
+alternating =
+  let opts = sh "echo o1; echo e1 >&2; echo o2; echo e2 >&2; exit 2"
+  { opts | mergeStderr = True }
+
+test "a merged standard error arrives in standard output in the order written" = expectAll
+  [
+    expectEqual
+      (Ok (ended 2 "o1\ne1\no2\ne2\n" ""))
+      (run "/bin/sh" alternating),
+    expectEqual
+      (Ok (Ended (Exited 2)), "o1\ne1\no2\ne2\n", "")
+      (streamed "/bin/sh" alternating),
+  ]
+
+test "only standard error can be sent to standard output" =
+  let refused choice = match start "/bin/sh" choice
+    Err (StartRejected (InvalidSpawn _)) => pass
+    _ => fail "a stream other than standard error was sent to standard output"
+  expectAll [
+    refused { options | stdout = ToStdout },
+    refused { options | stdin = ToStdout },
   ]
 
 test "runStreaming hands on a megabyte from each stream" =
@@ -658,6 +684,70 @@ test "run answers a program that does not exist with an error" = expectAll [
     _ => False),
 ]
 
+test "run looks a program name up in PATH" = expectAll [
+  expectEqual
+    (Ok (ended 3 "out\n" ""))
+    (run "sh" { inheritOptions () | arguments = ["-c", "echo out; exit 3"] }),
+  expectEqual
+    (Ok (ended 0 "a\n" ""))
+    (runBytes "echo" { runOptions | arguments = ["a"] }
+      |> map (r => ended 0 (B.decodeUtf8Lossy r.out) (B.decodeUtf8Lossy r.err))),
+]
+
+test "run gives a name the child's argument zero, as a shell does" =
+  expectEqual
+    (Ok (ended 0 "sh\n" ""))
+    (run "sh" { runOptions | arguments = ["-c", "echo $0"] })
+
+test "run answers a name PATH has no program for with an error that names it" = expectAll
+  [
+    expectTrue (match run "medaka-no-such-program" runOptions
+      Err (SpawnFailed ExecImage e) =>
+        e.kind == IoError.NotFound && e.subject == Some "medaka-no-such-program"
+      _ => False),
+    expectTrue (match run "" runOptions
+      Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
+      _ => False),
+  ]
+
+-- A name is looked up by this program, in its own `PATH`: a file of that name
+-- in the child's working directory, or in a `PATH` given to the child, is not
+-- what runs.
+onlyHere : Unit -> <Exec "/bin/sh", Clock> Result ProcessError Unit
+onlyHere _ =
+  map
+    (_ => ())
+    (run
+      "/bin/sh"
+      (sh
+        "d=/tmp/medaka-process-test-only-here; [ -x $d/medaka-only-here ] || { mkdir -p $d && printf '#!/bin/sh\\necho ran\\n' > $d/t.$$ && chmod +x $d/t.$$ && mv $d/t.$$ $d/medaka-only-here; }"))
+
+test "run does not look a name up in the child's directory or environment" =
+  let dir = "/tmp/medaka-process-test-only-here"
+  let opts = { runOptions | workDir = dir, environment = [("PATH", dir)] }
+  match onlyHere ()
+    Err e => fail (display e)
+    Ok () => expectAll [
+      expectEqual
+        (Ok (ended 0 "ran\n" ""))
+        (run "/tmp/medaka-process-test-only-here/medaka-only-here" opts),
+      expectTrue (match run "medaka-only-here" opts
+        Err (SpawnFailed ExecImage e) => e.kind == IoError.NotFound
+        _ => False),
+    ]
+
+test "start and a relative path keep the absolute-path rule" = expectAll [
+  expectTrue (match start "sh" spawnOptions
+    Err (StartRejected (InvalidSpawn _)) => True
+    _ => False),
+  expectTrue (match run "./sh" runOptions
+    Err (InvalidSpawn _) => True
+    _ => False),
+  expectTrue (match run "bin/sh" { runOptions | workDir = "/" }
+    Err (InvalidSpawn _) => True
+    _ => False),
+]
+
 test "run answers a missing working directory with an error that names it" = expectEqual
   "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"
   (match run "/bin/sh" { sh "exit 0" | workDir = "/medaka-no-such-dir" }
@@ -795,7 +885,7 @@ test "a variable that only looks like one is passed on" =
 (DUse false (UseName ("io_error")))
 (DUse false (UseAlias ("io_error") "IoError"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false) (mem "spawnOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTextContainsAll" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
@@ -837,6 +927,10 @@ test "a variable that only looks like one is passed on" =
 (DTypeSig false "textOf" (TyFun (TyCon "OutputStream") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "OutputStream") (TyCon "B.Bytes"))) (TyCon "String"))))
 (DFunDef false "textOf" ((PVar "stream") (PVar "pieces")) (EApp (EVar "B.decodeUtf8Lossy") (EApp (EVar "B.concat") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "piece")) (EBinOp "==" (EApp (EVar "fst") (EVar "piece")) (EVar "stream")))) (EVar "pieces"))))))
 (DTest false "runStreaming hands on what each stream wrote and answers how the run ended" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 3))))) (ELit (LString "out\n")) (ELit (LString "err\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo out; echo err >&2; exit 3"))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "hello")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (EApp (EVar "B.encodeUtf8") (ELit (LString "hello"))))))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "exit 0"))))))))
+(DTypeSig false "alternating" (TyCon "RunOptions"))
+(DFunDef false "alternating" () (EBlock (DoLet false false (PVar "opts") (EApp (EVar "sh") (ELit (LString "echo o1; echo e1 >&2; echo o2; echo e2 >&2; exit 2")))) (DoExpr (ERecordUpdate (EVar "opts") ((fa "mergeStderr" (EVar "True")))))))
+(DTest false "a merged standard error arrives in standard output in the order written" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 2))) (ELit (LString "o1\ne1\no2\ne2\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "alternating"))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 2))))) (ELit (LString "o1\ne1\no2\ne2\n")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EVar "alternating"))))))
+(DTest false "only standard error can be sent to standard output" (EBlock (DoLet false true (PVar "refused") (ELam ((PVar "choice")) (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "choice")) (arm (PCon "Err" (PCon "StartRejected" (PCon "InvalidSpawn" PWild))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "a stream other than standard error was sent to standard output"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "refused") (ERecordUpdate (EVar "options") ((fa "stdout" (EVar "ToStdout"))))) (EApp (EVar "refused") (ERecordUpdate (EVar "options") ((fa "stdin" (EVar "ToStdout"))))))))))
 (DTest false "runStreaming hands on a megabyte from each stream" (EBlock (DoLet false false (PVar "script") (ELit (LString "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"))) (DoLet false false (PTuple (PVar "outcome") (PVar "out") (PVar "err")) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (EVar "script")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "a")))) (EVar "out")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "b")))) (EVar "err")))))))
 (DTest false "runStreaming hands a piece on when it is written, not when the run ends" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "first") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runStreaming") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo first; sleep 1; echo second")))) (ELam (PWild PWild) (EIf (EApp (EVar "isNone") (EUnOp "!" (EVar "first"))) (EApp (EApp (EVar "$setRef") (EVar "first")) (EApp (EVar "Some") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0")))) (ELit LUnit))))) (DoLet false false (PVar "took") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EVar "expectTrue") (EBinOp ">=" (EVar "took") (ELit (LFloat 1.0)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EApp (EVar "optionOr") (EVar "took")) (EUnOp "!" (EVar "first"))) (EBinOp "-" (EVar "took") (ELit (LFloat 0.5))))))))))
 (DTest false "runStreaming at the time limit ends the child after handing on what it wrote" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "before\n")) (ELit (LString "oops\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo before; echo oops >&2; sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 200)))))))))
@@ -879,6 +973,13 @@ test "a variable that only looks like one is passed on" =
 (DTest false "run kills a group that ignores the request to stop" (EApp (EApp (EVar "survivor") (ELit (LString "trap '' TERM; sleep 30 & echo $!; wait"))) (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False"))))
 (DTest false "run ends what a finished child left running in its group" (EBlock (DoLet false false (PTuple (PVar "answer") (PVar "took")) (EApp (EVar "timed") (ELam (PWild) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "sleep 30 & echo hi"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "hi\n"))) (ELit (LString ""))))) (EVar "answer")) (EApp (EVar "expectTrue") (EBinOp "<" (EVar "took") (ELit (LFloat 5.0)))))))))
 (DTest false "run answers a program that does not exist with an error" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "/medaka-no-such-image"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound"))) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "relative/path"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))))
+(DTest false "run looks a program name up in PATH" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 3))) (ELit (LString "out\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "sh"))) (ERecordUpdate (EApp (EVar "inheritOptions") (ELit LUnit)) ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "echo out; exit 3")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "a\n"))) (ELit (LString ""))))) (EBinOp "|>" (EApp (EApp (EVar "runBytes") (ELit (LString "echo"))) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "a"))))))) (EApp (EVar "map") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "out"))) (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "err"))))))))))
+(DTest false "run gives a name the child's argument zero, as a shell does" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "sh\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "sh"))) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "echo $0")))))))))
+(DTest false "run answers a name PATH has no program for with an error that names it" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "medaka-no-such-program"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound")) (EBinOp "==" (EFieldAccess (EVar "e") "subject") (EApp (EVar "Some") (ELit (LString "medaka-no-such-program")))))) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString ""))) (EVar "runOptions")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound"))) (arm PWild () (EVar "False")))))))
+(DTypeSig false "onlyHere" (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "/bin/sh") "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Unit")))))
+(DFunDef false "onlyHere" (PWild) (EApp (EApp (EVar "map") (ELam (PWild) (ELit LUnit))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "d=/tmp/medaka-process-test-only-here; [ -x $d/medaka-only-here ] || { mkdir -p $d && printf '#!/bin/sh\\necho ran\\n' > $d/t.$$ && chmod +x $d/t.$$ && mv $d/t.$$ $d/medaka-only-here; }"))))))
+(DTest false "run does not look a name up in the child's directory or environment" (EBlock (DoLet false false (PVar "dir") (ELit (LString "/tmp/medaka-process-test-only-here"))) (DoLet false false (PVar "opts") (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "dir")) (fa "environment" (EListLit (ETuple (ELit (LString "PATH")) (EVar "dir"))))))) (DoExpr (EMatch (EApp (EVar "onlyHere") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EApp (EVar "display") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "ran\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/tmp/medaka-process-test-only-here/medaka-only-here"))) (EVar "opts"))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "medaka-only-here"))) (EVar "opts")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound"))) (arm PWild () (EVar "False")))))))))))
+(DTest false "start and a relative path keep the absolute-path rule" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "start") (ELit (LString "sh"))) (EVar "spawnOptions")) (arm (PCon "Err" (PCon "StartRejected" (PCon "InvalidSpawn" PWild))) () (EVar "True")) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "./sh"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "bin/sh"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (ELit (LString "/")))))) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))))
 (DTest false "run answers a missing working directory with an error that names it" (EApp (EApp (EVar "expectEqual") (ELit (LString "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"))) (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "exit 0"))) ((fa "workDir" (ELit (LString "/medaka-no-such-dir")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "display") (EVar "e"))) (arm (PCon "Ok" PWild) () (ELit (LString "ran"))))))
 (DTest false "run replaces bytes that are not UTF-8 and runBytes keeps them" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 97))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "�a"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EVar "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))))))))
 (DTest false "input bytes that are not UTF-8 reach the child as they are" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 0)) (ELit (LInt 97))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EVar "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (EVar "raw"))))))))))
@@ -908,7 +1009,7 @@ test "a variable that only looks like one is passed on" =
 (DUse false (UseName ("io_error")))
 (DUse false (UseAlias ("io_error") "IoError"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false))))
+(DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false) (mem "spawnOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTextContainsAll" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
@@ -950,6 +1051,10 @@ test "a variable that only looks like one is passed on" =
 (DTypeSig false "textOf" (TyFun (TyCon "OutputStream") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "OutputStream") (TyCon "B.Bytes"))) (TyCon "String"))))
 (DFunDef false "textOf" ((PVar "stream") (PVar "pieces")) (EApp (EVar "B.decodeUtf8Lossy") (EApp (EVar "B.concat") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "piece")) (EBinOp "==" (EApp (EVar "fst") (EVar "piece")) (EVar "stream")))) (EVar "pieces"))))))
 (DTest false "runStreaming hands on what each stream wrote and answers how the run ended" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 3))))) (ELit (LString "out\n")) (ELit (LString "err\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo out; echo err >&2; exit 3"))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "hello")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (EApp (EVar "B.encodeUtf8") (ELit (LString "hello"))))))))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (ELit (LString "")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "exit 0"))))))))
+(DTypeSig false "alternating" (TyCon "RunOptions"))
+(DFunDef false "alternating" () (EBlock (DoLet false false (PVar "opts") (EApp (EVar "sh") (ELit (LString "echo o1; echo e1 >&2; echo o2; echo e2 >&2; exit 2")))) (DoExpr (ERecordUpdate (EVar "opts") ((fa "mergeStderr" (EVar "True")))))))
+(DTest false "a merged standard error arrives in standard output in the order written" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 2))) (ELit (LString "o1\ne1\no2\ne2\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "alternating"))) (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 2))))) (ELit (LString "o1\ne1\no2\ne2\n")) (ELit (LString "")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EVar "alternating"))))))
+(DTest false "only standard error can be sent to standard output" (EBlock (DoLet false true (PVar "refused") (ELam ((PVar "choice")) (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "choice")) (arm (PCon "Err" (PCon "StartRejected" (PCon "InvalidSpawn" PWild))) () (EVar "pass")) (arm PWild () (EApp (EVar "fail") (ELit (LString "a stream other than standard error was sent to standard output"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "refused") (ERecordUpdate (EVar "options") ((fa "stdout" (EVar "ToStdout"))))) (EApp (EVar "refused") (ERecordUpdate (EVar "options") ((fa "stdin" (EVar "ToStdout"))))))))))
 (DTest false "runStreaming hands on a megabyte from each stream" (EBlock (DoLet false false (PVar "script") (ELit (LString "head -c 1048576 /dev/zero | tr '\\0' a; head -c 1048576 /dev/zero | tr '\\0' b >&2"))) (DoLet false false (PTuple (PVar "outcome") (PVar "out") (PVar "err")) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (EVar "script")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "a")))) (EVar "out")) (EApp (EApp (EVar "expectEqualLines") (EApp (EApp (EVar "repeat") (ELit (LInt 1048576))) (ELit (LString "b")))) (EVar "err")))))))
 (DTest false "runStreaming hands a piece on when it is written, not when the run ends" (EBlock (DoLet false false (PVar "t0") (EApp (EVar "monotonicSec") (ELit LUnit))) (DoLet false false (PVar "first") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runStreaming") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "echo first; sleep 1; echo second")))) (ELam (PWild PWild) (EIf (EApp (EVar "isNone") (EUnOp "!" (EVar "first"))) (EApp (EApp (EVar "$setRef") (EVar "first")) (EApp (EVar "Some") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0")))) (ELit LUnit))))) (DoLet false false (PVar "took") (EBinOp "-" (EApp (EVar "monotonicSec") (ELit LUnit)) (EVar "t0"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EVar "outcome")) (EApp (EVar "expectTrue") (EBinOp ">=" (EVar "took") (ELit (LFloat 1.0)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EApp (EVar "optionOr") (EVar "took")) (EUnOp "!" (EVar "first"))) (EBinOp "-" (EVar "took") (ELit (LFloat 0.5))))))))))
 (DTest false "runStreaming at the time limit ends the child after handing on what it wrote" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Ok") (EApp (EVar "TimedOut") (EApp (EApp (EVar "Signalled") (ELit (LInt 15))) (EVar "False")))) (ELit (LString "before\n")) (ELit (LString "oops\n")))) (EApp (EApp (EVar "streamed") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "echo before; echo oops >&2; sleep 30"))) ((fa "timeoutMs" (EApp (EVar "Some") (ELit (LInt 200)))))))))
@@ -992,6 +1097,13 @@ test "a variable that only looks like one is passed on" =
 (DTest false "run kills a group that ignores the request to stop" (EApp (EApp (EVar "survivor") (ELit (LString "trap '' TERM; sleep 30 & echo $!; wait"))) (EApp (EApp (EVar "Signalled") (ELit (LInt 9))) (EVar "False"))))
 (DTest false "run ends what a finished child left running in its group" (EBlock (DoLet false false (PTuple (PVar "answer") (PVar "took")) (EApp (EVar "timed") (ELam (PWild) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "sleep 30 & echo hi"))))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "hi\n"))) (ELit (LString ""))))) (EVar "answer")) (EApp (EVar "expectTrue") (EBinOp "<" (EVar "took") (ELit (LFloat 5.0)))))))))
 (DTest false "run answers a program that does not exist with an error" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "/medaka-no-such-image"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound"))) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "relative/path"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))))
+(DTest false "run looks a program name up in PATH" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 3))) (ELit (LString "out\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "sh"))) (ERecordUpdate (EApp (EVar "inheritOptions") (ELit LUnit)) ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "echo out; exit 3")))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "a\n"))) (ELit (LString ""))))) (EBinOp "|>" (EApp (EApp (EVar "runBytes") (ELit (LString "echo"))) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "a"))))))) (EApp (EMethodRef "map") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "out"))) (EApp (EVar "B.decodeUtf8Lossy") (EFieldAccess (EVar "r") "err"))))))))))
+(DTest false "run gives a name the child's argument zero, as a shell does" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "sh\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "sh"))) (ERecordUpdate (EVar "runOptions") ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "echo $0")))))))))
+(DTest false "run answers a name PATH has no program for with an error that names it" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "medaka-no-such-program"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound")) (EBinOp "==" (EFieldAccess (EVar "e") "subject") (EApp (EVar "Some") (ELit (LString "medaka-no-such-program")))))) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString ""))) (EVar "runOptions")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound"))) (arm PWild () (EVar "False")))))))
+(DTypeSig false "onlyHere" (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "/bin/sh") "Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "Unit")))))
+(DFunDef false "onlyHere" (PWild) (EApp (EApp (EMethodRef "map") (ELam (PWild) (ELit LUnit))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "d=/tmp/medaka-process-test-only-here; [ -x $d/medaka-only-here ] || { mkdir -p $d && printf '#!/bin/sh\\necho ran\\n' > $d/t.$$ && chmod +x $d/t.$$ && mv $d/t.$$ $d/medaka-only-here; }"))))))
+(DTest false "run does not look a name up in the child's directory or environment" (EBlock (DoLet false false (PVar "dir") (ELit (LString "/tmp/medaka-process-test-only-here"))) (DoLet false false (PVar "opts") (ERecordUpdate (EVar "runOptions") ((fa "workDir" (EVar "dir")) (fa "environment" (EListLit (ETuple (ELit (LString "PATH")) (EVar "dir"))))))) (DoExpr (EMatch (EApp (EVar "onlyHere") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EApp (EMethodRef "display") (EVar "e")))) (arm (PCon "Ok" (PLit LUnit)) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "ran\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/tmp/medaka-process-test-only-here/medaka-only-here"))) (EVar "opts"))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "medaka-only-here"))) (EVar "opts")) (arm (PCon "Err" (PCon "SpawnFailed" (PCon "ExecImage") (PVar "e"))) () (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "IoError.NotFound"))) (arm PWild () (EVar "False")))))))))))
+(DTest false "start and a relative path keep the absolute-path rule" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "start") (ELit (LString "sh"))) (EVar "spawnOptions")) (arm (PCon "Err" (PCon "StartRejected" (PCon "InvalidSpawn" PWild))) () (EVar "True")) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "./sh"))) (EVar "runOptions")) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))) (EApp (EVar "expectTrue") (EMatch (EApp (EApp (EVar "run") (ELit (LString "bin/sh"))) (ERecordUpdate (EVar "runOptions") ((fa "workDir" (ELit (LString "/")))))) (arm (PCon "Err" (PCon "InvalidSpawn" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))))
 (DTest false "run answers a missing working directory with an error that names it" (EApp (EApp (EVar "expectEqual") (ELit (LString "could not start the program: entering its working directory failed: /medaka-no-such-dir: no such file or directory"))) (EMatch (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "sh") (ELit (LString "exit 0"))) ((fa "workDir" (ELit (LString "/medaka-no-such-dir")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "display") (EVar "e"))) (arm (PCon "Ok" PWild) () (ELit (LString "ran"))))))
 (DTest false "run replaces bytes that are not UTF-8 and runBytes keeps them" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 97))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "�a"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EMethodRef "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/sh"))) (EApp (EVar "sh") (ELit (LString "printf '\\377a'"))))))))))
 (DTest false "input bytes that are not UTF-8 reach the child as they are" (EBlock (DoLet false false (PVar "raw") (EApp (EVar "B.fromArrayAssumeByteDomain") (EArrayLit (ELit (LInt 255)) (ELit (LInt 0)) (ELit (LInt 97))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ERecordCreate "RunResult" ((fa "outcome" (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0))))) (fa "out" (EVar "raw")) (fa "err" (EMethodRef "empty")))))) (EApp (EApp (EVar "runBytes") (ELit (LString "/bin/cat"))) (ERecordUpdate (EVar "runOptions") ((fa "input" (EApp (EVar "Some") (EVar "raw"))))))))))

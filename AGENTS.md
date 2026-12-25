@@ -194,7 +194,7 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
 - 🚨 **[B-ISOLATION-COMPOUND]** (#1148) In an isolated worktree the classifier refuses compound
   shells (`cd X && …`, `;`-chains, heredocs, `for`, pipes into `git`, redirect + `-C`) and any
   command with the word `eval` in an argument (`--engines eval`, a grep pattern). **One plain
-  command per Bash call**; multi-step work goes into a script file. If `make medaka` is
+  command per Bash call**; multi-step work goes into a script file ([SC-SCRIPT]). If `make medaka` is
   denied, try `sh test/build_native_medaka.sh`. If every form is denied, stop and report. Don't
   degrade to source-only work.
 - 🚨 **[B-RELPATH-DENY]** (#1823) `medaka fmt --write`/`lint` on a relative path can be denied.
@@ -405,6 +405,10 @@ playground is the site: static Cloudflare Pages, compiler in WasmGC. Deploy:
 - ⚠️ **[DG-REMOVED]** `function`, `let mut`, backtick infix, `record`, let-else, named impls,
   `default impl` and `@Name` are hard parse errors. let-else gives a generic "unexpected
   `else`". Full table: `docs/spec/SYNTAX.md` § "Removed — do not use".
+- 🛠️ **[SC-SCRIPT]** A throwaway script (a census, an edit over files, a report from JSON or
+  `git`) is a `.mdk` file in the scratchpad, not a Python or shell heredoc: load
+  **`medaka-script`**. `./medaka run --policy scripts/agent/read.toml <abs>.mdk` holds it to
+  reading files and starting `git`; one that needs more runs under a copy with the lines added.
 - 🛠️ **[WT-VEHICLE]** Before writing a test, load **`write-tests`** to pick the vehicle. The
   default is native: a doctest, `prop`, or `test` in a `*_test.mdk`. A shell gate needs a
   `shell-because:` header. 🛠️ **[WT-SKILL]** Then load **`gates`** for authoring ([WT-STEPS],

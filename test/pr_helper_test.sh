@@ -993,6 +993,8 @@ fi
 # A server's record with two calls and a probe's, the hook's record from above,
 # and a session's transcript: two calls of the server's tools (one a subagent's),
 # one `medaka check` in a shell, and the notice of a server that did not connect.
+# The subagent also writes throwaway scripts: one in Python, one in shell and two
+# in Medaka, beside a probe and a file kept in the checkout, which are none.
 # A line that is not the assistant's turn repeats a call and is not one.
 mkdir -p "$EC/usage/mcp" "$EC/transcripts/-x-proj-wt/s1/subagents" "$EC/transcripts/-other/s9"
 cat >"$EC/usage/mcp/20261225-wt-1.jsonl" <<'TRACE'
@@ -1009,6 +1011,7 @@ cat >"$EC/transcripts/-x-proj-wt/s1.jsonl" <<'LINES'
 LINES
 cat >"$EC/transcripts/-x-proj-wt/s1/subagents/agent-a.jsonl" <<'LINES'
 {"type":"assistant","timestamp":"2026-12-25T02:00:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"mcp__medaka__medaka_find","input":{}}]}}
+{"type":"assistant","timestamp":"2026-12-25T02:01:00.000Z","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"python3 - <<EOF\nprint(1)\nEOF"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run - <a.mdk"}},{"type":"tool_use","name":"Bash","input":{"command":"./medaka run probe.mdk"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/edit.mdk","content":"import fs\nmain = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/probe.mdk","content":"main = println 1\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/var/tmp/s/scratchpad/go.sh","content":"ls\n"}},{"type":"tool_use","name":"Write","input":{"file_path":"/x/proj/wt/scripts/kept.py","content":"print(1)\n"}}]}}
 LINES
 cp "$EC/transcripts/-x-proj-wt/s1.jsonl" "$EC/transcripts/-other/s9.jsonl"
 if python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj --json >"$EC/usage.json" 2>"$EC/usage.err" \
@@ -1021,7 +1024,8 @@ assert server["tools"]["medaka_find"] == {"calls": 1, "outcomes": {"tool_error":
 edits = list(r["edits"].values())
 assert len(edits) == 1 and edits[0]["outcomes"]["errors"] == 3 and edits[0]["outcomes"]["overtaken"] == 1, edits
 assert days["2026-12-25"] == {"sessions": 1, "with_tool_calls": 1, "not_connected": 0, "tool_calls": {"medaka_check": 1, "medaka_find": 1}, "shell_checks": 1}, days
-assert days["2026-12-26"] == {"sessions": 1, "with_tool_calls": 0, "not_connected": 1, "tool_calls": {}, "shell_checks": 0}, days' "$EC/usage.json" 2>>"$EC/usage.err" \
+assert days["2026-12-26"] == {"sessions": 1, "with_tool_calls": 0, "not_connected": 1, "tool_calls": {}, "shell_checks": 0}, days
+assert r["scripts"] == {"2026-12-25": {"python": 1, "shell": 1, "medaka": 2}}, r["scripts"]' "$EC/usage.json" 2>>"$EC/usage.err" \
   && python3 "$ROOT/scripts/agent_usage.py" --days 0 --usage-dir "$EC/usage" --transcripts "$EC/transcripts" --project=-x-proj | grep -q '^  2026-12-25  1 *1 *0 *medaka_check 1, medaka_find 1 *1$'; then
   pass=$((pass + 1))
 else

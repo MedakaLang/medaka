@@ -164,6 +164,52 @@ test "an exact element admits what a link names, and a policy's directory refuse
     "other/outside\n"
     (refused "./bin/leak" "\"./bin/*\"" ++ "\n")
 
+-- `process.run` takes a name as `runCommand` does: the file `PATH` gives for
+-- it is the one the bound judges and the one that runs.
+test "process.run of a name is judged by the file PATH gives for it" =
+  expectRuns "named" "\"solo\", \"to*\", \"no-such-*\"" named named
+
+named : String
+named = unlines [
+  "name: bin/solo",
+  "name pattern: bin/tool",
+  "name pattern, link out: NotCapable: could not start the program: checking the program and options failed: toleak is outside the granted authority [\"to*\"]",
+  "missing name: NotFound: could not start the program: running it failed: no-such-tool: no such file or directory",
+]
+
+-- `PATH` here begins with relative entries, so the file found for a name is a
+-- relative path. The child starts in `late`, which holds a `bin/tool` of its
+-- own: what runs is the caller's.
+test "process.run of a name no bound holds starts the file found from this program's directory" = withScratchDir
+  (dir =>
+    let ready = do
+      layOut dir
+      makeDir "\{dir}/late/bin"
+      script dir "late/bin/tool"
+      writeFile
+        "\{dir}/policy.toml"
+        "[agent.capabilities]\nStdout = true\nClock = true\nExec = true\n"
+      build "unbound_name" "\{dir}/program"
+    let asked = ["tool", "\{dir}/late"]
+    match ready
+      Err e => fail e
+      Ok _ => expectEach [
+        (
+          "built",
+          expectEqual (Ok (0, "bin/tool\n")) (inTree dir "\{dir}/program" asked),
+        ),
+        (
+          "under a policy",
+          expectEqual
+            (Ok (0, "bin/tool\n"))
+            (inTree
+              dir
+              (medakaBin ())
+              (["run", "--policy", "policy.toml", fixture "unbound_name"]
+                ++ asked)),
+        ),
+      ])
+
 test "process.start and process.submit report a refusal as NotCapable" =
   expectRuns "start" "\"/usr/bin/*\"" starts starts
 

@@ -10,10 +10,10 @@
    module's qualifier, is the typed one. `fileExists`, `pathEntryExists`,
    `statFile` and `isSymlink` are primitives only. This module also has a
    `FileStat` record over `statFile`'s tuple, `FileKind` and `entryKind` for
-   what an entry is, and the composed operations `copyFile`, `editFile`,
-   `replaceDurably`,
-   `replaceDurablyBytes`, `makeDirAll`, `makeDirAllDurably`, `walkDir`,
-   `walkFiles`, `walkFilesSkipping`, `walkFilesLenient`,
+   what an entry is, and the composed operations `createNew`, `copyFile`,
+   `editFile`, `replaceDurably`, `replaceDurablyBytes`, `makeDirAll`,
+   `makeDirAllDurably`, `walkDir`, `walkFiles`, `walkFilesSkipping`,
+   `walkFilesLenient`,
    `walkFilesLenientSkipping`, `walkTree`, `glob`, `copyTree`, `removeTree`,
    `withTempDir`, `isDir`, `isFile`, `fileSize`, and `findProgram`, with a few
    helpers for tests that walk a directory of fixtures: `fixtureFiles`
@@ -57,7 +57,7 @@ import io_error.{
 import list.{last, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
-  contains, drop, endsWith, indexOf, lastIndexOf, lines, split, startsWith,
+  contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines, startsWith,
   stripPrefix, stripSuffix, take
 }
 
@@ -86,24 +86,11 @@ readFileBytes path =
     fromArrayAssumeByteDomain
     (mapErr (fromHostTextAt path) (Host.readFileBytesRaw path))
 
--- `string.lines` keeps the empty line a final newline produces and reads an
--- empty text as one empty line; `readLines` gives neither, so one final `\n`
--- is removed before the split.
-splitLines : String -> List String
--- lint-disable-next-line rule-stdlib-reimpl
-splitLines s =
-  let n = stringByteLength s
-  if n == 0 then
-    []
-  else if stringEndsWith "\n" s then
-    lines (stringSliceBytes 0 (n - 1) s)
-  else
-    lines s
-
 {- | The lines of a file, or `Err` when the file cannot be read.
 
    Lines are split on `\n`, with a `\r` before it removed. A trailing
-   newline does not produce a final empty line.
+   newline does not produce a final empty line. `string.splitLines` reads
+   text already in hand, such as `readAll ()`, the same way.
 
    > mapErr (e => e.kind) (readLines "stdlib/no-such-entry-doctest")
    Err NotFound -}
@@ -412,6 +399,18 @@ absoluteDir dir =
     Ok here => Some (if dir == "" || dir == "." then here else join here dir)
 
 -- # Operations
+
+{- | Creates an empty file at `path` only if nothing is there yet: `Ok True`
+   when this call created it, `Ok False` when the path already existed, file
+   or not. Of several programs creating the same path at once, exactly one
+   gets `Ok True`, so the file can serve as a lock or as the claim on a job.
+   The new file is readable and writable by its owner only (`0600`).
+
+   `Err` is a failure other than an existing path, such as a missing parent
+   directory. -}
+export
+createNew : (path : String) -> <FileWrite path> Result IoError Bool
+createNew path = mapErr (fromHostTextAt path) (createPrivateEntryRaw path False)
 
 {- | Copies the bytes of `src` to `dst`, replacing any existing `dst`.
 

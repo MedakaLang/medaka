@@ -370,6 +370,19 @@ test "a clause guarded with `if` is told how a clause is guarded" =
       parseMsg "sign x then 1\n",
     ]
 
+test "a parameter named by `rec` or `let` is told the word is reserved" =
+  expectEqual
+    [
+      "`rec` is a reserved keyword and cannot name a variable or pattern; rename it to `rec_`",
+      "`rec` is a reserved keyword and cannot name a variable or pattern; rename it to `rec_`",
+      "`let` is a reserved keyword and cannot name a variable or pattern; rename it to `let_`",
+    ]
+    [
+      parseMsg "size rec = rec + 1\n",
+      parseMsg "main = go 1\n  where\n    go key rec = key\n",
+      parseMsg "f a let = a\n",
+    ]
+
 test "guards written under a match arm are told a match arm takes `if`" =
   expectEqual
     [

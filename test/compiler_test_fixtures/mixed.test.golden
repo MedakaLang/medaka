@@ -3,6 +3,7 @@ running doctests in test/compiler_test_fixtures/mixed.mdk
   FAIL test/compiler_test_fixtures/mixed.mdk:10: triple 2
        expected: 7
          actual: 6
+     differs at: character 1, U+0037 expected and U+0036 actual
   ok   test/compiler_test_fixtures/mixed.mdk:16: addOne 4
 
 test/compiler_test_fixtures/mixed.mdk: 2/3 passed (1 failed, 0 errors)

@@ -1,0 +1,29 @@
+import process.{
+  ExitStatus(..), ProcessError(..), RunEnd(..), RunResult(..), run, runOptions
+}
+import string.{trim}
+
+-- `process.run` given a name: the file `PATH` gives for it is what the bound
+-- judges and what runs.  The tree and its `PATH` are those of `bounds.mdk`.
+
+said : Result ProcessError (RunResult String) -> String
+said (Err (e@(SpawnFailed _ cause))) = "\{debug cause.kind}: \{display e}"
+said (Err e) = display e
+said (Ok r) = match r.outcome
+  Ended (Exited 0) => trim r.out
+  other => debug other
+
+searched : Unit -> <Clock, Exec "solo"> String
+searched () = said (run "solo" runOptions)
+
+searchedStem : String -> <Clock, Exec "to*"> String
+searchedStem rest = said (run ("to" ++ rest) runOptions)
+
+missingName : Unit -> <Clock, Exec "no-such-tool"> String
+missingName () = said (run "no-such-tool" runOptions)
+
+main =
+  println "name: \{searched ()}"
+  println "name pattern: \{searchedStem "ol"}"
+  println "name pattern, link out: \{searchedStem "leak"}"
+  println "missing name: \{missingName ()}"
