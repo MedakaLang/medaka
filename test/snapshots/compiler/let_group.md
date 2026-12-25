@@ -1,5 +1,5 @@
 # META
-source_lines=160
+source_lines=196
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/let_group.mdk — a `where` group as nested groups every backend can install.
@@ -22,11 +22,12 @@ import ir.core_ir.{CBind(..), CClause(..), CExpr(..), mkApp}
 import ir.core_walk.{
   bindName, bindPats, foldExpr, freeNames, patBinders, rewriteExprScoped
 }
-import list.{partition, zip}
+import list.{indexed, partition, reverse, zip}
 import support.ordmap.{
-  OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys,
-  omLookup, omSize
+  OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert,
+  omKeys, omLookup, omSize
 }
+import support.scc.{tarjanSCCs}
 import support.util.{setRefName}
 import types.extern_source.{runtimeExternSymbol}
 
@@ -162,13 +163,49 @@ readCell _ _ e = e
 
 callExtern : String -> List CExpr -> CExpr
 callExtern name args = mkApp (CVar (runtimeExternSymbol name) AGlobal) args
+
+-- ── reference cycles ─────────────────────────────────────────────────────────
+
+-- The members of a group with what is known of each, one list for each set of members
+-- that reach one another.  A set comes after every other that its members read, and
+-- keeps the order the group gives them.  [readsOf] is the names a member's clauses read.
+export
+byCycle : (a -> List String) -> List (CBind, a) -> List (List (CBind, a))
+byCycle _ [] = []
+byCycle _ [row] = [[row]]
+byCycle readsOf rows =
+  let names = map ((b, _) => bindName b) rows
+  let members = omFromNames names omEmpty
+  let edges =
+    omFromPairs
+      (map
+        ((b, known) => (
+          bindName b,
+          filter (x => omHasKey x members) (readsOf known),
+        ))
+        rows)
+      omEmpty
+  let cycles =
+    map
+      ((i, cycle) => (intToString i, cycle))
+      (indexed (tarjanSCCs names edges))
+  let cycleOf =
+    omFromPairs
+      (flatMap ((key, cycle) => map (x => (x, key)) cycle) cycles)
+      omEmpty
+  let addRow acc (row@(b, _)) = match omLookup (bindName b) cycleOf
+    Some key => omInsert key (row :: optionOr [] (omLookup key acc)) acc
+    None => acc
+  let byKey = fold addRow omEmpty (reverse rows)
+  filterMap ((key, _) => omLookup key byKey) cycles
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "mkApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false) (mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "setRefName" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DTypeSig true "cellExterns" (TyApp (TyCon "List") (TyCon "String")))
@@ -206,13 +243,18 @@ callExtern name args = mkApp (CVar (runtimeExternSymbol name) AGlobal) args
 (DFunDef false "readCell" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "callExtern" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr"))))
 (DFunDef false "callExtern" ((PVar "name") (PVar "args")) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EApp (EVar "runtimeExternSymbol") (EVar "name"))) (EVar "AGlobal"))) (EVar "args")))
+(DTypeSig true "byCycle" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "CBind") (TyVar "a"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "CBind") (TyVar "a")))))))
+(DFunDef false "byCycle" (PWild (PList)) (EListLit))
+(DFunDef false "byCycle" (PWild (PList (PVar "row"))) (EListLit (EListLit (EVar "row"))))
+(DFunDef false "byCycle" ((PVar "readsOf") (PVar "rows")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "b") PWild)) (EApp (EVar "bindName") (EVar "b")))) (EVar "rows"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoLet false false (PVar "edges") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "b") (PVar "known"))) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EVar "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "members")))) (EApp (EVar "readsOf") (EVar "known")))))) (EVar "rows"))) (EVar "omEmpty"))) (DoLet false false (PVar "cycles") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "i") (PVar "cycle"))) (ETuple (EApp (EVar "intToString") (EVar "i")) (EVar "cycle")))) (EApp (EVar "indexed") (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges"))))) (DoLet false false (PVar "cycleOf") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "key") (PVar "cycle"))) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "key")))) (EVar "cycle")))) (EVar "cycles"))) (EVar "omEmpty"))) (DoLet false true (PVar "addRow") (ELam ((PVar "acc")) (ELam ((PAs "row" (PTuple (PVar "b") PWild))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "bindName") (EVar "b"))) (EVar "cycleOf")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "row") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EVar "fold") (EVar "addRow")) (EVar "omEmpty")) (EApp (EVar "reverse") (EVar "rows")))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "byKey")))) (EVar "cycles")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "mkApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
-(DUse false (UseGroup ("list") ((mem "partition" false) (mem "zip" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false) (mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "setRefName" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DTypeSig true "cellExterns" (TyApp (TyCon "List") (TyCon "String")))
@@ -250,3 +292,7 @@ callExtern name args = mkApp (CVar (runtimeExternSymbol name) AGlobal) args
 (DFunDef false "readCell" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "callExtern" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "CExpr"))))
 (DFunDef false "callExtern" ((PVar "name") (PVar "args")) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EApp (EVar "runtimeExternSymbol") (EVar "name"))) (EVar "AGlobal"))) (EVar "args")))
+(DTypeSig true "byCycle" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "CBind") (TyVar "a"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "CBind") (TyVar "a")))))))
+(DFunDef false "byCycle" (PWild (PList)) (EListLit))
+(DFunDef false "byCycle" (PWild (PList (PVar "row"))) (EListLit (EListLit (EVar "row"))))
+(DFunDef false "byCycle" ((PVar "readsOf") (PVar "rows")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "b") PWild)) (EApp (EVar "bindName") (EVar "b")))) (EVar "rows"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoLet false false (PVar "edges") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "b") (PVar "known"))) (ETuple (EApp (EVar "bindName") (EVar "b")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "x")) (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "members")))) (EApp (EVar "readsOf") (EVar "known")))))) (EVar "rows"))) (EVar "omEmpty"))) (DoLet false false (PVar "cycles") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "i") (PVar "cycle"))) (ETuple (EApp (EVar "intToString") (EVar "i")) (EVar "cycle")))) (EApp (EVar "indexed") (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges"))))) (DoLet false false (PVar "cycleOf") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "key") (PVar "cycle"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (EVar "key")))) (EVar "cycle")))) (EVar "cycles"))) (EVar "omEmpty"))) (DoLet false true (PVar "addRow") (ELam ((PVar "acc")) (ELam ((PAs "row" (PTuple (PVar "b") PWild))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "bindName") (EVar "b"))) (EVar "cycleOf")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "row") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc"))) (arm (PCon "None") () (EVar "acc")))))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EMethodRef "fold") (EVar "addRow")) (EVar "omEmpty")) (EApp (EVar "reverse") (EVar "rows")))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "byKey")))) (EVar "cycles")))))
