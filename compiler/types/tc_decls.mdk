@@ -922,7 +922,8 @@ aliasDfsVisit graph visitedRef onStackRef onStackSetRef cyclicOut name =
   else if omHasKey name !onStackSetRef then
     cyclicOut := dedup (takeUntilInclusiveS name !onStackRef ++ !cyclicOut)
   else
-    onStackRef := name :: !onStackRef
+    let path = !onStackRef
+    onStackRef := name :: path
     onStackSetRef := omInsert name () !onStackSetRef
     aliasDfsVisitNeighbors
       graph
@@ -931,7 +932,7 @@ aliasDfsVisit graph visitedRef onStackRef onStackSetRef cyclicOut name =
       onStackSetRef
       cyclicOut
       (optionOr [] (omLookup name graph))
-    onStackRef := filterList (/= name) !onStackRef
+    onStackRef := path
     onStackSetRef := omDelete name !onStackSetRef
     visitedRef := omInsert name () !visitedRef
 

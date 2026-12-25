@@ -300,6 +300,7 @@ import types.tc_infer_records.{
 }
 import frontend.ast.{
   isWildPat,
+  patHasOr,
   patLoc,
   stripLocP,
   OpPlace(..),
@@ -3050,7 +3051,8 @@ checkRedundantGo mctx oracle col0 width p0 h0 o0 l0 = go p0 h0 o0 l0
       let warn loc = pushMatchWarning mctx (orElseLoc loc here)
       if armUnreachable oracle col0 width prec heads offCol dp then
         warn None WUnreachableArm unreachableArmWarning
-      else if not (patHasRange pat) then
+      else if not (patHasRange pat)
+        && (offCol || not (eachNewHead heads dp)) then
         -- A range is not in the covered matrix, so alternatives beside one cannot be
         -- judged against it.
         each
@@ -3096,7 +3098,27 @@ armUnreachable : Oracle ->
 armUnreachable oracle col0 width prec heads offCol dp = match headKey dp
   Some key if not offCol && not (omHasKey key heads) => False
   None if not offCol && isWildPat dp && headsLeaveRoom width heads => False
+  None if not offCol && someNewHead heads dp => False
   _ => patUnreachable oracle col0 prec dp
+
+-- An alternative of [dp] has a head key that [heads] lacks.
+someNewHead : OrdMap Unit -> Pat -> Bool
+someNewHead heads (POr alts) =
+  any
+    (alt => optionOr False (map (k => not (omHasKey k heads)) (headKey alt)))
+    alts
+someNewHead _ _ = False
+
+-- [dp] is an or-pattern whose alternatives have head keys of their own, none in
+-- [heads], and hold no or-pattern: a value reaches each of them.
+eachNewHead : OrdMap Unit -> Pat -> Bool
+eachNewHead heads0 (POr alts0) = not (any patHasOr alts0) && go heads0 alts0
+  where
+    go _ [] = True
+    go heads (alt :: alts) = match headKey alt
+      Some key if not (omHasKey key heads) => go (omInsert key () heads) alts
+      _ => False
+eachNewHead _ _ = False
 
 headsLeaveRoom : Option (Option Int) -> OrdMap Unit -> Bool
 headsLeaveRoom (Some (Some n)) heads = omSize heads < n

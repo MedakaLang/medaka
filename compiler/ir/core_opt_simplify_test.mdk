@@ -1,4 +1,7 @@
-import test.{expectAll, expectEqual, expectNotEqual, expectTrue}
+import test.{
+  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectNotEqual,
+  expectTrue
+}
 import types.runtime_types.{BinderTypeTable}
 import frontend.ast.{
   TyConOrigin(..), Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc
@@ -20,7 +23,11 @@ import ir.core_ir.{
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_held.{newStore}
 import ir.core_opt_simplify.{
+  Rebound(..),
   SimplifyFacts(..),
+  bindByReader,
+  bindStmts,
+  bindingRule,
   coreOtherwise,
   placeLambdas,
   simplifyBody,
@@ -1742,4 +1749,126 @@ test "a body whose parts are held simplifies as it does with none held" =
   expectAll [
     expectNotEqual plain (sexpOf e),
     expectEqual plain (sexpOf (simplifyBody testFacts omEmpty e)),
+  ]
+
+-- ── R8 over a block of many constructor lets ──────────────────────────────
+
+-- [stmts] by `bindingRule` alone, each `let` before all that follows it.
+inTurn : List CStmt -> List CStmt
+inTurn ((s@(CSLet False (PVar x _ _) rhs)) :: rest@(_ :: _)) =
+  let ruled = bindingRule testFacts x rhs (CBlock rest)
+  match ruled
+    Some (Rebound True (CBlock rest2)) => s :: inTurn rest2
+    Some (Rebound False (CBlock rest2)) => inTurn rest2
+    _ => s :: inTurn rest
+inTurn (s :: rest) = s :: inTurn rest
+inTurn [] = []
+
+byReader : List CStmt -> Option String
+byReader stmts =
+  map (out => sexpOf (CBlock out)) (bindByReader testFacts (Ref 0) stmts)
+
+someOf : CExpr -> CExpr
+someOf e = mkApp (name "Some") [e]
+
+-- `match <x> { None => out; Some <y> => <y> }`
+unwrap : String -> String -> CExpr
+unwrap x y =
+  CDecision
+    (name x)
+    [someArm (pvar y) (name y), noneArm (name "out")]
+    optionTree
+
+test "R8: each decision on a constructor's let takes its arm" =
+  expectEqual
+    (Some
+      (sexpOf
+        (CBlock [
+          CSExpr
+            (CTuple [
+              CBlock [letStmt "y" (name "a"), CSExpr (name "y")],
+              CBlock [CSExpr (name "out")],
+            ]),
+        ])))
+    (byReader [
+      letStmt "s" (someOf (name "a")),
+      letStmt "n" (name "None"),
+      CSExpr (CTuple [unwrap "s" "y", unwrap "n" "y"]),
+    ])
+
+test "a block's lets by the statements that read them are the lets in turn" =
+  let same stmts =
+    expectEqual (Some (sexpOf (CBlock (inTurn stmts)))) (byReader stmts)
+  expectAll
+    [
+      -- A `let` read by a later one, which a decision then reads through.
+      same
+        [
+          letStmt "s" (someOf (name "a")),
+          letStmt "t" (someOf (unwrap "s" "y")),
+          letStmt "u" (someOf (unwrap "t" "z")),
+          CSExpr (CTuple [unwrap "u" "w", name "s"]),
+        ],
+      -- A field that is a call keeps its `let`.
+      same
+        [
+          letStmt "s" (someOf (apply1 "g" "a")),
+          letStmt "t" (unwrap "s" "y"),
+          CSExpr (CTuple [name "t", name "a"]),
+        ],
+      -- A lambda in a field, and one read once under a binder of a name it reads.
+      same
+        [
+          letStmt "s" (someOf (lamOf "x" (CTuple [name "x", name "m"]))),
+          letStmt "f" (lamOf "x" (CTuple [name "x", name "m"])),
+          CSExpr
+            (CTuple
+              [
+                CLet False (pvar "h") (unwrap "s" "y") (apply1 "h" "a"),
+                lamOf "m" (apply1 "f" "m"),
+              ]),
+        ],
+      -- A dead `let`.
+      same [
+        letStmt "s" (someOf (name "a")),
+        letStmt "t" (someOf (name "a")),
+        CSExpr (unwrap "t" "y"),
+      ],
+    ]
+
+test "a block whose statements depend on one another is left to the lets in turn" =
+  let last = CSExpr (unwrap "s" "y")
+  let s = letStmt "s" (someOf (name "a"))
+  expectAll [
+    expectEqual None (byReader [s, CSAssign "a" (int 1), last]),
+    expectEqual None (byReader [s, letStmt "s" (someOf (name "b")), last]),
+    expectEqual None (byReader [letStmt "t" (name "s"), s, last]),
+    expectEqual None (byReader [letStmt "a" (name "s"), s, last]),
+  ]
+
+-- [n] constructor `let`s, each before a `let` of a decision on it.
+manyCells : Int -> List CStmt
+manyCells n =
+  flatMap
+      (i => [
+        letStmt "s\{i}" (someOf (name "a")),
+        letStmt "t\{i}" (unwrap "s\{i}" "y"),
+      ])
+      [1..=n]
+    ++ [CSExpr (name "a")]
+
+cellsAllocation : Int -> <IO> Float
+cellsAllocation n =
+  let stmts = manyCells n
+  let before = allocBytes ()
+  let left = length (bindStmts testFacts (Ref 0) stmts)
+  let bytes = allocBytes () - before
+  if left == n + 1 then bytes else panic "a let of a constructor stayed"
+
+test "a block's constructor lets are read through in work linear in their count" =
+  let small = cellsAllocation 200
+  let large = cellsAllocation 800
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 7.0) large,
   ]

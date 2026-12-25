@@ -1,0 +1,38 @@
+-- Sibling test for `compiler/ir/sexp.mdk` ([P-TEST-SIBLING]): the text of a dump,
+-- and that writing one costs what its length does.
+
+import frontend.ast.{Expr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.sexp.{exprSexp, patSexp, programToSexp}
+import test.{expectAll, expectEqual, expectGreaterThan, expectLessThan}
+
+test "a node is its tag and its parts, apart by one space" = expectAll [
+  expectEqual "" (programToSexp []),
+  expectEqual
+    "(EApp (EVar \"f\") (ELit (LInt 1)))"
+    (exprSexp (EApp (EVar "f") (ELit (LInt 1)))),
+  expectEqual
+    "(PTuple (PVar \"x\") PWild (PLit (LBool true)))"
+    (patSexp
+      (PTuple [PVar "x" noDeclLoc noBinderId, PWild, PLit (LBool True)])),
+  expectEqual "(PTuple)" (patSexp (PTuple [])),
+]
+
+-- `f (f (... x))`, [n] deep.
+nested : Int -> Expr
+nested n = fold (e _ => EApp (EVar "f") e) (EVar "x") [1..=n]
+
+dumpAllocation : Int -> <IO> Float
+dumpAllocation n =
+  let e = nested n
+  let before = allocBytes ()
+  let written = stringLength (exprSexp e)
+  let bytes = allocBytes () - before
+  if written == n * 18 + 10 then bytes else panic "the dump lost text"
+
+test "a dump allocates in line with its depth" =
+  let small = dumpAllocation 500
+  let large = dumpAllocation 2000
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 6.0 + 4096.0) large,
+  ]
