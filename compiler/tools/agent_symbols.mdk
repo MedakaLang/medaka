@@ -188,16 +188,16 @@ forgetGone kept files =
     kept.kpListed := listed
     kept.kpPaths := Some paths
 
--- The store of a project, by what its builds are over (`groundKey`) and how many of
+-- The store of a project, by what its builds are over (`groundOf`) and how many of
 -- its files are its own.
-type StoreFor = String -> Int -> <IO> Option Store
+type StoreFor = List String -> Int -> <IO> Option Store
 
 -- What is kept of the files [files] when no build of this process was over their
 -- ground: what their store holds of each text as it is now.
-keptFromStore : StoreFor -> String -> Files -> <IO> Kept
-keptFromStore storeFor key files =
+keptFromStore : StoreFor -> List String -> Files -> <IO> Kept
+keptFromStore storeFor ground files =
   let own = count (f => not f.gaLibrary && isSome f.gaText) files.flRows
-  let kept = newKept key (storeFor key own)
+  let kept = newKept (groundKey ground) (storeFor ground own)
   each
     (store =>
       each
@@ -257,16 +257,14 @@ isPrelude snap path =
 -- What a build is over beside its files: the library, the project's directory and
 -- the manifests, which name the packages and so the id of every module.  What is
 -- kept of any file is for one of these.
-groundKey : String -> String -> Files -> String
-groundKey stdlibDir root files =
-  hashStringHex
-    (join
-      "\n"
-      (stdlibDir
-        :: root
-        :: map
-          ((path, text) => "\{path} \{hashStringHex text}")
-          files.flManifests))
+groundOf : String -> String -> Files -> List String
+groundOf stdlibDir root files =
+  stdlibDir
+    :: root
+    :: map ((path, text) => "\{path} \{hashStringHex text}") files.flManifests
+
+groundKey : List String -> String
+groundKey ground = hashStringHex (join "\n" ground)
 
 -- What the set of files makes of one of them beside the modules its imports name:
 -- its module id, the file it really is, and its package.
@@ -454,9 +452,9 @@ snapshotWith storeFor session stdlibDir root =
       session := snap :: filter (s => s.snId /= id) !session
       snap
     None =>
-      let ground = groundKey stdlibDir root files
+      let ground = groundOf stdlibDir root files
       let kept = match find (s => s.snRoot == root) !session
-        Some old if old.snKept.kpGround == ground => old.snKept
+        Some old if old.snKept.kpGround == groundKey ground => old.snKept
         _ => keptFromStore storeFor ground files
       forgetGone kept files
       -- The snapshot being replaced is let go first, so the two are never both held.

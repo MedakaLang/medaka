@@ -10,12 +10,17 @@
 -- A reader that runs past its bytes, or meets what no writer wrote, has `failed`,
 -- and answers zeros and empty texts from then on.  A caller reads a whole value and
 -- asks once at the end; nothing read from a failed reader is to be used.
+--
+-- What is written for every checkout of a repository names the files of the one
+-- that wrote it.  `writtenBelow top` writes a mark for the directory [top] wherever
+-- a path starts with it, and `newReaderBelow top` reads the mark as its own [top],
+-- so a reader in another checkout reads the paths of its own files.
 
 import byte_builder as Builder
 import bytes as Bytes
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import list.{reverse}
-import string.{contains, join, split}
+import string.{contains, endsWith, join, split, startsWith}
 import u8 as U8
 
 -- # Writing
@@ -44,17 +49,71 @@ newWriter () = Writer {
 -- are, the numbers, and the texts.  None when a text had a line break.
 export
 written : Writer -> Option Bytes.Bytes
-written w =
-  if not !w.wrPlain then
+written = writtenBelow ""
+
+-- `written` with the directory [top] marked in every path below it, or as it is
+-- for an empty [top].  None also when a text had the mark in it.
+export
+writtenBelow : String -> Writer -> Option Bytes.Bytes
+writtenBelow top w =
+  let texts =
+    if !w.wrPlain then
+      markedBelow top (join "\n" (reverse !w.wrOrder))
+    else
+      None
+  map
+    (block =>
+      let numbers = Builder.buildBytes w.wrOut
+      let whole = Builder.new ()
+      emitNatural (Bytes.length numbers) whole
+      emitNatural !w.wrCount whole
+      Builder.emitBytes numbers whole
+      Builder.emitBytes (Bytes.encodeUtf8 block) whole
+      Builder.buildBytes whole)
+    texts
+
+-- What stands for the directory a path is below.  No path and no name has it.
+topMark : String
+topMark = "\u{1}"
+
+-- [text] with the mark for the directory [top] wherever a path starts with it: at
+-- the start of a line or after a blank, and before a `/`, a blank or the end of a
+-- line, so that a directory whose name only begins as [top]'s does is left alone.
+-- None when [text] has the mark already.  An empty [top] marks nothing.
+export
+markedBelow : String -> String -> Option String
+markedBelow top text =
+  if top == "" then
+    Some text
+  else if contains topMark text then
     None
-  else
-    let numbers = Builder.buildBytes w.wrOut
-    let whole = Builder.new ()
-    emitNatural (Bytes.length numbers) whole
-    emitNatural !w.wrCount whole
-    Builder.emitBytes numbers whole
-    Builder.emitBytes (Bytes.encodeUtf8 (join "\n" (reverse !w.wrOrder))) whole
-    Some (Builder.buildBytes whole)
+  else match split top text
+    [] => Some text
+    first :: rest =>
+      let (_, pieces) =
+        fold
+          ((before, held) piece =>
+            let between =
+              if endsBlank before && startsAfterPath piece then topMark else top
+            (piece, piece :: between :: held))
+          (first, [first])
+          rest
+      Some (join "" (reverse pieces))
+
+endsBlank : String -> Bool
+endsBlank text = text == "" || any (blank => endsWith blank text) blanks
+
+startsAfterPath : String -> Bool
+startsAfterPath text =
+  text == "" || any (next => startsWith next text) ("/" :: blanks)
+
+blanks : List String
+blanks = [" ", "\t", "\n"]
+
+-- [text] with the directory [top] where `markedBelow` put its mark.
+unmarkedBelow : String -> String -> String
+unmarkedBelow top text =
+  if top == "" then text else join top (split topMark text)
 
 -- A number that is not negative: seven bits to a byte, the low ones first, and the
 -- high bit of a byte says another follows.
@@ -140,7 +199,13 @@ export data Reader = Reader {
 -- A reader of what `written` gave.
 export
 newReader : Bytes.Bytes -> Reader
-newReader bytes =
+newReader = newReaderBelow ""
+
+-- A reader of what `writtenBelow` gave for some directory, with [top] where that
+-- one was marked.
+export
+newReaderBelow : String -> Bytes.Bytes -> Reader
+newReaderBelow top bytes =
   let whole = Bytes.length bytes
   let r = Reader {
     rdBytes = Bytes.lendByteBlockUnsafe bytes,
@@ -156,7 +221,8 @@ newReader bytes =
     refuse r
   else match Bytes.decodeUtf8 (Bytes.drop from bytes)
     None => refuse r
-    Some block =>
+    Some marked =>
+      let block = unmarkedBelow top marked
       let texts = if count == 0 then [||] else arrayFromList (split "\n" block)
       if arrayLength texts == count && (count > 0 || block == "") then
         r.rdEnd := from

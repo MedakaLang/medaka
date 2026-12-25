@@ -25,7 +25,10 @@ import tools.index_wire.{
   putOption,
   putText,
   putTexts,
+  markedBelow,
+  newReaderBelow,
   written,
+  writtenBelow,
 }
 
 writtenBy : (Writer -> Unit) -> Option Bytes.Bytes
@@ -173,3 +176,69 @@ test "a reader knows what it was not given" = expectEach [
     expectFalse (isSome (writtenBy (putText "two\nlines"))),
   ),
 ]
+
+-- The texts [texts] as a reader below [to] has them, written below [from].
+moved : String -> String -> List String -> Option (List String)
+moved from to texts =
+  let w = newWriter ()
+  putList putText texts w
+  map
+    (bytes =>
+      let r = newReaderBelow to bytes
+      getList getText r)
+    (writtenBelow from w)
+
+test "a path below the writer's directory is read below the reader's" = expectEach
+  [
+    (
+      "a path, a path after a blank, two in one text and the directory itself move",
+      expectEqual
+        (Some [
+          "/b/other/lib/x.mdk",
+          "key\t/b/other/y.mdk",
+          "/b/other/x /b/other/y",
+          "/b/other",
+          "id /b/other True",
+        ])
+        (moved "/a/top" "/b/other" [
+          "/a/top/lib/x.mdk",
+          "key\t/a/top/y.mdk",
+          "/a/top/x /a/top/y",
+          "/a/top",
+          "id /a/top True",
+        ]),
+    ),
+    (
+      "a directory whose name begins as the writer's, or holds it, stays",
+      expectEqual
+        (Some ["/a/top-two/x.mdk", "/a/topless", "/c/a/top/x.mdk", "x/a/top"])
+        (moved "/a/top" "/b/other" [
+          "/a/top-two/x.mdk", "/a/topless", "/c/a/top/x.mdk", "x/a/top"
+        ]),
+    ),
+    (
+      "a reader in the writer's directory reads what was written",
+      expectEqual
+        (Some ["/a/top/x.mdk", "plain", ""])
+        (moved "/a/top" "/a/top" ["/a/top/x.mdk", "plain", ""]),
+    ),
+    (
+      "with no directory nothing moves",
+      expectEqual (Some ["/a/top/x.mdk"]) (moved "" "" ["/a/top/x.mdk"]),
+    ),
+    (
+      "a text with the mark in it cannot be written below a directory",
+      expectEqual
+        (None, True)
+        (
+          moved "/a/top" "/b" ["odd\u{1}text"],
+          isSome (moved "" "" ["odd\u{1}text"]),
+        ),
+    ),
+    (
+      "two directories give one name to the file at one place below them",
+      expectEqual
+        (markedBelow "/a/top" "/a/top/x.mdk")
+        (markedBelow "/b" "/b/x.mdk"),
+    ),
+  ]

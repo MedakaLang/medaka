@@ -9,9 +9,10 @@
 import bytes as Bytes
 import fs.{makeDirAll, writeFile as writeText, withTempDir}
 import json.{Json(..), asString, get as member, jArray, jObject, render}
-import list.{findIndex, get, indexed, sort, sortOn}
+import list.{findIndex, get, head, indexed, sort, sortOn}
 import string.{
-  contains, indexOf, join, lines as textLines, replaceOnce, splitOnce, trim
+  contains, indexOf, join, lines as textLines, replaceOnce, splitOnce, trim,
+  startsWith
 }
 import support.path.{baseName, canonicalOrSelf, dirOf}
 import test.{
@@ -25,7 +26,7 @@ import tools.packed_index.{
 }
 import tools.doc.{docsAbove}
 import tools.index_entry.{decodeEntry, encodeEntry}
-import tools.index_store.{storeIn}
+import tools.index_store.{checkoutOf, keptScopes, pruneStore, scopeOf, storeIn}
 import tools.refindex.{Held(..), ImplSite(..)}
 import hash_map as HashMap
 import array.{get as textAt}
@@ -2392,10 +2393,10 @@ test "an entry is read back as it was written, and no other bytes are one" = inP
           map (extra => (path, held, extra)) (HashMap.get path kept.kpExtras))
         (HashMap.entries kept.kpIndexed)
     let again (path, held, extra) =
-      let first = encodeEntry "scope" path held extra
-      let back = andThen first (decodeEntry "scope" path held.hdText)
-      let second =
-        andThen back ((held', extra') => encodeEntry "scope" path held' extra')
+      let first = encodeEntry "" "scope" path held extra
+      let back = andThen first (decodeEntry "" "scope" path held.hdText)
+      let second = andThen back ((held', extra') =>
+        encodeEntry "" "scope" path held' extra')
       isSome first && first == second
     let subject = find ((path, _, _) => baseName path == "stored.mdk") entries
     match subject
@@ -2404,9 +2405,9 @@ test "an entry is read back as it was written, and no other bytes are one" = inP
         let bytes =
           optionOrElse
             (_ => Bytes.encodeUtf8 "")
-            (encodeEntry "scope" path held extra)
+            (encodeEntry "" "scope" path held extra)
         let size = Bytes.length bytes
-        let reads other = isSome (decodeEntry "scope" path held.hdText other)
+        let reads other = isSome (decodeEntry "" "scope" path held.hdText other)
         let changed at =
           Bytes.fromArrayAssumeByteDomain (bumped at (Bytes.toArray bytes))
         let places = [0..size]
@@ -2429,9 +2430,9 @@ test "an entry is read back as it was written, and no other bytes are one" = inP
             expectEqual
               [False, False, False]
               [
-                isSome (decodeEntry "other" path held.hdText bytes),
-                isSome (decodeEntry "scope" "\{path}x" held.hdText bytes),
-                isSome (decodeEntry "scope" path "\{held.hdText}x" bytes),
+                isSome (decodeEntry "" "other" path held.hdText bytes),
+                isSome (decodeEntry "" "scope" "\{path}x" held.hdText bytes),
+                isSome (decodeEntry "" "scope" path "\{held.hdText}x" bytes),
               ],
           ),
           (
@@ -2474,7 +2475,7 @@ test "a build that reads a store answers as one from nothing, and indexes what t
           let session = newSession ()
           let snap =
             snapshotWith
-              (files _ => Some (storeIn storeDir "\{maker} \{files}"))
+              (ground _ => map (storeIn "" storeDir) (scopeOf maker "" ground))
               session
               (library ())
               root
@@ -2593,3 +2594,172 @@ test "a build that reads a store answers as one from nothing, and indexes what t
     match result
       Ok cases => cases
       Err _ => [("setup", fail "cannot make the store's directory")])
+
+-- Every file a symbol or an instance of [snap] is said to be in.
+placesIn : Snapshot -> List String
+placesIn snap =
+  map
+      (s =>
+        let (Site path _) = s.sySite
+        path)
+      (allSymbols snap)
+    ++ map (i => i.isUri) (implSites snap)
+
+test "a checkout reads what another wrote of the files they share" =
+  withTempDir
+      "medaka-index-shared-"
+      (dir =>
+        let storeDir = "\{dir}/store"
+        let tops = ["\{dir}/one", "\{dir}/two", "\{dir}/one-more"]
+        let wrote =
+          all (top => all identity (map (writeIn top) storedFiles)) tops
+        let whole snap = everythingIn snap ++ restOf snap
+        -- one process of a compiler in the checkout [top]: it builds, answers and
+        -- writes; what it indexed, whether it answers as a build from nothing, and
+        -- whether every place it names is in its own checkout or the library
+        let process top =
+          let session = newSession ()
+          let root = rootOf (library ()) "\{top}/main.mdk"
+          let snap =
+            snapshotWith
+              (ground _ =>
+                map (storeIn top storeDir) (scopeOf "one" top ground))
+              session
+              (library ())
+              root
+          let walked = indexedFor snap
+          let agrees = expectEqual (whole (fromNothing top)) (whole snap)
+          let inside =
+            all
+              (path =>
+                startsWith "\{top}/" path || startsWith "\{library ()}/" path)
+              (placesIn snap)
+          flushStores session
+          (walked, agrees, inside)
+        let prelude = ["core.mdk", "runtime.mdk"]
+        let (first, firstAgrees, firstInside) = process "\{dir}/one"
+        let (second, secondAgrees, secondInside) = process "\{dir}/two"
+        let (third, thirdAgrees, thirdInside) = process "\{dir}/one-more"
+        let body =
+          okOr alphaSource (replaceOnce "value = 11" "value = 12" alphaSource)
+        let wroteBody = writeIn "\{dir}/two" ("alpha.mdk", body)
+        let (edited, editedAgrees, _) = process "\{dir}/two"
+        let (back, backAgrees, _) = process "\{dir}/one"
+        let (settled, settledAgrees, _) = process "\{dir}/one-more"
+        expectEach [
+          ("the checkouts are written", expectTrue (wrote && wroteBody)),
+          (
+            "the first checkout indexes every file",
+            expectTrue (length first > 10),
+          ),
+          ("the first checkout", firstAgrees),
+          (
+            "a second checkout indexes the prelude alone",
+            expectEqual prelude second,
+          ),
+          ("a second checkout", secondAgrees),
+          (
+            "and one whose name begins as the first's",
+            expectEqual prelude third,
+          ),
+          ("a third checkout", thirdAgrees),
+          (
+            "each names the files of its own directory",
+            expectTrue (firstInside && secondInside && thirdInside),
+          ),
+          (
+            "a file one checkout has another text of is indexed there",
+            expectEqual ["alpha.mdk", "core.mdk", "runtime.mdk"] edited,
+          ),
+          ("the checkout with the other text", editedAgrees),
+          (
+            "and again in a checkout with the first text, which finds the other's entry",
+            expectEqual ["alpha.mdk", "core.mdk", "runtime.mdk"] back,
+          ),
+          ("the checkout with the first text", backAgrees),
+          (
+            "whose entry the next checkout with that text reads",
+            expectEqual prelude settled,
+          ),
+          ("the next checkout", settledAgrees),
+        ])
+    |> resultOr (fail "cannot make the checkouts' directory")
+
+test "a checkout is found from any directory in it, with what its repository's checkouts share" =
+  withTempDir "medaka-index-checkout-" (made =>
+      let dir = canonicalOrSelf made
+      let shared = "\{dir}/main/.git"
+      let own = "\{shared}/worktrees/linked"
+      let setUp =
+        isOk (makeDirAll own)
+          && isOk (makeDirAll "\{dir}/main/compiler/tools")
+          && isOk (makeDirAll "\{dir}/linked/compiler")
+          && isOk (makeDirAll "\{dir}/odd/sub")
+          && isOk (writeText "\{own}/commondir" "../..\n")
+          && isOk (writeText "\{dir}/linked/.git" "gitdir: \{own}\n")
+          && isOk (writeText "\{dir}/odd/.git" "gitdir: \{dir}/nowhere\n")
+      expectEach [
+        ("the directories are made", expectTrue setUp),
+        (
+          "the main checkout, from a directory below it",
+          expectEqual
+            (Some ("\{dir}/main", shared))
+            (checkoutOf "\{dir}/main/compiler/tools"),
+        ),
+        (
+          "a linked checkout shares the main one's directory",
+          expectEqual
+            (Some ("\{dir}/linked", shared))
+            (checkoutOf "\{dir}/linked/compiler"),
+        ),
+        (
+          "a `.git` that names no directory makes none: the search goes on above it",
+          expectFalse
+            (any
+              ((top, _) => top == "\{dir}/odd")
+              (checkoutOf "\{dir}/odd/sub")),
+        ),
+      ])
+    |> resultOr (fail "cannot make the directories")
+
+test "a view of a repository's store keeps the scopes used last, and one checkout's entries are not another's to remove" =
+  withTempDir "medaka-index-scopes-" (view =>
+      let scopeDir n = "\{view}/\{hashStringHex "scope \{intToString n}"}"
+      let others =
+        map
+          (n =>
+            isOk (makeDirAll (scopeDir n))
+              && isOk (writeText "\{scopeDir n}/\{hashStringHex "x"}.ix" "x"))
+          [1..=keptScopes + 3]
+      let store = storeIn "/checkout" view "mine"
+      let before = length (resultOr [] (listDir view))
+      let tidied = pruneStore store ["/checkout/a.mdk"]
+      let after = resultOr [] (listDir view)
+      let mine =
+        filter
+          (name =>
+            all (n => scopeDir n /= "\{view}/\{name}") [1..=keptScopes + 3])
+          after
+      let kept = resultOr [] (listDir "\{view}/\{optionOr "" (head mine)}")
+      let foreign =
+        "\{view}/\{optionOr "" (head mine)}/\{hashStringHex "other"}.ix"
+      let wroteForeign = isOk (writeText foreign "x")
+      let again = pruneStore store ["/checkout/a.mdk"]
+      expectEach [
+        ("the scopes are made", expectTrue (all identity others)),
+        (
+          "there are more than a view keeps",
+          expectEqual (keptScopes + 3) before,
+        ),
+        (
+          "after a build the view has as many as it keeps, this store's among them",
+          expectEqual (keptScopes, 1) (length after, length mine),
+        ),
+        ("whose scope is marked as used", expectEqual ["used"] kept),
+        (
+          "an entry of a file this checkout does not have stays",
+          expectTrue (wroteForeign && fileExists foreign),
+        ),
+        ("tidying gives nothing", expectEqual ((), ()) (tidied, again)),
+      ])
+    |> resultOr (fail "cannot make the view's directory")

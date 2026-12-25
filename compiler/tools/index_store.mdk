@@ -11,35 +11,50 @@
 --
 -- A store is for one scope: the compiler that wrote the entries and the ground
 -- they were made over, which is the library, the project and its manifests
--- (`tools/agent_symbols.mdk`, `groundKey`).  The compiler is named by the sources
+-- (`tools/agent_symbols.mdk`, `groundOf`).  The compiler is named by the sources
 -- its index code was built from, so one built again after an edit to other code
 -- reads what its predecessor wrote; and the files are no part of a scope, so a
 -- build with a file more or fewer reads the entries of the rest.
 --
--- It is a directory of the project, `<root>/.medaka/mcp-index/<view>/<scope>`, with
--- one file for each source, and a project of fewer than `storeFloor` files has
--- none: indexing it takes less than reading a store would.  A scope has a
--- directory of its own so that a compiler reads nothing of another's, and the
--- one that writes removes the others: a view holds the entries of one scope.
--- `MEDAKA_MCP_INDEX_DIR` names another place for every project and lifts the
--- floor; `MEDAKA_NO_MCP_INDEX` set to anything turns the store off.
+-- The project of a git repository has its store in the directory the repository's
+-- checkouts share, `<main checkout>/.git/medaka-mcp-index/<view>/<scope>`, with one
+-- file for each source.  An entry there names its files below the checkout, whatever
+-- directory that is (`tools/index_wire.mdk`, `writtenBelow`), so a checkout made a
+-- moment ago reads what the others wrote of every file whose text it shares.  A
+-- view holds the scopes of the `keptScopes` compilers that used it last, and a file
+-- two checkouts have different texts of is kept as the one that wrote it last has
+-- it.
+--
+-- A project outside any repository has its store in its own directory,
+-- `<root>/.medaka/mcp-index/<view>/<scope>`, for one scope: the compiler that writes
+-- removes the others, and the entries of files that are gone.
+--
+-- A project of fewer than `storeFloor` files has no store: indexing it takes less
+-- than reading one would.  `MEDAKA_MCP_INDEX_DIR` names another place for every
+-- project, kept as a project's own is, and lifts the floor; `MEDAKA_NO_MCP_INDEX`
+-- set to anything turns the store off.
 
 import bytes as Bytes
 import fs.{makeDirAll}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
-import string.{endsWith, startsWith}
+import list.{drop, reverse, sortOn}
+import string.{endsWith, join, startsWith, stripPrefix, trim}
 import support.char.{isHexDigit}
-import support.path.{canonicalOrSelf}
+import support.path.{canonicalOrSelf, dirOf}
 import support.util.{envOr}
 import tools.index_entry.{Extra, decodeEntry, encodeEntry}
 import tools.index_maker.{makerOf}
+import tools.index_wire.{markedBelow}
 import tools.refindex.{Held}
 import tools.run_cache.{binaryIdentity}
 
 -- [stDir] holds the entries, and [stScope] is what each of them says it is for;
 -- [stView] is the directory [stDir] is in, beside those of other scopes.  [stMade]
--- says whether the directory is known to be there.
+-- says whether the directory is known to be there.  [stTop] is the checkout the
+-- entries name their files below, for a store that every checkout of a repository
+-- reads, and empty for a store of one directory.
 export data Store = Store {
+  stTop : String,
   stView : String,
   stDir : String,
   stScope : String,
@@ -57,37 +72,120 @@ entrySuffix = ".ix"
 stageSuffix : String
 stageSuffix = ".new"
 
--- The store of the project at [root] over the library at [stdlibDir], for the
--- ground [ground], [own] of its files being the project's.  None when the project is
--- to have none, or when this compiler cannot say what it was built from.
+-- The directory of a repository's stores, in the one its checkouts share.
+sharedPlace : String
+sharedPlace = "medaka-mcp-index"
+
+-- The scopes a view of a repository's store keeps: those of the compilers that
+-- used it last.
 export
-openStore : String -> String -> String -> Int -> <IO> Option Store
+keptScopes : Int
+keptScopes = 6
+
+-- The file of a scope whose time says when a compiler last used it.
+stampFile : String
+stampFile = "used"
+
+-- The seconds after which a stage is what a process that stopped left.
+stageAge : Float
+stageAge = 600.0
+
+-- The store of the project at [root] over the library at [stdlibDir], for the
+-- ground [ground], [own] of its files being the project's.  None when the project
+-- is to have none, or when this compiler cannot say what it was built from.
+export
+openStore : String -> String -> List String -> Int -> <IO> Option Store
 openStore stdlibDir root ground own =
   let override = envOr "MEDAKA_MCP_INDEX_DIR" ""
-  let view = hashStringHex "\{stdlibDir}\n\{root}"
-  let dir =
+  -- A root is often spelled from the directory the compiler runs in, as `.` is.
+  let real = canonicalOrSelf root
+  let place =
     if envOr "MEDAKA_NO_MCP_INDEX" "" /= "" then
       None
     else if startsWith "/" override then
-      Some "\{override}/\{hashStringHex (canonicalOrSelf root)}/\{view}"
-    else if own >= storeFloor then
-      Some "\{root}/.medaka/mcp-index/\{view}"
-    else
+      Some ("", "\{override}/\{hashStringHex real}")
+    else if own < storeFloor then
       None
+    else match checkoutOf real
+      Some (top, shared) => Some (top, "\{shared}/\{sharedPlace}")
+      None => Some ("", "\{root}/.medaka/mcp-index")
   do
-    path <- dir
+    (top, home) <- place
     maker <- writerOf ()
-    Some (storeIn path "\{maker} \{ground}")
+    view <- markedBelow top "\{stdlibDir}\n\{root}\n\{real}"
+    scope <- scopeOf maker top ground
+    Some (storeIn top "\{home}/\{hashStringHex view}" scope)
 
--- The store for the scope [scope] under the directory [view].
+-- What a store is for: the compiler [maker] and the ground [ground], named below
+-- the checkout [top] when there is one.
 export
-storeIn : String -> String -> Store
-storeIn view scope = Store {
+scopeOf : String -> String -> List String -> Option String
+scopeOf maker top ground =
+  map
+    (named => "\{maker} \{hashStringHex named}")
+    (markedBelow top (join "\n" ground))
+
+-- The store for the scope [scope] under the directory [view], of the checkout
+-- [top] or with an empty [top] of one directory.
+export
+storeIn : String -> String -> String -> Store
+storeIn top view scope = Store {
+  stTop = top,
   stView = view,
   stDir = "\{view}/\{scopeName scope}",
   stScope = scope,
   stMade = Ref False,
 }
+
+-- The checkout the directory [dir] is in, and the directory its repository keeps
+-- for all its checkouts.  None for a directory in no repository.  [dir] is a whole
+-- path: the search goes up through its parents.
+export
+checkoutOf : String -> <IO> Option (String, String)
+checkoutOf dir = checkoutAbove 64 dir
+
+checkoutAbove : Int -> String -> <IO> Option (String, String)
+checkoutAbove left dir =
+  if left == 0 then
+    None
+  else match sharedOf dir
+    Some shared => Some (dir, shared)
+    None =>
+      let up = dirOf dir
+      if up == dir || up == "." || up == "" then
+        None
+      else
+        checkoutAbove (left - 1) up
+
+-- The directory the checkout at [top] shares with the others of its repository:
+-- its `.git` when that is a directory, which makes it the main one.  The `.git`
+-- of any other is a file that names the checkout's own directory inside the main
+-- one's, where the file `commondir` names the shared one.
+sharedOf : String -> <IO> Option String
+sharedOf top =
+  let dot = "\{top}/.git"
+  let named = match statFile dot
+    Err _ => None
+    Ok (_, True, _, _) => Some dot
+    Ok _ =>
+      map
+        (own =>
+          let dir = within top own
+          match readFile "\{dir}/commondir"
+            Ok common => within dir (trim common)
+            Err _ => dir)
+        (andThen (toOption (readFile dot)) (text =>
+          stripPrefix "gitdir: " (trim text)))
+  andThen named (dir => if isDirectory dir then Some dir else None)
+
+within : String -> String -> <IO> String
+within base path =
+  canonicalOrSelf (if startsWith "/" path then path else "\{base}/\{path}")
+
+isDirectory : String -> <IO> Bool
+isDirectory path = match statFile path
+  Ok (_, isDir, _, _) => isDir
+  Err _ => False
 
 -- The name of a scope's directory.  An entry repeats the scope, so two scopes of
 -- one name cost each other their entries and nothing else.
@@ -105,7 +203,12 @@ writerOf _ = match buildFingerprint ()
 -- The file of the entry of [path].  A name is the hash of the path, which the entry
 -- repeats: two paths of one name cost each other a miss.
 entryFile : Store -> String -> String
-entryFile store path = "\{store.stDir}/\{hashStringHex path}\{entrySuffix}"
+entryFile store path = "\{store.stDir}/\{entryName store.stTop path}"
+
+-- The name of the entry of [path] in a store of the checkout [top].
+entryName : String -> String -> String
+entryName top path =
+  "\{hashStringHex (optionOr path (markedBelow top path))}\{entrySuffix}"
 
 -- What the store holds of the file [path], whose text has the digest [text].
 export
@@ -113,7 +216,12 @@ loadEntry : Store -> String -> String -> <IO> Option (Held, Extra)
 loadEntry store path text = match readFileBytes (entryFile store path)
   Err _ => None
   Ok bytes =>
-    decodeEntry store.stScope path text (Bytes.fromArrayAssumeByteDomain bytes)
+    decodeEntry
+      store.stTop
+      store.stScope
+      path
+      text
+      (Bytes.fromArrayAssumeByteDomain bytes)
 
 -- Keep what a build made of the file [path].  A file is staged under a name of
 -- this process and renamed into place, so no reader meets half of one.
@@ -127,7 +235,7 @@ saveEntry store path held extra =
     store.stMade := True
   let target = entryFile store path
   let stage = "\{target}.\{intToString (processIdRaw ())}\{stageSuffix}"
-  match encodeEntry store.stScope path held extra
+  match encodeEntry store.stTop store.stScope path held extra
     None => ()
     Some bytes =>
       let kept = do
@@ -140,24 +248,58 @@ saveEntry store path held extra =
             "a stage that was never written is not there"
             (removeFile stage)
 
--- Remove what the store holds beside the entries of [paths]: the entries of files
--- that are gone, what a process that stopped while writing left, and the
--- directories of other scopes.
+-- Tidy the store after a build over the files [paths].  A store of one directory
+-- keeps the entries of those and nothing else: not the entries of files that are
+-- gone, nor what a process that stopped while writing left, nor the directories
+-- of other scopes.  A store of every checkout is no one checkout's to empty: its
+-- scope is marked as used now, a stage is removed once it is `stageAge` old, and
+-- the view keeps the `keptScopes` scopes used last.
 export
 pruneStore : Store -> List String -> <IO> Unit
 pruneStore store paths =
-  let wanted = hmNew ()
-  each (path => hmSet "\{hashStringHex path}\{entrySuffix}" () wanted) paths
-  removeEntries store.stDir (name => isNone (hmGet name wanted))
-  each
-    (name =>
-      if name /= scopeName store.stScope && isScopeName name then
-        let dir = "\{store.stView}/\{name}"
-        removeEntries dir (_ => True)
-        bestEffort
-          "a directory with a file of another kind stays"
-          (removeDir dir))
+  if store.stTop == "" then
+    let wanted = hmNew ()
+    each (path => hmSet (entryName "" path) () wanted) paths
+    removeFiles store.stDir (name =>
+      endsWith entrySuffix name && isNone (hmGet name wanted)
+        || endsWith stageSuffix name)
+    each (removeScope store.stView) (otherScopes store)
+  else
+    let stamp = "\{store.stDir}/\{stampFile}"
+    bestEffort
+      "a store that cannot be made keeps nothing"
+      (makeDirAll store.stDir)
+    bestEffort "an unmarked scope is the first to go" (writeFile stamp "")
+    let old = modifiedAt stamp - stageAge
+    removeFiles store.stDir (name =>
+      endsWith stageSuffix name && modifiedAt "\{store.stDir}/\{name}" < old)
+    let used name = modifiedAt "\{store.stView}/\{name}/\{stampFile}"
+    let latest =
+      reverse (sortOn fst (map (name => (used name, name)) (otherScopes store)))
+    each
+      ((_, name) => removeScope store.stView name)
+      (drop (keptScopes - 1) latest)
+
+-- The directories of the scopes beside [store]'s in its view.
+otherScopes : Store -> <IO> List String
+otherScopes store =
+  filter
+    (name => name /= scopeName store.stScope && isScopeName name)
     (resultOr [] (listDir store.stView))
+
+-- Remove the scope [name] of the view [view].
+removeScope : String -> String -> <IO> Unit
+removeScope view name =
+  let dir = "\{view}/\{name}"
+  removeFiles dir (file =>
+    endsWith entrySuffix file || endsWith stageSuffix file || file == stampFile)
+  bestEffort "a directory with a file of another kind stays" (removeDir dir)
+
+-- When the file [path] was last written, or zero for none.
+modifiedAt : String -> <IO> Float
+modifiedAt path = match statFile path
+  Ok (_, _, _, at) => at
+  Err _ => 0.0
 
 -- Whether [name] is one `scopeName` gives: the directories a view holds beside
 -- those are not the store's to remove.
@@ -166,13 +308,12 @@ isScopeName name =
   stringLength name == stringLength (scopeName "")
     && all isHexDigit (stringToChars name)
 
--- Remove from [dir] the entries whose names [gone] accepts, and every stage.
-removeEntries : String -> (String -> Bool) -> <IO> Unit
-removeEntries dir gone =
+-- Remove from [dir] the files whose names [gone] accepts.
+removeFiles : String -> (String -> <IO> Bool) -> <IO> Unit
+removeFiles dir gone =
   each
     (name =>
-      if endsWith entrySuffix name && gone name
-        || endsWith stageSuffix name then
+      if gone name then
         bestEffort
           "what stays is read as no entry"
           (removeFile "\{dir}/\{name}"))
