@@ -1,5 +1,5 @@
 # META
-source_lines=4190
+source_lines=4189
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -22,8 +22,8 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders, spineOf}
 import ir.match_decision.{
-  boundedDecision, carmPat, eraseByteGuard, eraseBytePat, treeFailSite,
-  treeFailSiteOpt, withFailSite
+  armCandidates, boundedDecision, carmPat, eraseByteGuard, eraseBytePat,
+  treeFailSite, treeFailSiteOpt, withFailSite
 }
 import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
@@ -94,7 +94,6 @@ import frontend.ast.{
   patHasOr,
   orCandidates,
   paramCandidates,
-  armCandidates,
   armHasOr,
 }
 -- B-2.2-e: the ONE route-word mint.  There is no `eval.eval.implKeyOf` mirror:
@@ -4198,7 +4197,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true) (mem "originKey" false) (mem "functionOrigin" false) (mem "singleProgramOrigins" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "lowerExterns" false) (mem "saturateExternCalls" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false) (mem "spineOf" false))))
-(DUse false (UseGroup ("ir" "match_decision") ((mem "boundedDecision" false) (mem "carmPat" false) (mem "eraseByteGuard" false) (mem "eraseBytePat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "armCandidates" false) (mem "boundedDecision" false) (mem "carmPat" false) (mem "eraseByteGuard" false) (mem "eraseBytePat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
 (DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "InlineReach" true) (mem "inlineCallsFor" false) (mem "inlineRound" false))))
 (DUse false (UseGroup ("ir" "core_opt_devirt") ((mem "directSoleImpl" false))))
@@ -4215,7 +4214,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "methodLevelConstraints" false) (mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "methodLevelConstraints" false) (mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
@@ -5393,7 +5392,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true) (mem "originKey" false) (mem "functionOrigin" false) (mem "singleProgramOrigins" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "lowerExterns" false) (mem "saturateExternCalls" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false) (mem "spineOf" false))))
-(DUse false (UseGroup ("ir" "match_decision") ((mem "boundedDecision" false) (mem "carmPat" false) (mem "eraseByteGuard" false) (mem "eraseBytePat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "armCandidates" false) (mem "boundedDecision" false) (mem "carmPat" false) (mem "eraseByteGuard" false) (mem "eraseBytePat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
 (DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "InlineReach" true) (mem "inlineCallsFor" false) (mem "inlineRound" false))))
 (DUse false (UseGroup ("ir" "core_opt_devirt") ((mem "directSoleImpl" false))))
@@ -5410,7 +5409,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "methodLevelConstraints" false) (mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "methodLevelConstraints" false) (mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
