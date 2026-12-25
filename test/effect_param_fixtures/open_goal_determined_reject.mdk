@@ -1,0 +1,97 @@
+-- A goal with a variable nothing fixes is answered by the one instance that
+-- unifies with it.  That instance is held as a selected one is: its head at
+-- the goal's rows and authority, its context, and its supers'.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+data K = K (Unit -> <> Int)
+
+runK : K -> Int
+runK (K f) = f ()
+
+data Dir (d : Authority FileRead) = Dir String
+
+interface Conv k a b where
+  conv : List k -> a -> b
+
+impl Conv k a a where
+  conv _ x = x
+
+viaConv : Conv k a b => List k -> a -> b
+viaConv ks x = conv ks x
+
+sameRow : Unit -> <> Int
+sameRow () = app (viaConv [] loud)
+
+sameDir : Dir "b/*" -> Dir "a/*"
+sameDir d = viaConv [] d
+
+interface Need a b where
+  need : a -> b
+
+impl Need (List a) (Unit -> <Stdout> Int) where
+  need _ = loud
+
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a K requires Need (List a) (Unit -> <> Int) where
+  rank xs = K (need xs)
+
+viaRank : Rank a b => List a -> b
+viaRank xs = rank xs
+
+inContext : Unit -> <> Int
+inContext () = runK (viaRank [])
+
+interface Mk a where
+  mk : List a -> K
+
+interface Want a b where
+  want : a -> b
+
+impl Want (List a) (Unit -> <Stdout> Int) where
+  want _ = loud
+
+impl Mk a requires Want (List a) (Unit -> <> Int) where
+  mk xs = K (want xs)
+
+viaMk : Mk a => List a -> K
+viaMk xs = mk xs
+
+overVariables : Unit -> <> Int
+overVariables () = runK (viaMk [])
+
+interface Base a b where
+  base : List a -> b
+
+impl Base a (Unit -> <e> r) where
+  base _ = _ => panic "general"
+
+impl Base a (Unit -> <Stdout> Int) where
+  base _ = loud
+
+interface Sub a b requires Base a b where
+  sub : List a -> b -> Int
+
+impl Sub a (Unit -> <e> r) where
+  sub _ _ = 1
+
+viaSub : Sub a b => List a -> b
+viaSub xs = base xs
+
+inSuper : Unit -> <> Int
+inSuper () = app (viaSub [])
+
+main =
+  println (sameRow ())
+  match sameDir (Dir "b/secret")
+    Dir s => println s
+  println (inContext ())
+  println (overVariables ())
+  println (inSuper ())

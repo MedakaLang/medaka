@@ -1,0 +1,41 @@
+-- An open goal's instance has its context and its supers' walked as a ground
+-- goal's has: a prerequisite at another row is not met.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+data K a = K (List (Unit -> <> Int)) (List a)
+
+mkK : Rank a (Unit -> <> Int) => List a -> K (List a)
+mkK xs = K [rank xs] [xs]
+
+interface Base t where
+  fill : Int -> t
+
+impl Base (K a) where
+  fill _ = K [] []
+
+impl Base (K (List a)) requires Rank a (Unit -> <> Int) where
+  fill _ = mkK []
+
+interface Named t requires Base t where
+  mk : Int -> t
+  mk n = fill n
+
+impl Named (K a)
+
+run : K (List a) -> List a -> Int
+run (K (f :: _) _) _ = f ()
+run _ _ = 0
+
+quietP : List a -> Int
+quietP xs = run (mk 1) xs
+
+main = println (quietP [1])

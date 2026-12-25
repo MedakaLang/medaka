@@ -1,0 +1,54 @@
+-- A goal of a parametric impl's method body is held to the head of the
+-- instance dispatch selects for it: whichever variable makes the impl
+-- parametric, and whichever instance is declared first.
+loud : Unit -> <Stdout> Int
+loud () =
+  println "LOUD"
+  3
+
+app : (Unit -> <> Int) -> Int
+app f = f ()
+
+interface Rank a b where
+  rank : List a -> b
+
+impl Rank a (Unit -> <Stdout> Int) where
+  rank _ = loud
+
+interface Pick a b where
+  pick : List a -> b -> b
+
+impl Pick a b where
+  pick _ y = y
+
+impl Pick a (Unit -> <Stdout> Int) where
+  pick _ _ = loud
+
+interface Held a where
+  held : a -> List b -> Int
+
+data Ghost (e : Effect) = Ghost
+
+impl Held (Ghost e) where
+  held _ xs = (rank xs : Unit -> <> Int) ()
+
+impl Held (Option a) where
+  held _ ys = app (pick ys (() => 7))
+
+interface Kept a where
+  kept : a -> List b -> List (String @FileRead "a/*")
+
+interface Names a b where
+  names : List a -> b
+
+impl Names a (List String) where
+  names _ = ["b/secret"]
+
+impl Kept (Ghost e) where
+  kept _ xs = names xs
+
+main : <Stdout> Unit
+main =
+  println (held (Ghost : Ghost <>) [1])
+  println (held (Some 1) ["s"])
+  println (kept (Ghost : Ghost <>) [1])
