@@ -90,7 +90,7 @@ import types.tc_scope.{
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
-  monoUnboundIds, schemeMono, tconBuiltin, tconUnresolved, unquantifiedAuthIds
+  monoUnboundIds, schemeMono, tconBuiltin, testExpectation, unquantifiedAuthIds
 }
 import support.util.{
   allList,
@@ -1107,19 +1107,13 @@ childScope mctx parent owner =
     owner
 
 -- A `test` body has type `Expectation` and a `prop` body, over its parameters, `Bool`.
--- #1110: `Expectation` is declared by `stdlib/test.mdk`, a user-space module the
--- checker has no declaration of in view, so its head is `tconUnresolved`: §8 I6.2's
--- program-global identity is the language's own types' alone.
+-- `Expectation` is the library's, which the module that declares it tells apart from a
+-- program's own type of the name (`testExpectation`).
 inferTestBodies : TcEnv -> List Decl -> Unit
 inferTestBodies env prog = each go prog
   where
     go (DTest _ name _ body) =
-      inferClosedBody
-        env
-        (TestOwner name)
-        []
-        body
-        (tconUnresolved "Expectation")
+      inferClosedBody env (TestOwner name) [] body testExpectation
     go _ = ()
 
 inferPropBodies : TcEnv -> List Decl -> Unit

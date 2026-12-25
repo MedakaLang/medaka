@@ -1921,6 +1921,24 @@ test "a library module a project hides is no remedy, for no import reads it" = e
     ),
   ]
 
+test "a `test` body has the library's `Expectation`, not a type of the program spelled so" = expectEach
+  [
+    (
+      "the module's own",
+      checks (only
+        "data Expectation = Pass String String | Fail\ntest \"t\" = Pass \"a\" \"b\"\n") [
+        "error: main.mdk:2:11: type mismatch: Expectation vs test.Expectation",
+      ],
+    ),
+    (
+      "the library's",
+      checks
+        (only
+          "import test.{Expectation, expectEqual}\nt : Expectation\nt = expectEqual 1 1\ntest \"t\" = t\n")
+        [],
+    ),
+  ]
+
 -- ── two declarations under one name ───────────────────────────────────────
 
 -- Two modules that each declare `Unit2`, under `main.mdk` with [body].
