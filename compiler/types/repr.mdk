@@ -308,7 +308,7 @@ lookupAssocI k ((k2, v) :: rest)
 -- single large declaration — an N-arm `match` whose arms all unify against one
 -- result var, an N-element list literal — builds a Link chain of length N.  Every
 -- later `normalize`/`rootIdOf` of any var in that class then walked O(N) links, and
--- the post-inference walkers (`walkDispatch`, `setNumlitFloatsGo`, `monoUnboundIds`)
+-- the post-inference walkers (`dispatchMonoAt`, `setNumlitFloatsGo`, `monoUnboundIds`)
 -- plus the Chunk-D numlit scans do that once per literal ⇒ O(N²) link steps, on a
 -- non-allocating hot loop that no allocation-graded gate could see.  Compression
 -- makes it amortized near-O(1) and leaves the ROOT IDENTITY untouched — this is a

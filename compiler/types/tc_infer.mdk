@@ -118,8 +118,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  extendLocalVar, extendLocalVars, funClausePair, lookupLocalFlag,
-  lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
+  extendLocalLet, extendLocalVar, extendLocalVars, funClausePair,
+  lookupLocalFlag, lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
@@ -852,7 +852,7 @@ blockLet env (PVar x xloc bid) e =
     sch
     (localAbsSlots env.teDyn.dcModule oblN0 callN0)
   -- WS-2: α scope-seed — bindings are immutable, so the prefix is stable.
-  seedAlphaLets (extendLocalVar env x sch) x e
+  extendLocalLet env x sch e
 blockLet env pat e =
   let t = infer env e
   let lits = takePatLits env.teDyn.dcModule ()
@@ -2612,10 +2612,7 @@ inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 
     lscope
     sch
     (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  inferTails
-    (envAt bodyLoc (seedAlphaLets (extendLocalVar env x sch) x e1))
-    want
-    e2  -- WS-2: α scope-seed
+  inferTails (envAt bodyLoc (extendLocalLet env x sch e1)) want e2  -- WS-2: α scope-seed
 inferLetBody env want bodyLoc pat t1 _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
@@ -3140,11 +3137,10 @@ inferArm env want scrut scrutTy pat gs body
     let pr = inferPat env pat
     bindPat env pat (fst pr) scrutTy
     settlePatLits env.teDyn None lits
-    let named = extendLocalVars env (snd pr)
     -- An arm that only renames the scrutinee binds it as a `let` does.
-    let renamed = match pat
-      PVar x _ _ => seedAlphaLets named x scrut
-      _ => named
+    let renamed = match (pat, snd pr)
+      (PVar _ _ _, [(x, sch)]) => extendLocalLet env x sch scrut
+      (_, bound) => extendLocalVars env bound
     inferTails (inferArmGuards renamed gs) want body
 
 -- An arm whose pattern opened existential authorities (§4.1) is their scope.

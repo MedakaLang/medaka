@@ -5,8 +5,6 @@ answeredOnlyByBindingHead : ModuleCtx -> Map String Unit -> IfaceRef -> List Mon
 anyClaimRow : List Int -> List (String, List PredicateSlot) -> Bool
 arithEntry : Obligation -> List (Ref Route, Mono)
 builtinClassPresent : GraphCtx -> BuiltinClass -> Bool
-collectByParam : List String -> List (String, Mono) -> List Mono
-collectByParamGo : List String -> List (String, Mono) -> Option (List Mono)
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
 declaredHeadInstance : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> DeclaredHeadInstance
@@ -21,6 +19,10 @@ determineSweeps : ModuleCtx -> Map String Unit -> GoalWindow -> Int -> Unit
 dictAppEntry : Obligation -> List PendingDictApp
 dictAppsIn : List Obligation -> List PendingDictApp
 dictAppsSince : GraphCtx -> Int -> List PendingDictApp
+dispatchMonoAmong : String -> List Ty -> List Mono -> Option Mono
+dispatchMonoAt : String -> Ty -> Mono -> Option Mono
+dispatchMonoOr : String -> Ty -> Mono -> List (String, Mono) -> Option Mono
+dispatchMonosEach : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
 distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
 enclosingVarIds : Option Int -> List Mono -> List Int
 evCell : EvDest -> Ref Route
@@ -148,7 +150,6 @@ uOblArgs : GraphCtx -> UObligation -> List Mono
 uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option GivenEntry
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
 vectorUnifies : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Ref (List (Int, Mono)) -> Bool
-walkDispatch : List String -> Ty -> Mono -> List (String, Mono)
 walkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalSame : IfaceRef -> List Mono -> IfaceRef -> List Mono -> Bool

@@ -38,6 +38,8 @@ import types.tc_mono.{
   cohOverlap,
   cohOverlapGo,
   declaredOblArgOk,
+  hasHeadTycon,
+  headTyconMono,
   headTyconNameMono,
   groupArgUnboundIds,
   groupArrowUnboundIds,
@@ -852,3 +854,50 @@ test "a context vector takes the use's rows and authorities with its types" =
       expectTrue (isNone (substOblArgs gctx [41] [arrow] (at []))),
     ),
   ]
+
+test "a type has a head constructor exactly where headTyconMono gives a key" =
+  let int = tconBuiltin "Int"
+  let open = TVar (Ref (Unbound 7 0))
+  let arrow = TFun int pureRow int
+  let bounded = TQual int (AConst (PPrefix None))
+  expectEach
+    (map
+      (row => (
+        fst row,
+        expectEqual
+          (isSome (headTyconMono (snd row)), fst row)
+          (hasHeadTycon (snd row), fst row),
+      ))
+      [
+        ("a constructor", int),
+        ("an application of one", TApp (TApp int open) int),
+        ("an arrow", arrow),
+        ("a rigid variable", TRigid "a"),
+        ("an application of a rigid variable", TApp (TRigid "f") int),
+        ("a constructor under a qualifier", bounded),
+        ("a variable linked to a constructor", TVar (Ref (Link int))),
+        (
+          "a variable linked to an application",
+          TVar (Ref (Link (TApp int int))),
+        ),
+        ("an open variable", open),
+        ("an application of an open variable", TApp open int),
+        (
+          "an open variable under a qualifier",
+          TQual open (AConst (PPrefix None)),
+        ),
+        ("a variable linked to an open one", TVar (Ref (Link open))),
+        ("a row", TEff pureRow),
+        ("an authority", TAuth (AConst (PPrefix None))),
+      ])
+
+test "the head constructor test tells the two answers apart" =
+  expectEqual
+    [True, True, True, False, False]
+    (map hasHeadTycon [
+      tconBuiltin "Int",
+      TRigid "a",
+      TFun (tconBuiltin "Int") pureRow (tconBuiltin "Int"),
+      TVar (Ref (Unbound 7 0)),
+      TEff pureRow,
+    ])

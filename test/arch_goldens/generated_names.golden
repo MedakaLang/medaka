@@ -166,6 +166,8 @@ ir.core_opt_simplify PVar "\{field}$same" unspellable	1
 ir.core_opt_static_args copyPrefix "$static$" unspellable	1
 ir.core_opt_wrapper PVar "$fw\{intToString i}" unspellable	1
 ir.core_opt_wrapper workerPrefix "$worker$" unspellable	1
+ir.extern_lower CVar "$sat_f" unspellable	1
+ir.extern_lower PVar "$sat_f" unspellable	1
 ir.let_group cellName "\{x}$cell" unspellable	1
 ir.sexp deferNodeName "EDefer" unspellable	1
 ir.sexp deferNodeName "EDo" unspellable	1

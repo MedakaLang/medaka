@@ -81,7 +81,7 @@ import support.ordmap.{
 }
 import list.{lookup}
 import map.{union}
-import string.{drop, nextChar, startCursor}
+import string.{drop}
 import support.util.{
   contains,
   dedup,
@@ -400,10 +400,12 @@ spellingNs spelling = match stringLastIndexOf "." spelling
   Some i => initialNs (drop (i + 1) spelling)
   None => initialNs spelling
 
+-- Upper case is `charIsUpper`'s: an ASCII letter `A` to `Z`.  The first
+-- codepoint is read by its number, which builds nothing.
 initialNs : String -> Ns
-initialNs name = match nextChar (startCursor name)
-  Some (c, _) => if charIsUpper c then NsCtor else NsValue
-  None => NsValue
+initialNs name =
+  let code = stringCodepointAtByte name 0 / 8
+  if code >= 65 && code <= 90 then NsCtor else NsValue
 
 -- Every collision in the module, each kind in source order: the duplicate
 -- declarations, the explicit imports of an own value or method, then those of
