@@ -11,7 +11,7 @@ import test.{
   Expectation, expectAll, expectEach, expectGolden, expectEqualText,
   expectTextContainsAll, expectTrue, fail, pass
 }
-import string.{contains, lines, replaceAll, trim}
+import string.{contains, join, lines, replaceAll, trim}
 
 goldenDir : Unit -> <Env {"MEDAKA_ROOT"}> String
 goldenDir () = underRoot "test/check_policy_fixtures"
@@ -576,6 +576,114 @@ rd p = println p
 main = rd "own/x"
 """
 
+-- Two modules that each declare a label `Http`, with different axes.
+hostToken : String
+hostToken =
+  """
+export effect Http Product (Host : Prefix, Token : Prefix)
+
+export
+viaToken : Unit -> <Http Host="a.com" Token="t", Stdout> Unit
+viaToken () = println "token"
+"""
+
+hostMethod : String
+hostMethod =
+  """
+export effect Http Product (Host : Prefix, Method : Set)
+
+export
+viaMethod : Unit -> <Http Host="evil.com" Method={"PUT"}, Stdout> Unit
+viaMethod () = println "method"
+"""
+
+hostSet : String
+hostSet =
+  """
+export effect Http Product (Host : Set, Method : Set)
+
+export
+viaSet : Unit -> <Http Host={"evil.com"} Method={"PUT"}, Stdout> Unit
+viaSet () = println "set"
+"""
+
+bothHttp : List (String, String)
+bothHttp = [
+  ("cp_token", hostToken),
+  ("cp_method", hostMethod),
+  (
+    "cp_both",
+    """
+import cp_token.{viaToken}
+import cp_method.{viaMethod}
+
+main =
+  viaToken ()
+  viaMethod ()
+""",
+  ),
+]
+
+mixedHttp : List (String, String)
+mixedHttp = [
+  ("cp_method", hostMethod),
+  ("cp_set", hostSet),
+  (
+    "cp_mixed",
+    """
+import cp_method.{viaMethod}
+import cp_set.{viaSet}
+
+main =
+  viaMethod ()
+  viaSet ()
+""",
+  ),
+]
+
+-- A program that reaches another module's label, whose manifest key is the
+-- quoted `"cp_store.Store"`.
+storeUser : List (String, String)
+storeUser = [
+  (
+    "cp_store",
+    """
+export effect Store Prefix
+
+export
+stored : Unit -> <Store "a", Stdout> Unit
+stored () = println "stored"
+""",
+  ),
+  (
+    "cp_one",
+    """
+import cp_store.{stored}
+
+main = stored ()
+""",
+  ),
+]
+
+bigTable : String
+bigTable =
+  """
+effect Big Product (A : Prefix, B : Prefix)
+
+big : Unit -> <Big A="a1" B="b1", Stdout> Unit
+big () = println "ran"
+
+main = big ()
+"""
+
+-- `Big = { A = [a<from>..a300], B = [b<from>..b300] }`: a table whose entries,
+-- multiplied out, are tens of thousands.
+bigGrant : Int -> String
+bigGrant from =
+  let values axis =
+    join ", " (map (i => "\"\{axis}\{intToString i}\"") [from..=300])
+  "Big = { A = [\{values "a"}], B = [\{values "b"}] }"
+
 -- The verdict of `check-policy --fn main` on [source] under [allow]: the exit
 -- code, and every needle in the report.
 verdictOf : String ->
@@ -584,23 +692,42 @@ verdictOf : String ->
   Int ->
   List String ->
   <Exec, IO, FileWrite> Expectation
-verdictOf name source allow want needles = match scratchDir ()
+verdictOf name source = verdictOfModules [(name, source)] name
+
+writeModules : String -> List (String, String) -> <FileWrite> Result String Unit
+writeModules _ [] = Ok ()
+writeModules dir ((name, source) :: rest) =
+  match writeFile "\{dir}/\{name}.mdk" source
+    Err e => Err e
+    Ok _ => writeModules dir rest
+
+-- The same over a program of several modules, each (module, source), whose
+-- entry module is [entry].
+verdictOfModules : List (String, String) ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileWrite> Expectation
+verdictOfModules modules entry allow want needles = match scratchDir ()
   Err e => fail "no scratch directory: \{e}"
-  Ok dir =>
-    let path = "\{dir}/\{name}.mdk"
-    match writeFile path source
-      Err e => fail "could not write \{path}: \{e}"
-      Ok _ =>
-        match (boundedVerb (medakaBin ()) [
-          "check-policy", path, "--allow", allow, "--fn", "main"
-        ])
-          Err e => fail "could not spawn: \{e}"
-          Ok (code, out, err) =>
-            if code /= want then
-              fail
-                "--allow '\{allow}': rc \{intToString code}, want \{intToString want}: \{out ++ err}"
-            else
-              expectTextContainsAll needles (out ++ err)
+  Ok dir => match writeModules dir modules
+    Err e => fail "could not write under \{dir}: \{e}"
+    Ok _ => match boundedVerb (medakaBin ()) [
+      "check-policy",
+      "\{dir}/\{entry}.mdk",
+      "--allow",
+      allow,
+      "--fn",
+      "main",
+    ]
+      Err e => fail "could not spawn: \{e}"
+      Ok (code, out, err) =>
+        if code /= want then
+          fail
+            "--allow '\{allow}': rc \{intToString code}, want \{intToString want}: \{out ++ err}"
+        else
+          expectTextContainsAll needles (out ++ err)
 
 test "diff_compiler_check_policy: a table's pattern stays on the axis it names" = expectEach
   [
@@ -704,5 +831,84 @@ test "diff_compiler_check_policy: --allow reads a quoted key as the manifest pri
         "Stdout,\"own_label.FileRead\" = \"other/x\""
         1
         ["rejected.", "own_label.FileRead \"other/x\""],
+    ),
+  ]
+
+test "diff_compiler_check_policy: one key is judged against each label it names" = expectEach
+  [
+    (
+      "a table is read by the axes of each module's label, not the first's",
+      verdictOfModules bothHttp "cp_both" "Stdout,Http = { Token = true }" 1 [
+        "rejected.", "Http Token=*", "unknown product axis `Token`"
+      ],
+    ),
+    (
+      "and so is each table of an array",
+      verdictOfModules
+        bothHttp
+        "cp_both"
+        "Stdout,Http = [{ Token = true }, { Host = \"a.com\" }]"
+        1
+        ["rejected.", "reached via: main → viaMethod"],
+    ),
+    (
+      "each module's own key grants its own label",
+      verdictOfModules
+        bothHttp
+        "cp_both"
+        "Stdout,\"cp_token.Http\" = { Host = \"a.com\" },\"cp_method.Http\" = { Host = \"evil.com\" }"
+        0
+        ["accepted."],
+    ),
+    (
+      "a value covers a Prefix axis and a Set axis of the same name",
+      verdictOfModules
+        mixedHttp
+        "cp_mixed"
+        "Stdout,Http = { Host = \"evil.com\" }"
+        0
+        ["accepted."],
+    ),
+    (
+      "a module key that grants nothing is not widened by the bare key",
+      verdictOfModules
+        storeUser
+        "cp_one"
+        "Stdout,\"cp_store.Store\" = [],Store = \"a\""
+        1
+        ["rejected.", "cp_store.Store {}"],
+    ),
+    (
+      "the bare key alone grants the label",
+      verdictOfModules storeUser "cp_one" "Stdout,Store = \"a\"" 0 ["accepted."],
+    ),
+    (
+      "a key naming a module that declares no such label is refused",
+      verdictOfModules storeUser "cp_one" "wrong.Store,Store,Stdout" 1 [
+        "rejected.", "no module of this program declares that label"
+      ],
+    ),
+    (
+      "a comment is refused, not left to hide the entries after its comma",
+      verdictOfModules
+        storeUser
+        "cp_one"
+        "Stdout,Store = \"b\" # was, Store = \"a\""
+        1
+        ["a `#` comment is not read in `--allow`"],
+    ),
+  ]
+
+test "diff_compiler_check_policy: a large table is not multiplied out" = expectEach
+  [
+    (
+      "admitting",
+      verdictOf "big_table" bigTable "Stdout,\{bigGrant 1}" 0 ["accepted."],
+    ),
+    (
+      "refusing",
+      verdictOf "big_table" bigTable "Stdout,\{bigGrant 2}" 1 [
+        "rejected.", "reached via: main → big"
+      ],
     ),
   ]

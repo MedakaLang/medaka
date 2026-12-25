@@ -4,7 +4,7 @@ import types.capability_manifest.{
   lookupManifest
 }
 import types.capability_policy.{
-  entriesFor, ioNotGranted, manifestAllowed, permitFrozen, qualifiedLabel
+  ioNotGranted, manifestAllowedBy, permitAmong, qualifiedLabel
 }
 import map as FV
 import map.{Map}
@@ -13,7 +13,10 @@ import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
 import string.{contains as hasText, lines, stripPrefix, trim, trimLeft}
-import tools.run_policy.{Grant, RunPolicy(..), grantEntries, readPolicy}
+import tools.run_policy.{
+  AxisGrants, Grant(..), RunPolicy(..), decidingEntries, grantEntries,
+  policyKey, qualifiedKeys, readPolicy
+}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
@@ -93,7 +96,7 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, isNonEmptyL, zipL
 }
-import list.{last, partition, replicate, unique}
+import list.{last, mapWithIndex, partition, replicate, reverse, unique}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
@@ -165,29 +168,29 @@ filterNonEmpty (x :: xs) =
 -- as the whole domain.  A label may have several entries; together they admit
 -- what any one of them admits, as a row's atoms of one label do.
 --
--- A rhs that opens with `"`, `[` or a table's `{` is a value as `medaka
--- manifest` prints one, and its entry is read by the reader of `run --policy`
--- (`readPolicy`), so the two verbs give one line one meaning.  [domainOf] is
--- the declared domain of the label a key names, when the judged row has it:
--- an array is one set on a Set, and alternatives elsewhere.  So is `true`
--- under a key in quotes, which only a manifest writes: the whole label.
--- Under a bare key a manifest's `L = true` is the bare `L` here: `Exec=true`
--- is the program of that name.
-parsePolicy : (String -> Option Param) ->
-  String ->
-  Result String (List (String, EffParamTy))
-parsePolicy domainOf s =
-  map (flatMap identity) (allOk (map (parsePolicyTok domainOf) (splitComma s)))
+-- The policy an `--allow` list states: the one `run --policy` would read from
+-- a file that grants the same, so that the verdict is the run's
+-- (`policyVerdict`).  A rhs that opens with `"`, `[` or a table's `{` is a
+-- value as `medaka manifest` prints one, and its entry is a line of that
+-- file, read by its reader (`readPolicy`); so is `true` under a key in
+-- quotes, which only a manifest writes: the whole label.  Under a bare key a
+-- manifest's `L = true` is the bare `L` here: `Exec=true` is the program of
+-- that name.  An entry of several lines is lines of that file, each its own
+-- grant.  A label granted by several entries is granted all of them.
+parsePolicy : String -> Result String RunPolicy
+parsePolicy s = do
+  entries <- allOk (map parsePolicyTok (splitComma s))
+  grants <- joinedGrants (flatMap identity entries)
+  Ok RunPolicy { file = "--allow", grants = grants, declared = [] }
 
-parsePolicyTok : (String -> Option Param) ->
-  String ->
-  Result String (List (String, EffParamTy))
-parsePolicyTok domainOf spelled =
+parsePolicyTok : String -> Result String (List (String, Grant))
+parsePolicyTok spelled =
   let tok = trim spelled
   match splitOnFirstEq (stringToChars tok) (arrayLength (stringToChars tok)) 0
+    _ if hasText "\n" tok => policyLines tok tok
     None => match unquote tok
       "IO" => Err ioNotGranted
-      label => Ok [(label, EPTop)]
+      label => Ok [(label, Whole)]
     Some i =>
       let cs = stringToChars tok
       let n = arrayLength cs
@@ -195,13 +198,50 @@ parsePolicyTok domainOf spelled =
       let label = unquote key
       let rhs = trim (sliceStr cs (i + 1) n)
       if isManifestValue rhs || isQuoted key && rhs == "true" then
-        manifestEntries domainOf tok key rhs
+        manifestEntries tok key rhs
       else if rhsIsProduct rhs then
         map (entry => [entry]) (productEntry tok label rhs)
       else if rhsIsSet rhs then
-        Ok [(label, EPSet (map unquote (decodeSetParam rhs)))]
+        Ok [(label, Elements (map unquote (decodeSetParam rhs)))]
       else
-        Ok [(label, EPLit rhs)]
+        Ok [(label, Elements [rhs])]
+
+-- One grant for each key, in the order the keys first appear.
+joinedGrants : List (String, Grant) -> Result String (List (String, Grant))
+joinedGrants entries =
+  let add (order, byKey) (key, grant) = match FV.get key byKey
+    None => (key :: order, FV.insert key [grant] byKey)
+    Some later => (order, FV.insert key (grant :: later) byKey)
+  let (order, byKey) = fold add ([], FV.empty) entries
+  let joined key = match reverse (optionOr [] (FV.get key byKey))
+    [] => Ok (key, Whole)
+    first :: rest =>
+      match fold (so next => flatMap (joinTwo next) so) (Some first) rest
+        Some grant => Ok (key, grant)
+        None =>
+          Err
+            "`\{key}` is granted both values and tables of axes; write the tables as one array, `\{key} = [{ … }, { … }]`"
+  allOk (map joined (reverse order))
+
+-- What two entries for one label grant together: the union of their elements,
+-- or of their tables.  None for elements beside tables, which no one grant says.
+joinTwo : Grant -> Grant -> Option Grant
+joinTwo next earlier = match (earlier, next)
+  (Whole, _) => Some Whole
+  (_, Whole) => Some Whole
+  (Elements a, Elements b) => Some (Elements (a ++ b))
+  _ => match (tablesOf earlier, tablesOf next)
+    (Some a, Some b) =>
+      Some
+        (Tables
+          (FV.fromList
+            (mapWithIndex (i axes => (intToString i, axes)) (a ++ b))))
+    _ => None
+
+tablesOf : Grant -> Option (List AxisGrants)
+tablesOf (Axes axes) = Some [axes]
+tablesOf (Tables tables) = Some (FV.values tables)
+tablesOf _ = None
 
 isQuoted : String -> Bool
 isQuoted key = stringStartsWith "\"" key
@@ -212,18 +252,29 @@ isManifestValue rhs =
     || stringStartsWith "[" rhs
     || stringStartsWith "{" rhs && rhsIsProduct rhs
 
--- The entries of a value written as a manifest writes it, under the key as
+-- The grants of a value written as a manifest writes it, under the key as
 -- written: a quoted key is TOML's to decode, a bare one is quoted first so a
 -- `.` in it stays part of the label.
-manifestEntries : (String -> Option Param) ->
+manifestEntries : String ->
   String ->
   String ->
-  String ->
-  Result String (List (String, EffParamTy))
-manifestEntries domainOf tok key rhs =
+  Result String (List (String, Grant))
+manifestEntries tok key rhs =
   let line = if isQuoted key then key else tomlQuoted key
-  match readPolicy "" "[agent.capabilities]\n\{line} = \{rhs}\n"
-    Ok policy => Ok (flatMap (labelEntries domainOf) policy.grants)
+  policyLines tok "\{line} = \{rhs}"
+
+-- The grants of [lines] as lines of a policy file's `[agent.capabilities]`.
+-- An entry of several lines is read so whole.  A `#` outside a string is
+-- refused: a comment would hide the rest of its line from this reader and not
+-- from the split at commas, so `L = "a" # or, M` would grant `M`.
+policyLines : String -> String -> Result String (List (String, Grant))
+policyLines tok lines =
+  let cs = stringToChars lines
+  if commentFrom cs (arrayLength cs) 0 then
+    Err
+      "policy entry '\{tok}': a `#` comment is not read in `--allow`; take it out, or quote the `#` if it is part of a value"
+  else match readPolicy "" "[agent.capabilities]\n\{lines}\n"
+    Ok policy => Ok policy.grants
     -- The reader names the file and the line it was handed, which are not
     -- the user's.
     Err why =>
@@ -231,16 +282,8 @@ manifestEntries domainOf tok key rhs =
       Err
         "policy entry '\{tok}': \{optionOr said (stripPrefix "line 2: " said)}"
 
-labelEntries : (String -> Option Param) ->
-  (String, Grant) ->
-  List (String, EffParamTy)
-labelEntries domainOf (label, grant) =
-  map
-    (entry => (label, entry))
-    (grantEntries (optionOr PUnit (domainOf label)) grant)
-
 -- One product axis `Axis=value`: a set `{a,b}` or a pattern, quoted or bare.
-policyAxis : String -> Result String (String, EffParamTy)
+policyAxis : String -> Result String (String, Option (List String))
 policyAxis spec =
   match splitOnFirstEq (stringToChars spec) (arrayLength (stringToChars spec)) 0
     None =>
@@ -251,14 +294,14 @@ policyAxis spec =
       let name = sliceStr cs 0 i
       let v = sliceStr cs (i + 1) (arrayLength cs)
       if rhsIsSet v then
-        Ok (name, EPSet (map unquote (decodeSetParam v)))
+        Ok (name, Some (map unquote (decodeSetParam v)))
       else
-        Ok (name, EPLit (unquote v))
+        Ok (name, Some [unquote v])
 
 -- A product entry's axes, or the first malformed one, named with its entry.
-productEntry : String -> String -> String -> Result String (String, EffParamTy)
+productEntry : String -> String -> String -> Result String (String, Grant)
 productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
-  Ok axes => Ok (label, EPProduct axes)
+  Ok axes => Ok (label, Axes axes)
   Err m => Err "policy entry '\{tok}': \{m}"
 
 -- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
@@ -312,6 +355,16 @@ afterQuote cs n i0 = go i0
       | arrayGetUnsafe i cs == '\\' = go (i + 2)
       | otherwise = go (i + 1)
 
+-- Whether a `#` stands outside quotes at or after [i0].
+commentFrom : Array Char -> Int -> Int -> Bool
+commentFrom cs n i0 = go i0
+  where
+    go i
+      | i >= n = False
+      | arrayGetUnsafe i cs == '"' = go (afterQuote cs n (i + 1))
+      | arrayGetUnsafe i cs == '#' = True
+      | otherwise = go (i + 1)
+
 -- Index of the first '=' outside quotes in the char array, or None.
 splitOnFirstEq : Array Char -> Int -> Int -> Option Int
 splitOnFirstEq cs n i0 = go i0
@@ -322,8 +375,43 @@ splitOnFirstEq cs n i0 = go i0
       | arrayGetUnsafe i cs == '=' = Some i
       | otherwise = go (i + 1)
 
--- The policy as the reject report renders it (`{…}`): a bare entry as the
--- label, a parameterized one as an atom writes it (`L "pat"`).
+-- [policy] as a reject report renders it (`{…}`): each key with what it was
+-- written to grant, a table as one entry with its axes.  The domain [domainOf]
+-- gives a key shapes the text only (a Set's members are shown together); a
+-- verdict reads each label's own (`decidingEntries`).
+export
+grantLabels : (String -> Option Param) -> RunPolicy -> List String
+grantLabels domainOf policy =
+  flatMap
+    ((key, grant) => grantTexts (optionOr PUnit (domainOf key)) key grant)
+    policy.grants
+
+grantTexts : Param -> String -> Grant -> List String
+grantTexts _ key Whole = [key]
+grantTexts _ key (Elements []) = ["\{key} {}"]
+grantTexts domain key (Elements elements) =
+  policyLabels
+    (map (entry => (key, entry)) (grantEntries domain (Elements elements)))
+grantTexts domain key (Axes axes) = [key ++ tableText domain axes]
+grantTexts domain key (Tables tables) =
+  map (axes => key ++ tableText domain axes) (FV.values tables)
+
+-- A table as written: an axis granted whole is `Axis=*`, one value on an axis
+-- that is no Set is the value, and several values are shown together.
+tableText : Param -> AxisGrants -> String
+tableText domain axes =
+  let schema = match domain
+    PProduct declared => declared
+    _ => []
+  let shown (axis, elements) = match (elements, lookupAssoc axis schema)
+    (None, _) => (axis, EPTop)
+    (Some [one], Some (PSet _)) => (axis, EPSet [one])
+    (Some [one], _) => (axis, EPLit one)
+    (Some several, _) => (axis, EPSet several)
+  effParamSurface quoteTok (EPProduct (map shown axes))
+
+-- Entries as the reject report renders them: a bare entry as the label, a
+-- parameterized one as an atom writes it (`L "pat"`).
 export
 policyLabels : List (String, EffParamTy) -> List String
 policyLabels [] = []
@@ -775,43 +863,70 @@ sampleReport target fnName ended =
 -- sets the exit code (0 accept / 1 reject).
 export
 runCheckPolicy : EntryAnalysis -> String -> String -> PolicyOutcome
-runCheckPolicy analysis allowStr fnName =
-  match parsePolicy (labelDomain analysis fnName) allowStr
-    Err m => PolicyReject "rejected. \{m}\n"
-    Ok policy => policyVerdict policy analysis fnName
+runCheckPolicy analysis allowStr fnName = match parsePolicy allowStr
+  Err m => PolicyReject "rejected. \{m}\n"
+  Ok policy => policyVerdict policy analysis fnName
 
--- The declared domain of the label [key] names in the row of [fnName]: the
--- shape a manifest-form value under that key is read against.  A key of no
--- label in the row is compared with nothing.
-labelDomain : EntryAnalysis -> String -> String -> Option Param
-labelDomain analysis fnName key =
-  let domains = analysis.eaTarget.tiOutputs.doEffectDomains
-  match hostManifest analysis fnName
-    Ok manifest =>
-      map
-        (atom => dtopIn domains (EffLabel atom.label atom.origin))
-        (find
-          (atom => atom.label == key || qualifiedLabel atom == key)
-          manifest.atoms)
-    Err _ => None
+-- The declared domain of the label [key] names among [atoms]: the shape a
+-- report prints the key's grant in.
+labelDomain : List (String, Param) -> List FrozenAtom -> String -> Option Param
+labelDomain domains atoms key =
+  map
+    (atom => dtopIn domains (EffLabel atom.label atom.origin))
+    (find (atom => atom.label == key || qualifiedLabel atom == key) atoms)
 
-admits : List (String, Param) -> List (String, EffParamTy) -> FrozenAtom -> Bool
-admits domains policy atom = match permitFrozen domains atom policy
-  Permitted => True
-  _ => False
+-- Why an admitted program is refused all the same: a key names a module and a label
+-- that module does not declare, while an effect of that name in [performed] is
+-- granted by the bare label.  The key states a grant for some module's label,
+-- so the bare one may be wider than the policy means for this one.  A label of
+-- the language is no module's, and only its bare key grants it.
+export
+unplacedKey : RunPolicy -> TargetInputs -> List FrozenAtom -> Option String
+unplacedKey policy analysis performed =
+  let placed (mid, label) =
+    anyList
+      ((key, decls) =>
+        omLookup key analysis.tiEffectModules == Some mid
+          && contains label (declaredEffects decls))
+      analysis.tiModules
+  let covered label =
+    find (a => a.label == label && policyKey policy a == Some label) performed
+  let misread (key, home) =
+    if placed home then None else map (a => (key, a)) (covered (snd home))
+  match filterMap misread (qualifiedKeys policy)
+    [] => None
+    (key, atom) :: _ if isBuiltinAtom atom =>
+      Some
+        "the policy `\{policy.file}` has the key `\"\{key}\"`, and no module of this program declares that label; `\{atom.label}` is the language's own, which only the key `\{atom.label}` grants, so write there what the run may do and take `\"\{key}\"` out"
+    (key, atom) :: _ =>
+      Some
+        "the policy `\{policy.file}` has the key `\"\{key}\"`, and no module of this program declares that label, so it does not say what `\"\{qualifiedLabel atom}\"` is granted; write that key, or take the other out"
 
-policyVerdict : List (String, EffParamTy) ->
-  EntryAnalysis ->
-  String ->
-  PolicyOutcome
+export
+isBuiltinAtom : FrozenAtom -> Bool
+isBuiltinAtom a = match a.origin
+  OriginModule _ => False
+  _ => True
+
+-- The comparison is that of `run --policy` (`policyRefusal`,
+-- tools/target_check.mdk): each label of the row is judged against the grant
+-- of the key that names it.
+policyVerdict : RunPolicy -> EntryAnalysis -> String -> PolicyOutcome
 policyVerdict policy analysis fnName =
   let schemes = analysis.eaTarget.tiSchemes
   match (lookupAssoc fnName schemes, hostManifest analysis fnName)
     (Some fnScheme, Ok manifest) =>
       let fnEffects = manifest.atoms
       let outputs = analysis.eaTarget.tiOutputs
-      match manifestAllowed outputs.doEffectDomains manifest policy
-        PolicyAdmitted =>
+      let domains = outputs.doEffectDomains
+      let granted = decidingEntries domains policy
+      match (
+        manifestAllowedBy domains manifest granted,
+        unplacedKey policy analysis.eaTarget fnEffects,
+      )
+        (PolicyAdmitted, Some misplaced) =>
+          PolicyReject "rejected. \{misplaced}\n"
+        (PolicyAdmitted, None) =>
           let effStr =
             if listIsEmpty fnEffects then
               "pure"
@@ -833,16 +948,18 @@ policyVerdict policy analysis fnName =
                 noSampleRun
                   "'\{fnName}' reaches \{joinWith ", " (map (n => "`\{n}`") names)}, which the sample run does not provide"
           PolicyAccept header sample
-        PolicyRefused _ lines =>
-          let domains = outputs.doEffectDomains
-          let refused = filter (a => not (admits domains policy a)) fnEffects
+        (PolicyRefused _ lines, _) =>
+          let admits a = match permitAmong domains a (granted a)
+            Permitted => True
+            _ => False
+          let refused = filter (a => not (admits a)) fnEffects
           let chain =
             effectRoute
               analysis.eaTarget
               fnName
-              (map (refusedLike domains (a => entriesFor a policy)) refused)
+              (map (refusedLike domains granted) refused)
           let header =
-            "rejected. \{fnName} requires <\{joinWith ", " (map frozenAtomText fnEffects)}>. Not permitted by policy {\{joinWith ", " (policyLabels policy)}}\n"
+            "rejected. \{fnName} requires <\{joinWith ", " (map frozenAtomText fnEffects)}>. Not permitted by policy {\{joinWith ", " (grantLabels (labelDomain domains fnEffects) policy)}}\n"
           let via = "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
           PolicyReject (header ++ via ++ stringConcat lines)
 

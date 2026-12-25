@@ -9,11 +9,11 @@ import types.capability_policy.{
 import types.effect_domain.{setCardCap}
 import driver.main_autoprint.{mainEntryKey}
 import tools.check_policy.{
-  GrantLine(..), capabilityGrants, frozenAtomText, policyLabels
+  GrantLine(..), capabilityGrants, frozenAtomText, isBuiltinAtom, policyLabels,
+  unplacedKey
 }
 import tools.run_policy.{
-  RunPolicy(..), decidingEntries, entryCount, policyEntries, policyKey,
-  qualifiedKeys
+  RunPolicy(..), decidingEntries, entryCount, policyEntries, policyKey
 }
 -- compiler/tools/target_check.mdk — does a program fit a target profile?
 -- Three rules.  The entry's invocation summary, cut to the labels a profile
@@ -68,9 +68,9 @@ import types.effect_rows.{Atom}
 import types.effect_policy.{PolicyVerdict(..), ofLabel, refusedLike}
 import types.repr.{Scheme}
 import types.typecheck.{checkedFfiExternTypeNames}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
-import tools.check_policy.{TargetInputs(..), declaredEffects, effectRoute}
+import tools.check_policy.{TargetInputs(..), effectRoute}
 import types.tc_types.{DriveOutputs(..)}
 import driver.diagnostics.{
   Diag(..),
@@ -311,32 +311,6 @@ policyRefusal terms analysis = do
           "missing checked ExecutedMain manifest"
           (entryLoc analysis.tiEntryDecls))
 
--- Why an admitted run is refused all the same: a key names a module and a label
--- that module does not declare, while an effect of that name in [performed] is
--- granted by the bare label.  The key states a grant for some module's label,
--- so the bare one may be wider than the policy means for this one.  A label of
--- the language is no module's, and only its bare key grants it.
-unplacedKey : RunPolicy -> TargetInputs -> List FrozenAtom -> Option String
-unplacedKey policy analysis performed =
-  let placed (mid, label) =
-    anyList
-      ((key, decls) =>
-        omLookup key analysis.tiEffectModules == Some mid
-          && contains label (declaredEffects decls))
-      analysis.tiModules
-  let covered label =
-    find (a => a.label == label && policyKey policy a == Some label) performed
-  let misread (key, home) =
-    if placed home then None else map (a => (key, a)) (covered (snd home))
-  match filterMap misread (qualifiedKeys policy)
-    [] => None
-    (key, atom) :: _ if isBuiltinAtom atom =>
-      Some
-        "the policy `\{policy.file}` has the key `\"\{key}\"`, and no module of this program declares that label; `\{atom.label}` is the language's own, which only the key `\{atom.label}` grants, so write there what the run may do and take `\"\{key}\"` out"
-    (key, atom) :: _ =>
-      Some
-        "the policy `\{policy.file}` has the key `\"\{key}\"`, and no module of this program declares that label, so it does not say what `\"\{qualifiedLabel atom}\"` is granted; write that key, or take the other out"
-
 -- The lines a policy for a test file writes under `[agent.capabilities]`: one
 -- for each effect its tests perform beyond what the verb grants, as `medaka
 -- manifest` writes it.  Empty when the file's manifest is not at hand.
@@ -371,11 +345,6 @@ isHeld TestVerb policy atom =
 isHarnessAtom : FrozenAtom -> Bool
 isHarnessAtom a =
   isBuiltinAtom a && contains a.label ["Stdout", "Stderr", "Rand"]
-
-isBuiltinAtom : FrozenAtom -> Bool
-isBuiltinAtom a = match a.origin
-  OriginModule _ => False
-  _ => True
 
 policyDiag : RunAsker ->
   RunPolicy ->

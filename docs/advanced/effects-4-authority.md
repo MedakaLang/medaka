@@ -101,8 +101,13 @@ a Product label's table of axes, so a line of a manifest is a legal entry
 goes in quotes (`--allow 'FileRead="a,b"'`). A value with neither is the
 element as typed. A label granted whole is its bare name: the manifest's
 `Exec = true` is `--allow Exec`, and `--allow Exec=true` grants the program
-named `true`. A policy file for `medaka run --policy` takes a manifest's text
-as it is.
+named `true`. An entry of several lines is read as lines of a manifest, where
+`Exec = true` is the whole label. A `#` comment is refused in `--allow`.
+Entries for one label grant what any of them grants. The verdict is the one
+`medaka run --policy` gives a policy file that grants the same: a key naming a
+module (`"store.Store" = "a"`) decides for that module's label, and a bare key
+decides for every label of that name that has no key of its own. A policy file
+for `medaka run --policy` takes a manifest's text as it is.
 
 ## Named arguments
 

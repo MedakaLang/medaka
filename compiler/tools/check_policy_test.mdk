@@ -1,8 +1,8 @@
 import support.util.{anyList, joinWith}
 import test.{expectAll, expectEqual, expectErrContains}
 import tools.check_policy.{
-  qualifiedKey, joinTomlLines, manifestKey, paramToml, parsePolicy,
-  policyLabels, unresolvedWhy
+  grantLabels, qualifiedKey, joinTomlLines, manifestKey, paramToml, parsePolicy,
+  unresolvedWhy
 }
 import types.effect_authority.{Authority(..), authConsts, authHasVars}
 import frontend.ast.{TyConOrigin(..)}
@@ -31,12 +31,13 @@ test "manifest keys qualify a label only when two origins spell it" = expectAll
 -- of a Prefix and a Set axis, and nothing for a key the judged row lacks.
 declared : String -> Option Param
 declared "Env" = Some (PSet None)
-declared "Web" = Some (PProduct [("Host", PPrefix None), ("Method", PSet None)])
+declared ("Web" | "Http") =
+  Some (PProduct [("Host", PPrefix None), ("Method", PSet None)])
 declared _ = None
 
 -- The entries `--allow` states, as a reject report renders them.
 allowed : String -> Result String (List String)
-allowed text = map policyLabels (parsePolicy declared text)
+allowed text = map (grantLabels declared) (parsePolicy text)
 
 test "a separator inside a quoted pattern of --allow is part of the pattern" = expectAll
   [
@@ -71,13 +72,16 @@ test "--allow reads a value as a manifest writes it" = expectAll
     expectEqual
       (Ok ["FileRead \"a[1].txt\"", "Exec"])
       (allowed "FileRead=a[1].txt,Exec"),
-    expectEqual (Ok []) (allowed "FileRead=[]"),
+    -- A key that grants nothing is shown, so a report does not read as if the
+    -- key were absent.
+    expectEqual (Ok ["FileRead {}"]) (allowed "FileRead=[]"),
     expectEqual
       (Ok ["Stdout", "Web Host=\"a.com/*\" Method={\"GET\"}"])
       (allowed "Stdout,Web = { Host = \"a.com/*\", Method = [\"GET\"] }"),
     expectEqual
       (Ok [
-        "Web Host=\"a.com/*\"", "Web Host=\"b.com/*\" Method={\"GET\", \"PUT\"}"
+        "Web Host=\"a.com/*\" Method=*",
+        "Web Host=\"b.com/*\" Method={\"GET\", \"PUT\"}"
       ])
       (allowed
         "Web = [{ Host = \"a.com/*\", Method = true }, { Host = \"b.com/*\", Method = [\"GET\", \"PUT\"] }]"),
@@ -91,7 +95,7 @@ test "--allow reads a value as a manifest writes it" = expectAll
     -- As `run --policy` reads a table: an array on an axis that is no Set is
     -- alternatives, and a string on a Set axis is one member.
     expectEqual
-      (Ok ["Web Host=\"a/*\"", "Web Host=\"b/*\""])
+      (Ok ["Web Host={\"a/*\", \"b/*\"}"])
       (allowed "Web = { Host = [\"a/*\", \"b/*\"] }"),
     expectEqual
       (Ok ["Web Method={\"GET\"}"])
@@ -102,7 +106,9 @@ test "--allow reads a value as a manifest writes it" = expectAll
     expectEqual
       (Ok ["Web Host=\"a/*\" Hots=*"])
       (allowed "Web = { Host = \"a/*\", Hots = true }"),
-    expectEqual (Ok ["Web"]) (allowed "Web = { Host = true, Method = true }"),
+    expectEqual
+      (Ok ["Web Host=* Method=*"])
+      (allowed "Web = { Host = true, Method = true }"),
     -- A key a manifest quotes names the label inside the quotes, with or
     -- without a value.
     expectEqual
@@ -129,8 +135,29 @@ test "--allow reads a value as a manifest writes it" = expectAll
       "has a table inside it"
       (allowed "Web = { q = { Host = \"a/*\" } }"),
     -- A second line in an entry is its own entry, under its own key.
+    -- An entry of several lines is a manifest's lines, `true` included.
     expectEqual
-      (Ok ["Web Host=\"a/*\"", "Ws Host={\"evil\"}"])
+      (Ok ["FileRead", "m.Store \"a/*\""])
+      (allowed "FileRead = true\n\"m.Store\" = \"a/*\""),
+    -- A comment would hide a comma's entry from one reader and not the other.
+    expectErrContains
+      "a `#` comment is not read"
+      (allowed "FileRead = \"b\" # was, FileRead = \"a\""),
+    expectEqual (Ok ["FileRead \"a#b\""]) (allowed "FileRead = \"a#b\""),
+    -- Entries for one label are one grant: the union of their elements, or of
+    -- their tables; elements beside tables say no one grant.
+    expectEqual
+      (Ok ["FileRead \"a\"", "FileRead \"b\"", "Stdout"])
+      (allowed "FileRead=a,Stdout,FileRead=\"b\""),
+    expectEqual (Ok ["FileRead"]) (allowed "FileRead=a,FileRead"),
+    expectEqual
+      (Ok ["Web Host=\"a/*\"", "Web Method={\"GET\"}"])
+      (allowed "Web=Host=a/*,Web = { Method = [\"GET\"] }"),
+    expectErrContains
+      "is granted both values and tables of axes"
+      (allowed "Web=a/*,Web = { Method = [\"GET\"] }"),
+    expectEqual
+      (Ok ["Web Host=\"a/*\"", "Ws Host=\"evil\""])
       (allowed "Web = { Host = \"a/*\" }\nWs = [{ Host = [\"evil\"] }]"),
     expectErrContains
       "is not `true`, a string or an array of strings"
