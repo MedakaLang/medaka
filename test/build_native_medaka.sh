@@ -1044,6 +1044,7 @@ if [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && ! { [ -x "$EMITTER" ] && [ "$EMITTER_STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; } \
    && cache_get "$EMITTER_KEY" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter restored from build cache ($EMITTER_KEY) — no seed bootstrap, no rebuild."
+  build_said "the emitter came from the cache"
   STAMP_NEW="$SRC_STAMP.new.$$"
   printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
   mv "$STAMP_NEW" "$SRC_STAMP"
@@ -1064,9 +1065,11 @@ if [ ! -x "$EMITTER" ]; then
   # from the seed.
   if [ -z "${CI:-}" ] && builder_first_emitter; then
     echo "cold start: no $EMITTER; the first emitter is a stored builder ($FIRST_EMITTER_KEY), and stage A rebuilds it from this tree's source."
+    build_said "cold start by a stored builder"
     return 0
   fi
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
+  build_said "cold start from the seed"
   # -O0: this emitter runs once, to compile $OUT (see THE SEED'S EMITTER) or, when
   # stage A is asked for, to compile the emitter that does.  Its compile plus one
   # emit of the emitter's graph cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on
@@ -1189,6 +1192,8 @@ elif [ "$BUILD_AGAIN" = "1" ]; then :
 elif [ "$MEDAKA_TWO_STAGE" = "1" ] || [ "$FORCE_EMITTER_REBUILD" = "1" ]; then build_said "two stages: asked for"
 elif [ ! -x "$BUILDER" ]; then build_said "two stages: no builder"
 elif [ ! -s "$PKG_KEEP_DIR/package.o" ]; then build_said "two stages: no kept package"
+elif [ "$CLI_STAMP_APPLIES" != "1" ]; then build_said "two stages: the output is not ./medaka"
+elif [ -n "${MEDAKA_LINK_ENTRY:-}" ]; then build_said "two stages: another entry is linked"
 else build_said "two stages: no one-stage link for this build"
 fi
 [ "$ONE_STAGE" = "1" ] || cold_start
@@ -2359,6 +2364,7 @@ stage_a_by_builder() {
   if ! builder_emit "$BUILDER" "$_sb_ll" "$WORK/stage_a.err" "$CLI"; then
     echo "stage A: the builder does not compile this tree, so the emitter compiles itself. It said:"
     sed -n '1,6p' "$WORK/stage_a.err"
+    build_said "stage A: the builder does not compile this tree"
     rm -rf "$UNIT_DIR"
     return 1
   fi
@@ -2373,6 +2379,7 @@ stage_a_by_builder() {
      || ! grep -q MEDAKA_EMITTER_MODE "$_sb_new" 2>/dev/null; then
     echo "stage A: the builder's units did not link, so the emitter compiles itself. The link said:"
     sed -n '1,6p' "$WORK/stage_a_cc.err"
+    build_said "stage A: the builder's units did not link"
     rm -f "$_sb_new"
     rm -rf "$UNIT_DIR"
     return 1
@@ -2385,6 +2392,7 @@ stage_a_by_builder() {
   promote_binary "$_sb_new" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   EMITTER_FP="$FP_FULL"
   echo "stage A: $EMITTER is this tree's source as the builder compiled it ($PCG_MODE_USED, $(( $(date +%s) - _sb_t0 ))s for emit + link)."
+  build_said "stage A: by the builder in $(( $(date +%s) - _sb_t0 ))s"
 }
 
 # A function, unindented: a one-stage build whose builder fails takes it late.
@@ -2517,7 +2525,7 @@ else
   fi
   promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
-  build_said "stage A: rebuilt in $(( $(date +%s) - STAGE_A_T0 ))s"
+  build_said "stage A: rebuilt as one program in $(( $(date +%s) - STAGE_A_T0 ))s"
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
 fi
 EMITTER_CURRENT=1
