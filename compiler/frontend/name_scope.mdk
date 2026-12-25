@@ -54,7 +54,9 @@ import frontend.visibility.{
   ExpandedMember(..),
   ExportView(..),
   ModuleExports,
-  Spelling,
+  Spelling(..),
+  emBindsCtor,
+  originsByName,
   ValueDecl(..),
   boundIn,
   directUnder,
@@ -80,10 +82,11 @@ import support.ordmap.{
   omFromPairs,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
 }
 import list.{lookup}
-import map.{union}
+import map.{entries, union}
 import string.{drop}
 import support.util.{
   contains,
@@ -380,6 +383,19 @@ namespaceBinding scope ns spelling = match spaceRow scope ns spelling
   None => do
     table <- lookup ns scope.scPreludeSpaces
     omLookup spelling table
+
+-- The spellings, bare and dotted, [scope] binds in the constructor, type, interface or
+-- label namespace [ns], one that names two declarations included.
+export
+spellingsIn : NameScope -> Ns -> List String
+spellingsIn scope ns =
+  let imported = optionOr omEmpty (lookup ns (spaceTablesOf scope))
+  let prelude =
+    if ns == NsCtor then
+      scope.scPreludeCtors
+    else
+      optionOr omEmpty (lookup ns scope.scPreludeSpaces)
+  omKeys imported ++ filter (n => not (omHasKey n imported)) (omKeys prelude)
 
 -- The value a constructor-reading spelling names when no constructor space
 -- answers it: a capitalised extern is a value (`extern Ref`), declared by the
@@ -867,7 +883,12 @@ spaceBinds NsEffect imp =
     ((label, definer) =>
       labelBind imp label (mkIdent NsEffect (OriginModule definer) label))
     imp.siExports.expEffectOrigins
-spaceBinds NsCtor imp = declBinds NsCtor imp.siExports.ctorDeclarers imp
+spaceBinds NsCtor imp =
+  -- Two members of one import may each bring a constructor of one spelling.
+  let homes =
+    originsByName
+      (flatMap (sp => map (m => (sp.spName, m)) sp.spCtorHomes) imp.siSpellings)
+  map ((n, mods) => spaceBind NsCtor imp n mods) (entries homes)
 spaceBinds NsType imp = declBinds NsType imp.siExports.typeDeclarers imp
 spaceBinds NsIface imp = declBinds NsIface imp.siExports.ifaceDeclarers imp
 spaceBinds _ _ = []
@@ -888,19 +909,23 @@ labelBind _ _ None = []
 declBinds : Ns -> OrdMap (List String) -> SpaceImport -> List ImportBind
 declBinds ns declarers imp =
   let exp = imp.siExports
-  let bindOf n =
-    let base = useBaseName imp.siPath n
-    ImportBind {
-      ibName = n,
-      ibRung = importRung ns imp.siPath,
-      ibTargets =
-        filterMap
-          (m => mkIdent ns (OriginModule m) base)
-          (optionOr [exp.modId] (omLookup base declarers)),
-      ibLoc = imp.siLoc,
-      ibModule = useModId imp.siPath,
-    }
-  map bindOf (boundIn ns imp.siPath exp imp.siSpellings)
+  let homes n =
+    optionOr [exp.modId] (omLookup (useBaseName imp.siPath n) declarers)
+  map
+    (n => spaceBind ns imp n (homes n))
+    (boundIn ns imp.siPath exp imp.siSpellings)
+
+-- [n], a name of [ns] import [imp] binds, with the modules [homes] that declare it.
+spaceBind : Ns -> SpaceImport -> String -> List String -> ImportBind
+spaceBind ns imp n homes =
+  let base = useBaseName imp.siPath n
+  ImportBind {
+    ibName = n,
+    ibRung = importRung ns imp.siPath,
+    ibTargets = filterMap (m => mkIdent ns (OriginModule m) base) homes,
+    ibLoc = imp.siLoc,
+    ibModule = useModId imp.siPath,
+  }
 
 -- An explicit import of a constructor, type, interface or label the module
 -- declares in that namespace, at the import member.  That the import names it
@@ -937,11 +962,11 @@ namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
   else
     let namedIn isCtor ns = ns == NsCtor == isCtor
     memberSpellings path useLoc exp
-      |> dedupBy (em => (if em.emBindsCtor then "c" else "o") ++ em.emLocal)
+      |> dedupBy (em => (if emBindsCtor em then "c" else "o") ++ em.emLocal)
       |> map (em => (
         em.emLocal,
         em.emLoc,
-        filter (namedIn em.emBindsCtor) spaces,
+        filter (namedIn (emBindsCtor em)) spaces,
         exp,
       ))
 namedSpellings _ = []
@@ -957,7 +982,7 @@ memberSpellings (UseName ns) useLoc _ = match singleImportName ns
       emOrigin = n,
       emLocal = n,
       emLoc = dottedNameLoc useLoc n,
-      emBindsCtor = False,
+      emCtorHomes = [],
     },
   ]
   None => []
@@ -994,7 +1019,7 @@ type MemberTarget = (String, ExpandedMember, String, List String)
 
 memberTargets : ModuleExports -> ExpandedMember -> List MemberTarget
 memberTargets exp em
-  | em.emBindsCtor = []
+  | emBindsCtor em = []
   | otherwise =
     let n = em.emOrigin
     let declarers m = optionOr [] (omLookup n m)

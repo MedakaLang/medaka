@@ -1,0 +1,7 @@
+import h.{R(..)}
+
+f : R -> Int
+f R = 1
+f A = 2
+
+main = println (f R)
