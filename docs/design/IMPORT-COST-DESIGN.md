@@ -103,6 +103,15 @@ Today a library module has two saved files. `m.mdkd` is the whole syntax tree as
 every later stage a `List Decl` for each module, checked or not, so each process decodes
 every body, stamps every type in it and builds the declaration tables again.
 
+Half of the answer is already in the tree. `declHeads` (`compiler/frontend/decl_heads.mdk`)
+is a module's declarations as an importer reads them, each body it does not read
+replaced by one the drive recognises, and `check` hands a module it serves from its
+interface on as its heads; a drive that would check such a module refuses
+(`refuseHeads`, `compiler/types/serve_policy.mdk`). But whether a module is served is
+decided after every module is loaded, so the heads are cut from a tree that was decoded
+whole, and `run` does not use them at all: it desugars, mangles and stamps every
+library body (about 120 M of the four-import run).
+
 The saved form becomes one file of four parts, each located by a byte offset in the
 header and read on demand:
 
@@ -123,6 +132,26 @@ a module they are not checking, so `stampGraphDecls`, `buildDeclEnvs` and
 In memory the loader's record of a checked module carries a handle to the file and no
 declaration list. A stage that still wants declarations asks the handle for them and
 gets what it gets today, so the stages move one at a time.
+
+The first move needs none of that. The saved syntax gains a second part, the module's
+heads as `declHeads` gives them, written when the file is. The loader reads heads; what
+a module needs to be served is its file's key, its imports and the drive's key, none of
+which is a body; a module that turns out not to be served, and every module of a drive
+that reads bodies, is read again whole. One producer writes the heads, and a test holds
+the saved heads of every stdlib module equal to `declHeads` of its saved syntax.
+
+Who reads a library body, by reading the drivers (the survey is in the report):
+
+| drive | reads library bodies |
+|---|---|
+| `check`, `check --json`, the MCP check | no, for a served module |
+| `run` on the VM, library code linked from the package | the target gate does (`builtinRefusals` reads the references of every body, `compiler/tools/target_check.mdk`), and a whole lowering does when user-only lowering falls back, which is known only after typecheck |
+| `run --engine eval`, `test`, `build` | yes: elaboration, the binder count that admits saved trees, lowering |
+| the LSP | resolve and the raw-tree passes do |
+
+So `run` cannot take heads until the gate's answer for a library module is a saved fact
+of that module, read with its interface; the experiment's equal output does not show
+the gate was unaffected. That fact is part of this layer.
 
 Decisions taken here:
 
@@ -229,17 +258,20 @@ lands with its numbers.
 
 1. **Two lists used as maps**, independent of everything else: index the obligation
    list `graphAliasEntry` filters (done: 10.5% of the alias program, 0.5% of the
-   compiler's own check), and index `depEnv`'s rows for `importFormRows`.
-2. **Bodies behind an index** in the saved syntax (§3), read by the engines that run
-   them. While it lands, a body read under `check`, or under `run` for a module linked
-   from the package, is an internal error, so a reader nobody knew of is found.
-3. **The surface and the heads** saved and read in place of declarations (§3).
-4. **The identity-keyed value table** and `inferRef` reading it (§5), behind the
+   compiler's own check). The other, `importFormRows` scanning `depEnv`'s rows for each
+   member, is 0.15% of the compiler's own check and is left to step 5, which removes it.
+2. **Heads saved beside the syntax** (§3) and read first by `check`; a module that is not
+   served is read again whole. `refuseHeads` already makes a check of heads an internal
+   error.
+3. **The target gate's facts of a library module saved** with its interface, then `run`
+   on the VM reads heads too; its fallback to a whole lowering reads the syntax whole.
+4. **The surface and the heads** saved and read in place of declarations (§3).
+5. **The identity-keyed value table** and `inferRef` reading it (§5), behind the
    existing seed, then the seed's removal reader by reader.
-5. **The scope by reference** (§4): the `Env` first, then the space tables.
-6. **The prelude's schemes** shared (§5).
+6. **The scope by reference** (§4): the `Env` first, then the space tables.
+7. **The prelude's schemes** shared (§5).
 
-A scaling fixture joins `test/diff_compiler_perf_scaling.sh` with step 4: allocation
+A scaling fixture joins `test/diff_compiler_perf_scaling.sh` with step 5: allocation
 may not grow with the exports of an imported module the importer does not use.
 
 ## 8. Decisions
@@ -255,13 +287,15 @@ Adopted under decision-triage (any of them is Val's to overturn):
 | Order: loader, then typechecker, then resolve | the measured shares of §1 |
 
 Open, and Val's: layer 3 is in `compiler/types/`, where another agent is working on
-typechecker speed. Who takes steps 4 and 6 is a coordination call, not a design one.
+typechecker speed. Who takes steps 5 and 7 is a coordination call, not a design one.
 
 ## 9. Not in scope
 
 - Reading less of the prelude's own interface in each process (31 M of the 89 M of an
   empty script).
-- What `run` does beyond `check` with the linked package (148 M with no import, 272 M
-  with four).
+- What `run` reads whole with no import at all. Of the 237 M of `run` on an empty
+  script, about 70 M decodes and verifies the package's interface (`vmLinkVerdict`),
+  52 M decodes the prelude's elaborated trees (`loadPreludeElab`) and 25 M renders an
+  S-expression. The same rule applies to each and each is its own piece of work.
 - The on-disk package format of `docs/design/PACKAGES-DESIGN.md`; the four parts of §3
   are what it would carry for each module.

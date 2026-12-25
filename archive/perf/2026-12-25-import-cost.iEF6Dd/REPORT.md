@@ -162,6 +162,29 @@ falls from 115.7 M to 73.7 M, of which 33.9 M is now the scan that finds where e
 skipped body ends, which an offset in the file removes, and 14.8 M the bodies the patch
 does not skip (tests, properties, defaults, `let` groups).
 
+**`run` on the VM**, collector excluded, digest included at its software cost (so the
+totals are 290 M and 833 M where `perf stat` gives 237 M and 637 M):
+
+| | no import | four imports |
+|---|---:|---:|
+| `vmLinkVerdict` (`decodeInterfaceWithDigest` of the package) | 70.5 M | 70.7 M |
+| `takeShippedPrelude` (`loadPreludeElab` 52.6 M) | 67.7 M | 67.7 M |
+| `renderSExp` | 24.6 M | 24.6 M |
+| `savedSyntax` (`decodeDecls` 118.7 M) | 0 | 232.1 M |
+| `seedCheckedLibraries` | 0 | 102.9 M |
+| `desugarIn` | 0 | 43.8 M |
+| `mangleUnitsEvFor` | 5.3 M | 44.3 M |
+| `stampGraphDecls` | 3.1 M | 34.4 M |
+| `lowerUserOnly` | 28.1 M | 76.1 M |
+
+**Who reads a library body**, by reading the drivers at `622ace2b6` (a survey, not a
+measurement): `check` hands a served module on as `declHeads` of its decoded tree and
+no pass reads its bodies; `run` on the VM uses no heads, and its target gate
+(`builtinRefusals`, `compiler/tools/target_check.mdk`) reads the references of every
+module's bodies, so the experiment's equal output does not show that skipping bodies is
+safe for `run`; `run --engine eval`, `test` and `build` elaborate or lower library
+bodies and count their binders to admit saved trees.
+
 ## Evidence and validation
 
 The generator and the three readers are beside this report. The raw callgrind files are
