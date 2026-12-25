@@ -29,7 +29,7 @@ extern int mdk_process_test_calls(int);
 static int checks, fast_failure;
 #define CHECK(x) do { __atomic_add_fetch(&checks,1,__ATOMIC_RELAXED); if (!(x)) { dprintf(2,"FAIL line %d: %s\n",__LINE__,#x); _exit(1); } } while (0)
 static long long field(long long v, int i) { return ((long long *)v)[i]; }
-static long long none(void) { return (MDK_TAG_NONE<<1)|1; }
+static long long none(void) { return mdk_none(); }
 static int fd_count(void) { int n=0; for (int i=0;i<256;++i) if (fcntl(i,F_GETFD)>=0) ++n; return n; }
 static int error_code(long long r) { CHECK(field(r,0)==MDK_TAG_ERR); return (int)(field(field(r,1),1)>>1); }
 static void error_is(long long r, int op, int number) {
@@ -37,7 +37,8 @@ static void error_is(long long r, int op, int number) {
 }
 static long long ticket_in(long long r) {
   long long option=field(field(r,1),4);
-  CHECK(!(option&1) && field(option,0)==MDK_TAG_SOME); return field(option,1);
+  /* A `Some` has no cell: the word is its payload's. */
+  CHECK(option!=none()); return option;
 }
 static void rejected(long long r, int op, int number) {
   error_is(r,op,number); CHECK(field(field(r,1),4)==none());
@@ -51,15 +52,15 @@ static long long progress(long long r) {
   long long t=field(r,1); CHECK(field(t,0)==MDK_TUPLE_TAG);
   int kind=(int)(field(t,1)>>1); CHECK(kind>=0 && kind<=3);
   long long process=field(t,2), error=field(t,3);
-  if (kind==1) { CHECK(!(process&1) && field(process,0)==MDK_TAG_SOME); CHECK(error==none()); }
-  else if (kind==2) { CHECK(process==none()); CHECK(!(error&1) && field(error,0)==MDK_TAG_SOME); }
+  if (kind==1) { CHECK(process!=none()); CHECK(error==none()); }
+  else if (kind==2) { CHECK(process==none()); CHECK(error!=none()); }
   else CHECK(process==none() && error==none());
   return t;
 }
 static int kind(long long r) { return (int)(field(progress(r),1)>>1); }
 static void failed(long long r, int op, int number) {
   long long t=progress(r); CHECK((field(t,1)>>1)==2);
-  long long error=field(field(t,3),1);
+  long long error=field(t,3);
   CHECK((field(error,1)>>1)==op && (field(error,2)>>1)==number);
 }
 static long long finish(long long ticket, int aborting) {
@@ -74,8 +75,8 @@ static void finish_process(long long p) {
   for (int i=0;i<10000;++i) {
     long long r=mdk_process_poll_exit(p); CHECK(field(r,0)==MDK_TAG_OK);
     long long option=field(r,1);
-    if (!(option&1)) {
-      long long t=field(option,1); CHECK(field(t,1)==1 && field(t,2)==1);
+    if (option!=none()) {
+      long long t=option; CHECK(field(t,1)==1 && field(t,2)==1);
       CHECK(field(mdk_process_dispose(p),0)==MDK_TAG_OK); return;
     }
     usleep(1000);
@@ -160,7 +161,7 @@ static void lost_wait(void) {
 }
 static void transferred(long long ticket) {
   long long r=mdk_process_retry_start(ticket); CHECK(field(r,0)==MDK_TAG_OK && field(r,1)==ticket);
-  long long t=progress(mdk_process_check_start(ticket)); CHECK(field(t,1)==3 && field(field(t,2),1)==ticket);
+  long long t=progress(mdk_process_check_start(ticket)); CHECK(field(t,1)==3 && field(t,2)==ticket);
   error_is(mdk_process_abort_start(ticket),0,0);
   finish_process(ticket);
   error_is(mdk_process_check_start(ticket),8,0);

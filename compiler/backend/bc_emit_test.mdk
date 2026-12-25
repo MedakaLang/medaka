@@ -1470,6 +1470,34 @@ test "runtime option constructors share their symbolic identity with patterns" =
     expectEqual (Ok ()) (validateObject object),
   ])
 
+-- A `Some` has no cell (compiler/RUNTIME-DESIGN.md §8.8): the VM refuses a field
+-- read of one, so neither emitter of patterns may write it.
+test "a Some branch of a decision tree reads its payload with SOME_PAYLOAD" = withObject
+  """
+    unwrap value = match value
+      Some (Some x) => x
+      Some None => 1
+      None => 0
+    main = unwrap (Some (Some 42))
+    """
+  (object => expectAll [
+    expectTrue (elem (op "SOME_PAYLOAD" []) (instructions object 0)),
+    expectEqual [] (filter (isOp "FIELD_GET") (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
+test "a Some parameter pattern reads its payload with SOME_PAYLOAD" = withObject
+  """
+    inner (Some (Some x)) = x
+    main = inner (Some (Some 42))
+    """
+  (object => expectAll [
+    expectEqual 2 (count (isOp "SOME_PAYLOAD") (instructions object 0)),
+    expectEqual [] (filter (isOp "FIELD_GET") (instructions object 0)),
+    expectTrue (elem (op "MATCH_FAIL" [0]) (instructions object 0)),
+    expectEqual (Ok ()) (validateObject object),
+  ])
+
 test "runtime result constructors are first-class and ordering values are nullary" = withObject
   "main = (Ok, Err, Lt, Eq, Gt)\n"
   (object => expectAll [
@@ -1507,6 +1535,48 @@ test "conflicting reserved option owners are rejected before emission" =
       data Doc = Some Int | None
       main = Some 42
       """))
+
+-- A qualified owner passes the constructor facts' own check of runtime names, so
+-- the emitter is the one that refuses it.
+test "a qualified type that declares Some is refused" =
+  let lowered =
+    lowerProgramEmitWith
+      emptyFacts
+      (annotateProgram
+        (desugar (parse """
+        data Doc = Some Int | Other
+        main = Some 42
+        """)))
+  let origins =
+    CoreSymbolOrigins
+      (M.fromList [("main", ModuleOrigin "sample" "main")])
+      (M.fromList [
+        (
+          "sample.Doc",
+          M.fromList [
+            ("Some", ModuleOrigin "sample" "Some"),
+            ("Other", ModuleOrigin "sample" "Other"),
+          ],
+        ),
+      ])
+      empty
+  let cp = match lowered
+    CProgram binds ctors owners impls contexts facts => CProgram
+      binds
+      ctors
+      (map (row => (fst row, "sample." ++ snd row)) owners)
+      impls
+      contexts
+      { facts | factSymbolOrigins = Some origins }
+  expectErrContains
+    "declares an `Option` constructor name"
+    (map
+      (_ => ())
+      (emitObject
+        RawUnchecked
+        "sample"
+        cp
+        (buildEmitPlan VmBackend PreludeFreeRuntime cp)))
 
 test "declared Cons and Nil remain constructors rather than builtin list values" = withObject
   """

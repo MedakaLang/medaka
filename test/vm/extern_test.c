@@ -110,10 +110,9 @@ static int float_string_boundary(void) {
   if (parse->invoke(&input, &out, NULL)) return 0;
   bytes[1] = 0;
   if (!parse->invoke(&input, &out, NULL)) return 0;
-  mdk_vm_word *some = mdk_vm_cell(out, 2);
+  /* A `Some` has no cell: the word is its payload's. */
   uint64_t bits;
-  return some && some[0] == MDK_TAG_SOME &&
-    mdk_vm_number_bits(MDK_BC_KIND_FLOAT, some[1], &bits) &&
+  return mdk_vm_number_bits(MDK_BC_KIND_FLOAT, out, &bits) &&
     bits == UINT64_C(0x3ff0000000000000);
 }
 static int slice_boundaries(mdk_vm_word input) {
@@ -194,11 +193,9 @@ static int text_boundaries(void) {
   mdk_vm_word fish = chars[2];
   if (!char_to_str->invoke(&fish, &out, NULL) || !equals_string(out, "\xf0\x9f\x90\x9f", 4)) return 0;
   mdk_vm_word code = 0x1f41f * 2 + 1;
-  if (!char_from_code->invoke(&code, &out, NULL)) return 0;
-  mdk_vm_word *some = mdk_vm_cell(out, 2);
-  if (!some || some[0] != MDK_TAG_SOME || some[1] != fish) return 0;
+  if (!char_from_code->invoke(&code, &out, NULL) || out != fish) return 0;
   code = 0xd800 * 2 + 1;
-  if (!char_from_code->invoke(&code, &out, NULL) || out != (MDK_TAG_NONE * 2 + 1)) return 0;
+  if (!char_from_code->invoke(&code, &out, NULL) || out != MDK_NONE_WORD) return 0;
   code = 2;
   if (char_from_code->invoke(&code, &out, NULL)) return 0;
   return 1;

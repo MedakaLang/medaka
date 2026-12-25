@@ -386,7 +386,9 @@ trmcArmsHaveCons ic ar self arity xs0 = go xs0
 --     `CVar` head): field0=head (self-free), last field=tail (the self-call).
 --   • a saturated ctor app `Ctor f0 f1 … (self …)`: flattenApp head is `CVar ctor`
 --     with `isCtor`, exactly `ctorArity` fields, `ctorArity ≥ 1`, the LAST field a
---     saturated self-call, every other field self-free.
+--     saturated self-call, every other field self-free.  `Some` is never one:
+--     natively it has no cell whose field a later iteration could fill
+--     (compiler/RUNTIME-DESIGN.md §8.8), and both backends take one verdict.
 -- `self` is a SelfRef: SelfByVar (top-level define) → the self-call spine head is
 -- `CVar self`; SelfByMethod (Phase 2 B-dispatch) → `CMethod method (RKey tag) …`.
 export
@@ -400,7 +402,10 @@ isCtorTail _ _ self arity (CBinPrim "::" head tail _ _) =
   selfFree self head && isSelfSatApp self arity tail
 isCtorTail ic ar self arity ex = match flattenApp ex []
   (CVar ctor _, fields) =>
-    if ic ctor && lengthS fields == ar ctor && ar ctor >= 1 then
+    if ic ctor
+      && ctor /= "Some"
+      && lengthS fields == ar ctor
+      && ar ctor >= 1 then
       ctorTailFieldsOk self arity fields
     else
       False

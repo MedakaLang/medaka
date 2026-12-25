@@ -337,6 +337,7 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_LIST_BUILDER_FINISH] = &&list_builder_finish,
     [MDK_BC_TEST_TUPLE] = &&test_tuple, [MDK_BC_TEST_CONS] = &&test_cons,
     [MDK_BC_TEST_NIL] = &&test_nil, [MDK_BC_FIELD_GET] = &&field_get,
+    [MDK_BC_SOME_PAYLOAD] = &&some_payload,
     [MDK_BC_APPEND] = &&append, [MDK_BC_APPEND_SEQUENCE] = &&append_sequence,
     [MDK_BC_ARRAY_LENGTH] = &&array_length,
     [MDK_BC_ARRAY_MAKE_WITH] = &&array_make_with,
@@ -913,6 +914,11 @@ field_get:
     }
   }
   goto replace_top;
+some_payload:
+  if (!mdk_vm_some_payload(stack.words[stack.word_count - 1], &value)) {
+    reason = "payload of a None"; goto failed;
+  }
+  goto replace_top;
 append_sequence:
   {
     mdk_vm_word left = stack.words[stack.word_count - 2], right = stack.words[stack.word_count - 1];
@@ -1257,7 +1263,9 @@ return_value:
   if (stack.word_count - frame->operands != 1) { reason = "return leaves operands"; goto failed; }
   value = stack.words[stack.word_count - 1];
   if (!(value & 1)) {
-    if (!mdk_vm_cell(value, 1) && !mdk_vm_dictionary(program, value)) { reason = "VM result is not a value"; goto failed; }
+    if (!mdk_vm_option_word(value) && !mdk_vm_cell(value, 1) && !mdk_vm_dictionary(program, value)) {
+      reason = "VM result is not a value"; goto failed;
+    }
     if (stack.frame_count == 1) {
       result_root = take_root();
       if (!result_root) { reason = "result root allocation failed"; goto failed; }

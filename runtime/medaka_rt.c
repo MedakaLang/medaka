@@ -220,15 +220,16 @@ MDK_HOT void mdk_gc_wb(void *cell) {
 }
 
 /* The barrier of generated code, called after a store of `value` into the cell
- * that starts at `base` (or a static cell, outside the heap).  An immediate
- * (odd) word is no pointer and needs no barrier; that test comes first because
- * it reads no memory, and it folds away where the link can see the word.
+ * that starts at `base` (or a static cell, outside the heap).  A word that is
+ * no cell (an immediate, or an `Option` word) is no pointer and needs no
+ * barrier; that test comes first because it reads no memory, and it folds away
+ * where the link can see the word.
  *
  * Generated code calls this and writes no test of its own: a branch on a
  * stored word in a function's IR is a branch its source did not write, and
  * pds/test/constant_time_signing.sh counts those in the signing closure. */
 MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
-  if ((value & 1) == 0 && __builtin_expect(mdk_gc_generational, 0))
+  if (MDK_IS_CELL_WORD(value) && __builtin_expect(mdk_gc_generational, 0))
     mdk_gc_wb_base_slow(base);
 }
 #endif /* MDK_HOT_ELSEWHERE */
@@ -2187,7 +2188,7 @@ void mdk_print_float(double d) {
 
 
 static int mdk_is_u64(long long w) {
-  return ((w & 1) == 0) && ((const long long *)w)[0] == MDK_U64_TAG;
+  return MDK_IS_CELL_WORD(w) && ((const long long *)w)[0] == MDK_U64_TAG;
 }
 
 static unsigned long long mdk_u64_payload(long long w) {
@@ -2214,7 +2215,7 @@ void mdk_print_u64(long long w) { printf("%llu\n", mdk_u64_payload(w)); }
 
 
 static int mdk_is_i64(long long w) {
-  return ((w & 1) == 0) && ((const long long *)w)[0] == MDK_I64_TAG;
+  return MDK_IS_CELL_WORD(w) && ((const long long *)w)[0] == MDK_I64_TAG;
 }
 
 static long long mdk_i64_payload(long long w) {
@@ -2400,8 +2401,8 @@ static long long mdk_str_lossy(const char *bytes, long long byte_len) {
  *     (3 = True, 1 = False), matching mdk_string_eq.  `da == db` gives IEEE
  *     semantics (NaN != NaN, -0.0 == 0.0), matching the inline `fcmp oeq` path. */
 long long mdk_value_eq(long long a, long long b) {
-  int a_str = ((a & 1) == 0) && ((const long long *)a)[0] == MDK_STR_TAG;
-  int b_str = ((b & 1) == 0) && ((const long long *)b)[0] == MDK_STR_TAG;
+  int a_str = MDK_IS_CELL_WORD(a) && ((const long long *)a)[0] == MDK_STR_TAG;
+  int b_str = MDK_IS_CELL_WORD(b) && ((const long long *)b)[0] == MDK_STR_TAG;
   if (a_str && b_str) return mdk_string_eq(a, b);
   /* A byte block compares by CONTENT, matching the interpreter's
    * `valueEq (VByteBlock …)`; the word compare below would compare heap
@@ -2413,7 +2414,7 @@ long long mdk_value_eq(long long a, long long b) {
    * addresses. */
   if (mdk_is_u64(a)) return mdk_u64_payload(a) == mdk_u64_payload(b) ? 3 : 1;
   if (mdk_is_i64(a)) return mdk_i64_payload(a) == mdk_i64_payload(b) ? 3 : 1;
-  int a_flt = ((a & 1) == 0) && ((const long long *)a)[0] == MDK_FLOAT_TAG;
+  int a_flt = MDK_IS_CELL_WORD(a) && ((const long long *)a)[0] == MDK_FLOAT_TAG;
   if (a_flt) {
     double da = ((const double *)a)[1], db = ((const double *)b)[1];
     return da == db ? 3 : 1;
@@ -3238,7 +3239,7 @@ long long mdk_list_slice(long long xs, long long lo, long long hi) {
  * newtype over `ByteBlock` and its packed payload is the shape most likely to be
  * mistaken for cells; every other header takes the generic arm. */
 long long mdk_append(long long a, long long b) {
-  if ((a & 1) == 0 && ((const long long *)a)[0] == MDK_STR_TAG)
+  if (MDK_IS_CELL_WORD(a) && ((const long long *)a)[0] == MDK_STR_TAG)
     return mdk_string_append(a, b);
   if (mdk_is_byteblock(a)) mdk_byteblock_append_unsupported();
   if (!mdk_is_list_word(a)) mdk_append_unsupported();
@@ -3318,7 +3319,7 @@ static long long mdk_byteblock_count(long long bb) {
   return ((const long long *)bb)[1];
 }
 static int mdk_is_byteblock(long long w) {
-  return ((w & 1) == 0) && ((const long long *)w)[0] == MDK_BYTEBLOCK_TAG;
+  return MDK_IS_CELL_WORD(w) && ((const long long *)w)[0] == MDK_BYTEBLOCK_TAG;
 }
 noreturn static void mdk_byteblock_append_unsupported(void) {
   mdk_flush_run_stdout_on_abort();
@@ -3945,7 +3946,7 @@ long long mdk_string_to_lower(long long s) {
  * than the low bit alone. */
 static int mdk_is_list_word(long long w) {
   if ((w & 1) == 1) return (w >> 1) == MDK_TAG_NIL;
-  return ((const long long *)w)[0] == MDK_TAG_CONS;
+  return MDK_IS_CELL_WORD(w) && ((const long long *)w)[0] == MDK_TAG_CONS;
 }
 noreturn static void mdk_append_unsupported(void) {
   mdk_flush_run_stdout_on_abort();
@@ -3955,18 +3956,22 @@ noreturn static void mdk_append_unsupported(void) {
   exit(1);
 }
 
+/* An `Option` has no cell (compiler/RUNTIME-DESIGN.md §8.8).  `None` is the
+ * word 2 and `Some^k None` the word 8k + 2: even, so not an immediate, and not
+ * a multiple of 8, so not a cell.  `Some x` is `x` itself unless `x` is one of
+ * those words, when it is `x + 8`.  Generated code (`emitSomeWord` in
+ * compiler/backend/llvm_emit.mdk) and the VM (runtime/vm/constructor.c) build
+ * the same words. */
+long long mdk_none(void) { return MDK_NONE_WORD; }
+long long mdk_some(long long x) { return MDK_IS_OPTION_WORD(x) ? x + 8 : x; }
+
 /* Nullary ctors — immediate words. */
-long long mdk_none(void) { return (MDK_TAG_NONE << 1) | 1; }
 long long mdk_nil(void)  { return (MDK_TAG_NIL  << 1) | 1; }
 long long mdk_lt(void)   { return (MDK_TAG_LT   << 1) | 1; }
 long long mdk_eq(void)   { return (MDK_TAG_EQ   << 1) | 1; }
 long long mdk_gt(void)   { return (MDK_TAG_GT   << 1) | 1; }
 
 /* Ctors with fields — boxed cells [tag | field…]. */
-long long mdk_some(long long x) {
-  long long *c = (long long *)mdk_alloc(16); c[0] = MDK_TAG_SOME; c[1] = x;
-  return (long long)c;
-}
 long long mdk_ok(long long x) {
   long long *c = (long long *)mdk_alloc(16); c[0] = MDK_TAG_OK; c[1] = x;
   return (long long)c;
@@ -4357,7 +4362,7 @@ long long mdk_string_join(long long sep, long long list) {
  * mdk_value_lt/le/gt/ge, which take the Float arm themselves and only fall back
  * here for the String/immediate shapes (where -1/0/1 is exact). */
 long long mdk_value_cmp_raw(long long a, long long b) {
-  int a_str = ((a & 1) == 0) && ((const long long *)a)[0] == MDK_STR_TAG;
+  int a_str = MDK_IS_CELL_WORD(a) && ((const long long *)a)[0] == MDK_STR_TAG;
   if (a_str) return mdk_string_compare_raw(a, b);
   /* Lockstep with mdk_value_eq's byte-block arm and with the interpreter's
    * `valueCompare (VByteBlock …)`: lexicographic over the bytes, shorter
@@ -4374,7 +4379,7 @@ long long mdk_value_cmp_raw(long long a, long long b) {
     long long sa = mdk_i64_payload(a), sb = mdk_i64_payload(b);
     return sa < sb ? -1 : sa > sb ? 1 : 0;
   }
-  int a_flt = ((a & 1) == 0) && ((const long long *)a)[0] == MDK_FLOAT_TAG;
+  int a_flt = MDK_IS_CELL_WORD(a) && ((const long long *)a)[0] == MDK_FLOAT_TAG;
   if (a_flt) {
     double da = ((const double *)a)[1], db = ((const double *)b)[1];
     return da < db ? -1 : da > db ? 1 : 0;
@@ -4402,7 +4407,7 @@ long long mdk_value_cmp_raw(long long a, long long b) {
  * (`compare`/`min`/`max`/`sort` never route here; they go through the Ord
  * dict.  Whether `compare` at NaN should be IEEE totalOrder is issue #360.) */
 static int mdk_value_is_float(long long a) {
-  return ((a & 1) == 0) && ((const long long *)a)[0] == MDK_FLOAT_TAG;
+  return MDK_IS_CELL_WORD(a) && ((const long long *)a)[0] == MDK_FLOAT_TAG;
 }
 
 long long mdk_value_lt(long long a, long long b) {

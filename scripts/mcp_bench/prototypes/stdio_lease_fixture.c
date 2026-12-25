@@ -151,10 +151,10 @@ long long mdk_read_exactly(long long n) {
   } else {
     result = original_read_exactly(n);
   }
-  int some = !(result & 1);
+  int some = result != mdk_none();
   dprintf(report_fd, "{\"name\":\"read_result\",\"call\":%d,\"some\":%d,\"hex\":\"", call, some);
   if (some) {
-    long long s = field(result, 1), size = field(s, 1);
+    long long s = result, size = field(s, 1);
     const unsigned char *bytes = (const unsigned char *)s + 24;
     for (long long i = 0; i < size; ++i) dprintf(report_fd, "%02x", bytes[i]);
   }
@@ -217,9 +217,9 @@ static int worker(const char *marker, int stream_mode) {
     r = mdk_process_check_start(ticket);
     if (!ok(r)) { event("check_start_error", 1, 0); return 1; }
     long long row = field(r, 1); int kind = field(row, 1) >> 1;
-    if (kind == 1) { process = field(field(row, 2), 1); break; }
+    if (kind == 1) { process = field(row, 2); break; }
     if (kind == 2) {
-      long long error = field(field(row, 3), 1);
+      long long error = field(row, 3);
       event("launch_failed", field(error, 1) >> 1, field(error, 2) >> 1);
       event("owner_roots_after_failure", mdk_process_test_roots(), 0);
       return 77;
@@ -231,8 +231,8 @@ static int worker(const char *marker, int stream_mode) {
   for (int i = 0; i < 10000; ++i) {
     r = mdk_process_poll_exit(process);
     if (!ok(r)) { event("cleanup_incomplete_process", 1, 0); return 1; }
-    if (!(field(r, 1) & 1)) {
-      long long status = field(field(r, 1), 1);
+    if (field(r, 1) != mdk_none()) {
+      long long status = field(r, 1);
       event("worker_exit", field(status, 2) >> 1, field(status, 1) >> 1);
       if (stream_mode == 1) {
         int fd = open(getenv("LEASE_WORKER_RECEIPT"), O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -241,8 +241,8 @@ static int worker(const char *marker, int stream_mode) {
           long long chunk = mdk_process_try_read(process, 3, 129);
           assert(ok(chunk));
           long long option = field(chunk, 1);
-          assert(!(option & 1));
-          long long block = field(option, 1), size = field(block, 1);
+          assert(option != mdk_none());
+          long long block = option, size = field(block, 1);
           if (!size) break;
           assert(write(fd, (char *)block + 16, size) == size);
         }

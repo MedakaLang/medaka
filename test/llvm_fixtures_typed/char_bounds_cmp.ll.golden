@@ -1,4 +1,4 @@
-; mdk-abi-version 4
+; mdk-abi-version 5
 ; Medaka native spike (Stage 2.4) — emitted textual LLVM IR.
 ; Value rep is PROVISIONAL (uniform 64-bit tagged word); see RUNTIME-DESIGN.md.
 declare noalias align 8 ptr @mdk_alloc(i64) allockind("alloc,zeroed") allocsize(0) "alloc-family"="mdk_gc"
@@ -302,7 +302,7 @@ entry:
 ; mdk-module program
 define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
-  %t0 = load volatile i64, ptr @mdk_runtime_abi_4
+  %t0 = load volatile i64, ptr @mdk_runtime_abi_5
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   notail call void @mdk_gc_barriers_emitted()
   call fastcc void @mdk.init.5f5f757365725f5f()
@@ -383,53 +383,45 @@ else2:
 define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e77726170(i64 %arg0) {
 entry:
   %t0 = alloca i64
-  %t3 = icmp eq i64 %arg0, 562958543355907
-  %t4 = and i64 %arg0, 1
+  %t3 = icmp eq i64 %arg0, 2
+  %t4 = zext i1 %t3 to i64
   %t5 = icmp eq i64 %t4, 0
-  %t6 = inttoptr i64 %arg0 to ptr
-  %t7 = select i1 %t5, ptr %t6, ptr @mdk_disc_none
-  %t8 = load i64, ptr %t7
-  %t9 = select i1 %t3, i64 281479271677953, i64 %t8
-  %t10 = icmp eq i64 %t9, 281479271677952
-  br i1 %t10, label %conyes11, label %connext11
-conyes11:
-  %t12 = inttoptr i64 %arg0 to ptr
-  %t13 = getelementptr i8, ptr %t12, i64 8
-  %t14 = load i64, ptr %t13
-  %t15 = inttoptr i64 %arg0 to ptr
-  %t16 = getelementptr i8, ptr %t15, i64 8
-  %t17 = load i64, ptr %t16
-  store i64 %t17, ptr %t0
+  br i1 %t5, label %conyes6, label %connext6
+conyes6:
+  %t7 = and i64 %arg0, 7
+  %t8 = icmp eq i64 %t7, 2
+  %t9 = add i64 %arg0, -8
+  %t10 = select i1 %t8, i64 %t9, i64 %arg0
+  %t11 = and i64 %arg0, 7
+  %t12 = icmp eq i64 %t11, 2
+  %t13 = add i64 %arg0, -8
+  %t14 = select i1 %t12, i64 %t13, i64 %arg0
+  store i64 %t14, ptr %t0
   br label %decend1
-connext11:
+connext6:
   br label %clause2
 clause2:
-  %t18 = icmp eq i64 %arg0, 562958543355907
-  %t19 = and i64 %arg0, 1
-  %t20 = icmp eq i64 %t19, 0
-  %t21 = inttoptr i64 %arg0 to ptr
-  %t22 = select i1 %t20, ptr %t21, ptr @mdk_disc_none
-  %t23 = load i64, ptr %t22
-  %t24 = select i1 %t18, i64 281479271677953, i64 %t23
-  %t25 = icmp eq i64 %t24, 281479271677953
-  br i1 %t25, label %conyes26, label %connext26
-conyes26:
+  %t15 = icmp eq i64 %arg0, 2
+  %t16 = zext i1 %t15 to i64
+  %t17 = icmp eq i64 %t16, 1
+  br i1 %t17, label %conyes18, label %connext18
+conyes18:
   store i64 241, ptr %t0
   br label %decend1
-connext26:
+connext18:
   notail call void @mdk_nonexhaustive_match()
   unreachable
 decend1:
-  %t27 = load i64, ptr %t0
-  ret i64 %t27
+  %t19 = load i64, ptr %t0
+  ret i64 %t19
 }
 
 ; mdk-module program
 @mdk_disc_none = private unnamed_addr constant i64 -1
 ; mdk-module program
-@mdk_runtime_abi_4 = external constant i64
+@mdk_runtime_abi_5 = external constant i64
 ; mdk-module program
-@mdk_program_abi_4 = constant i64 4
+@mdk_program_abi_5 = constant i64 5
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f6c6f = global i64 0
 ; mdk-module module.5f5f757365725f5f

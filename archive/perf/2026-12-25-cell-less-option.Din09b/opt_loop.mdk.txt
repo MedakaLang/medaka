@@ -1,0 +1,14 @@
+pick : Int -> Option Int
+pick n = if n % 3 == 0 then None else Some n
+
+nested : Int -> Option (Option Int)
+nested n = if n % 5 == 0 then Some None else Some (pick n)
+
+total : Int -> Int -> Int
+total acc 0 = acc
+total acc n = match nested n
+  Some (Some x) => total (acc + x) (n - 1)
+  Some None => total (acc + 1) (n - 1)
+  None => total acc (n - 1)
+
+main = println (total 0 3000000)

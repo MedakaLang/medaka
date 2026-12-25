@@ -35,7 +35,7 @@ static long long field(long long v, int i) { return ((long long *)v)[i]; }
 static long long str(const char *s) { return mdk_runtime_string(s); }
 static long long start(const char *program, long long args, const char *cwd, long long env, int in) {
   long long r=mdk_process_start(str(program), args, str(cwd), env, in ? 1 : 3, 3, 3);
-  if (field(r,0)==MDK_TAG_ERR) CHECK(field(field(r,1),4)==(MDK_TAG_NONE<<1|1));
+  if (field(r,0)==MDK_TAG_ERR) CHECK(field(field(r,1),4)==mdk_none());
   return r;
 }
 static long long must_start(const char *program, long long args, int in) {
@@ -45,7 +45,7 @@ static int error_code(long long r) { CHECK(field(r,0)==MDK_TAG_ERR); return (int
 static long long wait_exit(long long p) {
   for (int i=0;i<10000;++i) {
     long long r=mdk_process_poll_exit(p); CHECK(field(r,0)==MDK_TAG_OK);
-    long long o=field(r,1); if (!(o&1)) return field(o,1); usleep(1000);
+    long long o=field(r,1); if (o!=mdk_none()) return o; usleep(1000);
   }
   CHECK(0); return 0;
 }
@@ -149,7 +149,7 @@ int mdk_program_main(int argc, char **argv) {
   CHECK(mdk_process_test_roots()==0);
   p=shell("read x; exit 23",1); alias=p; CHECK(mdk_process_test_roots()==1);
   CHECK(mdk_process_test_abort(p)==5);
-  CHECK(field(mdk_process_poll_exit(p),1)==(MDK_TAG_NONE << 1 | 1));
+  CHECK(field(mdk_process_poll_exit(p),1)==mdk_none());
   CHECK(error_code(mdk_process_dispose(p))==9);
   CHECK(mdk_process_test_flags(p,0) & O_NONBLOCK);
   GC_gcollect(); int oldfd=mdk_process_test_fd(p,0);

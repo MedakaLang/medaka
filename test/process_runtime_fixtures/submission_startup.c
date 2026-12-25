@@ -46,7 +46,7 @@ int mdk_program_main(int argc, char **argv) {
   for (;;) {
     long long status = mdk_process_poll_exit(p);
     if (!ok(status)) return 5;
-    if (!(field(status, 1) & 1)) break;
+    if (field(status, 1) != mdk_none()) break;
     usleep(1000);
   }
   if (!ok(mdk_process_dispose(p))) return 6;

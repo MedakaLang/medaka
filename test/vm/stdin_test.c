@@ -22,8 +22,8 @@ static int string_is(mdk_vm_word value, const char *bytes, size_t length) {
     !memcmp((const unsigned char *)cell + MDK_STRING_BYTES_OFFSET, bytes, length);
 }
 static int some_string(mdk_vm_word value, const char *bytes, size_t length) {
-  mdk_vm_word *cell = mdk_vm_cell(value, 2);
-  return cell && cell[0] == MDK_TAG_SOME && string_is(cell[1], bytes, length);
+  /* A `Some` has no cell: the word is its payload's. */
+  return string_is(value, bytes, length);
 }
 static int invoke(const mdk_vm_extern *call, mdk_vm_word arg, mdk_vm_word *result) {
   return call && call->invoke(&arg, result, NULL);
@@ -49,7 +49,7 @@ static int lines_case(void) {
   const char middle[] = {'A', (char)0xc3, (char)0xa9, '\0', 'B'};
   if (!invoke(line, 1, &out) || !string_is(out, middle, sizeof(middle))) return 0;
   if (!invoke(optional, 1, &out) || !some_string(out, "tail", 4)) return 0;
-  if (!invoke(optional, 1, &out) || out != MDK_TAG_NONE * 2 + 1) return 0;
+  if (!invoke(optional, 1, &out) || out != MDK_NONE_WORD) return 0;
   if (!invoke(line, 1, &out) || !string_is(out, "", 0)) return 0;
   if (!invoke(all, 1, &out) || !string_is(out, "", 0)) return 0;
   if (!invoke(exact, 1, &out) || !some_string(out, "", 0) ||
@@ -65,7 +65,7 @@ static int exact_case(void) {
   const char znul[] = {'Z', '\0'};
   if (!invoke(exact, 9, &out) || !some_string(out, sushi, sizeof(sushi)) ||
       !invoke(exact, 5, &out) || !some_string(out, znul, sizeof(znul)) ||
-      !invoke(exact, 5, &out) || out != MDK_TAG_NONE * 2 + 1 ||
+      !invoke(exact, 5, &out) || out != MDK_NONE_WORD ||
       !invoke(all, 1, &out) || !string_is(out, "", 0)) return 0;
   return 1;
 }
