@@ -15,7 +15,8 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{
-  Decl(..), Loc(..), TyConOrigin(..), UseMember(..), UsePath(..)
+  Decl(..), Loc(..), Ns(..), TyConOrigin(..), UseMember(..), UsePath(..),
+  tabKeyOf
 }
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
@@ -38,11 +39,13 @@ import types.tc_test_support.{
   codesOf, fresh, messagesOf, placeholderMarkSets, shownOf
 }
 import support.ordmap.{omEmpty, omInsert}
+import support.util.{joinWith}
 import types.tc_types.{
-  DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), dynFor
+  DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), Polarity(..), dynFor
 }
 import types.tc_unify.{
   bindFrom,
+  builtinPolarities,
   enterLevel,
   exitLevel,
   freshVar,
@@ -676,3 +679,35 @@ test "the symmetry harness reads an accepted pair as one shared type and a refus
       PairRead { accepted = False, readings = ["Int", "Bool"] }
       (unifyPair (MCon "Int") (MCon "Bool") True),
   ]
+
+-- ── polarities of heads with no declaration ───────────────────────────────
+
+polarityWords : Option (List Polarity) -> String
+polarityWords None = "none"
+polarityWords (Some ps) =
+  joinWith
+    " "
+    (map
+      (p => match p
+        PCo => "co"
+        PContra => "contra"
+        PInv => "inv"
+        PPhantom => "phantom")
+      ps)
+
+test "only the language's own List and tuples have polarities without a declaration" =
+  expectEqual
+    ["co", "co co", "co co co", "none", "none", "none", "none", "none", "none"]
+    (map
+      (key => polarityWords (builtinPolarities key))
+      [
+        tabKeyOf NsType OriginBuiltin "List",
+        tabKeyOf NsType OriginBuiltin "__tuple2__",
+        tabKeyOf NsType OriginBuiltin "__tuple3__",
+        tabKeyOf NsType OriginBuiltin "Int",
+        tabKeyOf NsType (OriginModule "m") "List",
+        tabKeyOf NsType (OriginModule "m") "__tuple2__",
+        tabKeyOf NsType OriginUnresolved "List",
+        tabKeyOf NsIface OriginBuiltin "List",
+        tabKeyOf NsIface OriginBuiltin "__tuple2__",
+      ])

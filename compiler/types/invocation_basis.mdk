@@ -174,8 +174,8 @@ paramPolaritiesIn : List (TabKey, List Polarity) ->
   TabKey ->
   Option (List Polarity)
 paramPolaritiesIn tab key
-  | tabKeyEq key (tabKeyOf NsType OriginBuiltin "Ref") = Some [PInv]
-  | tabKeyEq key (tabKeyOf NsType OriginBuiltin "Array") = Some [PInv]
+  | tabKeyEq key refKey = Some [PInv]
+  | tabKeyEq key arrayKey = Some [PInv]
   | otherwise = lookupTab key tab
 
 -- `paramPolaritiesIn` over the table's name index (`dataParamPolarityIdxRef`):

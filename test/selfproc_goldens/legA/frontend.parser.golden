@@ -16,6 +16,8 @@ annotTy : ParserE <> Ty
 annotatedParamFail : PFail -> PFail
 annotatedParamMsg : String -> String
 appArg : Expr -> ParserE <> Expr
+appArgChain : Expr -> ParserE <> Expr
+appArgFor : Expr -> Token -> ParseContext -> Int -> PR Expr
 appArgR : Expr -> ParseContext -> Int -> PR Expr
 appArgStops : Token -> Bool
 appToParams : Expr -> Option (List Pat)
@@ -35,6 +37,7 @@ arrayFor : Token -> ParserE <> Expr
 arrayRangeAfter : Expr -> Bool -> ParserE <> Expr
 arrayRest : Expr -> Token -> ParserE <> Expr
 arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
+asAtOrElse : ParserE <> a -> ParserE <> a -> ParseContext -> Int -> PR a
 assignFromLhs : Int -> Expr -> Expr -> ParserE <> DoStmt
 assignOpt : Expr -> ParserE <> Expr
 assignTail : Expr -> ParserE <> Expr

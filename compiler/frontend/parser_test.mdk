@@ -6,7 +6,7 @@
 
 import frontend.ast.{
   Expr(..), Decl(..), Attr(..), Loc(..), Section(..), Pat(..), Arm(..), Lit(..),
-  RecPatField(..), DoStmt(..), patLoc, stripLocE
+  RecPatField(..), DoStmt(..), patLoc, stripLocE, unminted
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.parse_engine.{
@@ -43,7 +43,7 @@ import list.{replicate}
 import string as S
 import tools.fmt.{formatParsed, formatSource, formattedParseFault}
 import tools.codemod.{codemodSource}
-import ir.sexp.{programToSexp}
+import ir.sexp.{programToSexp, exprSexp, patSexp}
 
 -- The rendered message of a recoverable failure, or the marker text for any
 -- other outcome so a wrong outcome shows up in the assertion's diff.
@@ -2428,3 +2428,129 @@ test "a variant update's head may be an annotated or piped expression" =
       "P { p : T | a = 1 }",
       "P { p |> f | a = 1 }",
     ])
+
+-- ── Alternatives decided by the next token ───────────────────────────────
+-- An as-pattern, a tight negative literal and a deref each read on only after
+-- their own first tokens.  The parser asks for those tokens before it builds
+-- the alternative, and must answer as the alternation it stands for.
+
+ctxOf : String -> E.ParseContext
+ctxOf src =
+  let (toks, pairs) = tokenizeWithOffsetPairs src
+  E.newParseContext src (arrayFromList toks) (arrayFromList pairs)
+
+-- All a run at the first token of [src] leaves to read.
+runOn : (a -> String) ->
+  String ->
+  (E.ParseContext -> PR a) ->
+  (String, Int, (List (Int, Int), List (Int, Int, Int)), Int, Option (String, Int))
+runOn render src run =
+  let ctx = ctxOf src
+  let (answer, at) = match run ctx
+    POk x q => ("ok \{render x}", q)
+    PErr f q => (renderFail f, q)
+    PFatal f q => ("fatal: \{renderFail f}", q)
+  (
+    answer,
+    at,
+    E.contextCues ctx,
+    E.depthOf ctx,
+    map ((f, q) => (renderFail f, q)) (E.discardedBeyond ctx 0),
+  )
+
+-- [short] against [general] over each source, labelled by the source.
+sameOn : (a -> String) ->
+  List String ->
+  Parser a ->
+  Parser a ->
+  List (String, Expectation)
+sameOn render srcs general short =
+  map
+    (src => (
+      "`\{src}`",
+      expectEqual
+        (runOn render src (ctx => runPWith ctx general 0))
+        (runOn render src (ctx => runPWith ctx short 0)),
+    ))
+    srcs
+
+test "an expression atom answers as the alternation of an as-pattern and a postfix" =
+  expectEach
+    (sameOn
+      exprSexp
+      [
+        "x",
+        "x@y",
+        "x@(y, z)",
+        "x @ y",
+        "x@",
+        "x@)",
+        "x.y",
+        "x.",
+        "x[0]",
+        "x[",
+        "X",
+        "1",
+        "(x)",
+        "(x",
+        ")",
+        "",
+        "[x@y]",
+        "!x",
+        "-1",
+        "x y",
+      ]
+      (E.orElse P.parseAspatAt P.parsePostfix)
+      P.parseAspat)
+
+test "a parameter answers as the alternation of an as-pattern and a pattern atom" =
+  expectEach
+    (sameOn
+      patSexp
+      [
+        "x",
+        "x@y",
+        "x@(a, b)",
+        "x@",
+        "x@1",
+        "x @ y",
+        "_",
+        "(a, b)",
+        "(a",
+        "1",
+        "X",
+        ")",
+        "",
+      ]
+      (E.orElse P.parseParamAsPat P.parsePatAtom)
+      P.parseParamPat)
+
+test "an application argument answers as the chain of its three alternatives" =
+  let f = EVar "f"
+  let five = ENumLit 5 unminted "5"
+  expectEach
+    (flatMap
+      (head =>
+        sameOn
+          exprSexp
+          [
+            "x",
+            "x@y",
+            "-1",
+            "-1.5",
+            "- 1",
+            "-x",
+            "-",
+            "!r",
+            "!",
+            "!!r",
+            "!r.f",
+            "(a b)",
+            "(a",
+            "1",
+            "[",
+          ]
+          (P.appArgChain head)
+          (ParserE (ctx pos =>
+            P.appArgFor head (E.peekTok (E.contextTokens ctx) pos) ctx pos)))
+      [f, five])
