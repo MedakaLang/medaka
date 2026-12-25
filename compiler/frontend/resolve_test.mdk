@@ -1887,6 +1887,23 @@ test "clauses of different arity are an error in both orders, for every binder f
             """),
     ),
     (
+      "two impl methods, the clauses of one between the other's",
+      expectEqual
+        [arityMessage "pick" 2 1, arityMessage "drop" 1 2]
+        (arityMessages
+          """
+            interface P a where
+              pick : a -> Int -> Int
+              drop : a -> Int -> Int
+            impl P Int where
+              pick 0 y = y
+              drop 0 = y => y
+              pick x = y => 99
+              drop x y = y
+            main = 1
+            """),
+    ),
+    (
       "interface default, narrow clause second",
       expectEqual
         [arityMessage "pick" 2 1]

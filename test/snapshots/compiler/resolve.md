@@ -1,5 +1,5 @@
 # META
-source_lines=6978
+source_lines=6983
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -3515,17 +3515,22 @@ declClauseArityErrors _ = []
 
 implArityErrors : List ImplMethod -> List ResError
 implArityErrors ms =
+  let arities = implClauseArities ms
   flatMap
-    (n => clauseArityErrors n (implClauseArities n ms))
+    (n => clauseArityErrors n (optionOr [] (omLookup n arities)))
     (dedup (map implMethodName ms))
 
-implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
-implClauseArities n ms = filterMap (implClauseArity n) ms
-
-implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
-implClauseArity n (ImplMethod m ps body)
-  | m == n = Some (listLen ps, firstExprLoc body)
-  | otherwise = None
+-- Each method's clauses in source order.
+implClauseArities : List ImplMethod -> OrdMap (List (Int, Option Loc))
+implClauseArities ms =
+  fold
+    (acc (ImplMethod m ps body) =>
+      omInsert
+        m
+        ((listLen ps, firstExprLoc body) :: optionOr [] (omLookup m acc))
+        acc)
+    omEmpty
+    (reverseL ms)
 
 ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceDefaultArityErrors (IfaceMethod n _ (Some (MethodDefault cs)) mloc) =
@@ -7822,11 +7827,9 @@ stampOneModule mid answer prog =
 (DFunDef false "declClauseArityErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (EVar "ifaceDefaultArityErrors")) (EVar "methods")))
 (DFunDef false "declClauseArityErrors" (PWild) (EListLit))
 (DTypeSig false "implArityErrors" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "implArityErrors" ((PVar "ms")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "implClauseArities") (EVar "n")) (EVar "ms"))))) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "implMethodName")) (EVar "ms")))))
-(DTypeSig false "implClauseArities" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArities" ((PVar "n") (PVar "ms")) (EApp (EApp (EVar "filterMap") (EApp (EVar "implClauseArity") (EVar "n"))) (EVar "ms")))
-(DTypeSig false "implClauseArity" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArity" ((PVar "n") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "implArityErrors" ((PVar "ms")) (EBlock (DoLet false false (PVar "arities") (EApp (EVar "implClauseArities") (EVar "ms"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "arities")))))) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "implMethodName")) (EVar "ms")))))))
+(DTypeSig false "implClauseArities" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "implClauseArities" ((PVar "ms")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "ms"))))
 (DTypeSig false "ifaceDefaultArityErrors" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "ifaceDefaultArityErrors" ((PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "funClauseArity") (EVar "mloc"))) (EVar "cs"))))
 (DFunDef false "ifaceDefaultArityErrors" (PWild) (EListLit))
@@ -9587,11 +9590,9 @@ stampOneModule mid answer prog =
 (DFunDef false "declClauseArityErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceDefaultArityErrors")) (EVar "methods")))
 (DFunDef false "declClauseArityErrors" (PWild) (EListLit))
 (DTypeSig false "implArityErrors" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "implArityErrors" ((PVar "ms")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "implClauseArities") (EVar "n")) (EVar "ms"))))) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "implMethodName")) (EVar "ms")))))
-(DTypeSig false "implClauseArities" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArities" ((PVar "n") (PVar "ms")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "implClauseArity") (EVar "n"))) (EVar "ms")))
-(DTypeSig false "implClauseArity" (TyFun (TyCon "String") (TyFun (TyCon "ImplMethod") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "implClauseArity" ((PVar "n") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "implArityErrors" ((PVar "ms")) (EBlock (DoLet false false (PVar "arities") (EApp (EVar "implClauseArities") (EVar "ms"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "arities")))))) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "implMethodName")) (EVar "ms")))))))
+(DTypeSig false "implClauseArities" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "implClauseArities" ((PVar "ms")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PCon "ImplMethod" (PVar "m") (PVar "ps") (PVar "body"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "listLen") (EVar "ps")) (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc"))))) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "ms"))))
 (DTypeSig false "ifaceDefaultArityErrors" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "ifaceDefaultArityErrors" ((PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "cs"))) (PVar "mloc"))) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "funClauseArity") (EVar "mloc"))) (EVar "cs"))))
 (DFunDef false "ifaceDefaultArityErrors" (PWild) (EListLit))

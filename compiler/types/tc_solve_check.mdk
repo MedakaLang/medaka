@@ -642,7 +642,7 @@ finalizeNumBoundary dyn boundary =
           dyn
           defaultOwnerPolicy
           guard
-          boundary.nbDefaultObls
+          (numGoalsByVar boundary.nbDefaultObls)
           (unprotectedNumCandidates
             boundary.nbSurvivingIds
             boundary.nbDefaultObls)
@@ -743,26 +743,28 @@ handOffPartialVars mctx owner members goals =
     goals
 
 -- The member rule: ground each of [candidates] (`unprotectedNumCandidates` of [obls])
--- that [t] mentions outside its arguments.  A candidate grounded since they were read
+-- that [t] mentions outside its arguments.  [goals] is `numGoalsByVar` of those
+-- obligations.  A candidate grounded since they were read
 -- is in no type, so members may share one reading.
 defaultAmbiguousNumWith : DynCtx ->
   Option Int ->
   ArmedGuard ->
-  List UObligation ->
+  Map Int (Mono, Option Loc) ->
   List Int ->
   Mono ->
   Unit
-defaultAmbiguousNumWith dyn ownerPolicy guard obls candidates t =
-  let argIds = monoArgUnboundIds t
+defaultAmbiguousNumWith dyn ownerPolicy guard goals candidates t =
   let inT = monoUnboundIds t
-  groundNumVarsWith
-    dyn
-    ownerPolicy
-    guard
-    obls
-    (filterList
-      (id => containsI id inT && not (containsI id argIds))
-      candidates)
+  if isNonEmptyL inT then
+    let argIds = monoArgUnboundIds t
+    groundNumVarsWith
+      dyn
+      ownerPolicy
+      guard
+      goals
+      (filterList
+        (id => containsI id inT && not (containsI id argIds))
+        candidates)
 
 -- group-level defaulting: ground every unprotected Num-constrained var NOT reachable
 -- from the group's arguments (`groupArgUnboundIds`).  [monos] = the group's member
@@ -785,7 +787,7 @@ defaultGroupNumWith dyn ownerPolicy guard protectedIds obls monos =
     dyn
     ownerPolicy
     guard
-    obls
+    (numGoalsByVar obls)
     (filterList (id => not (containsI id argIds)) candidates)
 
 unprotectedNumCandidates : OrdMap Unit -> List UObligation -> List Int
@@ -963,7 +965,7 @@ defaultBodyLocalNumWith : DynCtx ->
   Unit
 defaultBodyLocalNumWith dyn ownerPolicy guard protectedIds obls =
   let candidates = unprotectedNumCandidates protectedIds obls
-  groundNumVarsWith dyn ownerPolicy guard obls candidates
+  groundNumVarsWith dyn ownerPolicy guard (numGoalsByVar obls) candidates
 
 -- per-binding defaulting: run the member rule on each placeholder mono
 defaultEachMemberWith : DynCtx ->
@@ -975,7 +977,11 @@ defaultEachMemberWith : DynCtx ->
   Unit
 defaultEachMemberWith dyn ownerPolicy guard protectedIds obls members =
   let candidates = unprotectedNumCandidates protectedIds obls
-  each (defaultAmbiguousNumWith dyn ownerPolicy guard obls candidates) members
+  if isNonEmptyL candidates then
+    let goals = numGoalsByVar obls
+    each
+      (defaultAmbiguousNumWith dyn ownerPolicy guard goals candidates)
+      members
 
 -- RETPOS soundness — ambiguous interface constraint (run≠build hole).
 -- A method obligation recorded inside a binding whose discriminating tyvar is
@@ -1187,16 +1193,16 @@ numDefaultOwnerAllows (Some level) m = match normalize m
 -- > numDefaultOwnerAllows (Some 6) (TVar (Ref (Unbound 91005 6)))
 -- True
 
--- Ground each id to Int by unifying the live var carrying it (found among [obls]'
--- Num operand monos — refs alias post-unify, grounding any grounds all), unless
+-- Ground each id to Int by unifying the live var carrying it (found among the Num
+-- operand monos of [goals], `numGoalsByVar` — refs alias post-unify, grounding any grounds all), unless
 -- D3 clause 3 withholds it.
 groundNumVarsWith : DynCtx ->
   Option Int ->
   ArmedGuard ->
-  List UObligation ->
+  Map Int (Mono, Option Loc) ->
   List Int ->
   Unit
-groundNumVarsWith dyn ownerPolicy guard obls xs0 = go xs0
+groundNumVarsWith dyn ownerPolicy guard goals xs0 = go xs0
   where
     go [] = ()
     go (id :: rest)
@@ -1204,9 +1210,9 @@ groundNumVarsWith dyn ownerPolicy guard obls xs0 = go xs0
         (intToString id)
         dyn.dcModule.mcGraph.graphRun.localAbs.lasQuantified.value = go rest
     go (id :: rest) =
-      match liveNumGoalOn id obls
+      match IdMap.get id goals
         Some (m, loc) =>
-          if numDefaultOwnerAllows ownerPolicy m then
+          if isUnboundVar id m && numDefaultOwnerAllows ownerPolicy m then
             groundOrWithhold (dynAtIfSome loc dyn) guard id m
         None => ()
       go rest
@@ -1231,6 +1237,26 @@ liveNumGoalOn id = findMap (o => do
   occ <- numOccurrence o
   m <- findTvarInMono occ id
   Some (m, o.loc))
+
+-- What `liveNumGoalOn` answers for each variable of [obls].  Grounding one variable
+-- leaves the entry of every other as it was; its own no longer names a free variable.
+numGoalsByVar : List UObligation -> Map Int (Mono, Option Loc)
+numGoalsByVar obls =
+  fold
+    (acc o => match numOccurrence o
+      None => acc
+      Some occ =>
+        fold
+          (m cell => IdMap.insert (tyvarId cell) (TVar cell, o.loc) m)
+          acc
+          (monoVarCells occ))
+    Map.empty
+    (reverse obls)
+
+isUnboundVar : Int -> Mono -> Bool
+isUnboundVar id m = match normalize m
+  TVar cell => tyvarId cell == id
+  _ => False
 
 numOccurrence : UObligation -> Option Mono
 numOccurrence o = match o.oblProj

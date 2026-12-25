@@ -26,7 +26,7 @@ inferPatRng : ModuleCtx -> Option Loc -> Lit -> Lit -> (Mono, List (String, Sche
 inferPatTuple : TcEnv -> List Pat -> (Mono, List (String, Scheme))
 inferPats : TcEnv -> List Pat -> (List Mono, List (String, Scheme))
 inferPatsNode : TcEnv -> List Pat -> (List Mono, List (String, Scheme))
-inferRecPatField : TcEnv -> String -> List (String, Mono) -> RecPatField -> List (String, Scheme)
+inferRecPatField : TcEnv -> String -> Map String Mono -> RecPatField -> List (String, Scheme)
 inferRecPatFieldWith : TcEnv -> Mono -> String -> BinderId -> Option Pat -> List (String, Scheme)
 inferRecPatFields : TcEnv -> String -> List (String, Mono) -> List RecPatField -> List (String, Scheme)
 inferU64LitPat : ModuleCtx -> Option Loc -> Int -> Int -> (Mono, List (String, Scheme))
