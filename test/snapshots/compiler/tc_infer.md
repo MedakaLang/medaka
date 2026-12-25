@@ -1,5 +1,5 @@
 # META
-source_lines=3581
+source_lines=3580
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -373,7 +373,6 @@ import map.{Map}
 import support.util.{
   allList,
   anyList,
-  contains,
   isEmptyL,
   joinWith,
   listLen,
@@ -3618,7 +3617,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "headKey" false) (mem "isKeyedPat" false) (mem "noteHeadCtor" false) (mem "oGetCtors" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "respelledWitness" false) (mem "unreachableAlts" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
@@ -4214,7 +4213,7 @@ peelOntoParams env (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "headKey" false) (mem "isKeyedPat" false) (mem "noteHeadCtor" false) (mem "oGetCtors" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "respelledWitness" false) (mem "unreachableAlts" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
