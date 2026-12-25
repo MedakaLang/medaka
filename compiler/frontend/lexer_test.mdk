@@ -22,6 +22,13 @@ test "ordinary interpolated control character and spans" =
     expectEqual [(0, 8), (8, 9), (10, 11), (11, 11), (11, 11)] spans,
   ]
 
+test "an unclosed backtick's span ends with the source" =
+  let spansOf src = snd (tokenizeWithOffsetPairs src)
+  expectAll [
+    expectEqual [(0, 1), (1, 1), (1, 1)] (spansOf "`"),
+    expectEqual [(0, 1), (2, 5), (5, 5), (5, 5)] (spansOf "a `bc"),
+  ]
+
 test "triple interpolation dedents together" =
   let (tokens, spans) =
     tokenizeWithOffsetPairs "\"\"\"\n  a \\{1}\n  b\n  \"\"\""
