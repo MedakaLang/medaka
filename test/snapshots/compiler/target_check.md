@@ -1,5 +1,5 @@
 # META
-source_lines=1208
+source_lines=1195
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -74,7 +74,7 @@ import types.repr.{Scheme}
 import types.typecheck.{checkedFfiExternTypeNames}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
-import tools.check_policy.{TargetInputs(..), effectRoute}
+import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
 import types.tc_types.{DriveOutputs(..)}
 import driver.diagnostics.{
   Diag(..),
@@ -562,19 +562,6 @@ performedAtoms (TyFun _ result) = performedAtoms result
 performedAtoms (TyEffect atoms _ t) = atoms ++ performedAtoms t
 performedAtoms (TyConstrained _ t) = performedAtoms t
 performedAtoms _ = []
-
--- A refused label the file names under `[package.capabilities]` and grants
--- nowhere: the output of `medaka manifest` handed over as a policy.
-declaredText : RunPolicy -> List FrozenAtom -> String
-declaredText policy refused =
-  let ungranted a =
-    policyKey policy a == None
-      && (contains a.label policy.declared
-        || contains (qualifiedLabel a) policy.declared)
-  match dedup (map (a => a.label) (filter ungranted refused))
-    [] => ""
-    named =>
-      "; `[package.capabilities]` names \{joinWith ", " named}, and that table states what a program needs: a policy grants under `[agent.capabilities]`"
 
 -- What the policy says of the refused effects: its entries for them, and the
 -- labels it has none for.
@@ -1232,7 +1219,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectRoute" false))))
+(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
@@ -1323,8 +1310,6 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DFunDef false "performedAtoms" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EVar "atoms") (EApp (EVar "performedAtoms") (EVar "t"))))
 (DFunDef false "performedAtoms" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "performedAtoms") (EVar "t")))
 (DFunDef false "performedAtoms" (PWild) (EListLit))
-(DTypeSig false "declaredText" (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyCon "String"))))
-(DFunDef false "declaredText" ((PVar "policy") (PVar "refused")) (EBlock (DoLet false true (PVar "ungranted") (ELam ((PVar "a")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "a")) (EVar "None")) (EBinOp "||" (EApp (EApp (EVar "contains") (EFieldAccess (EVar "a") "label")) (EFieldAccess (EVar "policy") "declared")) (EApp (EApp (EVar "contains") (EApp (EVar "qualifiedLabel") (EVar "a"))) (EFieldAccess (EVar "policy") "declared")))))) (DoExpr (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "label"))) (EApp (EApp (EVar "filter") (EVar "ungranted")) (EVar "refused")))) (arm (PList) () (ELit (LString ""))) (arm (PVar "named") () (EBinOp "++" (EBinOp "++" (ELit (LString "; `[package.capabilities]` names ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ", and that table states what a program needs: a policy grants under `[agent.capabilities]`"))))))))
 (DTypeSig false "grantedText" (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyCon "String"))))
 (DFunDef false "grantedText" ((PVar "policy") (PVar "refused")) (EBlock (DoLet false false (PVar "grants") (EMatch (EApp (EApp (EVar "grantsUsed") (EVar "policy")) (EVar "refused")) (arm (PList) () (EListLit)) (arm (PVar "held") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "grants ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "held")))) (ELit (LString ""))))))) (DoLet false false (PVar "ungranted") (EApp (EApp (EVar "filter") (ELam ((PVar "a")) (EBinOp "==" (EApp (EApp (EVar "entryCount") (EVar "policy")) (EVar "a")) (ELit (LInt 0))))) (EVar "refused"))) (DoLet false true (PVar "labelsOf") (ELam ((PVar "atoms")) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "label"))) (EVar "atoms"))))) (DoLet false false (PTuple (PVar "emptied") (PVar "absent")) (EApp (EApp (EVar "partition") (ELam ((PVar "a")) (EApp (EVar "isSome") (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "a"))))) (EVar "ungranted"))) (DoLet false false (PVar "lacks") (EMatch (EApp (EVar "labelsOf") (EVar "absent")) (arm (PList) () (EListLit)) (arm (PVar "named") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "has no entry for ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ""))))))) (DoLet false false (PVar "empties") (EMatch (EApp (EVar "labelsOf") (EVar "emptied")) (arm (PList) () (EListLit)) (arm (PVar "named") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "grants no value of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ""))))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EBinOp "++" (EBinOp "++" (EVar "grants") (EVar "empties")) (EVar "lacks"))))) (ELit (LString ""))))))
 (DTypeSig false "grantsUsed" (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -1484,7 +1469,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectRoute" false))))
+(DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
@@ -1575,8 +1560,6 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DFunDef false "performedAtoms" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EVar "atoms") (EApp (EVar "performedAtoms") (EVar "t"))))
 (DFunDef false "performedAtoms" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "performedAtoms") (EVar "t")))
 (DFunDef false "performedAtoms" (PWild) (EListLit))
-(DTypeSig false "declaredText" (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyCon "String"))))
-(DFunDef false "declaredText" ((PVar "policy") (PVar "refused")) (EBlock (DoLet false true (PVar "ungranted") (ELam ((PVar "a")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "a")) (EVar "None")) (EBinOp "||" (EApp (EApp (EVar "contains") (EFieldAccess (EVar "a") "label")) (EFieldAccess (EVar "policy") "declared")) (EApp (EApp (EVar "contains") (EApp (EVar "qualifiedLabel") (EVar "a"))) (EFieldAccess (EVar "policy") "declared")))))) (DoExpr (EMatch (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "label"))) (EApp (EApp (EMethodRef "filter") (EVar "ungranted")) (EVar "refused")))) (arm (PList) () (ELit (LString ""))) (arm (PVar "named") () (EBinOp "++" (EBinOp "++" (ELit (LString "; `[package.capabilities]` names ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ", and that table states what a program needs: a policy grants under `[agent.capabilities]`"))))))))
 (DTypeSig false "grantedText" (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyCon "String"))))
 (DFunDef false "grantedText" ((PVar "policy") (PVar "refused")) (EBlock (DoLet false false (PVar "grants") (EMatch (EApp (EApp (EVar "grantsUsed") (EVar "policy")) (EVar "refused")) (arm (PList) () (EListLit)) (arm (PVar "held") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "grants ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "held")))) (ELit (LString ""))))))) (DoLet false false (PVar "ungranted") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "a")) (EBinOp "==" (EApp (EApp (EVar "entryCount") (EVar "policy")) (EVar "a")) (ELit (LInt 0))))) (EVar "refused"))) (DoLet false true (PVar "labelsOf") (ELam ((PVar "atoms")) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (EFieldAccess (EVar "a") "label"))) (EVar "atoms"))))) (DoLet false false (PTuple (PVar "emptied") (PVar "absent")) (EApp (EApp (EVar "partition") (ELam ((PVar "a")) (EApp (EVar "isSome") (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "a"))))) (EVar "ungranted"))) (DoLet false false (PVar "lacks") (EMatch (EApp (EVar "labelsOf") (EVar "absent")) (arm (PList) () (EListLit)) (arm (PVar "named") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "has no entry for ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ""))))))) (DoLet false false (PVar "empties") (EMatch (EApp (EVar "labelsOf") (EVar "emptied")) (arm (PList) () (EListLit)) (arm (PVar "named") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "grants no value of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ""))))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EBinOp "++" (EBinOp "++" (EVar "grants") (EVar "empties")) (EVar "lacks"))))) (ELit (LString ""))))))
 (DTypeSig false "grantsUsed" (TyFun (TyCon "RunPolicy") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyCon "String")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=933
+source_lines=949
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -82,19 +82,35 @@ public export data RunPolicy = RunPolicy {
 -- The policy the text of [file] states, or why it states none.
 export
 readPolicy : String -> String -> Result String RunPolicy
-readPolicy file text = match parseKeepingRepeats text
+readPolicy file text = match policyOf file identity text
   Err reason => Err "\{file}: \{reason}"
-  Ok (Toml rows) => match grantsOf rows
-    Err reason => Err "\{file}: \{reason}"
-    -- `grantsOf` says a repeated grant in a policy's words; whatever else the
-    -- document defines twice, a table's header included, `parse` refuses.
-    Ok grants => match parse text
-      Err reason => Err "\{file}: \{reason}"
-      Ok _ => Ok RunPolicy {
-        file = file,
-        grants = M.entries grants,
-        declared = declaredLabels rows,
-      }
+  Ok policy => Ok policy
+
+-- The policy whose `[agent.capabilities]` holds the lines of [text], which
+-- open no table of their own: what `check-policy --allow` states an entry at
+-- a time.  A line number in the reason counts the lines of [text].
+export
+readGrantLines : String -> Result String RunPolicy
+readGrantLines = policyOf "--allow" (key => "agent.capabilities.\{key}")
+
+-- The policy of the document [text], each of whose keys stands at [place].
+policyOf : String -> (String -> String) -> String -> Result String RunPolicy
+policyOf file place text = do
+  document <- parseKeepingRepeats text
+  let rows = placedRows place document
+  grants <- grantsOf rows
+  -- `grantsOf` says a repeated grant in a policy's words; whatever else the
+  -- document defines twice, a table's header included, `parse` refuses.
+  _ <- parse text
+  Ok RunPolicy {
+    file = file,
+    grants = M.entries grants,
+    declared = declaredLabels rows,
+  }
+
+placedRows : (String -> String) -> Toml -> List (String, TomlValue)
+placedRows place (Toml written) =
+  map ((key, value) => (place key, value)) written
 
 -- The labels [rows] name under `[package.capabilities]`, in the file's order.
 declaredLabels : List (String, TomlValue) -> List String
@@ -962,7 +978,13 @@ hostRemark pattern =
 (DImpl true "Eq" ((TyCon "RunPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) (PRec "RunPolicy" ((rf "file" (PVar "$der$b0")) (rf "grants" (PVar "$der$b1")) (rf "declared" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "RunPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunPolicy {")) (ELit (LString " file = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grants = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", declared = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DTypeSig true "readPolicy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy")))))
-(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))))
+(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EApp (EApp (EVar "policyOf") (EVar "file")) (EVar "identity")) (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EVar "Ok") (EVar "policy")))))
+(DTypeSig true "readGrantLines" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
+(DFunDef false "readGrantLines" () (EApp (EApp (EVar "policyOf") (ELit (LString "--allow"))) (ELam ((PVar "key")) (EBinOp "++" (EBinOp "++" (ELit (LString "agent.capabilities.")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))))
+(DTypeSig false "policyOf" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))))
+(DFunDef false "policyOf" ((PVar "file") (PVar "place") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseKeepingRepeats") (EVar "text"))) (ELam ((PVar "document")) (ELet false (PVar "rows") (EApp (EApp (EVar "placedRows") (EVar "place")) (EVar "document")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantsOf") (EVar "rows"))) (ELam ((PVar "grants")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parse") (EVar "text"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows"))))))))))))))
+(DTypeSig false "placedRows" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Toml") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))))))
+(DFunDef false "placedRows" ((PVar "place") (PCon "Toml" (PVar "written"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "key") (PVar "value"))) (ETuple (EApp (EVar "place") (EVar "key")) (EVar "value")))) (EVar "written")))
 (DTypeSig false "declaredLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "unique") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
 (DTypeSig false "grantsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")))))
@@ -1152,7 +1174,13 @@ hostRemark pattern =
 (DImpl true "Eq" ((TyCon "RunPolicy")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) (PRec "RunPolicy" ((rf "file" (PVar "$der$b0")) (rf "grants" (PVar "$der$b1")) (rf "declared" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "RunPolicy")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "RunPolicy" ((rf "file" (PVar "$der$a0")) (rf "grants" (PVar "$der$a1")) (rf "declared" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RunPolicy {")) (ELit (LString " file = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grants = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", declared = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DTypeSig true "readPolicy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy")))))
-(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "grantsOf") (EVar "rows")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "grants")) () (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows")))))))))))))
+(DFunDef false "readPolicy" ((PVar "file") (PVar "text")) (EMatch (EApp (EApp (EApp (EVar "policyOf") (EVar "file")) (EVar "identity")) (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EVar "Ok") (EVar "policy")))))
+(DTypeSig true "readGrantLines" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
+(DFunDef false "readGrantLines" () (EApp (EApp (EVar "policyOf") (ELit (LString "--allow"))) (ELam ((PVar "key")) (EBinOp "++" (EBinOp "++" (ELit (LString "agent.capabilities.")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))))
+(DTypeSig false "policyOf" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))))
+(DFunDef false "policyOf" ((PVar "file") (PVar "place") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseKeepingRepeats") (EVar "text"))) (ELam ((PVar "document")) (ELet false (PVar "rows") (EApp (EApp (EVar "placedRows") (EVar "place")) (EVar "document")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "grantsOf") (EVar "rows"))) (ELam ((PVar "grants")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parse") (EVar "text"))) (ELam (PWild) (EApp (EVar "Ok") (ERecordCreate "RunPolicy" ((fa "file" (EVar "file")) (fa "grants" (EApp (EVar "M.entries") (EVar "grants"))) (fa "declared" (EApp (EVar "declaredLabels") (EVar "rows"))))))))))))))
+(DTypeSig false "placedRows" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Toml") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))))))
+(DFunDef false "placedRows" ((PVar "place") (PCon "Toml" (PVar "written"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "key") (PVar "value"))) (ETuple (EApp (EVar "place") (EVar "key")) (EVar "value")))) (EVar "written")))
 (DTypeSig false "declaredLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredLabels" ((PVar "rows")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "key") PWild)) (EMatch (EApp (EVar "keySegments") (EVar "key")) (arm (PCons (PLit (LString "package")) (PCons (PLit (LString "capabilities")) (PCons (PVar "label") PWild))) () (EApp (EVar "Some") (EVar "label"))) (arm PWild () (EVar "None"))))) (EVar "rows"))))
 (DTypeSig false "grantsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")))))

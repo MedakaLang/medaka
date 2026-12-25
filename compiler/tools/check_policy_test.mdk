@@ -115,18 +115,25 @@ test "--allow reads a value as a manifest writes it" = expectAll
       (Ok ["m.Store \"a/*\"", "Stdout"])
       (allowed "\"m.Store\" = \"a/*\",Stdout"),
     expectEqual
-      (Ok ["back\\slash.Store \"a/*\""])
+      (Ok ["\"back\\\\slash.Store\" \"a/*\""])
       (allowed "\"back\\\\slash.Store\" = \"a/*\""),
     expectEqual (Ok ["m.Store", "Stdout"]) (allowed "\"m.Store\",Stdout"),
-    -- Under a quoted key `true` is the manifest's whole label; under a bare
-    -- one it is the element of that name.
+    -- Under a quoted key `true` is the file's whole label; under a bare one it
+    -- is the element of that name.
     expectEqual
       (Ok ["m.Store", "Exec \"true\""])
       (allowed "\"m.Store\" = true,Exec=true"),
     expectEqual (Ok ["m.Store \"a/*\""]) (allowed "m.Store = \"a/*\""),
+    -- An entry under a quoted key is the file's line whole: `--allow`'s own
+    -- short values are not read there.
     expectEqual
       (Ok ["Web Host=\"a/*\" Method={\"GET\"}", "Env {\"A\", \"B\"}"])
-      (allowed "\"Web\"=Host=\"a/*\";Method={GET},\"Env\"={A,B}"),
+      (allowed
+        "\"Web\" = { Host = \"a/*\", Method = [\"GET\"] },\"Env\" = [\"A\", \"B\"]"),
+    expectErrContains
+      "unsupported value for key 'Web'"
+      (allowed "\"Web\"=Host=\"a/*\";Method={GET}"),
+    expectErrContains "policy entry '\"Env\"={A,B}'" (allowed "\"Env\"={A,B}"),
     -- A table inside an axis is no table of axes, under any key.
     expectErrContains
       "has a table inside it"
@@ -229,7 +236,7 @@ test "--allow's own forms say a line of a policy file, read by its reader" = exp
     expectEqual (Ok ["Store \"x,*,y\""]) (allowed "Store={\"x,*,y\"}"),
     expectEqual (Ok ["Store \"a\\\\b\""]) (allowed "Store={\"a\\\\b\"}"),
     expectEqual (Ok ["Web Host=\"x,*,y\""]) (allowed "Web=Host={\"x,*,y\"}"),
-    expectEqual (Ok ["m.Store \"b\""]) (allowed "\"m.\\u0053tore\"=b"),
+    expectEqual (Ok ["m.Store \"b\""]) (allowed "\"m.\\u0053tore\"=\"b\""),
     -- Spaces around a member, an axis and its value are not part of them.
     expectEqual
       (Ok ["Store \"b\"", "Store \"a/1\""])
@@ -263,4 +270,61 @@ test "--allow's own forms say a line of a policy file, read by its reader" = exp
     expectErrContains
       "write each value as a table of its axis"
       (allowed "Web=Host=b,Web=a.com"),
+  ]
+
+test "--allow and the policy file's reader agree on what is quoted, blank and a key" = expectAll
+  [
+    -- A single-quoted key holding a `"` would open a string for the split at
+    -- commas and none for the file's reader, whose comment then hid `, Exec`.
+    expectErrContains
+      "a single-quoted key or string is not read"
+      (allowed "Foo = [{ '}}x\"' = true }] # \", Exec"),
+    expectErrContains
+      "a single-quoted key or string is not read"
+      (allowed "Foo = true\n'X\"' = true # \", Exec"),
+    expectErrContains
+      "a `#` comment is not read"
+      (allowed "Foo = true\nBar = true # \"\n\", Exec"),
+    -- An entry that opens with a double quote is the file's line as written.
+    expectErrContains "grants nothing" (allowed "\"Store\" = false"),
+    expectErrContains "is granted a number" (allowed "\"Store\" = 5"),
+    expectErrContains "unsupported value" (allowed "\"Store\" = x"),
+    expectEqual (Ok ["\"Stdin, Exec\""]) (allowed "\"Stdin, Exec\""),
+    expectErrContains "policy entry '\"Store\" x'" (allowed "\"Store\" x"),
+    -- Only the blanks the file trims are trimmed.
+    expectErrContains "is no label" (allowed "\u{a0}Store=a"),
+    expectErrContains
+      "trailing content after value"
+      (allowed "Store = \"a/1\"\u{a0}"),
+    expectEqual
+      (Ok ["Store \"b\"", "Store \"a/1\""])
+      (allowed "Store =\t[\"b\", \"a/1\"]"),
+    -- A closing bracket that closes nothing is a character of its member.
+    expectEqual
+      (Ok ["Store \"b]\"", "Store \"a/1\"", "Stdout"])
+      (allowed "Store={b],a/1},Stdout"),
+    -- A key that is no label is shown in quotes, not as two grants.
+    expectEqual
+      (Ok ["Stdout", "\"Stdin, Exec\""])
+      (allowed "Stdout,\"Stdin, Exec\" = true"),
+    -- An entry that opens a table is a policy file whole, and one that does
+    -- not numbers its own lines.
+    expectEqual
+      (Ok ["Store \"a/1\""])
+      (allowed "[agent.capabilities]\nStore = \"a/1\""),
+    expectEqual
+      (Ok ["Web Host=\"a.com\""])
+      (allowed "[agent.capabilities.Web]\nHost = \"a.com\""),
+    expectErrContains "line 2: " (allowed "Foo = true\nStore = a/1"),
+    expectEqual
+      (Ok ["Exec", "Stdout"])
+      (map
+        (policy => policy.declared)
+        (parsePolicy "[package.capabilities]\nExec = \"git\"\nStdout = true")),
+    -- Two entries that each open the table of one label grant what either
+    -- grants, as two entries of any other form do.
+    expectEqual
+      (Ok ["Web Host=\"a.com\"", "Web Method={\"GET\"}"])
+      (allowed
+        "[agent.capabilities.Web]\nHost = \"a.com\",[agent.capabilities.Web]\nMethod = [\"GET\"]"),
   ]

@@ -665,6 +665,15 @@ main = stored ()
   ),
 ]
 
+gitUser : String
+gitUser =
+  """
+act : Unit -> <Exec "git", Stdout> Unit
+act () = println "ran"
+
+main = act ()
+"""
+
 bigTable : String
 bigTable =
   """
@@ -936,6 +945,54 @@ test "diff_compiler_check_policy: --allow's own forms are read as a policy file'
       verdictOfModules storeUser "cp_one" "Stdout,Store \"a\"" 1 [
         "rejected.", "is no label"
       ],
+    ),
+    (
+      "a quote in a single-quoted key hides no comment, and the comment no entry",
+      verdictOf
+        "git_user"
+        gitUser
+        "Stdout,Foo = [{ '}}x\"' = true }] # \", Exec"
+        1
+        ["rejected.", "a single-quoted key or string is not read"],
+    ),
+    (
+      "the same over two lines",
+      verdictOf
+        "git_user"
+        gitUser
+        "Stdout,Foo = true\n'X\"' = true # \", Exec"
+        1
+        ["rejected.", "a single-quoted key or string is not read"],
+    ),
+    (
+      "under a quoted key a value the file refuses is refused",
+      verdictOfModules storeUser "cp_one" "Stdout,\"Store\" = false" 1 [
+        "rejected.", "grants nothing"
+      ],
+    ),
+    (
+      "a key holding a comma is shown as one key",
+      verdictOf "git_user" gitUser "Stdout,\"Stdin, Exec\" = true" 1 [
+        "rejected.", "{Stdout, \"Stdin, Exec\"}"
+      ],
+    ),
+    (
+      "a policy file pasted whole is read as that file",
+      verdictOf
+        "git_user"
+        gitUser
+        "[agent.capabilities]\nStdout = true\nExec = \"git\""
+        0
+        ["accepted."],
+    ),
+    (
+      "a manifest pasted whole is refused with the run's reason",
+      verdictOf
+        "git_user"
+        gitUser
+        "[package.capabilities]\nExec = \"git\"\nStdout = true"
+        1
+        ["rejected.", "that table states what a program needs"],
     ),
   ]
 
