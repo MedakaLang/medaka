@@ -17,6 +17,8 @@ import test.{
   expectSatisfies,
   Expectation,
   expectAll,
+  expectAtLeast,
+  expectEach,
   expectEqual,
   expectFalse,
   expectTrue,
@@ -42,16 +44,18 @@ import frontend.ast.{
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
+import ir.sexp.{exprSexp, patSexp}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_grants.{clausesOf}
-import types.tc_env.{addCtor, envFor}
+import types.tc_env.{addCtor, envFor, funDefs}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,
   checkLetGroupCycles,
   checkLetRecDecls,
   checkRecBindNonFunction,
+  clausesNamed,
   constraintVarIfaceMonos,
   declRefNames,
   depGraphMap,
@@ -91,7 +95,7 @@ import support.ordmap.{omEmpty, omKeys, omLookup}
 import map as IdMap
 import support.util.{contains, listLen}
 import list.{findIndex, range, reverse, sort, zip}
-import string.{split}
+import string.{join, split}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -1009,3 +1013,48 @@ impl Q (List a) requires T a where
   q _ = 0
 """
       2)
+
+clauseText : (List Pat, Expr) -> String
+clauseText (pats, body) =
+  join " = " [join " " (map patSexp pats), exprSexp body]
+
+-- Declarations that give `f` clauses in every shape `funDefs` reads: plain, under
+-- an attribute, and in a `let` group, alone and beside another binding.
+clauseDecls : List Decl
+clauseDecls =
+  parse
+      """
+f 0 = 1
+g x = x
+f n = n
+let rec f m = g m
+let rec h a = a
+@noinline
+f k = k
+"""
+    ++ [
+      DLetGroup False [
+        LetBind "h" [FunClause [pvar "b"] (EVar "b")] at noBinderId,
+        LetBind
+          "f"
+          [FunClause [pvar "c"] (EVar "c"), FunClause [pvar "d"] (EVar "g")]
+          at
+          noBinderId,
+      ],
+    ]
+
+test "a name's clauses are the ones funDefs lists for it, in order" =
+  let listed name =
+    map (snd >> clauseText) (filter (d => fst d == name) (funDefs clauseDecls))
+  expectAll [
+    expectAtLeast 6 (listLen (listed "f")),
+    expectEach
+      (map
+        (name => (
+          name,
+          expectEqual
+            (listed name)
+            (map clauseText (clausesNamed name clauseDecls)),
+        ))
+        ["f", "g", "h", "k"]),
+  ]

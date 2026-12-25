@@ -2099,6 +2099,15 @@ headTyconMono t = match headMonoNode t
   TFun _ _ _ => Some (headKeyOfCon OriginBuiltin funHeadTag)
   _ => None
 
+-- Whether `headTyconMono` answers for [t], asked without the key it would build.
+export
+hasHeadTycon : Mono -> Bool
+hasHeadTycon t = match headMonoNode t
+  TCon _ _ => True
+  TRigid _ => True
+  TFun _ _ _ => True
+  _ => False
+
 -- The NOMINAL head projection: the name of the declared type constructor, or the
 -- rigid, at the head.  It answers a different question from `headTyconMono`, which is
 -- CONSTRUCTED (can an instance head key, select or reduce this type?): an arrow is a
@@ -2233,7 +2242,7 @@ stripTyConstraints t = t
 export
 allConcreteHeads : List Mono -> Bool
 allConcreteHeads [] = True
-allConcreteHeads (m :: rest) = isSome (headTyconMono m) && allConcreteHeads rest
+allConcreteHeads (m :: rest) = hasHeadTycon m && allConcreteHeads rest
 
 -- every row cell's id reachable in a head type — `impl I (Async e)` carries
 -- its `e` as a `TEff` argument of the head application.
@@ -2390,7 +2399,7 @@ monoHeadIsDecl m = match headTyconMono m
 -- (`goalAnsweredBy`), not by this.
 export
 anyConcreteHead : List Mono -> Bool
-anyConcreteHead args = anyListM (m => isSome (headTyconMono m)) args
+anyConcreteHead args = anyListM hasHeadTycon args
 
 export
 schemeIds : Scheme -> List Int

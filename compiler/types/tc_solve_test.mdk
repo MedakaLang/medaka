@@ -33,7 +33,7 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys}
 import support.util.{joinNl, listLen}
 import types.tc_solve.{
   builtinClassPresent,
-  collectByParam,
+  dispatchMonoAt,
   enclosingVarIds,
   goalKindName,
   goalKindTag,
@@ -59,13 +59,12 @@ import types.tc_solve.{
   outerRigidIds,
   predicateSlotKnownArgs,
   returnPosMethodNames,
-  walkDispatch,
   walkGoalJudged,
   walkGoalSame,
 }
 import types.tc_solve_entail.{reqWalkSeed}
 import list.{unique, sort}
-import types.tc_mono.{tconBuiltin}
+import types.tc_mono.{tconBuiltin, tupleMono}
 import types.tc_test_support.{
   boolM, fresh, ifaceOf, intM, oblOver, sigsOf, varM
 }
@@ -242,33 +241,105 @@ test "a goal's variables are all held when every one is in the rigid set" =
     ("no goal", expectTrue (goalVarsAllHeld rigid [])),
   ]
 
-test "collectByParam gives one mono per parameter in declaration order, and none when one has no binding" = expectAll
-  [
-    expectEqual
-      ["Int", "Bool"]
-      (map ppMono (collectByParam ["a", "b"] [("b", boolM), ("a", intM)])),
-    expectEqual [] (map ppMono (collectByParam ["a", "b"] [("a", intM)])),
-    expectEqual [] (map ppMono (collectByParam ["a"] [])),
-  ]
-
--- The (parameter, type) bindings of [src]'s signature walked against [occurrence].
-walked : List String -> String -> Mono -> List (List (String, String))
-walked params src occurrence =
+-- What [occurrence] has where each signature of [src] first names [param].
+firstNamed : String -> String -> Mono -> List String
+firstNamed param src occurrence =
   map
-    (t => map (p => (fst p, ppMono (snd p))) (walkDispatch params t occurrence))
+    (t => match dispatchMonoAt param t occurrence
+      Some m => ppMono m
+      None => "none")
     (sigsOf (parse src))
 
-test "walkDispatch binds the interface parameter wherever the declared type has it" =
+test "a dispatch type is read where the declared type first names the parameter" =
   let occurrence = TFun boolM pureRow (TApp intM boolM)
-  expectAll [
-    expectEqual [[("a", "Bool")]] (walked ["a"] "x : a -> Box b" occurrence),
-    expectEqual [[]] (walked ["z"] "x : a -> Int" occurrence),
-    expectEqual [[]] (walked ["a"] "x : a -> Int" intM),
+  let pair = tupleMono [intM, boolM]
+  expectEach [
+    (
+      "in the argument",
+      expectEqual ["Bool"] (firstNamed "a" "x : a -> Box b" occurrence),
+    ),
+    (
+      "under an application",
+      expectEqual ["Bool"] (firstNamed "b" "x : a -> Box b" occurrence),
+    ),
+    (
+      "at the head of an application",
+      expectEqual ["Int"] (firstNamed "f" "x : a -> f b" occurrence),
+    ),
+    (
+      "the first of two positions",
+      expectEqual
+        ["Bool"]
+        (firstNamed "a" "x : a -> f a" (TFun boolM pureRow (TApp intM intM))),
+    ),
+    (
+      "the result when the argument has none",
+      expectEqual ["Int"] (firstNamed "f" "x : Bool -> f a" occurrence),
+    ),
+    (
+      "through a named binder",
+      expectEqual ["Bool"] (firstNamed "a" "x : (n : a) -> Box b" occurrence),
+    ),
+    (
+      "inside a tuple",
+      expectEqual
+        ["Bool"]
+        (firstNamed "a" "x : (Int, a) -> Int" (TFun pair pureRow intM)),
+    ),
+    (
+      "the first of a tuple's positions",
+      expectEqual
+        ["Int"]
+        (firstNamed "a" "x : (a, a) -> Int" (TFun pair pureRow intM)),
+    ),
+    (
+      "a parameter the type never names",
+      expectEqual ["none"] (firstNamed "z" "x : a -> Int" occurrence),
+    ),
+    (
+      "a shape the occurrence lacks",
+      expectEqual ["none"] (firstNamed "a" "x : a -> Int" intM),
+    ),
+    (
+      "a tuple the occurrence lacks",
+      expectEqual ["none"] (firstNamed "a" "x : (Int, a) -> Int" occurrence),
+    ),
   ]
 
-test "walkDispatch binds the interface parameter through a named binder" =
-  let occurrence = TFun boolM pureRow (TApp intM boolM)
-  expectEqual [[("a", "Bool")]] (walked ["a"] "x : (n : a) -> Box b" occurrence)
+-- The dispatch types of `x : b -> a` at `Bool -> Int`, for [params] and [omitted].
+dispatchedAt : List String -> List (String, Mono) -> List (List String)
+dispatchedAt params omitted =
+  map
+    (t =>
+      map
+        ppMono
+        (occurrenceDispatchMonos params t (TFun boolM pureRow intM) omitted))
+    (sigsOf (parse "x : b -> a"))
+
+test "dispatch types come one per parameter in declaration order, and none when one parameter has no type" = expectEach
+  [
+    (
+      "declaration order",
+      expectEqual [["Int", "Bool"]] (dispatchedAt ["a", "b"] []),
+    ),
+    ("one parameter", expectEqual [["Bool"]] (dispatchedAt ["b"] [])),
+    ("no parameter", expectEqual [[]] (dispatchedAt [] [])),
+    (
+      "the last one unnamed",
+      expectEqual [[]] (dispatchedAt ["a", "b", "c"] []),
+    ),
+    ("the first one unnamed", expectEqual [[]] (dispatchedAt ["c", "a"] [])),
+    (
+      "the unnamed one read from the occurrence",
+      expectEqual
+        [["Int", "Bool", "Int"]]
+        (dispatchedAt ["a", "b", "c"] [("c", intM)]),
+    ),
+    (
+      "the declared position before the occurrence's own",
+      expectEqual [["Int"]] (dispatchedAt ["a"] [("a", boolM)]),
+    ),
+  ]
 
 test "an occurrence's dispatch monos keep every interface position, an omitted one read from the occurrence" =
   let occurrence = TFun boolM pureRow intM
