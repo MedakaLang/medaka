@@ -1532,7 +1532,7 @@ printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
   require_typecheck_arm "$reader" "$next" 'nbMembers ='
   require_typecheck_arm "$reader" "$next" 'nbSurvivingIds ='
   if [ "$reader" = settleClosedBody ]; then
-    require_typecheck_arm_flat inferTestBodies inferPropBodies 'inferClosedBody env (TestOwner name) [] body (tconUnresolved "Expectation")'
+    require_typecheck_arm_flat inferTestBodies inferPropBodies 'inferClosedBody env (TestOwner name) [] body testExpectation'
     require_typecheck_arm_flat inferPropBodies inferClosedBody 'inferClosedBody env (PropOwner name) params body (tconBuiltin "Bool")'
     require_typecheck_arm inferClosedBody settleClosedBody 'exitLevel mctx ()'
     require_typecheck_arm_flat inferClosedBody settleClosedBody 'settleClosedBody mctx bodyTy'
@@ -1584,8 +1584,8 @@ require_typecheck_arm registerAmbiguousConstraintsOwnedBy oblDispatchMonos 'regi
 
 # Impl bodies read their method declaration and graded scope from one identity-keyed
 # ClassEnv row at the module ordinal.  The spelling-keyed fast/slow pair is retired.
-require_signature_flat 'inferImplBodies : TcEnv -> List String -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit'
-ce_method_required='inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
+require_signature_flat 'inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit'
+ce_method_required='inferUserImplBodies : TcEnv -> ClassEnv -> Int -> List Decl -> Unit
 match ceMethodTyAt iface mname cur ce'
 printf '%s\n' "$ce_method_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
