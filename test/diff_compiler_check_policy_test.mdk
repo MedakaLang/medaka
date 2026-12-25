@@ -639,6 +639,39 @@ test "diff_compiler_check_policy: a table's pattern stays on the axis it names" 
       ],
     ),
     (
+      "a table inside an axis is refused, under a misspelled key too",
+      verdictOf
+        "two_axes"
+        twoAxes
+        "Stdout,Two={ B = \"no/*\", Bz = { A = true } }"
+        1
+        ["rejected.", "has a table inside it"],
+    ),
+    (
+      "an array on a prefix axis is alternatives, as `run --policy` reads it",
+      verdictOf "two_axes" twoAxes "Stdout,Two={ B = [\"no/*\", \"sec*\"] }" 0 [
+        "accepted.",
+      ],
+    ),
+    (
+      "and none of the alternatives covering the row refuses",
+      verdictOf
+        "two_axes"
+        twoAxes
+        "Stdout,Two={ B = [\"no/*\", \"pub/*\"] }"
+        1
+        ["rejected."],
+    ),
+    (
+      "a second line of an entry grants its own label, not the first's",
+      verdictOf
+        "two_axes"
+        twoAxes
+        "Stdout,Two={ B = \"no/*\" }\nOther = [{ B = true }]"
+        1
+        ["rejected.", "Two B=\"no/*\""],
+    ),
+    (
       "a misspelled axis with a pattern",
       verdictOf "two_axes" twoAxes "Stdout,Two={ Bz = \"pub/*\" }" 1 [
         "rejected.", "unknown product axis `Bz`; declared axes: A, B"
@@ -656,6 +689,12 @@ test "diff_compiler_check_policy: --allow reads a quoted key as the manifest pri
         "Stdout,\"own_label.FileRead\" = \"own/x\""
         0
         ["accepted."],
+    ),
+    (
+      "the quoted key granted whole, as a manifest prints a whole label",
+      verdictOf "own_label" ownLabel "Stdout,\"own_label.FileRead\" = true" 0 [
+        "accepted.",
+      ],
     ),
     (
       "and refuses another",

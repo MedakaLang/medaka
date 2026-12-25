@@ -287,7 +287,7 @@ policyKey policy atom =
 export
 policyEntries : RunPolicy -> FrozenAtom -> List EffParamTy
 policyEntries policy atom =
-  optionOr [] (map (written atom.domainTop) (grantOf policy atom))
+  optionOr [] (map (grantEntries atom.domainTop) (grantOf policy atom))
 
 grantOf : RunPolicy -> FrozenAtom -> Option Grant
 grantOf policy atom =
@@ -483,15 +483,18 @@ policyProfile policy =
   else
     Ok (join "\n" lines)
 
-written : Param -> Grant -> List EffParamTy
-written _ Whole = [EPTop]
-written (PSet _) (Elements elements) = [EPSet elements]
-written _ (Elements elements) = map EPLit elements
-written (PProduct schema) (Axes axes) =
+-- The entries [grant] states for a label whose declared domain is the first
+-- argument, as the comparison reads them.
+export
+grantEntries : Param -> Grant -> List EffParamTy
+grantEntries _ Whole = [EPTop]
+grantEntries (PSet _) (Elements elements) = [EPSet elements]
+grantEntries _ (Elements elements) = map EPLit elements
+grantEntries (PProduct schema) (Axes axes) =
   map EPProduct (combinations (axisChoices schema axes))
-written top (Tables tables) =
-  flatMap (axes => written top (Axes axes)) (M.values tables)
-written _ (Axes axes) =
+grantEntries top (Tables tables) =
+  flatMap (axes => grantEntries top (Axes axes)) (M.values tables)
+grantEntries _ (Axes axes) =
   [EPProduct (map ((axis, xs) => (axis, option EPTop EPSet xs)) axes)]
 
 -- What an entry may say on each axis: one element of an axis that is not a

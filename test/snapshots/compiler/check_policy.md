@@ -1,5 +1,5 @@
 # META
-source_lines=1218
+source_lines=1186
 stages=DESUGAR,MARK
 # SOURCE
 import types.capability_manifest.{
@@ -16,10 +16,8 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
-import string.{
-  contains as hasText, lines, replaceAll, stripPrefix, trim, trimLeft
-}
-import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
+import string.{contains as hasText, lines, stripPrefix, trim, trimLeft}
+import tools.run_policy.{Grant, RunPolicy(..), grantEntries, readPolicy}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
@@ -99,7 +97,7 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, isNonEmptyL, zipL
 }
-import list.{last, partition, replicate, reverse, unique}
+import list.{last, partition, replicate, unique}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
@@ -171,32 +169,37 @@ filterNonEmpty (x :: xs) =
 -- as the whole domain.  A label may have several entries; together they admit
 -- what any one of them admits, as a row's atoms of one label do.
 --
--- A rhs that opens with `"` or `[` is a value as `medaka manifest` prints one
--- and is read as TOML reads it: a basic string with its escapes, or an array
--- of them.  An array is one entry for each element, or one set where [isSet]
--- says the label's domain is a Set.  A manifest's `L = true` is the bare `L`
--- here: `Exec=true` is the program of that name.
-parsePolicy : (String -> Bool) ->
+-- A rhs that opens with `"`, `[` or a table's `{` is a value as `medaka
+-- manifest` prints one, and its entry is read by the reader of `run --policy`
+-- (`readPolicy`), so the two verbs give one line one meaning.  [domainOf] is
+-- the declared domain of the label a key names, when the judged row has it:
+-- an array is one set on a Set, and alternatives elsewhere.  So is `true`
+-- under a key in quotes, which only a manifest writes: the whole label.
+-- Under a bare key a manifest's `L = true` is the bare `L` here: `Exec=true`
+-- is the program of that name.
+parsePolicy : (String -> Option Param) ->
   String ->
   Result String (List (String, EffParamTy))
-parsePolicy isSet s =
-  map (flatMap identity) (allOk (map (parsePolicyTok isSet) (splitComma s)))
+parsePolicy domainOf s =
+  map (flatMap identity) (allOk (map (parsePolicyTok domainOf) (splitComma s)))
 
-parsePolicyTok : (String -> Bool) ->
+parsePolicyTok : (String -> Option Param) ->
   String ->
   Result String (List (String, EffParamTy))
-parsePolicyTok isSet spelled =
+parsePolicyTok domainOf spelled =
   let tok = trim spelled
   match splitOnFirstEq (stringToChars tok) (arrayLength (stringToChars tok)) 0
-    None => if tok == "IO" then Err ioNotGranted else Ok [(tok, EPTop)]
+    None => match unquote tok
+      "IO" => Err ioNotGranted
+      label => Ok [(label, EPTop)]
     Some i =>
       let cs = stringToChars tok
       let n = arrayLength cs
-      -- A key a manifest quotes (`"m.Store"`) names the label inside the quotes.
-      let label = unquote (trim (sliceStr cs 0 i))
+      let key = trim (sliceStr cs 0 i)
+      let label = unquote key
       let rhs = trim (sliceStr cs (i + 1) n)
-      if isManifestValue rhs then
-        manifestEntries isSet tok label rhs
+      if isManifestValue rhs || isQuoted key && rhs == "true" then
+        manifestEntries domainOf tok key rhs
       else if rhsIsProduct rhs then
         map (entry => [entry]) (productEntry tok label rhs)
       else if rhsIsSet rhs then
@@ -204,37 +207,41 @@ parsePolicyTok isSet spelled =
       else
         Ok [(label, EPLit rhs)]
 
+isQuoted : String -> Bool
+isQuoted key = stringStartsWith "\"" key
+
 isManifestValue : String -> Bool
 isManifestValue rhs =
   stringStartsWith "\"" rhs
     || stringStartsWith "[" rhs
     || stringStartsWith "{" rhs && rhsIsProduct rhs
 
--- The entries of a value written as a manifest writes it.
-manifestEntries : (String -> Bool) ->
+-- The entries of a value written as a manifest writes it, under the key as
+-- written: a quoted key is TOML's to decode, a bare one is quoted first so a
+-- `.` in it stays part of the label.
+manifestEntries : (String -> Option Param) ->
   String ->
   String ->
   String ->
   Result String (List (String, EffParamTy))
-manifestEntries isSet tok label rhs = match parseKeepingRepeats "value = \{rhs}"
-  -- Only the key `value` itself is the label's own value: a table of one axis
-  -- is one row too, keyed `value.<axis>`, and is read as a table below.
-  Ok (Toml [("value", TString element)]) => Ok [(label, EPLit element)]
-  Ok (Toml [("value", TArray elements)]) =>
-    if isSet label then
-      Ok [(label, EPSet elements)]
-    else
-      Ok (map (element => (label, EPLit element)) elements)
-  Ok (Toml rows) => match axisTables rows
-    Some (tables@(_ :: _)) => Ok (map (axes => (label, EPProduct axes)) tables)
-    _ =>
+manifestEntries domainOf tok key rhs =
+  let line = if isQuoted key then key else tomlQuoted key
+  match readPolicy "" "[agent.capabilities]\n\{line} = \{rhs}\n"
+    Ok policy => Ok (flatMap (labelEntries domainOf) policy.grants)
+    -- The reader names the file and the line it was handed, which are not
+    -- the user's.
+    Err why =>
+      let said = optionOr why (stripPrefix ": " why)
       Err
-        "policy entry '\{tok}': a value is one string, an array of strings, or a table of axes"
-  -- The reader names the key and the line it was handed, which are not the
-  -- user's.
-  Err why =>
-    let said = replaceAll " for key 'value'" "" why
-    Err "policy entry '\{tok}': \{optionOr said (stripPrefix "line 1: " said)}"
+        "policy entry '\{tok}': \{optionOr said (stripPrefix "line 2: " said)}"
+
+labelEntries : (String -> Option Param) ->
+  (String, Grant) ->
+  List (String, EffParamTy)
+labelEntries domainOf (label, grant) =
+  map
+    (entry => (label, entry))
+    (grantEntries (optionOr PUnit (domainOf label)) grant)
 
 -- One product axis `Axis=value`: a set `{a,b}` or a pattern, quoted or bare.
 policyAxis : String -> Result String (String, EffParamTy)
@@ -257,31 +264,6 @@ productEntry : String -> String -> String -> Result String (String, EffParamTy)
 productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
   Ok axes => Ok (label, EPProduct axes)
   Err m => Err "policy entry '\{tok}': \{m}"
-
--- The Product elements a manifest's value states, as the reader gives its
--- rows: one table `{ Host = "a.com/*", Method = ["GET"] }`, or an array of
--- them, each row keyed by its table's index.  An axis granted whole
--- (`Host = true`) is kept at `EPTop`, so its name is checked against the
--- label's axes like any other.  None for a row that is no axis of a table.
-axisTables : List (String, TomlValue) ->
-  Option (List (List (String, EffParamTy)))
-axisTables rows = map (tables => map snd tables) (go rows [])
-  where
-    go [] tables = Some (reverse tables)
-    go ((key, value) :: rest) tables = match (keySegments key, axisTerm value)
-      ([_, axis], Some term) => go rest (inTable "" axis term tables)
-      ([_, index, axis], Some term) => go rest (inTable index axis term tables)
-      _ => None
-    inTable index axis term tables = match tables
-      (i, axes) :: older if i == index => (i, axes ++ [(axis, term)]) :: older
-      _ => (index, [(axis, term)]) :: tables
-
--- One axis of a table: its term, `EPTop` for the whole axis.
-axisTerm : TomlValue -> Option EffParamTy
-axisTerm (TString element) = Some (EPLit element)
-axisTerm (TArray elements) = Some (EPSet elements)
-axisTerm (TBool True) = Some EPTop
-axisTerm _ = None
 
 -- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
 unquote : String -> String
@@ -350,19 +332,7 @@ export
 policyLabels : List (String, EffParamTy) -> List String
 policyLabels [] = []
 policyLabels ((l, p) :: rest) =
-  l ++ effParamSurface quoteTok (statedAxes p) :: policyLabels rest
-
--- A product without the axes it grants whole, which a row does not write.
-statedAxes : EffParamTy -> EffParamTy
-statedAxes (EPProduct axes) =
-  match filterList (axis => not (isWholeAxis (snd axis))) axes
-    [] => EPTop
-    stated => EPProduct stated
-statedAxes p = p
-
-isWholeAxis : EffParamTy -> Bool
-isWholeAxis EPTop = True
-isWholeAxis _ = False
+  l ++ effParamSurface quoteTok p :: policyLabels rest
 
 -- ── 7. accept: run the plugin on a sample request with stub capabilities ─────
 -- Synthetic stub funDefs that shadow the user-declared platform externs.  Parsed
@@ -810,26 +780,24 @@ sampleReport target fnName ended =
 export
 runCheckPolicy : EntryAnalysis -> String -> String -> PolicyOutcome
 runCheckPolicy analysis allowStr fnName =
-  match parsePolicy (namesSetLabel analysis fnName) allowStr
+  match parsePolicy (labelDomain analysis fnName) allowStr
     Err m => PolicyReject "rejected. \{m}\n"
     Ok policy => policyVerdict policy analysis fnName
 
--- Whether [key] is a policy key of a label in the row of [fnName] whose
--- domain is a Set: an array under it is one set, not an entry for each
--- element.  A key of no label in the row is compared with nothing.
-namesSetLabel : EntryAnalysis -> String -> String -> Bool
-namesSetLabel analysis fnName key =
+-- The declared domain of the label [key] names in the row of [fnName]: the
+-- shape a manifest-form value under that key is read against.  A key of no
+-- label in the row is compared with nothing.
+labelDomain : EntryAnalysis -> String -> String -> Option Param
+labelDomain analysis fnName key =
   let domains = analysis.eaTarget.tiOutputs.doEffectDomains
-  let isSet atom = match dtopIn domains (EffLabel atom.label atom.origin)
-    PSet _ => True
-    _ => False
   match hostManifest analysis fnName
     Ok manifest =>
-      anyList
-        (atom =>
-          (atom.label == key || qualifiedLabel atom == key) && isSet atom)
-        manifest.atoms
-    Err _ => False
+      map
+        (atom => dtopIn domains (EffLabel atom.label atom.origin))
+        (find
+          (atom => atom.label == key || qualifiedLabel atom == key)
+          manifest.atoms)
+    Err _ => None
 
 admits : List (String, Param) -> List (String, EffParamTy) -> FrozenAtom -> Bool
 admits domains policy atom = match permitFrozen domains atom policy
@@ -1231,8 +1199,8 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false "hasText") (mem "lines" false) (mem "replaceAll" false) (mem "stripPrefix" false) (mem "trim" false) (mem "trimLeft" false))))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "hasText") (mem "lines" false) (mem "stripPrefix" false) (mem "trim" false) (mem "trimLeft" false))))
+(DUse false (UseGroup ("tools" "run_policy") ((mem "Grant" false) (mem "RunPolicy" true) (mem "grantEntries" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "drender" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false))))
@@ -1256,7 +1224,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "buildStampExterns" false) (mem "externBindings" false) (mem "apply" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "anyList" false) (mem "contains" false) (mem "isNonEmptyL" false) (mem "zipL" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false) (mem "replicate" false) (mem "reverse" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false) (mem "replicate" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DData Public "PolicyArgs" () ((variant "PolicyArgs" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String") (TyCon "String")))) ())
 (DTypeSig false "splitComma" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1272,25 +1240,22 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "filterNonEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "filterNonEmpty" ((PList)) (EListLit))
 (DFunDef false "filterNonEmpty" ((PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp "==" (EVar "x") (ELit (LString ""))) (EApp (EVar "filterNonEmpty") (EVar "xs")) (EBinOp "::" (EVar "x") (EApp (EVar "filterNonEmpty") (EVar "xs")))))
-(DTypeSig false "parsePolicy" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
-(DFunDef false "parsePolicy" ((PVar "isSet") (PVar "s")) (EApp (EApp (EVar "map") (EApp (EVar "flatMap") (EVar "identity"))) (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EApp (EVar "parsePolicyTok") (EVar "isSet"))) (EApp (EVar "splitComma") (EVar "s"))))))
-(DTypeSig false "parsePolicyTok" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
-(DFunDef false "parsePolicyTok" ((PVar "isSet") (PVar "spelled")) (EBlock (DoLet false false (PVar "tok") (EApp (EVar "trim") (EVar "spelled"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "splitOnFirstEq") (EApp (EVar "stringToChars") (EVar "tok"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "tok")))) (ELit (LInt 0))) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "tok") (ELit (LString "IO"))) (EApp (EVar "Err") (EVar "ioNotGranted")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "tok") (EVar "EPTop")))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "tok"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoLet false false (PVar "label") (EApp (EVar "unquote") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (ELit (LInt 0))) (EVar "i"))))) (DoLet false false (PVar "rhs") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (DoExpr (EIf (EApp (EVar "isManifestValue") (EVar "rhs")) (EApp (EApp (EApp (EApp (EVar "manifestEntries") (EVar "isSet")) (EVar "tok")) (EVar "label")) (EVar "rhs")) (EIf (EApp (EVar "rhsIsProduct") (EVar "rhs")) (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EListLit (EVar "entry")))) (EApp (EApp (EApp (EVar "productEntry") (EVar "tok")) (EVar "label")) (EVar "rhs"))) (EIf (EApp (EVar "rhsIsSet") (EVar "rhs")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPSet") (EApp (EApp (EVar "map") (EVar "unquote")) (EApp (EVar "decodeSetParam") (EVar "rhs"))))))) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "rhs")))))))))))))))
+(DTypeSig false "parsePolicy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
+(DFunDef false "parsePolicy" ((PVar "domainOf") (PVar "s")) (EApp (EApp (EVar "map") (EApp (EVar "flatMap") (EVar "identity"))) (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EApp (EVar "parsePolicyTok") (EVar "domainOf"))) (EApp (EVar "splitComma") (EVar "s"))))))
+(DTypeSig false "parsePolicyTok" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
+(DFunDef false "parsePolicyTok" ((PVar "domainOf") (PVar "spelled")) (EBlock (DoLet false false (PVar "tok") (EApp (EVar "trim") (EVar "spelled"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "splitOnFirstEq") (EApp (EVar "stringToChars") (EVar "tok"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "tok")))) (ELit (LInt 0))) (arm (PCon "None") () (EMatch (EApp (EVar "unquote") (EVar "tok")) (arm (PLit (LString "IO")) () (EApp (EVar "Err") (EVar "ioNotGranted"))) (arm (PVar "label") () (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EVar "EPTop"))))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "tok"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoLet false false (PVar "key") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (ELit (LInt 0))) (EVar "i")))) (DoLet false false (PVar "label") (EApp (EVar "unquote") (EVar "key"))) (DoLet false false (PVar "rhs") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isManifestValue") (EVar "rhs")) (EBinOp "&&" (EApp (EVar "isQuoted") (EVar "key")) (EBinOp "==" (EVar "rhs") (ELit (LString "true"))))) (EApp (EApp (EApp (EApp (EVar "manifestEntries") (EVar "domainOf")) (EVar "tok")) (EVar "key")) (EVar "rhs")) (EIf (EApp (EVar "rhsIsProduct") (EVar "rhs")) (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EListLit (EVar "entry")))) (EApp (EApp (EApp (EVar "productEntry") (EVar "tok")) (EVar "label")) (EVar "rhs"))) (EIf (EApp (EVar "rhsIsSet") (EVar "rhs")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPSet") (EApp (EApp (EVar "map") (EVar "unquote")) (EApp (EVar "decodeSetParam") (EVar "rhs"))))))) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "rhs")))))))))))))))
+(DTypeSig false "isQuoted" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isQuoted" ((PVar "key")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "\""))) (EVar "key")))
 (DTypeSig false "isManifestValue" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isManifestValue" ((PVar "rhs")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "\""))) (EVar "rhs")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "["))) (EVar "rhs"))) (EBinOp "&&" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "{"))) (EVar "rhs")) (EApp (EVar "rhsIsProduct") (EVar "rhs")))))
-(DTypeSig false "manifestEntries" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))))
-(DFunDef false "manifestEntries" ((PVar "isSet") (PVar "tok") (PVar "label") (PVar "rhs")) (EMatch (EApp (EVar "parseKeepingRepeats") (EBinOp "++" (EBinOp "++" (ELit (LString "value = ")) (EApp (EVar "$core.display") (EVar "rhs"))) (ELit (LString "")))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PLit (LString "value")) (PCon "TString" (PVar "element")))))) () (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "element")))))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PLit (LString "value")) (PCon "TArray" (PVar "elements")))))) () (EIf (EApp (EVar "isSet") (EVar "label")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPSet") (EVar "elements"))))) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (ELam ((PVar "element")) (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "element"))))) (EVar "elements"))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "axisTables") (EVar "rows")) (arm (PCon "Some" (PAs "tables" (PCons PWild PWild))) () (EApp (EVar "Ok") (EApp (EApp (EVar "map") (ELam ((PVar "axes")) (ETuple (EVar "label") (EApp (EVar "EPProduct") (EVar "axes"))))) (EVar "tables")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': a value is one string, an array of strings, or a table of axes"))))))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoLet false false (PVar "said") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString " for key 'value'"))) (ELit (LString ""))) (EVar "why"))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "said")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 1: "))) (EVar "said"))))) (ELit (LString "")))))))))
+(DTypeSig false "manifestEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))))
+(DFunDef false "manifestEntries" ((PVar "domainOf") (PVar "tok") (PVar "key") (PVar "rhs")) (EBlock (DoLet false false (PVar "line") (EIf (EApp (EVar "isQuoted") (EVar "key")) (EVar "key") (EApp (EVar "tomlQuoted") (EVar "key")))) (DoExpr (EMatch (EApp (EApp (EVar "readPolicy") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[agent.capabilities]\n")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "rhs"))) (ELit (LString "\n")))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (EApp (EVar "labelEntries") (EVar "domainOf"))) (EFieldAccess (EVar "policy") "grants")))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoLet false false (PVar "said") (EApp (EApp (EVar "optionOr") (EVar "why")) (EApp (EApp (EVar "stripPrefix") (ELit (LString ": "))) (EVar "why")))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "said")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 2: "))) (EVar "said"))))) (ELit (LString "")))))))))))
+(DTypeSig false "labelEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Grant")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))))
+(DFunDef false "labelEntries" ((PVar "domainOf") (PTuple (PVar "label") (PVar "grant"))) (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (ETuple (EVar "label") (EVar "entry")))) (EApp (EApp (EVar "grantEntries") (EApp (EApp (EVar "optionOr") (EVar "PUnit")) (EApp (EVar "domainOf") (EVar "label")))) (EVar "grant"))))
 (DTypeSig false "policyAxis" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "policyAxis" ((PVar "spec")) (EMatch (EApp (EApp (EApp (EVar "splitOnFirstEq") (EApp (EVar "stringToChars") (EVar "spec"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "spec")))) (ELit (LInt 0))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "axis '")) (EApp (EVar "$core.display") (EVar "spec"))) (ELit (LString "' has no value; write `"))) (EApp (EVar "$core.display") (EVar "spec"))) (ELit (LString "=…`, or leave the axis out for its whole domain"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "spec"))) (DoLet false false (PVar "name") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (ELit (LInt 0))) (EVar "i"))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "arrayLength") (EVar "cs")))) (DoExpr (EIf (EApp (EVar "rhsIsSet") (EVar "v")) (EApp (EVar "Ok") (ETuple (EVar "name") (EApp (EVar "EPSet") (EApp (EApp (EVar "map") (EVar "unquote")) (EApp (EVar "decodeSetParam") (EVar "v")))))) (EApp (EVar "Ok") (ETuple (EVar "name") (EApp (EVar "EPLit") (EApp (EVar "unquote") (EVar "v")))))))))))
 (DTypeSig false "productEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "productEntry" ((PVar "tok") (PVar "label") (PVar "rhs")) (EMatch (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EVar "policyAxis")) (EApp (EVar "splitSemi") (EVar "rhs")))) (arm (PCon "Ok" (PVar "axes")) () (EApp (EVar "Ok") (ETuple (EVar "label") (EApp (EVar "EPProduct") (EVar "axes"))))) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))))
-(DTypeSig false "axisTables" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
-(DFunDef false "axisTables" ((PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "tables")) (EApp (EVar "Some") (EApp (EVar "reverse") (EVar "tables")))) (clause ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "tables")) (EMatch (ETuple (EApp (EVar "keySegments") (EVar "key")) (EApp (EVar "axisTerm") (EVar "value"))) (arm (PTuple (PList PWild (PVar "axis")) (PCon "Some" (PVar "term"))) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "inTable") (ELit (LString ""))) (EVar "axis")) (EVar "term")) (EVar "tables")))) (arm (PTuple (PList PWild (PVar "index") (PVar "axis")) (PCon "Some" (PVar "term"))) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "inTable") (EVar "index")) (EVar "axis")) (EVar "term")) (EVar "tables")))) (arm PWild () (EVar "None"))))) (lgb "inTable" (clause ((PVar "index") (PVar "axis") (PVar "term") (PVar "tables")) (EMatch (EVar "tables") (arm (PCons (PTuple (PVar "i") (PVar "axes")) (PVar "older")) ((GBool (EBinOp "==" (EVar "i") (EVar "index")))) (EBinOp "::" (ETuple (EVar "i") (EBinOp "++" (EVar "axes") (EListLit (ETuple (EVar "axis") (EVar "term"))))) (EVar "older"))) (arm PWild () (EBinOp "::" (ETuple (EVar "index") (EListLit (ETuple (EVar "axis") (EVar "term")))) (EVar "tables"))))))) (EApp (EApp (EVar "map") (ELam ((PVar "tables")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "tables")))) (EApp (EApp (EVar "go") (EVar "rows")) (EListLit)))))
-(DTypeSig false "axisTerm" (TyFun (TyCon "TomlValue") (TyApp (TyCon "Option") (TyCon "EffParamTy"))))
-(DFunDef false "axisTerm" ((PCon "TString" (PVar "element"))) (EApp (EVar "Some") (EApp (EVar "EPLit") (EVar "element"))))
-(DFunDef false "axisTerm" ((PCon "TArray" (PVar "elements"))) (EApp (EVar "Some") (EApp (EVar "EPSet") (EVar "elements"))))
-(DFunDef false "axisTerm" ((PCon "TBool" (PCon "True"))) (EApp (EVar "Some") (EVar "EPTop")))
-(DFunDef false "axisTerm" (PWild) (EVar "None"))
 (DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "v")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "v"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "v")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "v")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "v")) (EVar "v")))))
 (DTypeSig false "splitSemi" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1307,13 +1272,7 @@ joinSemiTok xs = joinWith ";" xs
 (DFunDef false "splitOnFirstEq" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "None") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\""))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "afterQuote") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "="))) (EApp (EVar "Some") (EVar "i")) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "policyLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "policyLabels" ((PList)) (EListLit))
-(DFunDef false "policyLabels" ((PCons (PTuple (PVar "l") (PVar "p")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EVar "l") (EApp (EApp (EVar "effParamSurface") (EVar "quoteTok")) (EApp (EVar "statedAxes") (EVar "p")))) (EApp (EVar "policyLabels") (EVar "rest"))))
-(DTypeSig false "statedAxes" (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))
-(DFunDef false "statedAxes" ((PCon "EPProduct" (PVar "axes"))) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "axis")) (EApp (EVar "not") (EApp (EVar "isWholeAxis") (EApp (EVar "snd") (EVar "axis")))))) (EVar "axes")) (arm (PList) () (EVar "EPTop")) (arm (PVar "stated") () (EApp (EVar "EPProduct") (EVar "stated")))))
-(DFunDef false "statedAxes" ((PVar "p")) (EVar "p"))
-(DTypeSig false "isWholeAxis" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isWholeAxis" ((PCon "EPTop")) (EVar "True"))
-(DFunDef false "isWholeAxis" (PWild) (EVar "False"))
+(DFunDef false "policyLabels" ((PCons (PTuple (PVar "l") (PVar "p")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EVar "l") (EApp (EApp (EVar "effParamSurface") (EVar "quoteTok")) (EVar "p"))) (EApp (EVar "policyLabels") (EVar "rest"))))
 (DTypeSig false "stubSource" (TyCon "String"))
 (DFunDef false "stubSource" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "cacheGet req = \"\"\n")) (ELit (LString "cacheSet req result = ()\n")) (ELit (LString "logEvent s = putStr (stringConcat [\"   [LOG] \", s, \"\\n\"])\n")) (ELit (LString "getEnv k = None\n")) (ELit (LString "args u = []\n")) (ELit (LString "executablePath u = \"\"\n")) (ELit (LString "currentDir u = Err \"\"\n")) (ELit (LString "environment u = []\n")) (ELit (LString "processIdRaw u = 1\n")) (ELit (LString "hostNameRaw u = \"localhost\"\n")) (ELit (LString "cpuCountRaw u = 1\n")) (ELit (LString "readFile p g = Err \"\"\n")) (ELit (LString "readFileBytes p g = Err \"\"\n")) (ELit (LString "fileExists p g = False\n")) (ELit (LString "canonicalizePath p g = Err \"\"\n")) (ELit (LString "listDir p g = Err \"\"\n")) (ELit (LString "statFile p g = Err \"\"\n")) (ELit (LString "writeFile p c g = Err \"\"\n")) (ELit (LString "writeFileBytes p b g = Err \"\"\n")) (ELit (LString "appendFile p c g = Err \"\"\n")) (ELit (LString "makeDir p g = Err \"\"\n")) (ELit (LString "removeFile p g = Err \"\"\n")) (ELit (LString "rename o n gs gd = Err \"\"\n")) (ELit (LString "removeDir p g = Err \"\"\n")) (ELit (LString "runCommand cmd a g = Err \"\"\n")) (ELit (LString "runCommandBatch cmd j a g = []\n")) (ELit (LString "netResolve h g = Err \"\"\n")) (ELit (LString "netTcpConnect h p g = Err \"\"\n")) (ELit (LString "netTcpListen h p g = Err \"\"\n")) (ELit (LString "netListenPort fd = Err \"\"\n")) (ELit (LString "netTcpAccept fd = Err \"\"\n")) (ELit (LString "netSend fd b = Err \"\"\n")) (ELit (LString "netRecv fd n = Err \"\"\n")) (ELit (LString "netShutdown fd how = Err \"\"\n")) (ELit (LString "netClose fd = Err \"\"\n")) (ELit (LString "netSetTimeout fd ms = Err \"\"\n")))))
 (DTypeSig false "sampleRequest" (TyCon "String"))
@@ -1375,9 +1334,9 @@ joinSemiTok xs = joinWith ";" xs
 (DFunDef false "sampleReport" (PWild PWild (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild))) (EVar "out"))
 (DFunDef false "sampleReport" ((PVar "target") (PVar "fnName") (PVar "ended")) (EBlock (DoLet false false (PVar "why") (EMatch (EVar "ended") (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EApp (EVar "optionOr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it ended with status "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString "")))) (EApp (EApp (EVar "find") (EApp (EVar "hasText") (ELit (LString "runtime error [")))) (EApp (EVar "lines") (EVar "err"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   the sample run of '")) (EApp (EVar "$core.display") (EVar "fnName"))) (ELit (LString "' on "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "sampleRequest")))) (ELit (LString " failed: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "\n"))))))
 (DTypeSig true "runCheckPolicy" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "PolicyOutcome")))))
-(DFunDef false "runCheckPolicy" ((PVar "analysis") (PVar "allowStr") (PVar "fnName")) (EMatch (EApp (EApp (EVar "parsePolicy") (EApp (EApp (EVar "namesSetLabel") (EVar "analysis")) (EVar "fnName"))) (EVar "allowStr")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "PolicyReject") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "\n"))))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EApp (EApp (EVar "policyVerdict") (EVar "policy")) (EVar "analysis")) (EVar "fnName")))))
-(DTypeSig false "namesSetLabel" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "namesSetLabel" ((PVar "analysis") (PVar "fnName") (PVar "key")) (EBlock (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs") "doEffectDomains")) (DoLet false true (PVar "isSet") (ELam ((PVar "atom")) (EMatch (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin"))) (arm (PCon "PSet" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoExpr (EMatch (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName")) (arm (PCon "Ok" (PVar "manifest")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "atom")) (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "key")) (EBinOp "==" (EApp (EVar "qualifiedLabel") (EVar "atom")) (EVar "key"))) (EApp (EVar "isSet") (EVar "atom"))))) (EFieldAccess (EVar "manifest") "atoms"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
+(DFunDef false "runCheckPolicy" ((PVar "analysis") (PVar "allowStr") (PVar "fnName")) (EMatch (EApp (EApp (EVar "parsePolicy") (EApp (EApp (EVar "labelDomain") (EVar "analysis")) (EVar "fnName"))) (EVar "allowStr")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "PolicyReject") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "\n"))))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EApp (EApp (EVar "policyVerdict") (EVar "policy")) (EVar "analysis")) (EVar "fnName")))))
+(DTypeSig false "labelDomain" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))))))
+(DFunDef false "labelDomain" ((PVar "analysis") (PVar "fnName") (PVar "key")) (EBlock (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs") "doEffectDomains")) (DoExpr (EMatch (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName")) (arm (PCon "Ok" (PVar "manifest")) () (EApp (EApp (EVar "map") (ELam ((PVar "atom")) (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin"))))) (EApp (EApp (EVar "find") (ELam ((PVar "atom")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "key")) (EBinOp "==" (EApp (EVar "qualifiedLabel") (EVar "atom")) (EVar "key"))))) (EFieldAccess (EVar "manifest") "atoms")))) (arm (PCon "Err" PWild) () (EVar "None"))))))
 (DTypeSig false "admits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyCon "FrozenAtom") (TyCon "Bool")))))
 (DFunDef false "admits" ((PVar "domains") (PVar "policy") (PVar "atom")) (EMatch (EApp (EApp (EApp (EVar "permitFrozen") (EVar "domains")) (EVar "atom")) (EVar "policy")) (arm (PCon "Permitted") () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "policyVerdict" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyCon "PolicyOutcome")))))
@@ -1496,8 +1455,8 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
-(DUse false (UseGroup ("string") ((mem "contains" false "hasText") (mem "lines" false) (mem "replaceAll" false) (mem "stripPrefix" false) (mem "trim" false) (mem "trimLeft" false))))
-(DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false "hasText") (mem "lines" false) (mem "stripPrefix" false) (mem "trim" false) (mem "trimLeft" false))))
+(DUse false (UseGroup ("tools" "run_policy") ((mem "Grant" false) (mem "RunPolicy" true) (mem "grantEntries" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "canonParam" false) (mem "drender" false) (mem "isSubTop" false) (mem "Param" true) (mem "pathClimbs" false) (mem "pathSpelling" false) (mem "programSpelling" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authConsts" false))))
@@ -1521,7 +1480,7 @@ joinSemiTok xs = joinWith ";" xs
 (DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "buildStampExterns" false) (mem "externBindings" false) (mem "apply" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "ppValue" false))))
 (DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "escStr" false) (mem "lookupAssoc" false) (mem "filterList" false) (mem "listLen" false) (mem "anyList" false) (mem "contains" false) (mem "isNonEmptyL" false) (mem "zipL" false))))
-(DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false) (mem "replicate" false) (mem "reverse" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false) (mem "replicate" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DData Public "PolicyArgs" () ((variant "PolicyArgs" (ConPos (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String") (TyCon "String")))) ())
 (DTypeSig false "splitComma" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1537,25 +1496,22 @@ joinSemiTok xs = joinWith ";" xs
 (DTypeSig false "filterNonEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "filterNonEmpty" ((PList)) (EListLit))
 (DFunDef false "filterNonEmpty" ((PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp "==" (EVar "x") (ELit (LString ""))) (EApp (EVar "filterNonEmpty") (EVar "xs")) (EBinOp "::" (EVar "x") (EApp (EVar "filterNonEmpty") (EVar "xs")))))
-(DTypeSig false "parsePolicy" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
-(DFunDef false "parsePolicy" ((PVar "isSet") (PVar "s")) (EApp (EApp (EMethodRef "map") (EApp (EDictApp "flatMap") (EVar "identity"))) (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EApp (EVar "parsePolicyTok") (EVar "isSet"))) (EApp (EVar "splitComma") (EVar "s"))))))
-(DTypeSig false "parsePolicyTok" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
-(DFunDef false "parsePolicyTok" ((PVar "isSet") (PVar "spelled")) (EBlock (DoLet false false (PVar "tok") (EApp (EVar "trim") (EVar "spelled"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "splitOnFirstEq") (EApp (EVar "stringToChars") (EVar "tok"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "tok")))) (ELit (LInt 0))) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "tok") (ELit (LString "IO"))) (EApp (EVar "Err") (EVar "ioNotGranted")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "tok") (EVar "EPTop")))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "tok"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoLet false false (PVar "label") (EApp (EVar "unquote") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (ELit (LInt 0))) (EVar "i"))))) (DoLet false false (PVar "rhs") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (DoExpr (EIf (EApp (EVar "isManifestValue") (EVar "rhs")) (EApp (EApp (EApp (EApp (EVar "manifestEntries") (EVar "isSet")) (EVar "tok")) (EVar "label")) (EVar "rhs")) (EIf (EApp (EVar "rhsIsProduct") (EVar "rhs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EListLit (EVar "entry")))) (EApp (EApp (EApp (EVar "productEntry") (EVar "tok")) (EVar "label")) (EVar "rhs"))) (EIf (EApp (EVar "rhsIsSet") (EVar "rhs")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPSet") (EApp (EApp (EMethodRef "map") (EVar "unquote")) (EApp (EVar "decodeSetParam") (EVar "rhs"))))))) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "rhs")))))))))))))))
+(DTypeSig false "parsePolicy" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
+(DFunDef false "parsePolicy" ((PVar "domainOf") (PVar "s")) (EApp (EApp (EMethodRef "map") (EApp (EDictApp "flatMap") (EVar "identity"))) (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EApp (EVar "parsePolicyTok") (EVar "domainOf"))) (EApp (EVar "splitComma") (EVar "s"))))))
+(DTypeSig false "parsePolicyTok" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
+(DFunDef false "parsePolicyTok" ((PVar "domainOf") (PVar "spelled")) (EBlock (DoLet false false (PVar "tok") (EApp (EVar "trim") (EVar "spelled"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "splitOnFirstEq") (EApp (EVar "stringToChars") (EVar "tok"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "tok")))) (ELit (LInt 0))) (arm (PCon "None") () (EMatch (EApp (EVar "unquote") (EVar "tok")) (arm (PLit (LString "IO")) () (EApp (EVar "Err") (EVar "ioNotGranted"))) (arm (PVar "label") () (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EVar "EPTop"))))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "tok"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoLet false false (PVar "key") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (ELit (LInt 0))) (EVar "i")))) (DoLet false false (PVar "label") (EApp (EVar "unquote") (EVar "key"))) (DoLet false false (PVar "rhs") (EApp (EVar "trim") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isManifestValue") (EVar "rhs")) (EBinOp "&&" (EApp (EVar "isQuoted") (EVar "key")) (EBinOp "==" (EVar "rhs") (ELit (LString "true"))))) (EApp (EApp (EApp (EApp (EVar "manifestEntries") (EVar "domainOf")) (EVar "tok")) (EVar "key")) (EVar "rhs")) (EIf (EApp (EVar "rhsIsProduct") (EVar "rhs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EListLit (EVar "entry")))) (EApp (EApp (EApp (EVar "productEntry") (EVar "tok")) (EVar "label")) (EVar "rhs"))) (EIf (EApp (EVar "rhsIsSet") (EVar "rhs")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPSet") (EApp (EApp (EMethodRef "map") (EVar "unquote")) (EApp (EVar "decodeSetParam") (EVar "rhs"))))))) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "rhs")))))))))))))))
+(DTypeSig false "isQuoted" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isQuoted" ((PVar "key")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "\""))) (EVar "key")))
 (DTypeSig false "isManifestValue" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isManifestValue" ((PVar "rhs")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "\""))) (EVar "rhs")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "["))) (EVar "rhs"))) (EBinOp "&&" (EApp (EApp (EVar "stringStartsWith") (ELit (LString "{"))) (EVar "rhs")) (EApp (EVar "rhsIsProduct") (EVar "rhs")))))
-(DTypeSig false "manifestEntries" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))))
-(DFunDef false "manifestEntries" ((PVar "isSet") (PVar "tok") (PVar "label") (PVar "rhs")) (EMatch (EApp (EVar "parseKeepingRepeats") (EBinOp "++" (EBinOp "++" (ELit (LString "value = ")) (EApp (EVar "$core.display") (EVar "rhs"))) (ELit (LString "")))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PLit (LString "value")) (PCon "TString" (PVar "element")))))) () (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "element")))))) (arm (PCon "Ok" (PCon "Toml" (PList (PTuple (PLit (LString "value")) (PCon "TArray" (PVar "elements")))))) () (EIf (EApp (EVar "isSet") (EVar "label")) (EApp (EVar "Ok") (EListLit (ETuple (EVar "label") (EApp (EVar "EPSet") (EVar "elements"))))) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (ELam ((PVar "element")) (ETuple (EVar "label") (EApp (EVar "EPLit") (EVar "element"))))) (EVar "elements"))))) (arm (PCon "Ok" (PCon "Toml" (PVar "rows"))) () (EMatch (EApp (EVar "axisTables") (EVar "rows")) (arm (PCon "Some" (PAs "tables" (PCons PWild PWild))) () (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (ELam ((PVar "axes")) (ETuple (EVar "label") (EApp (EVar "EPProduct") (EVar "axes"))))) (EVar "tables")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': a value is one string, an array of strings, or a table of axes"))))))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoLet false false (PVar "said") (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString " for key 'value'"))) (ELit (LString ""))) (EVar "why"))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "said")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 1: "))) (EVar "said"))))) (ELit (LString "")))))))))
+(DTypeSig false "manifestEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))))
+(DFunDef false "manifestEntries" ((PVar "domainOf") (PVar "tok") (PVar "key") (PVar "rhs")) (EBlock (DoLet false false (PVar "line") (EIf (EApp (EVar "isQuoted") (EVar "key")) (EVar "key") (EApp (EVar "tomlQuoted") (EVar "key")))) (DoExpr (EMatch (EApp (EApp (EVar "readPolicy") (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[agent.capabilities]\n")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "rhs"))) (ELit (LString "\n")))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "labelEntries") (EVar "domainOf"))) (EFieldAccess (EVar "policy") "grants")))) (arm (PCon "Err" (PVar "why")) () (EBlock (DoLet false false (PVar "said") (EApp (EApp (EVar "optionOr") (EVar "why")) (EApp (EApp (EVar "stripPrefix") (ELit (LString ": "))) (EVar "why")))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (EVar "said")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "line 2: "))) (EVar "said"))))) (ELit (LString "")))))))))))
+(DTypeSig false "labelEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Grant")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))))))
+(DFunDef false "labelEntries" ((PVar "domainOf") (PTuple (PVar "label") (PVar "grant"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (ETuple (EVar "label") (EVar "entry")))) (EApp (EApp (EVar "grantEntries") (EApp (EApp (EVar "optionOr") (EVar "PUnit")) (EApp (EVar "domainOf") (EVar "label")))) (EVar "grant"))))
 (DTypeSig false "policyAxis" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "policyAxis" ((PVar "spec")) (EMatch (EApp (EApp (EApp (EVar "splitOnFirstEq") (EApp (EVar "stringToChars") (EVar "spec"))) (EApp (EVar "arrayLength") (EApp (EVar "stringToChars") (EVar "spec")))) (ELit (LInt 0))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "axis '")) (EApp (EVar "$core.display") (EVar "spec"))) (ELit (LString "' has no value; write `"))) (EApp (EVar "$core.display") (EVar "spec"))) (ELit (LString "=…`, or leave the axis out for its whole domain"))))) (arm (PCon "Some" (PVar "i")) () (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "spec"))) (DoLet false false (PVar "name") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (ELit (LInt 0))) (EVar "i"))) (DoLet false false (PVar "v") (EApp (EApp (EApp (EVar "sliceStr") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "arrayLength") (EVar "cs")))) (DoExpr (EIf (EApp (EVar "rhsIsSet") (EVar "v")) (EApp (EVar "Ok") (ETuple (EVar "name") (EApp (EVar "EPSet") (EApp (EApp (EMethodRef "map") (EVar "unquote")) (EApp (EVar "decodeSetParam") (EVar "v")))))) (EApp (EVar "Ok") (ETuple (EVar "name") (EApp (EVar "EPLit") (EApp (EVar "unquote") (EVar "v")))))))))))
 (DTypeSig false "productEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "productEntry" ((PVar "tok") (PVar "label") (PVar "rhs")) (EMatch (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EVar "policyAxis")) (EApp (EVar "splitSemi") (EVar "rhs")))) (arm (PCon "Ok" (PVar "axes")) () (EApp (EVar "Ok") (ETuple (EVar "label") (EApp (EVar "EPProduct") (EVar "axes"))))) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "policy entry '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))))))
-(DTypeSig false "axisTables" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
-(DFunDef false "axisTables" ((PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "tables")) (EApp (EVar "Some") (EApp (EVar "reverse") (EVar "tables")))) (clause ((PCons (PTuple (PVar "key") (PVar "value")) (PVar "rest")) (PVar "tables")) (EMatch (ETuple (EApp (EVar "keySegments") (EVar "key")) (EApp (EVar "axisTerm") (EVar "value"))) (arm (PTuple (PList PWild (PVar "axis")) (PCon "Some" (PVar "term"))) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "inTable") (ELit (LString ""))) (EVar "axis")) (EVar "term")) (EVar "tables")))) (arm (PTuple (PList PWild (PVar "index") (PVar "axis")) (PCon "Some" (PVar "term"))) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "inTable") (EMethodRef "index")) (EVar "axis")) (EVar "term")) (EVar "tables")))) (arm PWild () (EVar "None"))))) (lgb "inTable" (clause ((PVar "index") (PVar "axis") (PVar "term") (PVar "tables")) (EMatch (EVar "tables") (arm (PCons (PTuple (PVar "i") (PVar "axes")) (PVar "older")) ((GBool (EBinOp "==" (EVar "i") (EMethodRef "index")))) (EBinOp "::" (ETuple (EVar "i") (EBinOp "++" (EVar "axes") (EListLit (ETuple (EVar "axis") (EVar "term"))))) (EVar "older"))) (arm PWild () (EBinOp "::" (ETuple (EMethodRef "index") (EListLit (ETuple (EVar "axis") (EVar "term")))) (EVar "tables"))))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "tables")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "tables")))) (EApp (EApp (EVar "go") (EVar "rows")) (EListLit)))))
-(DTypeSig false "axisTerm" (TyFun (TyCon "TomlValue") (TyApp (TyCon "Option") (TyCon "EffParamTy"))))
-(DFunDef false "axisTerm" ((PCon "TString" (PVar "element"))) (EApp (EVar "Some") (EApp (EVar "EPLit") (EVar "element"))))
-(DFunDef false "axisTerm" ((PCon "TArray" (PVar "elements"))) (EApp (EVar "Some") (EApp (EVar "EPSet") (EVar "elements"))))
-(DFunDef false "axisTerm" ((PCon "TBool" (PCon "True"))) (EApp (EVar "Some") (EVar "EPTop")))
-(DFunDef false "axisTerm" (PWild) (EVar "None"))
 (DTypeSig false "unquote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "unquote" ((PVar "v")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "v"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "v")) (ELit (LString "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "v")) (ELit (LString "\"")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "v")) (EVar "v")))))
 (DTypeSig false "splitSemi" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1572,13 +1528,7 @@ joinSemiTok xs = joinWith ";" xs
 (DFunDef false "splitOnFirstEq" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "None") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "\""))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "afterQuote") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "="))) (EApp (EVar "Some") (EVar "i")) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "policyLabels" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "policyLabels" ((PList)) (EListLit))
-(DFunDef false "policyLabels" ((PCons (PTuple (PVar "l") (PVar "p")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EVar "l") (EApp (EApp (EVar "effParamSurface") (EVar "quoteTok")) (EApp (EVar "statedAxes") (EVar "p")))) (EApp (EVar "policyLabels") (EVar "rest"))))
-(DTypeSig false "statedAxes" (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))
-(DFunDef false "statedAxes" ((PCon "EPProduct" (PVar "axes"))) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "axis")) (EApp (EVar "not") (EApp (EVar "isWholeAxis") (EApp (EVar "snd") (EVar "axis")))))) (EVar "axes")) (arm (PList) () (EVar "EPTop")) (arm (PVar "stated") () (EApp (EVar "EPProduct") (EVar "stated")))))
-(DFunDef false "statedAxes" ((PVar "p")) (EVar "p"))
-(DTypeSig false "isWholeAxis" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isWholeAxis" ((PCon "EPTop")) (EVar "True"))
-(DFunDef false "isWholeAxis" (PWild) (EVar "False"))
+(DFunDef false "policyLabels" ((PCons (PTuple (PVar "l") (PVar "p")) (PVar "rest"))) (EBinOp "::" (EBinOp "++" (EVar "l") (EApp (EApp (EVar "effParamSurface") (EVar "quoteTok")) (EVar "p"))) (EApp (EVar "policyLabels") (EVar "rest"))))
 (DTypeSig false "stubSource" (TyCon "String"))
 (DFunDef false "stubSource" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "cacheGet req = \"\"\n")) (ELit (LString "cacheSet req result = ()\n")) (ELit (LString "logEvent s = putStr (stringConcat [\"   [LOG] \", s, \"\\n\"])\n")) (ELit (LString "getEnv k = None\n")) (ELit (LString "args u = []\n")) (ELit (LString "executablePath u = \"\"\n")) (ELit (LString "currentDir u = Err \"\"\n")) (ELit (LString "environment u = []\n")) (ELit (LString "processIdRaw u = 1\n")) (ELit (LString "hostNameRaw u = \"localhost\"\n")) (ELit (LString "cpuCountRaw u = 1\n")) (ELit (LString "readFile p g = Err \"\"\n")) (ELit (LString "readFileBytes p g = Err \"\"\n")) (ELit (LString "fileExists p g = False\n")) (ELit (LString "canonicalizePath p g = Err \"\"\n")) (ELit (LString "listDir p g = Err \"\"\n")) (ELit (LString "statFile p g = Err \"\"\n")) (ELit (LString "writeFile p c g = Err \"\"\n")) (ELit (LString "writeFileBytes p b g = Err \"\"\n")) (ELit (LString "appendFile p c g = Err \"\"\n")) (ELit (LString "makeDir p g = Err \"\"\n")) (ELit (LString "removeFile p g = Err \"\"\n")) (ELit (LString "rename o n gs gd = Err \"\"\n")) (ELit (LString "removeDir p g = Err \"\"\n")) (ELit (LString "runCommand cmd a g = Err \"\"\n")) (ELit (LString "runCommandBatch cmd j a g = []\n")) (ELit (LString "netResolve h g = Err \"\"\n")) (ELit (LString "netTcpConnect h p g = Err \"\"\n")) (ELit (LString "netTcpListen h p g = Err \"\"\n")) (ELit (LString "netListenPort fd = Err \"\"\n")) (ELit (LString "netTcpAccept fd = Err \"\"\n")) (ELit (LString "netSend fd b = Err \"\"\n")) (ELit (LString "netRecv fd n = Err \"\"\n")) (ELit (LString "netShutdown fd how = Err \"\"\n")) (ELit (LString "netClose fd = Err \"\"\n")) (ELit (LString "netSetTimeout fd ms = Err \"\"\n")))))
 (DTypeSig false "sampleRequest" (TyCon "String"))
@@ -1640,9 +1590,9 @@ joinSemiTok xs = joinWith ";" xs
 (DFunDef false "sampleReport" (PWild PWild (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild))) (EVar "out"))
 (DFunDef false "sampleReport" ((PVar "target") (PVar "fnName") (PVar "ended")) (EBlock (DoLet false false (PVar "why") (EMatch (EVar "ended") (arm (PCon "Err" (PVar "e")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))) (arm (PCon "Ok" (PTuple (PVar "code") PWild (PVar "err"))) () (EApp (EApp (EVar "optionOr") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": it ended with status "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString "")))) (EApp (EApp (EDictApp "find") (EApp (EVar "hasText") (ELit (LString "runtime error [")))) (EApp (EVar "lines") (EVar "err"))))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   the sample run of '")) (EApp (EVar "$core.display") (EVar "fnName"))) (ELit (LString "' on "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "sampleRequest")))) (ELit (LString " failed: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "\n"))))))
 (DTypeSig true "runCheckPolicy" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "PolicyOutcome")))))
-(DFunDef false "runCheckPolicy" ((PVar "analysis") (PVar "allowStr") (PVar "fnName")) (EMatch (EApp (EApp (EVar "parsePolicy") (EApp (EApp (EVar "namesSetLabel") (EVar "analysis")) (EVar "fnName"))) (EVar "allowStr")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "PolicyReject") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "\n"))))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EApp (EApp (EVar "policyVerdict") (EVar "policy")) (EVar "analysis")) (EVar "fnName")))))
-(DTypeSig false "namesSetLabel" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "namesSetLabel" ((PVar "analysis") (PVar "fnName") (PVar "key")) (EBlock (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs") "doEffectDomains")) (DoLet false true (PVar "isSet") (ELam ((PVar "atom")) (EMatch (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin"))) (arm (PCon "PSet" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoExpr (EMatch (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName")) (arm (PCon "Ok" (PVar "manifest")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "atom")) (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "key")) (EBinOp "==" (EApp (EVar "qualifiedLabel") (EVar "atom")) (EVar "key"))) (EApp (EVar "isSet") (EVar "atom"))))) (EFieldAccess (EVar "manifest") "atoms"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
+(DFunDef false "runCheckPolicy" ((PVar "analysis") (PVar "allowStr") (PVar "fnName")) (EMatch (EApp (EApp (EVar "parsePolicy") (EApp (EApp (EVar "labelDomain") (EVar "analysis")) (EVar "fnName"))) (EVar "allowStr")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "PolicyReject") (EBinOp "++" (EBinOp "++" (ELit (LString "rejected. ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "\n"))))) (arm (PCon "Ok" (PVar "policy")) () (EApp (EApp (EApp (EVar "policyVerdict") (EVar "policy")) (EVar "analysis")) (EVar "fnName")))))
+(DTypeSig false "labelDomain" (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))))))
+(DFunDef false "labelDomain" ((PVar "analysis") (PVar "fnName") (PVar "key")) (EBlock (DoLet false false (PVar "domains") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "analysis") "eaTarget") "tiOutputs") "doEffectDomains")) (DoExpr (EMatch (EApp (EApp (EVar "hostManifest") (EVar "analysis")) (EVar "fnName")) (arm (PCon "Ok" (PVar "manifest")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "atom")) (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin"))))) (EApp (EApp (EDictApp "find") (ELam ((PVar "atom")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "key")) (EBinOp "==" (EApp (EVar "qualifiedLabel") (EVar "atom")) (EVar "key"))))) (EFieldAccess (EVar "manifest") "atoms")))) (arm (PCon "Err" PWild) () (EVar "None"))))))
 (DTypeSig false "admits" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyCon "FrozenAtom") (TyCon "Bool")))))
 (DFunDef false "admits" ((PVar "domains") (PVar "policy") (PVar "atom")) (EMatch (EApp (EApp (EApp (EVar "permitFrozen") (EVar "domains")) (EVar "atom")) (EVar "policy")) (arm (PCon "Permitted") () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "policyVerdict" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyCon "EntryAnalysis") (TyFun (TyCon "String") (TyCon "PolicyOutcome")))))

@@ -1272,6 +1272,7 @@ effParamSurface _ EPTop = ""
 effParamSurface esc (EPLit s) = " " ++ esc s
 effParamSurface _ (EPName n) = " " ++ n
 effParamSurface esc (EPSet xs) = " " ++ effSetSurface esc xs
+effParamSurface _ (EPProduct []) = ""
 effParamSurface esc (EPProduct axes) =
   " " ++ join " " (map (a => "\{fst a}=\{effAxisSurface esc (snd a)}") axes)
 effParamSurface esc (EPIn l _ s) = " \{l} \{esc s}"
@@ -1280,6 +1281,7 @@ effAxisSurface : (String -> String) -> EffParamTy -> String
 effAxisSurface esc (EPLit s) = esc s
 effAxisSurface esc (EPSet xs) = effSetSurface esc xs
 effAxisSurface _ (EPName n) = n
+effAxisSurface _ EPTop = "*"
 effAxisSurface _ _ = ""
 
 effSetSurface : (String -> String) -> List String -> String

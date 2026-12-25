@@ -51,7 +51,7 @@ writtenParam top _ = top
 -- An axis as the schema check reads it: a named argument stands for any
 -- value of its axis, and its binder is checked where it is bound.
 checkedAxis : List (String, Param) -> (String, EffParamTy) -> (String, Param)
-checkedAxis schema (name, EPName _ | EPTop) = match lookupAxis name schema
+checkedAxis schema (name, EPName _) = match lookupAxis name schema
   Some top => (name, subTopOf top)
   None => (name, PUnit)
 checkedAxis _ a = writtenAxis a

@@ -1,5 +1,5 @@
 # META
-source_lines=930
+source_lines=933
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -291,7 +291,7 @@ policyKey policy atom =
 export
 policyEntries : RunPolicy -> FrozenAtom -> List EffParamTy
 policyEntries policy atom =
-  optionOr [] (map (written atom.domainTop) (grantOf policy atom))
+  optionOr [] (map (grantEntries atom.domainTop) (grantOf policy atom))
 
 grantOf : RunPolicy -> FrozenAtom -> Option Grant
 grantOf policy atom =
@@ -487,15 +487,18 @@ policyProfile policy =
   else
     Ok (join "\n" lines)
 
-written : Param -> Grant -> List EffParamTy
-written _ Whole = [EPTop]
-written (PSet _) (Elements elements) = [EPSet elements]
-written _ (Elements elements) = map EPLit elements
-written (PProduct schema) (Axes axes) =
+-- The entries [grant] states for a label whose declared domain is the first
+-- argument, as the comparison reads them.
+export
+grantEntries : Param -> Grant -> List EffParamTy
+grantEntries _ Whole = [EPTop]
+grantEntries (PSet _) (Elements elements) = [EPSet elements]
+grantEntries _ (Elements elements) = map EPLit elements
+grantEntries (PProduct schema) (Axes axes) =
   map EPProduct (combinations (axisChoices schema axes))
-written top (Tables tables) =
-  flatMap (axes => written top (Axes axes)) (M.values tables)
-written _ (Axes axes) =
+grantEntries top (Tables tables) =
+  flatMap (axes => grantEntries top (Axes axes)) (M.values tables)
+grantEntries _ (Axes axes) =
   [EPProduct (map ((axis, xs) => (axis, option EPTop EPSet xs)) axes)]
 
 -- What an entry may say on each axis: one element of an axis that is not a
@@ -1003,7 +1006,7 @@ hostRemark pattern =
 (DTypeSig true "policyKey" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "policyKey" ((PVar "policy") (PVar "atom")) (EApp (EApp (EVar "find") (ELam ((PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EVar "policy") "grants"))))) (EListLit (EApp (EVar "qualifiedLabel") (EVar "atom")) (EFieldAccess (EVar "atom") "label"))))
 (DTypeSig true "policyEntries" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "policyEntries" ((PVar "policy") (PVar "atom")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (EApp (EVar "written") (EFieldAccess (EVar "atom") "domainTop"))) (EApp (EApp (EVar "grantOf") (EVar "policy")) (EVar "atom")))))
+(DFunDef false "policyEntries" ((PVar "policy") (PVar "atom")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (EApp (EVar "grantEntries") (EFieldAccess (EVar "atom") "domainTop"))) (EApp (EApp (EVar "grantOf") (EVar "policy")) (EVar "atom")))))
 (DTypeSig false "grantOf" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "Option") (TyCon "Grant")))))
 (DFunDef false "grantOf" ((PVar "policy") (PVar "atom")) (EBinOp "|>" (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "atom")) (EApp (EVar "flatMap") (ELam ((PVar "key")) (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EVar "policy") "grants"))))))
 (DTypeSig true "entryCount" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyCon "Int"))))
@@ -1030,13 +1033,13 @@ hostRemark pattern =
 (DFunDef false "policyFileBounds" ((PVar "domains") (PVar "policy")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin")))) (DoLet false false (PVar "shapes") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "authGrantShape") (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EApp (EVar "EPLit") (EVar "e"))))))) (EVar "elements"))) (DoLet false false (PVar "whole") (EApp (EApp (EVar "any") (ELam ((PVar "shape")) (EMatch (EVar "shape") (arm (PCon "GrantTop") () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "shapes"))) (DoLet false false (PVar "parts") (EApp (EVar "unique") (EApp (EApp (EVar "flatMap") (ELam ((PVar "shape")) (EMatch (EVar "shape") (arm (PCon "GrantParts" (PVar "ps") PWild) () (EVar "ps")) (arm PWild () (EListLit))))) (EVar "shapes")))) (DoExpr (EIf (EVar "whole") (EListLit) (EIf (EApp (EVar "isEmpty") (EVar "parts")) (EListLit (ETuple (EVar "label") (EListLit (ELit (LString ""))))) (EListLit (ETuple (EVar "label") (EVar "parts")))))))) (arm PWild () (EListLit))))) (EVar "runtimeBoundLabels")))
 (DTypeSig true "policyProfile" (TyFun (TyCon "RunPolicy") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "policyProfile" ((PVar "policy")) (EBlock (DoLet false true (PVar "fileLines") (ELam ((PVar "whole")) (ELam ((PVar "one")) (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "one") (EVar "$sec$s")))) (EVar "elements"))) (arm (PCon "Some" PWild) () (EListLit (EVar "whole"))) (arm (PCon "None") () (EListLit))))))) (DoLet false true (PVar "flag") (ELam ((PVar "line")) (ELam ((PVar "label")) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants"))) (EListLit (EVar "line")) (EListLit))))) (DoLet false false (PVar "lines") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "R"))) (ELit (LString "r"))) (ELit (LString "FileRead"))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "W"))) (ELit (LString "w"))) (ELit (LString "FileWrite")))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "X"))) (ELit (LString "x"))) (ELit (LString "Exec")))) (EApp (EApp (EVar "flag") (ELit (LString "N"))) (ELit (LString "Net")))) (EApp (EApp (EVar "flag") (ELit (LString "L"))) (ELit (LString "FileLink"))))) (DoLet false true (PVar "carried") (ELam ((PVar "line")) (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "line"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\0"))) (EVar "line")))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (EVar "carried")) (EVar "lines"))) (EApp (EVar "Err") (ELit (LString "an element holds a line break or a NUL, which the kernel's profile of the run cannot carry"))) (EApp (EVar "Ok") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "lines")))))))
-(DTypeSig false "written" (TyFun (TyCon "Param") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "written" (PWild (PCon "Whole")) (EListLit (EVar "EPTop")))
-(DFunDef false "written" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
-(DFunDef false "written" (PWild (PCon "Elements" (PVar "elements"))) (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "elements")))
-(DFunDef false "written" ((PCon "PProduct" (PVar "schema")) (PCon "Axes" (PVar "axes"))) (EApp (EApp (EVar "map") (EVar "EPProduct")) (EApp (EVar "combinations") (EApp (EApp (EVar "axisChoices") (EVar "schema")) (EVar "axes")))))
-(DFunDef false "written" ((PVar "top") (PCon "Tables" (PVar "tables"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "axes")) (EApp (EApp (EVar "written") (EVar "top")) (EApp (EVar "Axes") (EVar "axes"))))) (EApp (EVar "M.values") (EVar "tables"))))
-(DFunDef false "written" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EApp (EApp (EVar "option") (EVar "EPTop")) (EVar "EPSet")) (EVar "xs"))))) (EVar "axes")))))
+(DTypeSig true "grantEntries" (TyFun (TyCon "Param") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
+(DFunDef false "grantEntries" (PWild (PCon "Whole")) (EListLit (EVar "EPTop")))
+(DFunDef false "grantEntries" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
+(DFunDef false "grantEntries" (PWild (PCon "Elements" (PVar "elements"))) (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "elements")))
+(DFunDef false "grantEntries" ((PCon "PProduct" (PVar "schema")) (PCon "Axes" (PVar "axes"))) (EApp (EApp (EVar "map") (EVar "EPProduct")) (EApp (EVar "combinations") (EApp (EApp (EVar "axisChoices") (EVar "schema")) (EVar "axes")))))
+(DFunDef false "grantEntries" ((PVar "top") (PCon "Tables" (PVar "tables"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "axes")) (EApp (EApp (EVar "grantEntries") (EVar "top")) (EApp (EVar "Axes") (EVar "axes"))))) (EApp (EVar "M.values") (EVar "tables"))))
+(DFunDef false "grantEntries" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EApp (EApp (EVar "option") (EVar "EPTop")) (EVar "EPSet")) (EVar "xs"))))) (EVar "axes")))))
 (DTypeSig false "axisChoices" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "AxisGrants") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "EffParamTy")))))))
 (DFunDef false "axisChoices" ((PVar "schema") (PVar "axes")) (EApp (EApp (EVar "filterMap") (EApp (EVar "axisChoice") (EVar "schema"))) (EVar "axes")))
 (DTypeSig false "axisChoice" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "EffParamTy")))))))
@@ -1193,7 +1196,7 @@ hostRemark pattern =
 (DTypeSig true "policyKey" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "policyKey" ((PVar "policy") (PVar "atom")) (EApp (EApp (EDictApp "find") (ELam ((PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EVar "policy") "grants"))))) (EListLit (EApp (EVar "qualifiedLabel") (EVar "atom")) (EFieldAccess (EVar "atom") "label"))))
 (DTypeSig true "policyEntries" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "policyEntries" ((PVar "policy") (PVar "atom")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (EApp (EVar "written") (EFieldAccess (EVar "atom") "domainTop"))) (EApp (EApp (EVar "grantOf") (EVar "policy")) (EVar "atom")))))
+(DFunDef false "policyEntries" ((PVar "policy") (PVar "atom")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (EApp (EVar "grantEntries") (EFieldAccess (EVar "atom") "domainTop"))) (EApp (EApp (EVar "grantOf") (EVar "policy")) (EVar "atom")))))
 (DTypeSig false "grantOf" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "Option") (TyCon "Grant")))))
 (DFunDef false "grantOf" ((PVar "policy") (PVar "atom")) (EBinOp "|>" (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "atom")) (EApp (EDictApp "flatMap") (ELam ((PVar "key")) (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EVar "policy") "grants"))))))
 (DTypeSig true "entryCount" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyCon "Int"))))
@@ -1220,13 +1223,13 @@ hostRemark pattern =
 (DFunDef false "policyFileBounds" ((PVar "domains") (PVar "policy")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin")))) (DoLet false false (PVar "shapes") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "authGrantShape") (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EApp (EVar "EPLit") (EVar "e"))))))) (EVar "elements"))) (DoLet false false (PVar "whole") (EApp (EApp (EDictApp "any") (ELam ((PVar "shape")) (EMatch (EVar "shape") (arm (PCon "GrantTop") () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "shapes"))) (DoLet false false (PVar "parts") (EApp (EVar "unique") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "shape")) (EMatch (EVar "shape") (arm (PCon "GrantParts" (PVar "ps") PWild) () (EVar "ps")) (arm PWild () (EListLit))))) (EVar "shapes")))) (DoExpr (EIf (EVar "whole") (EListLit) (EIf (EApp (EMethodRef "isEmpty") (EVar "parts")) (EListLit (ETuple (EVar "label") (EListLit (ELit (LString ""))))) (EListLit (ETuple (EVar "label") (EVar "parts")))))))) (arm PWild () (EListLit))))) (EVar "runtimeBoundLabels")))
 (DTypeSig true "policyProfile" (TyFun (TyCon "RunPolicy") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "policyProfile" ((PVar "policy")) (EBlock (DoLet false true (PVar "fileLines") (ELam ((PVar "whole")) (ELam ((PVar "one")) (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (EVar "one") (EVar "$sec$s")))) (EVar "elements"))) (arm (PCon "Some" PWild) () (EListLit (EVar "whole"))) (arm (PCon "None") () (EListLit))))))) (DoLet false true (PVar "flag") (ELam ((PVar "line")) (ELam ((PVar "label")) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants"))) (EListLit (EVar "line")) (EListLit))))) (DoLet false false (PVar "lines") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "R"))) (ELit (LString "r"))) (ELit (LString "FileRead"))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "W"))) (ELit (LString "w"))) (ELit (LString "FileWrite")))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "X"))) (ELit (LString "x"))) (ELit (LString "Exec")))) (EApp (EApp (EVar "flag") (ELit (LString "N"))) (ELit (LString "Net")))) (EApp (EApp (EVar "flag") (ELit (LString "L"))) (ELit (LString "FileLink"))))) (DoLet false true (PVar "carried") (ELam ((PVar "line")) (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "line"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\0"))) (EVar "line")))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EVar "carried")) (EVar "lines"))) (EApp (EVar "Err") (ELit (LString "an element holds a line break or a NUL, which the kernel's profile of the run cannot carry"))) (EApp (EVar "Ok") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "lines")))))))
-(DTypeSig false "written" (TyFun (TyCon "Param") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "written" (PWild (PCon "Whole")) (EListLit (EVar "EPTop")))
-(DFunDef false "written" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
-(DFunDef false "written" (PWild (PCon "Elements" (PVar "elements"))) (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "elements")))
-(DFunDef false "written" ((PCon "PProduct" (PVar "schema")) (PCon "Axes" (PVar "axes"))) (EApp (EApp (EMethodRef "map") (EVar "EPProduct")) (EApp (EVar "combinations") (EApp (EApp (EVar "axisChoices") (EVar "schema")) (EVar "axes")))))
-(DFunDef false "written" ((PVar "top") (PCon "Tables" (PVar "tables"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "axes")) (EApp (EApp (EVar "written") (EVar "top")) (EApp (EVar "Axes") (EVar "axes"))))) (EApp (EVar "M.values") (EVar "tables"))))
-(DFunDef false "written" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EApp (EApp (EVar "option") (EVar "EPTop")) (EVar "EPSet")) (EVar "xs"))))) (EVar "axes")))))
+(DTypeSig true "grantEntries" (TyFun (TyCon "Param") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
+(DFunDef false "grantEntries" (PWild (PCon "Whole")) (EListLit (EVar "EPTop")))
+(DFunDef false "grantEntries" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
+(DFunDef false "grantEntries" (PWild (PCon "Elements" (PVar "elements"))) (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "elements")))
+(DFunDef false "grantEntries" ((PCon "PProduct" (PVar "schema")) (PCon "Axes" (PVar "axes"))) (EApp (EApp (EMethodRef "map") (EVar "EPProduct")) (EApp (EVar "combinations") (EApp (EApp (EVar "axisChoices") (EVar "schema")) (EVar "axes")))))
+(DFunDef false "grantEntries" ((PVar "top") (PCon "Tables" (PVar "tables"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "axes")) (EApp (EApp (EVar "grantEntries") (EVar "top")) (EApp (EVar "Axes") (EVar "axes"))))) (EApp (EVar "M.values") (EVar "tables"))))
+(DFunDef false "grantEntries" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EApp (EApp (EVar "option") (EVar "EPTop")) (EVar "EPSet")) (EVar "xs"))))) (EVar "axes")))))
 (DTypeSig false "axisChoices" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "AxisGrants") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "EffParamTy")))))))
 (DFunDef false "axisChoices" ((PVar "schema") (PVar "axes")) (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "axisChoice") (EVar "schema"))) (EVar "axes")))
 (DTypeSig false "axisChoice" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "EffParamTy")))))))

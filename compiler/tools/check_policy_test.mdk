@@ -5,7 +5,7 @@ import tools.check_policy.{
   policyLabels, unresolvedWhy
 }
 import types.effect_authority.{Authority(..), authConsts, authHasVars}
-import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
+import frontend.ast.{TyConOrigin(..)}
 import types.effect_domain.{Param(..), pathClimbs}
 import types.effect_rows.{Atom(..), EffLabel(..), atomAuth}
 
@@ -27,14 +27,16 @@ test "manifest keys qualify a label only when two origins spell it" = expectAll
     expectEqual "\"m.Store\"" (qualifiedKey (storeAt "m" "a/*")),
   ]
 
--- The axes a policy entry names, granted whole or not.
-axisNames : (String, EffParamTy) -> List String
-axisNames (_, EPProduct axes) = map fst axes
-axisNames _ = []
+-- The declared domains the entries below are read against: a Set, a product
+-- of a Prefix and a Set axis, and nothing for a key the judged row lacks.
+declared : String -> Option Param
+declared "Env" = Some (PSet None)
+declared "Web" = Some (PProduct [("Host", PPrefix None), ("Method", PSet None)])
+declared _ = None
 
 -- The entries `--allow` states, as a reject report renders them.
 allowed : String -> Result String (List String)
-allowed text = map policyLabels (parsePolicy (== "Env") text)
+allowed text = map policyLabels (parsePolicy declared text)
 
 test "a separator inside a quoted pattern of --allow is part of the pattern" = expectAll
   [
@@ -84,22 +86,55 @@ test "--allow reads a value as a manifest writes it" = expectAll
       (Ok ["Web Method={\"GET\"}", "Stdout"])
       (allowed "Web = { Method = [\"GET\"] },Stdout"),
     expectEqual
-      (Ok ["Web Path=\"pub/*\""])
-      (allowed "Web = { Path = \"pub/*\" }"),
+      (Ok ["Web Host=\"pub/*\""])
+      (allowed "Web = [{ Host = \"pub/*\" }]"),
+    -- As `run --policy` reads a table: an array on an axis that is no Set is
+    -- alternatives, and a string on a Set axis is one member.
     expectEqual
-      (Ok ["Web Path=\"pub/*\""])
-      (allowed "Web = [{ Path = \"pub/*\" }]"),
-    -- An axis granted whole keeps its name for the label's axes to be checked
-    -- against, and is not written in a row.
+      (Ok ["Web Host=\"a/*\"", "Web Host=\"b/*\""])
+      (allowed "Web = { Host = [\"a/*\", \"b/*\"] }"),
     expectEqual
-      (Ok [["Hots"]])
-      (map (map axisNames) (parsePolicy (== "Env") "Web = { Hots = true }")),
+      (Ok ["Web Method={\"GET\"}"])
+      (allowed "Web = { Method = \"GET\" }"),
+    -- An axis the label lacks stays in the entry, whole or not, for the
+    -- comparison to refuse; one it has, granted whole, is not written.
+    expectEqual (Ok ["Web Hots=*"]) (allowed "Web = { Hots = true }"),
+    expectEqual
+      (Ok ["Web Host=\"a/*\" Hots=*"])
+      (allowed "Web = { Host = \"a/*\", Hots = true }"),
     expectEqual (Ok ["Web"]) (allowed "Web = { Host = true, Method = true }"),
-    -- A key a manifest quotes names the label inside the quotes.
+    -- A key a manifest quotes names the label inside the quotes, with or
+    -- without a value.
     expectEqual
       (Ok ["m.Store \"a/*\"", "Stdout"])
       (allowed "\"m.Store\" = \"a/*\",Stdout"),
-    expectErrContains "a table of axes" (allowed "Web = { Host = 3 }"),
+    expectEqual
+      (Ok ["back\\slash.Store \"a/*\""])
+      (allowed "\"back\\\\slash.Store\" = \"a/*\""),
+    expectEqual (Ok ["m.Store", "Stdout"]) (allowed "\"m.Store\",Stdout"),
+    -- Under a quoted key `true` is the manifest's whole label; under a bare
+    -- one it is the element of that name.
+    expectEqual
+      (Ok ["m.Store", "Exec \"true\""])
+      (allowed "\"m.Store\" = true,Exec=true"),
+    expectEqual (Ok ["m.Store \"a/*\""]) (allowed "m.Store = \"a/*\""),
+    expectEqual
+      (Ok ["Web Host=\"a/*\" Method={\"GET\"}", "Env {\"A\", \"B\"}"])
+      (allowed "\"Web\"=Host=\"a/*\";Method={GET},\"Env\"={A,B}"),
+    -- A table inside an axis is no table of axes, under any key.
+    expectErrContains
+      "has a table inside it"
+      (allowed "Web = { Host = \"no/*\", Hots = { Host = true } }"),
+    expectErrContains
+      "has a table inside it"
+      (allowed "Web = { q = { Host = \"a/*\" } }"),
+    -- A second line in an entry is its own entry, under its own key.
+    expectEqual
+      (Ok ["Web Host=\"a/*\"", "Ws Host={\"evil\"}"])
+      (allowed "Web = { Host = \"a/*\" }\nWs = [{ Host = [\"evil\"] }]"),
+    expectErrContains
+      "is not `true`, a string or an array of strings"
+      (allowed "Web = { Host = 3 }"),
     expectErrContains
       "policy entry 'FileRead=\"a\\qb\"'"
       (allowed "FileRead=\"a\\qb\""),

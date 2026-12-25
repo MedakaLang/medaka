@@ -12,10 +12,8 @@ import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
 import driver.loader.{moduleNameOf}
-import string.{
-  contains as hasText, lines, replaceAll, stripPrefix, trim, trimLeft
-}
-import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
+import string.{contains as hasText, lines, stripPrefix, trim, trimLeft}
+import tools.run_policy.{Grant, RunPolicy(..), grantEntries, readPolicy}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
@@ -95,7 +93,7 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, isNonEmptyL, zipL
 }
-import list.{last, partition, replicate, reverse, unique}
+import list.{last, partition, replicate, unique}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
@@ -167,32 +165,37 @@ filterNonEmpty (x :: xs) =
 -- as the whole domain.  A label may have several entries; together they admit
 -- what any one of them admits, as a row's atoms of one label do.
 --
--- A rhs that opens with `"` or `[` is a value as `medaka manifest` prints one
--- and is read as TOML reads it: a basic string with its escapes, or an array
--- of them.  An array is one entry for each element, or one set where [isSet]
--- says the label's domain is a Set.  A manifest's `L = true` is the bare `L`
--- here: `Exec=true` is the program of that name.
-parsePolicy : (String -> Bool) ->
+-- A rhs that opens with `"`, `[` or a table's `{` is a value as `medaka
+-- manifest` prints one, and its entry is read by the reader of `run --policy`
+-- (`readPolicy`), so the two verbs give one line one meaning.  [domainOf] is
+-- the declared domain of the label a key names, when the judged row has it:
+-- an array is one set on a Set, and alternatives elsewhere.  So is `true`
+-- under a key in quotes, which only a manifest writes: the whole label.
+-- Under a bare key a manifest's `L = true` is the bare `L` here: `Exec=true`
+-- is the program of that name.
+parsePolicy : (String -> Option Param) ->
   String ->
   Result String (List (String, EffParamTy))
-parsePolicy isSet s =
-  map (flatMap identity) (allOk (map (parsePolicyTok isSet) (splitComma s)))
+parsePolicy domainOf s =
+  map (flatMap identity) (allOk (map (parsePolicyTok domainOf) (splitComma s)))
 
-parsePolicyTok : (String -> Bool) ->
+parsePolicyTok : (String -> Option Param) ->
   String ->
   Result String (List (String, EffParamTy))
-parsePolicyTok isSet spelled =
+parsePolicyTok domainOf spelled =
   let tok = trim spelled
   match splitOnFirstEq (stringToChars tok) (arrayLength (stringToChars tok)) 0
-    None => if tok == "IO" then Err ioNotGranted else Ok [(tok, EPTop)]
+    None => match unquote tok
+      "IO" => Err ioNotGranted
+      label => Ok [(label, EPTop)]
     Some i =>
       let cs = stringToChars tok
       let n = arrayLength cs
-      -- A key a manifest quotes (`"m.Store"`) names the label inside the quotes.
-      let label = unquote (trim (sliceStr cs 0 i))
+      let key = trim (sliceStr cs 0 i)
+      let label = unquote key
       let rhs = trim (sliceStr cs (i + 1) n)
-      if isManifestValue rhs then
-        manifestEntries isSet tok label rhs
+      if isManifestValue rhs || isQuoted key && rhs == "true" then
+        manifestEntries domainOf tok key rhs
       else if rhsIsProduct rhs then
         map (entry => [entry]) (productEntry tok label rhs)
       else if rhsIsSet rhs then
@@ -200,37 +203,41 @@ parsePolicyTok isSet spelled =
       else
         Ok [(label, EPLit rhs)]
 
+isQuoted : String -> Bool
+isQuoted key = stringStartsWith "\"" key
+
 isManifestValue : String -> Bool
 isManifestValue rhs =
   stringStartsWith "\"" rhs
     || stringStartsWith "[" rhs
     || stringStartsWith "{" rhs && rhsIsProduct rhs
 
--- The entries of a value written as a manifest writes it.
-manifestEntries : (String -> Bool) ->
+-- The entries of a value written as a manifest writes it, under the key as
+-- written: a quoted key is TOML's to decode, a bare one is quoted first so a
+-- `.` in it stays part of the label.
+manifestEntries : (String -> Option Param) ->
   String ->
   String ->
   String ->
   Result String (List (String, EffParamTy))
-manifestEntries isSet tok label rhs = match parseKeepingRepeats "value = \{rhs}"
-  -- Only the key `value` itself is the label's own value: a table of one axis
-  -- is one row too, keyed `value.<axis>`, and is read as a table below.
-  Ok (Toml [("value", TString element)]) => Ok [(label, EPLit element)]
-  Ok (Toml [("value", TArray elements)]) =>
-    if isSet label then
-      Ok [(label, EPSet elements)]
-    else
-      Ok (map (element => (label, EPLit element)) elements)
-  Ok (Toml rows) => match axisTables rows
-    Some (tables@(_ :: _)) => Ok (map (axes => (label, EPProduct axes)) tables)
-    _ =>
+manifestEntries domainOf tok key rhs =
+  let line = if isQuoted key then key else tomlQuoted key
+  match readPolicy "" "[agent.capabilities]\n\{line} = \{rhs}\n"
+    Ok policy => Ok (flatMap (labelEntries domainOf) policy.grants)
+    -- The reader names the file and the line it was handed, which are not
+    -- the user's.
+    Err why =>
+      let said = optionOr why (stripPrefix ": " why)
       Err
-        "policy entry '\{tok}': a value is one string, an array of strings, or a table of axes"
-  -- The reader names the key and the line it was handed, which are not the
-  -- user's.
-  Err why =>
-    let said = replaceAll " for key 'value'" "" why
-    Err "policy entry '\{tok}': \{optionOr said (stripPrefix "line 1: " said)}"
+        "policy entry '\{tok}': \{optionOr said (stripPrefix "line 2: " said)}"
+
+labelEntries : (String -> Option Param) ->
+  (String, Grant) ->
+  List (String, EffParamTy)
+labelEntries domainOf (label, grant) =
+  map
+    (entry => (label, entry))
+    (grantEntries (optionOr PUnit (domainOf label)) grant)
 
 -- One product axis `Axis=value`: a set `{a,b}` or a pattern, quoted or bare.
 policyAxis : String -> Result String (String, EffParamTy)
@@ -253,31 +260,6 @@ productEntry : String -> String -> String -> Result String (String, EffParamTy)
 productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
   Ok axes => Ok (label, EPProduct axes)
   Err m => Err "policy entry '\{tok}': \{m}"
-
--- The Product elements a manifest's value states, as the reader gives its
--- rows: one table `{ Host = "a.com/*", Method = ["GET"] }`, or an array of
--- them, each row keyed by its table's index.  An axis granted whole
--- (`Host = true`) is kept at `EPTop`, so its name is checked against the
--- label's axes like any other.  None for a row that is no axis of a table.
-axisTables : List (String, TomlValue) ->
-  Option (List (List (String, EffParamTy)))
-axisTables rows = map (tables => map snd tables) (go rows [])
-  where
-    go [] tables = Some (reverse tables)
-    go ((key, value) :: rest) tables = match (keySegments key, axisTerm value)
-      ([_, axis], Some term) => go rest (inTable "" axis term tables)
-      ([_, index, axis], Some term) => go rest (inTable index axis term tables)
-      _ => None
-    inTable index axis term tables = match tables
-      (i, axes) :: older if i == index => (i, axes ++ [(axis, term)]) :: older
-      _ => (index, [(axis, term)]) :: tables
-
--- One axis of a table: its term, `EPTop` for the whole axis.
-axisTerm : TomlValue -> Option EffParamTy
-axisTerm (TString element) = Some (EPLit element)
-axisTerm (TArray elements) = Some (EPSet elements)
-axisTerm (TBool True) = Some EPTop
-axisTerm _ = None
 
 -- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
 unquote : String -> String
@@ -346,19 +328,7 @@ export
 policyLabels : List (String, EffParamTy) -> List String
 policyLabels [] = []
 policyLabels ((l, p) :: rest) =
-  l ++ effParamSurface quoteTok (statedAxes p) :: policyLabels rest
-
--- A product without the axes it grants whole, which a row does not write.
-statedAxes : EffParamTy -> EffParamTy
-statedAxes (EPProduct axes) =
-  match filterList (axis => not (isWholeAxis (snd axis))) axes
-    [] => EPTop
-    stated => EPProduct stated
-statedAxes p = p
-
-isWholeAxis : EffParamTy -> Bool
-isWholeAxis EPTop = True
-isWholeAxis _ = False
+  l ++ effParamSurface quoteTok p :: policyLabels rest
 
 -- ── 7. accept: run the plugin on a sample request with stub capabilities ─────
 -- Synthetic stub funDefs that shadow the user-declared platform externs.  Parsed
@@ -806,26 +776,24 @@ sampleReport target fnName ended =
 export
 runCheckPolicy : EntryAnalysis -> String -> String -> PolicyOutcome
 runCheckPolicy analysis allowStr fnName =
-  match parsePolicy (namesSetLabel analysis fnName) allowStr
+  match parsePolicy (labelDomain analysis fnName) allowStr
     Err m => PolicyReject "rejected. \{m}\n"
     Ok policy => policyVerdict policy analysis fnName
 
--- Whether [key] is a policy key of a label in the row of [fnName] whose
--- domain is a Set: an array under it is one set, not an entry for each
--- element.  A key of no label in the row is compared with nothing.
-namesSetLabel : EntryAnalysis -> String -> String -> Bool
-namesSetLabel analysis fnName key =
+-- The declared domain of the label [key] names in the row of [fnName]: the
+-- shape a manifest-form value under that key is read against.  A key of no
+-- label in the row is compared with nothing.
+labelDomain : EntryAnalysis -> String -> String -> Option Param
+labelDomain analysis fnName key =
   let domains = analysis.eaTarget.tiOutputs.doEffectDomains
-  let isSet atom = match dtopIn domains (EffLabel atom.label atom.origin)
-    PSet _ => True
-    _ => False
   match hostManifest analysis fnName
     Ok manifest =>
-      anyList
-        (atom =>
-          (atom.label == key || qualifiedLabel atom == key) && isSet atom)
-        manifest.atoms
-    Err _ => False
+      map
+        (atom => dtopIn domains (EffLabel atom.label atom.origin))
+        (find
+          (atom => atom.label == key || qualifiedLabel atom == key)
+          manifest.atoms)
+    Err _ => None
 
 admits : List (String, Param) -> List (String, EffParamTy) -> FrozenAtom -> Bool
 admits domains policy atom = match permitFrozen domains atom policy
