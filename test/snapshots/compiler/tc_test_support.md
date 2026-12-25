@@ -1,5 +1,5 @@
 # META
-source_lines=503
+source_lines=508
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
@@ -53,6 +53,7 @@ import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerAllData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
+  aliasTable,
   buildClassEnvGo,
   buildImplEnvGo,
   classEnvFinish,
@@ -76,6 +77,7 @@ import types.tc_state.{
 }
 import types.evidence.{ScopeId(..)}
 import types.tc_types.{
+  AliasTable,
   CheckRunSeed(..),
   EvCell(..),
   Kind(..),
@@ -239,11 +241,14 @@ varM id = TVar (Ref (Unbound id 0))
 -- The alias table of [ds]: each alias keyed by its identity, with its parameters and
 -- right-hand side.
 export
-aliasTableOf : List Decl -> List (TabKey, (List String, Ty))
-aliasTableOf [] = []
-aliasTableOf ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) :: rest) =
-  (tyTabKey o n, (ps, rhs)) :: aliasTableOf rest
-aliasTableOf (_ :: rest) = aliasTableOf rest
+aliasTableOf : List Decl -> AliasTable
+aliasTableOf ds = aliasTable (aliasRowsOf ds)
+
+aliasRowsOf : List Decl -> List (TabKey, (List String, Ty))
+aliasRowsOf [] = []
+aliasRowsOf ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) :: rest) =
+  (tyTabKey o n, (ps, rhs)) :: aliasRowsOf rest
+aliasRowsOf (_ :: rest) = aliasRowsOf rest
 
 -- Records in [m] the parameter kinds each data, newtype or alias head of [ds] declares.
 -- A head whose parameters are all of kind `Type` has no entry, as it has none at a real
@@ -521,11 +526,11 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerAllData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false) (mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "currentScopeStore" false) (mem "emptyClassEnv" false) (mem "freshModuleCtx" false) (mem "probeGraphCtx" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "AliasKeyBinding" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "MarkSets" true) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "ScopeClass" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" false) (mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "AliasKeyBinding" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "MarkSets" true) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "ScopeClass" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
@@ -577,10 +582,12 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "snd3" ((PTuple PWild (PVar "b") PWild)) (EVar "b"))
 (DTypeSig true "varM" (TyFun (TyCon "Int") (TyCon "Mono")))
 (DFunDef false "varM" ((PVar "id")) (EApp (EVar "TVar") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "id")) (ELit (LInt 0))))))
-(DTypeSig true "aliasTableOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))))
-(DFunDef false "aliasTableOf" ((PList)) (EListLit))
-(DFunDef false "aliasTableOf" ((PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (ETuple (EVar "ps") (EVar "rhs"))) (EApp (EVar "aliasTableOf") (EVar "rest"))))
-(DFunDef false "aliasTableOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasTableOf") (EVar "rest")))
+(DTypeSig true "aliasTableOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "AliasTable")))
+(DFunDef false "aliasTableOf" ((PVar "ds")) (EApp (EVar "aliasTable") (EApp (EVar "aliasRowsOf") (EVar "ds"))))
+(DTypeSig false "aliasRowsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))))
+(DFunDef false "aliasRowsOf" ((PList)) (EListLit))
+(DFunDef false "aliasRowsOf" ((PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (ETuple (EVar "ps") (EVar "rhs"))) (EApp (EVar "aliasRowsOf") (EVar "rest"))))
+(DFunDef false "aliasRowsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasRowsOf") (EVar "rest")))
 (DTypeSig true "recordKindsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "recordKindsOf" (PWild (PList)) (ELit LUnit))
 (DFunDef false "recordKindsOf" ((PVar "m") (PCons (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "anns")) (rf "dataOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordKinds") (EVar "m")) (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "declParamKinds") (EFieldAccess (EVar "m") "mcGraph")) (EVar "ps")) (EVar "anns")))) (DoExpr (EApp (EApp (EVar "recordKindsOf") (EVar "m")) (EVar "rest")))))
@@ -668,11 +675,11 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcCode" false) (mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "kindIsDeclared" false) (mem "registerAllData" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "insertRecordPop" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false) (mem "buildClassEnvGo" false) (mem "buildImplEnvGo" false) (mem "classEnvFinish" false) (mem "declEnvModule" false) (mem "declParamKinds" false) (mem "emptyDeclEnvAcc" false) (mem "envFor" false) (mem "implAccFinish" false) (mem "methodEnvGo" false) (mem "tabNameIndexOnto" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true) (mem "freshScope" false) (mem "openScopeCursor" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "currentScopeStore" false) (mem "emptyClassEnv" false) (mem "freshModuleCtx" false) (mem "probeGraphCtx" false) (mem "wAll" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "AliasKeyBinding" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "MarkSets" true) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "ScopeClass" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" false) (mem "CheckRunSeed" true) (mem "EvCell" true) (mem "Kind" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "AliasKeyBinding" true) (mem "ClassEnv" false) (mem "ImplEnv" false) (mem "MarkSets" true) (mem "ModuleMarking" true) (mem "OblProjection" true) (mem "Predicate" true) (mem "PreludeMarkFacts" true) (mem "Provenance" true) (mem "ScopeClass" true) (mem "TcEnv" false) (mem "UObligation" true) (mem "ValueScheme" true))))
 (DTypeSig true "noPreludeFacts" (TyCon "PreludeMarkFacts"))
 (DFunDef false "noPreludeFacts" () (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EListLit)) (fa "pmfMethodConstraints" (EListLit)) (fa "pmfArgDispatch" (EListLit)) (fa "pmfArgDispatchById" (EListLit)) (fa "pmfConstrainedNames" (EListLit)))))
 (DTypeSig true "placeholderMarkSets" (TyCon "MarkSets"))
@@ -724,10 +731,12 @@ mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
 (DFunDef false "snd3" ((PTuple PWild (PVar "b") PWild)) (EVar "b"))
 (DTypeSig true "varM" (TyFun (TyCon "Int") (TyCon "Mono")))
 (DFunDef false "varM" ((PVar "id")) (EApp (EVar "TVar") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "id")) (ELit (LInt 0))))))
-(DTypeSig true "aliasTableOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))))
-(DFunDef false "aliasTableOf" ((PList)) (EListLit))
-(DFunDef false "aliasTableOf" ((PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (ETuple (EVar "ps") (EVar "rhs"))) (EApp (EVar "aliasTableOf") (EVar "rest"))))
-(DFunDef false "aliasTableOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasTableOf") (EVar "rest")))
+(DTypeSig true "aliasTableOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "AliasTable")))
+(DFunDef false "aliasTableOf" ((PVar "ds")) (EApp (EVar "aliasTable") (EApp (EVar "aliasRowsOf") (EVar "ds"))))
+(DTypeSig false "aliasRowsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))))
+(DFunDef false "aliasRowsOf" ((PList)) (EListLit))
+(DFunDef false "aliasRowsOf" ((PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (ETuple (EVar "ps") (EVar "rhs"))) (EApp (EVar "aliasRowsOf") (EVar "rest"))))
+(DFunDef false "aliasRowsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasRowsOf") (EVar "rest")))
 (DTypeSig true "recordKindsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "recordKindsOf" (PWild (PList)) (ELit LUnit))
 (DFunDef false "recordKindsOf" ((PVar "m") (PCons (PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "anns")) (rf "dataOrigin" (PVar "o"))) false) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordKinds") (EVar "m")) (EVar "o")) (EVar "n")) (EApp (EApp (EApp (EVar "declParamKinds") (EFieldAccess (EVar "m") "mcGraph")) (EVar "ps")) (EVar "anns")))) (DoExpr (EApp (EApp (EVar "recordKindsOf") (EVar "m")) (EVar "rest")))))

@@ -69,10 +69,10 @@ import types.publish.{
   freezeRows, noEntryTables
 }
 import types.tc_env.{
-  ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt, ceRowDoneKey,
-  ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers, ceRowsVisibleAt,
-  aliasOwnAt, aliasUniverseAt, declEnvRowVisible, declEnvSiblingSees,
-  declEnvVisibleTo, declEnvsOrdOf, declTopFnNames,
+  aliasTable, ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt,
+  ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
+  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvRowVisible,
+  declEnvSiblingSees, declEnvVisibleTo, declEnvsOrdOf, declTopFnNames,
   emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
   extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
   ieScopedFor, ifaceMethodNames, ifaceTabKey, importedBindings, importLocFor,
@@ -3515,13 +3515,14 @@ checkGraphFinish mctx =
 export
 claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
 claimModuleSymbols gctx mid prog
-  | isEmptyL (foreignSymbolsOf [] mid prog) || not (ffiStampMode gctx mid) =
-    True
+  | isEmptyL (foreignSymbolsOf (aliasTable []) mid prog)
+    || not (ffiStampMode gctx mid) = True
   | otherwise =
     let envs = gctx.declEnvsRef.value
     let cur = declEnvsOrdOf mid envs
     let aliases = envs.deData.deAliases
-    let seen = aliasOwnAt cur aliases ++ aliasUniverseAt cur aliases
+    let seen =
+      aliasTable (aliasOwnAt cur aliases ++ aliasUniverseAt cur aliases)
     claimSymbols gctx (foreignSymbolsOf seen mid prog)
 
 -- The scope invariants of the bodies stamping produced, reported as internal errors.

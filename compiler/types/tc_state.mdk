@@ -21,12 +21,12 @@ import frontend.ast.{
 import types.repr.{IfaceRef(..), Scheme(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
-  AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
-  CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
-  DynCtx(..), GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..),
-  ImplScope(..), ImplUniverse(..), Interners(..), InvocationBasis(..),
-  InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
-  ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
+  AliasTable(..), AssumptionTraceEntry(..), BuiltinClasses(..),
+  CheckRunSeed(..), ClassEnv(..), CrossRun(..), DataEnv(..), DeclEnvs(..),
+  DeclEnvSeedAcc(..), DriveInputs(..), DynCtx(..), GrantState(..), GraphCtx(..),
+  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
+  InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
+  MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
   TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
   predicateSlotIndexOf
@@ -862,6 +862,7 @@ freshModuleCells seed mid = ModuleCells {
   curEffect = Ref [],
   effectSummaries = EffectSolver.newSolver (),
   pendingJoinsRef = Ref [],
+  pendingJoinRoots = Ref M.empty,
   fileValueFlows = wNew (),
   openEffectScopes = Ref [],
   fileBoundCandidates = Ref [],
@@ -886,7 +887,7 @@ freshModuleCells seed mid = ModuleCells {
   dataParamPolarityIdxRef = Ref omEmpty,
   dataParamPolarityRef = Ref [],
   dataParamRowAtomsRef = Ref omEmpty,
-  aliasTableRef = Ref [],
+  aliasTableRef = Ref AliasTable { atRows = [], atByName = omEmpty },
   numLitFromIntAnchorRef = Ref None,
   bodyImplEnvRef = Ref emptyImplEnv,
   malformedHeadsRef = Ref None,

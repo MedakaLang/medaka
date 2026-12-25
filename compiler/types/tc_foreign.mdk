@@ -14,7 +14,9 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_env.{aliasTable}
 import types.tc_types.{
+  AliasTable,
   ForeignSymbol(..),
   GraphCtx,
   ModuleCtx,
@@ -187,21 +189,21 @@ ffiCheckExternsGo mctx (_ :: rest) = ffiCheckExternsGo mctx rest
 -- `expandAliasHeadTy` at each step for the reason `ffiCheckExternSig` needs it: an
 -- alias-named arrow is invisible to a purely syntactic walk.  Cycles cannot recur
 -- here: `rejectCyclicAliases` has emptied the table of them before the check seam.
-ffiSigArgHeadsWith : List (TabKey, (List String, Ty)) -> Ty -> List String
+ffiSigArgHeadsWith : AliasTable -> Ty -> List String
 ffiSigArgHeadsWith aliases ty = match expandAliasHeadTyWith aliases ty
   TyConstrained _ inner => ffiSigArgHeadsWith aliases inner
   TyEffect _ _ inner => ffiSigArgHeadsWith aliases inner
   TyFun a r => ffiTyHeadNameWith aliases a :: ffiSigArgHeadsWith aliases r
   _ => []
 
-ffiSigRetHeadWith : List (TabKey, (List String, Ty)) -> Ty -> String
+ffiSigRetHeadWith : AliasTable -> Ty -> String
 ffiSigRetHeadWith aliases ty = match expandAliasHeadTyWith aliases ty
   TyConstrained _ inner => ffiSigRetHeadWith aliases inner
   TyEffect _ _ inner => ffiSigRetHeadWith aliases inner
   TyFun _ r => ffiSigRetHeadWith aliases r
   t => ffiTyHeadNameWith aliases t
 
-ffiTyHeadNameWith : List (TabKey, (List String, Ty)) -> Ty -> String
+ffiTyHeadNameWith : AliasTable -> Ty -> String
 ffiTyHeadNameWith aliases ty = match expandAliasHeadTyWith aliases ty
   TyCon { tyConName = n } => n
   TyApp a _ => ffiTyHeadNameWith aliases a
@@ -221,8 +223,9 @@ export
 ffiExternTypeRowsWith : List (TabKey, (List String, Ty)) ->
   List Decl ->
   List (String, (List (String, String), (List String, String)))
-ffiExternTypeRowsWith aliases xs0 = go xs0
+ffiExternTypeRowsWith rows xs0 = go xs0
   where
+    aliases = aliasTable rows
     go [] = []
     go ((DExtern d) :: rest) =
       (
@@ -319,7 +322,7 @@ ffiCheckExternSymbols mctx True ds =
 -- The C symbols the externs of module [mid] bind, in declaration order, each with
 -- its binding's place and its signature read through [aliases].
 export
-foreignSymbolsOf : List (TabKey, (List String, Ty)) ->
+foreignSymbolsOf : AliasTable ->
   String ->
   List Decl ->
   List (ExternBind, ForeignSymbol)

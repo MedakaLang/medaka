@@ -17,12 +17,12 @@ ffiCrossableTy : ModuleCtx -> Ty -> Bool
 ffiDeclaredRow : ModuleCtx -> Ty -> Option (List EffAtomTy)
 ffiExternTypeRowsWith : List (TabKey, (List String, Ty)) -> List Decl -> List (String, (List (String, String), (List String, String)))
 ffiResultRow : ModuleCtx -> Ty -> List EffAtomTy
-ffiSigArgHeadsWith : List (TabKey, (List String, Ty)) -> Ty -> List String
-ffiSigRetHeadWith : List (TabKey, (List String, Ty)) -> Ty -> String
+ffiSigArgHeadsWith : AliasTable -> Ty -> List String
+ffiSigRetHeadWith : AliasTable -> Ty -> String
 ffiStampMode : GraphCtx -> String -> Bool
 ffiStampModeOwned : GraphCtx -> String -> Bool
-ffiTyHeadNameWith : List (TabKey, (List String, Ty)) -> Ty -> String
-foreignSymbolsOf : List (TabKey, (List String, Ty)) -> String -> List Decl -> List (ExternBind, ForeignSymbol)
+ffiTyHeadNameWith : AliasTable -> Ty -> String
+foreignSymbolsOf : AliasTable -> String -> List Decl -> List (ExternBind, ForeignSymbol)
 nonGeneratedExternDecls : List Decl -> List Decl
 pushFfiDiag : ModuleCtx -> FfiDiag -> Unit
 symbolRival : GraphCtx -> (ExternBind, ForeignSymbol) -> Option ForeignSymbol

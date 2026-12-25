@@ -37,6 +37,16 @@ stepped links =
   let two = one[1].next
   two[0].count
 
+-- Each branch waits for the join of the step before.
+branched : Bool -> Array Link -> Int
+branched c links =
+  let start = links[0]
+  let one = if c then start.next[0] else start.next[1]
+  let two = match c
+    True => one.next[1]
+    False => one.next[0]
+  two.count
+
 leaf : Int -> Link
 leaf n = Link { next = [||], count = n }
 
@@ -52,3 +62,4 @@ main =
   println (report [|3|])
   println (chained links)
   println (stepped links + 1)
+  println (branched False links + 2)

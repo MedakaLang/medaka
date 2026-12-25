@@ -44,6 +44,7 @@ import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
 import types.effect_infer.{AlphaBinder(..)}
 import types.tc_types.{
+  AliasTable(..),
   CeRow(..),
   ClassEnv(..),
   DeclEnvAcc(..),
@@ -947,21 +948,23 @@ ieSpelledHeadRows name None env =
 -- that position (`openMalformedHead`).
 export
 markMalformedHeads : List (TabKey, AliasDecl) -> ImplEnv -> ImplEnv
-markMalformedHeads aliases env = ImplEnv { env |
-  ieMalformedHeads =
-    isNonEmptyL aliases
-      && anyList
-        (row => anyList (tyHoldsAlias aliases) (ieRowTys row))
-        env.ieRows,
-}
+markMalformedHeads aliases env =
+  let byName = tabNameIndex aliases
+  ImplEnv { env |
+    ieMalformedHeads =
+      isNonEmptyL aliases
+        && anyList
+          (row => anyList (tyHoldsAlias byName) (ieRowTys row))
+          env.ieRows,
+  }
 
-tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
+tyHoldsAlias : OrdMap (List (TabKey, AliasDecl)) -> Ty -> Bool
 tyHoldsAlias aliases ty =
   snd
     (mapTyFull
       (t => match t
         TyCon { tyConName = n, tyConOrigin = o } =>
-          (t, isSome (lookupTab (tyTabKey o n) aliases))
+          (t, isSome (tabNameLookup aliases (tyTabKey o n)))
         _ => (t, False))
       ty)
 
@@ -2657,6 +2660,23 @@ export
 tabNameLookup : OrdMap (List (TabKey, v)) -> TabKey -> Option v
 tabNameLookup index key =
   lookupTab key (optionOr [] (omLookup (tabKeyName key) index))
+
+export
+aliasTable : List (TabKey, (List String, Ty)) -> AliasTable
+aliasTable rows = AliasTable { atRows = rows, atByName = tabNameIndex rows }
+
+-- [table] with [row] in front, which hides an earlier row of its key.
+export
+aliasTableWith : (TabKey, (List String, Ty)) -> AliasTable -> AliasTable
+aliasTableWith row table = AliasTable {
+  atRows = row :: table.atRows,
+  atByName = tabNameIndexOnto [row] table.atByName,
+}
+
+-- The parameters and right-hand side of the alias [key] names, if it names one.
+export
+aliasRow : AliasTable -> TabKey -> Option (List String, Ty)
+aliasRow table key = tabNameLookup table.atByName key
 
 -- The declared kinds of the data type [key] where it is written applied to
 -- [args], no more of them than it has parameters.  A partial application

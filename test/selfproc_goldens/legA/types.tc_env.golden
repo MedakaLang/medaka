@@ -2,6 +2,9 @@ addCtor : TcEnv -> TyConOrigin -> String -> String -> Scheme -> TcEnv
 addIfaceRows : String -> List Decl -> Map String (List (String, List String)) -> Map String (List (String, List String))
 aliasOrImplPub : Decl -> Bool
 aliasOwnAt : Int -> List (TabKey, AliasDecl) -> List (TabKey, (List String, Ty))
+aliasRow : AliasTable -> TabKey -> Option (List String, Ty)
+aliasTable : List (TabKey, (List String, Ty)) -> AliasTable
+aliasTableWith : (TabKey, (List String, Ty)) -> AliasTable -> AliasTable
 aliasUniverseAt : Int -> List (TabKey, AliasDecl) -> List (TabKey, (List String, Ty))
 aliasVisibleTo : Int -> AliasDecl -> Bool
 allIfaceMethodNames : List Decl -> List String
@@ -336,7 +339,7 @@ tabNameIndexOnto : List (TabKey, a) -> Map String (List (TabKey, a)) -> Map Stri
 tabNameLookup : Map String (List (TabKey, a)) -> TabKey -> Option a
 takesConstructor : Kind -> Bool
 takesPosition : Ty -> Bool
-tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
+tyHoldsAlias : Map String (List (TabKey, AliasDecl)) -> Ty -> Bool
 tyTabKey : TyConOrigin -> String -> TabKey
 univReceiverTag : List Ty -> Option HeadKey
 unsettledReexports : ExportView -> List (String, Ident) -> List Decl -> List (String, Ident)

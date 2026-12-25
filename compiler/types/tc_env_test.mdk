@@ -28,6 +28,9 @@ import types.tc_test_support.{noCtorOrigin}
 import types.tc_env.{
   importerReachIndex,
   addCtor,
+  aliasRow,
+  aliasTable,
+  aliasTableWith,
   buildClassEnvGo,
   buildImplEnvGo,
   builtinClassName,
@@ -1364,3 +1367,24 @@ test "an interface's rows at a head are its own, in order, however many others t
         expectEqual ["amod"] (owners n "F2" "amod" ScopeAll),
       ])
       [3, 200])
+
+-- ── the alias table ───────────────────────────────────────────────────────
+
+test "an alias is found under its own module, and a row put in front hides the one behind it" =
+  let ma = OriginModule "ma"
+  let mb = OriginModule "mb"
+  let row origin param =
+    (tyTabKey origin "A", ([param], tyConBuiltin "Int" None))
+  let table = aliasTable [row ma "int", row mb "bool", row ma "char"]
+  let paramsOf t origin = map fst (aliasRow t (tyTabKey origin "A"))
+  expectAll [
+    expectEqual (Some ["int"]) (paramsOf table ma),
+    expectEqual (Some ["bool"]) (paramsOf table mb),
+    expectEqual None (paramsOf table (OriginModule "mc")),
+    expectEqual
+      (Some ["string"])
+      (paramsOf (aliasTableWith (row mb "string") table) mb),
+    expectEqual
+      (Some ["int"])
+      (paramsOf (aliasTableWith (row mb "string") table) ma),
+  ]
