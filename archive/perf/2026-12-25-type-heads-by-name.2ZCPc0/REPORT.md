@@ -107,6 +107,14 @@ and `test/build_cmd_test.mdk` holds the case ("a part gives each type the id an
 emission of the program gives it"), which fails on the emitter before the fix. The
 record no longer holds a digest of each unit's ids, which nothing read.
 
+A second pass over the fix ran the same reproducers and new ones: a type of a changed
+module that takes another id inside a part (held through a copied body, named only,
+matched in a reader, with a parameter, with `deriving`, with an impl in another
+module), module names that are prefixes of one another, readers that join over
+several steps, and a type renamed back and forth over eleven steps. Every step
+equalled the whole emission. Not run: a module with a test sibling, and a type of a
+changed stdlib module.
+
 ## Limits and follow-up
 
 - A type with a parameter is read whole, since the kind of a parameter that declares

@@ -3049,17 +3049,15 @@ emitPart dir plan config domain facts sources files units =
     filter (name => not (omHasKey (typeModule name) changed)) record.prTypes
   let typeNames =
     keptNames
-      ++ filter
-        (name => not (any (== name) keptNames))
-        (omKeys
-          (omFromNames
-            (map
-              snd
-              (buildCtorToType
-                (flatMap
-                  ((mid, decls) => if omHasKey mid changed then decls else [])
-                  part)))
-            omEmpty))
+      ++ omKeys
+        (omFromNames
+          (map
+            snd
+            (buildCtorToType
+              (flatMap
+                ((mid, decls) => if omHasKey mid changed then decls else [])
+                part)))
+          omEmpty)
   let files = map snd record.prFiles
   let planned = match (
     planNamedIdentity record.prTypes files,
