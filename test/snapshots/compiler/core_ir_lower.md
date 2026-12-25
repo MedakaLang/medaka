@@ -1,5 +1,5 @@
 # META
-source_lines=4220
+source_lines=4190
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -22,7 +22,8 @@ import types.symbol_origins.{
 import ir.extern_lower.{lowerExterns, saturateExternCalls}
 import ir.core_walk.{patBinders, spineOf}
 import ir.match_decision.{
-  boundedDecision, carmPat, treeFailSite, treeFailSiteOpt, withFailSite
+  boundedDecision, carmPat, eraseByteGuard, eraseBytePat, treeFailSite,
+  treeFailSiteOpt, withFailSite
 }
 import ir.dispatch_reach.{reachProgram}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor, inlineRound}
@@ -799,33 +800,6 @@ nilName = "__nil__"
 unitName : String
 unitName = "__unit__"
 
--- A byte literal pattern is its `U8` word, like the expression `lower` gives the
--- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
--- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
--- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
--- each of those erases through here, and a new entry must too.  The place of a
--- pattern (`PLoc`) ends here, so no later pass of the compiler sees one.
-eraseBytePat : Pat -> Pat
-eraseBytePat (PLit (LByte n)) = PLit (LInt n)
-eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
-eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
-eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
-eraseBytePat (PList ps) = PList (map eraseBytePat ps)
-eraseBytePat (PLoc _ p) = eraseBytePat p
-eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
-eraseBytePat (POr ps) = POr (map eraseBytePat ps)
-eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
-eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
-eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
-
-eraseBytePatField : RecPatField -> RecPatField
-eraseBytePatField (RecPatField n l bid sub) =
-  RecPatField n l bid (map eraseBytePat sub)
-
-eraseByteLit : Lit -> Lit
-eraseByteLit (LByte n) = LInt n
-eraseByteLit l = l
-
 -- The variable of a guard's miss arm binds nothing the body reads.
 eraseMissPat : Arm -> Arm
 eraseMissPat (arm@(Arm (PVar name _ _) guards body)) =
@@ -835,10 +809,6 @@ eraseMissPat arm = arm
 eraseByteArm : Arm -> Arm
 eraseByteArm (Arm pat guards body) =
   Arm (eraseBytePat pat) (map eraseByteGuard guards) body
-
-eraseByteGuard : Guard -> Guard
-eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
-eraseByteGuard g = g
 
 -- exported for the LLVM backend (slice 7): impl-method clauses are canonicalised
 -- into the matrix form before `compileTree` (same as `cInitialRows` does for match
@@ -4228,7 +4198,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true) (mem "originKey" false) (mem "functionOrigin" false) (mem "singleProgramOrigins" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "lowerExterns" false) (mem "saturateExternCalls" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false) (mem "spineOf" false))))
-(DUse false (UseGroup ("ir" "match_decision") ((mem "boundedDecision" false) (mem "carmPat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "boundedDecision" false) (mem "carmPat" false) (mem "eraseByteGuard" false) (mem "eraseBytePat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
 (DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "InlineReach" true) (mem "inlineCallsFor" false) (mem "inlineRound" false))))
 (DUse false (UseGroup ("ir" "core_opt_devirt") ((mem "directSoleImpl" false))))
@@ -4454,31 +4424,11 @@ nodeTag _ = "?"
 (DFunDef false "nilName" () (ELit (LString "__nil__")))
 (DTypeSig false "unitName" (TyCon "String"))
 (DFunDef false "unitName" () (ELit (LString "__unit__")))
-(DTypeSig false "eraseBytePat" (TyFun (TyCon "Pat") (TyCon "Pat")))
-(DFunDef false "eraseBytePat" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n"))))
-(DFunDef false "eraseBytePat" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EVar "eraseBytePat") (EVar "h"))) (EApp (EVar "eraseBytePat") (EVar "t"))))
-(DFunDef false "eraseBytePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "eraseBytePat") (EVar "p")))
-(DFunDef false "eraseBytePat" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EVar "eraseBytePat") (EVar "p"))))
-(DFunDef false "eraseBytePat" ((PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "eraseByteLit") (EVar "lo"))) (EApp (EVar "eraseByteLit") (EVar "hi"))) (EVar "incl")))
-(DFunDef false "eraseBytePat" ((PCon "PRec" (PVar "n") (PVar "org") (PVar "fs") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "n")) (EVar "org")) (EApp (EApp (EVar "map") (EVar "eraseBytePatField")) (EVar "fs"))) (EVar "open")))
-(DFunDef false "eraseBytePat" ((PAs "p" (POr (PCon "PLit" PWild) (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PAnn" PWild PWild)))) (EVar "p"))
-(DTypeSig false "eraseBytePatField" (TyFun (TyCon "RecPatField") (TyCon "RecPatField")))
-(DFunDef false "eraseBytePatField" ((PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "sub"))))
-(DTypeSig false "eraseByteLit" (TyFun (TyCon "Lit") (TyCon "Lit")))
-(DFunDef false "eraseByteLit" ((PCon "LByte" (PVar "n"))) (EApp (EVar "LInt") (EVar "n")))
-(DFunDef false "eraseByteLit" ((PVar "l")) (EVar "l"))
 (DTypeSig false "eraseMissPat" (TyFun (TyCon "Arm") (TyCon "Arm")))
 (DFunDef false "eraseMissPat" ((PAs "arm" (PCon "Arm" (PCon "PVar" (PVar "name") PWild PWild) (PVar "guards") (PVar "body")))) (EIf (EBinOp "==" (EVar "name") (EVar "guardMissName")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EVar "guards")) (EVar "body")) (EVar "arm")))
 (DFunDef false "eraseMissPat" ((PVar "arm")) (EVar "arm"))
 (DTypeSig false "eraseByteArm" (TyFun (TyCon "Arm") (TyCon "Arm")))
 (DFunDef false "eraseByteArm" ((PCon "Arm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "eraseBytePat") (EVar "pat"))) (EApp (EApp (EVar "map") (EVar "eraseByteGuard")) (EVar "guards"))) (EVar "body")))
-(DTypeSig false "eraseByteGuard" (TyFun (TyCon "Guard") (TyCon "Guard")))
-(DFunDef false "eraseByteGuard" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "eraseBytePat") (EVar "p"))) (EVar "e")))
-(DFunDef false "eraseByteGuard" ((PVar "g")) (EVar "g"))
 (DTypeSig true "canonPat" (TyFun (TyCon "Pat") (TyCon "Pat")))
 (DFunDef false "canonPat" ((PCon "PVar" PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "PWild")) (EVar "PWild"))
@@ -5443,7 +5393,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "SymbolOrigin" true) (mem "CoreSymbolOrigins" true) (mem "originKey" false) (mem "functionOrigin" false) (mem "singleProgramOrigins" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "lowerExterns" false) (mem "saturateExternCalls" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false) (mem "spineOf" false))))
-(DUse false (UseGroup ("ir" "match_decision") ((mem "boundedDecision" false) (mem "carmPat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
+(DUse false (UseGroup ("ir" "match_decision") ((mem "boundedDecision" false) (mem "carmPat" false) (mem "eraseByteGuard" false) (mem "eraseBytePat" false) (mem "treeFailSite" false) (mem "treeFailSiteOpt" false) (mem "withFailSite" false))))
 (DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "InlineReach" true) (mem "inlineCallsFor" false) (mem "inlineRound" false))))
 (DUse false (UseGroup ("ir" "core_opt_devirt") ((mem "directSoleImpl" false))))
@@ -5669,31 +5619,11 @@ nodeTag _ = "?"
 (DFunDef false "nilName" () (ELit (LString "__nil__")))
 (DTypeSig false "unitName" (TyCon "String"))
 (DFunDef false "unitName" () (ELit (LString "__unit__")))
-(DTypeSig false "eraseBytePat" (TyFun (TyCon "Pat") (TyCon "Pat")))
-(DFunDef false "eraseBytePat" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n"))))
-(DFunDef false "eraseBytePat" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EVar "eraseBytePat") (EVar "h"))) (EApp (EVar "eraseBytePat") (EVar "t"))))
-(DFunDef false "eraseBytePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "eraseBytePat") (EVar "p")))
-(DFunDef false "eraseBytePat" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EVar "eraseBytePat") (EVar "p"))))
-(DFunDef false "eraseBytePat" ((PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
-(DFunDef false "eraseBytePat" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "eraseByteLit") (EVar "lo"))) (EApp (EVar "eraseByteLit") (EVar "hi"))) (EVar "incl")))
-(DFunDef false "eraseBytePat" ((PCon "PRec" (PVar "n") (PVar "org") (PVar "fs") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "n")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePatField")) (EVar "fs"))) (EVar "open")))
-(DFunDef false "eraseBytePat" ((PAs "p" (POr (PCon "PLit" PWild) (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PAnn" PWild PWild)))) (EVar "p"))
-(DTypeSig false "eraseBytePatField" (TyFun (TyCon "RecPatField") (TyCon "RecPatField")))
-(DFunDef false "eraseBytePatField" ((PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EMethodRef "sub"))))
-(DTypeSig false "eraseByteLit" (TyFun (TyCon "Lit") (TyCon "Lit")))
-(DFunDef false "eraseByteLit" ((PCon "LByte" (PVar "n"))) (EApp (EVar "LInt") (EVar "n")))
-(DFunDef false "eraseByteLit" ((PVar "l")) (EVar "l"))
 (DTypeSig false "eraseMissPat" (TyFun (TyCon "Arm") (TyCon "Arm")))
 (DFunDef false "eraseMissPat" ((PAs "arm" (PCon "Arm" (PCon "PVar" (PVar "name") PWild PWild) (PVar "guards") (PVar "body")))) (EIf (EBinOp "==" (EVar "name") (EVar "guardMissName")) (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EVar "guards")) (EVar "body")) (EVar "arm")))
 (DFunDef false "eraseMissPat" ((PVar "arm")) (EVar "arm"))
 (DTypeSig false "eraseByteArm" (TyFun (TyCon "Arm") (TyCon "Arm")))
 (DFunDef false "eraseByteArm" ((PCon "Arm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EApp (EApp (EVar "Arm") (EApp (EVar "eraseBytePat") (EVar "pat"))) (EApp (EApp (EMethodRef "map") (EVar "eraseByteGuard")) (EVar "guards"))) (EVar "body")))
-(DTypeSig false "eraseByteGuard" (TyFun (TyCon "Guard") (TyCon "Guard")))
-(DFunDef false "eraseByteGuard" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "eraseBytePat") (EVar "p"))) (EVar "e")))
-(DFunDef false "eraseByteGuard" ((PVar "g")) (EVar "g"))
 (DTypeSig true "canonPat" (TyFun (TyCon "Pat") (TyCon "Pat")))
 (DFunDef false "canonPat" ((PCon "PVar" PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "PWild")) (EVar "PWild"))

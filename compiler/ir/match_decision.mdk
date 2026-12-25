@@ -1,7 +1,11 @@
 -- A compiled match apart from the matrix its tree is made from
--- (`ir.core_ir_lower.compileTree`): the site its misses raise, and its size.
+-- (`ir.core_ir_lower.compileTree`): the site its misses raise, its size, and its
+-- patterns as Core holds them.
 
-import frontend.ast.{Addr(..), Loc(..), Pat(..), noBinderId, noDeclLoc}
+import frontend.ast.{
+  Addr(..), Guard(..), Lit(..), Loc(..), Pat(..), RecPatField(..), noBinderId,
+  noDeclLoc
+}
 import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
 import support.util.{listLen, reverseL}
 
@@ -171,3 +175,36 @@ overParts (e :: rest) i done use =
     (PVar name (Loc "" 0 0 0 0) noBinderId)
     e
     (overParts rest (i + 1) (CVar name AGlobal :: done) use)
+
+-- A byte literal pattern is its `U8` word, like the expression `lower` gives the
+-- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
+-- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
+-- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
+-- each of those erases through here, and a new entry must too.  The place of a
+-- pattern (`PLoc`) ends here, so no later pass of the compiler sees one.
+export
+eraseBytePat : Pat -> Pat
+eraseBytePat (PLit (LByte n)) = PLit (LInt n)
+eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
+eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
+eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
+eraseBytePat (PList ps) = PList (map eraseBytePat ps)
+eraseBytePat (PLoc _ p) = eraseBytePat p
+eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
+eraseBytePat (POr ps) = POr (map eraseBytePat ps)
+eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
+eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
+eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
+
+eraseBytePatField : RecPatField -> RecPatField
+eraseBytePatField (RecPatField n l bid sub) =
+  RecPatField n l bid (map eraseBytePat sub)
+
+eraseByteLit : Lit -> Lit
+eraseByteLit (LByte n) = LInt n
+eraseByteLit l = l
+
+export
+eraseByteGuard : Guard -> Guard
+eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
+eraseByteGuard g = g

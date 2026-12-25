@@ -1,11 +1,15 @@
 # META
-source_lines=173
+source_lines=210
 stages=DESUGAR,MARK
 # SOURCE
 -- A compiled match apart from the matrix its tree is made from
--- (`ir.core_ir_lower.compileTree`): the site its misses raise, and its size.
+-- (`ir.core_ir_lower.compileTree`): the site its misses raise, its size, and its
+-- patterns as Core holds them.
 
-import frontend.ast.{Addr(..), Loc(..), Pat(..), noBinderId, noDeclLoc}
+import frontend.ast.{
+  Addr(..), Guard(..), Lit(..), Loc(..), Pat(..), RecPatField(..), noBinderId,
+  noDeclLoc
+}
 import ir.core_ir.{CArm(..), CExpr(..), CTBranch(..), CTree(..), FailSite(..)}
 import support.util.{listLen, reverseL}
 
@@ -175,9 +179,42 @@ overParts (e :: rest) i done use =
     (PVar name (Loc "" 0 0 0 0) noBinderId)
     e
     (overParts rest (i + 1) (CVar name AGlobal :: done) use)
+
+-- A byte literal pattern is its `U8` word, like the expression `lower` gives the
+-- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
+-- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
+-- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
+-- each of those erases through here, and a new entry must too.  The place of a
+-- pattern (`PLoc`) ends here, so no later pass of the compiler sees one.
+export
+eraseBytePat : Pat -> Pat
+eraseBytePat (PLit (LByte n)) = PLit (LInt n)
+eraseBytePat (PCon c org ps) = PCon c org (map eraseBytePat ps)
+eraseBytePat (PCons h t) = PCons (eraseBytePat h) (eraseBytePat t)
+eraseBytePat (PTuple ps) = PTuple (map eraseBytePat ps)
+eraseBytePat (PList ps) = PList (map eraseBytePat ps)
+eraseBytePat (PLoc _ p) = eraseBytePat p
+eraseBytePat (PAs x l bid p) = PAs x l bid (eraseBytePat p)
+eraseBytePat (POr ps) = POr (map eraseBytePat ps)
+eraseBytePat (PRng lo hi incl) = PRng (eraseByteLit lo) (eraseByteLit hi) incl
+eraseBytePat (PRec n org fs open) = PRec n org (map eraseBytePatField fs) open
+eraseBytePat (p@(PLit _ | PVar _ _ _ | PWild | PAnn _ _)) = p
+
+eraseBytePatField : RecPatField -> RecPatField
+eraseBytePatField (RecPatField n l bid sub) =
+  RecPatField n l bid (map eraseBytePat sub)
+
+eraseByteLit : Lit -> Lit
+eraseByteLit (LByte n) = LInt n
+eraseByteLit l = l
+
+export
+eraseByteGuard : Guard -> Guard
+eraseByteGuard (GBind p e) = GBind (eraseBytePat p) e
+eraseByteGuard g = g
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
 (DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
@@ -237,9 +274,29 @@ overParts (e :: rest) i done use =
 (DFunDef false "overParts" ((PList) PWild (PVar "done") (PVar "use")) (EApp (EVar "use") (EApp (EVar "CTuple") (EApp (EVar "reverseL") (EVar "done")))))
 (DFunDef false "overParts" ((PCons (PAs "e" (PCon "CVar" PWild PWild)) (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "e") (EVar "done"))) (EVar "use")))
 (DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
+(DTypeSig true "eraseBytePat" (TyFun (TyCon "Pat") (TyCon "Pat")))
+(DFunDef false "eraseBytePat" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n"))))
+(DFunDef false "eraseBytePat" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EVar "eraseBytePat") (EVar "h"))) (EApp (EVar "eraseBytePat") (EVar "t"))))
+(DFunDef false "eraseBytePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "eraseBytePat") (EVar "p")))
+(DFunDef false "eraseBytePat" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EVar "eraseBytePat") (EVar "p"))))
+(DFunDef false "eraseBytePat" ((PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "eraseByteLit") (EVar "lo"))) (EApp (EVar "eraseByteLit") (EVar "hi"))) (EVar "incl")))
+(DFunDef false "eraseBytePat" ((PCon "PRec" (PVar "n") (PVar "org") (PVar "fs") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "n")) (EVar "org")) (EApp (EApp (EVar "map") (EVar "eraseBytePatField")) (EVar "fs"))) (EVar "open")))
+(DFunDef false "eraseBytePat" ((PAs "p" (POr (PCon "PLit" PWild) (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PAnn" PWild PWild)))) (EVar "p"))
+(DTypeSig false "eraseBytePatField" (TyFun (TyCon "RecPatField") (TyCon "RecPatField")))
+(DFunDef false "eraseBytePatField" ((PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "sub"))))
+(DTypeSig false "eraseByteLit" (TyFun (TyCon "Lit") (TyCon "Lit")))
+(DFunDef false "eraseByteLit" ((PCon "LByte" (PVar "n"))) (EApp (EVar "LInt") (EVar "n")))
+(DFunDef false "eraseByteLit" ((PVar "l")) (EVar "l"))
+(DTypeSig true "eraseByteGuard" (TyFun (TyCon "Guard") (TyCon "Guard")))
+(DFunDef false "eraseByteGuard" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "eraseBytePat") (EVar "p"))) (EVar "e")))
+(DFunDef false "eraseByteGuard" ((PVar "g")) (EVar "g"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
 (DTypeSig true "withFailSite" (TyFun (TyCon "FailSite") (TyFun (TyCon "CTree") (TyCon "CTree"))))
@@ -299,3 +356,23 @@ overParts (e :: rest) i done use =
 (DFunDef false "overParts" ((PList) PWild (PVar "done") (PVar "use")) (EApp (EVar "use") (EApp (EVar "CTuple") (EApp (EVar "reverseL") (EVar "done")))))
 (DFunDef false "overParts" ((PCons (PAs "e" (PCon "CVar" PWild PWild)) (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "e") (EVar "done"))) (EVar "use")))
 (DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
+(DTypeSig true "eraseBytePat" (TyFun (TyCon "Pat") (TyCon "Pat")))
+(DFunDef false "eraseBytePat" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n"))))
+(DFunDef false "eraseBytePat" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "PCons") (EApp (EVar "eraseBytePat") (EVar "h"))) (EApp (EVar "eraseBytePat") (EVar "t"))))
+(DFunDef false "eraseBytePat" ((PCon "PTuple" (PVar "ps"))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PList" (PVar "ps"))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PLoc" PWild (PVar "p"))) (EApp (EVar "eraseBytePat") (EVar "p")))
+(DFunDef false "eraseBytePat" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "p"))) (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EApp (EVar "eraseBytePat") (EVar "p"))))
+(DFunDef false "eraseBytePat" ((PCon "POr" (PVar "ps"))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))
+(DFunDef false "eraseBytePat" ((PCon "PRng" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "eraseByteLit") (EVar "lo"))) (EApp (EVar "eraseByteLit") (EVar "hi"))) (EVar "incl")))
+(DFunDef false "eraseBytePat" ((PCon "PRec" (PVar "n") (PVar "org") (PVar "fs") (PVar "open"))) (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "n")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePatField")) (EVar "fs"))) (EVar "open")))
+(DFunDef false "eraseBytePat" ((PAs "p" (POr (PCon "PLit" PWild) (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PAnn" PWild PWild)))) (EVar "p"))
+(DTypeSig false "eraseBytePatField" (TyFun (TyCon "RecPatField") (TyCon "RecPatField")))
+(DFunDef false "eraseBytePatField" ((PCon "RecPatField" (PVar "n") (PVar "l") (PVar "bid") (PVar "sub"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "n")) (EVar "l")) (EVar "bid")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EMethodRef "sub"))))
+(DTypeSig false "eraseByteLit" (TyFun (TyCon "Lit") (TyCon "Lit")))
+(DFunDef false "eraseByteLit" ((PCon "LByte" (PVar "n"))) (EApp (EVar "LInt") (EVar "n")))
+(DFunDef false "eraseByteLit" ((PVar "l")) (EVar "l"))
+(DTypeSig true "eraseByteGuard" (TyFun (TyCon "Guard") (TyCon "Guard")))
+(DFunDef false "eraseByteGuard" ((PCon "GBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "GBind") (EApp (EVar "eraseBytePat") (EVar "p"))) (EVar "e")))
+(DFunDef false "eraseByteGuard" ((PVar "g")) (EVar "g"))

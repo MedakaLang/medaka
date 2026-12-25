@@ -1064,6 +1064,11 @@ repeatedFieldMsg fname rname =
   "field `\{fname}` of `\{rname}` is given a value twice; keep one of them"
 
 export
+repeatedPatFieldMsg : String -> String -> String
+repeatedPatFieldMsg fname rname =
+  "field `\{fname}` of `\{rname}` is matched twice; keep one of them"
+
+export
 missingFieldMsg : String -> String -> String
 missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
 

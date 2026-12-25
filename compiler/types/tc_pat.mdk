@@ -11,6 +11,7 @@
 -- `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import support.ordmap.{omEmpty, omHasKey, omInsert}
 import types.tc_types.{
   DynCtx,
   dynFor,
@@ -48,6 +49,7 @@ import types.tc_diag_text.{
   unknownCtorMsg,
   unknownFieldMsg,
   unknownRecordMsg,
+  repeatedPatFieldMsg,
 }
 import types.tc_state.{dynAtIfSome, envAtIfSome}
 import types.tc_env.{lookupCtor, lookupHeadRecord}
@@ -506,10 +508,18 @@ inferRecPatFields : TcEnv ->
   List (String, Mono) ->
   List RecPatField ->
   List (String, Scheme)
-inferRecPatFields env rname fieldTypes xs0 = go xs0
+inferRecPatFields env rname fieldTypes xs0 = go omEmpty xs0
   where
-    go [] = []
-    go (field :: rest) = inferRecPatField env rname fieldTypes field ++ go rest
+    go _ [] = []
+    go seen ((field@(RecPatField fname loc _ _)) :: rest) =
+      if omHasKey fname seen then
+        pushTypeErrorAt
+          env.teDyn.dcModule
+          TRepeatedField
+          (orElseLoc (writtenLoc loc) env.teDyn.dcModule.mcLoc)
+          (repeatedPatFieldMsg fname rname)
+      inferRecPatField env rname fieldTypes field
+        ++ go (omInsert fname () seen) rest
 
 inferRecPatField : TcEnv ->
   String ->
