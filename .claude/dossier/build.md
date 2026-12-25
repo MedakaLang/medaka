@@ -285,9 +285,12 @@ When neither the box nor a worktree has a builder of the tree's code generator
 `test/lib/builder_share.sh`; `MEDAKA_BUILDER_LAST=0` switches it off). Its code generator
 is another, so the build treats it as it treats a builder kept from before the tree's
 code generator moved: one stage, the comparison of the stdlib package, and two stages
-when the texts differ or the builder refuses the tree. A key the tree keeps for its
+when the texts differ. A key the tree keeps for its
 package is dropped when such a builder arrives, because that key was never compared
-with it. A tree whose sources are main's does not take it: its two stages store the
+with it. Until a one-stage build by it has stood (`.medaka/builder/untried` is there
+meanwhile), what it refuses, and a link that fails on what it printed, also start the
+build again with two stages: a tree that renames a runtime function the compiler's own
+program calls is one whose link fails. A tree whose sources are main's does not take it: its two stages store the
 builder, the record and the `./medaka` every later tree takes. This helps a new tree
 that edits the code generator without changing the IR of the stdlib (94 and 99 s became
 23 and 29). It does not help in the window after main's code generator moves: a builder

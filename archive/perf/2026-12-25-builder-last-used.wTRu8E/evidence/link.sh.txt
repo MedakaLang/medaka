@@ -1,0 +1,28 @@
+#!/bin/sh
+# The review's scenario: a tree whose runtime renames a C function only the CLI calls,
+# with a private cache that holds main's builders. Three builds: the first takes the
+# builder; the second is a rebuild after an edit; the third after a comment edit.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; P=$S/probetree
+C=/var/tmp/medaka-scratch/medaka-build-cache
+w=$S/bn/wL; k=$S/bn/pkL
+mkdir -p $k/medaka-build-cache
+for f in $(ls -t $C | grep '^builder-g5-.*\.bin$' | head -2); do cp $C/$f $k/medaka-build-cache/; cp $C/${f%.bin}.sha $k/medaka-build-cache/; done
+git -C $P worktree add -q --detach $w HEAD || exit 1
+sed -i 's/mdk_monotonic_sec\b/mdk_monotonic_secs/g' $w/runtime/medaka_rt.c $w/runtime/vm/externs_table.h $w/compiler/backend/llvm_preamble.mdk
+sed -i 's/(CSymbol LlvmPerf "mdk_monotonic_sec")/(CSymbol LlvmPerf "mdk_monotonic_secs")/' $w/compiler/backend/extern_catalog.mdk
+git -C $w status --short
+cd $S/bn
+n=1
+for edit in none body comment; do
+  case $edit in
+    body) printf '\nlinkProbe : Int -> Int\nlinkProbe n = n + 78\n' >> $w/compiler/tools/add_cmd.mdk ;;
+    comment) printf '\n-- a later line\n' >> $w/compiler/tools/add_cmd.mdk ;;
+  esac
+  env MEDAKA_BUILDER_KIN=0 MEDAKA_SCRATCH=$k /usr/bin/time -o $w.$n.time -f "%e s wall %U user %S sys" /var/tmp/medaka-build-slots/run.sh nice make -C $w medaka > $w.$n.log 2>&1
+  echo "build $n ($edit) rc=$? $(cat $w.$n.time | tail -1); marker: $(ls $w/.medaka/builder/untried 2>/dev/null | wc -l)"
+  grep -h "^builder:\|starts again\|undefined symbol\|^FAIL\|^BUILT\|two stages\|one stage" $w.$n.log | cut -c1-200 | head -8
+  tail -1 $k/medaka-build-notes 2>/dev/null | cut -f2,4 | cut -c1-300
+  n=$((n+1))
+done
+$w/medaka --version 2>&1 | head -1
+cut -d' ' -f1-3 /proc/loadavg

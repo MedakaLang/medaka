@@ -131,7 +131,42 @@ and seeing the gate fail.
   told the two apart would let a new tree take one stage in the window after main's
   code generator moves. The names of static-argument copies are one such difference
   and not the only one.
-- A builder taken this way is older than the tree it compiles. What it refuses in
-  the build that took it sends that build to two stages; what it refuses in a later
-  edit is reported as the tree's error, with `MEDAKA_TWO_STAGE=1` named, as it is
-  for any kept builder.
+- A builder taken this way is older than the tree it compiles, and nothing has
+  shown that it can compile it. Until a one-stage build by it has stood, what it
+  refuses, and a link that fails on what it printed, send the build on with two
+  stages (see the review below). After that it is a kept builder like any other:
+  what it refuses in a later edit is reported as the tree's error, with
+  `MEDAKA_TWO_STAGE=1` named.
+
+## Review
+
+An attack review of the branch (a sonnet agent, given the diff and no conclusion)
+found one build that failed where the script before this change succeeded, and no
+way to a binary that skipped the package comparison.
+
+The failing tree renames a C function of the runtime that only the compiler's own
+program calls (`mdk_monotonic_sec`, in `runtime/medaka_rt.c`, the VM's table, the
+preamble and the extern catalog). The taken builder prints a call to the old name,
+so the one-stage link ends with `undefined symbol: mdk_monotonic_sec`. The first
+version of the rule exited there, kept the builder, and failed the same way on the
+next build, with `MEDAKA_BUILDER_LAST=0` set too. It also sent a refusal on to two
+stages only in the build that took the builder, so a builder taken by a build whose
+`./medaka` then came from the cache was never tried before a later edit met it.
+
+The tree now keeps a marker (`.medaka/builder/untried`) beside a builder taken this
+way until a one-stage build by it has stood, and while the marker is there a
+refusal or a failed link starts the build again with two stages. Replayed on the
+review's tree (`evidence/link.sh.txt`, a private cache holding main's two newest
+builders, box load 20 to 25):
+
+| build | what happened | wall |
+|---|---|---:|
+| 1, new tree | builder taken; link fails on `mdk_monotonic_sec`; starts again with two stages after 252 s; built | 663 s |
+| 2, a function added | one stage, by the builder build 1 left | 38 s |
+| 3, a comment added | one stage | 21 s |
+
+Build 1 is a cold start with empty caches on a loaded box, and it pays for the
+one-stage attempt first: such a tree is slower by that attempt than it was with no
+rule. The marker's rules are tested in `test/diff_compiler_preflight_base.sh` (set
+for another code generator's builder, cleared by a builder of the tree's own). A
+refusal in a build after the one that took the builder was not replayed.

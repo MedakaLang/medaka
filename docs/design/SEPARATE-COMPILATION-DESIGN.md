@@ -605,7 +605,9 @@ generator and leaves the stdlib's IR alone builds in 23 to 29 s that way, where 
 start took 94 to 99. A builder of an earlier main does not pass that comparison as a
 rule, because it is an earlier front end too
 (`archive/perf/2026-12-25-builder-last-used.wTRu8E/REPORT.md`).
-`MEDAKA_BUILDER_LAST=0` switches it off.
+`MEDAKA_BUILDER_LAST=0` switches it off. Until a one-stage build by such a builder has
+stood, a refusal by it, or a link that fails on what it printed, starts the build again
+with two stages.
 
 
 ## 8. What a unit may not decide for its program

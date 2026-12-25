@@ -1,0 +1,18 @@
+make: Entering directory '/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL'
+sh test/build_native_medaka.sh
+build toolchain: Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50) (fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f9d8)
+stage A: not taken — /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+  build cache: no entry for medaka-5d5a57a7da4b1cec57c6e55d54ae33531d003a638fb95e3017f784b9d62cd350-19c03e52cfe6358e28cc26025e0e7936387b870bce6932a2727690c319cd31d1--O2-thinlto-mod-auto-hot-gcstatic3349172981-f20dd1720-dirty-2026-12-25-units yet — building for real.
+  build cache: no entry for medaka-5d5a57a7da4b1cec57c6e55d54ae33531d003a638fb95e3017f784b9d62cd350-19c03e52cfe6358e28cc26025e0e7936387b870bce6932a2727690c319cd31d1--O2-thinlto-mod-auto-hot-gcstatic3349172981-f20dd1720-dirty-2026-12-25-one-units yet — building for real.
+stage B: builder -> medaka_cli.ll ...
+units: tools.add_cmd changed since the last emission, and no other unit is lowered again
+stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from).
+stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL/medaka ...
+  codegen: 475 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+stage B: link done (thinlto-mod-auto-hot, 475 partitions, 2s).
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL/medaka (thinlto-mod-auto-hot, 10s for emit + link).
+  build cache: stored medaka-5d5a57a7da4b1cec57c6e55d54ae33531d003a638fb95e3017f784b9d62cd350-19c03e52cfe6358e28cc26025e0e7936387b870bce6932a2727690c319cd31d1--O2-thinlto-mod-auto-hot-gcstatic3349172981-f20dd1720-dirty-2026-12-25-one-units.
+stdlib interface files: written by /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL/medaka.
+
+BUILT /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL/medaka
+make: Leaving directory '/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/bn/wL'
